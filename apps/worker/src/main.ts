@@ -4,7 +4,9 @@ import { readLimits } from '../../../packages/instance/src/limits';
 import { PgBoss } from 'pg-boss';
 import type { Clock } from '@mentat/engine';
 import {
+  adoptPromptRevisions,
   applyTechnicalRetention,
+  startRuntimeHeartbeat,
   completeDueAccountDeletions,
   expireDeletionLog,
   closeOpenWorkOfArchivedProjects,
@@ -23,6 +25,8 @@ import {
   secretRotationQueue,
   type DatabaseConnection,
 } from '@mentat/db';
+import type { ModelConfigurationRequest, ProviderRole } from '@mentat/contract';
+import { identityPromptVersion, MODEL_VERIFICATION_PROMPT_VERSION, reviewerPromptVersion, reviseModelConfiguration, T25_BASE_REVISIONS } from '@mentat/llm';
 import { CredentialVault, CredentialVaultError } from '@mentat/secrets/vault';
 import {
   dispatchPendingProviderVerifications,
@@ -48,6 +52,7 @@ import { processStaticArtifact } from './static-artifacts';
 import { processArtifactDataRefresh } from './artifact-data-refresh';
 import { artifactGenerationQueue } from '@mentat/db';
 import { readBuildInfo } from '../../../packages/instance/src/build-info';
+import { waitForCompatibleSchema } from '../../../packages/db/src/migrations';
 import { processReviewReminder, scheduleReviewReminders, type ReviewReminderJob } from './review-reminders';
 import { runContentTelemetry } from './content-telemetry';
 import { runQualityTelemetry } from './quality-telemetry';
@@ -335,11 +340,22 @@ async function main(): Promise<void> {
   if (!connectionString) {
     throw new Error('DATABASE_URL is required.');
   }
+  // F24: an older schema waits for `mentat update`, a newer one is fatal: the worker never serves a schema of another version.
+  await waitForCompatibleSchema(connectionString, { process: 'worker' });
 
   const database = createDatabase(connectionString);
   const clock = instanceClock();
   // Nothing of an archived project is recovered or redelivered: closed first, without facts (R14).
   await closeOpenWorkOfArchivedProjects(database.pool, clock.now());
+  // A new revision of a role's prompts or rules: its configuration takes a new identity, to be verified again (T25), before any work.
+  await adoptPromptRevisions(database.pool, {
+    revisionOf: (role) => identityPromptVersion(role as ProviderRole),
+    derive: (configuration) => reviseModelConfiguration(configuration as unknown as ModelConfigurationRequest),
+    legacyPromptVersion: MODEL_VERIFICATION_PROMPT_VERSION,
+    legacyRevisionOf: (role) => T25_BASE_REVISIONS[role as keyof typeof T25_BASE_REVISIONS],
+    reviewerPromptVersion: reviewerPromptVersion(),
+    now: clock.now(),
+  });
   // «Impara Mentat» follows the installed build (G20): which projects to align is decided before any import is delivered, so a busy
   // source gets nothing more; the updates themselves are accepted in the background once the worker serves its queues.
   const installedVersionFollow = await recordInstalledBuild(database, build, clock.now());
@@ -558,6 +574,8 @@ async function main(): Promise<void> {
   const accountDeletionTimer = setInterval(accountDeletionWork, 2_000);
   accountDeletionTimer.unref();
   accountDeletionWork();
+  // F24: the heartbeat of this version, which `mentat update` reads before migrating.
+  const heartbeat = await startRuntimeHeartbeat(database.pool, { kind: 'worker', version: build.version, now: () => clock.now() });
   console.log('WORKER_READY');
 
   let shutdownPromise: Promise<void> | undefined;
@@ -585,6 +603,7 @@ async function main(): Promise<void> {
           accountDeletionInProgress,
         ]);
       } finally {
+        await heartbeat.stop().catch(() => undefined);
         await Promise.all([database.pool.end(), slotsDatabase.pool.end()]);
       }
     })();

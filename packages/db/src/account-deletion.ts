@@ -61,11 +61,16 @@ function sameCancelCode(cancelCode: string, storedHash: string | null): boolean 
   return stored.length === presented.length && timingSafeEqual(presented, stored);
 }
 
-async function logDeletion(client: PoolClient, kind: DeletionLogKind, objectId: string, now: Date): Promise<void> {
+/** F24: how the register names the account of a deletion entry, without its identifier: the sha256 (hex) of the random account id. */
+export function accountDigest(accountId: string): string {
+  return sha256(accountId.toLowerCase());
+}
+
+async function logDeletion(client: PoolClient, kind: DeletionLogKind, objectId: string, accountId: string, now: Date): Promise<void> {
   await client.query(
-    `INSERT INTO deletion_events (id, object_type, object_id, occurred_at) VALUES ($1, $2, $3, $4)
+    `INSERT INTO deletion_events (id, object_type, object_id, occurred_at, account_digest) VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (object_type, object_id) DO NOTHING`,
-    [randomUUID(), kind, objectId, now],
+    [randomUUID(), kind, objectId, now, accountDigest(accountId)],
   );
 }
 
@@ -128,7 +133,7 @@ export async function requestAccountDeletion(pool: Pool, input: {
     );
     await client.query('UPDATE accounts SET deactivated_at = COALESCE(deactivated_at, $2) WHERE id = $1', [input.accountId, input.now]);
     await client.query('UPDATE sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL', [input.accountId, input.now]);
-    await logDeletion(client, 'account_deletion_requested', requestId, input.now);
+    await logDeletion(client, 'account_deletion_requested', requestId, input.accountId, input.now);
     return { kind: 'accepted', requestId, deleteAfter: input.immediate ? null : deleteAfter, cancelCode };
   });
 }
@@ -156,7 +161,7 @@ export async function cancelAccountDeletion(pool: Pool, input: {
     await client.query('SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE', [input.accountId]);
     await client.query('DELETE FROM account_deletion_requests WHERE id = $1', [request.id]);
     await client.query('UPDATE accounts SET deactivated_at = $2 WHERE id = $1', [input.accountId, request.previous_deactivated_at]);
-    await logDeletion(client, 'account_deletion_cancelled', request.id, input.now);
+    await logDeletion(client, 'account_deletion_cancelled', request.id, input.accountId, input.now);
     return { kind: 'cancelled', requestId: request.id };
   });
 }
@@ -175,43 +180,58 @@ export async function completeAccountDeletion(pool: Pool, input: { readonly requ
       'SELECT account_id FROM account_deletion_requests WHERE id = $1 AND delete_after <= $2 FOR UPDATE', [input.requestId, input.now],
     )).rows[0];
     if (!request) return null;
-    const accountId = request.account_id;
-    await lockAccountContents(client, accountId);
-    const projectIds = (await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id FOR UPDATE', [accountId])).rows.map(({ id }) => id);
-    const account = (await client.query<{ email: string; username: string | null; is_admin: boolean }>(
-      'SELECT email, username, is_admin FROM accounts WHERE id = $1 FOR UPDATE', [accountId],
-    )).rows[0];
-    if (!account) return null;
-    const importWorkIds = (await client.query<{ work_id: string }>('SELECT work_id FROM repository_imports WHERE account_id = $1', [accountId])).rows.map(({ work_id }) => work_id);
-    await invalidateAccountRepositoryImports(client, accountId, input.now);
-    // I16: the local telemetry copies go and the collector is asked, by pseudonym, to delete what it may hold; the request outlives the account.
-    await requestAccountTelemetryDeletion(client, { accountId, now: input.now });
-    // F22: no archive survives the deletion (the export lock comes last).
-    await withdrawAccountDataExports(client, accountId, input.now);
-    // Rows naming the account or its projects without a foreign key.
-    await client.query('DELETE FROM object_lifecycle_events WHERE project_id = ANY($1::uuid[])', [projectIds]);
-    await client.query('DELETE FROM quality_pseudonyms WHERE project_id = ANY($1::uuid[])', [projectIds]);
-    await client.query('DELETE FROM quality_sensitive_projects WHERE project_id = ANY($1::uuid[])', [projectIds]);
-    await client.query('DELETE FROM quality_telemetry_sources WHERE account_id = $1 OR project_id = ANY($2::uuid[])', [accountId, projectIds]);
-    await client.query('DELETE FROM quality_report_accounts WHERE account_id = $1', [accountId]);
-    // The keys of the login's limit (email, username), which the cancellation with the password shares, and of the password limit of a
-    // deletion request (per account).
-    const identifiers = [account.email, account.username].flatMap((value) => value ? [value.trim().toLowerCase()] : []);
-    await client.query('DELETE FROM auth_rate_limits WHERE key_hash = ANY($1::text[])', [[
-      ...identifiers.map(sha256), sha256(`f23-password:${accountId}`),
-    ]]);
-    // Queued jobs naming the account (reminders): pg-boss's own tables, present where the worker has started.
-    if ((await client.query<{ present: boolean }>("SELECT to_regclass('pgboss.job') IS NOT NULL AS present")).rows[0]?.present) {
-      await client.query("DELETE FROM pgboss.job WHERE data->>'accountId' = $1", [accountId]);
-    }
-    // The last administrator: the instance keeps its configuration and keys, and the bootstrap reopens only with a code issued from now on.
-    if (account.is_admin) await client.query('UPDATE bootstrap_codes SET consumed_at = $1 WHERE consumed_at IS NULL', [input.now]);
-    await client.query('DELETE FROM accounts WHERE id = $1', [accountId]);
-    await logDeletion(client, 'account_deletion_completed', input.requestId, input.now);
-    // Transient diagnostic copies in the API processes go with this commit, as for a targeted erasure.
-    await client.query("SELECT pg_notify('mentat_diagnostics_invalidated', '')");
-    return { importWorkIds };
+    return removeAccount(client, { accountId: request.account_id, requestId: input.requestId, now: input.now, requestTelemetryDeletion: true });
   });
+}
+
+/**
+ * F24, `mentat restore`: the account of a completed deletion is back with the data of an earlier dump; it is removed again, the same way.
+ * The register already holds the completion, and the telemetry request of the original completion (with the copies it named, by
+ * pseudonym) is merged with the register: no new request is made. Returns false when the account is not in this database.
+ */
+export async function redoAccountDeletion(pool: Pool, input: { readonly accountId: string; readonly requestId: string; readonly now: Date }): Promise<boolean> {
+  return inTransaction(pool, async (client) => (await removeAccount(client, { ...input, requestTelemetryDeletion: false })) !== null);
+}
+
+async function removeAccount(client: PoolClient, input: {
+  readonly accountId: string; readonly requestId: string; readonly now: Date; readonly requestTelemetryDeletion: boolean;
+}): Promise<{ readonly importWorkIds: readonly string[] } | null> {
+  const { accountId } = input;
+  await lockAccountContents(client, accountId);
+  const projectIds = (await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id FOR UPDATE', [accountId])).rows.map(({ id }) => id);
+  const account = (await client.query<{ email: string; username: string | null; is_admin: boolean }>(
+    'SELECT email, username, is_admin FROM accounts WHERE id = $1 FOR UPDATE', [accountId],
+  )).rows[0];
+  if (!account) return null;
+  const importWorkIds = (await client.query<{ work_id: string }>('SELECT work_id FROM repository_imports WHERE account_id = $1', [accountId])).rows.map(({ work_id }) => work_id);
+  await invalidateAccountRepositoryImports(client, accountId, input.now);
+  // I16: the local telemetry copies go and the collector is asked, by pseudonym, to delete what it may hold; the request outlives the account.
+  if (input.requestTelemetryDeletion) await requestAccountTelemetryDeletion(client, { accountId, now: input.now });
+  // F22: no archive survives the deletion (the export lock comes last).
+  await withdrawAccountDataExports(client, accountId, input.now);
+  // Rows naming the account or its projects without a foreign key.
+  await client.query('DELETE FROM object_lifecycle_events WHERE project_id = ANY($1::uuid[])', [projectIds]);
+  await client.query('DELETE FROM quality_pseudonyms WHERE project_id = ANY($1::uuid[])', [projectIds]);
+  await client.query('DELETE FROM quality_sensitive_projects WHERE project_id = ANY($1::uuid[])', [projectIds]);
+  await client.query('DELETE FROM quality_telemetry_sources WHERE account_id = $1 OR project_id = ANY($2::uuid[])', [accountId, projectIds]);
+  await client.query('DELETE FROM quality_report_accounts WHERE account_id = $1', [accountId]);
+  // The keys of the login's limit (email, username), which the cancellation with the password shares, and of the password limit of a
+  // deletion request (per account).
+  const identifiers = [account.email, account.username].flatMap((value) => value ? [value.trim().toLowerCase()] : []);
+  await client.query('DELETE FROM auth_rate_limits WHERE key_hash = ANY($1::text[])', [[
+    ...identifiers.map(sha256), sha256(`f23-password:${accountId}`),
+  ]]);
+  // Queued jobs naming the account (reminders): pg-boss's own tables, present where the worker has started.
+  if ((await client.query<{ present: boolean }>("SELECT to_regclass('pgboss.job') IS NOT NULL AS present")).rows[0]?.present) {
+    await client.query("DELETE FROM pgboss.job WHERE data->>'accountId' = $1", [accountId]);
+  }
+  // The last administrator: the instance keeps its configuration and keys, and the bootstrap reopens only with a code issued from now on.
+  if (account.is_admin) await client.query('UPDATE bootstrap_codes SET consumed_at = $1 WHERE consumed_at IS NULL', [input.now]);
+  await client.query('DELETE FROM accounts WHERE id = $1', [accountId]);
+  await logDeletion(client, 'account_deletion_completed', input.requestId, accountId, input.now);
+  // Transient diagnostic copies in the API processes go with this commit, as for a targeted erasure.
+  await client.query("SELECT pg_notify('mentat_diagnostics_invalidated', '')");
+  return { importWorkIds };
 }
 
 /**
