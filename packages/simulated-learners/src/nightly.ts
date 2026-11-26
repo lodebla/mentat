@@ -1,3 +1,4 @@
+import { readLimits, type InstanceLimits } from '../../instance/src/limits';
 import { SIMULATED_SCENARIOS, type SimulatedLearnersInput } from './index';
 
 /**
@@ -21,7 +22,8 @@ const REQUIRED = {
   MENTAT_SIMULATED_LEARNERS_REPORT_DIR: 'la cartella dei report',
 } as const;
 
-export function nightlyConfiguration(environment: Readonly<Record<string, string | undefined>>): NightlyConfiguration {
+/** `limits.simulatedLearnersSpendCapUsd` caps what the learner's model may spend in one run. */
+export function nightlyConfiguration(environment: Readonly<Record<string, string | undefined>>, limits: Pick<InstanceLimits, 'simulatedLearnersSpendCapUsd'> = readLimits()): NightlyConfiguration {
   if (environment.MENTAT_SIMULATED_LEARNERS_ENABLED !== '1') {
     return { ok: false, reason: 'il consumo ricorrente non è attivato (MENTAT_SIMULATED_LEARNERS_ENABLED=1)' };
   }
@@ -54,6 +56,7 @@ export function nightlyConfiguration(environment: Readonly<Record<string, string
       learnerModel: { endpoint: endpoint.toString().replace(/\/$/, ''), model: value('MENTAT_SIMULATED_LEARNERS_MODEL'), apiKey: value('MENTAT_SIMULATED_LEARNERS_API_KEY') },
       scenarios,
       reportDirectory: value('MENTAT_SIMULATED_LEARNERS_REPORT_DIR'),
+      spendCapUsd: limits.simulatedLearnersSpendCapUsd,
       ...(projectId ? { projectId } : {}),
     },
   };

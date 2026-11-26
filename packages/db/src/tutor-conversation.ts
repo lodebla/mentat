@@ -385,7 +385,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (active.rows[0] && explicitlyMoving) await supersedeActiveTutorTurns(scope.client, projectId, now);
     // An exercise the Tutor chose is still being prepared: no ordinary turn may start before its outcome, so the message waits.
     const holdingTurn = (explicitlyMoving ? undefined : active.rows[0]) ?? (text !== undefined && !retry && await exerciseInFlight(scope.client, projectId, sessionId)
-      ? (await scope.client.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id=$1 ORDER BY started_at DESC, id LIMIT 1', [sessionId])).rows[0] : undefined);
+      ? (await scope.client.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id=$1 ORDER BY ordinal DESC LIMIT 1', [sessionId])).rows[0] : undefined);
     if (holdingTurn) {
       if (!retry && text === undefined) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: holdingTurn.id, message: 'The tutor is responding.' };
       if (text !== undefined) {

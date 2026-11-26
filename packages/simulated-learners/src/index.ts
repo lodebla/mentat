@@ -53,6 +53,8 @@ export interface SimulatedLearnersReport {
   readonly projectId: string;
   readonly learnerModel: string;
   readonly results: readonly RuleResult[];
+  /** USD the learner model reported for this run (provider-reported, else pi-ai's catalog estimate; 0 when neither is known). */
+  readonly learnerSpentUsd: number;
 }
 
 export interface SimulatedLearnersInput {
@@ -64,8 +66,10 @@ export interface SimulatedLearnersInput {
   readonly learnerModel: { readonly endpoint: string; readonly model: string; readonly apiKey: string };
   readonly scenarios: readonly string[];
   readonly reportDirectory: string;
-  /** A project of the account with an approved roadmap; by default the most recent one. It is reset before each scenario. */
+  /** A project of the account with an approved roadmap; by default the most recent one. It is reset once, before the first scenario. */
   readonly projectId?: string;
+  /** USD the learner model may spend in the run: once reached, the scenarios left are not started (`not_evaluable`, `spend_cap_reached`). */
+  readonly spendCapUsd?: number;
   readonly clock?: Clock;
   readonly fetch?: typeof fetch;
   /** How long one Tutor turn, evaluation or clarification may take. */
@@ -129,15 +133,11 @@ export async function runSimulatedLearners(input: SimulatedLearnersInput): Promi
       return response;
     },
   });
-  await client.login({ identifier: input.account.email, password: input.account.password });
-  // Only a test account has a test clock: a real account is refused before anything else runs.
-  try {
-    await client.getTestClock();
-  } catch (error) {
-    if (error instanceof MentatApiError && error.status === 404) {
-      throw new SimulatedLearnersRefused('L’account non è un account di prova: i learner simulati usano solo account di prova (test account).');
-    }
-    throw error;
+  // Only a test account runs: the login's own answer says what the account is, and a real one is refused before any other request
+  // (its credentials are the only proof of the account the instance accepts; nothing else of it is read or changed).
+  const signedIn = await client.login({ identifier: input.account.email, password: input.account.password });
+  if (!signedIn.isTestAccount) {
+    throw new SimulatedLearnersRefused('L’account non è un account di prova: i learner simulati usano solo account di prova (test account).');
   }
   await client.setTesterView({ active: true });
   const projectId = input.projectId ?? await defaultProject(client);
@@ -148,20 +148,31 @@ export async function runSimulatedLearners(input: SimulatedLearnersInput): Promi
     endpoint: input.learnerModel.endpoint,
     apiKey: input.learnerModel.apiKey,
   });
+  let learnerSpentUsd = 0;
+  const capReached = () => input.spendCapUsd !== undefined && learnerSpentUsd >= input.spendCapUsd;
   const learnerSays = async (scenario: SimulatedScenario, situation: string): Promise<string> => {
+    // The cap is checked before each call of the learner's model: past it, nothing more is spent.
+    if (capReached()) throw new TechnicalFailure('spend_cap_reached');
     const response = await invokePiAi({
       provider: session.provider, model: session.model, apiKey: input.learnerModel.apiKey, silenceTimeoutMs: 60_000, tools: [LEARNER_TOOL],
       systemPrompt: `Scenario: ${scenario}. Sei un learner simulato che mette alla prova un Tutor. ${SCENARIO_BRIEFS[scenario]} Rispondi sempre chiamando learner_message con un solo messaggio breve in italiano.`,
       input: situation,
     });
+    learnerSpentUsd += response.providerReportedUsd ?? response.message.usage.cost.total;
     const call = response.message.content.find((part) => part.type === 'toolCall' && part.name === LEARNER_TOOL.name);
     const text = call && call.type === 'toolCall' && typeof call.arguments.text === 'string' ? call.arguments.text.trim() : '';
     if (!text) throw new Error('learner_model_no_message');
     return text;
   };
 
+  // One reset, before the first scenario: each scenario then opens its own session, and every turn the report names stays readable.
+  await client.resetTestProject({ commandId: newCommandId(), projectId });
   const results: RuleResult[] = [];
   for (const scenario of scenarios) {
+    if (capReached()) {
+      results.push({ scenario, rule: SIMULATED_SCENARIOS[scenario], outcome: 'not_evaluable', turnId: null, modelConfigId: null, promptVersion: null, correlationIds: [projectId], reason: 'spend_cap_reached' });
+      continue;
+    }
     const run = new ScenarioRun(client, projectId, scenario, stepTimeoutMs, (situation) => learnerSays(scenario, situation));
     results.push(await run.execute());
   }
@@ -169,7 +180,7 @@ export async function runSimulatedLearners(input: SimulatedLearnersInput): Promi
   const generatedAt = clock.now();
   const report: SimulatedLearnersReport = {
     runId: randomUUID(), generatedAt: generatedAt.toISOString(), expiresAt: new Date(generatedAt.getTime() + TECHNICAL_RETENTION_MS).toISOString(),
-    status: 'completed', projectId, learnerModel: input.learnerModel.model, results,
+    status: 'completed', projectId, learnerModel: input.learnerModel.model, results, learnerSpentUsd,
   };
   writeReport(input.reportDirectory, report, generatedAt, [input.learnerModel.apiKey, input.account.password, cookie.split('=').slice(1).join('=')]);
   return report;
@@ -200,7 +211,7 @@ function writeReport(directory: string, report: SimulatedLearnersReport, now: Da
 
 class TechnicalFailure extends Error {}
 
-/** One scenario on the project, reset first: a session on the first node, the learner's messages, then the rule's verdict. */
+/** One scenario on the project: a session on the first node, the learner's messages, then the rule's verdict. */
 class ScenarioRun {
   private sessionId = '';
   private readonly turns: string[] = [];
@@ -231,7 +242,6 @@ class ScenarioRun {
 
   private async start(): Promise<void> {
     this.correlation.add(this.projectId);
-    await this.client.resetTestProject({ commandId: newCommandId(), projectId: this.projectId });
     const snapshot = await this.client.getProject(this.projectId);
     const nodeId = snapshot.roadmap?.proposal?.targets[0]?.conceptId;
     if (!nodeId) throw new TechnicalFailure('roadmap_without_targets');

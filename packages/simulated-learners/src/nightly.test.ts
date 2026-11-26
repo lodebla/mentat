@@ -35,4 +35,9 @@ describe('I23 nightly configuration of the simulated learners', () => {
       .toMatchObject({ ok: true, input: { learnerModel: { endpoint: 'http://127.0.0.1:11434/v1' } } });
     expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_MODEL_ENDPOINT: 'ftp://llm.example.test/v1' })).toMatchObject({ ok: false });
   });
+
+  it('carries the spend cap of the limits to the run', () => {
+    expect(nightlyConfiguration(configured)).toMatchObject({ ok: true, input: { spendCapUsd: 2 } });
+    expect(nightlyConfiguration(configured, { simulatedLearnersSpendCapUsd: 0.5 })).toMatchObject({ ok: true, input: { spendCapUsd: 0.5 } });
+  });
 });

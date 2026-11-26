@@ -45,7 +45,7 @@ import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from
 type Account = { email: string; cookie: string; client: MentatClient; accountId: string; isTest: boolean };
 type Window = { days: number; status: string; successes: number; sampleSize: number };
 type Clock = { offsetDays: number; now: string };
-type ResetReceipt = { status: string; projectId: string; removed: string[]; initialState: string };
+type ResetReceipt = { status: string; projectId: string; removed: string[]; removedCounts: Record<string, number>; providerAttemptsKept: number; initialState: string };
 type RuleResult = { scenario: string; rule: string; outcome: string; reason: string; turnId: string | null; modelConfigId: string; promptVersion: string; correlationIds: readonly string[] };
 type Report = { runId: string; generatedAt: string; expiresAt: string; status: string; results: readonly RuleResult[] };
 
@@ -55,9 +55,7 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const DAY0 = Date.parse('2026-05-04T08:00:00.000Z');
 const performanceId = crypto.randomUUID();
-// Corretto (I23): every scenario starts from a reset of the project, which removes the turns of the scenarios before it; the scenario
-// whose turn is looked up through the tester view after the run is the last one.
-const SCENARIOS = ['clarification_explain_only', 'explain_streak', 'repeatable_clarifications', 'next_by_code', 'help_during_exercise'];
+const SCENARIOS = ['help_during_exercise', 'clarification_explain_only', 'explain_streak', 'repeatable_clarifications', 'next_by_code'];
 
 let environment: TestEnvironment;
 let browser: Browser;
@@ -345,6 +343,22 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     await practice(ada, adaStudy.projectId);
     expect((await windowOf(ada, adaStudy.projectId, 30)).sampleSize).toBeGreaterThan(0);
 
+    // Aggiunto (I23, review): only the learning takes the test clock; an attachment of Ada's is sent and archived on the instance's time.
+    // Archiving waits for the turn the message started.
+    const tutorEntries = async () => ((await ada.client.getProject(adaStudy.projectId)).conversation?.entries ?? []).filter((entry) => entry.author === 'tutor').length;
+    const entriesBefore = await tutorEntries();
+    const focus = (await ada.client.getProject(adaStudy.projectId)).focus;
+    const sessionId = focus.activeSessionId ?? (await ada.client.activateSession(adaStudy.projectId, { commandId: newCommandId(), expectedActivationVersion: focus.activationVersion, nodeId: 'joins' })).refs.sessionId!;
+    await ada.client.sendTutorMessage(adaStudy.projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: (await ada.client.getProject(adaStudy.projectId)).focus.activationVersion, text: 'Ecco i miei appunti',
+      attachments: [{ name: 'appunti.md', contentBase64: Buffer.from('# Join\nLEFT JOIN conserva le righe di sinistra.\n').toString('base64') }] });
+    await expect.poll(tutorEntries, { timeout: 60_000 }).toBeGreaterThan(entriesBefore);
+    const attachment = (await ada.client.getProject(adaStudy.projectId)).attachments![0]!;
+    expect(Math.abs(Date.parse(attachment.sentAt) - DAY0)).toBeLessThan(DAY);
+    const archived = await raw(ada, `/api/projects/${adaStudy.projectId}/commands/archive_attachment`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId(), attachmentId: attachment.attachmentId }) });
+    expect(archived.status).toBeLessThan(300);
+    const archivedAt = (await ada.client.getProject(adaStudy.projectId)).attachments!.find(({ attachmentId }) => attachmentId === attachment.attachmentId)!.archivedAt!;
+    expect(Math.abs(Date.parse(archivedAt) - DAY0)).toBeLessThan(DAY);
+
     // Bruno kept clock, data and jobs.
     expect((await bruno.client.getReviewPlan()).planDay).toBe(brunoDay0);
     expect(await brunoView()).toEqual(brunoAtDay0);
@@ -360,6 +374,9 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     // Contested evaluations: Ada's never enters the gold-set queue (Bruno's neither, but for another reason: see below).
     await ada.client.contestEvaluation(adaStudy.projectId, { commandId: newCommandId(), exerciseId: evaluated, reason: 'Non sono d’accordo.' });
     await bruno.client.contestEvaluation(brunoStudy.projectId, { commandId: newCommandId(), exerciseId: brunoExercise, reason: 'Non sono d’accordo.' });
+    // Aggiunto (I23, review): a Tutor turn of Ada's, paid to the provider: the reset removes the conversation, never the spending.
+    await ada.client.sendTutorMessage(adaStudy.projectId, { commandId: newCommandId(), sessionId: adaStudy.sessionId, expectedActivationVersion: (await ada.client.getProject(adaStudy.projectId)).focus.activationVersion, text: 'Come unisco due tabelle?' });
+    await expect.poll(async () => JSON.stringify((await ada.client.getProject(adaStudy.projectId)).conversation ?? null), { timeout: 60_000 }).toContain('Come procedi?');
     const roadmapVersion = (await ada.client.getProject(adaStudy.projectId)).roadmap!.version;
 
     // A late job: Ada's answer queued with the worker stopped, then the reset.
@@ -368,12 +385,19 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     const brunoLate = await practice(bruno, brunoStudy.projectId, 'submitted');
     expect((await reset(bruno, brunoStudy.projectId)).status).toBe(403);
     expect([403, 404]).toContain((await reset(ada, brunoStudy.projectId)).status);
+    const costsBefore = await environment.runCli(['measurements', 'costs']);
     const commandId = newCommandId();
     const response = await reset(ada, adaStudy.projectId, commandId);
     expect(response.status).toBe(200);
     const receipt = await response.json() as ResetReceipt;
     expect(receipt).toMatchObject({ status: 'reset', projectId: adaStudy.projectId, initialState: 'roadmap_approved' });
     expect(receipt.removed).toEqual(expect.arrayContaining(['exercises', 'evidences', 'sessions', 'conversation', 'memory', 'review_plans', 'elo']));
+    // Aggiunto (I23, review): the receipt is built from what the reset removed: each category it names has its rows, the others none.
+    for (const [category, count] of Object.entries(receipt.removedCounts)) expect(count > 0, category).toBe(receipt.removed.includes(category));
+    // Aggiunto (I23, review): the instance's spending is the same before and after the reset (the Tutor's turn and the evaluations stay
+    // counted), and the receipt says how many provider invocations it kept.
+    expect(await environment.runCli(['measurements', 'costs'])).toBe(costsBefore);
+    expect(receipt.providerAttemptsKept).toBeGreaterThan(0);
     await environment.startWorker();
 
     // Bruno's late job completes as usual; Ada's never applies to the reset project.
@@ -506,10 +530,12 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
       expect(entry.promptVersion, entry.rule).toEqual(expect.any(String));
       expect(entry.correlationIds.length, entry.rule).toBeGreaterThan(0);
     }
-    // The turn named in the report is a real turn of the test account, read through the public tester view.
+    // The turns named in the report are real turns of the test account, read through the public tester view after the run.
     const adaProjects = (await ada.client.listProjects()).map(({ projectId }) => projectId);
     const turns = (await Promise.all(adaProjects.map((projectId) => ada.client.getTesterOperations(projectId)))).flatMap(({ turns: projectTurns }) => projectTurns.map(({ turnId }) => turnId));
     expect(turns).toContain(result('no_help_during_exercise').turnId);
+    // Aggiunto (I23, review): every scenario's turn, not only the last one's: the run resets the project once, before its first scenario.
+    for (const entry of report.results) if (entry.turnId !== null) expect(turns, entry.rule).toContain(entry.turnId);
     // The scenarios ran through the public API: the learner model was called, the Tutor too, at the pi-ai boundary only.
     expect(providerCalls.slice(workerCalls).some(({ model }) => model === 'learner')).toBe(true);
     expect(providerCalls.slice(workerCalls).some(({ model }) => model === 'tutor')).toBe(true);

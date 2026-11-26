@@ -12,7 +12,7 @@ import { readLimits } from '../../../../packages/instance/src/limits';
 import { learnerNow } from './account-clock';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
-import { readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
+import { accountNow, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { REPHRASE_LABELS, reviewConversationScope, type RephraseChoice } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
 import { tutorConversationContext, withoutInactiveSources } from './tutor-context';
@@ -476,9 +476,8 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
   const pool = runtime.database.pool;
   // The learner plan can insert proposals referencing this project. Refresh it before holding any project lock.
   const maySuggestReview = action.action === 'next' && action.args.reason !== 'learner_request';
-  // I23: the plan, the next step and what the turn records are the learner's: they take the account's time (its test clock, if any).
-  const learnerTime = await learnerNow(runtime, turn.account_id);
-  if (maySuggestReview) await ensureReviewPlan(pool, { accountId: turn.account_id, now: learnerTime, settings: reviewPlanSettings() });
+  // I23: the plan is the learner's: it takes the account's time (its test clock, if any).
+  if (maySuggestReview) await ensureReviewPlan(pool, { accountId: turn.account_id, now: await learnerNow(runtime, turn.account_id), settings: reviewPlanSettings() });
     const client = await pool.connect();
     let preparationWorkId: string | null = null;
     try {
@@ -500,11 +499,14 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         await client.query('COMMIT');
         return 'superseded';
       }
-      const now = learnerTime;
+      // Read after the project's lock, as every commit reads it. What the turn records (entries, events, its completion) is technical and
+      // takes the instance's time; I23: what it decides of the learning (the review available, the next step, an exercise) the account's.
+      const now = runtime.clock.now();
+      const learnerTime = await accountNow(client, turn.account_id, now);
       let entryId: string | undefined;
       if (action.action === 'next') {
-        const reviewAvailable = maySuggestReview && await hasPlannedReview(client, turn.account_id, now);
-        const step = await nextStep(client, turn, action.args.reason, now, reviewAvailable);
+        const reviewAvailable = maySuggestReview && await hasPlannedReview(client, turn.account_id, learnerTime);
+        const step = await nextStep(client, turn, action.args.reason, learnerTime, reviewAvailable);
         await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'next_step_proposed', now,
           refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: step });
       } else {
@@ -544,11 +546,11 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const causedBy = source.rows[0]?.command_id ?? null;
         const commandId = causedBy ?? randomUUID();
         const input = { accountId: turn.account_id, projectId: turn.project_id, commandId, causedBy,
-          targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now,
+          targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: learnerTime,
           // The words of a request an erase took away are gone: the placeholder that replaced them is not a quote, whatever a message says.
           ...(action.args.learnerRequest && !(action.args.learnerRequest as { erased?: boolean }).erased ? { learnerRequest: action.args.learnerRequest } : {}) };
         const administration = await administerExerciseInTransaction({ client, accountId: turn.account_id, projectId: turn.project_id,
-          commandId, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level }, now }, input, false);
+          commandId, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level }, now: learnerTime }, input, false);
         if (administration.kind !== 'completed' && administration.kind !== 'accepted') throw new Error('The requested exercise is unavailable.');
         preparationWorkId = administration.queueWorkId;
       }

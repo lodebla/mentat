@@ -7,5 +7,5 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request, context: { params: Promise<{ projectId: string }> }): Promise<Response> {
   return handleAssessmentCommand(request, context, NextNodeRequestSchema, ({ runtime: state, accountId, projectId, input, now }) =>
-    requestNextNode(state.database.pool, { ...input, accountId, projectId, now }));
+    requestNextNode(state.database.pool, { ...input, accountId, projectId, now }), { clock: 'learner' });
 }
