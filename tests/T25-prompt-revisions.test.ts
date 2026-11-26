@@ -77,7 +77,9 @@ describe('T25 revisions of prompts and rules on stored configurations', () => {
 
     // A release changes the prompts of the solver, of the summaries and of the Reviewer; the roadmap generator stays at its first revision.
     await environment.restart({ promptRevisions: { solver: 'solver-t25-next', continuity_summary: 'continuity-t25-next', reviewer: 'reviewer-t25-next' } });
+    // The restarted web listens on a new port.
     cookie = '';
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.login({ identifier: 't25-rev@example.test', password: 'a-long-t25-password' });
     const active = Object.fromEntries((await client.listModelConfigurations()).map((entry) => [entry.role, entry]));
     // Changed: a new configuration, to verify again.
