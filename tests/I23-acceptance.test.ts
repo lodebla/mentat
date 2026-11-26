@@ -46,7 +46,7 @@ type Account = { email: string; cookie: string; client: MentatClient; accountId:
 type Window = { days: number; status: string; successes: number; sampleSize: number };
 type Clock = { offsetDays: number; now: string };
 type ResetReceipt = { status: string; projectId: string; removed: string[]; initialState: string };
-type RuleResult = { scenario: string; rule: string; outcome: string; turnId: string | null; modelConfigId: string; promptVersion: string; correlationIds: readonly string[] };
+type RuleResult = { scenario: string; rule: string; outcome: string; reason: string; turnId: string | null; modelConfigId: string; promptVersion: string; correlationIds: readonly string[] };
 type Report = { runId: string; generatedAt: string; expiresAt: string; status: string; results: readonly RuleResult[] };
 
 const PASSWORD = 'a-long-i23-password';
@@ -267,7 +267,10 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     }
     await bruno.client.saveTelemetryPreferences({ account: { quality: true, content: true } });
     // The test account may or may not be offered the consents: either way nothing of hers must leave.
-    await ada.client.saveTelemetryPreferences({ account: { quality: true, content: true } }).catch(() => undefined);
+    // Corretto (I23): when the consents are refused, the choice is recorded without them (as in I21), otherwise the home page keeps asking
+    // for it and the browser flow never reaches the projects.
+    await ada.client.saveTelemetryPreferences({ account: { quality: true, content: true } })
+      .catch(() => ada.client.saveTelemetryPreferences({ account: { quality: false, content: false } }));
     browser = await chromium.launch();
   }, 300_000);
 

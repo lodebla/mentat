@@ -20,10 +20,16 @@ export async function accountNow(client: Pick<Pool | PoolClient, 'query'>, accou
 
 export type TestQaRefusal = { kind: 'not_allowed' } | { kind: 'command_id_reused' };
 
-/** Only the owner of a test account, with the tester view enabled and on, may move its clock or reset its projects. */
-async function lockTestAccount(client: PoolClient, accountId: string): Promise<{ offsetDays: number } | null> {
+/**
+ * Only the owner of a test account, with the tester view enabled and on, may move its clock or reset its projects. The same commandId is
+ * serialized first (a transaction lock of its own, taken before any row), so its second use always finds the first one's receipt. The
+ * account row is then locked as the command needs: `FOR NO KEY UPDATE` to move the clock, `FOR SHARE` to reset a project, so that a
+ * reset never waits on the account behind a learning transaction that holds the project and references the account (deadlock).
+ */
+async function lockTestAccount(client: PoolClient, accountId: string, commandId: string, mode: 'NO KEY UPDATE' | 'SHARE'): Promise<{ offsetDays: number } | null> {
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`test_qa:${accountId}:${commandId}`]);
   const account = await client.query<{ is_test: boolean; tester_view_enabled: boolean; tester_view_active: boolean; deactivated_at: Date | null; days: number }>(
-    'SELECT is_test, tester_view_enabled, tester_view_active, deactivated_at, test_clock_offset_days AS days FROM accounts WHERE id = $1 FOR UPDATE', [accountId]);
+    `SELECT is_test, tester_view_enabled, tester_view_active, deactivated_at, test_clock_offset_days AS days FROM accounts WHERE id = $1 FOR ${mode}`, [accountId]);
   const row = account.rows[0];
   return row?.is_test && row.tester_view_enabled && row.tester_view_active && row.deactivated_at === null ? { offsetDays: row.days } : null;
 }
@@ -67,7 +73,7 @@ export type AdvanceTestClockOutcome = { kind: 'advanced'; receipt: TestClockRece
 export async function advanceTestClock(pool: Pool, input: { accountId: string; request: AdvanceTestClockRequest; now: Date }): Promise<AdvanceTestClockOutcome> {
   const { accountId, request, now } = input;
   return inTransaction(pool, async (client) => {
-    const account = await lockTestAccount(client, accountId);
+    const account = await lockTestAccount(client, accountId, request.commandId, 'NO KEY UPDATE');
     if (!account) return { kind: 'not_allowed' };
     const payload = { days: request.days };
     const earlier = await earlierReceipt<TestClockReceipt>(client, accountId, request.commandId, 'advance_test_clock', payload);
@@ -106,7 +112,7 @@ export async function resetTestProject(pool: Pool, input: { accountId: string; r
   const { accountId, request, now } = input;
   const { projectId } = request;
   return inTransaction(pool, async (client) => {
-    const account = await lockTestAccount(client, accountId);
+    const account = await lockTestAccount(client, accountId, request.commandId, 'SHARE');
     if (!account) return { kind: 'not_allowed' };
     const payload = { projectId };
     const earlier = await earlierReceipt<TestProjectResetReceipt>(client, accountId, request.commandId, 'reset_test_project', payload);
