@@ -178,7 +178,8 @@ async function project(account: Account, topic: string, url?: string, options: {
   const projectId = await readyProject(account, topic);
   if (url) {
     if (options.token) await account.client.saveGitCredential({ sourceId: projectId, origin: new URL(url).origin, token: options.token });
-    await account.client.importRepository(projectId, { commandId: newCommandId(), url, ...(options.private ? { private: true } : {}) });
+    // An HTTPS import without a reference waits for the learner's choice (G03, `awaiting_reference`): the fixtures publish `main`.
+    await account.client.importRepository(projectId, { commandId: newCommandId(), url, ...(url.startsWith('https:') ? { reference: 'main' } : {}), ...(options.private ? { private: true } : {}) });
     if (options.expectCompleted !== false) await expect.poll(async () => (await account.client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
   }
   const activation = await account.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
