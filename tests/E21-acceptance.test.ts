@@ -325,6 +325,8 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     // Clarification on the open exercise (Tutor `explain`): counted on the item. IPOTESI: ammesso a scelta multipla.
     await client.askExerciseClarification(poolProject, { commandId: newCommandId(), exerciseId: pendingId, question: 'Cosa si intende per corrispondenza?', draft: '' });
     await expect.poll(async () => (await client.getTesterPoolDiagnostics(poolProject)).items.reduce((sum, item) => sum + item.clarifications.count, 0), { timeout: 60_000 }).toBeGreaterThan(0);
+    // The answer is refused while a clarification is still being answered: wait for the Tutor's explanation first.
+    await expect.poll(async () => (await client.getExercise(poolProject, pendingId)).clarifications?.map(({ status }) => status), { timeout: 60_000 }).toEqual(['explained']);
     await client.submitExerciseAnswer(poolProject, { commandId: newCommandId(), exerciseId: pendingId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
     await expect.poll(async () => (await client.getExercise(poolProject, pendingId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
     await client.closeExerciseDifficulty(poolProject, { commandId: newCommandId(), exerciseId: pendingId, choice: 'effortful' });
