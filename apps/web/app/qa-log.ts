@@ -98,12 +98,13 @@ export function testClockEntry(receipt: TestClockReceipt): QaEntry {
 export const RESET_WORDS: Readonly<Record<TestProjectResetReceipt['removed'][number], string>> = {
   exercises: 'esercizi', evidences: 'evidenze', evaluations: 'valutazioni', sessions: 'sessioni',
   conversation: 'conversazione', memory: 'memoria', review_plans: 'piani di review', elo: 'Elo', artifacts: 'artefatti', open_jobs: 'lavori aperti',
-  simulations: 'simulazioni armate',
+  simulations: 'simulazioni armate', reference_cases: 'casi di riferimento', test_out: 'test-out', pretest: 'pretest', summaries: 'riassunti',
 };
 
-/** I23: what a reset removed and the state it restored, in words. */
+/** I23: what a reset removed (with how many rows) and the state it restored, in words. */
 export function resetReportText(receipt: TestProjectResetReceipt): string {
-  return `Progetto ${receipt.projectId} azzerato: rimossi ${receipt.removed.map((entry) => RESET_WORDS[entry]).join(', ')}. Stato iniziale: roadmap approvata (versione ${receipt.roadmapVersion}), con obiettivo, performance, repository ed esercizi già preparati.`;
+  const removed = receipt.removed.length > 0 ? receipt.removed.map((entry) => `${RESET_WORDS[entry]} (${receipt.removedCounts[entry]})`).join(', ') : 'nulla';
+  return `Progetto ${receipt.projectId} azzerato: rimossi ${removed}. Stato iniziale: roadmap approvata (versione ${receipt.roadmapVersion}), con obiettivo, performance, repository ed esercizi già preparati. La spesa del provider resta registrata (${receipt.providerAttemptsKept} invocazioni conservate senza contenuti).`;
 }
 
 export function resetEntry(receipt: TestProjectResetReceipt): QaEntry {

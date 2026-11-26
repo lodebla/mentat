@@ -1222,8 +1222,8 @@ export const TutorTraceSchema = Type.Object({
     startedAt: IsoDateTimeSchema,
     completedAt: NullableIsoSchema,
     /** I23: the model configuration and the prompt revision of the turn's invocations (the report of the simulated learners names them). */
-    modelConfigId: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
-    promptVersion: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+    modelConfigId: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()])),
+    promptVersion: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()])),
     steps: Type.Array(TutorTraceStepSchema),
   }, { additionalProperties: false })),
 }, { additionalProperties: false });
@@ -1300,6 +1300,7 @@ export type TestClockReceipt = Static<typeof TestClockReceiptSchema>;
 /** I23: what a reset of a test project removes, in the receipt's words (the exercise items already admitted to the pool stay). */
 export const TEST_PROJECT_RESET_REMOVED = [
   'exercises', 'evidences', 'evaluations', 'sessions', 'conversation', 'memory', 'review_plans', 'elo', 'artifacts', 'open_jobs', 'simulations',
+  'reference_cases', 'test_out', 'pretest', 'summaries',
 ] as const;
 export type TestProjectResetRemoved = typeof TEST_PROJECT_RESET_REMOVED[number];
 
@@ -1317,7 +1318,12 @@ export const TestProjectResetReceiptSchema = Type.Object({
   status: Type.Literal('reset'),
   commandId: UuidV7Schema,
   projectId: UuidSchema,
+  /** The categories that had something to remove, in the order of `TEST_PROJECT_RESET_REMOVED`. */
   removed: Type.Array(Type.Union(TEST_PROJECT_RESET_REMOVED.map((entry) => Type.Literal(entry)))),
+  /** Rows removed per category (zero included). */
+  removedCounts: Type.Record(Type.Union(TEST_PROJECT_RESET_REMOVED.map((entry) => Type.Literal(entry))), Type.Integer({ minimum: 0 })),
+  /** Provider attempts of the removed learning kept, detached, as the instance's record of real spending. */
+  providerAttemptsKept: Type.Integer({ minimum: 0 }),
   kept: Type.Array(Type.String()),
   initialState: Type.Literal('roadmap_approved'),
   roadmapVersion: Type.Integer({ minimum: 1 }),

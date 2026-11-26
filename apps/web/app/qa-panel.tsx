@@ -323,7 +323,7 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
     </section>}
     {simulations && projectId && <section aria-label="Azzeramento del progetto" data-testid="qa-reset">
       <h3>Azzeramento del progetto</h3>
-      <p>Riporta il progetto alla roadmap approvata per ripetere un percorso: rimuove esercizi, evidenze, sessioni, conversazione, memoria, piani di review ed Elo; restano progetto, obiettivo, performance, roadmap e repository. Nessun altro progetto o account cambia.</p>
+      <p>Riporta il progetto alla roadmap approvata per ripetere un percorso: rimuove esercizi, evidenze e valutazioni, sessioni, conversazione, memoria, piani di review, Elo, casi di riferimento, test-out, pretest, riassunti, artefatti, lavori aperti e simulazioni armate; restano progetto, obiettivo, performance, roadmap, repository, esercizi già preparati e la spesa registrata del provider. Lo storico dei fatti del progetto non viene riscritto. Nessun altro progetto o account cambia.</p>
       <button type="button" data-testid="qa-reset-project" aria-expanded={resetAsked} onClick={() => { setResetAsked(true); setResetStatus(''); }}>Azzera il progetto</button>
       {resetAsked && <>
         <p>Confermi l’azzeramento? I dati rimossi non tornano.</p>

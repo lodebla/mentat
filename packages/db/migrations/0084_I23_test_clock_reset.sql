@@ -17,3 +17,12 @@ CREATE TABLE test_qa_commands (
   recorded_at timestamptz NOT NULL,
   PRIMARY KEY (account_id, command_id)
 );
+
+-- A project reset removes the learning the provider attempts belonged to, never the attempts themselves: they are the instance's record of
+-- real spending (`mentat costs`). The reset detaches them (no owner, contents emptied as technical retention does) and marks when.
+ALTER TABLE provider_attempts ADD COLUMN detached_at timestamptz;
+ALTER TABLE provider_attempts DROP CONSTRAINT provider_attempts_one_owner_check;
+ALTER TABLE provider_attempts ADD CONSTRAINT provider_attempts_one_owner_check CHECK (
+  num_nonnulls(verification_id, evaluation_run_id, performance_proposal_work_id, roadmap_generation_work_id, exercise_preparation_work_id, tutor_turn_id, artifact_id)
+    = CASE WHEN detached_at IS NULL THEN 1 ELSE 0 END
+);
