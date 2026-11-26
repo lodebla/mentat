@@ -103,7 +103,7 @@ export const RESET_WORDS: Readonly<Record<TestProjectResetReceipt['removed'][num
 
 /** I23: what a reset removed (with how many rows) and the state it restored, in words. */
 export function resetReportText(receipt: TestProjectResetReceipt): string {
-  const removed = receipt.removed.length > 0 ? receipt.removed.map((entry) => `${RESET_WORDS[entry]} (${receipt.removedCounts[entry]})`).join(', ') : 'nulla';
+  const removed = receipt.removed.length > 0 ? receipt.removed.map((entry) => `${RESET_WORDS[entry]} (${receipt.removedCounts[entry] ?? 0})`).join(', ') : 'nulla';
   return `Progetto ${receipt.projectId} azzerato: rimossi ${removed}. Stato iniziale: roadmap approvata (versione ${receipt.roadmapVersion}), con obiettivo, performance, repository ed esercizi già preparati. La spesa del provider resta registrata (${receipt.providerAttemptsKept} invocazioni conservate senza contenuti).`;
 }
 

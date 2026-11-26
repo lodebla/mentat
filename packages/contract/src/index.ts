@@ -1320,8 +1320,8 @@ export const TestProjectResetReceiptSchema = Type.Object({
   projectId: UuidSchema,
   /** The categories that had something to remove, in the order of `TEST_PROJECT_RESET_REMOVED`. */
   removed: Type.Array(Type.Union(TEST_PROJECT_RESET_REMOVED.map((entry) => Type.Literal(entry)))),
-  /** Rows removed per category (zero included). */
-  removedCounts: Type.Record(Type.Union(TEST_PROJECT_RESET_REMOVED.map((entry) => Type.Literal(entry))), Type.Integer({ minimum: 0 })),
+  /** Rows removed per category of `TEST_PROJECT_RESET_REMOVED` (zero included). */
+  removedCounts: Type.Record(Type.String(), Type.Integer({ minimum: 0 })),
   /** Provider attempts of the removed learning kept, detached, as the instance's record of real spending. */
   providerAttemptsKept: Type.Integer({ minimum: 0 }),
   kept: Type.Array(Type.String()),
