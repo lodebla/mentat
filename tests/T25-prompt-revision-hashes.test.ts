@@ -7,9 +7,10 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // before the merge. It does not judge the prompts, it only ties each recorded revision to the hash of what its model reads.
 // Each revision with the hash of what its model reads; a new revision adds a row, a recorded row never changes. Once only, in the closing
 // review of T25 (F2), the hashes of the current revisions were recorded again: the hash also took in the tools as sent and the chart rules,
-// with no change to what the models read.
+// with no change to what the models read. Before the merge of T25 the Tutor hash was recorded once more: I21 moved the feedback string of
+// the Tutor loop into a variable (packages/llm/src/tutor-agent.ts), which changes the order of the strings and not what the model reads.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
-  tutor: { 'tutor-prompt-v1': 'ecb3c68c22ccad9c' },
+  tutor: { 'tutor-prompt-v1': '4a63d3aaf5f28bac' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea' },
   exercise_generator: { 'exercise-generator-prompt-v1': 'a9a054987185f27e' },
   roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9' },
