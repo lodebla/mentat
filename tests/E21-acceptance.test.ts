@@ -322,11 +322,6 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     await expect.poll(async () => (await client.getExercise(poolProject, pendingId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
     const pending = (await client.getTesterElo(poolProject)).administrations.find(({ exerciseId }) => exerciseId === pendingId)!;
     expect(pending.state).toBe('pending');
-    // Clarification on the open exercise (Tutor `explain`): counted on the item. IPOTESI: ammesso a scelta multipla.
-    await client.askExerciseClarification(poolProject, { commandId: newCommandId(), exerciseId: pendingId, question: 'Cosa si intende per corrispondenza?', draft: '' });
-    await expect.poll(async () => (await client.getTesterPoolDiagnostics(poolProject)).items.reduce((sum, item) => sum + item.clarifications.count, 0), { timeout: 60_000 }).toBeGreaterThan(0);
-    // The answer is refused while a clarification is still being answered: wait for the Tutor's explanation first.
-    await expect.poll(async () => (await client.getExercise(poolProject, pendingId)).clarifications?.map(({ status }) => status), { timeout: 60_000 }).toEqual(['explained']);
     await client.submitExerciseAnswer(poolProject, { commandId: newCommandId(), exerciseId: pendingId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
     await expect.poll(async () => (await client.getExercise(poolProject, pendingId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
     await client.closeExerciseDifficulty(poolProject, { commandId: newCommandId(), exerciseId: pendingId, choice: 'effortful' });
@@ -340,6 +335,20 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     expect(Date.parse(updated.prediction.predictedAt)).toBeLessThanOrEqual(Date.parse(updated.updatedAt!));
     // `predictionUsedForUpdate`, when present, sits beside the original prediction and does not overwrite it.
     if (updated.predictionUsedForUpdate !== null) expect(updated.originalPrediction).toBe(pending.originalPrediction);
+
+    // Clarification on another exercise (Tutor `explain`): counted on the item. IPOTESI: ammesso a scelta multipla.
+    // An observation after a clarification does not move the rating: the update is `skipped` with its reason, never an invented point.
+    const clarifiedId = (await client.administerExercise(poolProject, { commandId: newCommandId(), targetId: 't1', level: 1 })).refs.exerciseId!;
+    await expect.poll(async () => (await client.getExercise(poolProject, clarifiedId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
+    await client.askExerciseClarification(poolProject, { commandId: newCommandId(), exerciseId: clarifiedId, question: 'Cosa si intende per corrispondenza?', draft: '' });
+    await expect.poll(async () => (await client.getTesterPoolDiagnostics(poolProject)).items.reduce((sum, item) => sum + item.clarifications.count, 0), { timeout: 60_000 }).toBeGreaterThan(0);
+    // The answer is refused while a clarification is still being answered: wait for the Tutor's explanation first.
+    await expect.poll(async () => (await client.getExercise(poolProject, clarifiedId)).clarifications?.map(({ status }) => status), { timeout: 60_000 }).toEqual(['explained']);
+    await client.submitExerciseAnswer(poolProject, { commandId: newCommandId(), exerciseId: clarifiedId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    await expect.poll(async () => (await client.getExercise(poolProject, clarifiedId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
+    await client.closeExerciseDifficulty(poolProject, { commandId: newCommandId(), exerciseId: clarifiedId, choice: 'effortful' });
+    await expect.poll(async () => (await client.getExercise(poolProject, clarifiedId)).phase, { timeout: 90_000 }).toBe('evaluated');
+    expect((await client.getTesterElo(poolProject)).administrations.find(({ exerciseId }) => exerciseId === clarifiedId)).toMatchObject({ state: 'skipped', reason: 'after_clarification' });
 
     // Administrations until the trap has 3 valid evidences and its medium-band peers have some: always option «o1».
     const statuses: string[] = [];
