@@ -4,7 +4,9 @@ import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import next from 'next';
-import { beginWebShutdown, closeRuntime, getRuntime, isWebDraining } from './lib/runtime.js';
+import { startRuntimeHeartbeat } from '@mentat/db';
+import { knownMigrations, waitForCompatibleSchema } from '../../../packages/db/src/migrations.js';
+import { beginWebShutdown, closeRuntime, getRuntime, isWebDraining, setKnownMigrations } from './lib/runtime.js';
 
 const appDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dev = process.env.NODE_ENV !== 'production';
@@ -13,8 +15,14 @@ const app = next({
   dir: appDirectory,
 });
 
+// F24: an older schema waits for `mentat update`, a newer one is fatal: the web app never serves the contracts of another version.
+if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
+await waitForCompatibleSchema(process.env.DATABASE_URL, { process: 'web app' });
+setKnownMigrations(knownMigrations());
 await app.prepare();
-await getRuntime();
+const webRuntime = await getRuntime();
+// The heartbeat of this version, which `mentat update` reads before migrating.
+const heartbeat = await startRuntimeHeartbeat(webRuntime.database.pool, { kind: 'web', version: webRuntime.build.version, now: () => webRuntime.clock.now() });
 
 const requestHandler = app.getRequestHandler();
 const server = createServer((request, response) => {
@@ -83,6 +91,7 @@ const shutdown = () => {
       console.error('Next application did not close cleanly:', error);
       process.exitCode = 1;
     }
+    await heartbeat.stop().catch(() => undefined);
     try {
       await closeRuntime();
     } catch (error) {
