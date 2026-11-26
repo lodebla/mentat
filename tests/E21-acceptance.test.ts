@@ -201,8 +201,12 @@ async function project(owner: Account, topic: string, preparations: { targetId: 
   return projectId;
 }
 
-/** One administration chosen by the code, answered with option «o1»; returns the item and outcome. */
+/**
+ * One administration chosen by the code, answered with option «o1»; returns the item and outcome. The injected clock moves one minute first: the
+ * selection rotates by the instant of the last answer, and a frozen clock would tie every item and break the tie by id.
+ */
 async function administerChoice(owner: Account, projectId: string): Promise<{ exerciseId: string; itemId: string; outcome: string }> {
+  nowMs += 60_000;
   const { client } = owner;
   const exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 })).refs.exerciseId!;
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
