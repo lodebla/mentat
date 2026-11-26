@@ -85,7 +85,7 @@ export async function ensureSummary(input: EnsureSummaryInput): Promise<SummaryR
   if (early.fold.length === 0) return { summary: await confirmSummary(input.pool, early.previous), outcome: 'current' };
   // The lock lives on a connection of its own, outside the pool: the generation that holds it needs pooled connections, and a lock
   // holder waiting for one while others hold theirs waiting for the lock would never finish.
-  const release = await lockOutsidePool(input.pool, summaryLockKey(input.projectId, input.kind, input.kind === 'chat' ? null : input.sessionId));
+  const release = await lockOutsidePool(input.pool, summaryLockKey(input.projectId, input.kind, input.kind === 'chat' ? null : input.sessionId), input.signal);
   try {
     return await refreshSummary(input);
   } finally {
@@ -202,7 +202,7 @@ const summaryLockKey = (projectId: string, kind: EnsureSummaryInput['kind'], ses
  */
 export async function settleContinuity(input: SummaryRuntime & { accountId: string; projectId: string; sessionId: string }): Promise<StoredSummary | null> {
   const { pool } = input;
-  const release = await lockOutsidePool(pool, summaryLockKey(input.projectId, 'continuity', input.sessionId));
+  const release = await lockOutsidePool(pool, summaryLockKey(input.projectId, 'continuity', input.sessionId), input.signal);
   try {
     const owed = await pool.query('SELECT 1 FROM continuity_summary_requests WHERE session_id=$1', [input.sessionId]);
     if (owed.rowCount) {
