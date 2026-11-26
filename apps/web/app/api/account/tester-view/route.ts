@@ -12,6 +12,8 @@ interface TesterViewContext {
   readonly runtime: WebRuntime;
   readonly accountId: string;
   readonly active: boolean;
+  /** The account is a test account (I21): set at its creation, never changed. */
+  readonly isTest: boolean;
 }
 
 async function authorizeTesterView(request: Request): Promise<TesterViewContext | Response> {
@@ -22,8 +24,9 @@ async function authorizeTesterView(request: Request): Promise<TesterViewContext 
   const account = await runtimeState.database.pool.query<{
     tester_view_enabled: boolean;
     tester_view_active: boolean;
+    is_test: boolean;
   }>(
-    'SELECT tester_view_enabled, tester_view_active FROM accounts WHERE id = $1',
+    'SELECT tester_view_enabled, tester_view_active, is_test FROM accounts WHERE id = $1',
     [session.accountId],
   );
   const owner = account.rows[0];
@@ -37,7 +40,7 @@ async function authorizeTesterView(request: Request): Promise<TesterViewContext 
     return errorResponse('not_found', 'Tester view not found.', 404);
   }
 
-  return { runtime: runtimeState, accountId: session.accountId, active: owner.tester_view_active };
+  return { runtime: runtimeState, accountId: session.accountId, active: owner.tester_view_active, isTest: owner.is_test };
 }
 
 async function testerViewResponse(context: TesterViewContext, active = context.active): Promise<Response> {
@@ -45,6 +48,7 @@ async function testerViewResponse(context: TesterViewContext, active = context.a
     ? {
         enabled: true,
         active: true,
+        ...(context.isTest ? { simulations: true as const } : {}),
         panel: {
           phase: 'projects',
           screen: '/',

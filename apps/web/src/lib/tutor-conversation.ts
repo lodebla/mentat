@@ -11,11 +11,12 @@ import { configurationUnavailability, observationForError, readProviderSecrets }
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
-import { readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput } from '@mentat/db';
+import { readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { REPHRASE_LABELS, reviewConversationScope, type RephraseChoice } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
 import { tutorConversationContext, withoutInactiveSources } from './tutor-context';
-import { summarizeArtifactSpec } from '@mentat/llm';
+import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
+import type { ProviderSimulationOutcome } from '@mentat/contract';
 import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
 
 /** What the Tutor is told when the code refuses an `exercise` action: the reason, and what it may do instead. */
@@ -334,7 +335,12 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }).catch((error: unknown) => { partialSaveError = error; });
       return partialSave;
     };
-    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(), onInvocationStart: async () => {
+    // I21: the prompt goes into the trace of the first invocation of each run of the agent; a QA simulation armed on a test account takes the
+    // place of the provider call of the invocation that takes it, which then follows the path of the real outcome.
+    let promptPending = true;
+    let simulated: ProviderSimulationOutcome | null = null;
+    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
+      fetch: (...args: Parameters<typeof fetch>) => (simulated ? simulatedProviderFetch(simulated) : fetch)(...args), onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
@@ -346,12 +352,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       start = performance.now();
       firstTokenMs = null;
       await pool.query("INSERT INTO provider_attempts (id, tutor_turn_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance) VALUES ($1,$2,$2,$2,$3,'tutor',$4,'sending',$5,'unknown')", [attemptId, turnId, record.modelConfigId, attemptNumber, runtime.clock.now()]);
+      simulated = await takeProviderSimulation(pool, { projectId: turn.project_id, role: 'tutor', providerAttemptId: attemptId, now: runtime.clock.now() });
       partialText = '';
       persistedText = '';
       partialSaveTimer = setInterval(() => void savePartialText(), limits.tutorPartialSaveMs);
     }, onFirstToken: async () => { firstTokenMs = Math.round(performance.now() - start); turnFirstTokenMs ??= Math.round(performance.now() - turnStart); }, onProvisional: async (text) => {
       partialText = text;
-    }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs, rejectionReason, transportErrorCode) => {
+    }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs, rejectionReason, transportErrorCode, refusal) => {
       clearInterval(partialSaveTimer);
       await savePartialText();
       if (partialSaveError) throw partialSaveError;
@@ -367,9 +374,14 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments } : null;
       // A stop by Mentat keeps why as a code the technical retention never clears (I12): the silence ceiling or a cancellation.
       const stopReason = message.stopReason !== 'aborted' ? null : cancellation.signal.aborted ? 'cancelled' : 'silence';
-      const attemptUpdate = "UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, stop_reason=$18, raw_output=$19::jsonb WHERE id=$1 AND status='sending'";
+      const trace = tutorTraceSteps({
+        message, known: [secrets.apiKey, secrets.endpoint], ...(refusal ? { refusal } : {}),
+        ...(promptPending ? { prompt: describeTutorPrompt({ modelConfigId: record.modelConfigId, mode, consecutiveExplains, internalReads, context: confirmedReads.length ? { ...context, confirmedReads } : context }) } : {}),
+      });
+      promptPending = false;
+      const attemptUpdate = "UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, stop_reason=$18, trace=$19::jsonb, raw_output=$20::jsonb WHERE id=$1 AND status='sending'";
       // raw_output stays the last value: a reply quoting a learner request replaces it below.
-      const attemptValues = [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted && !failed, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs, stopReason, output === null ? null : JSON.stringify(output)];
+      const attemptValues = [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted && !failed, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs, stopReason, JSON.stringify(trace), output === null ? null : JSON.stringify(output)];
       if (output && 'learnerRequest' in output.args) {
         // The reply keeps the quote of the request only if it is still written: checked and saved under the lock of erase and of the turn's validity.
         const saving = await pool.connect();
@@ -386,7 +398,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       technical.cacheRead += observed?.cacheRead ?? 0;
       technical.cacheWrite += observed?.cacheWrite ?? 0;
       if (cost.usd !== null) { technical.usd += cost.usd; technical.knownCost = true; }
-      if (failed) technical.errors++;
+      // A simulated fault is counted among the simulations (I21), never as a fault of the provider.
+      if (failed) technical.errors += simulated ? 0 : 1;
       else if (!accepted) technical.discards++;
       if (!accepted) await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
       if (failed && attemptId) await recordTutorInterruption(pool, turnId, attemptId, runtime.clock.now());
@@ -394,6 +407,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     let action: TutorAgentAction;
     for (;;) {
       try {
+        promptPending = true;
         action = await invoke();
         break;
       } catch (error) {

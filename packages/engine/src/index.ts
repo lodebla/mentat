@@ -306,3 +306,4 @@ export { minimizePersonalData, minimizePersonalDataIn } from './personal-data';
 export type { PersonalDataOptions } from './personal-data';
 export { QUALITY_RECORD_KINDS, integerRevision, qualityReport } from './quality-telemetry';
 export type { QualityFact, QualityItem, QualityRecord, QualityRecordKind, QualityReport, QualityReportInput, QualityTarget } from './quality-telemetry';
+export { REDACTED, hideTexts, redactSecrets } from './trace-redaction';

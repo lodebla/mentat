@@ -9,3 +9,5 @@ export * from './tutor-agent';
 export * from './clarification-agent';
 export * from './solver-tool';
 export * from './role-verification';
+export * from './provider-simulation';
+export * from './tutor-trace';

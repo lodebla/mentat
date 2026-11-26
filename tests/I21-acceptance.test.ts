@@ -296,7 +296,7 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     const endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
     const apiKeyCredentialId = credentials.find(({ kind }) => kind === 'provider_api_key')!.credentialId;
     for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer'], ['tutor', 'tutor']] as const) {
-      await admin.client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId,
+      await admin.client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: role === 'tutor' ? 'api_key' : 'local', model, endpointCredentialId,
         apiKeyCredentialId: role === 'tutor' ? apiKeyCredentialId : null, parameters: {} });
     }
     for (const [learner, isTest] of [[ada, true], [bruno, false]] as const) {
@@ -410,7 +410,7 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     const real = await simulate(bruno, brunoStudy.projectId, 'tutor', 'quota_exhausted');
     expect(real.status).toBe(403);
     // IPOTESI: codice d'errore del rifiuto.
-    expect(await real.json()).toMatchObject({ error: { code: 'simulation_not_allowed' } });
+    expect(await real.json()).toMatchObject({ error: 'simulation_not_allowed' });
     // The test account needs ownership, enablement and the view on.
     expect([403, 404]).toContain((await simulate(ada, brunoStudy.projectId, 'tutor', 'quota_exhausted')).status);
     await ada.client.setTesterView({ active: false });
