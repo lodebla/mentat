@@ -22,6 +22,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -193,7 +194,7 @@ async function project(owner: Account, topic: string, preparations: { targetId: 
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version! });
-  const receipts = [];
+  const receipts: AcceptedReceipt[] = [];
   for (const preparation of preparations) receipts.push(await client.prepareExercise(projectId, { commandId: newCommandId(), ...preparation }));
   await expect.poll(async () => {
     const snapshot = await client.getProject(projectId);
