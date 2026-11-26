@@ -46,10 +46,11 @@ export async function readTesterPoolDiagnostics(pool: Pool, accountId: string, p
     const retirements = new Map((await client.query<{ item_id: string; reason: 'revision_changed' | 'contested' | 'manual' | 'source_archived'; note: string | null; retired_at: Date; new_revision: string | null }>(
       'SELECT item_id, reason, note, retired_at, new_revision FROM exercise_item_retirements WHERE project_id = $1', [projectId])).rows.map((row) => [row.item_id, row]));
 
-    // Evidence that counts is the one nothing has contested; what a retired item keeps is the same evidence: retiring never excludes any.
+    // Evidence that counts is the active one (spec Esercizi, «Osservazioni escluse»): not contested, not invalidated, not given after a clarification (E11:
+    // practice, without a measure). What a retired item keeps is the same evidence: retiring never excludes any.
     const evidence = await readProjectEvidence(client, projectId);
     const validity = await readEvidenceValidity(client, projectId, evidence);
-    const valid = evidence.filter((entry) => (validity.get(entry.id) ?? 'active') === 'active');
+    const valid = evidence.filter((entry) => (validity.get(entry.id) ?? 'active') === 'active' && !entry.afterClarification);
     const evidencesOf = new Map<string, typeof valid>();
     for (const entry of valid) evidencesOf.set(entry.poolItemId, [...(evidencesOf.get(entry.poolItemId) ?? []), entry]);
     const errors = valid.filter((entry) => entry.verdict !== 'pass').map((entry): ErrorEvidence => ({ itemId: entry.poolItemId, targetId: entry.targetId, targetRevision: entry.targetRevision, answeredAt: Date.parse(entry.answeredAt) }));

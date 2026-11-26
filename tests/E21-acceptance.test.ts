@@ -270,7 +270,7 @@ async function exportOf(owner: Account): Promise<{ category: (id: string) => { r
   };
 }
 
-const RESERVED = /passRateGap|requestedOpenings|originalPrediction|predictionUsedForUpdate|ratingBefore|activeEvidenceIds|"trace"|"signal"/;
+const RESERVED = /passRateGap|requestedOpenings|originalPrediction|predictionUsedForUpdate|ratingBefore|activeEvidenceIds|"trace"|"signal"|solverFeedback|hidden_until_answer/;
 
 describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, verifica QA da superfici pubbliche', () => {
   let poolProject = '';
@@ -330,6 +330,21 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     await expect.poll(async () => (await client.getExercise(poolProject, pendingId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
     const pending = (await client.getTesterElo(poolProject)).administrations.find(({ exerciseId }) => exerciseId === pendingId)!;
     expect(pending.state).toBe('pending');
+    // Preparation trace (spec «Traccia di preparazione»): before the answer, structure only; never the draft, the solver, the rationale or the final version.
+    const pendingView = await client.getExercise(poolProject, pendingId);
+    const pendingItem = pendingView.item!.itemId;
+    const hiddenTrace = (await client.getTesterPreparations(poolProject)).preparations.find(({ itemId }) => itemId === pendingItem)!;
+    expect(hiddenTrace).toMatchObject({ status: 'admitted', content: 'hidden_until_answer', targetId: 't1', level: 1, checks: { initial: { valid: true }, final: { valid: true } }, decision: { decision: 'keep', unresolvedSubstantialIssue: false } });
+    for (const field of ['draft', 'solverInput', 'solverFeedback', 'finalItem'] as const) expect(hiddenTrace, field).not.toHaveProperty(field);
+    expect(hiddenTrace.decision).not.toHaveProperty('rationale');
+    expect(JSON.stringify(hiddenTrace)).not.toMatch(/LEFT JOIN|INNER JOIN|"correct"|Quale join|E21-TRAPPOLA|Il risolutore concorda/);
+    // Steps with versions of models and prompts, the code's verdict on each output, and costs with provenance.
+    expect(hiddenTrace.invocations.map(({ role }) => role)).toEqual(['exercise_generator', 'solver', 'exercise_generator']);
+    for (const invocation of hiddenTrace.invocations) {
+      expect(invocation).toMatchObject({ status: 'received', validation: 'accepted', model: invocation.role === 'solver' ? 'solver' : 'generator', promptVersion: expect.any(String) });
+      expect(['provider_reported', 'catalog_estimate', 'subscription_equivalent', 'not_executed', 'unavailable', 'unknown']).toContain(invocation.cost.provenance);
+    }
+    expect(hiddenTrace.cost.calls).toBe(3);
     await client.submitExerciseAnswer(poolProject, { commandId: newCommandId(), exerciseId: pendingId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
     await expect.poll(async () => (await client.getExercise(poolProject, pendingId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
     await client.closeExerciseDifficulty(poolProject, { commandId: newCommandId(), exerciseId: pendingId, choice: 'effortful' });
@@ -343,6 +358,12 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     expect(Date.parse(updated.prediction.predictedAt)).toBeLessThanOrEqual(Date.parse(updated.updatedAt!));
     // `predictionUsedForUpdate`, when present, sits beside the original prediction and does not overwrite it.
     if (updated.predictionUsedForUpdate !== null) expect(updated.originalPrediction).toBe(pending.originalPrediction);
+    // After the answer the trace is complete: initial draft, the solver's actual input and feedback, the generator's decision with its rationale, the final version.
+    const trace = (await client.getTesterPreparations(poolProject)).preparations.find(({ itemId }) => itemId === pendingItem)!;
+    expect(trace).toMatchObject({ workId: hiddenTrace.workId, content: 'available', decision: { decision: 'keep', rationale: 'Il risolutore concorda.' }, solverFeedback: { answer: 'LEFT JOIN' }, finalItem: { itemId: pendingItem } });
+    expect(trace.draft).toMatchObject({ prompt: pendingView.item!.prompt });
+    expect(trace.solverInput).toEqual(expect.any(Object));
+    expect(JSON.stringify(trace.solverInput)).not.toContain('"correct"');
 
     // Clarification on another exercise (Tutor `explain`): counted on the item. IPOTESI: ammesso a scelta multipla.
     // An observation after a clarification does not move the rating: the update is `skipped` with its reason, never an invented point.
@@ -357,6 +378,12 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     await client.closeExerciseDifficulty(poolProject, { commandId: newCommandId(), exerciseId: clarifiedId, choice: 'effortful' });
     await expect.poll(async () => (await client.getExercise(poolProject, clarifiedId)).phase, { timeout: 90_000 }).toBe('evaluated');
     expect((await client.getTesterElo(poolProject)).administrations.find(({ exerciseId }) => exerciseId === clarifiedId)).toMatchObject({ state: 'skipped', reason: 'after_clarification' });
+    // Eligible evidences of the signals are the active ones: the one given after the clarification is practice, out of the sample (spec «Osservazioni escluse»).
+    const pendingEvidence = (await client.getExercise(poolProject, pendingId)) as { evidence?: { evidenceId: string } };
+    const clarifiedEvidence = (await client.getExercise(poolProject, clarifiedId)) as { evidence?: { evidenceId: string } };
+    const sampled = (await client.getTesterPoolDiagnostics(poolProject)).items.flatMap(({ activeEvidenceIds }) => activeEvidenceIds);
+    expect(sampled).toContain(pendingEvidence.evidence!.evidenceId);
+    expect(sampled).not.toContain(clarifiedEvidence.evidence!.evidenceId);
 
     // Administrations until the trap has 3 valid evidences and its medium-band peers have some: always option «o1».
     const statuses: string[] = [];
@@ -428,8 +455,23 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     expect(operations.administrations.find(({ exerciseId }) => exerciseId === pendingId)?.cycles.length ?? 0).toBeGreaterThan(0);
     const costs = await raw(ada, `/api/projects/${poolProject}/costs`);
     expect(costs.status).toBe(200);
-    // IPOTESI: la provenienza compare come parola chiave per ogni ruolo (I09: comunicato, stima di catalogo, consumo equivalente, senza costo noto).
-    expect(await costs.text()).toMatch(/provenance|source/i);
+    // Every call carries its provenance (I09: reported, catalogue estimate, equivalent consumption, not executed, without a known cost); the preparation's calls are outside the sessions.
+    type CostPart = { calls: number; byProvenance: Record<string, number>; callList: { role: string; provenance: string }[] };
+    const costView = await costs.json() as { sessions: CostPart[]; outsideSessions: CostPart };
+    const parts = [...costView.sessions, costView.outsideSessions];
+    for (const part of parts) {
+      expect(Object.values(part.byProvenance).reduce((sum, count) => sum + count, 0)).toBe(part.calls);
+      for (const call of part.callList) expect(['provider_reported', 'catalog_estimate', 'subscription_equivalent', 'not_executed', 'unavailable', 'unknown']).toContain(call.provenance);
+    }
+    expect(costView.outsideSessions.callList.some(({ role }) => role === 'exercise_generator')).toBe(true);
+    expect(costView.outsideSessions.callList.some(({ role }) => role === 'solver')).toBe(true);
+
+    // The traces are the owner's tester view: another account reads nothing, and the owner reads nothing with the view off.
+    expect((await raw(bruno, `/api/projects/${poolProject}/tester/preparations`)).status).toBe(404);
+    await client.setTesterView({ active: false });
+    expect((await raw(ada, `/api/projects/${poolProject}/tester/preparations`)).status).toBe(403);
+    await client.setTesterView({ active: true });
+    expect((await client.getTesterPreparations(poolProject)).preparations.length).toBeGreaterThan(0);
   }, 1_500_000);
 
   it('guasto simulato su account di prova: «Valutazione non disponibile» senza evidenza, riprova; effetti verificati con POST, SSE e snapshot', async () => {
@@ -540,7 +582,8 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     const exerciseId = eloBefore.administrations[0]!.exerciseId;
     for (const path of [
       `/api/projects/${poolProject}/exercises/${exerciseId}`, `/api/projects/${poolProject}/tester/pool-diagnostics`, `/api/projects/${poolProject}/tester/elo`,
-      `/api/projects/${poolProject}/tester/selections`, `/api/projects/${poolProject}/tester/operations`, `/api/projects/${poolProject}/costs`, `/api/projects/${poolProject}`,
+      `/api/projects/${poolProject}/tester/selections`, `/api/projects/${poolProject}/tester/operations`, `/api/projects/${poolProject}/tester/preparations`, `/api/projects/${poolProject}/costs`,
+      `/api/projects/${poolProject}`,
     ]) expect([403, 404], path).toContain((await raw(admin, path)).status);
     const adminText = JSON.stringify([await admin.client.listAccounts(), await admin.client.getAdminDiagnostics()]);
     for (const secret of [trapId, exerciseId, 'E21-RISPOSTA-APERTA', TRAP_PROMPT]) expect(adminText).not.toContain(secret);

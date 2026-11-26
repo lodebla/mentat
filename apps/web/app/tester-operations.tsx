@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { OperationsLatency, OperationsTechnicalProblem, ProjectSnapshot, TechnicalDetails, TesterOperationsView } from '@mentat/contract';
+import type { OperationsLatency, OperationsTechnicalProblem, PreparationCheck, PreparationTrace, ProjectSnapshot, TechnicalDetails, TesterOperationsView } from '@mentat/contract';
 import type { MentatClient } from '@mentat/sdk';
 
 const phaseText: Record<OperationsLatency['phase'], string> = {
@@ -29,15 +29,21 @@ const time = (value: string | null) => value === null ? 'non ancora' : new Date(
 const technicalText: Record<TechnicalDetails, string> = {
   available: 'disponibili', expired: 'registro tecnico non disponibile: scaduto dopo 90 giorni', none: 'nessun registro tecnico: nessuna invocazione del modello',
 };
+const preparationStatusText: Record<PreparationTrace['status'], string> = { pending: 'in corso', admitted: 'ammesso nel pool', hold: 'trattenuto fuori dal pool', failed: 'non riuscito' };
+const checkText = (check: PreparationCheck | null) => check === null ? 'non eseguiti'
+  : `${check.valid ? 'superati' : `non superati (${check.errors.length} ${check.errors.length === 1 ? 'errore' : 'errori'})`}${check.matches === false ? ', non corrisponde' : ''}${check.artifactFailures > 0 ? `, ${check.artifactFailures} artefatti non validi` : ''}`;
+const usd = (value: number | null) => value === null ? 'costo non noto' : `${value.toLocaleString('it-IT', { maximumFractionDigits: 6 })} USD`;
 
 /**
  * I12: the operations of the project as its owner reads them in the tester view: waits with median, p95 and sample size, provider refusals, jobs,
  * evaluation cycles and invocations, Tutor corrections and missing summaries, artifact checks, technical problems. Observations in words, with no
  * threshold, alarm or penalty, and no text of answers or code. Nothing is read until the tester asks for it («Mostra»): the surface lists every project,
- * and each reading goes through the project's whole history. «Aggiorna» reads it again.
+ * and each reading goes through the project's whole history. «Aggiorna» reads it again. E21: with them, the trace of each preparation of the pool, whose
+ * draft, solver's feedback and final version are shown only after the learner's answer to that exercise.
  */
 export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapshot; client: MentatClient }) {
   const [view, setView] = useState<TesterOperationsView | null>(null);
+  const [preparations, setPreparations] = useState<PreparationTrace[]>([]);
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
@@ -45,7 +51,8 @@ export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapsh
     if (revision === 0) return;
     let current = true;
     setFailed(false);
-    client.getTesterOperations(snapshot.projectId).then((loaded) => { if (current) setView(loaded); }).catch(() => { if (current) setFailed(true); });
+    Promise.all([client.getTesterOperations(snapshot.projectId), client.getTesterPreparations(snapshot.projectId)])
+      .then(([loaded, traces]) => { if (current) { setView(loaded); setPreparations(traces.preparations); } }).catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [client, snapshot.projectId, revision]);
   if (failed) return <p role="status">Diagnostica operativa non disponibile per {snapshot.topic}.</p>;
@@ -106,6 +113,26 @@ export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapsh
     {view.artifactGenerations.length > 0 && <ul aria-label="Generazione degli artefatti">
       {view.artifactGenerations.map((generation) => <li key={generation.artifactId}>
         Artefatto <code>{generation.artifactId}</code>: {generation.attempts} tentativi, {generation.tokens} token, {generation.generatorMs} ms del generatore{generation.fallback ? ', concluso con il ripiego finale' : ''}.
+      </li>)}
+    </ul>}
+    {preparations.length > 0 && <ul aria-label="Tracce di preparazione degli esercizi">
+      {preparations.map((trace) => <li key={trace.workId} data-testid={`operations-preparation-${trace.workId}`}>
+        Preparazione <code>{trace.workId}</code> ({trace.targetId}, revisione {trace.targetRevision}, livello {trace.level}{trace.requestedBand ? `, fascia ${trace.requestedBand}` : ''}, {trace.priority === 'interactive' ? 'interattiva' : 'in background'}):
+        {' '}{preparationStatusText[trace.status]}{trace.itemId ? <>, esercizio <code>{trace.itemId}</code></> : null}{trace.failure ? ` (${trace.failure})` : ''}; policy {trace.policyVersion}.
+        {' '}Controlli della bozza: {checkText(trace.checks.initial)}; della versione finale: {checkText(trace.checks.final)}.
+        {' '}{trace.decision ? `Decisione del generatore: ${trace.decision.decision}${trace.decision.unresolvedSubstantialIssue ? ', problema sostanziale irrisolto' : ''}.` : 'Nessuna decisione del generatore.'}
+        {' '}Costo: {usd(trace.cost.knownUsd)} su {trace.cost.calls} {trace.cost.calls === 1 ? 'invocazione' : 'invocazioni'}{trace.cost.callsWithoutKnownCost > 0 ? `, ${trace.cost.callsWithoutKnownCost} senza costo noto` : ''}.
+        <ol>{trace.invocations.map((invocation) => <li key={invocation.providerAttemptId}>
+          {invocation.role}, modello {invocation.model ?? 'non registrato'}, prompt {invocation.promptVersion ?? 'non registrato'}: {invocationText[invocation.status] ?? invocation.status}
+          {invocation.cause ? ` (${invocation.cause})` : ''}{invocation.unavailability ? ` (${invocation.unavailability})` : ''}{invocation.validation ? `, output ${invocation.validation === 'accepted' ? 'accettato' : invocation.validation === 'refused' ? 'rifiutato' : 'in verifica'}` : ''},
+          {' '}{usd(invocation.cost.usd)} ({invocation.cost.provenance}){invocation.simulated ? ', simulata' : ''}.
+        </li>)}</ol>
+        {trace.content === 'hidden_until_answer'
+          ? <p>Bozza, risolutore, motivazione e versione finale si leggono dopo la tua risposta a questo esercizio: contengono soluzione e criteri.</p>
+          : <details><summary>Bozza, risolutore, motivazione e versione finale</summary>
+            {trace.decision?.rationale ? <p>Motivazione del generatore: {trace.decision.rationale}</p> : null}
+            <pre data-testid={`operations-preparation-content-${trace.workId}`}>{JSON.stringify({ draft: trace.draft, solverInput: trace.solverInput, solverFeedback: trace.solverFeedback, finalItem: trace.finalItem }, null, 2)}</pre>
+          </details>}
       </li>)}
     </ul>}
   </section>;
