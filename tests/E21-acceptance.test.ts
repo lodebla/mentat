@@ -57,8 +57,7 @@ function streamCall(response: ServerResponse, model: string, name: string, args:
 
 /**
  * Items of «t1» at level 1: the first draft is the trap, a medium-band item whose right option is not the one the learner always picks.
- * The second is the only «hard» item, with no peer in its band. All others are ordinary medium-band items: the pool starts with one, so that the
- * selection (which excludes the last item and, with the frozen test clock, breaks the least-recent tie by id) alternates trap and peer.
+ * The second is the only «hard» item, with no peer in its band. All others are ordinary medium-band items.
  * Items of «t2» at level 2 are open answers, graded by the Reviewer.
  */
 function draftFor(preparation: { itemId: string; targetId?: string; level?: number }): object {
@@ -202,8 +201,13 @@ async function project(owner: Account, topic: string, preparations: { targetId: 
   return projectId;
 }
 
-/** One administration chosen by the code, answered with option «o1»; returns the item and outcome. */
+/**
+ * One administration chosen by the code, answered with option «o1»; returns the item and outcome. The test clock is fixed while the services run
+ * (read at start), and the selection rotates by the instant of the last answer: a frozen clock ties every item and breaks the tie by id. So each
+ * administration happens one minute after the previous one, as a learner's would.
+ */
 async function administerChoice(owner: Account, projectId: string): Promise<{ exerciseId: string; itemId: string; outcome: string }> {
+  await travelTo(nowMs + 60_000);
   const { client } = owner;
   const exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 })).refs.exerciseId!;
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
@@ -359,6 +363,7 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
       statuses.push(`${trap.signal?.evidences}:${trap.signal?.passRateGap.status}`);
       if ((trap.signal?.evidences ?? 0) >= 3 && (trap.signal?.peers.evidences ?? 0) >= 3) break;
       const { itemId, outcome } = await administerChoice(ada, poolProject);
+      console.log('E21DEBUG', round, itemId === trapId ? 'TRAP' : itemId === hardId ? 'HARD' : itemId, outcome, JSON.stringify(read.items.map((item) => [item.itemId.slice(0, 8), item.band, item.signal?.evidences, item.activeEvidenceIds.length])));
       // IPOTESI: con «o1» la trappola fallisce e gli altri item passano.
       expect(outcome).toBe(itemId === trapId ? 'fail' : 'pass');
     }
