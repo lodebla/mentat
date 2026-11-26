@@ -1087,6 +1087,8 @@ export const OperationsJobSchema = Type.Object({
   finishedAt: NullableIsoSchema,
   outcome: OperationalCodeSchema,
   interruptionReason: NullableCodeSchema,
+  /** I21: the job took a QA simulation of a provider outcome; absent on real work. */
+  simulated: Type.Optional(Type.Literal(true)),
 }, { additionalProperties: false });
 
 export const OperationsInvocationSchema = Type.Object({
@@ -1097,6 +1099,8 @@ export const OperationsInvocationSchema = Type.Object({
   cause: NullableCodeSchema,
   startedAt: IsoDateTimeSchema,
   durationMs: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
+  /** I21: a QA simulation replaced the provider call; absent on real invocations. */
+  simulated: Type.Optional(Type.Literal(true)),
 }, { additionalProperties: false });
 
 /** The evaluation cycles of one administration («Riprova valutazione» opens a new one), each with its invocations. */
@@ -1122,6 +1126,8 @@ export const OperationsTurnSchema = Type.Object({
   corrections: Type.Array(Type.Object({ providerAttemptId: UuidSchema, reason: OperationalCodeSchema, modelConfigId: Type.String({ minLength: 1 }) }, { additionalProperties: false })),
   /** On the last turn of a session left for another node when its continuity summary could not be written. */
   continuitySummaryMissing: Type.Boolean(),
+  /** I21: an invocation of the turn was a QA simulation; absent on real turns. */
+  simulated: Type.Optional(Type.Literal(true)),
 }, { additionalProperties: false });
 
 export const OperationsArtifactCheckSchema = Type.Object({
@@ -1153,6 +1159,8 @@ export const OperationsTechnicalProblemSchema = Type.Object({
   /** The work item, or the Tutor turn, it interrupted. */
   workId: UuidSchema,
   reason: NullableCodeSchema,
+  /** I21: caused by a QA simulation; absent on real problems. */
+  simulated: Type.Optional(Type.Literal(true)),
 }, { additionalProperties: false });
 
 /** I12: the operations of one project as its owner reads them in the tester view (enabled and on). Metadata only: no answer, message or code. */
@@ -1173,6 +1181,80 @@ export type OperationsTurn = Static<typeof OperationsTurnSchema>;
 export type OperationsTechnicalProblem = Static<typeof OperationsTechnicalProblemSchema>;
 export type OperationsInvocation = Static<typeof OperationsInvocationSchema>;
 export type OperationsLatency = Static<typeof OperationsLatencySchema>;
+
+/** I21: one step of a Tutor invocation in the turn trace, redacted on the server; texts never carry a secret, a solution before the answer, an answer or repository code. */
+export const TutorTraceStepSchema = Type.Object({
+  kind: Type.Union([Type.Literal('prompt'), Type.Literal('tool_call'), Type.Literal('rejected_arguments'), Type.Literal('code_block'), Type.Literal('correction'), Type.Literal('raw_output')]),
+  providerAttemptId: UuidSchema,
+  /** The invocation of the turn the step belongs to, from 1. */
+  attempt: Type.Integer({ minimum: 1 }),
+  /** The tool the model called (`tool_call`) or whose call the code refused (`rejected_arguments`, `code_block`). */
+  tool: Type.Optional(Type.String({ minLength: 1 })),
+  /** The code of the refusal, block or correction. */
+  reason: Type.Optional(Type.String({ minLength: 1 })),
+  text: Type.Optional(Type.String()),
+  /** The credential the invocation used: its kind, last four characters and link date only. */
+  credential: Type.Optional(Type.Object({ kind: Type.String({ minLength: 1 }), last4: Type.String({ maxLength: 4 }), linkedAt: IsoDateTimeSchema }, { additionalProperties: false })),
+  /** A QA simulation replaced the provider call of this invocation. */
+  simulated: Type.Optional(Type.Literal(true)),
+}, { additionalProperties: false });
+
+/** I21: the trace of the Tutor's turns of one session, for the owner with the tester view enabled and on. A technical log: `expired` once its 90 days passed. */
+export const TutorTraceSchema = Type.Object({
+  projectId: UuidSchema,
+  sessionId: UuidSchema,
+  /** Some turns of the session lost their trace to the technical retention; they are not listed. */
+  expired: Type.Boolean(),
+  turns: Type.Array(Type.Object({
+    turnId: UuidSchema,
+    status: OperationalCodeSchema,
+    startedAt: IsoDateTimeSchema,
+    completedAt: NullableIsoSchema,
+    steps: Type.Array(TutorTraceStepSchema),
+  }, { additionalProperties: false })),
+}, { additionalProperties: false });
+export type TutorTrace = Static<typeof TutorTraceSchema>;
+export type TutorTraceStep = Static<typeof TutorTraceStepSchema>;
+
+export const PROVIDER_SIMULATION_OUTCOMES = ['provider_failure', 'timeout', 'quota_exhausted'] as const;
+export type ProviderSimulationOutcome = typeof PROVIDER_SIMULATION_OUTCOMES[number];
+
+/** I21: a QA simulation of a provider outcome, on a test account only (owner, tester view enabled and on). */
+export const SimulateProviderOutcomeRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  projectId: UuidSchema,
+  role: Type.Union([Type.Literal('tutor'), Type.Literal('reviewer')]),
+  outcome: Type.Union(PROVIDER_SIMULATION_OUTCOMES.map((outcome) => Type.Literal(outcome))),
+}, { additionalProperties: false });
+export type SimulateProviderOutcomeRequest = Static<typeof SimulateProviderOutcomeRequestSchema>;
+
+/** The receipt: the simulation is armed for the next `invocations` invocations of the role in the project, then everything is real again. */
+export const ProviderSimulationReceiptSchema = Type.Object({
+  status: Type.Literal('accepted'),
+  commandId: UuidV7Schema,
+  simulationId: UuidSchema,
+  outcome: Type.Union(PROVIDER_SIMULATION_OUTCOMES.map((outcome) => Type.Literal(outcome))),
+  scope: Type.Object({
+    projectId: UuidSchema,
+    role: Type.Union([Type.Literal('tutor'), Type.Literal('reviewer')]),
+    invocations: Type.Integer({ minimum: 1 }),
+  }, { additionalProperties: false }),
+  /** I21: an armed simulation that no invocation took by then is disarmed. */
+  expiresAt: Type.String({ format: 'date-time' }),
+}, { additionalProperties: false });
+export type ProviderSimulationReceipt = Static<typeof ProviderSimulationReceiptSchema>;
+
+/** I21: the simulations armed in a project (not expired, not cancelled, not used up), with what is left of each. */
+export const ArmedProviderSimulationsSchema = Type.Object({
+  armed: Type.Array(Type.Object({
+    simulationId: UuidSchema,
+    role: Type.Union([Type.Literal('tutor'), Type.Literal('reviewer')]),
+    outcome: Type.Union(PROVIDER_SIMULATION_OUTCOMES.map((outcome) => Type.Literal(outcome))),
+    remaining: Type.Integer({ minimum: 1 }),
+    expiresAt: Type.String({ format: 'date-time' }),
+  }, { additionalProperties: false })),
+}, { additionalProperties: false });
+export type ArmedProviderSimulations = Static<typeof ArmedProviderSimulationsSchema>;
 
 export const ChoosePretestRequestSchema = Type.Object({
   commandId: UuidV7Schema,
@@ -1590,6 +1672,8 @@ export const TesterViewStateSchema = Type.Object(
     enabled: Type.Literal(true),
     active: Type.Boolean(),
     panel: Type.Optional(TesterViewPanelSchema),
+    /** I21: present, with the view on, only on a test account: the QA surface offers the simulations of provider outcomes. */
+    simulations: Type.Optional(Type.Literal(true)),
   },
   { additionalProperties: false },
 );

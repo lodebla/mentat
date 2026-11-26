@@ -39,6 +39,7 @@ import {
   recoverOrphanedEvaluationClaims,
   updateProviderAttempt,
   updateProviderAttemptValidation,
+  takeProviderSimulation,
   type DatabaseConnection,
   type EvaluationFailureReason,
   type EvaluationJob,
@@ -56,6 +57,7 @@ import {
   reviewerExercisePrompt,
   reviewerPromptVersion,
   reviewerUserMessage,
+  simulatedProviderFetch,
 } from '@mentat/llm';
 import {
   cycleAttempts,
@@ -309,10 +311,12 @@ async function runReviewerCycle(
         attemptNumber: attempts.length + 1, startedAt: input.now(),
       });
       attemptCreated = true;
+      // I21: a QA simulation armed on a test account replaces the provider call; the invocation then follows the path of the real outcome.
+      const simulated = await takeProviderSimulation(database.pool, { projectId: lease.projectId, role: 'reviewer', providerAttemptId, now: input.now() });
       const response = await invokePiAi({
         ...session,
         input: userMessage,
-        fetch: input.fetch,
+        fetch: simulated ? simulatedProviderFetch(simulated) : input.fetch,
         systemPrompt: REVIEWER_SYSTEM_PROMPT,
         tools: [REVIEWER_VERDICT_TOOL],
         silenceTimeoutMs: readLimits().modelSilenceMs,

@@ -936,7 +936,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           >
             {testerView.active ? 'Spegni vista tester' : 'Accendi vista tester'}
           </button>
-          {testerView.active && dialogProject === null && <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={null} />}
+          {testerView.active && dialogProject === null && <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={null} simulations={testerView.simulations === true} />}
           {testerView.panel && (
             <div>
               <h3>Diagnostica per la schermata</h3>
@@ -1068,7 +1068,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         heading?.scrollIntoView({ block: 'start' });
                         heading?.focus();
                       }}
-                      qa={testerView?.active && dialogProject === snapshot.projectId ? <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={dialogProject} /> : null}
+                      qa={testerView?.active && dialogProject === snapshot.projectId ? <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={dialogProject} simulations={testerView.simulations === true} /> : null}
                       onDialogChange={(open) => setDialogProject((current) => open ? snapshot.projectId : current === snapshot.projectId ? null : current)} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
