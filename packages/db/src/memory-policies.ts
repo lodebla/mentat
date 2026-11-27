@@ -5,7 +5,7 @@ import {
   type MemoryPolicyDefinition, type MemoryPolicyOverride, type MemorySchedulerPolicy,
 } from '@mentat/engine';
 import { appendProjectEvent } from './assessment';
-import { readMemoryObservations } from './learning-progress';
+import { calculateProjectLearning, readMemoryObservations } from './learning-progress';
 import { isProjectArchived } from './object-lifecycle';
 import { ensureReviewPlanInTransaction, publishReviewPlanFacts, readCurrentReviewPlan, type ReviewPlanSettings } from './review-plan';
 import { accountNow } from './test-qa';
@@ -41,10 +41,19 @@ export async function buildMemoryPolicy(environment: NodeJS.ProcessEnv = process
 }
 
 /** The policy registered last by `mentat update`: the one every project is migrated to. */
-export async function readActiveMemoryPolicy(client: Queryable): Promise<MemorySchedulerPolicy> {
+export async function readActiveMemoryPolicy(client: Pick<PoolClient, 'query'>): Promise<MemorySchedulerPolicy> {
   const row = (await client.query<PolicyRow>(`SELECT ${POLICY_COLUMNS} FROM memory_policies ORDER BY ordinal DESC LIMIT 1`)).rows[0];
   if (!row) throw new Error('No memory policy is registered: the migrations of the database are incomplete.');
   return policyOf(row);
+}
+
+/**
+ * V14: null when the build's policy is the active registered one; otherwise the active version, under which this build must not compute
+ * (web and worker wait, and `/ready` answers 503, until `mentat update` registers the build's policy).
+ */
+export async function memoryPolicyMismatch(client: Pick<PoolClient, 'query'>, definition: MemoryPolicyDefinition): Promise<string | null> {
+  const active = await readActiveMemoryPolicy(client);
+  return sameMemoryPolicyDefinition(definition, active) ? null : active.schedulerPolicyVersion;
 }
 
 /** The policy the project's memory is computed with: the previous one until the project's own migration commits. */
@@ -120,14 +129,18 @@ export async function registerMemoryPolicy(client: PoolClient, definition: Memor
   return { status: 'registered', version, previousVersion: active.schedulerPolicyVersion, rebuild: 'queued', pendingProjects: (await pendingProjectIds(client, version)).length };
 }
 
-/** For the administrator: the registered policies, the active one last, and the projects still to migrate. */
-export async function readMemoryPolicyStatus(client: Queryable): Promise<{ active: string; policies: (MemorySchedulerPolicy & { previousVersion: string | null; registeredAt: string | null })[]; pendingProjects: number }> {
+/** For the administrator: the registered policies, the active one last, and the projects already on it and still to migrate (counts). */
+export async function readMemoryPolicyStatus(client: Queryable): Promise<{
+  active: string; policies: (MemorySchedulerPolicy & { previousVersion: string | null; registeredAt: string | null })[]; migratedProjects: number; pendingProjects: number;
+}> {
   const rows = (await client.query<PolicyRow & { previous_version: string | null; registered_at: Date | null }>(
     `SELECT ${POLICY_COLUMNS}, previous_version, registered_at FROM memory_policies ORDER BY ordinal`)).rows;
   const active = rows.at(-1)!.version;
+  const migrated = await client.query<{ count: number }>('SELECT count(*)::int AS count FROM projects WHERE memory_policy_version = $1', [active]);
   return {
     active,
     policies: rows.map((row) => ({ ...policyOf(row), previousVersion: row.previous_version, registeredAt: row.registered_at?.toISOString() ?? null })),
+    migratedProjects: migrated.rows[0]!.count,
     pendingProjects: (await pendingProjectIds(client, active)).length,
   };
 }
@@ -185,6 +198,14 @@ export async function migrateProjectMemoryPolicy(pool: Pool, input: { readonly p
       );
     }
     await client.query('UPDATE projects SET memory_policy_version = $2 WHERE id = $1', [input.projectId, active.schedulerPolicyVersion]);
+    // The project's learning read model shows the migrated memory too (`GET /api/projects/:id`), as after every recalculation; the
+    // concessions do not depend on the policy, so only the cache is rewritten.
+    const learning = await calculateProjectLearning(client, input.projectId, input.now);
+    if (learning) {
+      await client.query(`INSERT INTO project_learning_cache (project_id, last_event_seq, learning) VALUES ($1, $2, $3::jsonb)
+        ON CONFLICT (project_id) DO UPDATE SET last_event_seq = EXCLUDED.last_event_seq, learning = EXCLUDED.learning`,
+      [input.projectId, event.seq, JSON.stringify(learning)]);
+    }
     plan = { accountId: project.account_id, now: await accountNow(client, project.account_id, input.now) };
     // Only a plan of the learner's current day is regenerated; a later day is planned from the new states when it comes.
     const current = await readCurrentReviewPlan(client, plan.accountId);
@@ -205,14 +226,19 @@ export async function migrateProjectMemoryPolicy(pool: Pool, input: { readonly p
 
 /**
  * The background rebuild after `mentat update` registered a policy: every live project, one transaction each, until none is left or the
- * worker stops. A project locked by a learner's command is tried again on the next run. Returns how many were migrated.
+ * worker stops. A project locked by a learner's command, or whose migration failed (rolled back whole, logged by id only), is tried again
+ * on the next run without holding back the ones after it. Returns how many were migrated.
  */
 export async function migrateMemoryPolicies(pool: Pool, input: { readonly now: () => Date; readonly settings: ReviewPlanSettings; readonly stopping: () => boolean }): Promise<number> {
   const active = await readActiveMemoryPolicy(pool);
   let migrated = 0;
   for (const projectId of await pendingProjectIds(pool, active.schedulerPolicyVersion)) {
     if (input.stopping()) break;
-    if (await migrateProjectMemoryPolicy(pool, { projectId, now: input.now(), settings: input.settings }) === 'migrated') migrated += 1;
+    try {
+      if (await migrateProjectMemoryPolicy(pool, { projectId, now: input.now(), settings: input.settings }) === 'migrated') migrated += 1;
+    } catch (error) {
+      console.error('Memory policy migration of a project failed; retried on the next run.', { projectId, error: error instanceof Error ? error.name : 'unknown' });
+    }
   }
   return migrated;
 }

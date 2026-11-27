@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { DefaultScheduler, Rating } from 'ts-fsrs';
 import { Reschedule } from 'ts-fsrs/reschedule';
 import { describe, expect, it } from 'vitest';
 
 import {
+  FSRS_LIBRARY_VERSION,
   buildMemoryPolicyDefinition,
   deriveRecallRating,
   getInitialMemorySchedulerPolicy,
@@ -338,6 +340,14 @@ describe('memory policy (V14)', () => {
     const lower = await buildMemoryPolicyDefinition({ configuration: { desiredRetention: 0.8 } });
     expect(sameMemoryPolicyDefinition(lower, initial)).toBe(false);
     expect(lower.configuration.desiredRetention).toEqual({ 1: 0.8, 2: 0.8, 3: 0.8, 4: 0.8 });
+  });
+
+  it('names the installed ts-fsrs, not a constant: upgrading the dependency is a new policy for `mentat update`', async () => {
+    // The manifest of the installed dependency, as the package manager wrote it.
+    const manifest: { readonly version: string } = JSON.parse(readFileSync(new URL('../node_modules/ts-fsrs/package.json', import.meta.url), 'utf8'));
+    const installed = manifest.version;
+    expect((await buildMemoryPolicyDefinition()).libraryVersion).toBe(installed);
+    expect(FSRS_LIBRARY_VERSION).toBe(installed);
   });
 
   it('reconstructs with the stored configuration of the policy, and a lower desired retention spaces the reviews', async () => {

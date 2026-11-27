@@ -7,7 +7,9 @@ import {
   adoptPromptRevisions,
   claimWorkForQueue,
   closeOpenWorkOfArchivedProjects,
+  buildMemoryPolicy,
   createDatabase,
+  memoryPolicyMismatch,
   deliveryForClaimedWork,
   exerciseEvaluationQueue,
   exercisePreparationQueue,
@@ -74,6 +76,11 @@ export async function schemaIsCompatible(pool: DatabaseConnection['pool']): Prom
   const applied = (await pool.query<{ name: string }>('SELECT name FROM mentat_schema_migrations')).rows.map(({ name }) => name);
   const knownSet = new Set(known);
   return applied.length === known.length && applied.every((name) => knownSet.has(name));
+}
+
+/** V14: the build's FSRS policy is the active registered one (otherwise not ready until `mentat update` registers it). */
+export async function memoryPolicyIsCurrent(pool: DatabaseConnection['pool']): Promise<boolean> {
+  return (await memoryPolicyMismatch(pool, await buildMemoryPolicy())) === null;
 }
 
 export function isWebDraining(): boolean {

@@ -1,6 +1,7 @@
 import type { OperationalStatus } from '../../contract/src/operational-status';
 import { HEARTBEAT_FRESH_SECONDS } from '../../db/src/runtime-heartbeats';
 import type { DatabaseConnection } from '../../db/src/index';
+import { readMemoryPolicyStatus } from '../../db/src/memory-policies';
 import type { BuildInfo } from './build-info';
 import type { Capability } from './capabilities';
 
@@ -9,7 +10,7 @@ import type { Capability } from './capabilities';
  * aggregates: counts by type, states, versions and instants of the instance. No identifier of an account, project, export or work, no
  * text of a learner or a provider, no credential leaves this function.
  */
-type Queryable = Pick<DatabaseConnection['pool'], 'query'>;
+type Queryable = DatabaseConnection['pool'];
 
 export interface OperationalStatusInput {
   readonly database: Queryable;
@@ -39,25 +40,30 @@ export async function readOperationalStatus(input: OperationalStatusInput): Prom
   } catch {
     return {
       overall: 'not_ready', database: { reachable: false, schema: { state: 'unknown', applied: 0, expected } },
-      workers: null, queues: null, jobs: null, providers: null, secrets: null, build, capabilities,
+      workers: null, queues: null, jobs: null, providers: null, secrets: null, memoryPolicy: null, build, capabilities,
     };
   }
   const known = new Set(input.knownMigrations);
   const appliedSet = new Set(applied);
   const schemaState = applied.some((name) => !known.has(name)) ? 'newer' : input.knownMigrations.some((name) => !appliedSet.has(name)) ? 'older' : 'compatible';
   // A schema of another version may lack a table: that section is unknown, the others are still read.
-  const [workers, queues, jobs, providers, secrets] = await Promise.all([
+  const [workers, queues, jobs, providers, secrets, memoryPolicy] = await Promise.all([
     orNull(() => readWorkers(input.database, input.now)),
     orNull(() => readQueues(input.database, input.now)),
     orNull(() => readJobs(input.database)),
     orNull(() => readProviders(input.database)),
     orNull(() => readSecrets(input.database, input.vaultStatus)),
+    // V14: the FSRS policy migration after `mentat update`, as counts of projects only.
+    orNull(async () => {
+      const { active, migratedProjects, pendingProjects } = await readMemoryPolicyStatus(input.database);
+      return { active, migratedProjects, pendingProjects };
+    }),
   ]);
   const degraded = workers?.state !== 'running' || providers === null || providers.some(({ state }) => state === 'degraded') || secrets === null || secrets.blockedFunctions.length > 0;
   return {
     overall: schemaState !== 'compatible' ? 'not_ready' : degraded ? 'degraded' : 'ready',
     database: { reachable: true, schema: { state: schemaState, applied: applied.length, expected } },
-    workers, queues, jobs, providers, secrets, build, capabilities,
+    workers, queues, jobs, providers, secrets, memoryPolicy, build, capabilities,
   };
 }
 

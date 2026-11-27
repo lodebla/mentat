@@ -2,7 +2,9 @@
 // change once, and a project's migration is one transaction that a second run leaves as it is. The whole flow through the API, the
 // worker and the plans is in tests/V14-acceptance.test.ts.
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { waitForCompatibleSchema } from '../packages/db/src/migrations';
 import { buildMemoryPolicyDefinition, getInitialMemorySchedulerPolicy, type MemoryPolicyOverride } from '../packages/engine/src/index';
 import { buildMemoryPolicy, createDatabase, migrateProjectMemoryPolicy, readActiveMemoryPolicy, readMemoryPolicyStatus, registerMemoryPolicy, type DatabaseConnection } from '../packages/db/src/index';
 import { createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -105,5 +107,22 @@ describe('V14: registro delle policy FSRS e migrazione per progetto', () => {
     expect(plans.rows).toEqual([{ version: 1, plan_day: accountDay, trigger: 'new_day' }, { version: 2, plan_day: accountDay, trigger: 'policy_migration' }]);
     const reviews = await database.pool.query<{ status: string }>('SELECT status FROM reviews WHERE plan_id = $1', [planId]);
     expect(reviews.rows).toEqual([{ status: 'superseded' }]);
+  });
+
+  it('web e worker di una build con un’altra policy non partono finché `mentat update` non la registra, e non scrivono fatti', async () => {
+    const facts = async () => (await database.pool.query<{ count: number }>('SELECT count(*)::int AS count FROM project_events')).rows[0]!.count;
+    const factsBefore = await facts();
+    const override = { configuration: { desiredRetention: 0.85 } };
+    let started = false;
+    const waiting = waitForCompatibleSchema(environment.databaseUrl, { process: 'worker', pollMilliseconds: 100, memoryPolicy: await buildMemoryPolicyDefinition(override) })
+      .then(() => { started = true; });
+    await delay(2_000);
+    expect(started).toBe(false);
+    expect(await facts()).toBe(factsBefore);
+    // The update of that build registers it: the processes go on.
+    expect(await register(override)).toMatchObject({ status: 'registered' });
+    await waiting;
+    expect(started).toBe(true);
+    expect(await facts()).toBe(factsBefore);
   });
 });

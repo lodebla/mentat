@@ -53,6 +53,8 @@ export const OperationalStatusSchema = Type.Object({
     blockedFunctions: Type.Array(Type.String({ pattern: '^[a-z_]+$' })),
     reason: Type.Union([Type.String(), Type.Null()]),
   }, { additionalProperties: false }), Type.Null()]),
+  /** V14: the FSRS policy registered last by `mentat update`, and how many projects are on it or still to migrate (counts only). */
+  memoryPolicy: Type.Union([Type.Object({ active: Type.String(), migratedProjects: Count, pendingProjects: Count }, { additionalProperties: false }), Type.Null()]),
   build: Type.Object({ version: Type.String(), commit: Type.String(), repositoryUrl: Type.String() }, { additionalProperties: false }),
   capabilities: Type.Record(Type.String(), Type.Object({ available: Type.Boolean(), reason: Type.Union([Type.String(), Type.Null()]) }, { additionalProperties: false })),
 }, { additionalProperties: false });

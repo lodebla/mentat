@@ -1,11 +1,12 @@
-import { DefaultScheduler, Rating, type DefaultScheduler as FsrsScheduler, type DefaultSchedulerCard } from 'ts-fsrs';
+import { DefaultScheduler, FSRSVersion, Rating, type DefaultScheduler as FsrsScheduler, type DefaultSchedulerCard } from 'ts-fsrs';
 import { Reschedule } from 'ts-fsrs/reschedule';
 import type { Evidence, EvidenceValidity } from './evidence';
 import type { ExerciseItem, ExerciseScoringOutcome } from './exercises';
 
 export const RECALL_RULE_VERSION = 'recall-rating-v1';
 export const INITIAL_MEMORY_SCHEDULER_POLICY_VERSION = 'fsrs-v1';
-export const FSRS_LIBRARY_VERSION = '6.0.0';
+/** V14: the installed ts-fsrs, as the library names itself (`v6.0.0` → `6.0.0`): upgrading the dependency, a patch too, is a new policy. */
+export const FSRS_LIBRARY_VERSION = FSRSVersion.replace(/^v/, '');
 export const FSRS_ALGORITHM_VERSION = 'FSRS-7';
 
 export type RecallOutcome = 'success' | 'failure' | 'not_measured';

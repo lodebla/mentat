@@ -156,13 +156,22 @@ async function signIn(learner: Learner): Promise<void> {
   learner.client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: fetchWith(learner.jar) });
   await learner.client.login({ identifier: learner.email, password: PASSWORD });
 }
-async function restart(options?: { memoryPolicy?: MemoryPolicyOverride }): Promise<void> {
+async function restart(options?: { memoryPolicy?: MemoryPolicyOverride; beforeStart?: () => Promise<void> }): Promise<void> {
   // The harness option `memoryPolicy` (V14): a build with that library, configuration or rule, until another replaces it.
   await environment.restart(options);
   adminJar.cookie = '';
   admin = new MentatClient({ baseUrl: environment.baseUrl!, fetch: fetchWith(adminJar) });
   await admin.login({ identifier: ADMIN_EMAIL, password: PASSWORD });
   for (const learner of learners) await signIn(learner);
+}
+/**
+ * The installation of a build with another policy: stopped, `mentat update` of the new build (its report), then started. Web and worker
+ * of a build whose policy is not registered wait for the update (tests/V14-memory-policy.test.ts), so the update comes before the start.
+ */
+async function install(memoryPolicy: MemoryPolicyOverride, beforeUpdate?: () => Promise<void>): Promise<UpdateReport> {
+  let report: UpdateReport | null = null;
+  await restart({ memoryPolicy, beforeStart: async () => { await beforeUpdate?.(); report = await update(); } });
+  return report!;
 }
 async function travelTo(instant: number): Promise<void> {
   now = new Date(instant);
@@ -323,10 +332,11 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
       expect(await historyOf(learner, projectId)).toEqual(before.get(projectId)!.history);
     }
 
-    // A build with another configuration: until `mentat update` registers it, nothing of the past moves.
-    await restart({ memoryPolicy: { configuration: { desiredRetention: 0.8 } } });
-    for (const { learner, projectId } of allProjects()) expect(await migrations(learner, projectId)).toEqual([]);
-    const registered = await update();
+    // A build with another configuration: until `mentat update` registers it, nothing of the past moves (its web and worker wait).
+    const registered = await install({ configuration: { desiredRetention: 0.8 } }, async () => {
+      expect(JSON.parse(await environment.runCli(['memory-policy', 'status']))).toMatchObject({ active: 'fsrs-v1', pendingProjects: 0 });
+    });
+    for (const { learner, projectId } of allProjects()) expect(storedFacts((await historyOf(learner, projectId)).slice(0, before.get(projectId)!.history.length))).toEqual(storedFacts(before.get(projectId)!.history));
     expect(registered.status).toBe('updated');
     expect(registered.memoryPolicy).toMatchObject({ status: 'registered', previousVersion: 'fsrs-v1', rebuild: 'queued' });
     const version = registered.memoryPolicy.version;
@@ -345,6 +355,13 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
         expect(entry.eventId, entry.targetId).toBe(migration!.eventId);
         expect(entry.policy.schedulerPolicyVersion).toBe(version);
       }
+      // The project's learning read model follows the migration in the same transaction: same due dates and policy as the memory.
+      const project = await learner.client.getProject(projectId);
+      // The contract leaves the cached learning read model untyped (a record); its memory projection is read here by name.
+      const learning = project.learning as { projections: { memory: { targetId: string; status: string; dueAt: string | null; schedulerVersion?: string }[] } };
+      expect(learning.projections.memory.filter(({ status }) => status === 'scheduled').map(({ targetId, dueAt, schedulerVersion }) => ({ targetId, dueAt, schedulerVersion }))
+        .sort((left, right) => left.targetId.localeCompare(right.targetId)))
+        .toEqual(migrated.filter(({ memory }) => memory.status === 'scheduled').map(({ targetId, memory }) => ({ targetId, dueAt: memory.dueAt, schedulerVersion: version })));
       // Historical snapshots unchanged: the replay at the old sequence reads the policy of that time, without the old library.
       expect(await memoryAt(learner, projectId, before.get(projectId)!.seq)).toEqual(before.get(projectId)!.memory);
       // Evidences, recall outcomes, ratings, original times, history and progress unchanged.
@@ -400,14 +417,17 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
     const live = plansAfter.filter(({ planDay }) => planDay === migrationPlan.planDay).flatMap(({ reviews }) => reviews).filter(({ status }) => status === 'proposed' || status === 'started');
     const liveTargets = live.flatMap(({ projectId, plannedItems }) => plannedItems.map(({ targetId }) => `${projectId}/${targetId}`));
     expect(new Set(liveTargets).size).toBe(liveTargets.length);
+    let reproposed = 0;
     for (const review of replaced) {
       const migrated = await memoryAt(ada, review.projectId, (await migrations(ada, review.projectId))[0]!.seq);
       for (const { targetId } of review.plannedItems) {
-        if (liveTargets.includes(`${review.projectId}/${targetId}`)) continue;
+        if (liveTargets.includes(`${review.projectId}/${targetId}`)) { reproposed += 1; continue; }
         const dueAt = migrated.find((entry) => entry.targetId === targetId)?.memory.dueAt ?? null;
         expect(dueAt !== null && Date.parse(dueAt) > Date.parse(migrationPlan.calculatedAt), `${review.projectId}/${targetId}`).toBe(true);
       }
     }
+    // The positive case: the regenerated plan is not empty, at least one replaced target is proposed again.
+    expect(reproposed).toBeGreaterThan(0);
     const policies = exportAfter('review_policies');
     expect(policies.map((policy) => policy.schedulerPolicyVersion).sort()).toEqual(['fsrs-v1', version].sort());
     // ts-fsrs stores the desired retention by grade: 0.8 for each of the four.
@@ -437,21 +457,17 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
   it('patch di libreria e nuova regola del rating: nuove versioni esplicite; interruzione e ripresa senza progetti a metà né duplicati', async () => {
     await dayThree();
     // Run alone, the configuration change of the first test is registered first, so the next build differs by the library patch only.
-    await restart({ memoryPolicy: { configuration: { desiredRetention: 0.8 } } });
-    const configuration = await update();
+    const configuration = await install({ configuration: { desiredRetention: 0.8 } });
     if (configuration.memoryPolicy.status === 'registered') await waitForMigration(configuration.memoryPolicy.version);
-    // A patch of the library alone is an effective change. The worker is stopped so the update only queues the rebuild.
-    await restart({ memoryPolicy: { configuration: { desiredRetention: 0.8 }, libraryVersion: '6.0.1' } });
-    await environment.stopWorkersGracefully();
-    const patch = await update();
+    const evidenceBefore = new Map<string, unknown[]>();
+    for (const { learner, projectId } of allProjects()) evidenceBefore.set(projectId, await evidenceFacts(learner, projectId));
+    // A patch of the library alone is an effective change, registered by the update before the new build starts.
+    const patch = await install({ configuration: { desiredRetention: 0.8 }, libraryVersion: '6.0.1' });
     expect(patch.memoryPolicy).toMatchObject({ status: 'registered', rebuild: 'queued' });
     const patchVersion = patch.memoryPolicy.version;
     expect(patchVersion).not.toBe(patch.memoryPolicy.previousVersion);
-    const evidenceBefore = new Map<string, unknown[]>();
-    for (const { learner, projectId } of allProjects()) evidenceBefore.set(projectId, await evidenceFacts(learner, projectId));
 
-    // Interrupted after the first project committed: a crash of the worker, then the restart.
-    await environment.startWorker();
+    // Interrupted after the first project committed: a crash of the worker (the new build's, started after the update), then the restart.
     await expect.poll(async () => {
       let done = 0;
       for (const { learner, projectId } of allProjects()) done += (await migrations(learner, projectId)).filter(({ data }) => data.policyVersion === patchVersion).length;
@@ -468,6 +484,8 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
     }
     await environment.startWorker();
     await waitForMigration(patchVersion);
+    // The administrator's operational status shows the migration as counts only (F25).
+    expect((await admin.getOperationalStatus()).memoryPolicy).toEqual({ active: patchVersion, migratedProjects: allProjects().length, pendingProjects: 0 });
     // No duplicated migration, snapshot or plan version after the resume.
     for (const { learner, projectId } of allProjects()) {
       const history = await historyOf(learner, projectId);
@@ -486,8 +504,7 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
     expect(new Set(keys).size).toBe(keys.length);
 
     // A new rating rule: a new version; past observations are not reclassified.
-    await restart({ memoryPolicy: { configuration: { desiredRetention: 0.8 }, libraryVersion: '6.0.1', recallRuleVersion: 'recall-rating-v2' } });
-    const rule = await update();
+    const rule = await install({ configuration: { desiredRetention: 0.8 }, libraryVersion: '6.0.1', recallRuleVersion: 'recall-rating-v2' });
     expect(rule.memoryPolicy).toMatchObject({ status: 'registered', previousVersion: patchVersion, rebuild: 'queued' });
     await waitForMigration(rule.memoryPolicy.version);
     for (const { learner, projectId } of allProjects()) {

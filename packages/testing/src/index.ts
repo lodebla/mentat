@@ -131,7 +131,9 @@ export interface TestEnvironment {
    * without the isolated check process of diagrams and charts. `promptRevisions` (by role, the Reviewer's being its prompt version)
    * and `ruleRevision` (the Tutor loop rules) stand in new revisions of prompts and rules, as a change to them would (T25); each
    * replaces the previous one. `memoryPolicy` stands in a build with another FSRS library, configuration or rating rule (V14), for web,
-   * worker and CLI from then on, until another replaces it: nothing changes until `mentat update` registers it.
+   * worker and CLI from then on, until another replaces it: web and worker of such a build wait until `mentat update` registers it.
+   * `beforeStart` runs with everything stopped and the new options in force (the CLI of the new build), before web and worker start:
+   * the update step of an installation.
    */
   restart(options?: {
     readonly telemetryInformationVersion?: string;
@@ -141,6 +143,7 @@ export interface TestEnvironment {
     readonly promptRevisions?: Readonly<Record<string, string>>;
     readonly ruleRevision?: string;
     readonly memoryPolicy?: { readonly libraryVersion?: string; readonly recallRuleVersion?: string; readonly configuration?: { readonly desiredRetention?: number } };
+    readonly beforeStart?: () => Promise<void>;
   }): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
@@ -332,6 +335,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         }
         if (restartOptions.ruleRevision) childEnvironment.MENTAT_TEST_RULE_REVISION = restartOptions.ruleRevision;
         if (restartOptions.memoryPolicy) childEnvironment.MENTAT_TEST_MEMORY_POLICY = JSON.stringify(restartOptions.memoryPolicy);
+        if (restartOptions.beforeStart) await restartOptions.beforeStart();
         await startServices();
       },
       async killWeb() {
