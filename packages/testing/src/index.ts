@@ -173,7 +173,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   const masterKeyFile = join(keyringDirectory, 'master-key.json');
   const clock = options.clock ?? fixedClock(new Date('2026-01-02T03:04:05.000Z'));
   const testNow = clock.now().toISOString();
-  const adminPool = new Pool({ connectionString: adminUrl, max: 1, application_name: 'mentat-test-harness' });
+  // Bounded: a `DROP DATABASE … WITH (FORCE)` stuck behind a lock fails the cleanup instead of hanging the run.
+  const adminPool = new Pool({ connectionString: adminUrl, max: 1, application_name: 'mentat-test-harness', lock_timeout: 30_000, statement_timeout: 120_000 });
   const children: ManagedProcess[] = [];
   const childEnvironment = { ...process.env };
   delete childEnvironment.MENTAT_TEST_DATABASE_URL;
@@ -426,12 +427,20 @@ function databaseUrlFor(adminUrl: string, databaseName: string): string {
   return url.toString();
 }
 
+/** Children still running when the test process exits (a crash, an uncaught error, a runner that stops it) die with it, never orphaned. */
+const runningChildren = new Set<ChildProcess>();
+process.on('exit', () => {
+  for (const child of runningChildren) child.kill('SIGKILL');
+});
+
 function startManaged(name: string, executable: string, args: readonly string[], env: NodeJS.ProcessEnv): ManagedProcess {
   const child = spawn(executable, [...args], {
     cwd: repositoryRoot,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  runningChildren.add(child);
+  child.once('exit', () => runningChildren.delete(child));
   const managed: ManagedProcess = { child, name, output: '' };
   child.stdout?.on('data', (chunk: Buffer) => { managed.output += chunk.toString(); });
   child.stderr?.on('data', (chunk: Buffer) => { managed.output += chunk.toString(); });
