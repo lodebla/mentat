@@ -109,7 +109,8 @@ async function buildArchive(database: DatabaseConnection, input: BuildInput): Pr
     done += 1;
     await report();
   };
-  // A long category (many attachments, exercises or sessions) renews the lease as it goes, so no other worker takes the export meanwhile.
+  // A long category (many attachments, exercises or sessions) also renews the lease as it goes, and stops as soon as the export is no
+  // longer this worker's (withdrawn by an erasure); the timer of `runDataExports` keeps the lease alive between two renewals.
   let sinceRenewal = 0;
   async function* renewing<T>(items: AsyncIterable<T> | Iterable<T>): AsyncIterable<T> {
     for await (const item of items) {
@@ -161,9 +162,9 @@ async function buildArchive(database: DatabaseConnection, input: BuildInput): Pr
 }
 
 /**
- * Builds every export waiting for a worker, one after the other, each in a background slot. The lease is renewed while the export waits
- * for its slot (the slots may be busy with preparations and imports for longer than the lease) and while it is written. `categories`
- * defaults to every category of the producers.
+ * Builds every export waiting for a worker, one after the other, each in a background slot. A timer renews the lease every third of it,
+ * from the claim to the end of the build: while the export waits for its slot (the slots may be busy with preparations and imports for
+ * longer than the lease) and while it is written, however slow its records are. `categories` defaults to every category of the producers.
  */
 export async function runDataExports(
   database: DatabaseConnection,
@@ -179,12 +180,11 @@ export async function runDataExports(
     const claimed = await claimDataExport(database.pool, now(), leaseSeconds);
     if (!claimed) return;
     const lease = { exportId: claimed.exportId, attempt: claimed.attempt, leaseSeconds };
-    const waiting = setInterval(() => {
+    const renewal = setInterval(() => {
       renewDataExportLease(database.pool, lease).catch((error: unknown) => { console.error('Data export lease renewal failed:', error instanceof Error ? error.name : 'unknown'); });
     }, leaseSeconds * 1000 / 3);
     try {
       await slots.run({ jobId: randomUUID(), type: 'data_export', interactive: false }, async () => {
-        clearInterval(waiting);
         await mkdir(directory, { recursive: true, mode: 0o700 });
         const partial = join(directory, `${dataExportFileName(claimed.exportId, true)}.${claimed.attempt}`);
         const final = join(directory, dataExportFileName(claimed.exportId));
@@ -204,7 +204,7 @@ export async function runDataExports(
         }
       });
     } finally {
-      clearInterval(waiting);
+      clearInterval(renewal);
     }
   }
 }

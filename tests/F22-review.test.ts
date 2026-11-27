@@ -186,6 +186,33 @@ describe('F22 review fixes', () => {
     expect(await stateOf(exportId)).toEqual({ status: 'completed', attempt_count: 1 });
   }, 60_000);
 
+  // SUITE: the renewal inside a category came every 100 records; records slower than a hundredth of the lease (a busy machine, a slow
+  // disk) let it lapse and another worker took the export. The lease is kept by time, whatever the pace of the records.
+  it('M1: keeps the lease while a category yields records slower than the lease allows per hundred, so no other worker takes it', async () => {
+    const accountId = await account();
+    const exportId = await request(accountId);
+    const slow: DataExportCategory = {
+      id: 'slow', producer: 'test', file: 'data/slow.json', schemaVersion: '1', description: 'Records slower than the lease per hundred.', fields: [],
+      async *records() {
+        for (let index = 0; index < 120; index += 1) {
+          await delay(25);
+          yield { index };
+        }
+      },
+    };
+    let finished = false;
+    const running = runDataExports(database, freeSlot, () => NOW, 7, { leaseSeconds: 1, categories: [slow] }).finally(() => { finished = true; });
+    const taken: string[] = [];
+    while (!finished) {
+      const other = await claimDataExport(database.pool, NOW);
+      if (other) taken.push(other.exportId);
+      await delay(200);
+    }
+    await running;
+    expect(taken).toEqual([]);
+    expect(await stateOf(exportId)).toEqual({ status: 'completed', attempt_count: 1 });
+  }, 60_000);
+
   it('L4: builds nothing and sends no email for a deactivated account (V12)', async () => {
     const accountId = await account();
     const exportId = await request(accountId, true);
