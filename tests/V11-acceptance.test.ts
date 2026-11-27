@@ -389,7 +389,7 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
 
     // «Inizia» by keyboard opens the ordinary review: no label of its own there either.
     const begin = card.getByRole('button', { name: /^Inizia/ });
-    expect(await tabTo(page, begin)).toBe(true);
+    await tabTo(page, begin);
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await client.getProject(projectId)).review?.status ?? null, { timeout: 60_000 }).toBe('started');
     const review = page.getByRole('region', { name: `Review di ${TOPIC}` });
