@@ -630,6 +630,14 @@ async function eraseProject(
   await client.query('DELETE FROM target_memory_states WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM memory_snapshots WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM project_learning_cache WHERE project_id = $1', [projectId]);
+  // Deleting the work items takes the import rows with them (cascade): a running import's temporary copy (an interrupted worker left
+  // it) stays findable here.
+  await client.query(
+    `INSERT INTO repository_import_leftovers (work_id)
+     SELECT work_id FROM repository_imports WHERE project_id = $1 AND status = 'running'
+     ON CONFLICT DO NOTHING`,
+    [projectId],
+  );
   await client.query('DELETE FROM work_items WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM object_lifecycle_events WHERE project_id = $1', [projectId]);
   await client.query(
@@ -659,13 +667,6 @@ async function eraseProject(
                                        FROM jsonb_array_elements(priority_concepts) WITH ORDINALITY AS entry(value, ordinality)
                                        WHERE entry.value->>'projectId' <> $1), '[]'::jsonb)
      WHERE priority_concepts @> jsonb_build_array(jsonb_build_object('projectId', $1::text))`,
-    [projectId],
-  );
-  // The cascade takes the import rows: a running import's temporary copy (an interrupted worker left it) stays findable here.
-  await client.query(
-    `INSERT INTO repository_import_leftovers (work_id)
-     SELECT work_id FROM repository_imports WHERE project_id = $1 AND status = 'running'
-     ON CONFLICT DO NOTHING`,
     [projectId],
   );
   const removedProject = await client.query<{ account_id: string }>(
