@@ -233,25 +233,35 @@ async function openPage(account: Account, options: { narrow?: boolean } = {}): P
   const page = await context.newPage();
   // No colour carries meaning: every colour is flattened to the same one on top of the forced colours.
   page.on('load', () => { void page.addStyleTag({ content: '*{color:#000!important;background:#fff!important;border-color:#000!important;animation:none!important;transition:none!important}' }).catch(() => undefined); });
+  // Diagnostics only: a client exception or a refused API call is in the log when a step fails.
+  page.on('pageerror', (error) => { console.error(`[g22 pageerror] ${error.stack ?? error.message}`); });
+  page.on('response', (response) => { if (response.status() >= 400 && response.url().includes('/api/')) console.error(`[g22 api] ${response.status()} ${response.request().method()} ${response.url()}`); });
   return { context, page };
 }
 
-/** Tab only, as a keyboard user (from I20): focuses the element with this test id or fails after 400 presses. */
+/**
+ * Tab only, as a keyboard user (from I20): focuses the element with this test id or fails after a whole round of the page's focusable
+ * elements (as I23: with the projects earlier tests leave on the dashboard a fixed 400 presses is not a round).
+ */
 async function tabTo(page: Page, testId: string): Promise<void> {
-  const key = await page.evaluate((id) => {
+  await page.getByTestId(testId).waitFor({ state: 'attached' }).catch(async (error: unknown) => {
+    throw new Error(`«${testId}» is not on the page: ${(await page.evaluate(() => document.body.innerText)).slice(0, 3000)}`, { cause: error });
+  });
+  const { key, focusables } = await page.evaluate((id) => {
     const target = document.querySelector(`[data-testid="${id}"]`);
     const focused = document.activeElement;
-    return target && focused && focused !== document.body && focused.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab';
+    const count = document.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]').length;
+    return { key: target && focused && focused !== document.body && focused.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab', focusables: count };
   }, testId);
   const trail: string[] = [];
-  for (let presses = 0; presses < 400; presses += 1) {
+  for (let presses = 0; presses < focusables + 10; presses += 1) {
     await page.keyboard.press(key);
     const focused = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName ?? 'nessuno');
     if (focused === testId) return;
     if (trail.at(-1) !== focused) trail.push(focused);
   }
-  const where = await page.evaluate(() => ({ dialog: document.querySelector('dialog[open]')?.getAttribute('aria-label') ?? 'nessuno', focused: document.activeElement?.outerHTML.slice(0, 300) ?? '' }));
-  throw new Error(`«${testId}» is not reachable with ${key}: ${trail.slice(-8).join(' → ')}; dialog aperto: ${where.dialog}; fuoco: ${where.focused}.`);
+  const where = await page.evaluate(() => ({ dialog: document.querySelector('dialog[open]')?.getAttribute('aria-label') ?? 'nessuno', focused: document.activeElement?.outerHTML.slice(0, 300) ?? '', text: document.body.innerText.slice(0, 1500) }));
+  throw new Error(`«${testId}» is not reachable with ${key} (${focusables} focusable elements): ${trail.slice(-8).join(' → ')}; dialog aperto: ${where.dialog}; fuoco: ${where.focused}; pagina: ${where.text}.`);
 }
 
 /** Every interactive node of the accessibility tree has a name, and its DOM element a `data-testid` (from I20). */
