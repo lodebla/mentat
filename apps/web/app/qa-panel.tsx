@@ -273,7 +273,7 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
           </div>;
         })}
       </dl>
-      <p aria-live="polite" aria-label="Esito della copia" data-testid="qa-copy-status">{copied}</p>
+      <p role="status" aria-label="Esito della copia" data-testid="qa-copy-status">{copied}</p>
       <button type="button" data-testid="qa-copy-diagnostics" onClick={() => copy('JSON di diagnostica', diagnostics())}>Copia diagnostica</button>
     </section>
     <section aria-label="Registro eventi" data-testid="qa-event-log">

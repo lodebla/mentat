@@ -1100,7 +1100,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                           id={`focus-node-${snapshot.projectId}`}
                           data-testid={`focus-node-${snapshot.projectId}`}
                           value={nodeIds.get(snapshot.projectId) ?? ''}
-                          onChange={(event) => setNodeIds((current) => new Map(current).set(snapshot.projectId, event.target.value))}
+                          onChange={(event) => { const nodeId = event.target.value; setNodeIds((current) => new Map(current).set(snapshot.projectId, nodeId)); }}
                           disabled={busy || project.status !== 'ready'}
                           required
                           maxLength={128}

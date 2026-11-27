@@ -7,18 +7,22 @@ verificare a mano. Non è una dichiarazione di conformità.
 
 `tests/G22-acceptance.test.ts`, con colori forzati, movimento ridotto e ogni colore della pagina appiattito su uno solo:
 
-- importazione, «Annulla», filtro del resoconto e «Aggiorna» si completano con la sola tastiera (Tab, Maiuscolo+Tab, Invio);
+- importazione, «Annulla», filtro del resoconto e «Aggiorna» si completano con la sola tastiera (Tab, Maiuscolo+Tab, Invio; il motivo
+  del resoconto si sceglie con Freccia giù, un tasto alla volta); l’importazione a 360 px non è provata dall’interfaccia (nel test a
+  schermo stretto il repository è importato dall’API);
 - ogni nodo interattivo dell’albero accessibile ha un nome e un `data-testid` stabile, anche durante l’importazione, dopo «Aggiorna», nel
   visore del codice, nello studio con gli allegati e col pannello QA;
 - stati ed esiti sono frasi in regioni `role="status"` («Importazione del repository in corso.», «Annullata dal learner.»,
   «main: da <commit> a <commit>»), mai solo colore o animazione; lo stato di un allegato è una parola («archiviato»);
 - a 360 px la pagina non scorre in orizzontale: il codice scorre nel proprio riquadro (`repository-file-code`, nome «Codice di <percorso>»),
-  raggiungibile col Tab e scorrevole con le frecce; l’ancora `#L<n>` di una riga citata la porta nella vista;
+  che entra nel giro del Tab solo quando le righe debordano e allora scorre con le frecce; l’ancora `#L<n>` di una riga citata la porta
+  nella vista;
 - la risposta del Tutor arriva in una regione `aria-live="polite"`; le letture sono un `details` («Ha letto N fonte/i») apribile da
   tastiera con l’elenco dei percorsi.
 
-Regioni live della vista tester (`apps/web/app/qa-panel.tsx`): ognuna ha un nome che dice di quale azione riporta l’esito («Esito della
-copia», «Esito della simulazione», «Esito dell’orologio di prova», «Esito dell’azzeramento»), così due annunci non si confondono. Le
+Regioni live della vista tester (`apps/web/app/qa-panel.tsx`): sono `role="status"` con un nome che dice di quale azione riportano
+l’esito («Esito della copia», «Esito della simulazione», «Esito dell’orologio di prova», «Esito dell’azzeramento»). Se un lettore
+annunci il nome della regione oltre al testo cambiato non è verificato: va controllato nella prova con screen reader. Le
 sezioni «Simulazioni», «Orologio di prova» e «Azzeramento del progetto», con le loro regioni, esistono solo per un account di prova
 (`simulations` della vista tester); un account reale con la vista tester accesa non le ha (`tests/I21-acceptance.test.ts`).
 

@@ -1,10 +1,12 @@
 // G22: the security matrix (`docs/security-matrix.md`) cannot fall behind the product. Every cited test exists with that exact title,
 // every HTTP route of the web app (API routes and pages, each method) has its row, a control is «coperta» only with a test that
-// exercises it, and the declared access of every route is checked against the running server (real web process and database).
+// exercises it, and the declared access of every route is checked against the running server (real web, worker and database):
+// no session, a learner on the administrator's routes, a learner on someone else's real project, an ordinary learner on the routes
+// of the tester view and of the test account.
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MentatClient } from '../packages/sdk/src/index';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 const MATRIX = 'docs/security-matrix.md';
@@ -12,14 +14,19 @@ const APP = 'apps/web/app';
 const SELF = 'tests/G22-security-matrix.test.ts';
 const UNAUTHENTICATED_TITLE = 'ogni rotta riservata risponde 401 senza sessione e ogni pagina riservata rimanda al login';
 const ADMIN_TITLE = 'ogni rotta dell’amministratore risponde 403 alla sessione di un learner';
-const ACCESS = ['pubblica', 'sessione', 'amministratore'] as const;
+const OTHER_ACCOUNT_TITLE = 'ogni rotta di un progetto risponde 404 o 403 alla sessione di un altro learner sul progetto vero, mai 2xx né 5xx';
+const TESTER_TITLE = 'ogni rotta della vista tester e dell’account di prova respinge un learner ordinario con 403 o 404';
+const ACCESS = ['pubblica', 'sessione', 'amministratore', 'vista tester', 'account di prova'] as const;
 type Access = (typeof ACCESS)[number];
+/** «Altro account»: proved 404/403 on a real project of another learner, not provable that way (the body is validated first), not a project route. */
+const OTHER_ACCOUNT = ['404/403', 'non coperta', '—'] as const;
 const PLACEHOLDER_ID = '00000000-0000-4000-8000-000000000000';
 
-interface RouteRow { readonly route: string; readonly method: string; readonly access: Access; readonly proofs: string }
+interface RouteRow { readonly route: string; readonly method: string; readonly access: Access; readonly otherAccount: string; readonly proofs: string }
 
-// A citation is `<file>.test.ts › <exact title>`; several citations in one cell are separated by `<br>` (titles may contain `;`).
-const citationPattern = /([\w./-]+\.test\.ts) › ([^|`]+?)(?=\s*(?:\||<br>|$))/g;
+// A citation is `<file>.test.ts › <title>` (vitest) or `<file>.spec.ts › <title>` (Playwright); several citations in one cell are
+// separated by `<br>` (titles may contain `;`).
+const citationPattern = /([\w./-]+\.(?:test|spec)\.ts) › ([^|`]+?)(?=\s*(?:\||<br>|$))/g;
 const cells = (line: string) => line.split('|').slice(1, -1).map((cell) => cell.trim());
 
 /** The rows of the table under `## <heading>` (header and separator excluded). */
@@ -47,8 +54,11 @@ function productRoutes(): { route: string; method: string; page: boolean }[] {
   return routes;
 }
 
+/** A route of one project: the learner's session on another learner's project must not reach it. */
+const projectScoped = (row: Pick<RouteRow, 'route' | 'access'>) => row.access === 'sessione' && row.route.includes('[projectId]');
+
 function routeRows(): RouteRow[] {
-  return table(readFileSync(MATRIX, 'utf8'), 'Rotte HTTP').map(([route, method, access, proofs]) => ({ route: route!, method: method!, access: access as Access, proofs: proofs ?? '' }));
+  return table(readFileSync(MATRIX, 'utf8'), 'Rotte HTTP').map(([route, method, access, otherAccount, proofs]) => ({ route: route!, method: method!, access: access as Access, otherAccount: otherAccount ?? '', proofs: proofs ?? '' }));
 }
 
 describe('G22: matrice di sicurezza', () => {
@@ -59,8 +69,11 @@ describe('G22: matrice di sicurezza', () => {
     const missing = citations.flatMap(([, file, title]) => {
       if (!existsSync(file!)) return [`${file} (file assente)`];
       const source = readFileSync(file!, 'utf8');
-      if (!source.includes(`'${title!.trim()}'`)) return [`${file} › ${title} (titolo assente)`];
-      if (/vi\.mock\(|vi\.spyOn\(/.test(source)) return [`${file} (sostituisce moduli interni)`];
+      const quoted = `'${title!.trim()}'`;
+      if (!source.includes(quoted)) return [`${file} › ${title} (titolo assente)`];
+      if (['.skip(', '.todo(', '.fails('].some((modifier) => source.includes(`${modifier}${quoted}`))) return [`${file} › ${title} (prova saltata)`];
+      // Checked per file: a stand-in hidden in an imported helper, or a direct database write, escapes this check (see the document).
+      if (/\bvi\.(?:mock|doMock|spyOn|stubGlobal|mocked)\(/.test(source)) return [`${file} (sostituisce moduli interni)`];
       return [];
     });
     expect(missing).toEqual([]);
@@ -85,11 +98,19 @@ describe('G22: matrice di sicurezza', () => {
     expect(new Set(listed).size, 'righe duplicate').toBe(listed.length);
     expect(listed).toEqual(product);
     const wrong = rows.flatMap((row) => {
-      if (!ACCESS.includes(row.access)) return [`${row.method} ${row.route}: accesso «${row.access}»`];
+      const name = `${row.method} ${row.route}`;
+      if (!ACCESS.includes(row.access)) return [`${name}: accesso «${row.access}»`];
+      if (!(OTHER_ACCOUNT as readonly string[]).includes(row.otherAccount)) return [`${name}: altro account «${row.otherAccount}»`];
+      if (projectScoped(row) === (row.otherAccount === '—')) return [`${name}: altro account «${row.otherAccount}» per una rotta ${projectScoped(row) ? 'di un progetto' : 'non di un progetto'}`];
       const proofs = [...row.proofs.matchAll(citationPattern)].map(([, file, title]) => `${file} › ${title!.trim()}`);
-      if (row.access === 'pubblica') return proofs.length > 0 || row.proofs === 'non coperta' ? [] : [`${row.method} ${row.route}: prove`];
-      const needed = [`${SELF} › ${UNAUTHENTICATED_TITLE}`, ...(row.access === 'amministratore' ? [`${SELF} › ${ADMIN_TITLE}`] : [])];
-      return needed.every((proof) => proofs.includes(proof)) ? [] : [`${row.method} ${row.route}: manca la prova d’accesso`];
+      if (row.access === 'pubblica') return proofs.length > 0 || row.proofs === 'non coperta' ? [] : [`${name}: prove`];
+      const needed = [
+        `${SELF} › ${UNAUTHENTICATED_TITLE}`,
+        ...(row.access === 'amministratore' ? [`${SELF} › ${ADMIN_TITLE}`] : []),
+        ...(row.access === 'vista tester' || row.access === 'account di prova' ? [`${SELF} › ${TESTER_TITLE}`] : []),
+        ...(row.otherAccount === '404/403' ? [`${SELF} › ${OTHER_ACCOUNT_TITLE}`] : []),
+      ];
+      return needed.every((proof) => proofs.includes(proof)) ? [] : [`${name}: manca la prova d’accesso`];
     });
     expect(wrong).toEqual([]);
   });
@@ -97,9 +118,38 @@ describe('G22: matrice di sicurezza', () => {
   describe('accesso dichiarato, sul server reale', () => {
     let environment: TestEnvironment;
     let learnerCookie = '';
+    let ownerProjectId = '';
+    let learnerProjectId = '';
+
+    /** A session cookie, and a client that sends it. */
+    async function session(identifier: string, password: string): Promise<{ cookie: string; client: MentatClient }> {
+      const login = await fetch(`${environment.baseUrl}/api/auth/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier, password }),
+      });
+      if (login.status !== 200) throw new Error(`login ${identifier}: ${login.status}`);
+      const cookie = login.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+      const client = new MentatClient({
+        baseUrl: environment.baseUrl!,
+        fetch: (input, init = {}) => {
+          const headers = new Headers(init.headers);
+          headers.set('cookie', cookie);
+          return fetch(input, { ...init, headers });
+        },
+      });
+      return { cookie, client };
+    }
+
+    /** A real project of the learner, ready (created by the real worker). */
+    async function readyProject(client: MentatClient, topic: string): Promise<string> {
+      const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Procedere', expectedCapabilities: 'Spiegare' } });
+      await vi.waitFor(async () => {
+        if ((await client.getProject(projectId)).status !== 'ready') throw new Error(`project ${topic} is not ready`);
+      }, { timeout: 60_000, interval: 250 });
+      return projectId;
+    }
 
     beforeAll(async () => {
-      environment = await createTestEnvironment({ startWeb: true, startWorker: false, allowUsernames: true });
+      environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
       let adminCookie = '';
       const admin = new MentatClient({
         baseUrl: environment.baseUrl!,
@@ -113,24 +163,25 @@ describe('G22: matrice di sicurezza', () => {
       });
       await admin.bootstrap({ code: await createBootstrapCode(environment), email: 'g22-admin@example.test', username: 'amministratore', password: 'a-long-g22-admin-password', birthYear: 1985 });
       await admin.createAccount({ email: 'g22-learner@example.test', username: 'learner', password: 'a-long-g22-learner-password', birthYear: 1994 });
-      const login = await fetch(`${environment.baseUrl}/api/auth/login`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ identifier: 'g22-learner@example.test', password: 'a-long-g22-learner-password' }),
-      });
-      expect(login.status).toBe(200);
-      learnerCookie = login.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+      await admin.createAccount({ email: 'g22-owner@example.test', username: 'titolare', password: 'a-long-g22-owner-password', birthYear: 1990 });
+      const learner = await session('g22-learner@example.test', 'a-long-g22-learner-password');
+      const owner = await session('g22-owner@example.test', 'a-long-g22-owner-password');
+      learnerCookie = learner.cookie;
+      ownerProjectId = await readyProject(owner.client, 'Progetto del titolare');
+      learnerProjectId = await readyProject(learner.client, 'Progetto del learner');
     }, 240_000);
 
     afterAll(async () => {
       await environment?.close();
     }, 60_000);
 
-    async function call(row: RouteRow, cookie?: string): Promise<{ status: number; location: string | null }> {
+    /** The route called with the given project in `[projectId]`, a placeholder in any other parameter, and the given JSON body. */
+    async function call(row: RouteRow, cookie?: string, projectId = PLACEHOLDER_ID, body: unknown = {}): Promise<{ status: number; location: string | null }> {
       const headers = new Headers({ origin: environment.baseUrl! });
       if (cookie) headers.set('cookie', cookie);
       if (row.method !== 'GET') headers.set('content-type', 'application/json');
-      const path = row.route.replace(/\[version\]/g, '1').replace(/\[[^\]]+\]/g, PLACEHOLDER_ID);
-      const response = await fetch(`${environment.baseUrl}${path}`, { method: row.method, headers, redirect: 'manual', ...(row.method === 'GET' ? {} : { body: '{}' }) });
+      const path = row.route.replace(/\[projectId\]/g, projectId).replace(/\[version\]/g, '1').replace(/\[[^\]]+\]/g, PLACEHOLDER_ID);
+      const response = await fetch(`${environment.baseUrl}${path}`, { method: row.method, headers, redirect: 'manual', ...(row.method === 'GET' ? {} : { body: JSON.stringify(body) }) });
       await response.body?.cancel();
       return { status: response.status, location: response.headers.get('location') };
     }
@@ -155,6 +206,35 @@ describe('G22: matrice di sicurezza', () => {
       for (const row of routeRows().filter(({ access }) => access === 'amministratore')) {
         const { status } = await call(row, learnerCookie);
         if (status !== 403) wrong.push(`${row.method} ${row.route}: ${status}`);
+      }
+      expect(wrong).toEqual([]);
+    }, 300_000);
+
+    it(OTHER_ACCOUNT_TITLE, async () => {
+      const wrong: string[] = [];
+      for (const row of routeRows().filter(projectScoped)) {
+        const { status } = await call(row, learnerCookie, ownerProjectId);
+        const name = `${row.method} ${row.route}: ${status}`;
+        if ((status >= 200 && status < 300) || status >= 500) wrong.push(`${name} sul progetto di un altro account`);
+        // The declaration follows the answer: «non coperta» when the route answers otherwise (a body validated before the owner).
+        else if ((status === 403 || status === 404) !== (row.otherAccount === '404/403')) wrong.push(`${name}, dichiarata «${row.otherAccount}»`);
+      }
+      expect(wrong).toEqual([]);
+    }, 300_000);
+
+    it(TESTER_TITLE, async () => {
+      // Valid bodies, so that the answer is the access check and not the validation of the request.
+      const bodies: Record<string, unknown> = {
+        'PATCH /api/account/tester-view': { active: true },
+        'POST /api/commands/advance_test_clock': { commandId: newCommandId(), days: 1 },
+        'POST /api/commands/reset_test_project': { commandId: newCommandId(), projectId: learnerProjectId },
+        'POST /api/commands/simulate_provider_outcome': { commandId: newCommandId(), projectId: learnerProjectId, role: 'tutor', outcome: 'provider_failure' },
+      };
+      const wrong: string[] = [];
+      for (const row of routeRows().filter(({ access }) => access === 'vista tester' || access === 'account di prova')) {
+        // The learner's own project: the refusal comes from the tester view or the test account, not from the owner check.
+        const { status } = await call(row, learnerCookie, learnerProjectId, bodies[`${row.method} ${row.route}`] ?? {});
+        if (status !== 403 && status !== 404) wrong.push(`${row.method} ${row.route} (${row.access}): ${status}`);
       }
       expect(wrong).toEqual([]);
     }, 300_000);

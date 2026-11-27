@@ -275,6 +275,16 @@ async function tabTo(page: Page, testId: string): Promise<void> {
   throw new Error(`«${testId}» is not reachable with ${key} (${focusables} focusable elements): ${trail.slice(-8).join(' → ')}; dialog aperto: ${where.dialog}; fuoco: ${where.focused}; pagina: ${where.text}.`);
 }
 
+/** A keyboard user picks an option of the focused, closed `<select>` with ArrowDown, one key at a time (each key is its own change). */
+async function chooseWithArrows(page: Page, testId: string, value: string): Promise<void> {
+  const select = page.getByTestId(testId);
+  for (let presses = 0; presses < 20; presses += 1) {
+    if (await select.inputValue() === value) return;
+    await page.keyboard.press('ArrowDown');
+  }
+  throw new Error(`«${value}» is not reachable with ArrowDown in «${testId}» (now «${await select.inputValue()}»).`);
+}
+
 /**
  * Every interactive node of the accessibility tree has a name, and its DOM element a `data-testid` (from I20). The parts the browser draws
  * inside a native control (the hour and minute fields of `<input type="time">`) cannot carry attributes: the control itself is checked.
@@ -423,7 +433,7 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       await page.goto(`/#repository-${projectId}`);
       await tabTo(page, `repository-report-reason-${projectId}`);
       await ui(page.getByTestId(`repository-report-reason-${projectId}`)).toHaveAccessibleName('Motivo di esclusione');
-      await page.getByTestId(`repository-report-reason-${projectId}`).selectOption('binary');
+      await chooseWithArrows(page, `repository-report-reason-${projectId}`, 'binary');
       await tabTo(page, `repository-report-load-${projectId}`);
       await page.keyboard.press('Enter');
       // Every project's section lists its exclusions: the list read is the one of this project.
@@ -537,7 +547,7 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       await page.keyboard.press('Enter');
       await page.waitForURL((url) => url.hash === `#repository-${projectId}`);
       await tabTo(page, `repository-report-reason-${projectId}`);
-      await page.getByTestId(`repository-report-reason-${projectId}`).selectOption('lfs-pointer-not-downloaded');
+      await chooseWithArrows(page, `repository-report-reason-${projectId}`, 'lfs-pointer-not-downloaded');
       await tabTo(page, `repository-report-load-${projectId}`);
       await page.keyboard.press('Enter');
       await ui(page.getByTestId(`repository-section-${projectId}`).getByRole('list', { name: 'Esclusioni del repository' }).getByRole('listitem')).toHaveText(['modello.bin — lfs-pointer-not-downloaded'], { timeout: 15_000 });
@@ -582,13 +592,12 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
 
     // Token origin: a credential linked to another origin is never sent; a credential cannot be linked to someone else's source.
     const wrongOrigin = await readyProject(bruno, 'Origine del token');
-    const linked = await statusOf(bruno.client.saveGitCredential({ sourceId: wrongOrigin, origin: `https://${MOVED_HOST}`, token: TOKEN }));
-    if (linked === 200) {
-      await bruno.client.importRepository(wrongOrigin, { commandId: newCommandId(), url: `https://${PUBLIC_HOST}/team/privato.git`, reference: 'refs/heads/main', private: true });
-      await expect.poll(async () => (await bruno.client.getProject(wrongOrigin)).repositoryImport?.status, { timeout: 60_000 }).not.toBe('importing');
-      // IPOTESI: una credenziale di un'altra origine equivale a nessuna credenziale per questa importazione.
-      expect((await bruno.client.getProject(wrongOrigin)).repositoryImport?.status).not.toBe('completed');
-    }
+    // A credential is linked to a source with any origin; it is then sent only to that origin.
+    expect(await statusOf(bruno.client.saveGitCredential({ sourceId: wrongOrigin, origin: `https://${MOVED_HOST}`, token: TOKEN }))).toBe(200);
+    await bruno.client.importRepository(wrongOrigin, { commandId: newCommandId(), url: `https://${PUBLIC_HOST}/team/privato.git`, reference: 'refs/heads/main', private: true });
+    await expect.poll(async () => (await bruno.client.getProject(wrongOrigin)).repositoryImport?.status, { timeout: 60_000 }).not.toBe('importing');
+    // IPOTESI: una credenziale di un'altra origine equivale a nessuna credenziale per questa importazione.
+    expect((await bruno.client.getProject(wrongOrigin)).repositoryImport?.status).not.toBe('completed');
     expect(hits.filter((hit) => hit.host === PUBLIC_HOST && hit.path.startsWith('/team/privato.git') && hit.authorization !== undefined)).toEqual([]);
     expect(await statusOf(ada.client.saveGitCredential({ sourceId: wrongOrigin, origin: `https://${PUBLIC_HOST}`, token: TOKEN }))).toBe(404);
 
@@ -650,7 +659,7 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
     expect((await bruno.client.getProject(cancelled)).repositorySource).toBeNull();
   }, 600_000);
 
-  it('matrice documentata con prove reali, prova con screen reader registrata, pannello di simulazione integrato senza scorciatoie', async () => {
+  it('matrice documentata con prove reali, il documento dichiara la prova con screen reader NON eseguita e ne elenca i passi, pannello di simulazione integrato senza scorciatoie', async () => {
     // IPOTESI: la matrice è `docs/security-matrix.md`, una riga per controllo, prove citate come `tests/<file>.test.ts › <titolo>`.
     expect(existsSync('docs/security-matrix.md')).toBe(true);
     const matrix = readFileSync('docs/security-matrix.md', 'utf8');
@@ -673,14 +682,16 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       expect(realProcesses, `prove con database e worker reali per «${control}»`).toBeGreaterThan(0);
     }
 
-    // IPOTESI: la prova con screen reader reale sta in `docs/accessibility.md`, sezione «## Prova con screen reader».
+    // IPOTESI: la prova con screen reader reale sta in `docs/accessibility.md`, sezione «## Prova con screen reader». Qui non c'è un
+    // lettore reale: il documento deve dire che la prova NON è eseguita, con lettore, browser, data dello stato e passi (criterio aperto).
     const accessibility = readFileSync('docs/accessibility.md', 'utf8');
     const section = /## Prova con screen reader\n([\s\S]*?)(?=\n## |$)/.exec(accessibility)?.[1] ?? '';
     expect(section).toMatch(/\b(NVDA|VoiceOver|Orca|JAWS|TalkBack)\b/);
     expect(section).toMatch(/\b(Firefox|Chrom(e|ium)|Safari|Edge)\b/);
     expect(section).toMatch(/\b20\d\d-\d\d-\d\d\b/);
     for (const topic of [/lettur/i, /importazion/i, /codice/i]) expect(section).toMatch(topic);
-    expect(section).toMatch(/esito/i);
+    expect(section).toMatch(/Stato: \*\*non eseguita\*\*/);
+    expect(section).toMatch(/^Esito: non eseguita\.$/m);
 
     // Simulation panel: integrated in the existing repository screen for the test account with the tester view on; absent otherwise.
     // Carla, a test account with only this project: the dashboard opens one event stream per project, and with Ada's projects of the
@@ -690,24 +701,24 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
     const projectId = await readyProject(carla, 'Pannello integrato');
     const receipt = await carla.client.importRepository(projectId, { commandId: newCommandId(), url: 'local:codice' });
     await importStatus(carla, projectId, 'completed');
-    const adaPage = await openPage(carla);
+    const carlaPage = await openPage(carla);
     const brunoPage = await openPage(bruno);
     try {
-      await adaPage.page.goto(`/#repository-${projectId}`);
-      await ui(adaPage.page.getByTestId('qa-panel')).toBeVisible({ timeout: 15_000 });
+      await carlaPage.page.goto(`/#repository-${projectId}`);
+      await ui(carlaPage.page.getByTestId('qa-panel')).toBeVisible({ timeout: 15_000 });
       // IPOTESI: la schermata Repository è una delle schermate integrate del pannello QA (I20) e mostra il lavoro d'importazione.
       // Server state first (the operations the panel reads), then the DOM, with the same wait as I20 for the panel's read.
       expect((await carla.client.getTesterOperations(projectId)).jobs.map((job) => `${job.type}:${job.workId}`)).toContain(`repository_import:${receipt.workId}`);
-      await expect.poll(() => adaPage.page.getByTestId('qa-panel').getByTestId('qa-value-workId').textContent(), { timeout: 30_000 }).toBe(receipt.workId);
-      await ui(adaPage.page.getByTestId(`repository-section-${projectId}`)).toBeVisible();
+      await expect.poll(() => carlaPage.page.getByTestId('qa-panel').getByTestId('qa-value-workId').textContent(), { timeout: 30_000 }).toBe(receipt.workId);
+      await ui(carlaPage.page.getByTestId(`repository-section-${projectId}`)).toBeVisible();
       // IPOTESI: il pannello aggiunge solo nodi interattivi con nome accessibile e `data-testid`.
-      expect(await unnamedOrUntagged(adaPage.page)).toEqual([]);
+      expect(await unnamedOrUntagged(carlaPage.page)).toEqual([]);
       await brunoPage.page.goto('/');
       await ui(brunoPage.page.getByRole('heading').first()).toBeVisible({ timeout: 15_000 });
       await ui(brunoPage.page.getByTestId('qa-panel')).toHaveCount(0);
       await ui(brunoPage.page.getByTestId('qa-simulations')).toHaveCount(0);
     } finally {
-      await adaPage.context.close();
+      await carlaPage.context.close();
       await brunoPage.context.close();
     }
     // No production shortcut: an ordinary account cannot arm a simulation through the API.
