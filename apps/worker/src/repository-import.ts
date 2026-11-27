@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { gitCapability } from '../../../packages/instance/src/capabilities';
 import { internalGitHosts, type InternalGitHost } from '../../../packages/instance/src/telemetry';
-import { EgressError, egressRequest, type Dialer, type HostPolicy, type Resolver } from '@mentat/egress';
+import { EgressError, egressRequest, testEgressBoundary, type Dialer, type HostPolicy, type Resolver } from '@mentat/egress';
 import {
   DEFAULT_REPOSITORY_EXCLUSIONS,
   MAX_REPOSITORY_FILE_BYTES,
@@ -99,7 +99,7 @@ interface GitBridge {
   close(): Promise<void>;
 }
 
-/** Boundary substitutes for DNS and the TLS connection; production uses the system ones. */
+/** Boundary substitutes for DNS and the TLS connection; production uses the system ones, API tests the boundary of `MENTAT_TEST_MODE`. */
 export interface GitBridgeNetwork {
   readonly resolver?: Resolver;
   readonly dialer?: Dialer;
@@ -278,7 +278,7 @@ export async function startGitBridge(
   token: string | undefined,
   timer?: RepositoryTimer,
   signal?: AbortSignal,
-  network: GitBridgeNetwork = {},
+  network: GitBridgeNetwork = testEgressBoundary(),
 ): Promise<GitBridge> {
   const allowedInternalHosts = parseInternalGitHosts();
   const internalHosts = new Set(allowedInternalHosts.map(({ host }) => host));
