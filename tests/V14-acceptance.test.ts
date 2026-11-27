@@ -176,11 +176,14 @@ interface DayThree {
 }
 let dayThreeOnce: Promise<DayThree> | null = null;
 /**
- * Day 3, before any migration (shared by both tests, run once whichever runs first): Ada starts a review in her first project and leaves
- * its first trial open (shown, unanswered); the rest stays proposed. The facts read here fill `before`.
+ * Enrolment on day 0 and day 3 before any migration (shared by both tests, run once whichever runs first, inside the test because the
+ * enrolment waits with `expect.poll`): Ada starts a review in her first project and leaves its first trial open (shown, unanswered);
+ * the rest stays proposed. The facts read here fill `before`.
  */
 function dayThree(): Promise<DayThree> {
   dayThreeOnce ??= (async () => {
+    await enrol('v14-ada@example.test', 2);
+    await enrol('v14-bruno@example.test', 1);
     const [ada, bruno] = learners as [Learner, Learner];
     const [adaStarted] = ada.projectIds as [string, string];
     await travelTo(DAY0 + 3 * DAY);
@@ -291,8 +294,7 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
     for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer']] as const) {
       await admin.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
-    await enrol('v14-ada@example.test', 2);
-    await enrol('v14-bruno@example.test', 1);
+    // The learners are enrolled by `dayThree()`, inside the tests (it waits with `expect.poll`).
   }, 900_000);
 
   afterAll(async () => {
