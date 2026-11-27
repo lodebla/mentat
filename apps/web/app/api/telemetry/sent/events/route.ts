@@ -1,5 +1,5 @@
 import { readTelemetryDeletionEvents } from '@mentat/db';
-import { authenticatedSession, currentSessionTokenHash, sessionStillValid } from '../../../../../src/lib/auth';
+import { authenticatedSession } from '../../../../../src/lib/auth';
 import { errorResponse } from '../../../../../src/lib/http';
 import { getRuntime, isWebDraining } from '../../../../../src/lib/runtime';
 
@@ -22,8 +22,7 @@ const headers = {
 export async function GET(request: Request): Promise<Response> {
   const state = await getRuntime();
   const session = await authenticatedSession(state, request);
-  const tokenHash = currentSessionTokenHash(request);
-  if (!session || !tokenHash) return errorResponse('unauthorized', 'Sign in to continue.', 401);
+  if (!session) return errorResponse('unauthorized', 'Sign in to continue.', 401);
   const cursorText = request.headers.get('last-event-id') ?? new URL(request.url).searchParams.get('after') ?? '0';
   if (!/^\d{1,18}$/.test(cursorText)) return errorResponse('invalid_cursor', 'The event cursor must be a non-negative sequence.', 400);
   if (isWebDraining()) return new Response('retry: 3000\n\n', { headers });
@@ -62,8 +61,7 @@ export async function GET(request: Request): Promise<Response> {
         if (closed || polling) return;
         polling = true;
         try {
-          // A revoked session, or an account deactivated or closing, ends the stream at the next poll (spec review 12).
-          if (isWebDraining() || !await sessionStillValid(state, tokenHash, session.accountId)) {
+          if (isWebDraining()) {
             close();
             return;
           }

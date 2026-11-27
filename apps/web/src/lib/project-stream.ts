@@ -4,7 +4,6 @@ import { ProvisionalProjectEventSchema, type ClientOutdatedEvent, type ProjectEv
 import { controlEvent, isProjectSnapshotEventType, projectEventFromRow, type ProjectEventRow } from './project-events';
 import { isWebDraining, type WebRuntime } from './runtime';
 import { readProjectSnapshot } from './projects';
-import { sessionStillValid } from './auth';
 
 export const projectStreamProtocolVersion = 1;
 const deliveryIndexRetentionDays = 7;
@@ -450,7 +449,15 @@ export function openProjectEventStream(input: {
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   let onDraining: (() => void) | undefined;
   let onNotification: ((notifiedProjectId: string) => void) | undefined;
-  const stillAuthorized = () => sessionStillValid(runtimeState, tokenHash, accountId);
+  const stillAuthorized = async (): Promise<boolean> => {
+    const result = await runtimeState.database.pool.query(
+      `SELECT 1 FROM sessions s JOIN accounts a ON a.id = s.account_id
+       WHERE s.token_hash = $1 AND s.account_id = $2 AND s.revoked_at IS NULL
+         AND s.expires_at > $3 AND a.deactivated_at IS NULL AND NOT a.password_change_required`,
+      [tokenHash, accountId, runtimeState.clock.now()],
+    );
+    return result.rowCount !== 0;
+  };
   const stopTimers = () => {
     closed = true;
     clearInterval(timer);
