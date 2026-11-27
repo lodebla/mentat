@@ -182,7 +182,9 @@ describe('F23 account deletion (database)', () => {
       BEGIN IF OLD.password_hash = 'f23-fail' THEN RAISE EXCEPTION 'f23 permanent failure'; END IF; RETURN OLD; END $$`);
     await database.pool.query('CREATE TRIGGER f23_refuse_marked BEFORE DELETE ON accounts FOR EACH ROW EXECUTE FUNCTION f23_refuse_marked()');
     try {
-      for (const { id } of failing) await request(id, { immediate: true, now: at(-DAY) });
+      // Older than any request an earlier test of this file leaves open (the register test's, 200 days ago): the sweep's batch of 20 is
+      // exactly the failing ones, whatever ran before.
+      for (const { id } of failing) await request(id, { immediate: true, now: at(-300 * DAY) });
       await request(sound.id, { immediate: true });
       const failures = async () => (await database.pool.query<{ failures: number; next_attempt_at: Date | null }>(
         'SELECT failures, next_attempt_at FROM account_deletion_requests WHERE account_id = $1', [failing[0]!.id])).rows[0];
