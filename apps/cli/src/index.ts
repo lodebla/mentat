@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { PgBoss } from 'pg-boss';
 import { instanceClock } from '../../../packages/instance/src/clock';
-import { applyTechnicalRetention, countProviderSimulations, createDatabase, eraseReturnPlan, eraseTargetedObject, expireDeletionLog, readDeletionLog, secretRotationQueue } from '@mentat/db';
+import { applyTechnicalRetention, countProviderSimulations, createDatabase, eraseReturnPlan, eraseTargetedObject, expireDeletionLog, readDeletionLog, readMemoryPolicyStatus, secretRotationQueue } from '@mentat/db';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { runModelsCommand } from './models';
@@ -574,6 +574,18 @@ async function main(): Promise<void> {
   }
   if (command === 'update') {
     await runUpdateCommand(args);
+    return;
+  }
+  if (command === 'memory-policy') {
+    // V14: the administrator's view of the FSRS policies: the active one, each registered one with its full configuration, and the
+    // projects the background rebuild has still to migrate.
+    if (args[0] !== 'status') throw new Error('Usage: mentat memory-policy status');
+    const database = createDatabase();
+    try {
+      console.log(JSON.stringify(await readMemoryPolicyStatus(database.pool)));
+    } finally {
+      await database.pool.end();
+    }
     return;
   }
 

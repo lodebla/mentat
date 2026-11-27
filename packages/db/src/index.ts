@@ -63,6 +63,7 @@ export * from './progress-reading';
 export * from './personal-dashboard';
 export * from './session-costs';
 export { recordRevisionMemory } from './revision-memory';
+export * from './memory-policies';
 export { renewCodeLinkedRevisions } from './repository-update';
 export * from './tutor-conversation';
 export * from './attachments';

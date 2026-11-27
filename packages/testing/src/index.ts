@@ -130,7 +130,10 @@ export interface TestEnvironment {
    * repository URL (`MENTAT_LEARN_REPOSITORY_URL`) from then on, `null` removes it; `artifactChecker: 'unavailable'` starts them
    * without the isolated check process of diagrams and charts. `promptRevisions` (by role, the Reviewer's being its prompt version)
    * and `ruleRevision` (the Tutor loop rules) stand in new revisions of prompts and rules, as a change to them would (T25); each
-   * replaces the previous one.
+   * replaces the previous one. `memoryPolicy` stands in a build with another FSRS library, configuration or rating rule (V14), for web,
+   * worker and CLI from then on, until another replaces it: web and worker of such a build wait until `mentat update` registers it.
+   * `beforeStart` runs with everything stopped and the new options in force (the CLI of the new build), before web and worker start:
+   * the update step of an installation. `withoutWorker` starts the web app only (`startWorker` starts a worker later).
    */
   restart(options?: {
     readonly telemetryInformationVersion?: string;
@@ -139,6 +142,9 @@ export interface TestEnvironment {
     readonly artifactChecker?: 'unavailable';
     readonly promptRevisions?: Readonly<Record<string, string>>;
     readonly ruleRevision?: string;
+    readonly memoryPolicy?: { readonly libraryVersion?: string; readonly recallRuleVersion?: string; readonly configuration?: { readonly desiredRetention?: number } };
+    readonly beforeStart?: () => Promise<void>;
+    readonly withoutWorker?: boolean;
   }): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
@@ -187,6 +193,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   delete childEnvironment.MENTAT_TEST_ARTIFACT_CHECKER;
   delete childEnvironment.MENTAT_TEST_PROMPT_REVISIONS;
   delete childEnvironment.MENTAT_TEST_RULE_REVISION;
+  delete childEnvironment.MENTAT_TEST_MEMORY_POLICY;
   const limitOverrides = {
     ...(options.compactionThresholdEntries === undefined ? {} : { compactionThresholdEntries: options.compactionThresholdEntries }),
     ...(options.rephraseWindowDays === undefined ? {} : { rephraseWindowDays: options.rephraseWindowDays }),
@@ -287,9 +294,9 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
       currentBaseUrl = `http://127.0.0.1:${match[1]}`;
     }
 
-    async function startServices(): Promise<void> {
+    async function startServices(withoutWorker = false): Promise<void> {
       childEnvironment.MENTAT_TEST_NOW = clock.now().toISOString();
-      await startWorker();
+      if (!withoutWorker) await startWorker();
       await startWeb();
     }
 
@@ -328,7 +335,9 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
           else delete childEnvironment.MENTAT_TEST_REVIEWER_PROMPT_VERSION;
         }
         if (restartOptions.ruleRevision) childEnvironment.MENTAT_TEST_RULE_REVISION = restartOptions.ruleRevision;
-        await startServices();
+        if (restartOptions.memoryPolicy) childEnvironment.MENTAT_TEST_MEMORY_POLICY = JSON.stringify(restartOptions.memoryPolicy);
+        if (restartOptions.beforeStart) await restartOptions.beforeStart();
+        await startServices(restartOptions.withoutWorker);
       },
       async killWeb() {
         for (const managed of [...children].filter(({ name }) => name === 'web')) {

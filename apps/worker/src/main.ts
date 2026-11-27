@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { instanceClock } from '../../../packages/instance/src/clock';
 import { readLimits } from '../../../packages/instance/src/limits';
+import { reviewPlanSettings } from '../../../packages/instance/src/review-settings';
 import { PgBoss } from 'pg-boss';
 import type { Clock } from '@mentat/engine';
 import {
@@ -9,6 +10,7 @@ import {
   applyTechnicalRetention,
   startRuntimeHeartbeat,
   completeDueAccountDeletions,
+  migrateMemoryPolicies,
   expireDeletionLog,
   closeOpenWorkOfArchivedProjects,
   eraseExpiredAttachments,
@@ -578,6 +580,21 @@ async function main(): Promise<void> {
   const accountDeletionTimer = setInterval(accountDeletionWork, 2_000);
   accountDeletionTimer.unref();
   accountDeletionWork();
+  // V14: the rebuild of every project's memory after `mentat update` registered a new FSRS policy, one project per transaction; a
+  // stop between projects, or a crash, leaves each project wholly migrated or not at all, and the next run goes on from there.
+  let memoryPolicyRunning = false;
+  let memoryPolicyInProgress: Promise<void> = Promise.resolve();
+  const memoryPolicyWork = () => {
+    if (stopping || memoryPolicyRunning) return;
+    memoryPolicyRunning = true;
+    memoryPolicyInProgress = migrateMemoryPolicies(database.pool, { now: () => clock.now(), settings: reviewPlanSettings(), stopping: () => stopping })
+      .then(() => undefined)
+      .catch((error: unknown) => { console.error('Memory policy migration failed:', error instanceof Error ? error.message : 'unknown'); })
+      .finally(() => { memoryPolicyRunning = false; });
+  };
+  const memoryPolicyTimer = setInterval(memoryPolicyWork, 2_000);
+  memoryPolicyTimer.unref();
+  memoryPolicyWork();
   // F24: the heartbeat of this version, which `mentat update` reads before migrating. F25: each beat written also touches
   // `MENTAT_HEARTBEAT_FILE` when set, the file the Compose healthcheck of the worker reads.
   const heartbeatFile = process.env.MENTAT_HEARTBEAT_FILE;
@@ -598,6 +615,7 @@ async function main(): Promise<void> {
     clearInterval(qualityTimer);
     clearInterval(exportTimer);
     clearInterval(accountDeletionTimer);
+    clearInterval(memoryPolicyTimer);
     console.log('WORKER_DRAINING');
     shutdownPromise = (async () => {
       try {
@@ -610,6 +628,7 @@ async function main(): Promise<void> {
           qualityInProgress,
           exportInProgress,
           accountDeletionInProgress,
+          memoryPolicyInProgress,
         ]);
       } finally {
         await heartbeat.stop().catch(() => undefined);

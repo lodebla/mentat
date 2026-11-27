@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { calculateProgressReading, calculateReviewReading, memoryDueEpisodes, reviewNeeds, roadmapHistory, type CheckObservation, type HistoricalPlanDay, type MemoryObservation, type ProgressReading, type ReviewReading, type RoadmapStructure, type TargetLearnedConcession, type VersionInForce } from '@mentat/engine';
 import { calculateProjectLearning, readMemoryObservations } from './learning-progress';
+import { readProjectPolicyTimeline } from './memory-policies';
 
 export interface PersonalProgressReading extends ProgressReading {
   /** Test accounts read their own dashboard, but their data never enters the real sample of §17. */
@@ -96,7 +97,17 @@ async function reviewReading(
   facts: { period: { from: string; to: string }; observations: readonly (CheckObservation & MemoryObservation)[]; versions: readonly VersionInForce[]; targetLearned: readonly TargetLearnedConcession[] },
 ): Promise<ReviewReading | null> {
   try {
-    const needs = reviewNeeds({ versions: facts.versions, dueEpisodes: await memoryDueEpisodes(facts.observations), targetLearned: facts.targetLearned, observations: facts.observations });
+    const policyAt = await readProjectPolicyTimeline(client, input.projectId);
+    // V14: the deadlines the snapshots recorded, read rather than recalculated where they rest on the same observations.
+    const recorded = (await client.query<{ target_id: string; target_revision: string; event_seq: number; occurred_at: Date; memory: { dueAt?: string | null; supportEvidenceIds?: string[] } }>(
+      `SELECT s.target_id, s.target_revision, s.event_seq, e.occurred_at, s.memory FROM memory_snapshots s
+       JOIN project_events e ON e.project_id = s.project_id AND e.seq = s.event_seq WHERE s.project_id = $1`, [input.projectId],
+    )).rows.map((row) => ({
+      targetId: row.target_id, targetRevision: row.target_revision, sequence: Number(row.event_seq), recordedAt: row.occurred_at.toISOString(),
+      supportEvidenceIds: row.memory.supportEvidenceIds ?? [], dueAt: row.memory.dueAt ?? null,
+    }));
+    const dueEpisodes = await memoryDueEpisodes(facts.observations, ({ sequence }) => policyAt(sequence), recorded);
+    const needs = reviewNeeds({ versions: facts.versions, dueEpisodes, targetLearned: facts.targetLearned, observations: facts.observations });
     // The return is the learner's: every project of the account. A start or resumption of a session is the learner's own command; an
     // effective study activity shows study resumed also in a session still active.
     // The event type is written in the statement (one of two constants), so each query matches its partial index on `project_events`.

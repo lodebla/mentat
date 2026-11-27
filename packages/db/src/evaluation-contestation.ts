@@ -4,6 +4,7 @@ import { reconstructMemory, recalculateElo, type EloPrediction, type EloLevel, t
 import { appendProjectEvent, buildExerciseView, completedReceipt, lockAdministration, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { retireContestedItem } from './exercise-retirement';
 import { calculateProjectLearning, persistProjectLearning, readEvidenceValidity, readMemoryObservations, readProjectEvidence } from './learning-progress';
+import { readProjectMemoryPolicy } from './memory-policies';
 
 /**
  * «Contesta il voto» (§9, §4.8). A contestation is a persistent fact about one evidence: the answer, the verdict and the evidence are never
@@ -77,7 +78,8 @@ export async function contestEvaluation(
     if ((await client.query('SELECT 1 FROM exercise_administrations WHERE id = $1 AND elo_prediction IS NOT NULL', [exercise.id])).rowCount) {
       await recalculateEloFor(client, { projectId: input.projectId, targetId: exercise.target_id, targetRevision: exercise.target_revision, level: item.level, evidenceId: evidence.id, eventId, seq, now: input.now });
     }
-    const memory = await reconstructMemory({ targetId: exercise.target_id, targetRevision: exercise.target_revision, observations: await readMemoryObservations(client, input.projectId) });
+    const memory = await reconstructMemory({ targetId: exercise.target_id, targetRevision: exercise.target_revision, observations: await readMemoryObservations(client, input.projectId) },
+      await readProjectMemoryPolicy(client, input.projectId));
     await client.query(
       `INSERT INTO target_memory_states (project_id, target_id, target_revision, last_event_seq, memory, policy) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
        ON CONFLICT (project_id, target_id, target_revision) DO UPDATE SET last_event_seq = EXCLUDED.last_event_seq, memory = EXCLUDED.memory, policy = EXCLUDED.policy`,

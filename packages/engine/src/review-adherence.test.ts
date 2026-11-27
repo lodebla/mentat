@@ -1,9 +1,9 @@
 import { Rating } from 'ts-fsrs';
 import { describe, expect, it } from 'vitest';
-import type { MemoryObservation } from './memory';
+import { buildMemoryPolicyDefinition, getInitialMemorySchedulerPolicy, reconstructMemory, type MemoryObservation, type MemorySchedulerPolicy } from './memory';
 import type { RoadmapStructure, TargetLearnedConcession } from './progress';
 import type { VersionInForce } from './progress-reading';
-import { calculateReviewReading, measureNeedCoverage, measurePlanAdherence, measureReturn, memoryDueEpisodes, reviewNeeds } from './review-adherence';
+import { calculateReviewReading, measureNeedCoverage, measurePlanAdherence, measureReturn, memoryDueEpisodes, reviewNeeds, type RecordedDeadline } from './review-adherence';
 
 const at = (days: number, hours = 0) => new Date(Date.parse('2026-03-01T09:00:00.000Z') + days * 86_400_000 + hours * 3_600_000).toISOString();
 const sessions = (starts: string[], activities: string[] = []) => ({ starts, activities });
@@ -157,13 +157,58 @@ describe('memoryDueEpisodes', () => {
   } as MemoryObservation);
 
   it('keeps every deadline the estimate had, with the check that followed it, and drops one the learner anticipated', async () => {
-    const episodes = await memoryDueEpisodes([observation('1', at(0), 1), observation('2', at(30), 2)]);
+    const initial = await getInitialMemorySchedulerPolicy();
+    const episodes = await memoryDueEpisodes([observation('1', at(0), 1), observation('2', at(30), 2)], () => initial);
     expect(episodes).toHaveLength(2);
     expect(episodes[0]).toMatchObject({ targetId: 'a', targetRevision: '1', nextObservationAt: at(30) });
     expect(episodes[0]!.dueAt < at(30)).toBe(true);
     expect(episodes[1]).toMatchObject({ nextObservationAt: null });
-    const anticipated = await memoryDueEpisodes([observation('1', at(0), 1), observation('2', at(0, 0.01), 2)]);
+    const anticipated = await memoryDueEpisodes([observation('1', at(0), 1), observation('2', at(0, 0.01), 2)], () => initial);
     expect(anticipated.filter(({ nextObservationAt }) => nextObservationAt !== null)).toEqual([]);
+  });
+
+  it('computes each deadline with the policy in force when its observation was recorded (V14)', async () => {
+    const initial = await getInitialMemorySchedulerPolicy();
+    const migrated = { ...(await buildMemoryPolicyDefinition({ configuration: { desiredRetention: 0.8 } })), schedulerPolicyVersion: 'fsrs-v2' };
+    const observations = [observation('1', at(0), 1), observation('2', at(30), 5)];
+    const byTime = await memoryDueEpisodes(observations, ({ sequence }) => sequence < 3 ? initial : migrated);
+    const before = await memoryDueEpisodes(observations, () => initial);
+    const after = await memoryDueEpisodes(observations, () => migrated);
+    const first = (episodes: readonly { nextObservationAt: string | null; dueAt: string }[]) => episodes.find(({ nextObservationAt }) => nextObservationAt !== null)!;
+    const last = (episodes: readonly { nextObservationAt: string | null; dueAt: string }[]) => episodes.find(({ nextObservationAt }) => nextObservationAt === null)!;
+    // The deadline after the first observation is the one of its time; the one after the second, the migrated policy's.
+    expect(first(byTime).dueAt).toBe(first(before).dueAt);
+    expect(last(byTime).dueAt).toBe(last(after).dueAt);
+    expect(Date.parse(last(after).dueAt)).toBeGreaterThan(Date.parse(last(before).dueAt));
+  });
+
+  it('reads the deadlines the snapshots recorded: the same at the same library, the uncontested history unchanged by another policy (V14)', async () => {
+    const initial = await getInitialMemorySchedulerPolicy();
+    const migrated = { ...(await buildMemoryPolicyDefinition({ configuration: { desiredRetention: 0.8 } })), schedulerPolicyVersion: 'fsrs-v2' };
+    const observations = [observation('1', at(0), 1), observation('2', at(30), 5)];
+    const snapshotOf = async (support: readonly MemoryObservation[], sequence: number, recordedAt: string, policy: MemorySchedulerPolicy): Promise<RecordedDeadline> => {
+      const { memory } = await reconstructMemory({ targetId: 'a', targetRevision: '1', observations: support }, policy);
+      return { targetId: 'a', targetRevision: '1', sequence, recordedAt, supportEvidenceIds: memory.supportEvidenceIds, dueAt: memory.status === 'scheduled' ? memory.dueAt : null };
+    };
+    const recorded = [await snapshotOf(observations.slice(0, 1), 1, at(0), initial), await snapshotOf(observations, 5, at(30), initial)];
+    const initialEpisodes = await memoryDueEpisodes(observations, () => initial);
+    // Same library and policy: reading the snapshots is the recalculation.
+    expect(await memoryDueEpisodes(observations, () => initial, recorded)).toEqual(initialEpisodes);
+    // A policy that gives other deadlines (as another library would recalculate them): the history read from the snapshots stays.
+    expect(await memoryDueEpisodes(observations, () => migrated)).not.toEqual(initialEpisodes);
+    expect(await memoryDueEpisodes(observations, () => migrated, recorded)).toEqual(initialEpisodes);
+    // A migration while the deadline is still open moves it (only that one); a migration after it passed does not rewrite it.
+    const migration = await snapshotOf(observations, 9, at(30, 1), migrated);
+    const afterMigration = await memoryDueEpisodes(observations, () => migrated, [...recorded, migration]);
+    expect(afterMigration.filter(({ nextObservationAt }) => nextObservationAt !== null)).toEqual(initialEpisodes.filter(({ nextObservationAt }) => nextObservationAt !== null));
+    expect(afterMigration.find(({ nextObservationAt }) => nextObservationAt === null)?.dueAt).toBe(migration.dueAt);
+    expect(migration.dueAt).not.toBe(recorded[1]!.dueAt);
+    const late = { ...migration, recordedAt: at(3_000) };
+    expect(await memoryDueEpisodes(observations, () => migrated, [...recorded, late])).toEqual(initialEpisodes);
+    // An evidence contested since: the snapshots no longer rest on the valid observations, so the deadline is recalculated (V10).
+    const contested: MemoryObservation[] = [observations[0]!, { ...observations[1]!, validity: 'contested' }, observation('3', at(60), 7)];
+    expect((await memoryDueEpisodes(contested, () => migrated, recorded)).find(({ nextObservationAt }) => nextObservationAt === null)?.dueAt)
+      .toBe((await memoryDueEpisodes(contested, () => migrated)).find(({ nextObservationAt }) => nextObservationAt === null)?.dueAt);
   });
 });
 

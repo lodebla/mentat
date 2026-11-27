@@ -1,4 +1,4 @@
-import { reconstructMemory, type MemoryObservation } from './memory';
+import { reconstructMemory, type MemoryObservation, type MemorySchedulerPolicy } from './memory';
 import type { TargetLearnedConcession } from './progress';
 import type { VersionInForce } from './progress-reading';
 
@@ -150,11 +150,38 @@ export interface DueEpisode {
   readonly nextObservationAt: string | null;
 }
 
+/** V14: a memory snapshot as the adherence reads it: the target revision, its sequence and instant, the evidences it rested on, its due date. */
+export interface RecordedDeadline {
+  readonly targetId: string;
+  readonly targetRevision: string;
+  readonly sequence: number;
+  readonly recordedAt: string;
+  readonly supportEvidenceIds: readonly string[];
+  /** Null when the snapshot was not scheduled. */
+  readonly dueAt: string | null;
+}
+
 /**
  * The FSRS deadlines the memory of each target had over time: after every valid memory observation, the estimate as it stood then. A
  * deadline the learner anticipated (the next observation came before it) never became a need.
+ *
+ * V14: where snapshots (`recorded`) rested on exactly the valid observations up to this one, the due date is read rather than
+ * recalculated, so a later library or policy never rewrites a past deadline: the first such snapshot (the one of its time), moved by a
+ * later one (a policy migration) only while its deadline was still open when that one was recorded. Otherwise (an evidence contested,
+ * invalidated or evaluated late since then, as V10 reads them) it is recalculated with the policy in force when the observation was
+ * recorded (`policyOf`).
  */
-export async function memoryDueEpisodes(observations: readonly MemoryObservation[]): Promise<DueEpisode[]> {
+export async function memoryDueEpisodes(
+  observations: readonly MemoryObservation[],
+  policyOf: (observation: MemoryObservation) => MemorySchedulerPolicy,
+  recorded: readonly RecordedDeadline[] = [],
+): Promise<DueEpisode[]> {
+  const supportKey = (targetId: string, targetRevision: string, evidenceIds: readonly string[]) => [targetId, targetRevision, ...[...evidenceIds].sort()].join('\u0000');
+  const snapshots = new Map<string, RecordedDeadline[]>();
+  for (const snapshot of [...recorded].sort((left, right) => left.sequence - right.sequence)) {
+    const key = supportKey(snapshot.targetId, snapshot.targetRevision, snapshot.supportEvidenceIds);
+    snapshots.set(key, [...(snapshots.get(key) ?? []), snapshot]);
+  }
   const byRevision = new Map<string, MemoryObservation[]>();
   for (const observation of observations) {
     if (observation.validity !== 'active' || observation.rating === null || observation.afterClarification) continue;
@@ -165,11 +192,23 @@ export async function memoryDueEpisodes(observations: readonly MemoryObservation
   for (const group of byRevision.values()) {
     const ordered = [...group].sort((left, right) => Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.sequence - right.sequence);
     for (const [index, observation] of ordered.entries()) {
-      const { memory } = await reconstructMemory({ targetId: observation.targetId, targetRevision: observation.targetRevision, observations: ordered.slice(0, index + 1) });
-      if (memory.status !== 'scheduled') continue;
+      const support = ordered.slice(0, index + 1);
+      const matching = snapshots.get(supportKey(observation.targetId, observation.targetRevision, support.map(({ id }) => id))) ?? [];
+      let dueAt: string | null;
+      if (matching.length > 0) {
+        dueAt = matching[0]!.dueAt;
+        for (const later of matching.slice(1)) {
+          if (dueAt !== null && Date.parse(dueAt) <= Date.parse(later.recordedAt)) break;
+          dueAt = later.dueAt;
+        }
+      } else {
+        const { memory } = await reconstructMemory({ targetId: observation.targetId, targetRevision: observation.targetRevision, observations: support }, policyOf(observation));
+        dueAt = memory.status === 'scheduled' ? memory.dueAt : null;
+      }
+      if (dueAt === null) continue;
       const next = ordered[index + 1]?.answeredAt ?? null;
-      if (next !== null && Date.parse(next) < Date.parse(memory.dueAt)) continue;
-      episodes.push({ targetId: observation.targetId, targetRevision: observation.targetRevision, dueAt: memory.dueAt, nextObservationAt: next });
+      if (next !== null && Date.parse(next) < Date.parse(dueAt)) continue;
+      episodes.push({ targetId: observation.targetId, targetRevision: observation.targetRevision, dueAt, nextObservationAt: next });
     }
   }
   return episodes;
