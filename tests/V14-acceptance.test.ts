@@ -38,6 +38,8 @@ const PASSWORD = 'a-long-v14-password';
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const DAY0 = Date.parse('2026-07-06T07:00:00.000Z');
+/** Days 0–2, all before the first migration (the progress reading's `from`/`to`). */
+const PAST_PERIOD = '?from=2026-07-06T00:00:00.000Z&to=2026-07-08T23:59:59.000Z';
 const TARGET_IDS = ['t1', 't2', 't3', 't4'];
 const performanceId = crypto.randomUUID();
 
@@ -214,7 +216,8 @@ function dayThree(): Promise<DayThree> {
       before.set(projectId, { seq, memory: await memoryAt(learner, projectId, seq), history: await historyOf(learner, projectId) });
       evidenceBefore.set(projectId, await evidenceFacts(learner, projectId));
       const reading = await getJson<{ measures: unknown; retention: unknown }>(`/api/projects/${projectId}/progress-reading`, learner.jar);
-      readingBefore.set(projectId, { measures: reading.measures, retention: reading.retention });
+      const past = await getJson<{ reviews: unknown }>(`/api/projects/${projectId}/progress-reading${PAST_PERIOD}`, learner.jar);
+      readingBefore.set(projectId, { measures: reading.measures, retention: reading.retention, pastReviews: past.reviews });
       for (const entry of before.get(projectId)!.memory) expect(entry.policy).toMatchObject({ schedulerPolicyVersion: 'fsrs-v1', libraryVersion: '6.0.0', recallRuleVersion: 'recall-rating-v1' });
     }
     return { startedSession, evidenceBefore, readingBefore, exportBefore: await exportOf(ada) };
@@ -369,8 +372,11 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
       const history = await historyOf(learner, projectId);
       expect(storedFacts(history.slice(0, before.get(projectId)!.history.length))).toEqual(storedFacts(before.get(projectId)!.history));
       const reading = await getJson<{ measures: unknown; retention: unknown }>(`/api/projects/${projectId}/progress-reading`, learner.jar);
+      // Adherence and coverage of a period before the migration read the deadlines of their time (snapshots), not the new policy's.
+      const past = await getJson<{ reviews: unknown }>(`/api/projects/${projectId}/progress-reading${PAST_PERIOD}`, learner.jar);
+      expect(past.reviews).not.toBeNull();
       // IPOTESI: misure e ritenzione della lettura personale non dipendono dalla policy corrente.
-      expect({ measures: reading.measures, retention: reading.retention }).toEqual(readingBefore.get(projectId));
+      expect({ measures: reading.measures, retention: reading.retention, pastReviews: past.reviews }).toEqual(readingBefore.get(projectId));
     }
     // The recalculation is real: with a lower desired retention at least one due date moves later.
     const dueBefore = before.get(adaOther)!.memory.map(({ memory }) => memory.dueAt);

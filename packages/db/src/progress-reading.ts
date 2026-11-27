@@ -96,7 +96,15 @@ async function reviewReading(
 ): Promise<ReviewReading | null> {
   try {
     const policyAt = await readProjectPolicyTimeline(client, input.projectId);
-    const dueEpisodes = await memoryDueEpisodes(facts.observations, ({ sequence }) => policyAt(sequence));
+    // V14: the deadlines the snapshots recorded, read rather than recalculated where they rest on the same observations.
+    const recorded = (await client.query<{ target_id: string; target_revision: string; event_seq: number; occurred_at: Date; memory: { dueAt?: string | null; supportEvidenceIds?: string[] } }>(
+      `SELECT s.target_id, s.target_revision, s.event_seq, e.occurred_at, s.memory FROM memory_snapshots s
+       JOIN project_events e ON e.project_id = s.project_id AND e.seq = s.event_seq WHERE s.project_id = $1`, [input.projectId],
+    )).rows.map((row) => ({
+      targetId: row.target_id, targetRevision: row.target_revision, sequence: Number(row.event_seq), recordedAt: row.occurred_at.toISOString(),
+      supportEvidenceIds: row.memory.supportEvidenceIds ?? [], dueAt: row.memory.dueAt ?? null,
+    }));
+    const dueEpisodes = await memoryDueEpisodes(facts.observations, ({ sequence }) => policyAt(sequence), recorded);
     const needs = reviewNeeds({ versions: facts.versions, dueEpisodes, targetLearned: facts.targetLearned, observations: facts.observations });
     // The return is the learner's: every project of the account. A start or resumption of a session is the learner's own command; an
     // effective study activity shows study resumed also in a session still active.
