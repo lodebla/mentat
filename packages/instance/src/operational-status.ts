@@ -1,7 +1,7 @@
 import type { OperationalStatus } from '../../contract/src/operational-status';
 import { HEARTBEAT_FRESH_SECONDS } from '../../db/src/runtime-heartbeats';
 import type { DatabaseConnection } from '../../db/src/index';
-import { readMemoryPolicyStatus } from '../../db/src/memory-policies';
+import { buildMemoryPolicy, memoryPolicyMismatch, readMemoryPolicyStatus } from '../../db/src/memory-policies';
 import type { BuildInfo } from './build-info';
 import type { Capability } from './capabilities';
 
@@ -53,15 +53,15 @@ export async function readOperationalStatus(input: OperationalStatusInput): Prom
     orNull(() => readJobs(input.database)),
     orNull(() => readProviders(input.database)),
     orNull(() => readSecrets(input.database, input.vaultStatus)),
-    // V14: the FSRS policy migration after `mentat update`, as counts of projects only.
+    // V14: the FSRS policy migration after `mentat update`, as counts of projects only; a build whose policy is not registered does not serve.
     orNull(async () => {
       const { active, migratedProjects, pendingProjects } = await readMemoryPolicyStatus(input.database);
-      return { active, migratedProjects, pendingProjects };
+      return { active, buildPolicyRegistered: (await memoryPolicyMismatch(input.database, await buildMemoryPolicy())) === null, migratedProjects, pendingProjects };
     }),
   ]);
   const degraded = workers?.state !== 'running' || providers === null || providers.some(({ state }) => state === 'degraded') || secrets === null || secrets.blockedFunctions.length > 0;
   return {
-    overall: schemaState !== 'compatible' ? 'not_ready' : degraded ? 'degraded' : 'ready',
+    overall: schemaState !== 'compatible' || memoryPolicy?.buildPolicyRegistered === false ? 'not_ready' : degraded ? 'degraded' : 'ready',
     database: { reachable: true, schema: { state: schemaState, applied: applied.length, expected } },
     workers, queues, jobs, providers, secrets, memoryPolicy, build, capabilities,
   };

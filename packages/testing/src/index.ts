@@ -133,7 +133,7 @@ export interface TestEnvironment {
    * replaces the previous one. `memoryPolicy` stands in a build with another FSRS library, configuration or rating rule (V14), for web,
    * worker and CLI from then on, until another replaces it: web and worker of such a build wait until `mentat update` registers it.
    * `beforeStart` runs with everything stopped and the new options in force (the CLI of the new build), before web and worker start:
-   * the update step of an installation.
+   * the update step of an installation. `withoutWorker` starts the web app only (`startWorker` starts a worker later).
    */
   restart(options?: {
     readonly telemetryInformationVersion?: string;
@@ -144,6 +144,7 @@ export interface TestEnvironment {
     readonly ruleRevision?: string;
     readonly memoryPolicy?: { readonly libraryVersion?: string; readonly recallRuleVersion?: string; readonly configuration?: { readonly desiredRetention?: number } };
     readonly beforeStart?: () => Promise<void>;
+    readonly withoutWorker?: boolean;
   }): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
@@ -293,9 +294,9 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
       currentBaseUrl = `http://127.0.0.1:${match[1]}`;
     }
 
-    async function startServices(): Promise<void> {
+    async function startServices(withoutWorker = false): Promise<void> {
       childEnvironment.MENTAT_TEST_NOW = clock.now().toISOString();
-      await startWorker();
+      if (!withoutWorker) await startWorker();
       await startWeb();
     }
 
@@ -336,7 +337,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         if (restartOptions.ruleRevision) childEnvironment.MENTAT_TEST_RULE_REVISION = restartOptions.ruleRevision;
         if (restartOptions.memoryPolicy) childEnvironment.MENTAT_TEST_MEMORY_POLICY = JSON.stringify(restartOptions.memoryPolicy);
         if (restartOptions.beforeStart) await restartOptions.beforeStart();
-        await startServices();
+        await startServices(restartOptions.withoutWorker);
       },
       async killWeb() {
         for (const managed of [...children].filter(({ name }) => name === 'web')) {
