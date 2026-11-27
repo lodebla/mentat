@@ -23,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt, ReviewPlanSession } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { isProjectSnapshotEventType } from '../apps/web/src/lib/project-events';
 
 type Jar = { cookie: string };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -221,6 +222,12 @@ async function historyOf(learner: Learner, projectId: string): Promise<HistoryEv
     cursor = page.nextBefore;
   }
 }
+/**
+ * The stored facts of a history. The history route shows the project-snapshot events (creation, archive) with the project as it is now,
+ * memory included, so their `data` follows every later fact by design: compared without it.
+ */
+const storedFacts = (history: readonly HistoryEvent[]) =>
+  history.map((event) => (isProjectSnapshotEventType(event.type) ? { ...event, data: 'current project snapshot' } : event));
 const lastSeq = async (learner: Learner, projectId: string) => Math.max(0, ...(await historyOf(learner, projectId)).map(({ seq }) => seq));
 const memoryAt = async (learner: Learner, projectId: string, seq: number) =>
   (await getJson<{ memory: MemoryEntry[] }>(`/api/projects/${projectId}/memory?atSeq=${seq}`, learner.jar)).memory.sort((left, right) => left.targetId.localeCompare(right.targetId));
@@ -343,7 +350,7 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
       // Evidences, recall outcomes, ratings, original times, history and progress unchanged.
       expect(await evidenceFacts(learner, projectId)).toEqual(evidenceBefore.get(projectId));
       const history = await historyOf(learner, projectId);
-      expect(history.slice(0, before.get(projectId)!.history.length)).toEqual(before.get(projectId)!.history);
+      expect(storedFacts(history.slice(0, before.get(projectId)!.history.length))).toEqual(storedFacts(before.get(projectId)!.history));
       const reading = await getJson<{ measures: unknown; retention: unknown }>(`/api/projects/${projectId}/progress-reading`, learner.jar);
       // IPOTESI: misure e ritenzione della lettura personale non dipendono dalla policy corrente.
       expect({ measures: reading.measures, retention: reading.retention }).toEqual(readingBefore.get(projectId));
