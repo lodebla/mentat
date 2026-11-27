@@ -135,9 +135,10 @@ describe('FIXE20: worker snapshots and the offer after a question that ends with
         && preparations.every((entry) => entry.status !== 'pending' || (entry.targetId === 'ta' && entry.level === 3));
     }, { timeout: 120_000 }).toBe(true);
 
-    // Only the web process listens for Tutor turns: the worker did not start a web runtime to read the snapshot.
+    // Only the web process listens for Tutor turns: the worker did not start a web runtime to read the snapshot. pg_stat_activity shows
+    // a connection's last command only: the runtime's listener ends with one of its `LISTEN mentat_…` (the account stream after F22).
     const listeners = await database.pool.query<{ count: number }>(
-      "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND query = 'LISTEN mentat_tutor_turns'",
+      "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'LISTEN mentat\\_%'",
     );
     expect(listeners.rows[0]!.count).toBe(1);
 
