@@ -84,6 +84,7 @@ export * from './tester-elo';
 export * from './tester-selection';
 export * from './tester-pool';
 export * from './tester-operations';
+export * from './tester-preparations';
 export * from './tester-reviewer-calibration';
 export * from './tester-memory';
 

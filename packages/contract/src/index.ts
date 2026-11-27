@@ -2003,6 +2003,7 @@ export * from './exercise-assessment';
 export * from './tester-elo';
 export * from './tester-memory';
 export * from './tester-selection';
+export * from './tester-preparations';
 export * from './tester-reviewer-calibration';
 export * from './provider-status';
 export * from './study-activity';

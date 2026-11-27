@@ -41,7 +41,7 @@ export function TesterPoolDiagnostics({ snapshot, client, revision }: { snapshot
     <h4>Diagnostica del pool: {snapshot.topic}</h4>
     <p data-testid="pool-thresholds">
       Soglie iniziali, non calibrate: almeno {thresholds.minEvidence} evidenze dell’esercizio e scarto di almeno {thresholds.minGapPoints} punti percentuali nel tasso di superamento rispetto agli altri esercizi attivi della stessa
-      combinazione di target, revisione, livello e fascia (solo evidenze valide e non contestate), oppure almeno {thresholds.minRequestedOpenings} aperture su richiesta successive a errori. Una segnalazione non ritira l’esercizio e non cambia la scelta.
+      combinazione di target, revisione, livello e fascia (solo evidenze attive: non contestate, non invalidate e non date dopo un chiarimento), oppure almeno {thresholds.minRequestedOpenings} aperture su richiesta successive a errori. Una segnalazione non ritira l’esercizio e non cambia la scelta.
     </p>
     {active.length > 0 && <table aria-label="Esercizi attivi del pool">
       <thead><tr><th>Esercizio</th><th>Evidenze</th><th>Tasso dell’esercizio</th><th>Pari</th><th>Lettura</th><th>Chiarimenti</th></tr></thead>
