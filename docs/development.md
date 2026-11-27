@@ -395,6 +395,26 @@ Il worker registra `WORKER_DRAINING`, interrompe il dispatcher e chiede a pg-bos
 
 Per controllare una verifica di modello interrotta o ripresa, usare `docker compose exec -T app pnpm mentat models status --id <verification-id>` oppure `GET /api/models/verify/<verification-id>`. Attesi nei log: `WEB_DRAINING`/`WORKER_DRAINING` al segnale e i rispettivi `WEB_READY`/`WORKER_READY` dopo il riavvio.
 
+## Salute e stato operativo
+
+`/health` risponde `ok` finché il processo web vive; `/ready` risponde `ready` solo con database raggiungibile e schema uguale alle migrazioni della build, altrimenti 503 `not ready`. Nessuno dei due richiede autenticazione e nessuno dice altro oltre a questo. Compose usa `/ready` come healthcheck della app; il worker ha un healthcheck sul proprio heartbeat (`MENTAT_HEARTBEAT_FILE`, toccato a ogni heartbeat scritto nel database, sano se più recente di 30 secondi).
+
+Lo stato operativo aggregato si legge da `/admin` (regione «Stato operativo», pulsante «Aggiorna lo stato»), da `GET /api/admin/status` (solo amministratore) e da `docker compose exec -T app pnpm mentat status` (in parole) o `mentat status --json` (lo stesso oggetto dell'API). Interpretazione:
+
+- **Stato complessivo** `ready` (pronto), `degraded` (serve le richieste ma una parte non funziona: worker non attivo, un ruolo provider degradato, chiave master non pronta), `not_ready` (database irraggiungibile o schema diverso dalla build). Le capacità disattivate non degradano lo stato: disattivano la sola funzione, con il motivo.
+- **Database**: raggiungibile o no; schema `compatible`, `older` (in attesa di `mentat update`), `newer` (questa versione non lo serve: si torna indietro solo con `mentat restore`), con migrazioni applicate e attese.
+- **Worker**: dalla tabella `runtime_heartbeats` (app web e worker scrivono un heartbeat ogni 10 secondi, rimosso all'arresto ordinato). `running` (attivo) se un worker ha un heartbeat più recente di 30 secondi; `stale` (fermo, heartbeat scaduto) se restano solo heartbeat scaduti, cioè un processo terminato senza arresto ordinato; `stopped` (fermo) se non ce ne sono. Un processo appena ucciso resta fresco fino a 30 secondi.
+- **Code**: lavori in attesa per tipo (`work_type` dei lavori di progetto, `data_export`, `model_verification`) con l'età del più vecchio; lavori del worker falliti e invocazioni provider dall'esito incerto (richiesta partita, risposta ignota).
+- **Provider** per ruolo: `ok`, `degraded` (l'ultima invocazione reale della configurazione attiva è un guasto del provider, o l'ultima verifica è fallita senza invocazioni riuscite dopo), `not_configured`; con l'ultima verifica e l'ultimo errore, scritto da Mentat dalla classe del guasto e dallo stato HTTP, mai il testo del provider.
+- **Chiave master**: stato della chiave e numero di credenziali cifrate; con la chiave assente, illeggibile o errata l'app si avvia, le funzioni che usano le credenziali sono elencate come bloccate e il motivo indica `mentat secrets recover --reload` o `mentat secrets recover --discard --confirm=DISCARD_CREDENTIALS`.
+- **Build** (versione, commit, sorgente senza credenziali nell'URL) e **Capacità** (disponibile o disattivata, con motivo).
+
+La vista contiene solo conteggi, stati, versioni e istanti: nessun identificativo di learner o progetto, email, argomento, risposta, prompt, progresso, esportazione, diagnostica individuale o credenziale. Non è la vista operativa del tester (I12).
+
+All'avvio app e worker controllano prima build e limiti (`MENTAT_BUILD_INFO_FILE`, `MENTAT_LIMITS_FILE`): un file mancante o invalido è un errore fatale che nomina il file, con uscita 1. Un database irraggiungibile fa attendere con attese crescenti (1, 2, 4… fino a 30 secondi, nel log «nuovo tentativo tra N s»); credenziali del database rifiutate sono un errore fatale. Un guasto che termina il processo lo fa ripartire Compose (`restart: unless-stopped`); il worker riprende i lavori come in «Fermare, aggiornare e riprendere».
+
+Prima di aprire l'istanza ad altri learner: `mentat status` in stato `ready`, con worker attivo e chiave master pronta; ogni ruolo usato configurato e verificato (`mentat models verify`); backup di dump e chiave master provato con un restore; SMTP configurato se servono reset della password ed email; `MENTAT_PUBLIC_URL` e HTTPS davanti all'app. Restano da fare, e non risultano da nessun controllo di Mentat: una revisione di sicurezza indipendente, una valutazione di conformità normativa dell'istanza e una prova con uno screen reader vero; i test automatici controllano solo nomi accessibili, tastiera e stati detti in parole.
+
 ## Aggiungere una migrazione
 
 Aggiornare lo schema Drizzle in `packages/db/src/schema.ts` e aggiungere una migrazione SQL incrementale con prefisso numerico in `packages/db/migrations/`. Le migrazioni vengono applicate in ordine sotto advisory lock e registrate in `mentat_schema_migrations`; sono atomiche e non vanno riscritte dopo l’uso. Verificare `pnpm db:migrate` su un database temporaneo creato dal harness e includere la migrazione nei test API. Compose applica le migrazioni con il servizio `update` (`mentat update`) prima di avviare app e worker.

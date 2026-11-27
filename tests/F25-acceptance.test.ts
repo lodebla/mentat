@@ -393,6 +393,10 @@ describe('F25 acceptance: salute e stato operativo aggregati, classi di stato, g
   }, 600_000);
 
   it('flusso Playwright: nomi accessibili, tastiera e stati in parole senza dipendere dal colore', async () => {
+    // F25 (adattamento): i worker uccisi nel test precedente hanno heartbeat all'istante fisso dell'istanza, freschi finché l'orologio
+    // non avanza; 31 s dopo sono scaduti e, fermato il worker vivo, nessun worker è attivo.
+    nowMs += 31_000;
+    await restart();
     await environment.stopWorkersGracefully();
     const context = await browser.newContext({ baseURL: environment.baseUrl! });
     const [name, ...rest] = admin.cookie.split('=');

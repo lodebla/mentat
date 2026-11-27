@@ -58,6 +58,7 @@ import {
   CredentialMetadataListSchema,
   CredentialMetadataSchema,
   CredentialVaultStatusSchema,
+  OperationalStatusSchema,
   GitCredentialRequestSchema,
   InstanceCredentialRequestSchema,
   ChatGPTOAuthCallbackRequestSchema,
@@ -153,6 +154,7 @@ import {
   type AcknowledgeProviderDisclosureRequest,
   type CredentialMetadata,
   type CredentialVaultStatus,
+  type OperationalStatus,
   type GitCredentialRequest,
   type InstanceCredentialRequest,
   type ChatGPTOAuthCallbackRequest,
@@ -395,6 +397,10 @@ export class MentatClient {
   }
   async getCapabilities(): Promise<InstanceCapabilities> {
     return this.request('/api/admin/capabilities', { method: 'GET' }, InstanceCapabilitiesSchema);
+  }
+  /** F25: the aggregated operational status of the instance (administrator only). */
+  async getOperationalStatus(): Promise<OperationalStatus> {
+    return this.request('/api/admin/status', { method: 'GET' }, OperationalStatusSchema);
   }
 
 

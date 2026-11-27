@@ -11,6 +11,9 @@ import { runVerifyReleaseCommand } from './release-verification';
 import { runBackupsCommand, runDumpCommand, runRestoreCommand, runUpdateCommand } from './backup';
 import { instanceCapabilities } from '../../../packages/instance/src/capabilities';
 import { readBuildInfo } from '../../../packages/instance/src/build-info';
+import { readOperationalStatus } from '../../../packages/instance/src/operational-status';
+import { knownMigrations } from '../../../packages/db/src/migrations';
+import { describeOperationalStatus } from '@mentat/contract';
 
 const bootstrapLifetimeMilliseconds = 15 * 60 * 1000;
 
@@ -471,10 +474,44 @@ async function showJobMeasurements(): Promise<void> {
   }
 }
 
+/** F25: the aggregated operational status, the same object as `GET /api/admin/status`; without `--json`, in words. */
+async function showStatus(json: boolean): Promise<void> {
+  const build = readBuildInfo();
+  const capabilities = instanceCapabilities();
+  const { pool } = createDatabase(undefined, 2);
+  pool.on('error', () => undefined);
+  try {
+    const status = await readOperationalStatus({
+      database: pool,
+      now: currentTime(),
+      knownMigrations: knownMigrations(),
+      build,
+      capabilities,
+      vaultStatus: () => new CredentialVault(pool).status(),
+    });
+    if (json) {
+      console.log(JSON.stringify(status));
+      return;
+    }
+    const words = describeOperationalStatus(status);
+    console.log(`Stato complessivo: ${words.overall}`);
+    for (const entry of words.entries) {
+      console.log(`${entry.label}: ${entry.summary}`);
+      for (const detail of entry.details) console.log(`  - ${detail}`);
+    }
+  } finally {
+    await pool.end();
+  }
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
   if (command === 'build-info' && args.length === 0) {
     console.log(JSON.stringify(readBuildInfo()));
+    return;
+  }
+  if (command === 'status' && (args.length === 0 || (args.length === 1 && args[0] === '--json'))) {
+    await showStatus(args.length === 1);
     return;
   }
   if (command === 'capabilities' && (args.length === 0 || (args.length === 1 && args[0] === '--json'))) {

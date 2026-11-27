@@ -59,6 +59,11 @@ export function setKnownMigrations(names: readonly string[]): void {
   (globalThis as RuntimeGlobal).mentatKnownMigrations = names;
 }
 
+/** F25: the migrations of this build, as the server set them before serving. */
+export function knownMigrationNames(): readonly string[] {
+  return (globalThis as RuntimeGlobal).mentatKnownMigrations ?? [];
+}
+
 /** F24: the database holds exactly the migrations of this build (an older or a newer schema is not served). */
 export async function schemaIsCompatible(pool: DatabaseConnection['pool']): Promise<boolean> {
   const known = (globalThis as RuntimeGlobal).mentatKnownMigrations;
