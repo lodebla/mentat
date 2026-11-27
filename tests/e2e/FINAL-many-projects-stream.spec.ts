@@ -37,10 +37,19 @@ test('a dashboard with seven projects keeps one stream and its other requests an
     projectIds.push((await created.json() as { projectId: string }).projectId);
   }
 
-  const streams: string[] = [];
+  // The invariant is at most ONE open SSE connection per tab: the dashboard reopens its stream when the list of projects it follows
+  // grows (the first opening follows one project, the next all seven) and closes the previous one first, so the open ones are counted.
+  const streamPaths = new Set<string>();
+  const openStreams = new Set<object>();
+  let mostOpenStreams = 0;
   page.on('request', (request) => {
-    if (request.headers().accept?.includes('text/event-stream')) streams.push(new URL(request.url()).pathname);
+    if (!request.headers().accept?.includes('text/event-stream')) return;
+    streamPaths.add(new URL(request.url()).pathname);
+    openStreams.add(request);
+    mostOpenStreams = Math.max(mostOpenStreams, openStreams.size);
   });
+  page.on('requestfailed', (request) => openStreams.delete(request));
+  page.on('requestfinished', (request) => openStreams.delete(request));
   await page.reload();
   for (let index = 1; index <= projectCount; index += 1) {
     await expect(page.getByRole('listitem').filter({ hasText: `Progetto parallelo ${index}` })).toHaveCount(1);
@@ -52,7 +61,9 @@ test('a dashboard with seven projects keeps one stream and its other requests an
     fetch('/api/projects').then((response) => response.status),
   ]));
   expect(statuses).toEqual([200, 200, 200]);
-  expect(streams).toEqual(['/api/events']);
+  expect([...streamPaths]).toEqual(['/api/events']);
+  expect(mostOpenStreams).toBe(1);
+  expect(openStreams.size).toBe(1);
 
   // The single stream still carries the facts of the last project.
   const last = page.getByRole('listitem').filter({ hasText: `Progetto parallelo ${projectCount}` });

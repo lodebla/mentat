@@ -127,7 +127,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     const projectEventsGate = new Promise<void>((resolve) => { openProjectEvents = resolve; });
     const projectEventsContinued = new Promise<void>((resolve) => { resolveProjectEventsContinued = resolve; });
     releaseProjectEvents = openProjectEvents;
-    await page.route('**/api/projects/*/events*', async (route) => {
+    // FINAL punto 1: the events of the projects arrive on the one stream of the tab, `/api/events?project=<id>:<cursor>…`.
+    await page.route('**/api/events?**', async (route) => {
       await projectEventsGate;
       await route.continue();
       resolveProjectEventsContinued();
@@ -154,7 +155,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
 
     openProjectEvents();
     await projectEventsContinued;
-    await page.unroute('**/api/projects/*/events*');
+    await page.unroute('**/api/events?**');
     await expect(page.getByRole('status').filter({ hasText: 'Progetto creato: Progetto Playwright.' })).toContainText('Progetto creato: Progetto Playwright.');
     // The project item holds nested lists of its own (the progress reading, I03): the checks read the item of this project.
     await expect(page.getByRole('listitem').filter({ hasText: 'Progetto Playwright' })).toContainText('Pronto');
@@ -274,13 +275,18 @@ test('a self-hosted administrator manages an account and only an enabled owner s
 
     let forcedResync = false;
     const streamCursors: string[] = [];
-    await mirrorPage.route('**/api/projects/*/events*', async (route) => {
+    // The cursor of this project travels as `project=<id>:<cursor>` on the one stream of the tab (FINAL punto 1).
+    await mirrorPage.route('**/api/events?**', async (route) => {
       const url = new URL(route.request().url());
-      if (!forcedResync) {
+      const followed = url.searchParams.getAll('project');
+      const cursorOf = (entries: string[]) => entries.find((entry) => entry.startsWith(`${receipt.projectId}:`))?.slice(receipt.projectId.length + 1);
+      if (!forcedResync && cursorOf(followed) !== undefined) {
         forcedResync = true;
-        url.searchParams.set('after', '999');
+        url.searchParams.delete('project');
+        for (const entry of followed) url.searchParams.append('project', entry.startsWith(`${receipt.projectId}:`) ? `${receipt.projectId}:999` : entry);
       }
-      streamCursors.push(url.searchParams.get('after') ?? '');
+      const cursor = cursorOf(url.searchParams.getAll('project'));
+      if (cursor !== undefined) streamCursors.push(cursor);
       await route.continue({ url: url.toString() });
     });
 
@@ -360,7 +366,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     }, receipt.projectId);
     expect(finalProject.asOfSeq).toBe(setup.projectAsOfSeq);
 
-    await page.unroute('**/api/projects/*/events*');
+    await page.unroute('**/api/events?**');
 
     await page.bringToFront();
     await page.getByLabel('Argomento').fill('Progetto in conflitto');

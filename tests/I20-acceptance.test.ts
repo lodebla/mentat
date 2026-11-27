@@ -336,7 +336,8 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
 
       // A stale command (409), then a reconnection that the server can no longer resume: `resync`.
       await context.setOffline(true);
-      await page.route('**/api/projects/*/events**', (route) => route.abort());
+      // FINAL punto 1: the project events arrive on the one stream of the tab, `/api/events?project=<id>:<cursor>…`.
+      await page.route('**/api/events?**', (route) => route.abort());
       await context.setOffline(false);
       // Neither offline emulation nor a route closes the stream already open (I20 run 7: `session_switched` still arrived and the composer
       // turned read-only): the page is loaded again behind the route, so its stream never connects; the study reopens by keyboard.
@@ -357,7 +358,7 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       await page.getByRole('button', { name: 'Invia', exact: true }).press('Enter');
       await expect.poll(() => logText(page, 'receipt'), { timeout: 30_000 }).toMatch(/\b409\b/);
       expect(records.some((record) => record.kind === 'receipt' && record.status === 409 && typeof record.commandId === 'string')).toBe(true);
-      await page.unroute('**/api/projects/*/events**');
+      await page.unroute('**/api/events?**');
       await expect.poll(() => logText(page, 'resync'), { timeout: 60_000 }).toMatch(/cursor_expired/);
       expect(records.some((record) => record.kind === 'resync' && record.projectId === projectId)).toBe(true);
       const realigned = await ada.client.getProject(projectId);
