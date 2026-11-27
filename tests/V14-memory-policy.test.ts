@@ -78,4 +78,30 @@ describe('V14: registro delle policy FSRS e migrazione per progetto', () => {
     expect(status.active).toBe(registration.version);
     expect(status.policies.map(({ schedulerPolicyVersion, libraryVersion }) => [schedulerPolicyVersion, libraryVersion])).toEqual([['fsrs-v1', '6.0.0'], [registration.version, '6.0.1']]);
   });
+
+  it('il piano rigenerato dalla migrazione è quello del giorno dell’account di prova con l’orologio avanzato (I23)', async () => {
+    const projectId = await project();
+    const { account_id: accountId } = (await database.pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = $1', [projectId])).rows[0]!;
+    await database.pool.query('UPDATE accounts SET is_test = true, test_clock_offset_days = 3 WHERE id = $1', [accountId]);
+    // The account's current plan is on its own day, three days after the instance's.
+    const accountDay = '2026-07-09';
+    const planId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO review_plans (id, account_id, version, plan_day, time_zone, calculated_at, budget_seconds, available_seconds, rules_version, trigger, need)
+       VALUES ($1, $2, 1, $3::date, 'UTC', $4, 600, 600, 'test', 'new_day', '[]'::jsonb)`, [planId, accountId, accountDay, NOW],
+    );
+    await database.pool.query(
+      `INSERT INTO reviews (id, account_id, project_id, plan_id, plan_day, rank, status, items, estimated_seconds) VALUES ($1, $2, $3, $4, $5::date, 0, 'proposed', '[]'::jsonb, 0)`,
+      [randomUUID(), accountId, projectId, planId, accountDay],
+    );
+    const registration = await register({ libraryVersion: '6.0.2' });
+    expect(registration.status).toBe('registered');
+    expect(await migrateProjectMemoryPolicy(database.pool, { projectId, now: NOW, settings: SETTINGS })).toBe('migrated');
+    const plans = await database.pool.query<{ version: number; plan_day: string; trigger: string }>(
+      'SELECT version, plan_day::text AS plan_day, trigger FROM review_plans WHERE account_id = $1 ORDER BY version', [accountId],
+    );
+    expect(plans.rows).toEqual([{ version: 1, plan_day: accountDay, trigger: 'new_day' }, { version: 2, plan_day: accountDay, trigger: 'policy_migration' }]);
+    const reviews = await database.pool.query<{ status: string }>('SELECT status FROM reviews WHERE plan_id = $1', [planId]);
+    expect(reviews.rows).toEqual([{ status: 'superseded' }]);
+  });
 });

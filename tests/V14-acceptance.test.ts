@@ -377,7 +377,37 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
 
     // Export: historical plan versions and snapshots kept; both policies, the new one with its full configuration.
     const exportAfter = await exportOf(ada);
-    for (const id of ['review_plans', 'memory_snapshots', 'evidences', 'review_budgets']) expect(exportAfter(id), id).toEqual(expect.arrayContaining(exportBefore(id)));
+    for (const id of ['memory_snapshots', 'evidences', 'review_budgets']) expect(exportAfter(id), id).toEqual(expect.arrayContaining(exportBefore(id)));
+    // Every plan version stays, identical but for the status of the proposals nobody started that the regenerated plan supersedes (as
+    // every new plan version does, V03/V10); started or completed reviews stay identical, status included.
+    type ExportedReview = { reviewId: string; projectId: string; status: string; plannedItems: { targetId: string }[] };
+    type ExportedPlan = { planId: string; planDay: string; version: number; trigger: string; calculatedAt: string; reviews: ExportedReview[] };
+    const plansAfter = exportAfter('review_plans') as unknown as ExportedPlan[];
+    const replaced: ExportedReview[] = [];
+    for (const plan of exportBefore('review_plans') as unknown as ExportedPlan[]) {
+      const after = plansAfter.find(({ planId }) => planId === plan.planId);
+      expect(after, plan.planId).toBeDefined();
+      const superseded = after!.reviews.filter(({ reviewId, status }) => status === 'superseded' && plan.reviews.find((review) => review.reviewId === reviewId)?.status === 'proposed');
+      replaced.push(...superseded);
+      const ids = new Set(superseded.map(({ reviewId }) => reviewId));
+      expect({ ...after!, reviews: after!.reviews.map((review) => (ids.has(review.reviewId) ? { ...review, status: 'proposed' } : review)) }, plan.planId).toEqual(plan);
+    }
+    // No review lost or doubled: each superseded proposal comes back in the regenerated plan (same project and targets), or its absence is
+    // explained by the due date the new policy computes; no target is live twice on the day.
+    const migrationPlan = plansAfter.find(({ trigger }) => trigger === 'policy_migration')!;
+    expect(migrationPlan).toBeDefined();
+    expect(replaced.length).toBeGreaterThan(0);
+    const live = plansAfter.filter(({ planDay }) => planDay === migrationPlan.planDay).flatMap(({ reviews }) => reviews).filter(({ status }) => status === 'proposed' || status === 'started');
+    const liveTargets = live.flatMap(({ projectId, plannedItems }) => plannedItems.map(({ targetId }) => `${projectId}/${targetId}`));
+    expect(new Set(liveTargets).size).toBe(liveTargets.length);
+    for (const review of replaced) {
+      const migrated = await memoryAt(ada, review.projectId, (await migrations(ada, review.projectId))[0]!.seq);
+      for (const { targetId } of review.plannedItems) {
+        if (liveTargets.includes(`${review.projectId}/${targetId}`)) continue;
+        const dueAt = migrated.find((entry) => entry.targetId === targetId)?.memory.dueAt ?? null;
+        expect(dueAt !== null && Date.parse(dueAt) > Date.parse(migrationPlan.calculatedAt), `${review.projectId}/${targetId}`).toBe(true);
+      }
+    }
     const policies = exportAfter('review_policies');
     expect(policies.map((policy) => policy.schedulerPolicyVersion).sort()).toEqual(['fsrs-v1', version].sort());
     // ts-fsrs stores the desired retention by grade: 0.8 for each of the four.
@@ -391,6 +421,17 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
     for (const { learner, projectId } of allProjects()) settled.set(projectId, await historyOf(learner, projectId));
     await restart();
     for (const { learner, projectId } of allProjects()) expect(await historyOf(learner, projectId)).toEqual(settled.get(projectId));
+
+    // The review started before the migration and concluded after it: its shown trial, answered now, is evaluated with the policy the
+    // project has when the answer is evaluated (the migrated one, the only product policy); the past observations keep theirs.
+    const open = ((await ada.client.getProject(adaStarted)).exercises ?? []).find(({ phase }) => phase === 'awaiting_answer')!;
+    await answer(ada, adaStarted, open.exerciseId);
+    const concluded = await ada.client.getExercise(adaStarted, open.exerciseId);
+    if (concluded.phase !== 'evaluated') throw new Error('not evaluated');
+    expect(concluded.evidence.schedulerPolicyVersion).toBe(version);
+    const latest = await memoryAt(ada, adaStarted, await lastSeq(ada, adaStarted));
+    for (const entry of latest) expect(entry.policy.schedulerPolicyVersion).toBe(version);
+    expect(await memoryAt(ada, adaStarted, before.get(adaStarted)!.seq)).toEqual(before.get(adaStarted)!.memory);
   }, 1_500_000);
 
   it('patch di libreria e nuova regola del rating: nuove versioni esplicite; interruzione e ripresa senza progetti a metà né duplicati', async () => {
