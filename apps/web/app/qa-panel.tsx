@@ -273,7 +273,7 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
           </div>;
         })}
       </dl>
-      <p aria-live="polite" data-testid="qa-copy-status">{copied}</p>
+      <p aria-live="polite" aria-label="Esito della copia" data-testid="qa-copy-status">{copied}</p>
       <button type="button" data-testid="qa-copy-diagnostics" onClick={() => copy('JSON di diagnostica', diagnostics())}>Copia diagnostica</button>
     </section>
     <section aria-label="Registro eventi" data-testid="qa-event-log">
@@ -306,7 +306,7 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
       </label>
       <p data-testid="qa-simulation-scope">{simulationScopeText(simulationRole)}</p>
       {PROVIDER_SIMULATION_OUTCOMES.map((outcome) => <button key={outcome} type="button" data-testid={`qa-simulate-${outcome}`} onClick={() => void simulate(outcome)}>{SIMULATION_LABELS[outcome]}</button>)}
-      <p role="status" data-testid="qa-simulation-status">{simulationStatus}</p>
+      <p role="status" aria-label="Esito della simulazione" data-testid="qa-simulation-status">{simulationStatus}</p>
       <ul aria-label="Simulazioni armate" data-testid="qa-simulations-armed">
         {shownArmed.map((entry) => <li key={entry.simulationId}>{SIMULATION_LABELS[entry.outcome]} ({entry.role === 'tutor' ? 'Tutor' : 'Reviewer'}), invocazioni rimaste {entry.remaining}, {armedUntilText(entry.expiresAt)}</li>)}
       </ul>
@@ -319,7 +319,7 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
         <input type="number" inputMode="numeric" min={1} max={400} step={1} data-testid="qa-advance-days" value={advanceDays} onChange={(event) => setAdvanceDays(event.target.value)} />
       </label>
       <button type="button" data-testid="qa-advance-clock" onClick={() => void advanceClock()}>Avanza l’orologio</button>
-      <p role="status" data-testid="qa-advance-status">{clockStatus}</p>
+      <p role="status" aria-label="Esito dell’orologio di prova" data-testid="qa-advance-status">{clockStatus}</p>
     </section>}
     {simulations && projectId && <section aria-label="Azzeramento del progetto" data-testid="qa-reset">
       <h3>Azzeramento del progetto</h3>
@@ -330,7 +330,7 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
         <button type="button" data-testid="qa-reset-confirm" onClick={() => void resetProject()}>Conferma l’azzeramento</button>
         <button type="button" data-testid="qa-reset-cancel" onClick={() => setResetAsked(false)}>Annulla</button>
       </>}
-      <p role="status" data-testid="qa-reset-status">{resetStatus}</p>
+      <p role="status" aria-label="Esito dell’azzeramento" data-testid="qa-reset-status">{resetStatus}</p>
       {shownReset && <p data-testid="qa-reset-report">{resetReportText(shownReset)} Lo studio aperto mostra ancora lo stato precedente finché non lo riapri o ricarichi la pagina.</p>}
     </section>}
   </>;

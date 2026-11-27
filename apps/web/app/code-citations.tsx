@@ -1,9 +1,15 @@
 import type { CodeCitation } from '@mentat/contract';
 
-export function NumberedCode({ content, startLine = 1, lineAnchors = false }: { content: string; startLine?: number; lineAnchors?: boolean }) {
-  return <div style={{ maxWidth: '100%', overflowX: 'auto' }}><ol start={startLine} style={{ fontFamily: 'monospace', whiteSpace: 'pre', paddingInlineStart: '4em' }}>
-    {content.split('\n').map((line, index) => <li key={startLine + index} id={lineAnchors ? `L${startLine + index}` : undefined}><code>{line}</code></li>)}
-  </ol></div>;
+/**
+ * Numbered lines in a box that scrolls on its own, never the page. `region` (the file viewer) names the box and puts it in the tab order,
+ * so a keyboard user scrolls long lines with the arrows and a screen reader announces which file it is.
+ */
+export function NumberedCode({ content, startLine = 1, lineAnchors = false, region }: { content: string; startLine?: number; lineAnchors?: boolean; region?: { label: string; testId: string } }) {
+  return <div style={{ maxWidth: '100%', overflowX: 'auto' }} {...(region ? { role: 'region', 'aria-label': region.label, tabIndex: 0, 'data-testid': region.testId } : {})}>
+    <ol start={startLine} style={{ fontFamily: 'monospace', whiteSpace: 'pre', paddingInlineStart: '4em' }}>
+      {content.split('\n').map((line, index) => <li key={startLine + index} id={lineAnchors ? `L${startLine + index}` : undefined}><code>{line}</code></li>)}
+    </ol>
+  </div>;
 }
 
 /** `scope` names what cites (a message, an artifact, a step), so the same file cited twice on a page keeps distinct test ids. */

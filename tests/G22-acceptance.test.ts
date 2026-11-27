@@ -32,7 +32,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { chromium, expect as ui, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatApiError, MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, type TestEnvironment, type TestHttpsOrigin } from '../packages/testing/src/index';
@@ -342,8 +342,8 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       // Import: URL and reference typed, submit with Enter, never a click.
       await page.goto(`/#repository-${projectId}`);
       const section = page.getByTestId(`repository-section-${projectId}`);
-      await expect(section).toBeVisible();
-      await expect(section.getByTestId(`repository-import-${projectId}`)).toBeEnabled({ timeout: 15_000 });
+      await ui(section).toBeVisible();
+      await ui(section.getByTestId(`repository-import-${projectId}`)).toBeEnabled({ timeout: 15_000 });
       await tabTo(page, `repository-url-${projectId}`);
       await page.keyboard.type(`https://${PUBLIC_HOST}/team/codice.git`);
       await tabTo(page, `repository-reference-input-${projectId}`);
@@ -352,7 +352,7 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       await page.keyboard.press('Enter');
       await importStatus(ada, projectId, 'completed');
       const firstCommit = head('codice');
-      await expect(section.getByText(firstCommit, { exact: true })).toBeVisible({ timeout: 15_000 });
+      await ui(section.getByText(firstCommit, { exact: true })).toBeVisible({ timeout: 15_000 });
       // IPOTESI: «nomi e identificativi stabili» = ogni nodo interattivo ha nome accessibile e `data-testid` (criterio di I20).
       expect(await unnamedOrUntagged(page)).toEqual([]);
 
@@ -360,7 +360,7 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       holdSlowRepository();
       await page.goto(`/#repository-${slowId}`);
       const slowSection = page.getByTestId(`repository-section-${slowId}`);
-      await expect(slowSection.getByTestId(`repository-import-${slowId}`)).toBeEnabled({ timeout: 15_000 });
+      await ui(slowSection.getByTestId(`repository-import-${slowId}`)).toBeEnabled({ timeout: 15_000 });
       await tabTo(page, `repository-url-${slowId}`);
       await page.keyboard.type(`https://${PUBLIC_HOST}/team/lento.git`);
       await tabTo(page, `repository-reference-input-${slowId}`);
@@ -368,13 +368,13 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       await tabTo(page, `repository-import-${slowId}`);
       await page.keyboard.press('Enter');
       await expect.poll(() => slowRequests, { timeout: 60_000 }).toBeGreaterThan(0);
-      await expect(slowSection.getByRole('status').filter({ hasText: 'Importazione del repository in corso.' })).toBeVisible({ timeout: 15_000 });
+      await ui(slowSection.getByRole('status').filter({ hasText: 'Importazione del repository in corso.' })).toBeVisible({ timeout: 15_000 });
       // IPOTESI: nome accessibile e `data-testid` su ogni nodo interattivo, anche durante l'importazione.
       expect(await unnamedOrUntagged(page)).toEqual([]);
       await tabTo(page, `repository-import-cancel-${slowId}`);
-      await expect(page.getByTestId(`repository-import-cancel-${slowId}`)).toHaveAccessibleName('Annulla');
+      await ui(page.getByTestId(`repository-import-cancel-${slowId}`)).toHaveAccessibleName('Annulla');
       await page.keyboard.press('Enter');
-      await expect(slowSection.getByRole('status').filter({ hasText: 'Annullata dal learner.' })).toBeVisible({ timeout: 15_000 });
+      await ui(slowSection.getByRole('status').filter({ hasText: 'Annullata dal learner.' })).toBeVisible({ timeout: 15_000 });
       releaseSlow();
       await importStatus(ada, slowId, 'cancelled');
       // A cancelled import never publishes, even once the origin answers.
@@ -384,12 +384,12 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       // Report filter: reason chosen and loaded from the keyboard; the list names each path with its reason in words.
       await page.goto(`/#repository-${projectId}`);
       await tabTo(page, `repository-report-reason-${projectId}`);
-      await expect(page.getByTestId(`repository-report-reason-${projectId}`)).toHaveAccessibleName('Motivo di esclusione');
+      await ui(page.getByTestId(`repository-report-reason-${projectId}`)).toHaveAccessibleName('Motivo di esclusione');
       await page.getByTestId(`repository-report-reason-${projectId}`).selectOption('binary');
       await tabTo(page, `repository-report-load-${projectId}`);
       await page.keyboard.press('Enter');
       const exclusions = page.getByRole('list', { name: 'Esclusioni del repository' });
-      await expect(exclusions.getByRole('listitem')).toHaveText(['immagine.bin — binary'], { timeout: 15_000 });
+      await ui(exclusions.getByRole('listitem')).toHaveText(['immagine.bin — binary'], { timeout: 15_000 });
       expect((await ada.client.getRepositoryImportReport(projectId, 'file-too-large')).entries.map((entry) => entry.path)).toEqual(['grande.txt']);
 
       // «Aggiorna»: a new commit at the origin, run from the keyboard; the outcome names the reference and both commits in words.
@@ -398,11 +398,11 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       execFileSync('git', ['push', bare.codice!, 'main'], { cwd: sources.codice!, stdio: 'ignore' });
       const secondCommit = head('codice');
       const update = page.getByTestId(`repository-update-${projectId}`);
-      await expect(update).toHaveAccessibleName('Aggiornamento del repository');
+      await ui(update).toHaveAccessibleName('Aggiornamento del repository');
       await tabTo(page, `repository-update-run-${projectId}`);
-      await expect(page.getByTestId(`repository-update-run-${projectId}`)).toHaveAccessibleName('Aggiorna');
+      await ui(page.getByTestId(`repository-update-run-${projectId}`)).toHaveAccessibleName('Aggiorna');
       await page.keyboard.press('Enter');
-      await expect(update.getByRole('status')).toHaveText(`main: da ${firstCommit.slice(0, 7)} a ${secondCommit.slice(0, 7)}`, { timeout: 60_000 });
+      await ui(update.getByRole('status')).toHaveText(`main: da ${firstCommit.slice(0, 7)} a ${secondCommit.slice(0, 7)}`, { timeout: 60_000 });
       expect((await ada.client.readRepositoryFile(projectId, 'src/query.ts')).content).toBe(QUERY_V2);
       // IPOTESI: nome accessibile e `data-testid` su ogni nodo interattivo, anche dopo «Aggiorna».
       expect(await unnamedOrUntagged(page)).toEqual([]);
@@ -427,15 +427,15 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
     try {
       // Source view: a cited line is the target of its anchor and in view; the code scrolls in its own box, not the page.
       await page.goto(`/projects/${projectId}/repository?path=${encodeURIComponent('src/query.ts')}#L2`);
-      await expect(page.getByRole('heading', { level: 1, name: 'src/query.ts' })).toBeVisible();
+      await ui(page.getByRole('heading', { level: 1, name: 'src/query.ts' })).toBeVisible();
       // IPOTESI: l'ancora `#L<n>` porta la riga citata nella vista, anche su schermo stretto.
-      await expect(page.locator('#L2')).toBeInViewport();
-      await expect(page.locator('ol > li')).toHaveCount(QUERY_V1.split('\n').length);
+      await ui(page.locator('#L2')).toBeInViewport();
+      await ui(page.locator('ol > li')).toHaveCount(QUERY_V1.split('\n').length);
       // IPOTESI: «schermo stretto» = nessuno scorrimento orizzontale della pagina a 360 px.
       expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
       // IPOTESI: contenitore del codice focalizzabile con nome accessibile, scorrevole con le frecce (`repository-file-code`).
       await tabTo(page, 'repository-file-code');
-      await expect(page.getByTestId('repository-file-code')).toHaveAccessibleName(/src\/query\.ts/);
+      await ui(page.getByTestId('repository-file-code')).toHaveAccessibleName(/src\/query\.ts/);
       const before = await page.getByTestId('repository-file-code').evaluate((element) => element.scrollLeft);
       for (let press = 0; press < 10; press += 1) await page.keyboard.press('ArrowRight');
       expect(await page.getByTestId('repository-file-code').evaluate((element) => element.scrollLeft)).toBeGreaterThan(before);
@@ -443,39 +443,39 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       expect(await unnamedOrUntagged(page)).toEqual([]);
       // An alias opens on its target, and says so in words.
       await page.goto(`/projects/${projectId}/repository?path=alias.ts`);
-      await expect(page.getByText('Alias di src/query.ts')).toBeVisible();
+      await ui(page.getByText('Alias di src/query.ts')).toBeVisible();
 
       // Tutor reads: the message typed and sent from the keyboard; the read is announced in a live region, then listed by path.
       await page.goto(`/#project-${projectId}`);
       const chat = page.getByRole('region', { name: 'Conversazione di studio' });
-      await expect(chat).toBeVisible({ timeout: 15_000 });
+      await ui(chat).toBeVisible({ timeout: 15_000 });
       await tabTo(page, 'tutor-message');
       await page.keyboard.type('leggi:src/query.ts');
       await tabTo(page, 'tutor-send');
       await page.keyboard.press('Enter');
-      await expect(chat.locator('[aria-live="polite"]').getByText('Ho letto il file che hai indicato.')).toBeVisible({ timeout: 60_000 });
+      await ui(chat.locator('[aria-live="polite"]').getByText('Ho letto il file che hai indicato.')).toBeVisible({ timeout: 60_000 });
       const reads = chat.locator('details.tutor-reads').last();
-      await expect(reads.locator('summary')).toHaveText(/Ha letto 1 fonte/);
+      await ui(reads.locator('summary')).toHaveText(/Ha letto 1 fonte/);
       const readsId = await reads.locator('summary').getAttribute('data-testid');
       expect(readsId).toMatch(/^tutor-reads-/);
       await tabTo(page, readsId!);
       await page.keyboard.press('Enter');
       // IPOTESI: la lettura del Tutor è registrata come `repository:src/query.ts` ed elencata col percorso.
-      await expect(reads.getByRole('listitem')).toHaveText(['src/query.ts']);
+      await ui(reads.getByRole('listitem')).toHaveText(['src/query.ts']);
       // IPOTESI: nessuno scorrimento orizzontale della conversazione a 360 px.
       expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
 
       // Attachment archive: open, read the notice, confirm, all from the keyboard; the new state is a word, the next action has a name.
       const attachments = page.getByRole('region', { name: 'Allegati' });
       await tabTo(page, `attachment-archive-${attachment.attachmentId}`);
-      await expect(page.getByTestId(`attachment-archive-${attachment.attachmentId}`)).toHaveAccessibleName('Archivia appunti.md');
+      await ui(page.getByTestId(`attachment-archive-${attachment.attachmentId}`)).toHaveAccessibleName('Archivia appunti.md');
       await page.keyboard.press('Enter');
-      await expect(attachments.getByRole('group', { name: 'Archiviare appunti.md' })).toBeVisible();
+      await ui(attachments.getByRole('group', { name: 'Archiviare appunti.md' })).toBeVisible();
       await tabTo(page, `attachment-archive-confirm-${attachment.attachmentId}`);
       await page.keyboard.press('Enter');
       // IPOTESI: lo stato dell'allegato è scritto in parole nella sua voce («archiviato»).
-      await expect(page.getByTestId(`attachment-${attachment.attachmentId}`)).toContainText(/archiviat/i, { timeout: 15_000 });
-      await expect(page.getByTestId(`attachment-restore-${attachment.attachmentId}`)).toHaveAccessibleName('Ripristina appunti.md');
+      await ui(page.getByTestId(`attachment-${attachment.attachmentId}`)).toContainText(/archiviat/i, { timeout: 15_000 });
+      await ui(page.getByTestId(`attachment-restore-${attachment.attachmentId}`)).toHaveAccessibleName('Ripristina appunti.md');
       expect((await ada.client.getProject(projectId)).attachments![0]!.status).toBe('archived');
       // IPOTESI: nome accessibile e `data-testid` su ogni nodo interattivo dello studio con gli allegati.
       expect(await unnamedOrUntagged(page)).toEqual([]);
@@ -486,7 +486,7 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       await page.getByTestId(`repository-report-reason-${projectId}`).selectOption('lfs-pointer-not-downloaded');
       await tabTo(page, `repository-report-load-${projectId}`);
       await page.keyboard.press('Enter');
-      await expect(page.getByRole('list', { name: 'Esclusioni del repository' }).getByRole('listitem')).toHaveText(['modello.bin — lfs-pointer-not-downloaded'], { timeout: 15_000 });
+      await ui(page.getByRole('list', { name: 'Esclusioni del repository' }).getByRole('listitem')).toHaveText(['modello.bin — lfs-pointer-not-downloaded'], { timeout: 15_000 });
       // IPOTESI: nessuno scorrimento orizzontale col resoconto aperto a 360 px.
       expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
     } finally {
@@ -638,16 +638,16 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
     const brunoPage = await openPage(bruno);
     try {
       await adaPage.page.goto(`/#repository-${projectId}`);
-      await expect(adaPage.page.getByTestId('qa-panel')).toBeVisible({ timeout: 15_000 });
+      await ui(adaPage.page.getByTestId('qa-panel')).toBeVisible({ timeout: 15_000 });
       // IPOTESI: la schermata Repository è una delle schermate integrate del pannello QA (I20) e mostra il lavoro d'importazione.
-      await expect(adaPage.page.getByTestId('qa-panel').getByTestId('qa-value-workId')).toHaveText(receipt.workId!);
-      await expect(adaPage.page.getByTestId(`repository-section-${projectId}`)).toBeVisible();
+      await ui(adaPage.page.getByTestId('qa-panel').getByTestId('qa-value-workId')).toHaveText(receipt.workId!);
+      await ui(adaPage.page.getByTestId(`repository-section-${projectId}`)).toBeVisible();
       // IPOTESI: il pannello aggiunge solo nodi interattivi con nome accessibile e `data-testid`.
       expect(await unnamedOrUntagged(adaPage.page)).toEqual([]);
       await brunoPage.page.goto('/');
-      await expect(brunoPage.page.getByRole('heading').first()).toBeVisible({ timeout: 15_000 });
-      await expect(brunoPage.page.getByTestId('qa-panel')).toHaveCount(0);
-      await expect(brunoPage.page.getByTestId('qa-simulations')).toHaveCount(0);
+      await ui(brunoPage.page.getByRole('heading').first()).toBeVisible({ timeout: 15_000 });
+      await ui(brunoPage.page.getByTestId('qa-panel')).toHaveCount(0);
+      await ui(brunoPage.page.getByTestId('qa-simulations')).toHaveCount(0);
     } finally {
       await adaPage.context.close();
       await brunoPage.context.close();
