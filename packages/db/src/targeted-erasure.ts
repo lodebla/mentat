@@ -378,13 +378,16 @@ async function eraseAttachmentCopies(client: PoolClient, attachments: readonly E
      WHERE project_id = ANY($1::uuid[]) AND jsonb_array_length(read_sources) > 0`,
     [projectIds, labels],
   );
-  // Pool items prepared from the attachment, and any preparation whose generator or solver read it, go with it.
+  // Pool items prepared from the attachment, and any preparation whose generator or solver read it, go with it. A preparation still
+  // open that has already called a model may hold the attachment in a request whose answer has not arrived: nothing of it names the
+  // attachment yet, and its late answer would write the passage into the attempt. It goes too (FINAL, review FIX4G16).
   const preparations = await client.query<{ work_id: string }>(
     `SELECT p.work_id FROM exercise_preparations p
      WHERE p.project_id = ANY($1::uuid[])
-       AND EXISTS (SELECT 1 FROM unnest($2::text[] || $3::text[]) needle
+       AND ((p.completed_at IS NULL AND EXISTS (SELECT 1 FROM provider_attempts a WHERE a.exercise_preparation_work_id = p.work_id))
+         OR EXISTS (SELECT 1 FROM unnest($2::text[] || $3::text[]) needle
                    WHERE strpos(concat_ws(' ', p.draft::text, p.solver_input::text, p.solver_feedback::text, p.decision::text, p.final_item::text, p.provenance::text,
-                                          (SELECT string_agg(a.raw_output::text, ' ') FROM provider_attempts a WHERE a.exercise_preparation_work_id = p.work_id)), needle) > 0)`,
+                                          (SELECT string_agg(a.raw_output::text, ' ') FROM provider_attempts a WHERE a.exercise_preparation_work_id = p.work_id)), needle) > 0))`,
     [projectIds, quotedPaths, ids],
   );
   const workIds = preparations.rows.map((row) => row.work_id);
@@ -656,6 +659,13 @@ async function eraseProject(
                                        FROM jsonb_array_elements(priority_concepts) WITH ORDINALITY AS entry(value, ordinality)
                                        WHERE entry.value->>'projectId' <> $1), '[]'::jsonb)
      WHERE priority_concepts @> jsonb_build_array(jsonb_build_object('projectId', $1::text))`,
+    [projectId],
+  );
+  // The cascade takes the import rows: a running import's temporary copy (an interrupted worker left it) stays findable here.
+  await client.query(
+    `INSERT INTO repository_import_leftovers (work_id)
+     SELECT work_id FROM repository_imports WHERE project_id = $1 AND status = 'running'
+     ON CONFLICT DO NOTHING`,
     [projectId],
   );
   const removedProject = await client.query<{ account_id: string }>(
