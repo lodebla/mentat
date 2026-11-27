@@ -4,11 +4,13 @@ import { SIMULATED_SCENARIOS, type SimulatedLearnersInput } from './index';
 /**
  * I23: the nightly run of the simulated learners, from the environment. It never starts by itself: recurring consumption of a real LLM
  * needs `MENTAT_SIMULATED_LEARNERS_ENABLED=1`, and the endpoint and credentials of the separate test instance and of the learner's model
- * must be configured beforehand. The learner's model is a real LLM, remote or local (an OpenAI-compatible endpoint over HTTP or HTTPS, a
- * local model included): the controlled provider of the tests is refused for what it is, a process of a test environment
- * (`MENTAT_TEST_MODE=1`, the mode in which the test harness runs its controlled provider at the pi-ai boundary). The account is a test
- * account with its own credentials (the run refuses any other); never an OAuth login of a real account, and never the separate suite of
- * the role verifications.
+ * must be configured beforehand. The learner's model is a real LLM, remote or local (an OpenAI-compatible endpoint): a remote one, like a
+ * remote instance, is reached only over HTTPS, since it receives a key or a password; plain HTTP stays for a local model on loopback or
+ * on the private network. The controlled provider of the tests is refused for what it is, a process of a test environment
+ * (`MENTAT_TEST_MODE=1`, the mode in which the test harness runs its controlled provider at the pi-ai boundary). The instance must
+ * declare itself a test instance (`MENTAT_INSTANCE_KIND=test`, checked by the run on `/ready`). The account is a test account with its
+ * own credentials (the run refuses any other); never an OAuth login of a real account, and never the separate suite of the role
+ * verifications.
  */
 export type NightlyConfiguration = { readonly ok: true; readonly input: SimulatedLearnersInput } | { readonly ok: false; readonly reason: string };
 
@@ -21,6 +23,17 @@ const REQUIRED = {
   MENTAT_SIMULATED_LEARNERS_API_KEY: 'la chiave API del modello del learner',
   MENTAT_SIMULATED_LEARNERS_REPORT_DIR: 'la cartella dei report',
 } as const;
+
+/** Loopback or private network (RFC 1918, IPv6 unique local): where a local model is reached without TLS. */
+function localHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (host === 'localhost' || host.endsWith('.localhost') || host === '::1') return true;
+  if (/^f[cd][0-9a-f]{2}:/.test(host)) return true;
+  const octets = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(host);
+  if (!octets) return false;
+  const [first, second] = [Number(octets[1]), Number(octets[2])];
+  return first === 127 || first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
+}
 
 /** `limits.simulatedLearnersSpendCapUsd` caps what the learner's model may spend in one run. */
 export function nightlyConfiguration(environment: Readonly<Record<string, string | undefined>>, limits: Pick<InstanceLimits, 'simulatedLearnersSpendCapUsd'> = readLimits()): NightlyConfiguration {
@@ -42,7 +55,8 @@ export function nightlyConfiguration(environment: Readonly<Record<string, string
     return { ok: false, reason: 'in modalità di test (MENTAT_TEST_MODE=1) il modello è il provider controllato dei test: un provider fittizio non è ammesso per il notturno' };
   }
   for (const [url, what] of [[endpoint, 'il modello del learner'], [instance, 'l’istanza di test']] as const) {
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return { ok: false, reason: `${what} deve essere raggiunto in HTTP o HTTPS` };
+    if (url.protocol === 'https:' || (url.protocol === 'http:' && localHost(url.hostname))) continue;
+    return { ok: false, reason: `${what} deve essere raggiunto in HTTPS (HTTP solo in locale o sulla rete privata)` };
   }
   const scenarios = environment.MENTAT_SIMULATED_LEARNERS_SCENARIOS?.trim()
     ? environment.MENTAT_SIMULATED_LEARNERS_SCENARIOS.split(',').map((entry) => entry.trim()).filter(Boolean)

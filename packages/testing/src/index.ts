@@ -189,6 +189,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   childEnvironment.MENTAT_TEST_NOW = testNow;
   childEnvironment.MENTAT_ALLOW_INSECURE_COOKIES = options.allowInsecureCookies === false ? '0' : '1';
   childEnvironment.MENTAT_DEPLOYMENT_MODE = options.deploymentMode ?? 'self-hosted';
+  // The instances of the harness are test instances, and say so (the nightly simulated learners run only on one).
+  childEnvironment.MENTAT_INSTANCE_KIND = 'test';
   delete childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION;
   delete childEnvironment.MENTAT_TEST_ARTIFACT_CHECKER;
   delete childEnvironment.MENTAT_TEST_PROMPT_REVISIONS;

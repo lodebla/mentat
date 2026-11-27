@@ -1,3 +1,4 @@
+import { INSTANCE_KIND_HEADER, instanceKind } from '../../../../packages/instance/src/instance-kind';
 import { getRuntime, isWebDraining, memoryPolicyIsCurrent, schemaIsCompatible } from '../../src/lib/runtime';
 
 export const runtime = 'nodejs';
@@ -15,7 +16,8 @@ export async function GET(): Promise<Response> {
     if (!(await schemaIsCompatible(runtimeState.database.pool)) || !(await memoryPolicyIsCurrent(runtimeState.database.pool))) {
       return new Response('not ready', { status: 503, headers: { 'cache-control': 'no-store' } });
     }
-    return new Response('ready', { status: 200, headers: { 'cache-control': 'no-store' } });
+    // FINAL: the instance says what it is; the nightly simulated learners run only where it says `test`.
+    return new Response('ready', { status: 200, headers: { 'cache-control': 'no-store', [INSTANCE_KIND_HEADER]: instanceKind() } });
   } catch {
     return new Response('not ready', { status: 503, headers: { 'cache-control': 'no-store' } });
   }

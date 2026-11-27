@@ -8,6 +8,7 @@ import type { ExerciseView, TutorTrace } from '@mentat/contract';
 import { redactSecrets, systemClock, TECHNICAL_RETENTION_MS, type Clock } from '@mentat/engine';
 import { createPiModelSession, invokePiAi } from '@mentat/llm';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+import { INSTANCE_KIND_HEADER } from '../../instance/src/instance-kind';
 
 /**
  * I23: learners simulated by an LLM that exercise the Tutor's loop through the public API of a separate test instance, with a test account,
@@ -137,6 +138,12 @@ export async function runSimulatedLearners(input: SimulatedLearnersInput): Promi
       return response;
     },
   });
+  // Only a declared test instance runs (FINAL): the instance says what it is on `/ready`, before the account's credentials reach it; an
+  // URL pointing at a real instance would spend its keys.
+  const ready = await fetchImpl(`${input.baseUrl}/ready`, { method: 'GET' });
+  if (ready.headers.get(INSTANCE_KIND_HEADER) !== 'test') {
+    throw new SimulatedLearnersRefused('L’istanza non si dichiara di test (MENTAT_INSTANCE_KIND=test): i learner simulati girano solo su un’istanza di test separata.');
+  }
   // Only a test account runs: the login's own answer says what the account is, and a real one is refused before any other request
   // (its credentials are the only proof of the account the instance accepts; nothing else of it is read or changed).
   const signedIn = await client.login({ identifier: input.account.email, password: input.account.password });
