@@ -25,7 +25,7 @@ const CITED_FILE = /\(([^)\s]+\.(?:md|pdf|txt))\)|`([^`]+\.(?:md|pdf|txt))`/g;
  * looked up from the working directory and its two parents, as the web app may run from `apps/web`. The list is read-only: no state is
  * derived from a metric, and a «verificato» counts only with a cited evidence file that exists; otherwise it reads «non verificato».
  */
-export function readOpeningPrerequisites(environment: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): OpeningPrerequisitesReading {
+export function readOpeningPrerequisites(environment: Readonly<Record<string, string | undefined>> = process.env, cwd = process.cwd()): OpeningPrerequisitesReading {
   const configured = environment.MENTAT_OPENING_PREREQUISITES_FILE;
   const candidates = configured ? [resolve(cwd, configured)] : [cwd, resolve(cwd, '..'), resolve(cwd, '../..')].map((directory) => join(directory, DEFAULT_FILE));
   const path = candidates.find((candidate) => existsSync(candidate));
