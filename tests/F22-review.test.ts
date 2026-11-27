@@ -175,6 +175,8 @@ describe('F22 review fixes', () => {
     };
     let finished = false;
     const running = runDataExports(database, freeSlot, () => NOW, 7, { leaseSeconds: 1, categories: [long] }).finally(() => { finished = true; });
+    // The other worker starts trying once the build has claimed the export (two first claims at once would race for it).
+    await expect.poll(async () => (await stateOf(exportId)).status, { timeout: 10_000 }).toBe('running');
     const taken: string[] = [];
     while (!finished) {
       const other = await claimDataExport(database.pool, NOW);
@@ -202,6 +204,7 @@ describe('F22 review fixes', () => {
     };
     let finished = false;
     const running = runDataExports(database, freeSlot, () => NOW, 7, { leaseSeconds: 1, categories: [slow] }).finally(() => { finished = true; });
+    await expect.poll(async () => (await stateOf(exportId)).status, { timeout: 10_000 }).toBe('running');
     const taken: string[] = [];
     while (!finished) {
       const other = await claimDataExport(database.pool, NOW);
