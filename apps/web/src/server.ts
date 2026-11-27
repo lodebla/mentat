@@ -9,6 +9,7 @@ import { knownMigrations, waitForCompatibleSchema } from '../../../packages/db/s
 import { readBuildInfo } from '../../../packages/instance/src/build-info.js';
 import { readLimits } from '../../../packages/instance/src/limits.js';
 import { beginWebShutdown, closeRuntime, getRuntime, isWebDraining, setKnownMigrations } from './lib/runtime.js';
+import { crossSiteRefusal } from './lib/request-origin.js';
 
 const appDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dev = process.env.NODE_ENV !== 'production';
@@ -39,6 +40,12 @@ const server = createServer((request, response) => {
   request.headers['x-nonce'] = nonce;
   response.setHeader('Content-Security-Policy', policy);
   const method = request.method;
+  const refusal = crossSiteRefusal(method, request.url, request.headers, process.env.MENTAT_PUBLIC_URL);
+  if (refusal) {
+    response.writeHead(refusal.status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    response.end(JSON.stringify({ error: refusal.error, message: refusal.message }));
+    return;
+  }
   if (
     isWebDraining()
     && request.url?.startsWith('/api/')
