@@ -1,5 +1,4 @@
 import type { Pool, PoolClient } from 'pg';
-import { lockCommandId } from './command-lock';
 import {
   TEST_CLOCK_MAX_OFFSET_DAYS, TEST_PROJECT_RESET_REMOVED,
   type AdvanceTestClockRequest, type ResetTestProjectRequest, type TestClock, type TestClockReceipt, type TestProjectResetReceipt, type TestProjectResetRemoved,
@@ -29,7 +28,7 @@ export type TestQaRefusal = { kind: 'not_allowed' } | { kind: 'command_id_reused
  * reset never waits on the account behind a learning transaction that holds the project and references the account (deadlock).
  */
 async function lockTestAccount(client: PoolClient, accountId: string, commandId: string, mode: 'NO KEY UPDATE' | 'SHARE'): Promise<{ offsetDays: number } | null> {
-  await lockCommandId(client, accountId, commandId);
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`test_qa:${accountId}:${commandId}`]);
   const account = await client.query<{ is_test: boolean; tester_view_enabled: boolean; tester_view_active: boolean; deactivated_at: Date | null; password_change_required: boolean; days: number }>(
     `SELECT is_test, tester_view_enabled, tester_view_active, deactivated_at, password_change_required, test_clock_offset_days AS days FROM accounts WHERE id = $1 FOR ${mode}`, [accountId]);
   const row = account.rows[0];

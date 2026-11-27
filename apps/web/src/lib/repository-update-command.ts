@@ -1,5 +1,5 @@
 import type { AcceptedReceipt, ApplyRepositoryExclusionsRequest, FollowInstalledVersionRequest, Session, UpdateRepositoryRequest } from '@mentat/contract';
-import { canonicalJson, isProjectArchived, lockCommandId } from '@mentat/db';
+import { canonicalJson, isProjectArchived } from '@mentat/db';
 import { errorResponse, jsonResponse, projectArchivedResponse } from './http';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { normalizeRepositorySource, recordAcceptedRepositoryImport } from './repository-import-command';
@@ -65,7 +65,7 @@ export async function acceptRepositoryUpdate(
       await client.query('ROLLBACK');
       return errorResponse('password_change_required', 'Choose a new password before updating a repository.', 403);
     }
-    await lockCommandId(client, accountId, input.commandId);
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([accountId, input.commandId])]);
     const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [projectId, accountId]);
     if (!project.rowCount) {
       await client.query('ROLLBACK');

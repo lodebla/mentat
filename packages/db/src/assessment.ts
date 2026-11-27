@@ -6,7 +6,6 @@ import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from '
 import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
 import { recordStudyActivity } from './study-activity';
 import { readContestationReferenceStatus } from './reference-cases';
-import { lockCommandId } from './command-lock';
 
 /**
  * Transactional contracts for evaluative work.
@@ -85,8 +84,11 @@ export async function runCommand(
       await client.query('ROLLBACK');
       return { kind: 'account_blocked', error: 'password_change_required' };
     }
-    // Serialize only identical account/command identities, including across distinct projects and routes.
-    await lockCommandId(client, input.accountId, input.commandId);
+    // Serialize only identical account/command identities, including across distinct projects.
+    await client.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+      [`assessment-command:${input.accountId}:${input.commandId}`],
+    );
     const project = await client.query(
       'SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE',
       [input.projectId, input.accountId],

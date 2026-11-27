@@ -335,7 +335,7 @@ Le citazioni sono dati pubblici della conversazione in `tutor_entries.citations`
 | Progetto assente o non posseduto | `404 not_found`, senza dettagli che rivelino l’esistenza |
 | Account in chiusura | `403 account_closing`, nessun commit |
 
-Gli schemi per i casi sono in `@mentat/contract`; ogni handler applica l’idempotenza, `command_id_reused` e le versioni e gli esiti pertinenti al proprio dominio. Due richieste con lo stesso `commandId` si serializzano su un solo lock per account e `commandId` (`lockCommandId` in `packages/db/src/command-lock.ts`), qualunque sia la rotta.
+Gli schemi per i casi sono in `@mentat/contract`; ogni handler applica l’idempotenza, `command_id_reused` e le versioni e gli esiti pertinenti al proprio dominio. Due richieste con lo stesso `commandId` si serializzano con un lock advisory per account e `commandId`; ogni modulo ha ancora la propria chiave (unificarla è un limite annotato in `decisions/FINAL.md`).
 
 ### Snapshot e storico
 

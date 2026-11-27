@@ -1,6 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import { ConfirmPerformancesRequestSchema, type CompletedReceipt } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, isProjectArchived, lockCommandId } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, isProjectArchived } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, projectArchivedResponse, readJson } from '../../../../../../src/lib/http';
 import { enqueueWork, getRuntime } from '../../../../../../src/lib/runtime';
@@ -28,7 +28,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
       await client.query('ROLLBACK');
       return errorResponse('account_unavailable', 'This account cannot change the project.', 403);
     }
-    await lockCommandId(client, session.accountId, input.commandId);
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([session.accountId, input.commandId])]);
     const project = await client.query('SELECT id FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [projectId, session.accountId]);
     if (!project.rowCount) { await client.query('ROLLBACK'); return errorResponse('not_found', 'Project not found.', 404); }
     if (await isProjectArchived(client, projectId)) { await client.query('ROLLBACK'); return projectArchivedResponse(projectId); }
