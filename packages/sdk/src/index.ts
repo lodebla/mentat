@@ -201,6 +201,7 @@ import {
   type TesterEloView,
   type TesterSelection,
   type TesterSelectionsView,
+  type TesterPreparationsView,
   type TesterViewState,
   type AuthMessage,
   type BootstrapResponse,
@@ -246,6 +247,7 @@ import {
   TesterEloViewSchema,
   TesterSelectionSchema,
   TesterSelectionsViewSchema,
+  TesterPreparationsViewSchema,
   ReserveReviewBudgetRequestSchema,
   LearnerCommandReceiptSchema,
   NextReviewRequestSchema,
@@ -893,6 +895,10 @@ export class MentatClient {
   /** The same for one administered exercise. */
   async getTesterSelection(projectId: string, exerciseId: string): Promise<TesterSelection> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/selections/${encodeURIComponent(exerciseId)}`, { method: 'GET' }, TesterSelectionSchema);
+  }
+  /** E21, tester view of the owner (enabled and on): the trace of each preparation of the pool; draft, solver and final version only once an answer to the item was evaluated. */
+  async getTesterPreparations(projectId: string): Promise<TesterPreparationsView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/preparations`, { method: 'GET' }, TesterPreparationsViewSchema);
   }
 
   /** Tester view of the owner (enabled and on): the pool's items with signals and sizes, retirements and lineage, failed replacements, targets under review. Starts nothing. Refused otherwise. */
