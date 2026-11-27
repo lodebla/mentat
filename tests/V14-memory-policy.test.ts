@@ -80,9 +80,11 @@ describe('V14: registro delle policy FSRS e migrazione per progetto', () => {
   });
 
   it('il piano rigenerato dalla migrazione è quello del giorno dell’account di prova con l’orologio avanzato (I23)', async () => {
-    const projectId = await project();
-    const { account_id: accountId } = (await database.pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = $1', [projectId])).rows[0]!;
-    await database.pool.query('UPDATE accounts SET is_test = true, test_clock_offset_days = 3 WHERE id = $1', [accountId]);
+    // A test account (I23) whose clock is three days ahead: the classification is fixed at creation.
+    const accountId = randomUUID();
+    const projectId = randomUUID();
+    await database.pool.query('INSERT INTO accounts (id, email, password_hash, created_at, is_test, test_clock_offset_days) VALUES ($1, $2, $3, $4, true, 3)', [accountId, `${accountId}@example.test`, 'not-a-hash', NOW]);
+    await database.pool.query("INSERT INTO projects (id, account_id, topic, status, created_at, updated_at) VALUES ($1, $2, 'Join v14', 'ready', $3, $3)", [projectId, accountId, NOW]);
     // The account's current plan is on its own day, three days after the instance's.
     const accountDay = '2026-07-09';
     const planId = randomUUID();
