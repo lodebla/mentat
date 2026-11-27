@@ -354,11 +354,19 @@ export async function adoptPromptRevisions(
                       JOIN model_configurations c ON c.model_config_id = r.model_config_id)
        ORDER BY s.id FOR SHARE OF s`,
     );
-    const active = await client.query<ModelConfigurationRow>(
+    // Only the roles with another revision are locked: a provider call keeps its role FOR SHARE until it ends (disclosure lock), and a
+    // web or worker starting meanwhile must not wait for it when there is nothing to adopt (a second worker during an evaluation).
+    const roles = await client.query<{ role: string; prompt_version: string }>(
+      `SELECT r.role, c.prompt_version FROM model_role_configurations r JOIN model_configurations c ON c.model_config_id = r.model_config_id`,
+    );
+    const stale = roles.rows.filter((row) => row.prompt_version !== input.revisionOf(row.role)).map((row) => row.role);
+    const active = stale.length === 0 ? { rows: [] as ModelConfigurationRow[] } : await client.query<ModelConfigurationRow>(
       `SELECT c.model_config_id, c.role, c.provider, c.api, c.access_mode, c.model, c.endpoint_credential_id,
               c.api_key_credential_id, c.parameters, c.prompt_version, c.pi_ai_version
        FROM model_role_configurations r JOIN model_configurations c ON c.model_config_id = r.model_config_id
+       WHERE r.role = ANY($1::text[])
        ORDER BY r.role FOR UPDATE OF r`,
+      [stale],
     );
     const reviewer = await client.query(
       `UPDATE model_role_configurations r SET verification_status = 'experimental', verification_outcome = NULL, updated_at = $2
