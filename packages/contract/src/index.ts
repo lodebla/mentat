@@ -1288,6 +1288,14 @@ export const TestClockSchema = Type.Object({
 }, { additionalProperties: false });
 export type TestClock = Static<typeof TestClockSchema>;
 
+/** I23: what the instance recorded as spent for the test account's learning (all roles), and how many invocations had no known cost. */
+export const TestSpendSchema = Type.Object({
+  spentUsd: Type.Number({ minimum: 0 }),
+  invocations: Type.Integer({ minimum: 0 }),
+  unknownCostInvocations: Type.Integer({ minimum: 0 }),
+}, { additionalProperties: false });
+export type TestSpend = Static<typeof TestSpendSchema>;
+
 export const TestClockReceiptSchema = Type.Object({
   status: Type.Literal('advanced'),
   commandId: UuidV7Schema,

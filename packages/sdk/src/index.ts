@@ -198,6 +198,7 @@ import {
   type AdvanceTestClockRequest,
   type ResetTestProjectRequest,
   type TestClock,
+  type TestSpend,
   type TestClockReceipt,
   type TestProjectResetReceipt,
   type SimulateProviderOutcomeRequest,
@@ -250,6 +251,7 @@ import {
   AdvanceTestClockRequestSchema,
   ResetTestProjectRequestSchema,
   TestClockSchema,
+  TestSpendSchema,
   TestClockReceiptSchema,
   TestProjectResetReceiptSchema,
   TesterReviewerCalibrationViewSchema,
@@ -951,6 +953,11 @@ export class MentatClient {
   /** I23: the test clock of this test account: offset in days and the time of its learning. */
   async getTestClock(): Promise<TestClock> {
     return this.request('/api/account/test-clock', { method: 'GET' }, TestClockSchema);
+  }
+
+  /** I23: what the instance recorded as spent for this test account's learning, all roles; a real account has none (404). */
+  async getTestSpend(): Promise<TestSpend> {
+    return this.request('/api/account/test-spend', { method: 'GET' }, TestSpendSchema);
   }
 
   /** I23: puts a project of this test account back to its approved roadmap; the receipt says what was removed and kept. */

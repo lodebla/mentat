@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import {
   TEST_CLOCK_MAX_OFFSET_DAYS, TEST_PROJECT_RESET_REMOVED,
   type AdvanceTestClockRequest, type ResetTestProjectRequest, type TestClock, type TestClockReceipt, type TestProjectResetReceipt, type TestProjectResetRemoved,
+  type TestSpend,
 } from '@mentat/contract';
 
 const DAY_MS = 86_400_000;
@@ -62,6 +63,32 @@ export async function readTestClock(pool: Pool, accountId: string, instanceNow: 
   const account = await pool.query<{ days: number }>('SELECT test_clock_offset_days AS days FROM accounts WHERE id = $1 AND is_test', [accountId]);
   const days = account.rows[0]?.days;
   return days === undefined ? null : { offsetDays: days, now: new Date(instanceNow.getTime() + days * DAY_MS).toISOString() };
+}
+
+/**
+ * I23: what the instance has recorded as spent for the calling test account (every invocation of its learning, whichever role, and its
+ * summaries); a real account has no reading. A caller measures a span (a nightly run) as the difference of two readings. Invocations
+ * without a known cost are counted apart: a cap cannot cover them.
+ */
+export async function readTestSpend(pool: Pool, accountId: string): Promise<TestSpend | null> {
+  const account = await pool.query('SELECT 1 FROM accounts WHERE id = $1 AND is_test', [accountId]);
+  if (!account.rowCount) return null;
+  const result = await pool.query<{ usd: string; invocations: number; unknown: number }>(
+    `WITH projects_of AS (SELECT id FROM projects WHERE account_id = $1), spent AS (
+       SELECT a.cost_usd, a.cost_provenance FROM provider_attempts a
+       WHERE a.status <> 'sending' AND (
+         a.tutor_turn_id IN (SELECT id FROM tutor_turns WHERE account_id = $1)
+         OR a.evaluation_run_id IN (SELECT r.id FROM exercise_evaluation_runs r JOIN exercise_administrations x ON x.id = r.exercise_id WHERE x.project_id IN (SELECT id FROM projects_of))
+         OR a.exercise_preparation_work_id IN (SELECT work_id FROM exercise_preparations WHERE project_id IN (SELECT id FROM projects_of))
+         OR a.artifact_id IN (SELECT id FROM static_artifacts WHERE project_id IN (SELECT id FROM projects_of))
+         OR a.roadmap_generation_work_id IN (SELECT work_id FROM roadmap_generation_runs WHERE project_id IN (SELECT id FROM projects_of))
+         OR a.performance_proposal_work_id IN (SELECT work_id FROM performance_proposal_runs WHERE project_id IN (SELECT id FROM projects_of)))
+       UNION ALL SELECT cost_usd, cost_provenance FROM context_summary_attempts WHERE account_id = $1 AND outcome <> 'unavailable')
+     SELECT COALESCE(sum(cost_usd), 0)::text AS usd, count(*)::int AS invocations,
+       count(*) FILTER (WHERE cost_usd IS NULL OR cost_provenance IS NULL OR cost_provenance IN ('unknown', 'unavailable'))::int AS unknown
+     FROM spent`, [accountId]);
+  const row = result.rows[0]!;
+  return { spentUsd: Number(row.usd), invocations: row.invocations, unknownCostInvocations: row.unknown };
 }
 
 export type AdvanceTestClockOutcome = { kind: 'advanced'; receipt: TestClockReceipt } | TestQaRefusal | { kind: 'offset_limit' };

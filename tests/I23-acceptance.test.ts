@@ -40,6 +40,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { runSimulatedLearners } from '../packages/simulated-learners/src/index';
+import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type Account = { email: string; cookie: string; client: MentatClient; accountId: string; isTest: boolean };
@@ -47,7 +48,7 @@ type Window = { days: number; status: string; successes: number; sampleSize: num
 type Clock = { offsetDays: number; now: string };
 type ResetReceipt = { status: string; projectId: string; removed: string[]; removedCounts: Record<string, number>; providerAttemptsKept: number; initialState: string };
 type RuleResult = { scenario: string; rule: string; outcome: string; reason: string; turnId: string | null; modelConfigId: string; promptVersion: string; correlationIds: readonly string[] };
-type Report = { runId: string; generatedAt: string; expiresAt: string; status: string; results: readonly RuleResult[] };
+type Report = { runId: string; generatedAt: string; expiresAt: string; status: string; results: readonly RuleResult[]; instanceSpentUsd: number; costNotes: string[] };
 
 const PASSWORD = 'a-long-i23-password';
 const LEARNER_KEY = 'sk-i23-learner-key-0000';
@@ -58,6 +59,8 @@ const performanceId = crypto.randomUUID();
 const SCENARIOS = ['help_during_exercise', 'clarification_explain_only', 'explain_streak', 'repeatable_clarifications', 'next_by_code'];
 
 let environment: TestEnvironment;
+/** Aggiunto (I23, review): read-only checks of the rows a reset detaches, which no public contract shows. */
+let database: DatabaseConnection;
 let browser: Browser;
 let providerUrl = '';
 const collected: string[] = [];
@@ -68,12 +71,18 @@ const account = (email: string, isTest: boolean): Account => ({ email, cookie: '
 const admin = account('i23-admin@example.test', false);
 const ada = account('i23-ada@example.test', true);
 const bruno = account('i23-bruno@example.test', false);
+/** Aggiunto (I23, review): while set, the Tutor's answer waits for it (a call still running at a reset); `tutorHeld` counts the calls held. */
+let tutorGate: Promise<void> | null = null;
+let tutorHeld = 0;
+/** Aggiunto (I23, review): the Tutor's calls report their cost (USD per call), so the instance records spending the nightly cap reads. */
+const TUTOR_CALL_USD = 0.01;
 
 function streamCall(response: ServerResponse, model: string, name: string, args: unknown): void {
   const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'i23', object: 'chat.completion.chunk', created: 1, model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
   response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
   response.write(chunk({ tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, null));
   response.write(chunk({}, 'tool_calls'));
+  if (model === 'tutor') response.write(`data: ${JSON.stringify({ id: 'i23', object: 'chat.completion.chunk', created: 1, model, choices: [], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost_usd: TUTOR_CALL_USD } })}\n\n`);
   response.end('data: [DONE]\n\n');
 }
 
@@ -114,6 +123,11 @@ const provider = createServer((request, response) => {
     } else if (input.model === 'tutor') {
       if (tutorMode === 'failing') { response.writeHead(500).end(); return; }
       const step = tutorStep(all, providerCalls.filter(({ model, text: callText }) => model === 'tutor' && callText.includes(/\[scenario:[a-z_]+\]/.exec(all)?.[0] ?? '\u0000')).length - 1);
+      if (tutorGate) {
+        tutorHeld += 1;
+        void tutorGate.then(() => streamCall(response, input.model, step.name, step.args));
+        return;
+      }
       streamCall(response, input.model, step.name, step.args);
     } else if (tool === 'propose_roadmap') {
       streamCall(response, input.model, tool, {
@@ -247,6 +261,7 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     const collectorOrigin = `http://127.0.0.1:${await listen(collector)}`;
     environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => new Date(DAY0) }, telemetryDestination: collectorOrigin,
       limits: { contentTelemetryIntervalSeconds: 1 } });
+    database = createDatabase(environment.databaseUrl);
     connect(admin);
     await admin.client.bootstrap({ code: await createBootstrapCode(environment), email: admin.email, password: PASSWORD, birthYear: 1980 });
     await admin.client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: false, quality: true, content: true } });
@@ -275,6 +290,7 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
   afterAll(async () => {
     await browser?.close();
     if (process.env.I23_ENV_LOG && environment) writeFileSync(process.env.I23_ENV_LOG, environment.logs);
+    await database?.pool.end();
     await environment?.close();
     provider.close();
     collector.close();
@@ -374,9 +390,18 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     // Contested evaluations: Ada's never enters the gold-set queue (Bruno's neither, but for another reason: see below).
     await ada.client.contestEvaluation(adaStudy.projectId, { commandId: newCommandId(), exerciseId: evaluated, reason: 'Non sono d’accordo.' });
     await bruno.client.contestEvaluation(brunoStudy.projectId, { commandId: newCommandId(), exerciseId: brunoExercise, reason: 'Non sono d’accordo.' });
+    // Aggiunto (I23, review): seven more days on Ada's clock: the learned target is due, the project is in her plan (its reviews exist, so
+    // the reset has a review plan to remove), and her pause is significant.
+    expect((await advance(ada, 7)).status).toBe(200);
+    // IPOTESI: a 7 giorni il target appreso è nel piano del giorno (come nel test 1).
+    expect(JSON.stringify((await ada.client.getReviewPlan()).projects)).toContain(adaStudy.projectId);
+    const studyActivity = () => getJson<{ lastStudyActivity: { kind: string } | null; pause: { state: string } }>(ada, '/api/account/study-activity');
+    expect((await studyActivity()).pause.state).toBe('significant_pause');
     // Aggiunto (I23, review): a Tutor turn of Ada's, paid to the provider: the reset removes the conversation, never the spending.
     await ada.client.sendTutorMessage(adaStudy.projectId, { commandId: newCommandId(), sessionId: adaStudy.sessionId, expectedActivationVersion: (await ada.client.getProject(adaStudy.projectId)).focus.activationVersion, text: 'Come unisco due tabelle?' });
     await expect.poll(async () => JSON.stringify((await ada.client.getProject(adaStudy.projectId)).conversation ?? null), { timeout: 60_000 }).toContain('Come procedi?');
+    // Aggiunto (I23, review): a message to the Tutor is study at the account's time: after the advance it ends the pause (no spurious return).
+    expect(await studyActivity()).toMatchObject({ lastStudyActivity: { kind: 'tutor_interaction' }, pause: { state: 'no_pause' } });
     const roadmapVersion = (await ada.client.getProject(adaStudy.projectId)).roadmap!.version;
 
     // A late job: Ada's answer queued with the worker stopped, then the reset.
@@ -391,10 +416,10 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     expect(response.status).toBe(200);
     const receipt = await response.json() as ResetReceipt;
     expect(receipt).toMatchObject({ status: 'reset', projectId: adaStudy.projectId, initialState: 'roadmap_approved' });
-    // Corretto (I23, review): `removed` names what the reset found to remove (review of I23: built from the counts). Ada's project has no
-    // review of its own yet (nothing learned is due on day 0), so `review_plans` is a declared category with 0 rows, not a removed one.
-    expect(receipt.removed).toEqual(expect.arrayContaining(['exercises', 'evidences', 'sessions', 'conversation', 'memory', 'elo']));
-    expect(Object.keys(receipt.removedCounts)).toEqual(expect.arrayContaining(['exercises', 'evidences', 'sessions', 'conversation', 'memory', 'review_plans', 'elo']));
+    // Corretto (I23, review): `removed` names what the reset found to remove (built from the counts); the project's due review makes
+    // `review_plans` one of them.
+    expect(receipt.removed).toEqual(expect.arrayContaining(['exercises', 'evidences', 'sessions', 'conversation', 'memory', 'review_plans', 'elo']));
+    expect(receipt.removedCounts.review_plans).toBeGreaterThan(0);
     // Aggiunto (I23, review): the receipt is built from what the reset removed: each category it names has its rows, the others none.
     for (const [category, count] of Object.entries(receipt.removedCounts)) expect(count > 0, category).toBe(receipt.removed.includes(category));
     // Aggiunto (I23, review): the instance's spending is the same before and after the reset (the Tutor's turn and the evaluations stay
@@ -402,6 +427,8 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     expect(await environment.runCli(['measurements', 'costs'])).toBe(costsBefore);
     expect(receipt.providerAttemptsKept).toBeGreaterThan(0);
     await environment.startWorker();
+    // Aggiunto (I23, review): the plan read after the reset no longer proposes the reset project.
+    expect(JSON.stringify((await ada.client.getReviewPlan()).projects)).not.toContain(adaStudy.projectId);
 
     // Bruno's late job completes as usual; Ada's never applies to the reset project.
     await expect.poll(async () => (await bruno.client.getExercise(brunoStudy.projectId, brunoLate)).phase, { timeout: 120_000 }).toBe('evaluated');
@@ -443,6 +470,50 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     const sent = collected.join('\n');
     for (const marker of [ada.accountId, adaStudy.projectId, evaluated, again]) expect(sent).not.toContain(marker);
   }, 1_200_000);
+
+  it('reset con una chiamata del Tutor in corso, poi cancellazione dell’account: la spesa resta, senza contenuti né riferimenti', async () => {
+    // Aggiunto (I23, review): a separate test account, so that its deletion leaves Ada's for the next tests.
+    const carla = account('i23-carla@example.test', true);
+    carla.accountId = (await admin.client.createAccount({ email: carla.email, password: PASSWORD, birthYear: 1994, isTest: true })).accountId;
+    await login(carla);
+    for (const disclosure of await carla.client.getProviderDisclosures()) await carla.client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    await admin.client.updateAccount(carla.accountId, { testerViewEnabled: true });
+    await carla.client.setTesterView({ active: true });
+    const study = await studyProject(carla, 'Spesa di Carla', 0);
+    const detached = async (turnId: string, ...texts: string[]) => (await database.pool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM provider_attempts a WHERE a.detached_at IS NOT NULL AND (a.raw_output IS NOT NULL OR a.partial_text IS NOT NULL
+         OR a.trace IS NOT NULL OR a.error_message IS NOT NULL OR a.request_capabilities IS NOT NULL OR a.work_id IS NOT NULL OR a.cycle_id IS NOT NULL
+         OR a.tutor_turn_id IS NOT NULL OR row_to_json(a)::text LIKE ANY ($1))`,
+      [[turnId, carla.accountId, study.projectId, ...texts].map((text) => `%${text}%`)])).rows[0]!.n;
+
+    const gate = Promise.withResolvers<void>();
+    tutorGate = gate.promise;
+    const held = tutorHeld;
+    let turnId = '';
+    try {
+      await carla.client.sendTutorMessage(study.projectId, { commandId: newCommandId(), sessionId: study.sessionId, expectedActivationVersion: (await carla.client.getProject(study.projectId)).focus.activationVersion, text: 'Una domanda che resta in volo.' });
+      await expect.poll(() => tutorHeld, { timeout: 60_000 }).toBeGreaterThan(held);
+      turnId = (await carla.client.getTesterOperations(study.projectId)).turns.at(-1)?.turnId ?? '';
+      expect(turnId).not.toBe('');
+      const response = await reset(carla, study.projectId);
+      expect(response.status).toBe(200);
+      expect((await response.json() as ResetReceipt).providerAttemptsKept).toBeGreaterThan(0);
+    } finally {
+      tutorGate = null;
+      gate.resolve();
+    }
+    // The call ends after the reset: its cost lands on the detached row, its contents never do.
+    await expect.poll(async () => (await database.pool.query("SELECT 1 FROM provider_attempts WHERE detached_at IS NOT NULL AND status = 'sending'")).rowCount, { timeout: 60_000 }).toBe(0);
+    expect(await detached(turnId, 'Come procedi?', 'resta in volo')).toBe(0);
+    const costsBefore = await environment.runCli(['measurements', 'costs']);
+
+    // The account's deletion leaves the instance's spending, with no row naming the turn, the account or a text of it.
+    await carla.client.requestAccountDeletion({ commandId: newCommandId(), password: PASSWORD, confirm: true, immediate: true });
+    await expect.poll(async () => (await database.pool.query('SELECT 1 FROM projects WHERE id = $1', [study.projectId])).rowCount, { timeout: 120_000 }).toBe(0);
+    expect(await detached(turnId, 'Come procedi?', 'resta in volo')).toBe(0);
+    expect((await database.pool.query<{ n: number }>('SELECT count(*)::int AS n FROM provider_attempts a WHERE row_to_json(a)::text LIKE $1', [`%${turnId}%`])).rows[0]!.n).toBe(0);
+    expect(await environment.runCli(['measurements', 'costs'])).toBe(costsBefore);
+  }, 900_000);
 
   it('flusso Browser dell’agente QA: guasto simulato, avanzamento, pannello, «Copia diagnostica» e reset osservati dai contratti pubblici', async () => {
     const study = await studyProject(ada, 'Flusso QA', 2);
@@ -558,6 +629,12 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     const unassessable = await runSimulatedLearners({ ...base, scenarios: ['help_during_exercise'] }) as Report;
     expect(unassessable.results.map(({ outcome }) => outcome)).toEqual(['not_evaluable']);
     tutorMode = 'scripted';
+    // Aggiunto (I23, review): the cap covers what the instance records for the test account during the run (each Tutor call costs
+    // TUTOR_CALL_USD here), not only the learner's model; a learner model without a known cost is declared as such in the report.
+    const capped = await runSimulatedLearners({ ...base, reportDirectory: mkdtempSync(join(tmpdir(), 'i23-capped-')), scenarios: ['next_by_code', 'explain_streak'], spendCapUsd: TUTOR_CALL_USD / 2 }) as Report;
+    expect(capped.instanceSpentUsd).toBeGreaterThanOrEqual(TUTOR_CALL_USD);
+    expect(capped.results[1]).toMatchObject({ scenario: 'explain_streak', outcome: 'not_evaluable', reason: 'spend_cap_reached' });
+    expect(capped.costNotes).toContain('costo non noto: il tetto non copre questo modello (learner)');
 
     // Reports are exportable files with the technical logs' retention and redaction.
     const files = readdirSync(reportDirectory).filter((file) => file.endsWith('.json'));

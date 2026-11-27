@@ -15,6 +15,7 @@ try {
   const report = await runSimulatedLearners(configuration.input);
   const outcomes = report.results.map((result) => `${result.rule}: ${result.outcome}`).join('; ');
   console.log(`Learner simulati: report ${report.runId} scritto in ${configuration.input.reportDirectory} (${outcomes}).`);
+  for (const note of report.costNotes) console.log(`Spesa: ${note}.`);
 } catch (error) {
   console.error(`Esecuzione notturna dei learner simulati non avviata o interrotta: ${error instanceof Error ? error.message : 'errore sconosciuto'}.`);
   process.exit(1);

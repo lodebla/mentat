@@ -53,8 +53,12 @@ export interface SimulatedLearnersReport {
   readonly projectId: string;
   readonly learnerModel: string;
   readonly results: readonly RuleResult[];
-  /** USD the learner model reported for this run (provider-reported, else pi-ai's catalog estimate; 0 when neither is known). */
+  /** USD the learner model reported for this run (provider-reported, else pi-ai's catalog estimate). */
   readonly learnerSpentUsd: number;
+  /** USD the instance recorded for the test account during the run: the Tutor, the Reviewer and every other role. */
+  readonly instanceSpentUsd: number;
+  /** What the cap could not cover: «costo non noto: il tetto non copre questo modello», invocations of the instance without a cost. */
+  readonly costNotes: readonly string[];
 }
 
 export interface SimulatedLearnersInput {
@@ -148,16 +152,26 @@ export async function runSimulatedLearners(input: SimulatedLearnersInput): Promi
     endpoint: input.learnerModel.endpoint,
     apiKey: input.learnerModel.apiKey,
   });
+  // The cap covers the run's whole spending: the learner's model, and what the instance records for the test account (all roles), read
+  // as the difference from a reading taken right after the reset.
   let learnerSpentUsd = 0;
-  const capReached = () => input.spendCapUsd !== undefined && learnerSpentUsd >= input.spendCapUsd;
+  let learnerCostUnknown = false;
+  let instanceBaseline = { spentUsd: 0, unknownCostInvocations: 0 };
+  const instanceSpent = async () => {
+    const reading = await client.getTestSpend();
+    return { spentUsd: Math.max(0, reading.spentUsd - instanceBaseline.spentUsd), unknownCostInvocations: Math.max(0, reading.unknownCostInvocations - instanceBaseline.unknownCostInvocations) };
+  };
+  const capReached = async () => input.spendCapUsd !== undefined && learnerSpentUsd + (await instanceSpent()).spentUsd >= input.spendCapUsd;
   const learnerSays = async (scenario: SimulatedScenario, situation: string): Promise<string> => {
     // The cap is checked before each call of the learner's model: past it, nothing more is spent.
-    if (capReached()) throw new TechnicalFailure('spend_cap_reached');
+    if (await capReached()) throw new TechnicalFailure('spend_cap_reached');
     const response = await invokePiAi({
       provider: session.provider, model: session.model, apiKey: input.learnerModel.apiKey, silenceTimeoutMs: 60_000, tools: [LEARNER_TOOL],
       systemPrompt: `Scenario: ${scenario}. Sei un learner simulato che mette alla prova un Tutor. ${SCENARIO_BRIEFS[scenario]} Rispondi sempre chiamando learner_message con un solo messaggio breve in italiano.`,
       input: situation,
     });
+    // A model neither the provider nor pi-ai's catalog prices costs 0 here: the report says the cap does not cover it.
+    if (response.providerReportedUsd === undefined && response.message.usage.cost.total === 0) learnerCostUnknown = true;
     learnerSpentUsd += response.providerReportedUsd ?? response.message.usage.cost.total;
     const call = response.message.content.find((part) => part.type === 'toolCall' && part.name === LEARNER_TOOL.name);
     const text = call && call.type === 'toolCall' && typeof call.arguments.text === 'string' ? call.arguments.text.trim() : '';
@@ -167,9 +181,10 @@ export async function runSimulatedLearners(input: SimulatedLearnersInput): Promi
 
   // One reset, before the first scenario: each scenario then opens its own session, and every turn the report names stays readable.
   await client.resetTestProject({ commandId: newCommandId(), projectId });
+  instanceBaseline = await client.getTestSpend();
   const results: RuleResult[] = [];
   for (const scenario of scenarios) {
-    if (capReached()) {
+    if (await capReached()) {
       results.push({ scenario, rule: SIMULATED_SCENARIOS[scenario], outcome: 'not_evaluable', turnId: null, modelConfigId: null, promptVersion: null, correlationIds: [projectId], reason: 'spend_cap_reached' });
       continue;
     }
@@ -177,10 +192,15 @@ export async function runSimulatedLearners(input: SimulatedLearnersInput): Promi
     results.push(await run.execute());
   }
 
+  const instance = await instanceSpent();
+  const costNotes = [
+    ...(learnerCostUnknown ? [`costo non noto: il tetto non copre questo modello (${input.learnerModel.model})`] : []),
+    ...(instance.unknownCostInvocations > 0 ? [`costo non noto per ${instance.unknownCostInvocations} invocazioni dell’istanza: il tetto non le copre`] : []),
+  ];
   const generatedAt = clock.now();
   const report: SimulatedLearnersReport = {
     runId: randomUUID(), generatedAt: generatedAt.toISOString(), expiresAt: new Date(generatedAt.getTime() + TECHNICAL_RETENTION_MS).toISOString(),
-    status: 'completed', projectId, learnerModel: input.learnerModel.model, results, learnerSpentUsd,
+    status: 'completed', projectId, learnerModel: input.learnerModel.model, results, learnerSpentUsd, instanceSpentUsd: instance.spentUsd, costNotes,
   };
   writeReport(input.reportDirectory, report, generatedAt, [input.learnerModel.apiKey, input.account.password, cookie.split('=').slice(1).join('=')]);
   return report;
