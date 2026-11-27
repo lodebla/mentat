@@ -153,6 +153,15 @@ Contenuti (I13) è preparato e inviato dal worker, che riceve la stessa `MENTAT_
 
 Qualità (I14) segue lo stesso schema: endpoint `/v1/quality`, ogni `qualityTelemetryIntervalSeconds` di `config/limits.json` (300 di default), un report aggregato dell'istanza per periodo in cui ogni gruppo ha almeno `qualityMinimumLearners` learner distinti (5 di default; sotto soglia non parte nulla), pseudonimi casuali per i target dei progetti sensibili e nuovi a ogni report per gli item.
 
+### Learner simulati notturni (I23)
+
+`tsx scripts/simulated-learners.ts nightly` fa studiare learner simulati da un LLM su un'istanza di test separata, attraverso l'API pubblica e con un account di prova. Non parte mai da solo: servono `MENTAT_SIMULATED_LEARNERS_ENABLED=1` e `MENTAT_SIMULATED_LEARNERS_BASE_URL`, `…_EMAIL`, `…_PASSWORD`, `…_MODEL_ENDPOINT`, `…_MODEL`, `…_API_KEY`, `…_REPORT_DIR`; la spesa di una corsa è limitata da `simulatedLearnersSpendCapUsd` di `config/limits.json`. Rifiuta di partire se:
+
+- l'istanza non si dichiara di test: l'app dell'istanza va avviata con `MENTAT_INSTANCE_KIND=test` (valori ammessi `production`, il default, e `test`; con un altro valore `/ready` risponde 503), che la dichiara nell'intestazione `x-mentat-instance-kind` di `/ready`; la corsa la legge prima di inviare le credenziali dell'account. In Compose la variabile arriva all'app da `compose.yaml`. L'harness dei test la imposta sempre a `test`;
+- l'endpoint del modello o l'istanza non sono in HTTPS: HTTP è ammesso solo verso loopback o rete privata (10/8, 172.16/12, 192.168/16, `fc00::/7`);
+- gira in modalità di test (`MENTAT_TEST_MODE=1`), dove il modello sarebbe il provider controllato dei test;
+- l'account non è un account di prova.
+
 ### Conservazione tecnica
 
 Il worker applica la scadenza all'avvio e poi ogni giorno. L'operatore può applicarla subito con `docker compose exec -T app pnpm mentat retention apply`: il risultato JSON riporta soltanto il numero aggregato `expiredAttempts`, senza identificativi o contenuti. I contenuti tecnici degli attempt conclusi scadono dopo 90 giorni; un output grezzo necessario a un lavoro ancora aperto rimane fino alla sua conclusione. Le misure di invocazione e i fatti, le risposte, le evidenze, le ricevute e i piani pedagogici restano dati del prodotto per la durata dell'account. La copia telemetrica Diagnostica è separata, dipende dalle preferenze e non è necessaria alla registrazione autoritativa: i tentativi successivi conservano la creazione e la scadenza originarie a 90 giorni. Il collettore esterno deve applicare la stessa scadenza.
