@@ -163,7 +163,7 @@ export async function migrateProjectMemoryPolicy(pool: Pool, input: { readonly p
       return 'archived';
     }
     const event = await appendProjectEvent(client, {
-      projectId: input.projectId, type: 'memory_policy_migrated', now: input.now, refs: {},
+      projectId: input.projectId, type: 'memory_policy_migrated', now: input.now, refs: { projectId: input.projectId },
       data: { policyVersion: active.schedulerPolicyVersion, previousPolicyVersion: project.memory_policy_version },
     });
     const revisions = await client.query<{ target_id: string; target_revision: string }>(

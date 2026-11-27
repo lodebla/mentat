@@ -43,7 +43,7 @@ const performanceId = crypto.randomUUID();
 let now = new Date(DAY0);
 let environment: TestEnvironment;
 let providerUrl = '';
-let adminJar: Jar = { cookie: '' };
+const adminJar: Jar = { cookie: '' };
 let admin: MentatClient;
 const learners: Learner[] = [];
 // Shared between the two tests: the facts read before the first migration.

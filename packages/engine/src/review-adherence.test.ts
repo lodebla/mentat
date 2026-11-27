@@ -174,9 +174,12 @@ describe('memoryDueEpisodes', () => {
     const byTime = await memoryDueEpisodes(observations, ({ sequence }) => sequence < 3 ? initial : migrated);
     const before = await memoryDueEpisodes(observations, () => initial);
     const after = await memoryDueEpisodes(observations, () => migrated);
-    expect(byTime[0]!.dueAt).toBe(before[0]!.dueAt);
-    expect(byTime[1]!.dueAt).toBe(after[1]!.dueAt);
-    expect(Date.parse(after[1]!.dueAt)).toBeGreaterThan(Date.parse(before[1]!.dueAt));
+    const first = (episodes: readonly { nextObservationAt: string | null; dueAt: string }[]) => episodes.find(({ nextObservationAt }) => nextObservationAt !== null)!;
+    const last = (episodes: readonly { nextObservationAt: string | null; dueAt: string }[]) => episodes.find(({ nextObservationAt }) => nextObservationAt === null)!;
+    // The deadline after the first observation is the one of its time; the one after the second, the migrated policy's.
+    expect(first(byTime).dueAt).toBe(first(before).dueAt);
+    expect(last(byTime).dueAt).toBe(last(after).dueAt);
+    expect(Date.parse(last(after).dueAt)).toBeGreaterThan(Date.parse(last(before).dueAt));
   });
 });
 
