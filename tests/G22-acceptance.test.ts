@@ -65,7 +65,7 @@ const MATRIX_CONTROLS: [string, RegExp][] = [
   ['percorsi anomali', /percorsi anomali/i], ['codifiche', /codific/i], ['LFS', /\bLFS\b/], ['limiti', /limit/i], ['annullamento', /annullament/i],
 ];
 
-let nowMs = START;
+const nowMs = START;
 let environment: TestEnvironment;
 let origin: TestHttpsOrigin;
 let browser: Browser;
@@ -426,7 +426,8 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       await page.getByTestId(`repository-report-reason-${projectId}`).selectOption('binary');
       await tabTo(page, `repository-report-load-${projectId}`);
       await page.keyboard.press('Enter');
-      const exclusions = page.getByRole('list', { name: 'Esclusioni del repository' });
+      // Every project's section lists its exclusions: the list read is the one of this project.
+      const exclusions = page.getByTestId(`repository-section-${projectId}`).getByRole('list', { name: 'Esclusioni del repository' });
       await ui(exclusions.getByRole('listitem')).toHaveText(['immagine.bin — binary'], { timeout: 15_000 });
       expect((await ada.client.getRepositoryImportReport(projectId, 'file-too-large')).entries.map((entry) => entry.path)).toEqual(['grande.txt']);
 
@@ -539,7 +540,7 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       await page.getByTestId(`repository-report-reason-${projectId}`).selectOption('lfs-pointer-not-downloaded');
       await tabTo(page, `repository-report-load-${projectId}`);
       await page.keyboard.press('Enter');
-      await ui(page.getByRole('list', { name: 'Esclusioni del repository' }).getByRole('listitem')).toHaveText(['modello.bin — lfs-pointer-not-downloaded'], { timeout: 15_000 });
+      await ui(page.getByTestId(`repository-section-${projectId}`).getByRole('list', { name: 'Esclusioni del repository' }).getByRole('listitem')).toHaveText(['modello.bin — lfs-pointer-not-downloaded'], { timeout: 15_000 });
       // IPOTESI: nessuno scorrimento orizzontale col resoconto aperto a 360 px.
       expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
     } finally {
