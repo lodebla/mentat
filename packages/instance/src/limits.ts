@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { DEFAULT_CHART_LIMITS, type ChartLimits } from '../../artifacts/src/chart-rules';
 
 export interface InstanceLimits {
@@ -60,8 +61,16 @@ export interface InstanceLimits {
   simulatedLearnersSpendCapUsd: number;
 }
 
+/** Reads and checks the resource limits; any error names the file (F25: an invalid configuration is a clear fatal error). */
 export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE || new URL('../../../config/limits.json', import.meta.url)): InstanceLimits {
-  const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  try {
+    return parseLimits(JSON.parse(readFileSync(path, 'utf8')));
+  } catch (error) {
+    throw new Error(`Invalid configuration file ${path instanceof URL ? fileURLToPath(path) : path}: ${error instanceof Error ? error.message : 'unknown error'}`);
+  }
+}
+
+function parseLimits(value: unknown): InstanceLimits {
   if (!value || typeof value !== 'object') throw new Error('Invalid resource limits.');
   const limits = value as Record<string, unknown>;
   limits.repositoryMaxTransferBytes ??= 1_000_000_000;

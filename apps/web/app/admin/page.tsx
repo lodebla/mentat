@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema } from '@mentat/contract';
 import { ReminderDiagnosticsPanel } from '../reminder-settings';
+import { OperationalStatusPanel } from '../operational-status';
 import type {
   AdminAccount,
   CredentialMetadata,
@@ -441,6 +442,7 @@ export default function AdminPage() {
       <h1>Amministrazione dell’istanza</h1>
       <p>Accesso effettuato come {session.email}. Questa schermata mostra configurazione e account, non i contenuti o i progressi dei learner.</p>
       <p><a href="/account">Account e accessi personali</a></p>
+      <OperationalStatusPanel client={client} />
       <h2 id="instance-credentials">Credenziali d’istanza</h2>
       <p>Le credenziali sono cifrate sul server. Il browser mostra soltanto tipo, provider, ultime quattro cifre e data di collegamento.</p>
       {vaultStatus && (

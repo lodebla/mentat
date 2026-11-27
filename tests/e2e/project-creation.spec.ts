@@ -546,7 +546,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(toggle).toHaveText('Accendi vista tester');
     await toggle.click();
     const panel = learnerPage.getByTestId('tester-view-panel');
-    await expect(panel.getByRole('status')).toHaveText('Vista tester accesa.');
+    // I23 added a second live region to the panel (the outcome of the test clock); this one announces the view itself.
+    await expect(panel.getByRole('status').filter({ hasText: 'Vista tester' })).toHaveText('Vista tester accesa.');
     await expect(panel).toContainText('projects');
     await expect(panel).toContainText('/');
     await expect(panel).toContainText(learnerId);
