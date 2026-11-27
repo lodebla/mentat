@@ -297,7 +297,8 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       expect(await value(page, 'phase').textContent()).toContain('awaiting_answer');
       expect(await value(page, 'activationVersion').textContent()).toContain(String(snapshot.focus.activationVersion));
       expect(await value(page, 'roadmapVersion').textContent()).toContain(String(snapshot.roadmap!.version));
-      await expect.poll(() => value(page, 'asOfSeq').textContent(), { timeout: 30_000 }).toContain(String(snapshot.asOfSeq));
+      // Background preparations keep adding facts after `snapshot`: the panel follows them, so it is compared with the snapshot of the moment.
+      await expect.poll(async () => (await value(page, 'asOfSeq').textContent())?.includes(String((await ada.client.getProject(projectId)).asOfSeq)), { timeout: 30_000 }).toBe(true);
       expect(await value(page, 'seq').textContent()).toMatch(/\d+/);
       expect(await value(page, 'evidenceId').textContent()).toMatch(/non applicabile/);
       // Copied with the keyboard while the study is open.
