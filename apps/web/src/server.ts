@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import next from 'next';
 import { startRuntimeHeartbeat } from '@mentat/db';
 import { knownMigrations, waitForCompatibleSchema } from '../../../packages/db/src/migrations.js';
+import { readBuildInfo } from '../../../packages/instance/src/build-info.js';
+import { readLimits } from '../../../packages/instance/src/limits.js';
 import { beginWebShutdown, closeRuntime, getRuntime, isWebDraining, setKnownMigrations } from './lib/runtime.js';
 
 const appDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -15,7 +17,11 @@ const app = next({
   dir: appDirectory,
 });
 
+// F25: the configuration first: a missing build or invalid limits are fatal errors naming their file.
+readBuildInfo();
+readLimits();
 // F24: an older schema waits for `mentat update`, a newer one is fatal: the web app never serves the contracts of another version.
+// F25: an unreachable database is waited with a growing back-off.
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
 await waitForCompatibleSchema(process.env.DATABASE_URL, { process: 'web app' });
 setKnownMigrations(knownMigrations());

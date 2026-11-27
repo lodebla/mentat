@@ -1,4 +1,3 @@
-import { instanceCapabilities } from '../../../../../../packages/instance/src/capabilities';
 import { authenticatedSession } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse } from '../../../../src/lib/http';
 import { getRuntime } from '../../../../src/lib/runtime';
@@ -13,5 +12,5 @@ export async function GET(request: Request): Promise<Response> {
   if (!session.isAdmin || state.auth.deploymentMode !== 'self-hosted') {
     return errorResponse('forbidden', 'Administrator access is required.', 403);
   }
-  return jsonResponse(instanceCapabilities());
+  return jsonResponse(await state.capabilities);
 }

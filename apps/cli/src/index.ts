@@ -11,6 +11,9 @@ import { runVerifyReleaseCommand } from './release-verification';
 import { runBackupsCommand, runDumpCommand, runRestoreCommand, runUpdateCommand } from './backup';
 import { instanceCapabilities } from '../../../packages/instance/src/capabilities';
 import { readBuildInfo } from '../../../packages/instance/src/build-info';
+import { readOperationalStatus } from '../../../packages/instance/src/operational-status';
+import { knownMigrations } from '../../../packages/db/src/migrations';
+import { describeOperationalStatus } from '@mentat/contract';
 
 const bootstrapLifetimeMilliseconds = 15 * 60 * 1000;
 
@@ -471,10 +474,48 @@ async function showJobMeasurements(): Promise<void> {
   }
 }
 
+/**
+ * F25: the aggregated operational status, the same object as `GET /api/admin/status`; without `--json`, in words. With `--check` the exit
+ * code says it too, for scripts and monitoring: 0 ready, 1 degraded or not ready.
+ */
+async function showStatus(json: boolean, check: boolean): Promise<void> {
+  const build = readBuildInfo();
+  const capabilities = instanceCapabilities();
+  const { pool } = createDatabase(undefined, 2);
+  pool.on('error', () => undefined);
+  try {
+    const status = await readOperationalStatus({
+      database: pool,
+      now: currentTime(),
+      knownMigrations: knownMigrations(),
+      build,
+      capabilities,
+      vaultStatus: () => new CredentialVault(pool).status(),
+    });
+    if (check && status.overall !== 'ready') process.exitCode = 1;
+    if (json) {
+      console.log(JSON.stringify(status));
+      return;
+    }
+    const words = describeOperationalStatus(status);
+    console.log(`Stato complessivo: ${words.overall}`);
+    for (const entry of words.entries) {
+      console.log(`${entry.label}: ${entry.summary}`);
+      for (const detail of entry.details) console.log(`  - ${detail}`);
+    }
+  } finally {
+    await pool.end();
+  }
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
   if (command === 'build-info' && args.length === 0) {
     console.log(JSON.stringify(readBuildInfo()));
+    return;
+  }
+  if (command === 'status' && args.every((arg) => arg === '--json' || arg === '--check') && new Set(args).size === args.length) {
+    await showStatus(args.includes('--json'), args.includes('--check'));
     return;
   }
   if (command === 'capabilities' && (args.length === 0 || (args.length === 1 && args[0] === '--json'))) {
@@ -577,7 +618,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.error('Usage: mentat retention apply | mentat deletion-log --json | mentat dump --output <file> | mentat restore --input <dump> [--latest-backup <dump>] [--json] | mentat backups expire --dir <directory> | mentat update [--json] | mentat erase --project <id> | --session <id> | --return-plan <account-id> | mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status> | mentat reference-cases <candidates|sample|add-prepared|set-prompt-author|label|publish> | mentat measurements <costs|jobs> | mentat verify-release --commit <sha> --email <email> --password-stdin --model <real|controlled> [--base-url <url>] [--output <file>]');
+  console.error('Usage: mentat status [--json] [--check] | mentat build-info | mentat capabilities [--json] | mentat retention apply | mentat deletion-log --json | mentat dump --output <file> | mentat restore --input <dump> [--latest-backup <dump>] [--json] | mentat backups expire --dir <directory> | mentat update [--json] | mentat erase --project <id> | --session <id> | --return-plan <account-id> | mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status> | mentat reference-cases <candidates|sample|add-prepared|set-prompt-author|label|publish> | mentat measurements <costs|jobs> | mentat verify-release --commit <sha> --email <email> --password-stdin --model <real|controlled> [--base-url <url>] [--output <file>]');
   process.exitCode = 2;
 }
 

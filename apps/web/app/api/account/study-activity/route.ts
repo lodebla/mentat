@@ -1,6 +1,7 @@
 import { classifyPause } from '@mentat/engine';
 import { readLastStudyActivity } from '@mentat/db';
 import { readLimits } from '../../../../../../packages/instance/src/limits';
+import { learnerNow } from '../../../../src/lib/account-clock';
 import { authenticatedSession } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse } from '../../../../src/lib/http';
 import { getRuntime } from '../../../../src/lib/runtime';
@@ -20,6 +21,6 @@ export async function GET(request: Request): Promise<Response> {
   const lastStudyActivity = await readLastStudyActivity(state.database.pool, session.accountId);
   return jsonResponse({
     lastStudyActivity,
-    pause: { state: classifyPause(lastStudyActivity?.occurredAt ?? null, state.clock.now(), thresholdHours), thresholdHours },
+    pause: { state: classifyPause(lastStudyActivity?.occurredAt ?? null, await learnerNow(state, session.accountId), thresholdHours), thresholdHours },
   });
 }

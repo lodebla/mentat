@@ -95,6 +95,8 @@ services:
       MENTAT_PUSH_VAPID_PRIVATE_KEY: ${MENTAT_PUSH_VAPID_PRIVATE_KEY:-}
       MENTAT_PUSH_SUBJECT: ${MENTAT_PUSH_SUBJECT:-}
       MENTAT_PUSH_ENDPOINT_ORIGINS: ${MENTAT_PUSH_ENDPOINT_ORIGINS:-}
+      # F25: touched at each heartbeat written in the database; the healthcheck below reads its age.
+      MENTAT_HEARTBEAT_FILE: /tmp/mentat-worker-heartbeat
     volumes:
       - mentat-keyring:/var/lib/mentat/keys
       - mentat-exports:/var/lib/mentat/exports
@@ -102,6 +104,13 @@ services:
     depends_on:
       update:
         condition: service_completed_successfully
+    # F25: healthy while the worker's own heartbeat reached the database less than 30 s ago (it beats every 10 s).
+    healthcheck:
+      test: ["CMD", "node", "-e", "const f=require('fs');try{process.exit(Date.now()-f.statSync(process.env.MENTAT_HEARTBEAT_FILE).mtimeMs<30000?0:1)}catch{process.exit(1)}"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
     stop_grace_period: 70s
     restart: unless-stopped
 

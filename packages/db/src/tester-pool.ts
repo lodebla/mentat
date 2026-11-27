@@ -46,13 +46,16 @@ export async function readTesterPoolDiagnostics(pool: Pool, accountId: string, p
     const retirements = new Map((await client.query<{ item_id: string; reason: 'revision_changed' | 'contested' | 'manual' | 'source_archived'; note: string | null; retired_at: Date; new_revision: string | null }>(
       'SELECT item_id, reason, note, retired_at, new_revision FROM exercise_item_retirements WHERE project_id = $1', [projectId])).rows.map((row) => [row.item_id, row]));
 
-    // Evidence that counts is the one nothing has contested; what a retired item keeps is the same evidence: retiring never excludes any.
+    // The evidence an item keeps is the one nothing has contested or invalidated (`activeEvidenceIds`, the same as the snapshot's `retirement.evidenceIds`); what
+    // a retired item keeps is the same evidence: retiring never excludes any. The signals measure fewer: one given after a clarification is practice without a
+    // measure (spec Esercizi, «Osservazioni escluse»; E11), out of the pass rates and of the errors the openings follow.
     const evidence = await readProjectEvidence(client, projectId);
     const validity = await readEvidenceValidity(client, projectId, evidence);
     const valid = evidence.filter((entry) => (validity.get(entry.id) ?? 'active') === 'active');
     const evidencesOf = new Map<string, typeof valid>();
     for (const entry of valid) evidencesOf.set(entry.poolItemId, [...(evidencesOf.get(entry.poolItemId) ?? []), entry]);
-    const errors = valid.filter((entry) => entry.verdict !== 'pass').map((entry): ErrorEvidence => ({ itemId: entry.poolItemId, targetId: entry.targetId, targetRevision: entry.targetRevision, answeredAt: Date.parse(entry.answeredAt) }));
+    const measured = valid.filter((entry) => !entry.afterClarification);
+    const errors = measured.filter((entry) => entry.verdict !== 'pass').map((entry): ErrorEvidence => ({ itemId: entry.poolItemId, targetId: entry.targetId, targetRevision: entry.targetRevision, answeredAt: Date.parse(entry.answeredAt) }));
     const openings = await requestedOpeningsAfterErrors(client, projectId, errors);
 
     const clarifications = await client.query<{ item_id: string; exercise_id: string; round: number; question: string; asked_at: Date }>(
@@ -61,7 +64,7 @@ export async function readTesterPoolDiagnostics(pool: Pool, accountId: string, p
 
     const admitted = preparations.filter((row) => row.status === 'admitted' && row.item_id !== null);
     const observation = (itemId: string): PoolItemObservation => {
-      const entries = evidencesOf.get(itemId) ?? [];
+      const entries = (evidencesOf.get(itemId) ?? []).filter((entry) => !entry.afterClarification);
       return { evidences: entries.length, passes: entries.filter((entry) => entry.verdict === 'pass').length, requestedOpenings: openings.get(itemId) ?? 0 };
     };
     const active = admitted.filter((row) => !retirements.has(row.item_id!));

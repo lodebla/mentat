@@ -1070,6 +1070,14 @@ export const OperationsLatencySchema = Type.Object({
   sampleSize: Type.Integer({ minimum: 0 }),
 }, { additionalProperties: false });
 
+/**
+ * I22: whether the technical content of a job, turn or evaluation cycle (raw outputs, the Tutor's trace, provider error texts) is still kept. It expires
+ * with the technical logs, 90 days after the entry concluded and its last invocation ended; its measurements and every pedagogical fact stay. `none`: a
+ * concluded entry that invoked no model, so there is no technical log to keep or to expire.
+ */
+export const TechnicalDetailsSchema = Type.Union([Type.Literal('available'), Type.Literal('expired'), Type.Literal('none')]);
+export type TechnicalDetails = Static<typeof TechnicalDetailsSchema>;
+
 /** One job: a worker execution of a work item, or a Tutor turn (run by the web process, with no worker slot number). */
 export const OperationsJobSchema = Type.Object({
   workId: UuidSchema,
@@ -1089,6 +1097,7 @@ export const OperationsJobSchema = Type.Object({
   interruptionReason: NullableCodeSchema,
   /** I21: the job took a QA simulation of a provider outcome; absent on real work. */
   simulated: Type.Optional(Type.Literal(true)),
+  technicalDetails: TechnicalDetailsSchema,
 }, { additionalProperties: false });
 
 export const OperationsInvocationSchema = Type.Object({
@@ -1113,6 +1122,7 @@ export const OperationsAdministrationSchema = Type.Object({
     startedAt: IsoDateTimeSchema,
     closedAt: NullableIsoSchema,
     invocations: Type.Array(OperationsInvocationSchema),
+    technicalDetails: TechnicalDetailsSchema,
   }, { additionalProperties: false })),
 }, { additionalProperties: false });
 
@@ -1128,6 +1138,7 @@ export const OperationsTurnSchema = Type.Object({
   continuitySummaryMissing: Type.Boolean(),
   /** I21: an invocation of the turn was a QA simulation; absent on real turns. */
   simulated: Type.Optional(Type.Literal(true)),
+  technicalDetails: TechnicalDetailsSchema,
 }, { additionalProperties: false });
 
 export const OperationsArtifactCheckSchema = Type.Object({
@@ -1210,6 +1221,9 @@ export const TutorTraceSchema = Type.Object({
     status: OperationalCodeSchema,
     startedAt: IsoDateTimeSchema,
     completedAt: NullableIsoSchema,
+    /** I23: the model configuration and the prompt revision of the turn's invocations (the report of the simulated learners names them). */
+    modelConfigId: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()])),
+    promptVersion: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Null()])),
     steps: Type.Array(TutorTraceStepSchema),
   }, { additionalProperties: false })),
 }, { additionalProperties: false });
@@ -1255,6 +1269,75 @@ export const ArmedProviderSimulationsSchema = Type.Object({
   }, { additionalProperties: false })),
 }, { additionalProperties: false });
 export type ArmedProviderSimulations = Static<typeof ArmedProviderSimulationsSchema>;
+
+/** I23: the most days one advance of the test clock moves, and the most its offset reaches. */
+export const TEST_CLOCK_MAX_ADVANCE_DAYS = 400;
+export const TEST_CLOCK_MAX_OFFSET_DAYS = 3650;
+
+/** I23: advances the clock of the calling test account (owner, tester view enabled and on) by whole days; never another account's. */
+export const AdvanceTestClockRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  days: Type.Integer({ minimum: 1, maximum: TEST_CLOCK_MAX_ADVANCE_DAYS }),
+}, { additionalProperties: false });
+export type AdvanceTestClockRequest = Static<typeof AdvanceTestClockRequestSchema>;
+
+/** I23: the test account's clock: the offset from the instance clock in days and the time it gives the account's learning. */
+export const TestClockSchema = Type.Object({
+  offsetDays: Type.Integer({ minimum: 0 }),
+  now: Type.String({ format: 'date-time' }),
+}, { additionalProperties: false });
+export type TestClock = Static<typeof TestClockSchema>;
+
+/** I23: what the instance recorded as spent for the test account's learning (all roles), and how many invocations had no known cost. */
+export const TestSpendSchema = Type.Object({
+  spentUsd: Type.Number({ minimum: 0 }),
+  invocations: Type.Integer({ minimum: 0 }),
+  unknownCostInvocations: Type.Integer({ minimum: 0 }),
+}, { additionalProperties: false });
+export type TestSpend = Static<typeof TestSpendSchema>;
+
+export const TestClockReceiptSchema = Type.Object({
+  status: Type.Literal('advanced'),
+  commandId: UuidV7Schema,
+  days: Type.Integer({ minimum: 1 }),
+  offsetDays: Type.Integer({ minimum: 0 }),
+  now: Type.String({ format: 'date-time' }),
+}, { additionalProperties: false });
+export type TestClockReceipt = Static<typeof TestClockReceiptSchema>;
+
+/** I23: what a reset of a test project removes, in the receipt's words (the exercise items already admitted to the pool stay). */
+export const TEST_PROJECT_RESET_REMOVED = [
+  'exercises', 'evidences', 'evaluations', 'sessions', 'conversation', 'memory', 'review_plans', 'elo', 'artifacts', 'open_jobs', 'simulations',
+  'reference_cases', 'test_out', 'pretest', 'summaries',
+] as const;
+export type TestProjectResetRemoved = typeof TEST_PROJECT_RESET_REMOVED[number];
+
+export const ResetTestProjectRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  projectId: UuidSchema,
+}, { additionalProperties: false });
+export type ResetTestProjectRequest = Static<typeof ResetTestProjectRequestSchema>;
+
+/**
+ * I23: the receipt of a reset: the data of the project removed, the state it is back to (the approved roadmap, with its goal and
+ * performances, as right after the approval), and what it kept.
+ */
+export const TestProjectResetReceiptSchema = Type.Object({
+  status: Type.Literal('reset'),
+  commandId: UuidV7Schema,
+  projectId: UuidSchema,
+  /** The categories that had something to remove, in the order of `TEST_PROJECT_RESET_REMOVED`. */
+  removed: Type.Array(Type.Union(TEST_PROJECT_RESET_REMOVED.map((entry) => Type.Literal(entry)))),
+  /** Rows removed per category of `TEST_PROJECT_RESET_REMOVED` (zero included). */
+  removedCounts: Type.Record(Type.String(), Type.Integer({ minimum: 0 })),
+  /** Provider attempts of the removed learning kept, detached, as the instance's record of real spending. */
+  providerAttemptsKept: Type.Integer({ minimum: 0 }),
+  kept: Type.Array(Type.String()),
+  initialState: Type.Literal('roadmap_approved'),
+  roadmapVersion: Type.Integer({ minimum: 1 }),
+  resetAt: Type.String({ format: 'date-time' }),
+}, { additionalProperties: false });
+export type TestProjectResetReceipt = Static<typeof TestProjectResetReceiptSchema>;
 
 export const ChoosePretestRequestSchema = Type.Object({
   commandId: UuidV7Schema,
@@ -1928,6 +2011,7 @@ export * from './exercise-assessment';
 export * from './tester-elo';
 export * from './tester-memory';
 export * from './tester-selection';
+export * from './tester-preparations';
 export * from './tester-reviewer-calibration';
 export * from './provider-status';
 export * from './study-activity';
@@ -1935,6 +2019,7 @@ export * from './provider-disclosure';
 export * from './data-export';
 export * from './telemetry-sent';
 export * from './account-deletion';
+export * from './operational-status';
 
 
 export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;

@@ -9,10 +9,11 @@ export async function applyTechnicalRetention(pool: Pool, now: Date): Promise<{ 
     `UPDATE provider_attempts a
      SET raw_output = NULL, partial_text = NULL, partial_text_at = NULL, trace = NULL,
          error_message = NULL, request_capabilities = NULL, roadmap_validation_issues = NULL
-     WHERE a.completed_at <= $1
+     WHERE (a.completed_at <= $1 OR a.detached_at IS NOT NULL)
        AND (a.raw_output IS NOT NULL OR a.partial_text IS NOT NULL OR a.partial_text_at IS NOT NULL OR a.trace IS NOT NULL
             OR a.error_message IS NOT NULL OR a.request_capabilities IS NOT NULL OR a.roadmap_validation_issues IS NOT NULL)
-       AND ((a.verification_id IS NOT NULL AND EXISTS (
+       -- I23: a detached attempt (a reset of a test project) has no owner left to wait for: anything in it goes at once.
+       AND (a.detached_at IS NOT NULL OR (a.verification_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM model_verifications v WHERE v.id = a.verification_id
            AND v.status NOT IN ('queued', 'running')
        )) OR (a.evaluation_run_id IS NOT NULL AND EXISTS (

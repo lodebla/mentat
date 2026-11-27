@@ -19,5 +19,5 @@ export async function POST(
       void processExerciseClarification(state, outcome.clarificationId).catch((error: unknown) => console.error('Clarification failed:', error));
     }
     return outcome;
-  });
+  }, { clock: 'learner' });
 }

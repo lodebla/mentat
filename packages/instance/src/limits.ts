@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { DEFAULT_CHART_LIMITS, type ChartLimits } from '../../artifacts/src/chart-rules';
 
 export interface InstanceLimits {
@@ -56,10 +57,20 @@ export interface InstanceLimits {
   accountDeletionPasswordAttempts: number;
   /** I21: minutes an armed QA simulation waits for an invocation before it is disarmed. */
   providerSimulationMinutes: number;
+  /** I23: USD the learner model of one nightly run of the simulated learners may spend; once reached, no further scenario starts (2). */
+  simulatedLearnersSpendCapUsd: number;
 }
 
+/** Reads and checks the resource limits; any error names the file (F25: an invalid configuration is a clear fatal error). */
 export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE || new URL('../../../config/limits.json', import.meta.url)): InstanceLimits {
-  const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  try {
+    return parseLimits(JSON.parse(readFileSync(path, 'utf8')));
+  } catch (error) {
+    throw new Error(`Invalid configuration file ${path instanceof URL ? fileURLToPath(path) : path}: ${error instanceof Error ? error.message : 'unknown error'}`);
+  }
+}
+
+function parseLimits(value: unknown): InstanceLimits {
   if (!value || typeof value !== 'object') throw new Error('Invalid resource limits.');
   const limits = value as Record<string, unknown>;
   limits.repositoryMaxTransferBytes ??= 1_000_000_000;
@@ -104,6 +115,8 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   limits.accountDeletionGraceDays ??= 7;
   limits.accountDeletionPasswordAttempts ??= 5;
   limits.providerSimulationMinutes ??= 15;
+  limits.simulatedLearnersSpendCapUsd ??= 2;
+  if (!Number.isFinite(limits.simulatedLearnersSpendCapUsd) || (limits.simulatedLearnersSpendCapUsd as number) <= 0) throw new Error('Invalid resource limit: simulatedLearnersSpendCapUsd.');
   for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch', 'dataExportLinkDays', 'reviewerCalibrationMinimumCases', 'accountDeletionGraceDays', 'accountDeletionPasswordAttempts', 'providerSimulationMinutes']) {
     if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) < 1) throw new Error(`Invalid resource limit: ${key}.`);
   }

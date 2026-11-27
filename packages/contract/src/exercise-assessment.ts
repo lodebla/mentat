@@ -245,6 +245,11 @@ export const ExerciseViewSchema = Type.Union([
           Type.Literal('validated'),
           Type.Literal('excluded'),
         ])),
+        /**
+         * I22: why an `excluded` case left the queue when no decision did: `copy_expired`, the Content copy that carried it expired with the
+         * telemetry (90 days), so a human review is no longer possible. Absent otherwise.
+         */
+        referenceStatusReason: Type.Optional(Type.Literal('copy_expired')),
       }, { additionalProperties: false })),
       solution: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       memory: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
