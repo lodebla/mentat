@@ -38,6 +38,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from '@playwri
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { tabTo } from '../packages/testing/src/browser';
 
 type Account = { email: string; username: string; password: string; cookie: string; client: MentatClient; accountId: string };
 type ConsoleRecord = { mentat: 'qa'; kind: string } & Record<string, unknown>;
@@ -251,20 +252,6 @@ async function openPage(owner: Account): Promise<{ context: BrowserContext; page
     try { const parsed = JSON.parse(message.text()) as ConsoleRecord; if (parsed?.mentat === 'qa') records.push(parsed); } catch { /* not structured */ }
   });
   return { context, page, records, consoleText };
-}
-
-/** Keyboard only, as in I20. */
-async function tabTo(page: Page, testId: string): Promise<void> {
-  const key = await page.evaluate((id) => {
-    const target = document.querySelector(`[data-testid="${id}"]`);
-    const focused = document.activeElement;
-    return target && focused && focused !== document.body && focused.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab';
-  }, testId);
-  for (let presses = 0; presses < 400; presses += 1) {
-    await page.keyboard.press(key);
-    if (await page.evaluate(() => document.activeElement?.getAttribute('data-testid')) === testId) return;
-  }
-  throw new Error(`«${testId}» is not reachable with ${key}.`);
 }
 
 const value = (page: Page, field: string) => page.getByTestId('qa-panel').getByTestId(`qa-value-${field}`);

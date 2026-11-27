@@ -28,6 +28,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt, ExerciseView } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { tabTo } from '../packages/testing/src/browser';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type PlanItem = { targetId: string; conceptId: string; reason: string; estimatedDurationSeconds: number };
@@ -253,15 +254,6 @@ async function visitToday(): Promise<Page> {
   return page;
 }
 
-/** Moves the focus with Tab only, as a keyboard user does; true once the control holds the focus. */
-async function tabTo(page: Page, control: Locator, maxPresses = 80): Promise<boolean> {
-  for (let press = 0; press <= maxPresses; press += 1) {
-    if (await control.evaluate((element) => element === document.activeElement)) return true;
-    await page.keyboard.press('Tab');
-  }
-  return false;
-}
-
 const textLines = async (locator: Locator) => (await locator.innerText()).split('\n').map((line) => line.trim()).filter(Boolean);
 
 describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo dell’ordine, «Non ora» non cambia nulla e lo studio resta raggiungibile', () => {
@@ -357,7 +349,7 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
 
     // «Non ora» by keyboard: the card goes for this visit, the focus stays on the page and a status says it in words.
     const notNow = card.getByRole('button', { name: /^Non ora/ });
-    expect(await tabTo(page, notNow)).toBe(true);
+    await tabTo(page, notNow);
     await page.keyboard.press('Enter');
     await expect.poll(() => card.count(), { timeout: 10_000 }).toBe(0);
     expect(await page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body)).toBe(true);
@@ -378,7 +370,7 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
     await open.waitFor({ timeout: 30_000 });
     expect(await open.innerText()).toContain(TOPIC);
     const resume = open.getByRole('link', { name: /^Riprendi/ }).or(open.getByRole('button', { name: /^Riprendi/ })).first();
-    expect(await tabTo(page, resume)).toBe(true);
+    await tabTo(page, resume);
     await page.keyboard.press('Enter');
     await page.waitForURL(new RegExp(projectId), { timeout: 30_000 });
     expect(await page.getByRole('region', { name: `Review di ${TOPIC}` }).count()).toBe(0);
