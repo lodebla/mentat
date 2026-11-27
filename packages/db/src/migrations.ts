@@ -72,17 +72,36 @@ export async function applyMigrations(client: Queryable, now: Date): Promise<str
 /** A newer schema than this build's: the process must not serve it (fatal at start). */
 export class IncompatibleSchemaError extends Error {}
 
+/** SQLSTATEs of a server that answers but cannot take the connection yet (starting up, too many connections): waited like an unreachable one. */
+const TRANSIENT_CONNECTION_STATES = new Set(['57P03', '53300']);
+const MAX_RECONNECT_DELAY_SECONDS = 30;
+
 /**
- * Before a web or worker process serves: waits while the schema is older than this build's (the update service has not run yet, or is
- * running) and fails with `IncompatibleSchemaError` when it is newer. Checked on a connection of its own, closed before returning.
+ * Before a web or worker process serves: waits while the database is unreachable (F25: growing back-off 1, 2, 4… up to 30 s, each retry
+ * logged without the connection URL), waits while the schema is older than this build's (the update service has not run yet, or is
+ * running) and fails with `IncompatibleSchemaError` when it is newer. Checked on a connection of its own, closed before returning. A
+ * server that refuses the connection (credentials, missing database) is a configuration error: thrown, not waited.
  */
 export async function waitForCompatibleSchema(connectionString: string, input: { readonly process: string; readonly pollMilliseconds?: number }): Promise<void> {
   let announced = false;
+  let reconnectDelaySeconds = 1;
   while (true) {
-    const client = new Client({ connectionString, application_name: `mentat-${input.process}-schema-check` });
+    const client = new Client({ connectionString, application_name: `mentat-${input.process}-schema-check`, connectionTimeoutMillis: 10_000 });
+    client.on('error', () => undefined);
     let state: SchemaState;
     try {
-      await client.connect();
+      try {
+        await client.connect();
+      } catch (error) {
+        const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : null;
+        // A SQLSTATE (five characters with a digit, unlike EPIPE or ECONNREFUSED): the server answered and refused.
+        if (code && /^(?=.*\d)[0-9A-Z]{5}$/.test(code) && !TRANSIENT_CONNECTION_STATES.has(code)) throw error;
+        console.log(`Database non raggiungibile per ${input.process === 'worker' ? 'il worker' : 'l’app web'} (${code ?? (error instanceof Error ? error.message : 'errore sconosciuto')}): nuovo tentativo tra ${reconnectDelaySeconds} s.`);
+        await delay(reconnectDelaySeconds * 1_000);
+        reconnectDelaySeconds = Math.min(reconnectDelaySeconds * 2, MAX_RECONNECT_DELAY_SECONDS);
+        continue;
+      }
+      reconnectDelaySeconds = 1;
       state = await readSchemaState(client);
     } finally {
       await client.end().catch(() => undefined);

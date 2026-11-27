@@ -2020,6 +2020,7 @@ export * from './provider-disclosure';
 export * from './data-export';
 export * from './telemetry-sent';
 export * from './account-deletion';
+export * from './operational-status';
 
 
 export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;

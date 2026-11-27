@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
 import { instanceClock } from '../../../packages/instance/src/clock';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { reviewPlanSettings } from '../../../packages/instance/src/review-settings';
@@ -337,12 +338,15 @@ async function runCredentialRotation(vault: CredentialVault): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const build = readBuildInfo(); // Fatal configuration error when the build metadata is missing.
+  // F25: the configuration is checked before anything else: a missing build or invalid limits are fatal errors naming their file.
+  const build = readBuildInfo();
+  readLimits();
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
     throw new Error('DATABASE_URL is required.');
   }
-  // F24: an older schema waits for `mentat update`, a newer one is fatal: the worker never serves a schema of another version.
+  // F24: an older schema waits for `mentat update`, a newer one is fatal: the worker never serves a schema of another version. F25: an
+  // unreachable database is waited with a growing back-off.
   await waitForCompatibleSchema(connectionString, { process: 'worker' });
 
   const database = createDatabase(connectionString);
@@ -591,8 +595,13 @@ async function main(): Promise<void> {
   const memoryPolicyTimer = setInterval(memoryPolicyWork, 2_000);
   memoryPolicyTimer.unref();
   memoryPolicyWork();
-  // F24: the heartbeat of this version, which `mentat update` reads before migrating.
-  const heartbeat = await startRuntimeHeartbeat(database.pool, { kind: 'worker', version: build.version, now: () => clock.now() });
+  // F24: the heartbeat of this version, which `mentat update` reads before migrating. F25: each beat written also touches
+  // `MENTAT_HEARTBEAT_FILE` when set, the file the Compose healthcheck of the worker reads.
+  const heartbeatFile = process.env.MENTAT_HEARTBEAT_FILE;
+  const heartbeat = await startRuntimeHeartbeat(database.pool, {
+    kind: 'worker', version: build.version, now: () => clock.now(),
+    ...(heartbeatFile ? { onBeat: () => { void writeFile(heartbeatFile, `${process.pid}\n`).catch((error: unknown) => { console.error('Heartbeat file not written:', error instanceof Error ? error.message : 'unknown'); }); } } : {}),
+  });
   console.log('WORKER_READY');
 
   let shutdownPromise: Promise<void> | undefined;
@@ -638,7 +647,8 @@ async function main(): Promise<void> {
   }));
 }
 
+// F25: a fatal error at start exits explicitly with its reason (Compose restarts the worker), even with connections already open.
 main().catch((error: unknown) => {
-  console.error('Worker failed to start:', error);
-  process.exitCode = 1;
+  console.error(`Worker fatal error: ${error instanceof Error ? error.message : 'unknown error'}`);
+  process.exit(1);
 });
