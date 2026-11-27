@@ -250,7 +250,8 @@ async function tabTo(page: Page, testId: string): Promise<void> {
     if (focused === testId) return;
     if (trail.at(-1) !== focused) trail.push(focused);
   }
-  throw new Error(`«${testId}» is not reachable with ${key}: ${trail.slice(-8).join(' → ')}.`);
+  const where = await page.evaluate(() => ({ dialog: document.querySelector('dialog[open]')?.getAttribute('aria-label') ?? 'nessuno', focused: document.activeElement?.outerHTML.slice(0, 300) ?? '' }));
+  throw new Error(`«${testId}» is not reachable with ${key}: ${trail.slice(-8).join(' → ')}; dialog aperto: ${where.dialog}; fuoco: ${where.focused}.`);
 }
 
 /** Every interactive node of the accessibility tree has a name, and its DOM element a `data-testid` (from I20). */
@@ -446,7 +447,10 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       await ui(page.getByText('Alias di src/query.ts')).toBeVisible();
 
       // Tutor reads: the message typed and sent from the keyboard; the read is announced in a live region, then listed by path.
+      // The study opens from the project with «Apri conversazione» (as in I20), from the keyboard.
       await page.goto(`/#project-${projectId}`);
+      await tabTo(page, `roadmap-open-conversation-${projectId}`);
+      await page.keyboard.press('Enter');
       const chat = page.getByRole('region', { name: 'Conversazione di studio' });
       await ui(chat).toBeVisible({ timeout: 15_000 });
       await tabTo(page, 'tutor-message');
@@ -481,7 +485,13 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       expect(await unnamedOrUntagged(page)).toEqual([]);
 
       // Report filter on the narrow screen, keyboard only, without horizontal scrolling of the page.
-      await page.goto(`/#repository-${projectId}`);
+      // The study is a modal dialog: back to the project from the keyboard, then to its Repository section (as in I20).
+      await tabTo(page, `study-back-${projectId}`);
+      await page.keyboard.press('Enter');
+      await expect.poll(() => page.locator('dialog[open]').count(), { timeout: 30_000 }).toBe(0);
+      await tabTo(page, `repository-link-${projectId}`);
+      await page.keyboard.press('Enter');
+      await page.waitForURL((url) => url.hash === `#repository-${projectId}`);
       await tabTo(page, `repository-report-reason-${projectId}`);
       await page.getByTestId(`repository-report-reason-${projectId}`).selectOption('lfs-pointer-not-downloaded');
       await tabTo(page, `repository-report-load-${projectId}`);
@@ -640,7 +650,9 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       await adaPage.page.goto(`/#repository-${projectId}`);
       await ui(adaPage.page.getByTestId('qa-panel')).toBeVisible({ timeout: 15_000 });
       // IPOTESI: la schermata Repository è una delle schermate integrate del pannello QA (I20) e mostra il lavoro d'importazione.
-      await ui(adaPage.page.getByTestId('qa-panel').getByTestId('qa-value-workId')).toHaveText(receipt.workId!);
+      // Server state first (the operations the panel reads), then the DOM, with the same wait as I20 for the panel's read.
+      expect((await ada.client.getTesterOperations(projectId)).jobs.map((job) => `${job.type}:${job.workId}`)).toContain(`repository_import:${receipt.workId}`);
+      await expect.poll(() => adaPage.page.getByTestId('qa-panel').getByTestId('qa-value-workId').textContent(), { timeout: 30_000 }).toBe(receipt.workId);
       await ui(adaPage.page.getByTestId(`repository-section-${projectId}`)).toBeVisible();
       // IPOTESI: il pannello aggiunge solo nodi interattivi con nome accessibile e `data-testid`.
       expect(await unnamedOrUntagged(adaPage.page)).toEqual([]);
