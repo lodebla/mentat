@@ -175,12 +175,20 @@ describe('G22: matrice di sicurezza', () => {
       await environment?.close();
     }, 60_000);
 
+    /** Query strings a route requires before it looks at the project (otherwise it answers 400 to everybody). */
+    const QUERIES: Record<string, string> = {
+      '/api/projects/[projectId]/memory': '?atSeq=0',
+      '/api/projects/[projectId]/repository/files': '?path=README.md',
+      '/api/projects/[projectId]/tester/trace': `?sessionId=${PLACEHOLDER_ID}`,
+      '/api/projects/[projectId]/tester/trace/download': `?sessionId=${PLACEHOLDER_ID}`,
+    };
+
     /** The route called with the given project in `[projectId]`, a placeholder in any other parameter, and the given JSON body. */
     async function call(row: RouteRow, cookie?: string, projectId = PLACEHOLDER_ID, body: unknown = {}): Promise<{ status: number; location: string | null }> {
       const headers = new Headers({ origin: environment.baseUrl! });
       if (cookie) headers.set('cookie', cookie);
       if (row.method !== 'GET') headers.set('content-type', 'application/json');
-      const path = row.route.replace(/\[projectId\]/g, projectId).replace(/\[version\]/g, '1').replace(/\[[^\]]+\]/g, PLACEHOLDER_ID);
+      const path = row.route.replace(/\[projectId\]/g, projectId).replace(/\[version\]/g, '1').replace(/\[[^\]]+\]/g, PLACEHOLDER_ID) + (QUERIES[row.route] ?? '');
       const response = await fetch(`${environment.baseUrl}${path}`, { method: row.method, headers, redirect: 'manual', ...(row.method === 'GET' ? {} : { body: JSON.stringify(body) }) });
       await response.body?.cancel();
       return { status: response.status, location: response.headers.get('location') };
