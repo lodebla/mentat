@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { NextNodeRequest, ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, ReviewPlanView, Session, SessionClosure, TesterViewState } from '@mentat/contract';
-import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+import { MentatApiError, MentatClient, newCommandId, type ProjectsSubscription } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
@@ -161,7 +161,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [hydrated, setHydrated] = useState(false);
-  const streams = useRef(new Map<string, EventSource>());
+  // One stream for every project of the page (HTTP/1.1 gives a page six connections per origin).
+  const streams = useRef<ProjectsSubscription | null>(null);
   const archivedProjects = useRef(new Set<string>());
   const [archiveRevision, setArchiveRevision] = useState(0);
   const minimumSnapshotSeq = useRef(new Map<string, number>());
@@ -258,8 +259,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   // An archived project leaves the active views at once, whether this tab archived it or the event arrived from another one.
   const forgetArchivedProject = useCallback((projectId: string) => {
     archivedProjects.current.add(projectId);
-    streams.current.get(projectId)?.close();
-    streams.current.delete(projectId);
+    streams.current?.unfollow(projectId);
     setProjects((current) => current.filter((project) => project.projectId !== projectId));
     setProjectSnapshots((current) => {
       const next = new Map(current);
@@ -531,11 +531,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     const timer = setTimeout(() => setProvisionalTurns((current) => expireProvisionals(current, Math.max(Date.now(), deadline))), Math.max(0, deadline - Date.now()));
     return () => clearTimeout(timer);
   }, [provisionalTurns]);
-  const markStreamReconnecting = useCallback((projectId: string) => {
+  const markStreamReconnecting = useCallback((projectIds: readonly string[]) => {
     setProvisionalTurns((current) => {
       const next = new Map(current);
       for (const [key, value] of current) {
-        if (key.startsWith(`${projectId}:`)) next.set(key, { ...value, state: 'reconnecting' });
+        if (projectIds.some((projectId) => key.startsWith(`${projectId}:`))) next.set(key, { ...value, state: 'reconnecting' });
       }
       return next;
     });
@@ -557,43 +557,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }, [client]);
 
   const subscribeProject = useCallback((projectId: string, after: number) => {
-    if (!active.current || streams.current.has(projectId)) return;
-    const source = client.subscribeProject(projectId, after, {
-      onFact: (event) => { qaFact(event); applyEvent(event); },
-      onProvisional: applyProvisional,
-      onResync: (event) => {
-        qaResync(projectId, event.reason);
-        if (streams.current.get(projectId) !== source) return;
-        source.close();
-        streams.current.delete(projectId);
-        void client.getProject(projectId).then((snapshot) => {
-          if (!active.current) return;
-          applySnapshot(snapshot);
-          // The snapshot may hold facts no event announces (the stream restarts from its cursor): the tester Elo panels read again.
-          reloadTesterReadings({ kind: 'resync', projectId });
-          subscribeProject(projectId, snapshot.asOfSeq);
-        }).catch(() => {
-          if (active.current) setMessage('La vista non è aggiornata. Ricarica la pagina per riallinearla.');
-        });
-      },
-      onClientOutdated: () => {
-        source.close();
-        streams.current.delete(projectId);
-        if (active.current) setMessage('È disponibile una nuova versione. Ricarica la pagina per continuare.');
-      },
-      onClosed: (event) => {
-        source.close();
-        streams.current.delete(projectId);
-        if (active.current) {
-          setMessage(event.reason === 'server_shutdown'
-            ? 'Il server si sta arrestando. Il flusso sarà riallineato al prossimo accesso.'
-            : 'L’account è in chiusura; il flusso è stato terminato.');
-        }
-      },
-      onError: () => markStreamReconnecting(projectId),
-    });
-    streams.current.set(projectId, source);
-  }, [applyEvent, applyProvisional, applySnapshot, client, markStreamReconnecting, qaFact, qaResync, reloadTesterReadings]);
+    if (active.current) streams.current?.follow(projectId, after);
+  }, []);
 
   useEffect(() => {
     void refreshTesterView();
@@ -604,6 +569,34 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }, [projects, refreshTesterView, testerView?.active]);
   useEffect(() => {
     active.current = true;
+    const subscription = client.subscribeProjects({
+      onFact: (event) => { qaFact(event); applyEvent(event); },
+      onProvisional: applyProvisional,
+      onResync: (projectId, event) => {
+        qaResync(projectId, event.reason);
+        void client.getProject(projectId).then((snapshot) => {
+          if (!active.current || archivedProjects.current.has(projectId)) return;
+          applySnapshot(snapshot);
+          // The snapshot may hold facts no event announces (the stream restarts from its cursor): the tester Elo panels read again.
+          reloadTesterReadings({ kind: 'resync', projectId });
+          subscribeProject(projectId, snapshot.asOfSeq);
+        }).catch(() => {
+          if (active.current) setMessage('La vista non è aggiornata. Ricarica la pagina per riallinearla.');
+        });
+      },
+      onClientOutdated: () => {
+        if (active.current) setMessage('È disponibile una nuova versione. Ricarica la pagina per continuare.');
+      },
+      onClosed: (event) => {
+        if (active.current) {
+          setMessage(event.reason === 'server_shutdown'
+            ? 'Il server si sta arrestando. Il flusso sarà riallineato al prossimo accesso.'
+            : 'L’account è in chiusura; il flusso è stato terminato.');
+        }
+      },
+      onError: markStreamReconnecting,
+    });
+    streams.current = subscription;
     for (const project of initialProjects) {
       subscribeProject(project.projectId, project.asOfSeq);
       loadSnapshot(project.projectId);
@@ -630,10 +623,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     return () => {
       active.current = false;
       document.removeEventListener('visibilitychange', refreshProjects);
-      for (const stream of streams.current.values()) stream.close();
-      streams.current.clear();
+      subscription.close();
+      streams.current = null;
     };
-  }, [client, initialProjects, loadSnapshot, refreshTesterView, subscribeProject]);
+  }, [applyEvent, applyProvisional, applySnapshot, client, initialProjects, loadSnapshot, markStreamReconnecting, qaFact, qaResync, refreshTesterView, reloadTesterReadings, subscribeProject]);
 
 
   async function toggleTesterView() {

@@ -1,0 +1,62 @@
+import { expect, test } from '@playwright/test';
+import { newCommandId } from '../../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
+
+// HTTP/1.1 (Next without a proxy, `docker compose up`) gives a page six connections per origin: one stream per project
+// used them all with six projects and every other request of the page waited forever.
+const projectCount = 7;
+let environment: TestEnvironment;
+let code: string;
+test.beforeAll(async () => {
+  environment = await createTestEnvironment({ startWeb: true, startWorker: false });
+  code = await createBootstrapCode(environment);
+});
+test.afterAll(async () => {
+  await environment?.close();
+});
+
+test('a dashboard with seven projects keeps one stream and its other requests answer', async ({ page }) => {
+  await page.goto(`${environment.baseUrl}/bootstrap`);
+  await page.getByLabel('Codice monouso').fill(code);
+  await page.getByLabel('Email').fill('many-projects@example.test');
+  await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1990');
+  await page.getByLabel('Password (almeno 12 caratteri)').fill('a-many-projects-password');
+  await page.getByTestId('bootstrap-submit').click();
+  await page.waitForURL(`${environment.baseUrl}/`);
+  await page.getByTestId('telemetry-choice-submit').click();
+  const projectIds: string[] = [];
+  for (let index = 1; index <= projectCount; index += 1) {
+    const created = await page.request.post(`${environment.baseUrl}/api/projects`, {
+      headers: { origin: environment.baseUrl },
+      data: { commandId: newCommandId(), topic: `Progetto parallelo ${index}`, goal: { expectedKnowledge: 'Sapere', expectedCapabilities: 'Fare' } },
+    });
+    expect(created.status()).toBe(202);
+    projectIds.push((await created.json() as { projectId: string }).projectId);
+  }
+
+  const streams: string[] = [];
+  page.on('request', (request) => {
+    if (request.headers().accept?.includes('text/event-stream')) streams.push(new URL(request.url()).pathname);
+  });
+  await page.reload();
+  for (let index = 1; index <= projectCount; index += 1) {
+    await expect(page.getByRole('listitem').filter({ hasText: `Progetto parallelo ${index}` })).toHaveCount(1);
+  }
+  // Every other request of the page still gets its answer while the streams are open.
+  const statuses = await page.evaluate(async () => Promise.all([
+    fetch('/api/projects').then((response) => response.status),
+    fetch('/api/account/tester-view').then((response) => response.status),
+    fetch('/api/projects').then((response) => response.status),
+  ]));
+  expect(statuses).toEqual([200, 200, 200]);
+  expect(streams).toEqual(['/api/events']);
+
+  // The single stream still carries the facts of the last project.
+  const last = page.getByRole('listitem').filter({ hasText: `Progetto parallelo ${projectCount}` });
+  const archive = await page.request.post(`${environment.baseUrl}/api/projects/${projectIds[projectCount - 1]}/commands/archive`, {
+    headers: { origin: environment.baseUrl },
+    data: { commandId: newCommandId() },
+  });
+  expect(archive.status()).toBe(200);
+  await expect(last).toHaveCount(0);
+});
