@@ -6,7 +6,7 @@ import {
   type ProjectArchiveResponse,
   type ProjectSnapshot,
 } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, invalidateWorkOfArchivedProject, recordObjectLifecycleTransition } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, invalidateWorkOfArchivedProject, lockCommandId, recordObjectLifecycleTransition } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
 import { getRuntime } from '../../../../../../src/lib/runtime';
@@ -58,7 +58,7 @@ export async function POST(
       return errorResponse('password_change_required', 'Choose a new password before archiving a project.', 403);
     }
 
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([session.accountId, input.commandId])]);
+    await lockCommandId(client, session.accountId, input.commandId);
     const projectResult = await client.query<{ id: string }>(
       `SELECT id FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE`,
       [projectId, session.accountId],

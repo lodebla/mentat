@@ -4,7 +4,7 @@ import {
   type AcceptedReceipt,
   type ProjectSnapshot,
 } from '@mentat/contract';
-import { canonicalJson, isProjectArchived, repositoryImportWorkType } from '@mentat/db';
+import { canonicalJson, isProjectArchived, lockCommandId, repositoryImportWorkType } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, projectArchivedResponse, readJson } from '../../../../../../src/lib/http';
 import { enqueueWork, getRuntime } from '../../../../../../src/lib/runtime';
@@ -78,7 +78,7 @@ export async function POST(
       await poolClient.query('ROLLBACK');
       return errorResponse('password_change_required', 'Choose a new password before importing a repository.', 403);
     }
-    await poolClient.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([session.accountId, input.commandId])]);
+    await lockCommandId(poolClient, session.accountId, input.commandId);
 
 
     const projectResult = await poolClient.query<ProjectRow>(

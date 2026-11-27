@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AcceptedReceipt, RefreshArtifactDataRequest } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, isProjectArchived, readConversation } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, isProjectArchived, lockCommandId, readConversation } from '@mentat/db';
 import { errorResponse, jsonResponse, projectArchivedResponse } from './http';
 import { enqueueWork, type WebRuntime } from './runtime';
 
@@ -33,7 +33,7 @@ export async function acceptArtifactDataRefresh(runtime: WebRuntime, accountId: 
       await client.query('ROLLBACK');
       return errorResponse('password_change_required', 'Choose a new password before refreshing chart data.', 403);
     }
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([accountId, input.commandId])]);
+    await lockCommandId(client, accountId, input.commandId);
     const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [projectId, accountId]);
     if (!project.rowCount) {
       await client.query('ROLLBACK');

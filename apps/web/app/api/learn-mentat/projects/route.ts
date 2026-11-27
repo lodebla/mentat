@@ -1,6 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import { CreateLearnMentatProjectRequestSchema, type AcceptedReceipt, type CreateLearnMentatProjectRequest, type ProjectGoal, type Session } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, repositoryImportWorkType } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, lockCommandId, repositoryImportWorkType } from '@mentat/db';
 import { randomUUID } from 'node:crypto';
 import { authenticatedSession } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
@@ -102,7 +102,7 @@ export async function POST(request: Request): Promise<Response> {
       await client.query('ROLLBACK');
       return errorResponse('password_change_required', 'Choose a new password before creating work.', 403);
     }
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([session.accountId, input.commandId])]);
+    await lockCommandId(client, session.accountId, input.commandId);
     const prior = await client.query<ExistingCommand>(
       `SELECT c.command_type, c.payload, c.project_id, c.receipt, c.work_id, w.status AS work_status, w.queued_at
        FROM commands c LEFT JOIN work_items w ON w.id = c.work_id

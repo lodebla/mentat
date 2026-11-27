@@ -8,6 +8,7 @@ import { isProjectArchived } from './object-lifecycle';
 import { readLastExercise } from './exercise-administration';
 import { reviewExplainAgain } from './review-explain-again';
 import { readLastStudyActivity } from './study-activity';
+import { lockCommandId } from './command-lock';
 
 type Queryable = Pool | PoolClient;
 
@@ -919,7 +920,7 @@ export async function runLearnerCommand<R, F extends { readonly kind: string } =
       await client.query('ROLLBACK');
       return { kind: 'account_blocked', error: !account || account.deactivated_at ? 'account_deactivated' : 'password_change_required' };
     }
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`assessment-command:${input.accountId}:${input.commandId}`]);
+    await lockCommandId(client, input.accountId, input.commandId);
     const prior = await client.query<{ command_type: string; payload: Record<string, unknown>; receipt: R }>(
       'SELECT command_type, payload, receipt FROM learner_commands WHERE account_id = $1 AND command_id = $2', [input.accountId, input.commandId],
     );

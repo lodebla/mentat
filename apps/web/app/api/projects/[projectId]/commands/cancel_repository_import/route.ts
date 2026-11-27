@@ -1,6 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import { ArchiveProjectRequestSchema, type CompletedReceipt } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, isProjectArchived } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, isProjectArchived, lockCommandId } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, projectArchivedResponse, readJson } from '../../../../../../src/lib/http';
 import { readProjectSnapshot } from '../../../../../../src/lib/projects';
@@ -20,7 +20,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
   const client = await runtimeState.database.pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([session.accountId, input.commandId])]);
+    await lockCommandId(client, session.accountId, input.commandId);
     const account = await client.query('SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE', [session.accountId]);
     if (!account.rowCount) { await client.query('ROLLBACK'); return errorResponse('account_deactivated', 'This account is disabled.', 403); }
     const previous = await client.query<{ command_type: string; project_id: string; payload: unknown; receipt: CompletedReceipt }>(
