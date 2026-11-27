@@ -391,7 +391,10 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     expect(response.status).toBe(200);
     const receipt = await response.json() as ResetReceipt;
     expect(receipt).toMatchObject({ status: 'reset', projectId: adaStudy.projectId, initialState: 'roadmap_approved' });
-    expect(receipt.removed).toEqual(expect.arrayContaining(['exercises', 'evidences', 'sessions', 'conversation', 'memory', 'review_plans', 'elo']));
+    // Corretto (I23, review): `removed` names what the reset found to remove (review of I23: built from the counts). Ada's project has no
+    // review of its own yet (nothing learned is due on day 0), so `review_plans` is a declared category with 0 rows, not a removed one.
+    expect(receipt.removed).toEqual(expect.arrayContaining(['exercises', 'evidences', 'sessions', 'conversation', 'memory', 'elo']));
+    expect(Object.keys(receipt.removedCounts)).toEqual(expect.arrayContaining(['exercises', 'evidences', 'sessions', 'conversation', 'memory', 'review_plans', 'elo']));
     // Aggiunto (I23, review): the receipt is built from what the reset removed: each category it names has its rows, the others none.
     for (const [category, count] of Object.entries(receipt.removedCounts)) expect(count > 0, category).toBe(receipt.removed.includes(category));
     // Aggiunto (I23, review): the instance's spending is the same before and after the reset (the Tutor's turn and the evaluations stay
