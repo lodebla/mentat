@@ -143,7 +143,9 @@ async function stopProcess(child: ChildProcess): Promise<void> {
 function expectAggregate(text: string): void {
   for (const secret of [...learnerFacts, API_KEY, PASSWORD]) expect(text, secret).not.toContain(secret);
   // IPOTESI: nessuna chiave di risposta, prompt o progresso individuale nel JSON di stato.
-  expect(text).not.toMatch(/"(accountId|projectId|exportId|email|answer|prompt|evidenceId)"/);
+  // F25 (adattamento): con un valore che non sia un oggetto: `capabilities.email` è il nome della capacità SMTP (le chiavi devono
+  // coincidere con `mentat capabilities --json`), il suo valore è `{ available, reason }`, non un indirizzo.
+  expect(text).not.toMatch(/"(accountId|projectId|exportId|email|answer|prompt|evidenceId)":(?!\{)/);
 }
 
 describe('F25 acceptance: salute e stato operativo aggregati, classi di stato, guasti chiari e recupero', () => {
