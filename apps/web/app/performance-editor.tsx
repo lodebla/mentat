@@ -70,8 +70,9 @@ export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: Pr
     <form onSubmit={(event) => void confirm(event)}>
       <fieldset disabled={snapshot.status !== 'ready' || snapshot.roadmap?.status === 'approved'}>
       {draft.map((performance, index) => <div key={performance.id}>
-        <label htmlFor={`performance-${performance.id}`}>Prestazione {index + 1}</label>
-        <input id={`performance-${performance.id}`} data-testid={`performance-statement-${performance.id}`} value={performance.statement} required maxLength={5000}
+        {/* The same performance id may appear in two projects of the dashboard: the element id is scoped to the project, so each label names its own field. */}
+        <label htmlFor={`performance-${snapshot.projectId}-${performance.id}`}>Prestazione {index + 1}</label>
+        <input id={`performance-${snapshot.projectId}-${performance.id}`} data-testid={`performance-statement-${performance.id}`} value={performance.statement} required maxLength={5000}
           onChange={(event) => { const statement = event.target.value; setDraft((current) => current.map((item) => item.id === performance.id ? { ...item, statement } : item)); }} />
         <button type="button" data-testid={`performance-remove-${performance.id}`} onClick={() => setDraft((current) => current.filter((item) => item.id !== performance.id))}>Rimuovi prestazione {index + 1}</button>
       </div>)}

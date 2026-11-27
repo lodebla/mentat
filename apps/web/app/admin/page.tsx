@@ -5,6 +5,7 @@ import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema } from '@mentat/contract';
 import { ReminderDiagnosticsPanel } from '../reminder-settings';
 import { OperationalStatusPanel } from '../operational-status';
+import { OpeningPrerequisitesPanel } from '../opening-prerequisites';
 import type {
   AdminAccount,
   CredentialMetadata,
@@ -434,15 +435,16 @@ export default function AdminPage() {
 
   if (loading) return <main><h1>Amministrazione</h1><p role="status">Caricamento della configurazione…</p></main>;
   if (!session?.isAdmin) {
-    return <main><h1>Amministrazione</h1><p role="status">{message || 'Accedi con un account amministratore per gestire questa istanza.'}</p><a href="/">Torna a Mentat</a></main>;
+    return <main><h1>Amministrazione</h1><p role="status">{message || 'Accedi con un account amministratore per gestire questa istanza.'}</p><a href="/" data-testid="admin-home-link">Torna a Mentat</a></main>;
   }
 
   return (
     <main>
       <h1>Amministrazione dell’istanza</h1>
       <p>Accesso effettuato come {session.email}. Questa schermata mostra configurazione e account, non i contenuti o i progressi dei learner.</p>
-      <p><a href="/account">Account e accessi personali</a></p>
+      <p><a href="/account" data-testid="admin-account-link">Account e accessi personali</a></p>
       <OperationalStatusPanel client={client} />
+      <OpeningPrerequisitesPanel />
       <h2 id="instance-credentials">Credenziali d’istanza</h2>
       <p>Le credenziali sono cifrate sul server. Il browser mostra soltanto tipo, provider, ultime quattro cifre e data di collegamento.</p>
       {vaultStatus && (
@@ -455,22 +457,23 @@ export default function AdminPage() {
           {vaultStatus.keyState !== 'ready' && (
             <>
               <p>Ripristina il file della chiave master per mantenere le credenziali. In alternativa, puoi scartare esplicitamente solo le credenziali; i dati pedagogici restano.</p>
-              <button type="button" disabled={busy} onClick={() => void recoverMasterKey('reload')}>Ricarica il file ripristinato</button>
-              <button type="button" disabled={busy} onClick={() => void recoverMasterKey('discard')}>Scarta le credenziali e genera una nuova chiave</button>
+              <button type="button" data-testid="admin-vault-reload" disabled={busy} onClick={() => void recoverMasterKey('reload')}>Ricarica il file ripristinato</button>
+              <button type="button" data-testid="admin-vault-discard" disabled={busy} onClick={() => void recoverMasterKey('discard')}>Scarta le credenziali e genera una nuova chiave</button>
             </>
           )}
           {vaultStatus.keyState === 'ready' && (
-            <button type="button" disabled={busy || vaultStatus.rotationInProgress} onClick={() => void rotateMasterKey()}>
+            <button type="button" data-testid="admin-vault-rotate" disabled={busy || vaultStatus.rotationInProgress} onClick={() => void rotateMasterKey()}>
               {vaultStatus.rotationInProgress ? 'Rotazione in corso' : 'Ruota la chiave master'}
             </button>
           )}
-          <button type="button" disabled={busy} onClick={() => void refreshCredentials()}>Aggiorna stato</button>
+          <button type="button" data-testid="admin-vault-refresh" disabled={busy} onClick={() => void refreshCredentials()}>Aggiorna stato</button>
         </section>
       )}
       <form onSubmit={saveInstanceCredential}>
         <label htmlFor="instance-credential-kind">Tipo</label>
         <select
           id="instance-credential-kind"
+          data-testid="instance-credential-kind"
           name="kind"
           value={credentialKind}
           onChange={(event) => setCredentialKind(event.target.value as 'provider_api_key' | 'provider_endpoint')}
@@ -480,10 +483,11 @@ export default function AdminPage() {
           <option value="provider_endpoint">Endpoint provider</option>
         </select>
         <label htmlFor="instance-credential-provider">Provider</label>
-        <input id="instance-credential-provider" value={provider} onChange={(event) => setProvider(event.target.value)} required maxLength={64} disabled={busy || vaultStatus?.keyState !== 'ready'} />
+        <input id="instance-credential-provider" data-testid="instance-credential-provider" value={provider} onChange={(event) => setProvider(event.target.value)} required maxLength={64} disabled={busy || vaultStatus?.keyState !== 'ready'} />
         <label htmlFor="instance-credential-value">Credenziale</label>
         <input
           id="instance-credential-value"
+          data-testid="instance-credential-value"
           type="password"
           autoComplete="new-password"
           value={credentialValue}
@@ -496,6 +500,7 @@ export default function AdminPage() {
             <label htmlFor="instance-endpoint-conditions">Condizioni dichiarate dal provider dell’endpoint</label>
             <textarea
               id="instance-endpoint-conditions"
+              data-testid="instance-endpoint-conditions"
               value={credentialConditionsSummary}
               onChange={(event) => setCredentialConditionsSummary(event.target.value)}
               maxLength={2000}
@@ -505,7 +510,7 @@ export default function AdminPage() {
             <p>Questa descrizione viene mostrata prima dell’invio; lascia vuoto se le condizioni sono ignote. Non inserire segreti.</p>
           </>
         )}
-        <button type="submit" disabled={busy || vaultStatus?.keyState !== 'ready'}>Salva credenziale cifrata</button>
+        <button type="submit" data-testid="instance-credential-save" disabled={busy || vaultStatus?.keyState !== 'ready'}>Salva credenziale cifrata</button>
       </form>
       {instanceCredentials.length === 0 ? <p>Nessuna credenziale d’istanza collegata.</p> : (
         <ul>
@@ -513,7 +518,7 @@ export default function AdminPage() {
             <li key={credential.credentialId}>
               <strong>{credential.provider}</strong> — {credential.kind} — ultime cifre: {credential.lastFour ?? 'non disponibili'} — collegata il {new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(credential.linkedAt))}
               {credential.kind === 'provider_endpoint' && ` — condizioni: ${credential.conditionsSummary ?? 'non dichiarate / non note'}`}
-              {' — '}<button type="button" disabled={busy} onClick={() => void removeInstanceCredential(credential.credentialId)}>Scollega</button>
+              {' — '}<button type="button" data-testid={`instance-credential-remove-${credential.credentialId}`} disabled={busy} onClick={() => void removeInstanceCredential(credential.credentialId)}>Scollega</button>
             </li>
           ))}
         </ul>
@@ -535,6 +540,7 @@ export default function AdminPage() {
           <label htmlFor="model-role">Ruolo</label>
           <select
             id="model-role"
+            data-testid="model-role"
             value={modelRole}
             onChange={(event) => selectModelRole(event.target.value as ProviderRole)}
             disabled={busy}
@@ -544,6 +550,7 @@ export default function AdminPage() {
           <label htmlFor="model-provider">Provider</label>
           <select
             id="model-provider"
+            data-testid="model-provider"
             value={modelProvider}
             onChange={(event) => selectModelProvider(event.target.value as ModelConfigurationRequest['provider'])}
             disabled={busy}
@@ -555,6 +562,7 @@ export default function AdminPage() {
           <label htmlFor="model-api">API</label>
           <select
             id="model-api"
+            data-testid="model-api"
             value={modelApi}
             onChange={(event) => selectModelApi(event.target.value as ProviderApi)}
             disabled={busy}
@@ -571,6 +579,7 @@ export default function AdminPage() {
           <label htmlFor="model-access-mode">Modalità di accesso</label>
           <select
             id="model-access-mode"
+            data-testid="model-access-mode"
             value={modelAccessMode}
             onChange={(event) => setModelAccessMode(event.target.value as ModelConfigurationRequest['accessMode'])}
             disabled={busy}
@@ -584,6 +593,7 @@ export default function AdminPage() {
               <label htmlFor="model-endpoint-credential">Endpoint OpenAI-compatible collegato</label>
               <select
                 id="model-endpoint-credential"
+                data-testid="model-endpoint-credential"
                 value={selectedEndpointCredentialId}
                 onChange={(event) => setEndpointCredentialId(event.target.value)}
                 disabled={busy || availableEndpoints.length === 0}
@@ -596,7 +606,7 @@ export default function AdminPage() {
                   </option>
                 ))}
               </select>
-              {availableEndpoints.length === 0 && <p>Nessun endpoint compatibile collegato. <a href="#instance-credentials">Collega un endpoint nelle credenziali d’istanza</a>.</p>}
+              {availableEndpoints.length === 0 && <p>Nessun endpoint compatibile collegato. <a href="#instance-credentials" data-testid="model-endpoint-credential-link">Collega un endpoint nelle credenziali d’istanza</a>.</p>}
             </>
           )}
           {modelAccessMode === 'api_key' && (
@@ -604,6 +614,7 @@ export default function AdminPage() {
               <label htmlFor="model-api-key-credential">Chiave API collegata per {modelProvider}</label>
               <select
                 id="model-api-key-credential"
+                data-testid="model-api-key-credential"
                 value={selectedApiKeyCredentialId}
                 onChange={(event) => setApiKeyCredentialId(event.target.value)}
                 disabled={busy || availableApiKeys.length === 0}
@@ -616,7 +627,7 @@ export default function AdminPage() {
                   </option>
                 ))}
               </select>
-              {availableApiKeys.length === 0 && <p>Nessuna chiave API collegata per questo provider. <a href="#instance-credentials">Collega una chiave nelle credenziali d’istanza</a>.</p>}
+              {availableApiKeys.length === 0 && <p>Nessuna chiave API collegata per questo provider. <a href="#instance-credentials" data-testid="model-api-key-credential-link">Collega una chiave nelle credenziali d’istanza</a>.</p>}
             </>
           )}
           {modelAccessMode === 'subscription' && (
@@ -625,6 +636,7 @@ export default function AdminPage() {
           <label htmlFor="model-name">Modello</label>
           <input
             id="model-name"
+            data-testid="model-name"
             value={modelName}
             onChange={(event) => setModelName(event.target.value)}
             required
@@ -635,6 +647,7 @@ export default function AdminPage() {
           <label htmlFor="model-reasoning-effort">Impegno di ragionamento</label>
           <select
             id="model-reasoning-effort"
+            data-testid="model-reasoning-effort"
             value={reasoningEffort}
             onChange={(event) => setReasoningEffort(event.target.value as NonNullable<ModelConfigurationRequest['parameters']['reasoningEffort']>)}
             disabled={busy}
@@ -647,6 +660,7 @@ export default function AdminPage() {
           </select>
           <button
             type="submit"
+            data-testid="model-configuration-save"
             disabled={busy || modelName.trim().length === 0 || (modelAccessMode === 'api_key' && !selectedApiKeyCredentialId) || (modelProvider === 'openai-compatible' && !selectedEndpointCredentialId)}
           >
             Salva configurazione per {modelRoles.find((entry) => entry.role === modelRole)?.label ?? modelRole}
@@ -655,7 +669,7 @@ export default function AdminPage() {
         <p>La modalità abbonamento è disponibile solo per OpenAI Responses. Gli endpoint locali richiedono un provider OpenAI-compatible. Le chiavi e gli endpoint vengono selezionati dalle credenziali d’istanza cifrate; i segreti non vengono mostrati qui.</p>
         <h3>Compatibilità e configurazioni effettive</h3>
         <p>Sperimentale: non ancora verificato. Verificato: i controlli di compatibilità previsti sono superati, senza garanzia di qualità o disponibilità. Limitato: la compatibilità presenta limiti noti. Non adatto: i controlli hanno rilevato un’incompatibilità. Se una configurazione non è disponibile o non è adatta, non viene selezionato automaticamente un provider o modello alternativo.</p>
-        <button type="button" disabled={busy} onClick={() => void reloadModelConfigurations()}>Aggiorna configurazioni e stati</button>
+        <button type="button" data-testid="model-configurations-refresh" disabled={busy} onClick={() => void reloadModelConfigurations()}>Aggiorna configurazioni e stati</button>
         <ul>
           {modelRoles.map((entry) => {
             const modelConfiguration = modelConfigurations.find((candidate) => candidate.role === entry.role);
@@ -692,6 +706,7 @@ export default function AdminPage() {
                 <label htmlFor={`approve-model-${entry.role}`}>
                   <input
                     id={`approve-model-${entry.role}`}
+                    data-testid={`approve-model-${entry.role}`}
                     type="checkbox"
                     checked={isApproved}
                     disabled={busy || verificationId !== null}
@@ -701,6 +716,7 @@ export default function AdminPage() {
                 </label>
                 <button
                   type="button"
+                  data-testid={`verify-model-${entry.role}`}
                   disabled={busy || verificationId !== null || !isApproved}
                   onClick={() => void requestModelVerification(modelConfiguration)}
                 >
@@ -721,18 +737,19 @@ export default function AdminPage() {
       <h2>Crea un account learner</h2>
       <form method="post" onSubmit={submit}>
         <label htmlFor="account-email">Email</label>
-        <input id="account-email" name="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="email" />
+        <input id="account-email" data-testid="account-email" name="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="email" />
         {configuration.usernameLoginEnabled && (
           <>
             <label htmlFor="account-username">Nome utente (opzionale)</label>
-            <input id="account-username" name="username" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9_.-]{2,31}" />
+            <input id="account-username" data-testid="account-username" name="username" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9_.-]{2,31}" />
           </>
         )}
         <label htmlFor="account-password">Password iniziale (almeno 12 caratteri)</label>
-        <input id="account-password" name="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={12} autoComplete="new-password" />
+        <input id="account-password" data-testid="account-password" name="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={12} autoComplete="new-password" />
         <label htmlFor="account-birth-year">Anno di nascita (raccogliamo solo l’anno)</label>
         <input
           id="account-birth-year"
+          data-testid="account-birth-year"
           name="birthYear"
           type="number"
           min={1900}
@@ -745,6 +762,7 @@ export default function AdminPage() {
         <label htmlFor="account-test-flag">
           <input
             id="account-test-flag"
+            data-testid="account-test-flag"
             name="isTest"
             type="checkbox"
             checked={isTest}
@@ -752,7 +770,7 @@ export default function AdminPage() {
           />
           Account di prova (fissato alla creazione, escluso da Qualità, Contenuti e metriche)
         </label>
-        <button type="submit" disabled={busy}>Crea account</button>
+        <button type="submit" data-testid="account-create" disabled={busy}>Crea account</button>
       </form>
       <h2>Account dell’istanza</h2>
       {accounts.length === 0 ? <p>Nessun account.</p> : (
@@ -766,11 +784,12 @@ export default function AdminPage() {
               {account.active ? ' — account attivo' : ' — account disattivato'}
               {account.emailVerified ? ' — email verificata' : configuration.emailEnabled ? ' — email da verificare' : ' — email non verificata'}
               {!account.emailVerified && configuration.emailEnabled && (
-                <> — <button type="button" disabled={busy} onClick={() => void resendVerification(account)}>Invia link di verifica</button></>
+                <> — <button type="button" data-testid={`account-resend-verification-${account.accountId}`} disabled={busy} onClick={() => void resendVerification(account)}>Invia link di verifica</button></>
               )}
               {' — '}
               <button
                 type="button"
+                data-testid={`account-status-${account.accountId}`}
                 disabled={busy}
                 onClick={() => void changeAccountStatus(account, !account.active)}
               >
@@ -779,6 +798,7 @@ export default function AdminPage() {
 
               <button
                 type="button"
+                data-testid={`account-tester-view-${account.accountId}`}
                 aria-label={`${account.testerViewEnabled ? 'Disabilita' : 'Abilita'} vista tester per ${account.email}`}
                 disabled={busy}
                 onClick={() => void changeTesterViewAccess(account, !account.testerViewEnabled)}
@@ -792,8 +812,8 @@ export default function AdminPage() {
         </>
       )}
       <p role="status" aria-live="polite">{message}</p>
-      <a href="/">Torna a Mentat</a>
-      <a href="/telemetry">Preferenze telemetriche dell’istanza</a>
+      <a href="/" data-testid="admin-home-link">Torna a Mentat</a>
+      <a href="/telemetry" data-testid="admin-telemetry-link">Preferenze telemetriche dell’istanza</a>
     </main>
   );
 }

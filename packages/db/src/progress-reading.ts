@@ -61,10 +61,11 @@ async function readInSnapshot(client: PoolClient, input: ReadingInput): Promise<
   const conceptOf = new Map([...replacedRoadmaps.map(({ roadmap: version }) => version), proposal].flatMap(({ targets }) => targets.map((target) => [target.id, target.conceptId] as const)));
   // A pretest or test-out answer, in a run or in a direct `testOut` administration, shows knowledge the learner already had. The recall
   // outcome comes with the observation, from the same evidence row as the FSRS rating it was persisted with, never derived again from the verdict.
-  const administrations = await client.query<{ id: string; assessment: boolean; type: string | null; level: 1 | 2 | 3; model_config_id: string | null; snapshot_id: string | null }>(
+  const administrations = await client.query<{ id: string; assessment: boolean; type: string | null; level: 1 | 2 | 3; model_config_id: string | null; generator_config_id: string | null; solver_config_id: string | null; snapshot_id: string | null; scheduler_policy_version: string | null }>(
     `SELECT e.id, (a.assessment_run_id IS NOT NULL OR a.test_out) AS assessment, a.item->>'type' AS type, (a.item->>'level')::int AS level,
-            r.reviewer_model_config_id AS model_config_id, a.snapshot_id
+            r.reviewer_model_config_id AS model_config_id, p.generator_config_id, p.solver_config_id, a.snapshot_id, e.scheduler_policy_version
      FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id LEFT JOIN exercise_evaluation_runs r ON r.id = e.evaluation_run_id
+     LEFT JOIN exercise_preparations p ON p.project_id = a.project_id AND p.item_id = a.item->>'itemId' AND p.status = 'admitted'
      WHERE e.project_id = $1`, [input.projectId]);
   const byEvidence = new Map(administrations.rows.map((entry) => [entry.id, entry]));
   const observations = (await readMemoryObservations(client, input.projectId)).map((observation) => {
@@ -74,6 +75,8 @@ async function readInSnapshot(client: PoolClient, input: ReadingInput): Promise<
       verdict: observation.verdict, assessment: administration?.assessment ?? false, exerciseType: administration?.type ?? null,
       repositorySnapshotId: administration?.snapshot_id ?? null,
       reviewerVersion: observation.reviewerVersion, modelConfigId: administration?.model_config_id ?? null,
+      producerConfigIds: [administration?.generator_config_id ?? null, administration?.solver_config_id ?? null],
+      memoryPolicyVersion: administration?.scheduler_policy_version ?? null,
       policyVersion: observation.policyVersion, engineVersion: observation.engineVersion,
     };
   });

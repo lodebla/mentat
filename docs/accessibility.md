@@ -26,6 +26,11 @@ annunci il nome della regione oltre al testo cambiato non è verificato: va cont
 sezioni «Simulazioni», «Orologio di prova» e «Azzeramento del progetto», con le loro regioni, esistono solo per un account di prova
 (`simulations` della vista tester); un account reale con la vista tester accesa non le ha (`tests/I21-acceptance.test.ts`).
 
+Lettura personale, confronto fra periodi e prerequisiti di apertura (`tests/I24-acceptance.test.ts`), con colori forzati e appiattiti e a
+360 px: il confronto si compila e si invia con la sola tastiera, l’esito è una frase in `role="status"`, misure, finestre e differenze
+sono frasi; ogni nodo interattivo della pagina del progetto e di `/admin` ha un nome e un `data-testid`; la pagina non scorre in
+orizzontale.
+
 ## Prova con screen reader
 
 Stato: **non eseguita** (registrato il 2026-11-27). In questo ambiente non c’è un lettore di schermo reale: l’albero accessibile
@@ -48,8 +53,16 @@ Passi:
    «Codice di <percorso>» si raggiunge col Tab, le righe sono lette in ordine con il loro numero, le frecce scorrono le righe lunghe.
 6. **Allegati.** «Archivia <nome>», lettura dell’avviso nel gruppo «Archiviare <nome>», «Conferma archiviazione»: lo stato «archiviato» e
    «Ripristina <nome>» sono letti nella voce dell’allegato.
+7. **Lettura personale.** Nella scheda del progetto, raggiungere la regione «Lettura personale per <argomento>»: misure con denominatore,
+   «Padronanza corrente», «Ricordo osservato» e «Stima FSRS» sono letti come titoli e liste; le finestre vuote come «non valutabile, né
+   zero né superata».
+8. **Confronto fra periodi.** Nella regione «Confronto fra periodi per <argomento>», scrivere le quattro date nei campi etichettati e
+   premere Invio su «Confronta»: annuncio dello stato («Confronto pronto: …»), poi le due frasi su velocità e ricordo e l’elenco
+   «Differenze che limitano il confronto».
+9. **Prerequisiti di apertura.** In `/admin`, la regione «Prerequisiti di apertura» è letta come lista, una voce per prerequisito con lo
+   stato in parole; non ci sono controlli.
 
 Registrazione (da compilare a prova eseguita): lettore e versione, browser e versione, sistema, data, esito per ciascun passo (letture,
-importazioni, consultazione del codice, allegati), problemi trovati.
+importazioni, consultazione del codice, allegati, lettura personale, confronto fra periodi, prerequisiti di apertura), problemi trovati.
 
 Esito: non eseguita.
