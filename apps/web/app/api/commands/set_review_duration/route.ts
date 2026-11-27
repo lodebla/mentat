@@ -1,6 +1,7 @@
 import { Value } from '@sinclair/typebox/value';
 import { SetReviewDurationRequestSchema } from '@mentat/contract';
 import { setReviewDuration } from '@mentat/db';
+import { learnerNow } from '../../../../src/lib/account-clock';
 import { authenticatedSession } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
 import { reviewPlanSettings } from '../../../../../../packages/instance/src/review-settings';
@@ -17,7 +18,7 @@ export async function POST(request: Request): Promise<Response> {
   const body: unknown = await readJson(request);
   if (!Value.Check(SetReviewDurationRequestSchema, body)) return errorResponse('invalid_request', 'The duration must be a whole number of minutes between 1 and 240.', 400);
   const outcome = await setReviewDuration(runtimeState.database.pool, {
-    accountId: session.accountId, commandId: body.commandId, minutes: body.minutes, now: runtimeState.clock.now(), settings: reviewPlanSettings(),
+    accountId: session.accountId, commandId: body.commandId, minutes: body.minutes, now: await learnerNow(runtimeState, session.accountId), settings: reviewPlanSettings(),
   });
   switch (outcome.kind) {
     case 'completed':

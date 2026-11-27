@@ -195,12 +195,19 @@ import {
   type TutorTrace,
   type ProviderSimulationReceipt,
   type ArmedProviderSimulations,
+  type AdvanceTestClockRequest,
+  type ResetTestProjectRequest,
+  type TestClock,
+  type TestSpend,
+  type TestClockReceipt,
+  type TestProjectResetReceipt,
   type SimulateProviderOutcomeRequest,
   type TesterReviewerCalibrationView,
   type TesterMemoryView,
   type TesterEloView,
   type TesterSelection,
   type TesterSelectionsView,
+  type TesterPreparationsView,
   type TesterViewState,
   type AuthMessage,
   type BootstrapResponse,
@@ -241,11 +248,18 @@ import {
   ProviderSimulationReceiptSchema,
   ArmedProviderSimulationsSchema,
   SimulateProviderOutcomeRequestSchema,
+  AdvanceTestClockRequestSchema,
+  ResetTestProjectRequestSchema,
+  TestClockSchema,
+  TestSpendSchema,
+  TestClockReceiptSchema,
+  TestProjectResetReceiptSchema,
   TesterReviewerCalibrationViewSchema,
   TesterMemoryViewSchema,
   TesterEloViewSchema,
   TesterSelectionSchema,
   TesterSelectionsViewSchema,
+  TesterPreparationsViewSchema,
   ReserveReviewBudgetRequestSchema,
   LearnerCommandReceiptSchema,
   NextReviewRequestSchema,
@@ -894,6 +908,10 @@ export class MentatClient {
   async getTesterSelection(projectId: string, exerciseId: string): Promise<TesterSelection> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/selections/${encodeURIComponent(exerciseId)}`, { method: 'GET' }, TesterSelectionSchema);
   }
+  /** E21, tester view of the owner (enabled and on): the trace of each preparation of the pool; draft, solver and final version only once an answer to the item was evaluated. */
+  async getTesterPreparations(projectId: string): Promise<TesterPreparationsView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/preparations`, { method: 'GET' }, TesterPreparationsViewSchema);
+  }
 
   /** Tester view of the owner (enabled and on): the pool's items with signals and sizes, retirements and lineage, failed replacements, targets under review. Starts nothing. Refused otherwise. */
   async getTesterPoolDiagnostics(projectId: string): Promise<TesterPoolDiagnosticsView> {
@@ -924,6 +942,28 @@ export class MentatClient {
   /** I21: the simulations armed in a project and still waiting, each with its expiry. */
   async getArmedSimulations(projectId: string): Promise<ArmedProviderSimulations> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/simulations`, { method: 'GET' }, ArmedProviderSimulationsSchema);
+  }
+
+  /** I23: advances the test clock of this test account by whole days (owner, tester view enabled and on); the same commandId moves it once. */
+  async advanceTestClock(input: AdvanceTestClockRequest): Promise<TestClockReceipt> {
+    if (!Value.Check(AdvanceTestClockRequestSchema, input)) throw new TypeError('Invalid advance-test-clock command.');
+    return this.request('/api/commands/advance_test_clock', { method: 'POST', body: JSON.stringify(input) }, TestClockReceiptSchema);
+  }
+
+  /** I23: the test clock of this test account: offset in days and the time of its learning. */
+  async getTestClock(): Promise<TestClock> {
+    return this.request('/api/account/test-clock', { method: 'GET' }, TestClockSchema);
+  }
+
+  /** I23: what the instance recorded as spent for this test account's learning, all roles; a real account has none (404). */
+  async getTestSpend(): Promise<TestSpend> {
+    return this.request('/api/account/test-spend', { method: 'GET' }, TestSpendSchema);
+  }
+
+  /** I23: puts a project of this test account back to its approved roadmap; the receipt says what was removed and kept. */
+  async resetTestProject(input: ResetTestProjectRequest): Promise<TestProjectResetReceipt> {
+    if (!Value.Check(ResetTestProjectRequestSchema, input)) throw new TypeError('Invalid reset-test-project command.');
+    return this.request('/api/commands/reset_test_project', { method: 'POST', body: JSON.stringify(input) }, TestProjectResetReceiptSchema);
   }
 
   /** I21: cancels the simulations armed in a project; returns what is still armed (nothing). */

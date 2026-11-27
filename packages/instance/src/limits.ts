@@ -56,6 +56,8 @@ export interface InstanceLimits {
   accountDeletionPasswordAttempts: number;
   /** I21: minutes an armed QA simulation waits for an invocation before it is disarmed. */
   providerSimulationMinutes: number;
+  /** I23: USD the learner model of one nightly run of the simulated learners may spend; once reached, no further scenario starts (2). */
+  simulatedLearnersSpendCapUsd: number;
 }
 
 export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE || new URL('../../../config/limits.json', import.meta.url)): InstanceLimits {
@@ -104,6 +106,8 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   limits.accountDeletionGraceDays ??= 7;
   limits.accountDeletionPasswordAttempts ??= 5;
   limits.providerSimulationMinutes ??= 15;
+  limits.simulatedLearnersSpendCapUsd ??= 2;
+  if (!Number.isFinite(limits.simulatedLearnersSpendCapUsd) || (limits.simulatedLearnersSpendCapUsd as number) <= 0) throw new Error('Invalid resource limit: simulatedLearnersSpendCapUsd.');
   for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch', 'dataExportLinkDays', 'reviewerCalibrationMinimumCases', 'accountDeletionGraceDays', 'accountDeletionPasswordAttempts', 'providerSimulationMinutes']) {
     if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) < 1) throw new Error(`Invalid resource limit: ${key}.`);
   }

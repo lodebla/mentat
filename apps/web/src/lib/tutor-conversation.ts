@@ -9,9 +9,10 @@ import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
+import { learnerNow } from './account-clock';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
-import { readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
+import { accountNow, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { REPHRASE_LABELS, reviewConversationScope, type RephraseChoice } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
 import { tutorConversationContext, withoutInactiveSources } from './tutor-context';
@@ -179,7 +180,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
        FROM projects p LEFT JOIN project_roadmaps r ON r.project_id=p.id AND r.status='approved'
        WHERE p.id=$1 AND p.account_id=$2`, [turn.project_id, turn.account_id]);
     const roadmap = project.rows[0]?.proposal;
-    const learning = await calculateProjectLearning(pool, turn.project_id, runtime.clock.now());
+    // I23: what the Tutor reads of the learning (progress, memory, the review) is as of the account's time (its test clock, if any).
+    const learnerTime = await learnerNow(runtime, turn.account_id);
+    const learning = await calculateProjectLearning(pool, turn.project_id, learnerTime);
     const readNode = async (conceptId: string): Promise<unknown> => {
       const concept = roadmap?.concepts.find((item) => item.id === conceptId);
       if (!concept) return 'Nodo non disponibile';
@@ -227,10 +230,10 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // V05: between the trials of a review the Tutor knows the review and the learned prerequisites to revisit, and may address them; the
     // trials stay the plan's. In a review the concept of a «Spiegami di nuovo questo» target is in scope too: the offer stands before a
     // planned item. A study turn keeps its node only, whatever intent the message names (FIXV05).
-    const review = turn.kind === 'review' ? await readSessionReviewView(pool, turn.session_id, runtime.clock.now()) as { items: { conceptId: string }[] } | null : null;
+    const review = turn.kind === 'review' ? await readSessionReviewView(pool, turn.session_id, learnerTime) as { items: { conceptId: string }[] } | null : null;
     const reviewScope = review && roadmap && learning ? reviewConversationScope({
       roadmap, reviewConceptIds: review.items.map((item) => item.conceptId), concepts: learning.projections.concepts,
-      targets: learning.projections.targets, memory: learning.projections.memory, now: runtime.clock.now(),
+      targets: learning.projections.targets, memory: learning.projections.memory, now: learnerTime,
     }) : null;
     const otherConceptIds = review ? [...reviewScope?.conceptIds ?? [], ...roadmap?.targets.filter((target) => target.id === explainAgain?.targetId).map((target) => target.conceptId) ?? []] : [];
     const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}), ...(returnFact ? { evento: returnFact } : {}), ...(resumed.rows[0] ? { ripresa: { sospesaIl: resumed.rows[0].suspended_at.toISOString() } } : {}),
@@ -293,7 +296,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if ('knowledgeTarget' in args && 'level' in args) {
         const targets = roadmap?.targets.filter((target) => target.conceptId === turn.node_id) ?? [];
         if (!targets.some((target) => target.id === args.knowledgeTarget)) return `Il target «${args.knowledgeTarget}» non esiste nel nodo attivo. Target disponibili: ${targets.map((target) => target.id).join(', ') || 'nessuno'}.`;
-        const availability = await probeExerciseAdministration(pool, { accountId: turn.account_id, projectId: turn.project_id, targetId: args.knowledgeTarget, level: args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: runtime.clock.now(), ...('learnerRequest' in args && args.learnerRequest ? { learnerRequest: args.learnerRequest } : {}) });
+        const availability = await probeExerciseAdministration(pool, { accountId: turn.account_id, projectId: turn.project_id, targetId: args.knowledgeTarget, level: args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: await learnerNow(runtime, turn.account_id), ...('learnerRequest' in args && args.learnerRequest ? { learnerRequest: args.learnerRequest } : {}) });
         if (!availability.available) return EXERCISE_REFUSALS[availability.reason] ?? EXERCISE_REFUSALS.verification_unavailable!;
       }
       return undefined;
@@ -473,7 +476,8 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
   const pool = runtime.database.pool;
   // The learner plan can insert proposals referencing this project. Refresh it before holding any project lock.
   const maySuggestReview = action.action === 'next' && action.args.reason !== 'learner_request';
-  if (maySuggestReview) await ensureReviewPlan(pool, { accountId: turn.account_id, now: runtime.clock.now(), settings: reviewPlanSettings() });
+  // I23: the plan is the learner's: it takes the account's time (its test clock, if any).
+  if (maySuggestReview) await ensureReviewPlan(pool, { accountId: turn.account_id, now: await learnerNow(runtime, turn.account_id), settings: reviewPlanSettings() });
     const client = await pool.connect();
     let preparationWorkId: string | null = null;
     try {
@@ -495,11 +499,14 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         await client.query('COMMIT');
         return 'superseded';
       }
+      // Read after the project's lock, as every commit reads it. What the turn records (entries, events, its completion) is technical and
+      // takes the instance's time; I23: what it decides of the learning (the review available, the next step, an exercise) the account's.
       const now = runtime.clock.now();
+      const learnerTime = await accountNow(client, turn.account_id, now);
       let entryId: string | undefined;
       if (action.action === 'next') {
-        const reviewAvailable = maySuggestReview && await hasPlannedReview(client, turn.account_id, now);
-        const step = await nextStep(client, turn, action.args.reason, now, reviewAvailable);
+        const reviewAvailable = maySuggestReview && await hasPlannedReview(client, turn.account_id, learnerTime);
+        const step = await nextStep(client, turn, action.args.reason, learnerTime, reviewAvailable);
         await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'next_step_proposed', now,
           refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: step });
       } else {
@@ -539,11 +546,11 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const causedBy = source.rows[0]?.command_id ?? null;
         const commandId = causedBy ?? randomUUID();
         const input = { accountId: turn.account_id, projectId: turn.project_id, commandId, causedBy,
-          targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now,
+          targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: learnerTime,
           // The words of a request an erase took away are gone: the placeholder that replaced them is not a quote, whatever a message says.
           ...(action.args.learnerRequest && !(action.args.learnerRequest as { erased?: boolean }).erased ? { learnerRequest: action.args.learnerRequest } : {}) };
         const administration = await administerExerciseInTransaction({ client, accountId: turn.account_id, projectId: turn.project_id,
-          commandId, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level }, now }, input, false);
+          commandId, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level }, now: learnerTime }, input, false);
         if (administration.kind !== 'completed' && administration.kind !== 'accepted') throw new Error('The requested exercise is unavailable.');
         preparationWorkId = administration.queueWorkId;
       }
