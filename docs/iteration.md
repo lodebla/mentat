@@ -53,10 +53,10 @@ personale («In parole» e «In tabella», V10) restano entrambe disponibili e m
 - **Confronto fra periodi:** quattro date (giorni UTC) e «Confronta»; per ogni periodo una frase legge insieme velocità e ricordo; poi
   l’elenco «Differenze che limitano il confronto» (periodi dello stesso progetto che si sovrappongono, dominio, revisione, livello
   richiesto, perimetro, tipo e livello degli esercizi somministrati, versioni delle definizioni, del Reviewer, delle regole di
-  avanzamento, del motore, configurazioni dei modelli di Reviewer, generatore e risolutore degli esercizi, copia del repository) e la
-  frase che il confronto è descrittivo, non una prova causale né una certificazione. Una nota fissa dice che i conteggi di ogni periodo
-  riflettono le evidenze valide oggi: una contestazione o una cancellazione successiva alla fine del periodo li cambia. La versione della
-  policy di memoria (V14) non è ancora una dimensione: V14 non è in `integration/mvp`. Dopo un errore il confronto precedente sparisce.
+  avanzamento, della policy di memoria FSRS con cui ogni evidenza è stata pianificata (V14), del motore, configurazioni dei modelli di
+  Reviewer, generatore e risolutore degli esercizi, copia del repository) e la frase che il confronto è descrittivo, non una prova
+  causale né una certificazione. Una nota fissa dice che i conteggi di ogni periodo riflettono le evidenze valide oggi: una contestazione
+  o una cancellazione successiva alla fine del periodo li cambia. Dopo un errore il confronto precedente sparisce.
 
 API del confronto: `GET /api/projects/:id/progress-comparison?firstFrom&firstTo&secondFrom&secondTo[&secondProjectId]`, solo per il titolare
 (un altro account, amministratori compresi, riceve 404). Date mancanti o non valide: 400 `invalid_period`; un periodo che finisce prima di

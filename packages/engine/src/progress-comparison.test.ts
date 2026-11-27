@@ -97,6 +97,11 @@ describe('compareProgressReadings', () => {
     expect(compareProgressReadings(firstPeriod, newGenerator, { sameProject: false }).comparability.differences).toMatchObject([
       { dimension: 'modelConfig', first: ['m1'], second: ['generator-2', 'm1'] },
     ]);
+    const onFirstPolicy = calculateProgressReading({ ...input, observations: [{ ...first, memoryPolicyVersion: 'fsrs-v1' }, recall, choice] });
+    const migrated = calculateProgressReading({ ...input, observations: [{ ...first, memoryPolicyVersion: 'fsrs-v1' }, { ...recall, memoryPolicyVersion: 'fsrs-v2' }, choice] });
+    expect(compareProgressReadings(onFirstPolicy, migrated, { sameProject: false }).comparability.differences).toMatchObject([
+      { dimension: 'memoryPolicyVersion', first: ['fsrs-v1'], second: ['fsrs-v1', 'fsrs-v2'] },
+    ]);
   });
 
   it('a period without observations declares no versions of its own, only that no exercise was observed', () => {

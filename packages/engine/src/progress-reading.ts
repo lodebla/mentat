@@ -71,6 +71,8 @@ export interface ReadingObservation extends MemoryEvidence {
   readonly modelConfigId: string | null;
   /** Model configurations of the other roles that produced the exercise (generator, solver), when known. */
   readonly producerConfigIds?: readonly (string | null)[];
+  /** V14: the FSRS memory policy the evidence was scheduled with, when recorded. */
+  readonly memoryPolicyVersion?: string | null;
   readonly policyVersion: string;
   readonly engineVersion: string;
 }
@@ -132,6 +134,8 @@ export interface MeasureContext {
   readonly exerciseTypes: readonly string[];
   /** Levels of the exercises administered, as written in their item, distinct from the level a target requires. */
   readonly exerciseLevels: readonly string[];
+  /** V14: FSRS memory policies the observed evidence was scheduled with. */
+  readonly memoryPolicyVersions: readonly string[];
   readonly reviewerVersions: readonly string[];
   readonly policyVersions: readonly string[];
   readonly engineVersions: readonly string[];
@@ -371,6 +375,7 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
     ...(repositorySnapshotIds.length ? { repositorySnapshotIds } : {}),
     exerciseTypes: distinct(observed.map(({ exerciseType }) => exerciseType)),
     exerciseLevels: distinct(observed.map(({ level }) => String(level))),
+    memoryPolicyVersions: distinct(observed.map(({ memoryPolicyVersion }) => memoryPolicyVersion ?? null)),
     reviewerVersions: distinct(observed.map(({ reviewerVersion }) => reviewerVersion)),
     policyVersions: distinct(observed.map(({ policyVersion }) => policyVersion)),
     engineVersions: distinct(observed.map(({ engineVersion }) => engineVersion)),
@@ -480,6 +485,7 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
       ...(speedSnapshots.length ? { repositorySnapshotIds: speedSnapshots } : {}),
       exerciseTypes: distinct([...context.exerciseTypes, ...counted.map(({ exerciseType }) => exerciseType)]),
       exerciseLevels: distinct([...context.exerciseLevels, ...counted.map(({ level }) => String(level))]),
+      memoryPolicyVersions: distinct([...context.memoryPolicyVersions, ...counted.map(({ memoryPolicyVersion }) => memoryPolicyVersion ?? null)]),
       reviewerVersions: distinct([...context.reviewerVersions, ...counted.map(({ reviewerVersion }) => reviewerVersion)]),
       policyVersions: distinct([...context.policyVersions, ...counted.map(({ policyVersion }) => policyVersion)]),
       engineVersions: distinct([...context.engineVersions, ...counted.map(({ engineVersion }) => engineVersion)]),

@@ -8,7 +8,7 @@ import type { MeasureContext, ProgressReading } from './progress-reading';
  */
 export type ComparisonDimension =
   | 'overlap' | 'domain' | 'revision' | 'requiredLevel' | 'exerciseType' | 'exerciseLevel' | 'perimeter'
-  | 'measureVersion' | 'reviewerVersion' | 'policyVersion' | 'engineVersion' | 'modelConfig' | 'repositorySnapshot';
+  | 'measureVersion' | 'reviewerVersion' | 'policyVersion' | 'memoryPolicyVersion' | 'engineVersion' | 'modelConfig' | 'repositorySnapshot';
 
 /** One difference: what each period read on that dimension, and the same in words. */
 export interface ComparisonDifference {
@@ -149,6 +149,7 @@ export function compareProgressReadings(first: ProgressReading, second: Progress
   const versions = ([
     ['reviewerVersion', 'Versioni del Reviewer', left.reviewerVersions, right.reviewerVersions],
     ['policyVersion', 'Versioni delle regole di avanzamento', left.policyVersions, right.policyVersions],
+    ['memoryPolicyVersion', 'Versioni della policy di memoria (FSRS)', left.memoryPolicyVersions, right.memoryPolicyVersions],
     ['engineVersion', 'Versioni del motore', left.engineVersions, right.engineVersions],
     ['modelConfig', 'Configurazioni dei modelli (Reviewer, generatore e risolutore degli esercizi)', left.modelConfigIds, right.modelConfigIds],
     ['repositorySnapshot', 'Copie del repository citate', left.repositorySnapshotIds ?? [], right.repositorySnapshotIds ?? []],
