@@ -413,9 +413,10 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'artifact_versions', producer: 'tutor/grafici con dati (T22)',
-    description: 'Le versioni precedenti dei grafici che hai aggiornato con «Aggiorna dati», come ti sono state mostrate: descrizione, disegno SVG, controlli e fonte dei dati. La versione attuale è nella conversazione (`data/conversations.json`).',
-    fields: [['artifactId', 'grafico'], ['projectId', 'progetto'], ['sessionId', 'sessione'], ['version', 'versione del contenuto'], ['semanticSummary', 'descrizione'], ['svg', 'disegno'], ['controls', 'controlli'], ['dataSource', 'fonte dei dati'], ['dataRetrievedAt', 'scaricati il'], ['replacedAt', 'sostituita il']],
-    // A version of a visual in a prediction's result not yet revealed stays out, like the result itself.
+    description: 'Le versioni precedenti dei grafici che hai aggiornato con «Aggiorna dati», come ti sono state mostrate: descrizione, disegno SVG e la sua sorgente, controlli e fonte dei dati. La versione attuale è nella conversazione (`data/conversations.json`). Di un grafico che hai segnalato o che non si è potuto mostrare, come nella conversazione, non ci sono versioni precedenti.',
+    fields: [['artifactId', 'grafico'], ['projectId', 'progetto'], ['sessionId', 'sessione'], ['version', 'versione del contenuto'], ['semanticSummary', 'descrizione'], ['svg', 'disegno'], ['source', 'sorgente del disegno (Mermaid o specifica del grafico)'], ['controls', 'controlli'], ['sampledStates', 'stati provati dei controlli'], ['dataSource', 'fonte dei dati'], ['dataRetrievedAt', 'scaricati il'], ['replacedAt', 'sostituita il']],
+    // A version of a visual in a prediction's result not yet revealed stays out, like the result itself; so do the versions of a
+    // reported or broken chart, whose drawing and source the conversation no longer shows.
     records: jsonRecords(`SELECT jsonb_build_object('artifactId', v.artifact_id, 'projectId', s.project_id, 'sessionId', s.session_id, 'version', v.version,
         'semanticSummary', v.semantic_summary, 'svg', v.svg, 'source', v.source, 'controls', v.controls, 'sampledStates', v.sampled_states,
         'dataSource', v.data_source, 'dataRetrievedAt', ${iso('v.data_retrieved_at')}, 'replacedAt', ${iso('v.replaced_at')}) AS record
@@ -423,6 +424,7 @@ const CATEGORIES: readonly DataExportCategory[] = [
       WHERE s.project_id IN (${ACCOUNT_PROJECTS})
         AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id = s.block_id AND b.type = 'predict'
           AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id = b.id AND x.kind = 'prediction_chosen'))
+        AND NOT EXISTS (SELECT 1 FROM artifact_events o WHERE o.chart_id = s.id AND o.kind IN ('report', 'browser_failure'))
       ORDER BY s.project_id, v.artifact_id, v.version`),
   }),
   category({
