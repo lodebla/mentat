@@ -490,6 +490,8 @@ Le esportazioni personali (F22) sono file ZIP nel volume `mentat-exports`, monta
 
 Dietro un proxy TLS usare HTTP/2 fra browser e proxy per permettere più schede: ogni scheda della dashboard tiene aperto un flusso SSE (uno per pagina, qualunque sia il numero di progetti), e in HTTP/1.1 il browser concede sei connessioni per origine a tutte le schede insieme, quindi con sei schede aperte le richieste successive restano in attesa. Disabilitare buffering e cache per SSE e lasciare un timeout di lettura superiore ai ping. `nginx.conf.example` mostra una configurazione nginx da adattare a dominio e certificati; l'app invia anche `X-Accel-Buffering: no`. Non pubblicare direttamente la porta applicativa su una rete non fidata. È consigliato limitare l'uscita del worker con un firewall.
 
+Il proxy deve conservare l'intestazione `Host` della richiesta (`proxy_set_header Host $host` in `nginx.conf.example`; Caddy lo fa di serie), altrimenti va impostato `MENTAT_PUBLIC_URL` con l'indirizzo pubblico: l'app rifiuta con 403 `cross_site_request` ogni richiesta non-GET verso `/api/` il cui `Origin` non è l'istanza (vedi `docs/security-matrix.md`, «Richieste cross-site»).
+
 Pele è fissato a `1.13.0` per web e worker; verificare il changelog prima di aggiornarlo. Il processo di controllo del worker ha heap V8 di 256 MB, vieta generazione di codice da stringhe e viene terminato dopo 15 secondi: dimensionare la memoria del container includendo il processo figlio. Questi limiti non sostituiscono un limite di memoria del container.
 
 Il codice non ha ancora una licenza: tutti i diritti sono riservati.
