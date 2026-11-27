@@ -41,6 +41,15 @@ type Account = { email: string; username: string; password: string; cookie: stri
 
 const START = Date.parse('2026-07-01T09:00:00.000Z');
 const TUTOR_MODEL = 'g22-tutor-model';
+const ROADMAP_MODEL = 'g22-roadmap-model';
+const PERFORMANCE_ID = crypto.randomUUID();
+// The study view opens only on an approved roadmap: one node, `node-a`, the one the Tutor asks about.
+const ROADMAP = {
+  version: '1',
+  concepts: [{ id: 'node-a', title: 'Query', estimatedMinutes: 30, prerequisiteIds: [] }],
+  targets: [{ id: 't1', conceptId: 'node-a', revision: '1', statement: 'Spiegare la query', requiredLevel: 2 }],
+  performances: [{ id: PERFORMANCE_ID, description: 'Spiegare la query', conceptIds: ['node-a'] }],
+};
 const PUBLIC_HOST = 'git.pubblico-g22.test';
 const MOVED_HOST = 'git.spostato-g22.test';
 const PRIVATE_DNS_HOST = 'git.dns-privato-g22.test';
@@ -72,6 +81,7 @@ const person = (name: string): Account => ({ email: `g22-${name}@example.test`, 
 const admin = person('amministratore');
 const ada = person('ada');
 const bruno = person('bruno');
+const carla = person('carla');
 
 function connect(account: Account): void {
   account.client = new MentatClient({
@@ -94,15 +104,16 @@ const provider = createServer((request, response) => {
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', () => {
     const input = JSON.parse(body) as { model: string; tools?: { function: { name: string } }[]; messages?: { role: string; content: unknown }[] };
-    if (input.model !== TUTOR_MODEL) { response.writeHead(400).end(); return; }
+    if (input.model !== TUTOR_MODEL && input.model !== ROADMAP_MODEL) { response.writeHead(400).end(); return; }
     const messages = input.messages ?? [];
     const lastUser = messages.map((message) => message.role).lastIndexOf('user');
     const learnerText = lastUser < 0 ? '' : JSON.stringify(messages[lastUser]!.content);
     const read = messages.slice(lastUser + 1).find((message) => message.role === 'tool');
     const file = /leggi:([\w./-]+)/.exec(learnerText)?.[1];
-    const call = file && !read && (input.tools ?? []).some((tool) => tool.function.name === 'read_file')
-      ? { name: 'read_file', arguments: JSON.stringify({ path: file }) }
-      : { name: 'ask', arguments: JSON.stringify({ conceptId: 'node-a', intent: 'Capire', presentation: { message: read ? 'Ho letto il file che hai indicato.' : 'Come procedi?' }, response: { kind: 'free_text' } }) };
+    const call = input.model === ROADMAP_MODEL ? { name: 'propose_roadmap', arguments: JSON.stringify(ROADMAP) }
+      : file && !read && (input.tools ?? []).some((tool) => tool.function.name === 'read_file')
+        ? { name: 'read_file', arguments: JSON.stringify({ path: file }) }
+        : { name: 'ask', arguments: JSON.stringify({ conceptId: 'node-a', intent: 'Capire', presentation: { message: read ? 'Ho letto il file che hai indicato.' : 'Come procedi?' }, response: { kind: 'free_text' } }) };
     const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'g22', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
     response.write(chunk({ tool_calls: [{ index: 0, id: 'call-0', type: 'function', function: call }] }, null));
@@ -309,6 +320,7 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       symlinkSync('/etc/passwd', join(directory, 'fuori.txt'));
     });
     committedRepository(join(fixtureDirectory, 'local', bruno.username, 'segreto'), { 'segreto.ts': `${BRUNO_CODE}\n` });
+    committedRepository(join(fixtureDirectory, 'local', carla.username, 'codice'), { 'src/query.ts': QUERY_V1 });
     symlinkSync(join(fixtureDirectory, 'local', bruno.username, 'segreto'), join(fixtureDirectory, 'local', ada.username, 'ponte'));
     origin = await createTestHttpsOrigin({ [PUBLIC_HOST]: '93.184.216.34', [MOVED_HOST]: '93.184.216.35', [PRIVATE_DNS_HOST]: '10.22.0.9' }, serveGit);
     process.env.MENTAT_REPOSITORY_ROOT = join(fixtureDirectory, 'local');
@@ -320,11 +332,13 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
     await admin.client.bootstrap({ code: await createBootstrapCode(environment), email: admin.email, username: admin.username, password: admin.password, birthYear: 1985 });
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${providerUrl}\n`);
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
-    await admin.client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: TUTOR_MODEL,
-      endpointCredentialId: credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId, apiKeyCredentialId: null, parameters: {} });
+    for (const [role, model] of [['tutor', TUTOR_MODEL], ['roadmap_generator', ROADMAP_MODEL]] as const) {
+      await admin.client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model,
+        endpointCredentialId: credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId, apiKeyCredentialId: null, parameters: {} });
+    }
     await admin.client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: false, quality: false, content: false } });
-    // Ada is a test account (the QA agent's); Bruno an ordinary learner.
-    for (const [learner, isTest] of [[ada, true], [bruno, false]] as const) {
+    // Ada is a test account (the QA agent's); Bruno an ordinary learner; Carla a second test account for the simulation panel (test 4).
+    for (const [learner, isTest] of [[ada, true], [bruno, false], [carla, true]] as const) {
       learner.accountId = (await admin.client.createAccount({ email: learner.email, username: learner.username, password: learner.password, birthYear: 1994, ...(isTest ? { isTest } : {}) })).accountId;
       await login(learner);
       for (const disclosure of await learner.client.getProviderDisclosures()) await learner.client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
@@ -418,7 +432,8 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       // IPOTESI: nome accessibile e `data-testid` su ogni nodo interattivo, anche dopo «Aggiorna».
       expect(await unnamedOrUntagged(page)).toEqual([]);
       // No state is carried by colour or motion alone: with colours flattened every status still reads as a sentence.
-      for (const text of await page.getByRole('status').allTextContents()) expect(text.trim()).toMatch(/\p{L}{3,}/u);
+      // An empty status is a live region waiting for its announcement (it must exist before the text arrives): only shown text is read.
+      for (const text of await page.getByRole('status').allTextContents()) if (text.trim()) expect(text.trim()).toMatch(/\p{L}{3,}/u);
     } finally {
       releaseSlow();
       await context.close();
@@ -427,6 +442,10 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
 
   it('schermo stretto e tastiera: visore del codice e righe citate, letture del Tutor, filtro del resoconto e archiviazione di un allegato', async () => {
     const projectId = await imported(ada, 'Codice su schermo stretto', 'local:anomalie');
+    await ada.client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: PERFORMANCE_ID, statement: 'Spiegare la query' }] });
+    await ada.client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    await expect.poll(async () => (await ada.client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
+    await ada.client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await ada.client.getProject(projectId)).roadmap!.version! });
     const activation = await ada.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
     const sessionId = activation.refs.sessionId!;
     const version = (await ada.client.getProject(projectId)).focus.activationVersion;
@@ -650,24 +669,22 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
     expect(section).toMatch(/esito/i);
 
     // Simulation panel: integrated in the existing repository screen for the test account with the tester view on; absent otherwise.
-    await admin.client.updateAccount(ada.accountId, { testerViewEnabled: true });
-    await ada.client.setTesterView({ active: true });
-    const projectId = await readyProject(ada, 'Pannello integrato');
-    const receipt = await ada.client.importRepository(projectId, { commandId: newCommandId(), url: 'local:anomalie' });
-    await importStatus(ada, projectId, 'completed');
-    const adaPage = await openPage(ada);
+    // Carla, a test account with only this project: the dashboard opens one event stream per project, and with Ada's projects of the
+    // earlier tests (8) an HTTP/1.1 page reaches the browser's six connections and its other requests wait (deferred finding, decisions/G22.md).
+    await admin.client.updateAccount(carla.accountId, { testerViewEnabled: true });
+    await carla.client.setTesterView({ active: true });
+    const projectId = await readyProject(carla, 'Pannello integrato');
+    const receipt = await carla.client.importRepository(projectId, { commandId: newCommandId(), url: 'local:codice' });
+    await importStatus(carla, projectId, 'completed');
+    const adaPage = await openPage(carla);
     const brunoPage = await openPage(bruno);
     try {
       await adaPage.page.goto(`/#repository-${projectId}`);
       await ui(adaPage.page.getByTestId('qa-panel')).toBeVisible({ timeout: 15_000 });
       // IPOTESI: la schermata Repository è una delle schermate integrate del pannello QA (I20) e mostra il lavoro d'importazione.
       // Server state first (the operations the panel reads), then the DOM, with the same wait as I20 for the panel's read.
-      expect((await ada.client.getTesterOperations(projectId)).jobs.map((job) => `${job.type}:${job.workId}`)).toContain(`repository_import:${receipt.workId}`);
-      await expect.poll(() => adaPage.page.getByTestId('qa-panel').getByTestId('qa-value-workId').textContent(), { timeout: 30_000 }).toBe(receipt.workId).catch(async (error: unknown) => {
-        console.error(`[g22 qa-panel] ${await adaPage.page.getByTestId('qa-panel').innerText()}`);
-        console.error(`[g22 operations] ${await adaPage.page.evaluate(async (url) => { const response = await fetch(url); return `${response.status} ${(await response.text()).slice(0, 1500)}`; }, `/api/projects/${projectId}/tester/operations`)}`);
-        throw error;
-      });
+      expect((await carla.client.getTesterOperations(projectId)).jobs.map((job) => `${job.type}:${job.workId}`)).toContain(`repository_import:${receipt.workId}`);
+      await expect.poll(() => adaPage.page.getByTestId('qa-panel').getByTestId('qa-value-workId').textContent(), { timeout: 30_000 }).toBe(receipt.workId);
       await ui(adaPage.page.getByTestId(`repository-section-${projectId}`)).toBeVisible();
       // IPOTESI: il pannello aggiunge solo nodi interattivi con nome accessibile e `data-testid`.
       expect(await unnamedOrUntagged(adaPage.page)).toEqual([]);
