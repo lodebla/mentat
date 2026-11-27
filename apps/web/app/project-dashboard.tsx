@@ -1222,8 +1222,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                           id={`repository-report-reason-${project.projectId}`}
                           data-testid={`repository-report-reason-${project.projectId}`}
                           value={selectedReason}
-                          onChange={(event) => setRepositoryReportReasons((current) =>
-                            new Map(current).set(project.projectId, event.currentTarget.value))}
+                          onChange={(event) => { const reason = event.currentTarget.value; setRepositoryReportReasons((current) => new Map(current).set(project.projectId, reason)); }}
                         >
                           <option value="">Tutti i motivi</option>
                           {Object.keys(repositorySource.snapshot.importReport.excludedByReason).sort().map((reason) => (
@@ -1327,8 +1326,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                               id={`repository-reference-${project.projectId}`}
                               data-testid={`repository-reference-input-${project.projectId}`}
                               value={repositoryReference}
-                              onChange={(event) => setRepositoryReferences((current) =>
-                                new Map(current).set(project.projectId, event.currentTarget.value))}
+                              onChange={(event) => { const reference = event.currentTarget.value; setRepositoryReferences((current) => new Map(current).set(project.projectId, reference)); }}
                               maxLength={1024}
                               placeholder="refs/heads/main, refs/tags/v1.0 o SHA del commit"
                             />

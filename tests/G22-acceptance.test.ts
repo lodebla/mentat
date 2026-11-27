@@ -449,7 +449,8 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       await ui(page.getByTestId('repository-file-code')).toHaveAccessibleName(/src\/query\.ts/);
       const before = await page.getByTestId('repository-file-code').evaluate((element) => element.scrollLeft);
       for (let press = 0; press < 10; press += 1) await page.keyboard.press('ArrowRight');
-      expect(await page.getByTestId('repository-file-code').evaluate((element) => element.scrollLeft)).toBeGreaterThan(before);
+      // The browser scrolls the focused box with an animation: the position is read until it settles.
+      await expect.poll(() => page.getByTestId('repository-file-code').evaluate((element) => element.scrollLeft), { timeout: 5_000 }).toBeGreaterThan(before);
       // IPOTESI: nome accessibile e `data-testid` su ogni nodo interattivo del visore.
       expect(await unnamedOrUntagged(page)).toEqual([]);
       // An alias opens on its target, and says so in words.
@@ -662,7 +663,11 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       // IPOTESI: la schermata Repository è una delle schermate integrate del pannello QA (I20) e mostra il lavoro d'importazione.
       // Server state first (the operations the panel reads), then the DOM, with the same wait as I20 for the panel's read.
       expect((await ada.client.getTesterOperations(projectId)).jobs.map((job) => `${job.type}:${job.workId}`)).toContain(`repository_import:${receipt.workId}`);
-      await expect.poll(() => adaPage.page.getByTestId('qa-panel').getByTestId('qa-value-workId').textContent(), { timeout: 30_000 }).toBe(receipt.workId);
+      await expect.poll(() => adaPage.page.getByTestId('qa-panel').getByTestId('qa-value-workId').textContent(), { timeout: 30_000 }).toBe(receipt.workId).catch(async (error: unknown) => {
+        console.error(`[g22 qa-panel] ${await adaPage.page.getByTestId('qa-panel').innerText()}`);
+        console.error(`[g22 operations] ${await adaPage.page.evaluate(async (url) => { const response = await fetch(url); return `${response.status} ${(await response.text()).slice(0, 1500)}`; }, `/api/projects/${projectId}/tester/operations`)}`);
+        throw error;
+      });
       await ui(adaPage.page.getByTestId(`repository-section-${projectId}`)).toBeVisible();
       // IPOTESI: il pannello aggiunge solo nodi interattivi con nome accessibile e `data-testid`.
       expect(await unnamedOrUntagged(adaPage.page)).toEqual([]);
