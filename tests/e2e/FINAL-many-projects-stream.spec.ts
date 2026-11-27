@@ -7,8 +7,11 @@ import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from
 const projectCount = 7;
 let environment: TestEnvironment;
 let code: string;
+let baseUrl: string;
 test.beforeAll(async () => {
   environment = await createTestEnvironment({ startWeb: true, startWorker: false });
+  if (!environment.baseUrl) throw new Error('The web server did not start.');
+  baseUrl = environment.baseUrl;
   code = await createBootstrapCode(environment);
 });
 test.afterAll(async () => {
@@ -16,18 +19,18 @@ test.afterAll(async () => {
 });
 
 test('a dashboard with seven projects keeps one stream and its other requests answer', async ({ page }) => {
-  await page.goto(`${environment.baseUrl}/bootstrap`);
+  await page.goto(`${baseUrl}/bootstrap`);
   await page.getByLabel('Codice monouso').fill(code);
   await page.getByLabel('Email').fill('many-projects@example.test');
   await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1990');
   await page.getByLabel('Password (almeno 12 caratteri)').fill('a-many-projects-password');
   await page.getByTestId('bootstrap-submit').click();
-  await page.waitForURL(`${environment.baseUrl}/`);
+  await page.waitForURL(`${baseUrl}/`);
   await page.getByTestId('telemetry-choice-submit').click();
   const projectIds: string[] = [];
   for (let index = 1; index <= projectCount; index += 1) {
-    const created = await page.request.post(`${environment.baseUrl}/api/projects`, {
-      headers: { origin: environment.baseUrl },
+    const created = await page.request.post(`${baseUrl}/api/projects`, {
+      headers: { origin: baseUrl },
       data: { commandId: newCommandId(), topic: `Progetto parallelo ${index}`, goal: { expectedKnowledge: 'Sapere', expectedCapabilities: 'Fare' } },
     });
     expect(created.status()).toBe(202);
@@ -45,7 +48,7 @@ test('a dashboard with seven projects keeps one stream and its other requests an
   // Every other request of the page still gets its answer while the streams are open.
   const statuses = await page.evaluate(async () => Promise.all([
     fetch('/api/projects').then((response) => response.status),
-    fetch('/api/account/tester-view').then((response) => response.status),
+    fetch('/api/review-plan').then((response) => response.status),
     fetch('/api/projects').then((response) => response.status),
   ]));
   expect(statuses).toEqual([200, 200, 200]);
@@ -53,8 +56,8 @@ test('a dashboard with seven projects keeps one stream and its other requests an
 
   // The single stream still carries the facts of the last project.
   const last = page.getByRole('listitem').filter({ hasText: `Progetto parallelo ${projectCount}` });
-  const archive = await page.request.post(`${environment.baseUrl}/api/projects/${projectIds[projectCount - 1]}/commands/archive`, {
-    headers: { origin: environment.baseUrl },
+  const archive = await page.request.post(`${baseUrl}/api/projects/${projectIds[projectCount - 1]}/commands/archive`, {
+    headers: { origin: baseUrl },
     data: { commandId: newCommandId() },
   });
   expect(archive.status()).toBe(200);

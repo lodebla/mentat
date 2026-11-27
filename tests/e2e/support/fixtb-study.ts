@@ -86,7 +86,7 @@ export async function openStudy(page: Page, provider: StudyProvider, options: { 
   const editor = page.getByRole('region', { name: `Prestazioni target per ${options.topic}` });
   await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
   const input = editor.getByLabel('Prestazione 1');
-  provider.performanceId.current = (await input.getAttribute('id'))!.replace('performance-', '');
+  provider.performanceId.current = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
   await input.fill('Risultato');
   await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
   const review = page.getByRole('region', { name: `Roadmap per ${options.topic}` });

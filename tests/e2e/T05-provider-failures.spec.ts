@@ -72,7 +72,7 @@ test('keeps a dimmed interrupted answer, retries below it, then offers an idempo
     const editor = page.getByRole('region', { name: 'Prestazioni target per Guasti' });
     await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
     const input = editor.getByLabel('Prestazione 1');
-    performanceId = (await input.getAttribute('id'))!.replace('performance-', '');
+    performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
     await input.fill('Risultato');
     await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
     const review = page.getByRole('region', { name: 'Roadmap per Guasti' });

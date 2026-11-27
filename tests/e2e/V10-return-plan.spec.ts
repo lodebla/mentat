@@ -72,7 +72,7 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   const editor = page.getByRole('region', { name: 'Prestazioni target per Piano' });
   await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
   const performance = editor.getByLabel('Prestazione 1');
-  performanceId = (await performance.getAttribute('id'))!.replace('performance-', '');
+  performanceId = (await performance.getAttribute('data-testid'))!.replace('performance-statement-', '');
   await performance.fill('Risultato');
   await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
   const review = page.getByRole('region', { name: 'Roadmap per Piano' });

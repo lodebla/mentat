@@ -60,7 +60,7 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
     const editor = page.getByRole('region', { name: 'Prestazioni target per SQL' });
     await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
     const input = editor.getByLabel('Prestazione 1');
-    performanceId = (await input.getAttribute('id'))!.replace('performance-', '');
+    performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
     await input.fill('Scrivere query');
     await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
     const review = page.getByRole('region', { name: 'Roadmap per SQL' });
