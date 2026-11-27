@@ -24,6 +24,9 @@ export async function GET(request: Request, context: { params: Promise<{ project
   const url = new URL(request.url);
   const secondProjectId = url.searchParams.get('secondProjectId') ?? projectId;
   if (!UUID.test(projectId) || !UUID.test(secondProjectId)) return errorResponse('not_found', 'Project not found.', 404);
+  // Ownership first: another account's project is not found, whatever the query says.
+  const owned = await state.database.pool.query('SELECT id FROM projects WHERE id = ANY($1::uuid[]) AND account_id = $2', [[projectId, secondProjectId], session.accountId]);
+  if (owned.rowCount !== new Set([projectId.toLowerCase(), secondProjectId.toLowerCase()]).size) return errorResponse('not_found', 'Project not found.', 404);
   const [firstFrom, firstTo, secondFrom, secondTo] = ['firstFrom', 'firstTo', 'secondFrom', 'secondTo'].map((name) => isoDate(url.searchParams.get(name)));
   if (!firstFrom || !firstTo || !secondFrom || !secondTo) return errorResponse('invalid_period', 'firstFrom, firstTo, secondFrom and secondTo must be dates.', 400);
   if (firstFrom > firstTo || secondFrom > secondTo) return errorResponse('invalid_period', 'A period must start before it ends.', 400);
