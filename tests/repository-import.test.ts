@@ -790,6 +790,40 @@ describe('repository import public API', () => {
     }
   }, 90_000);
 
+  it('removes the temporary directory of an interrupted import when its project is erased', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-erase-restart@example.test',
+        password: 'a-long-restart-password', birthYear: 1990,
+      });
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Erase interrupted import',
+      goal: { expectedKnowledge: 'Understand erasure.', expectedCapabilities: 'Remove derived copies.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+    heldImport = gate;
+    try {
+      const receipt = await client.importRepository(project.projectId, {
+        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main',
+      });
+      await gate.entered.promise;
+      await environment.killWorkers();
+      expect(readdirSync(tmpdir()).some((name) => name.startsWith(`mentat-repository-${receipt.workId}-`))).toBe(true);
+      // The cascade takes the import row with the project: the directory must not depend on it to be found.
+      expect(await environment.runCli(['erase', '--project', project.projectId])).toBe('Project erased.');
+      heldImport = null;
+      gate.release.resolve();
+      await environment.startWorker();
+      expect(readdirSync(tmpdir()).some((name) => name.startsWith(`mentat-repository-${receipt.workId}-`))).toBe(false);
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
+    }
+  }, 90_000);
+
   it('accepts one import for the same command sent concurrently', async () => {
     const client = clientAtCurrentAddress();
     if (!cookie) {

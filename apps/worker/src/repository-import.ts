@@ -1182,7 +1182,8 @@ export async function recoverInterruptedRepositoryImports(database: DatabaseConn
   });
   if (candidates.length === 0) return;
   const abandoned = await database.pool.query<{ id: string }>(
-    `SELECT work_id AS id FROM repository_imports WHERE status = 'cancelled' AND work_id = ANY($1::uuid[])`,
+    `SELECT work_id AS id FROM repository_imports WHERE status = 'cancelled' AND work_id = ANY($1::uuid[])
+     UNION SELECT work_id FROM repository_import_leftovers WHERE work_id = ANY($1::uuid[])`,
     [candidates],
   );
   for (const { id } of abandoned.rows) {
@@ -1198,6 +1199,7 @@ export async function recoverInterruptedRepositoryImports(database: DatabaseConn
       );
       if (lock.rows[0]?.acquired) {
         for (const name of matching) await rm(join(tmpdir(), name), { recursive: true, force: true });
+        await client.query('DELETE FROM repository_import_leftovers WHERE work_id = $1', [id]);
       }
       await client.query('COMMIT');
     } catch (error) {
