@@ -337,40 +337,47 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status !== 'pending', { timeout: 10_000 }).toBe(true);
     const roadmap = (await client.getProject(projectId)).roadmap;
     expect(roadmap?.status, JSON.stringify(roadmap)).toBe('proposed');
-    await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
-    // The pool refills in background after the approval: its jobs wait, at their first request, while the explicit preparation runs and the Tutor turn is observed.
+    // The pool refills in background after the approval: the gate is armed before it, so its jobs wait at their first request while the
+    // explicit preparation runs and the Tutor turn is observed; the finally lets them go whatever fails.
     backgroundGate.on = true;
-    // The refill has been registered before the explicit command: it comes first in the snapshot, which is why the explicit preparation is followed by its workId.
-    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
-    const prepared = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    backgroundGate.explicit.resolve(prepared.refs.workId!);
-    const explicitStatus = async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === prepared.refs.workId)?.status;
-    await expect.poll(explicitStatus, { timeout: 30_000 }).toBe('admitted');
-    const invocation = holdNextInvocation();
-    const sent = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Fammi provare' });
-    await invocation.arrived;
     try {
-      const queued = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Da leggere dopo la prova' });
-      scripts.push([{ name: 'exercise', args: { conceptId: 'node-a', intent: 'Verificare', presentation: { message: 'Prova questo esercizio.' }, knowledgeTarget: 't1', level: 1 } }]);
-      invocation.release();
-      await expect.poll(async () => (await client.getProject(projectId)).exercises?.[0]?.phase, { timeout: 10_000 }).toBe('awaiting_answer');
-      // The administration may register a refill of the pool (its job waits at the gate): the snapshot is compared once that has been committed, so that only the stop could change it.
-      let previous = '';
-      await expect.poll(async () => { const current = JSON.stringify(await client.getProject(projectId)); const quiet = current === previous; previous = current; return quiet; }, { timeout: 30_000, interval: 500 }).toBe(true);
-      const before = await client.getProject(projectId);
-      const exerciseId = before.exercises![0]!.exerciseId;
-      expect(before.conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('queued');
-      expect((await client.stopTutor(projectId, { commandId: newCommandId(), sessionId, turnId: sent.refs.turnId!, expectedActivationVersion: 1 })).result).toBe('turno già concluso');
-      expect(await client.getProject(projectId)).toEqual(before);
-      await expect(client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Aiuto durante la prova' })).rejects.toMatchObject({ code: 'conflict' });
-      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
-      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
-      await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 10_000 }).toBe('evaluated');
-      // T09: the outcome itself starts the first Tutor turn, which takes the queued message together with the outcome.
-      await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery, { timeout: 10_000 }).toBe('delivered');
-      await expect.poll(() => lastTutorRequest() ?? '', { timeout: 10_000 }).toContain('Da leggere dopo la prova');
-      await say(projectId, sessionId, 'Riprendiamo dopo l’esito');
-    } finally { invocation.release(); backgroundGate.release.resolve(); }
+      await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
+      // The refill has been registered before the explicit command: it comes first in the snapshot, which is why the explicit preparation is followed by its workId.
+      await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
+      const prepared = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+      backgroundGate.explicit.resolve(prepared.refs.workId!);
+      const explicitStatus = async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === prepared.refs.workId)?.status;
+      await expect.poll(explicitStatus, { timeout: 30_000 }).toBe('admitted');
+      const invocation = holdNextInvocation();
+      const sent = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Fammi provare' });
+      await invocation.arrived;
+      try {
+        const queued = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Da leggere dopo la prova' });
+        scripts.push([{ name: 'exercise', args: { conceptId: 'node-a', intent: 'Verificare', presentation: { message: 'Prova questo esercizio.' }, knowledgeTarget: 't1', level: 1 } }]);
+        invocation.release();
+        await expect.poll(async () => (await client.getProject(projectId)).exercises?.[0]?.phase, { timeout: 10_000 }).toBe('awaiting_answer');
+        // The administration may register a refill of the pool (its job waits at the gate): the snapshot is compared once that has been committed, so that only the stop could change it.
+        let previous = '';
+        await expect.poll(async () => { const current = JSON.stringify(await client.getProject(projectId)); const quiet = current === previous; previous = current; return quiet; }, { timeout: 30_000, interval: 500 }).toBe(true);
+        const before = await client.getProject(projectId);
+        const exerciseId = before.exercises![0]!.exerciseId;
+        expect(before.conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('queued');
+        expect((await client.stopTutor(projectId, { commandId: newCommandId(), sessionId, turnId: sent.refs.turnId!, expectedActivationVersion: 1 })).result).toBe('turno già concluso');
+        expect(await client.getProject(projectId)).toEqual(before);
+        await expect(client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Aiuto durante la prova' })).rejects.toMatchObject({ code: 'conflict' });
+        await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+        await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+        await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 10_000 }).toBe('evaluated');
+        // T09: the outcome itself starts the first Tutor turn, which takes the queued message together with the outcome.
+        await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery, { timeout: 10_000 }).toBe('delivered');
+        await expect.poll(() => lastTutorRequest() ?? '', { timeout: 10_000 }).toContain('Da leggere dopo la prova');
+        await say(projectId, sessionId, 'Riprendiamo dopo l’esito');
+      } finally { invocation.release(); }
+    } finally {
+      // A failure before the explicit preparation leaves the background jobs waiting for its id: they get one that is nobody's.
+      backgroundGate.explicit.resolve('');
+      backgroundGate.release.resolve();
+    }
   });
 
   it.each(['session', 'project'] as const)('erases queued text and ask links with its %s', async (target) => {
