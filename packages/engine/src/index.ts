@@ -213,7 +213,9 @@ export type {
 } from './elo';
 export {
   deriveRecallRating,
+  buildMemoryPolicyDefinition,
   getInitialMemorySchedulerPolicy,
+  sameMemoryPolicyDefinition,
   uncountedMemoryObservation,
   reconstructMemory,
   FSRS_ALGORITHM_VERSION,
@@ -227,6 +229,8 @@ export type {
   MemoryRating,
   MemoryReconstructionInput,
   MemoryReconstructionResult,
+  MemoryPolicyDefinition,
+  MemoryPolicyOverride,
   MemorySchedulerPolicy,
   RecallOutcome,
   RecallRatingDerivation,

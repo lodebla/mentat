@@ -222,7 +222,7 @@ export async function readCurrentReviewPlan(client: Queryable, accountId: string
  */
 export async function ensureReviewPlanInTransaction(
   client: PoolClient,
-  input: { readonly accountId: string; readonly now: Date; readonly settings: ReviewPlanSettings; readonly durationChanged?: boolean },
+  input: { readonly accountId: string; readonly now: Date; readonly settings: ReviewPlanSettings; readonly durationChanged?: boolean; readonly policyMigration?: boolean },
 ): Promise<number> {
   if (!(await client.query('SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE', [input.accountId])).rowCount) {
     return Number((await currentPlanRow(client, input.accountId))?.version ?? 0);
@@ -282,8 +282,9 @@ export async function ensureReviewPlanInTransaction(
   };
 
   const current = await currentPlanRow(client, input.accountId);
-  // A return always has a version of its own, even when its proposals equal the current ones.
-  if (!reentry?.isNew && current && current.plan_day === planDay && Number(current.budget_seconds) === budgetSeconds && current.time_zone === composed.timeZone) {
+  // A return always has a version of its own, even when its proposals equal the current ones; so does a policy migration (V14), which
+  // regenerates the day's proposals nobody started from the migrated states.
+  if (!reentry?.isNew && !input.policyMigration && current && current.plan_day === planDay && Number(current.budget_seconds) === budgetSeconds && current.time_zone === composed.timeZone) {
     const kept = await client.query<{ project_id: string; items: StoredReviewItem[] }>(
       "SELECT project_id, items FROM reviews WHERE plan_id = $1 AND status = 'proposed' ORDER BY rank", [current.id],
     );
@@ -299,7 +300,8 @@ export async function ensureReviewPlanInTransaction(
   const version = (current ? Number(current.version) : 0) + 1;
   // V09: the plans of the days of a distribution's horizon name its return; the one that opens such a day says it follows it.
   const distributionReentryId = distribution?.onDay.withinHorizon ? distribution.reentryId : null;
-  const trigger = reentry?.isNew ? 'reentry' : !current || current.plan_day !== planDay ? (distributionReentryId ? 'reentry_distribution' : 'new_day') : input.durationChanged ? 'duration_changed' : 'facts_changed';
+  const trigger = reentry?.isNew ? 'reentry' : !current || current.plan_day !== planDay ? (distributionReentryId ? 'reentry_distribution' : 'new_day')
+    : input.policyMigration ? 'policy_migration' : input.durationChanged ? 'duration_changed' : 'facts_changed';
   const planId = randomUUID();
   await client.query(
     `INSERT INTO review_plans (id, account_id, version, plan_day, time_zone, calculated_at, budget_seconds, available_seconds, rules_version, trigger, need, reentry_id)

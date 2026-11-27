@@ -73,7 +73,7 @@ export const ReviewPlanSessionSchema = Type.Object({
  * The persistent fact of one plan version for a project: its proposed targets and estimates, the budget and the zone. V07: the version
  * built at a return names it (`trigger: 'reentry'`, `reentryEventId`); facts written before V07 have neither and stay valid. V09: the
  * versions of the days a return's distribution covers name that return too, and the one opening such a day says
- * `trigger: 'reentry_distribution'`.
+ * `trigger: 'reentry_distribution'`. V14: the version a memory policy migration regenerates says `trigger: 'policy_migration'`.
  */
 export const ReviewPlanVersionedDataSchema = Type.Object({
   version: Type.Integer({ minimum: 1 }),
@@ -81,10 +81,19 @@ export const ReviewPlanVersionedDataSchema = Type.Object({
   calculatedAt: IsoDateTime,
   budgetSeconds: Type.Integer({ minimum: 0 }),
   timeZone: Type.String({ minLength: 1 }),
-  trigger: Type.Union([Type.Literal('new_day'), Type.Literal('facts_changed'), Type.Literal('duration_changed'), Type.Literal('reentry'), Type.Literal('reentry_distribution')]),
+  trigger: Type.Union([Type.Literal('new_day'), Type.Literal('facts_changed'), Type.Literal('duration_changed'), Type.Literal('reentry'), Type.Literal('reentry_distribution'), Type.Literal('policy_migration')]),
   reentryEventId: Type.Optional(Uuid),
   estimatedSeconds: Type.Integer({ minimum: 0 }),
   items: Type.Array(ReviewPlanItemSchema),
+}, { additionalProperties: false });
+
+/**
+ * V14 `memory_policy_migrated`: the project's memory moved to the FSRS policy `policyVersion`, registered by `mentat update`. The
+ * snapshots of every target revision recalculated with it refer to this fact; evidence, ratings and earlier snapshots are untouched.
+ */
+export const MemoryPolicyMigratedDataSchema = Type.Object({
+  policyVersion: Type.String({ minLength: 1 }),
+  previousPolicyVersion: Type.String({ minLength: 1 }),
 }, { additionalProperties: false });
 
 /**

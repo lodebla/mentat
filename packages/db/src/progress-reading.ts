@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { calculateProgressReading, calculateReviewReading, memoryDueEpisodes, reviewNeeds, roadmapHistory, type CheckObservation, type HistoricalPlanDay, type MemoryObservation, type ProgressReading, type ReviewReading, type RoadmapStructure, type TargetLearnedConcession, type VersionInForce } from '@mentat/engine';
 import { calculateProjectLearning, readMemoryObservations } from './learning-progress';
+import { readProjectPolicyTimeline } from './memory-policies';
 
 export interface PersonalProgressReading extends ProgressReading {
   /** Test accounts read their own dashboard, but their data never enters the real sample of §17. */
@@ -94,7 +95,9 @@ async function reviewReading(
   facts: { period: { from: string; to: string }; observations: readonly (CheckObservation & MemoryObservation)[]; versions: readonly VersionInForce[]; targetLearned: readonly TargetLearnedConcession[] },
 ): Promise<ReviewReading | null> {
   try {
-    const needs = reviewNeeds({ versions: facts.versions, dueEpisodes: await memoryDueEpisodes(facts.observations), targetLearned: facts.targetLearned, observations: facts.observations });
+    const policyAt = await readProjectPolicyTimeline(client, input.projectId);
+    const dueEpisodes = await memoryDueEpisodes(facts.observations, ({ sequence }) => policyAt(sequence));
+    const needs = reviewNeeds({ versions: facts.versions, dueEpisodes, targetLearned: facts.targetLearned, observations: facts.observations });
     // The return is the learner's: every project of the account. A start or resumption of a session is the learner's own command; an
     // effective study activity shows study resumed also in a session still active.
     // The event type is written in the statement (one of two constants), so each query matches its partial index on `project_events`.

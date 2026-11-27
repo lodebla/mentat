@@ -234,6 +234,8 @@ export const projects = pgTable(
     activationVersion: integer('activation_version').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),
+    /** V14: the FSRS policy the project's memory is computed with (set to the active one at creation, moved by its migration). */
+    memoryPolicyVersion: text('memory_policy_version').notNull().default('fsrs-v1'),
   },
   (table) => [
     check('projects_status_check', sql`${table.status} in ('creating', 'ready', 'failed')`),
@@ -1023,6 +1025,18 @@ export const projectLearningCache = pgTable('project_learning_cache', {
   projectId: uuid('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
   lastEventSeq: integer('last_event_seq').notNull(),
   learning: jsonb('learning').notNull(),
+});
+
+/** V14: the FSRS policies registered by `mentat update`, `fsrs-v1` first; the highest ordinal is the active one. */
+export const memoryPolicies = pgTable('memory_policies', {
+  version: text('version').primaryKey(),
+  ordinal: integer('ordinal').notNull().unique(),
+  previousVersion: text('previous_version'),
+  libraryVersion: text('library_version').notNull(),
+  algorithm: text('algorithm').notNull(),
+  recallRuleVersion: text('recall_rule_version').notNull(),
+  configuration: jsonb('configuration').notNull(),
+  registeredAt: timestamp('registered_at', { withTimezone: true, mode: 'date' }),
 });
 
 export const projectPretestOffers = pgTable('project_pretest_offers', {

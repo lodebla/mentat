@@ -1,6 +1,6 @@
 import { Rating } from 'ts-fsrs';
 import { describe, expect, it } from 'vitest';
-import type { MemoryObservation } from './memory';
+import { buildMemoryPolicyDefinition, getInitialMemorySchedulerPolicy, type MemoryObservation } from './memory';
 import type { RoadmapStructure, TargetLearnedConcession } from './progress';
 import type { VersionInForce } from './progress-reading';
 import { calculateReviewReading, measureNeedCoverage, measurePlanAdherence, measureReturn, memoryDueEpisodes, reviewNeeds } from './review-adherence';
@@ -157,13 +157,26 @@ describe('memoryDueEpisodes', () => {
   } as MemoryObservation);
 
   it('keeps every deadline the estimate had, with the check that followed it, and drops one the learner anticipated', async () => {
-    const episodes = await memoryDueEpisodes([observation('1', at(0), 1), observation('2', at(30), 2)]);
+    const initial = await getInitialMemorySchedulerPolicy();
+    const episodes = await memoryDueEpisodes([observation('1', at(0), 1), observation('2', at(30), 2)], () => initial);
     expect(episodes).toHaveLength(2);
     expect(episodes[0]).toMatchObject({ targetId: 'a', targetRevision: '1', nextObservationAt: at(30) });
     expect(episodes[0]!.dueAt < at(30)).toBe(true);
     expect(episodes[1]).toMatchObject({ nextObservationAt: null });
-    const anticipated = await memoryDueEpisodes([observation('1', at(0), 1), observation('2', at(0, 0.01), 2)]);
+    const anticipated = await memoryDueEpisodes([observation('1', at(0), 1), observation('2', at(0, 0.01), 2)], () => initial);
     expect(anticipated.filter(({ nextObservationAt }) => nextObservationAt !== null)).toEqual([]);
+  });
+
+  it('computes each deadline with the policy in force when its observation was recorded (V14)', async () => {
+    const initial = await getInitialMemorySchedulerPolicy();
+    const migrated = { ...(await buildMemoryPolicyDefinition({ configuration: { desiredRetention: 0.8 } })), schedulerPolicyVersion: 'fsrs-v2' };
+    const observations = [observation('1', at(0), 1), observation('2', at(30), 5)];
+    const byTime = await memoryDueEpisodes(observations, ({ sequence }) => sequence < 3 ? initial : migrated);
+    const before = await memoryDueEpisodes(observations, () => initial);
+    const after = await memoryDueEpisodes(observations, () => migrated);
+    expect(byTime[0]!.dueAt).toBe(before[0]!.dueAt);
+    expect(byTime[1]!.dueAt).toBe(after[1]!.dueAt);
+    expect(Date.parse(after[1]!.dueAt)).toBeGreaterThan(Date.parse(before[1]!.dueAt));
   });
 });
 

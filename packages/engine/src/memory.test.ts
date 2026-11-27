@@ -3,9 +3,11 @@ import { Reschedule } from 'ts-fsrs/reschedule';
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildMemoryPolicyDefinition,
   deriveRecallRating,
   getInitialMemorySchedulerPolicy,
   reconstructMemory,
+  sameMemoryPolicyDefinition,
   scoreClosedAnswer,
 } from './index.js';
 import type { MemoryObservation } from './index.js';
@@ -148,7 +150,7 @@ describe('reconstructMemory', () => {
       targetId: 'target-a',
       targetRevision: 'revision-1',
       observations: [first],
-    });
+    }, await getInitialMemorySchedulerPolicy());
 
     expect(result.memory.status).toBe('scheduled');
     expect(result.memory.card).toEqual(expected.card);
@@ -192,7 +194,7 @@ describe('reconstructMemory', () => {
       targetId: 'target-a',
       targetRevision: 'revision-1',
       observations: [...excluded, supported],
-    });
+    }, await getInitialMemorySchedulerPolicy());
 
     expect(result.memory.status).toBe('scheduled');
     expect(result.memory.supportEvidenceIds).toEqual(['current-active']);
@@ -201,7 +203,7 @@ describe('reconstructMemory', () => {
       targetId: 'target-a',
       targetRevision: 'revision-1',
       observations: excluded,
-    });
+    }, await getInitialMemorySchedulerPolicy());
     expect(unknown.memory).toMatchObject({
       status: 'unknown',
       card: null,
@@ -228,12 +230,12 @@ describe('reconstructMemory', () => {
       targetId: 'target-a',
       targetRevision: 'revision-1',
       observations: [answered],
-    });
+    }, await getInitialMemorySchedulerPolicy());
     const actual = await reconstructMemory({
       targetId: 'target-a',
       targetRevision: 'revision-1',
       observations: [unrated, answered],
-    });
+    }, await getInitialMemorySchedulerPolicy());
 
     expect(actual.memory).toEqual(expected.memory);
   });
@@ -303,12 +305,12 @@ describe('reconstructMemory', () => {
         targetId: 'target-a',
         targetRevision: 'revision-1',
         observations: [...history].reverse(),
-      });
+      }, await getInitialMemorySchedulerPolicy());
       const inOrder = await reconstructMemory({
         targetId: 'target-a',
         targetRevision: 'revision-1',
         observations: history,
-      });
+      }, await getInitialMemorySchedulerPolicy());
 
       expect(result.memory).toEqual(inOrder.memory);
       expect(result.memory.stability).toBe(expected.card.stability);
@@ -321,5 +323,34 @@ describe('reconstructMemory', () => {
       expect(result.memory.lastMemoryReviewAt).toBe(expected.card.lastReviewAt?.toISOString());
       expect(result.memory.supportEvidenceIds).toEqual(history.map(({ id }) => id));
     }
+  });
+});
+
+describe('memory policy (V14)', () => {
+  it('tells a change of library, configuration or rating rule from the same policy', async () => {
+    const initial = await getInitialMemorySchedulerPolicy();
+    expect(sameMemoryPolicyDefinition(await buildMemoryPolicyDefinition(), initial)).toBe(true);
+    // The stored configuration, read back as JSON with its keys in another order, is still the same policy.
+    const reordered = { ...initial, configuration: JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(initial.configuration).reverse()))) as typeof initial.configuration };
+    expect(sameMemoryPolicyDefinition(reordered, initial)).toBe(true);
+    expect(sameMemoryPolicyDefinition(await buildMemoryPolicyDefinition({ libraryVersion: '6.0.1' }), initial)).toBe(false);
+    expect(sameMemoryPolicyDefinition(await buildMemoryPolicyDefinition({ recallRuleVersion: 'recall-rating-v2' }), initial)).toBe(false);
+    const lower = await buildMemoryPolicyDefinition({ configuration: { desiredRetention: 0.8 } });
+    expect(sameMemoryPolicyDefinition(lower, initial)).toBe(false);
+    expect(lower.configuration.desiredRetention).toEqual({ 1: 0.8, 2: 0.8, 3: 0.8, 4: 0.8 });
+  });
+
+  it('reconstructs with the stored configuration of the policy, and a lower desired retention spaces the reviews', async () => {
+    const initial = await getInitialMemorySchedulerPolicy();
+    const stored = JSON.parse(JSON.stringify(initial)) as typeof initial;
+    const input = { targetId: 'target-a', targetRevision: 'revision-1', observations: [observation({ id: 'first', sequence: 1 }), observation({ id: 'second', answeredAt: '2026-01-04T12:00:00.000Z', recordedAt: '2026-01-04T12:00:00.000Z', sequence: 2 })] };
+    expect((await reconstructMemory(input, stored)).memory).toEqual((await reconstructMemory(input, initial)).memory);
+    const lower = { ...(await buildMemoryPolicyDefinition({ configuration: { desiredRetention: 0.8 } })), schedulerPolicyVersion: 'fsrs-v2' };
+    const migrated = await reconstructMemory(input, lower);
+    const before = await reconstructMemory(input, initial);
+    expect(migrated.memory.schedulerPolicyVersion).toBe('fsrs-v2');
+    expect(migrated.policy).toBe(lower);
+    expect(Date.parse(migrated.memory.dueAt!)).toBeGreaterThan(Date.parse(before.memory.dueAt!));
+    expect(deriveRecallRating({ memoryMeasurement: 'recall', verdict: 'pass', ruleVersion: 'recall-rating-v2' })).toMatchObject({ rating: Rating.Good, ruleVersion: 'recall-rating-v2' });
   });
 });

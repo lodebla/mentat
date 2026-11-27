@@ -20,7 +20,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { AcceptedReceipt } from '../packages/contract/src/index';
+import type { AcceptedReceipt, ReviewPlanSession } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -156,8 +156,8 @@ async function signIn(learner: Learner): Promise<void> {
   await learner.client.login({ identifier: learner.email, password: PASSWORD });
 }
 async function restart(options?: { memoryPolicy?: MemoryPolicyOverride }): Promise<void> {
-  // IPOTESI: opzione del harness `memoryPolicy` (vedi intestazione).
-  await (environment.restart as (options?: object) => Promise<void>)(options);
+  // The harness option `memoryPolicy` (V14): a build with that library, configuration or rule, until another replaces it.
+  await environment.restart(options);
   adminJar.cookie = '';
   admin = new MentatClient({ baseUrl: environment.baseUrl!, fetch: fetchWith(adminJar) });
   await admin.login({ identifier: ADMIN_EMAIL, password: PASSWORD });
@@ -166,6 +166,47 @@ async function restart(options?: { memoryPolicy?: MemoryPolicyOverride }): Promi
 async function travelTo(instant: number): Promise<void> {
   now = new Date(instant);
   await restart();
+}
+
+interface DayThree {
+  readonly startedSession: ReviewPlanSession;
+  readonly evidenceBefore: Map<string, unknown[]>;
+  readonly readingBefore: Map<string, unknown>;
+  readonly exportBefore: (id: string) => Record<string, unknown>[];
+}
+let dayThreeOnce: Promise<DayThree> | null = null;
+/**
+ * Day 3, before any migration (shared by both tests, run once whichever runs first): Ada starts a review in her first project and leaves
+ * its first trial open (shown, unanswered); the rest stays proposed. The facts read here fill `before`.
+ */
+function dayThree(): Promise<DayThree> {
+  dayThreeOnce ??= (async () => {
+    const [ada, bruno] = learners as [Learner, Learner];
+    const [adaStarted] = ada.projectIds as [string, string];
+    await travelTo(DAY0 + 3 * DAY);
+    await ada.client.setReviewDuration({ commandId: newCommandId(), minutes: 10 });
+    const planBefore = await ada.client.getReviewPlan();
+    // IPOTESI: al terzo giorno entrambi i progetti di Ada hanno review proposte.
+    expect(planBefore.projects.length).toBe(2);
+    await ada.client.startReview(adaStarted, { commandId: newCommandId(), expectedPlanVersion: planBefore.version });
+    await expect.poll(async () => ((await ada.client.getProject(adaStarted)).exercises ?? []).some(({ phase }) => phase === 'awaiting_answer'), { timeout: 60_000 }).toBe(true);
+    const startedSession = (await ada.client.getReviewPlan()).sessions.find(({ projectId }) => projectId === adaStarted)!;
+    expect(startedSession.status).toBe('active');
+    await bruno.client.getReviewPlan();
+
+    const evidenceBefore = new Map<string, unknown[]>();
+    const readingBefore = new Map<string, unknown>();
+    for (const { learner, projectId } of allProjects()) {
+      const seq = await lastSeq(learner, projectId);
+      before.set(projectId, { seq, memory: await memoryAt(learner, projectId, seq), history: await historyOf(learner, projectId) });
+      evidenceBefore.set(projectId, await evidenceFacts(learner, projectId));
+      const reading = await getJson<{ measures: unknown; retention: unknown }>(`/api/projects/${projectId}/progress-reading`, learner.jar);
+      readingBefore.set(projectId, { measures: reading.measures, retention: reading.retention });
+      for (const entry of before.get(projectId)!.memory) expect(entry.policy).toMatchObject({ schedulerPolicyVersion: 'fsrs-v1', libraryVersion: '6.0.0', recallRuleVersion: 'recall-rating-v1' });
+    }
+    return { startedSession, evidenceBefore, readingBefore, exportBefore: await exportOf(ada) };
+  })();
+  return dayThreeOnce;
 }
 
 async function historyOf(learner: Learner, projectId: string): Promise<HistoryEvent[]> {
@@ -260,31 +301,9 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
   });
 
   it('cambio di configurazione: nuova policy esplicita, ricostruzione per progetto, istantanee all’evento, solo i piani non iniziati rigenerati', async () => {
-    const [ada, bruno] = learners as [Learner, Learner];
+    const [ada] = learners as [Learner, Learner];
     const [adaStarted, adaOther] = ada.projectIds as [string, string];
-    // Day 3: Ada starts a review in her first project and leaves its first trial open (shown, unanswered); the rest stays proposed.
-    await travelTo(DAY0 + 3 * DAY);
-    await ada.client.setReviewDuration({ commandId: newCommandId(), minutes: 10 });
-    const planBefore = await ada.client.getReviewPlan();
-    // IPOTESI: al terzo giorno entrambi i progetti di Ada hanno review proposte.
-    expect(planBefore.projects.length).toBe(2);
-    await ada.client.startReview(adaStarted, { commandId: newCommandId(), expectedPlanVersion: planBefore.version });
-    await expect.poll(async () => ((await ada.client.getProject(adaStarted)).exercises ?? []).some(({ phase }) => phase === 'awaiting_answer'), { timeout: 60_000 }).toBe(true);
-    const startedSession = (await ada.client.getReviewPlan()).sessions.find(({ projectId }) => projectId === adaStarted)!;
-    expect(startedSession.status).toBe('active');
-    await bruno.client.getReviewPlan();
-
-    const evidenceBefore = new Map<string, unknown[]>();
-    const readingBefore = new Map<string, unknown>();
-    for (const { learner, projectId } of allProjects()) {
-      const seq = await lastSeq(learner, projectId);
-      before.set(projectId, { seq, memory: await memoryAt(learner, projectId, seq), history: await historyOf(learner, projectId) });
-      evidenceBefore.set(projectId, await evidenceFacts(learner, projectId));
-      const reading = await getJson<{ measures: unknown; retention: unknown }>(`/api/projects/${projectId}/progress-reading`, learner.jar);
-      readingBefore.set(projectId, { measures: reading.measures, retention: reading.retention });
-      for (const entry of before.get(projectId)!.memory) expect(entry.policy).toMatchObject({ schedulerPolicyVersion: 'fsrs-v1', libraryVersion: '6.0.0', recallRuleVersion: 'recall-rating-v1' });
-    }
-    const exportBefore = await exportOf(ada);
+    const { startedSession, evidenceBefore, readingBefore, exportBefore } = await dayThree();
 
     // An ordinary restart and an update with the same build reinterpret nothing.
     await restart();
@@ -352,7 +371,8 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
     for (const id of ['review_plans', 'memory_snapshots', 'evidences', 'review_budgets']) expect(exportAfter(id), id).toEqual(expect.arrayContaining(exportBefore(id)));
     const policies = exportAfter('review_policies');
     expect(policies.map((policy) => policy.schedulerPolicyVersion).sort()).toEqual(['fsrs-v1', version].sort());
-    expect(policies.find((policy) => policy.schedulerPolicyVersion === version)).toMatchObject({ configuration: { desiredRetention: 0.8 } });
+    // ts-fsrs stores the desired retention by grade: 0.8 for each of the four.
+    expect(policies.find((policy) => policy.schedulerPolicyVersion === version)).toMatchObject({ configuration: { desiredRetention: { 1: 0.8, 2: 0.8, 3: 0.8, 4: 0.8 } } });
     // One product policy: every current snapshot is on the new one, none left on the old.
     for (const { learner, projectId } of allProjects()) {
       for (const entry of await memoryAt(learner, projectId, await lastSeq(learner, projectId))) expect(entry.policy.schedulerPolicyVersion).toBe(version);
@@ -365,6 +385,11 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
   }, 1_500_000);
 
   it('patch di libreria e nuova regola del rating: nuove versioni esplicite; interruzione e ripresa senza progetti a metà né duplicati', async () => {
+    await dayThree();
+    // Run alone, the configuration change of the first test is registered first, so the next build differs by the library patch only.
+    await restart({ memoryPolicy: { configuration: { desiredRetention: 0.8 } } });
+    const configuration = await update();
+    if (configuration.memoryPolicy.status === 'registered') await waitForMigration(configuration.memoryPolicy.version);
     // A patch of the library alone is an effective change. The worker is stopped so the update only queues the rebuild.
     await restart({ memoryPolicy: { configuration: { desiredRetention: 0.8 }, libraryVersion: '6.0.1' } });
     await environment.stopWorkersGracefully();

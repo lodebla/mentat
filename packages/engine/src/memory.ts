@@ -15,16 +15,22 @@ export type RecallVerdict = ExerciseScoringOutcome | 'dont_know' | 'empty' | 'of
 export interface DeriveRecallRatingInput {
   readonly memoryMeasurement: ExerciseItem['memoryMeasurement'];
   readonly verdict: RecallVerdict;
+  /** V14: the rule version of the policy in force for the project (its `recallRuleVersion`); the build's own rule when absent. */
+  readonly ruleVersion?: string;
 }
 
 export type RecallRatingDerivation =
-  | { readonly recallOutcome: 'success'; readonly rating: typeof Rating.Good; readonly ruleVersion: typeof RECALL_RULE_VERSION }
-  | { readonly recallOutcome: 'failure'; readonly rating: typeof Rating.Again; readonly ruleVersion: typeof RECALL_RULE_VERSION }
-  | { readonly recallOutcome: 'not_measured'; readonly rating: null; readonly ruleVersion: typeof RECALL_RULE_VERSION };
+  | { readonly recallOutcome: 'success'; readonly rating: typeof Rating.Good; readonly ruleVersion: string }
+  | { readonly recallOutcome: 'failure'; readonly rating: typeof Rating.Again; readonly ruleVersion: string }
+  | { readonly recallOutcome: 'not_measured'; readonly rating: null; readonly ruleVersion: string };
 
+/**
+ * The rating of a new observation, recorded with it and never derived again: a later rule only rates the answers given under it (V14).
+ * The build carries one classification; `ruleVersion` is the version that names it in the policy in force.
+ */
 export function deriveRecallRating(input: DeriveRecallRatingInput): RecallRatingDerivation {
   const { memoryMeasurement, verdict } = input;
-  const ruleVersion = RECALL_RULE_VERSION;
+  const ruleVersion = input.ruleVersion ?? RECALL_RULE_VERSION;
 
   if (memoryMeasurement === 'none' || verdict === 'empty' || verdict === 'off_topic') {
     return { recallOutcome: 'not_measured', rating: null, ruleVersion };
@@ -71,16 +77,33 @@ export type ReconstructedMemoryState =
       readonly stabilityFast: number;
       readonly difficulty: number;
       readonly lastMemoryReviewAt: string;
-      readonly schedulerPolicyVersion: typeof INITIAL_MEMORY_SCHEDULER_POLICY_VERSION;
+      readonly schedulerPolicyVersion: string;
       readonly supportEvidenceIds: readonly string[];
     };
 
+/**
+ * The FSRS policy a memory state was computed with: its explicit version (`fsrs-v1`, then one per change registered by `mentat update`,
+ * V14), the library, the algorithm, the rule that rates the observations and the complete scheduler configuration.
+ */
 export interface MemorySchedulerPolicy {
-  readonly schedulerPolicyVersion: typeof INITIAL_MEMORY_SCHEDULER_POLICY_VERSION;
-  readonly libraryVersion: typeof FSRS_LIBRARY_VERSION;
+  readonly schedulerPolicyVersion: string;
+  readonly libraryVersion: string;
   readonly algorithm: typeof FSRS_ALGORITHM_VERSION;
-  readonly recallRuleVersion: typeof RECALL_RULE_VERSION;
+  readonly recallRuleVersion: string;
   readonly configuration: FsrsScheduler<'FSRS-7'>['config'];
+}
+
+/** What a build applies, before `mentat update` gives it a version (V14). */
+export type MemoryPolicyDefinition = Omit<MemorySchedulerPolicy, 'schedulerPolicyVersion'>;
+
+/**
+ * V14, test environments only: a build with another library, configuration or rating rule, as a change to them would produce. The
+ * library and the rule are their names (one implementation of each is in the build); the configuration enters the scheduler.
+ */
+export interface MemoryPolicyOverride {
+  readonly libraryVersion?: string;
+  readonly recallRuleVersion?: string;
+  readonly configuration?: { readonly desiredRetention?: number };
 }
 
 export interface MemoryReconstructionResult {
@@ -102,18 +125,36 @@ function copySchedulerConfiguration(
   };
 }
 
-function schedulerPolicy(scheduler: FsrsScheduler<'FSRS-7'>): MemorySchedulerPolicy {
+/** The policy the build applies: the library's default scheduler, changed only by a test environment's override. */
+export async function buildMemoryPolicyDefinition(override: MemoryPolicyOverride = {}): Promise<MemoryPolicyDefinition> {
+  const desiredRetention = override.configuration?.desiredRetention;
+  const scheduler = await DefaultScheduler({ version: FSRS_ALGORITHM_VERSION, ...(desiredRetention === undefined ? {} : { desiredRetention }) });
   return {
-    schedulerPolicyVersion: INITIAL_MEMORY_SCHEDULER_POLICY_VERSION,
-    libraryVersion: FSRS_LIBRARY_VERSION,
+    libraryVersion: override.libraryVersion ?? FSRS_LIBRARY_VERSION,
     algorithm: FSRS_ALGORITHM_VERSION,
-    recallRuleVersion: RECALL_RULE_VERSION,
+    recallRuleVersion: override.recallRuleVersion ?? RECALL_RULE_VERSION,
     configuration: copySchedulerConfiguration(scheduler.config),
   };
 }
 
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([left], [right]) => left.localeCompare(right)).map(([key, entry]) => [key, canonical(entry)]));
+  }
+  return value;
+}
+
+/** Whether two definitions are the same policy: same library (a patch included), algorithm, rating rule and complete configuration. */
+export function sameMemoryPolicyDefinition(left: MemoryPolicyDefinition, right: MemoryPolicyDefinition): boolean {
+  const key = (definition: MemoryPolicyDefinition) => JSON.stringify(canonical({
+    libraryVersion: definition.libraryVersion, algorithm: definition.algorithm, recallRuleVersion: definition.recallRuleVersion, configuration: definition.configuration,
+  }));
+  return key(left) === key(right);
+}
+
 export async function getInitialMemorySchedulerPolicy(): Promise<MemorySchedulerPolicy> {
-  return schedulerPolicy(await DefaultScheduler({ version: FSRS_ALGORITHM_VERSION }));
+  return { schedulerPolicyVersion: INITIAL_MEMORY_SCHEDULER_POLICY_VERSION, ...await buildMemoryPolicyDefinition() };
 }
 
 function compareMemoryObservations(left: MemoryObservation, right: MemoryObservation): number {
@@ -155,11 +196,15 @@ export function uncountedMemoryObservation(observation: MemoryObservation): 'inv
   return observation.afterClarification ? 'after_clarification' : 'not_measured';
 }
 
+/**
+ * The single reconstruction path (V01): the memory of a target revision rebuilt from all its usable observations, in answer order, with
+ * the policy in force for the project. A policy migration (V14) runs this same path with the new policy, nothing incremental.
+ */
 export async function reconstructMemory(
   input: MemoryReconstructionInput,
+  policy: MemorySchedulerPolicy,
 ): Promise<MemoryReconstructionResult> {
-  const scheduler = await DefaultScheduler({ version: FSRS_ALGORITHM_VERSION });
-  const policy = schedulerPolicy(scheduler);
+  const scheduler = await DefaultScheduler({ ...copySchedulerConfiguration(policy.configuration), version: policy.algorithm });
   const observations = input.observations
     .filter((observation): observation is RatedMemoryObservation =>
       isUsableObservation(observation, input.targetId, input.targetRevision))
@@ -196,7 +241,7 @@ export async function reconstructMemory(
       stabilityFast: card.stabilityFast,
       difficulty: card.difficulty,
       lastMemoryReviewAt: card.lastReviewAt.toISOString(),
-      schedulerPolicyVersion: INITIAL_MEMORY_SCHEDULER_POLICY_VERSION,
+      schedulerPolicyVersion: policy.schedulerPolicyVersion,
       supportEvidenceIds: observations.map(({ id }) => id),
     },
     policy,

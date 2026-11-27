@@ -19,8 +19,10 @@ export async function GET(request: Request, context: { params: Promise<{ project
   const atSeqText = new URL(request.url).searchParams.get('atSeq');
   const atSeq = atSeqText === null ? Number.NaN : Number(atSeqText);
   if (!Number.isSafeInteger(atSeq) || atSeq < 0) return errorResponse('invalid_request', 'atSeq must be a non-negative sequence.', 400);
-  const owned = await runtimeState.database.pool.query<{ last_seq: number }>(
-    'SELECT (SELECT COALESCE(max(seq), 0) FROM project_events WHERE project_id = projects.id) AS last_seq FROM projects WHERE id::text = $1 AND account_id = $2',
+  const owned = await runtimeState.database.pool.query<{ last_seq: number; scheduler_policy_version: string; library_version: string; recall_rule_version: string }>(
+    `SELECT (SELECT COALESCE(max(seq), 0) FROM project_events WHERE project_id = projects.id) AS last_seq,
+            m.version AS scheduler_policy_version, m.library_version, m.recall_rule_version
+     FROM projects JOIN memory_policies m ON m.version = projects.memory_policy_version WHERE projects.id::text = $1 AND projects.account_id = $2`,
     [projectId, session.accountId],
   );
   const project = owned.rows[0];
@@ -35,6 +37,8 @@ export async function GET(request: Request, context: { params: Promise<{ project
   return jsonResponse({
     projectId,
     atSeq,
+    // V14: the FSRS policy the project's memory is computed with now (the snapshots name the one of their own time).
+    currentPolicy: { schedulerPolicyVersion: project.scheduler_policy_version, libraryVersion: project.library_version, recallRuleVersion: project.recall_rule_version },
     memory: snapshots.rows.map((row) => ({ targetId: row.target_id, targetRevision: row.target_revision, eventId: row.event_id, eventSeq: Number(row.event_seq), memory: row.memory, policy: row.policy })),
   });
 }

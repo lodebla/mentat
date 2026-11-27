@@ -1,4 +1,4 @@
-import { reconstructMemory, type MemoryObservation } from './memory';
+import { reconstructMemory, type MemoryObservation, type MemorySchedulerPolicy } from './memory';
 import type { TargetLearnedConcession } from './progress';
 import type { VersionInForce } from './progress-reading';
 
@@ -151,10 +151,11 @@ export interface DueEpisode {
 }
 
 /**
- * The FSRS deadlines the memory of each target had over time: after every valid memory observation, the estimate as it stood then. A
+ * The FSRS deadlines the memory of each target had over time: after every valid memory observation, the estimate as it stood then,
+ * with the policy in force when the observation was recorded (`policyOf`, V14: a later policy never rewrites a past deadline). A
  * deadline the learner anticipated (the next observation came before it) never became a need.
  */
-export async function memoryDueEpisodes(observations: readonly MemoryObservation[]): Promise<DueEpisode[]> {
+export async function memoryDueEpisodes(observations: readonly MemoryObservation[], policyOf: (observation: MemoryObservation) => MemorySchedulerPolicy): Promise<DueEpisode[]> {
   const byRevision = new Map<string, MemoryObservation[]>();
   for (const observation of observations) {
     if (observation.validity !== 'active' || observation.rating === null || observation.afterClarification) continue;
@@ -165,7 +166,7 @@ export async function memoryDueEpisodes(observations: readonly MemoryObservation
   for (const group of byRevision.values()) {
     const ordered = [...group].sort((left, right) => Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.sequence - right.sequence);
     for (const [index, observation] of ordered.entries()) {
-      const { memory } = await reconstructMemory({ targetId: observation.targetId, targetRevision: observation.targetRevision, observations: ordered.slice(0, index + 1) });
+      const { memory } = await reconstructMemory({ targetId: observation.targetId, targetRevision: observation.targetRevision, observations: ordered.slice(0, index + 1) }, policyOf(observation));
       if (memory.status !== 'scheduled') continue;
       const next = ordered[index + 1]?.answeredAt ?? null;
       if (next !== null && Date.parse(next) < Date.parse(memory.dueAt)) continue;

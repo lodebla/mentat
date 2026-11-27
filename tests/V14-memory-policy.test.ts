@@ -1,0 +1,79 @@
+// V14 at the database boundary: the registry starts with the policy every existing snapshot names, `mentat update` registers a build's
+// change once, and a project's migration is one transaction that a second run leaves as it is. The whole flow through the API, the
+// worker and the plans is in tests/V14-acceptance.test.ts.
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildMemoryPolicyDefinition, getInitialMemorySchedulerPolicy, type MemoryPolicyOverride } from '../packages/engine/src/index';
+import { buildMemoryPolicy, createDatabase, migrateProjectMemoryPolicy, readActiveMemoryPolicy, readMemoryPolicyStatus, registerMemoryPolicy, type DatabaseConnection } from '../packages/db/src/index';
+import { createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+
+const NOW = new Date('2026-07-06T07:00:00.000Z');
+const SETTINGS = { defaultBudgetSeconds: 600 };
+let environment: TestEnvironment;
+let database: DatabaseConnection;
+
+async function register(override: MemoryPolicyOverride) {
+  const client = await database.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const registration = await registerMemoryPolicy(client, await buildMemoryPolicyDefinition(override), NOW);
+    await client.query('COMMIT');
+    return registration;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function project(): Promise<string> {
+  const accountId = randomUUID();
+  const projectId = randomUUID();
+  await database.pool.query('INSERT INTO accounts (id, email, password_hash, created_at) VALUES ($1, $2, $3, $4)', [accountId, `${accountId}@example.test`, 'not-a-hash', NOW]);
+  await database.pool.query("INSERT INTO projects (id, account_id, topic, status, created_at, updated_at) VALUES ($1, $2, 'Join v14', 'ready', $3, $3)", [projectId, accountId, NOW]);
+  return projectId;
+}
+
+describe('V14: registro delle policy FSRS e migrazione per progetto', () => {
+  beforeAll(async () => {
+    environment = await createTestEnvironment({ startWeb: false, startWorker: false });
+    database = createDatabase(environment.databaseUrl, 2);
+  }, 120_000);
+
+  afterAll(async () => {
+    await database?.pool.end();
+    await environment?.close();
+  });
+
+  it('fsrs-v1 è la policy di default della libreria, la stessa delle istantanee già scritte; la build di produzione non cambia nulla', async () => {
+    const initial = await getInitialMemorySchedulerPolicy();
+    expect(await readActiveMemoryPolicy(database.pool)).toEqual(initial);
+    // Outside the test mode the override is ignored: production has the build's policy only.
+    expect(await buildMemoryPolicy({ MENTAT_TEST_MEMORY_POLICY: JSON.stringify({ libraryVersion: '9.9.9' }) })).toEqual(await buildMemoryPolicyDefinition());
+    expect(await register({})).toMatchObject({ status: 'unchanged', version: 'fsrs-v1', rebuild: 'none' });
+    expect(JSON.parse(await environment.runCli(['update', '--json'])).memoryPolicy).toMatchObject({ status: 'unchanged', version: 'fsrs-v1', rebuild: 'none' });
+  });
+
+  it('una migrazione per progetto è atomica e ripetibile; un progetto nuovo nasce sulla policy attiva', async () => {
+    const existing = await project();
+    const registration = await register({ libraryVersion: '6.0.1' });
+    expect(registration).toMatchObject({ status: 'registered', previousVersion: 'fsrs-v1', rebuild: 'queued' });
+    expect(registration.pendingProjects).toBeGreaterThanOrEqual(1);
+    expect(await register({ libraryVersion: '6.0.1' })).toMatchObject({ status: 'unchanged', version: registration.version });
+    const created = await project();
+    const versionOf = async (projectId: string) => (await database.pool.query<{ v: string }>('SELECT memory_policy_version AS v FROM projects WHERE id = $1', [projectId])).rows[0]!.v;
+    expect(await versionOf(created)).toBe(registration.version);
+    expect(await versionOf(existing)).toBe('fsrs-v1');
+
+    expect(await migrateProjectMemoryPolicy(database.pool, { projectId: existing, now: NOW, settings: SETTINGS })).toBe('migrated');
+    expect(await migrateProjectMemoryPolicy(database.pool, { projectId: existing, now: NOW, settings: SETTINGS })).toBe('current');
+    expect(await migrateProjectMemoryPolicy(database.pool, { projectId: created, now: NOW, settings: SETTINGS })).toBe('current');
+    expect(await versionOf(existing)).toBe(registration.version);
+    const facts = await database.pool.query<{ data: unknown }>("SELECT data FROM project_events WHERE project_id = $1 AND event_type = 'memory_policy_migrated'", [existing]);
+    expect(facts.rows.map(({ data }) => data)).toEqual([{ policyVersion: registration.version, previousPolicyVersion: 'fsrs-v1' }]);
+    const status = await readMemoryPolicyStatus(database.pool);
+    expect(status.active).toBe(registration.version);
+    expect(status.policies.map(({ schedulerPolicyVersion, libraryVersion }) => [schedulerPolicyVersion, libraryVersion])).toEqual([['fsrs-v1', '6.0.0'], [registration.version, '6.0.1']]);
+  });
+});
