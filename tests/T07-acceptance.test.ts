@@ -261,7 +261,8 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       await say(projectId, sessionId, 'Ancora aiuto, per favore');
       expect((await client.getProject(projectId)).conversation!.entries.find((entry) => entry.text === 'Ancora aiuto, per favore')?.replyToEntryId).toBe(secondAsk.entryId);
       const history = await client.getProjectEventHistory(projectId, undefined, 100);
-      expect(history.events.filter((event) => event.causedBy === commands[0]!.commandId)).toHaveLength(1);
+      // The duplicate added no effect: the command caused one conversation update and, since V06, its one study activity fact.
+      expect(history.events.filter((event) => event.causedBy === commands[0]!.commandId).map((event) => event.type).sort()).toEqual(['conversation_updated', 'study_activity_recorded']);
       expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
       const erasedHistory = JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
       for (const command of commands) expect(erasedHistory).not.toContain(command.text.split('\n')[0]);

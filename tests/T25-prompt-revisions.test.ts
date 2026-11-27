@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ModelConfigurationRequest } from '../packages/contract/src/index';
-import { createDatabase, finishModelVerification, startModelVerification } from '../packages/db/src/index';
+import { createDatabase, finishModelVerification, getCurrentProviderDisclosure, startModelVerification } from '../packages/db/src/index';
 import { createImmutableModelConfiguration, MODEL_VERIFICATION_PROMPT_VERSION, REVIEWER_PROMPT_VERSION } from '../packages/llm/src/index';
 import { MentatClient } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -143,4 +143,22 @@ describe('T25 revisions of prompts and rules on stored configurations', () => {
       await database.pool.end();
     }
   });
+
+  // SUITE: a provider call keeps its role's disclosure (and so the role) locked FOR SHARE until it ends; a second worker started meanwhile
+  // must not wait for it when no role is to adopt (E15: a worker started while an evaluation is in flight never became ready).
+  it('starts a worker while another one holds a role for a provider call, when no revision is to adopt', async () => {
+    await client.configureModel(request('exercise_generator'));
+    const database = createDatabase(environment.databaseUrl);
+    const holder = await database.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      expect(await getCurrentProviderDisclosure(holder, 'exercise_generator', true)).not.toBeNull();
+      await environment.startWorker();
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+      await environment.killWorkers();
+      await database.pool.end();
+    }
+  }, 180_000);
 });
