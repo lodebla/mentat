@@ -35,7 +35,8 @@ it('ends the telemetry deletion stream once its session is revoked', async () =>
     const response = await fetch(`${environment.baseUrl}/api/telemetry/sent/events`, { headers: { accept: 'text/event-stream', cookie }, signal: controller.signal });
     expect(response.status).toBe(200);
     const reader = response.body!.getReader();
-    await database.pool.query("UPDATE sessions SET revoked_at = now() WHERE account_id = (SELECT id FROM accounts WHERE email = 'telemetry-stream@example.test')");
+    // The instance has one account: revoke its sessions without depending on how the email is stored.
+    expect((await database.pool.query('UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL')).rowCount).toBeGreaterThan(0);
     // The poll runs every second: the stream ends well before its first ping (15 s), which a stream that never checks would keep sending.
     let ended = false;
     while (!ended) ({ done: ended } = await reader.read());
