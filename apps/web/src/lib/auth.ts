@@ -152,6 +152,20 @@ export function currentSessionTokenHash(request: Request): string | null {
   const token = readCookie(request.headers.get('cookie'), sessionCookieName);
   return token ? hashSecret(token) : null;
 }
+
+/**
+ * A stream checks again, at each poll, that the session that opened it still opens its account: a revoked or expired session, a
+ * deactivated account or a required password change ends the stream as it ends any other request.
+ */
+export async function sessionStillValid(runtime: WebRuntime, tokenHash: string, accountId: string): Promise<boolean> {
+  const result = await runtime.database.pool.query(
+    `SELECT 1 FROM sessions s JOIN accounts a ON a.id = s.account_id
+     WHERE s.token_hash = $1 AND s.account_id = $2 AND s.revoked_at IS NULL
+       AND s.expires_at > $3 AND a.deactivated_at IS NULL AND NOT a.password_change_required`,
+    [tokenHash, accountId, runtime.clock.now()],
+  );
+  return result.rowCount !== 0;
+}
 export function describeUserAgent(userAgent: string | null): { readonly browser: string; readonly device: string } {
   const value = userAgent ?? '';
   const browser = /\bEdg\//i.test(value) ? 'Edge'
