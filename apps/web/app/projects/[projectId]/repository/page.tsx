@@ -20,11 +20,11 @@ export default async function RepositoryPage({ params, searchParams }: { params:
   if (resolved.error || !citation) notFound();
   const listing = citation.kind === 'directory' ? await reader.listFiles({ path }) as { entries: string[] } : null;
   return <main>
-    <a href="/">Torna ai progetti</a>
+    <a href="/" data-testid="repository-file-back">Torna ai progetti</a>
     <h1>{path}</h1>
     <p>{citation.source ? 'Allegato del progetto, in sola lettura.' : 'Copia corrente del progetto, in sola lettura.'}</p>
     {citation.targetPath && <p>Alias di {citation.targetPath}</p>}
-    {citation.content !== undefined && <NumberedCode content={citation.content} lineAnchors />}
+    {citation.content !== undefined && <NumberedCode content={citation.content} lineAnchors region={{ label: `Codice di ${path}`, testId: 'repository-file-code' }} />}
     {listing && <ul>{listing.entries.map((entry) => <li key={entry}>{entry}</li>)}</ul>}
   </main>;
 }
