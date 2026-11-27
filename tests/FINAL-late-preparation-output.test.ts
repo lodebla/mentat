@@ -38,10 +38,12 @@ const userInput = (messages: { role: string; content: unknown }[]): RoleInput =>
   const text = (typeof last === 'string' ? last : (last as { text?: string }[]).map((part) => part.text ?? '').join('')).replace(/^<dati_non_attendibili>/, '').replace(/<\/dati_non_attendibili>$/, '');
   return text.startsWith('{') ? JSON.parse(text) as RoleInput : {};
 };
+// Only a generator that received the attachment can copy its passage: the pool prepared before it writes none (the check below
+// looks for the passage anywhere in the attempts).
 const draftFor = (data: RoleInput): object => ({
   itemId: data.itemId ?? crypto.randomUUID(), knowledgeTarget: data.targetId ?? 't1', targetRevision: '1', memoryMeasurement: 'none',
   difficultyBand: data.difficultyBand ?? 'intermediate', level: data.level ?? 1, estimatedDurationSeconds: 60, version: 1, status: 'draft', type: 'multiple_choice',
-  prompt: `Negli appunti si legge che ${PASSAGE}: quanto vale il ritardo per ms = 1?`,
+  prompt: (data.attachments?.length ?? 0) > 0 ? `Negli appunti si legge che ${PASSAGE}: quanto vale il ritardo per ms = 1?` : 'Quanto vale il ritardo per ms = 1?',
   options: [{ id: 'o1', text: '2', correct: true }, { id: 'o2', text: '3', correct: false }],
 });
 
