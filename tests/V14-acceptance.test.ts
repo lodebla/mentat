@@ -303,9 +303,9 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
   });
 
   it('cambio di configurazione: nuova policy esplicita, ricostruzione per progetto, istantanee all’evento, solo i piani non iniziati rigenerati', async () => {
+    const { startedSession, evidenceBefore, readingBefore, exportBefore } = await dayThree();
     const [ada] = learners as [Learner, Learner];
     const [adaStarted, adaOther] = ada.projectIds as [string, string];
-    const { startedSession, evidenceBefore, readingBefore, exportBefore } = await dayThree();
 
     // An ordinary restart and an update with the same build reinterpret nothing.
     await restart();
