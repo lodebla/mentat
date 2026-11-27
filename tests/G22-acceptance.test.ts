@@ -275,7 +275,10 @@ async function tabTo(page: Page, testId: string): Promise<void> {
   throw new Error(`«${testId}» is not reachable with ${key} (${focusables} focusable elements): ${trail.slice(-8).join(' → ')}; dialog aperto: ${where.dialog}; fuoco: ${where.focused}; pagina: ${where.text}.`);
 }
 
-/** Every interactive node of the accessibility tree has a name, and its DOM element a `data-testid` (from I20). */
+/**
+ * Every interactive node of the accessibility tree has a name, and its DOM element a `data-testid` (from I20). The parts the browser draws
+ * inside a native control (the hour and minute fields of `<input type="time">`) cannot carry attributes: the control itself is checked.
+ */
 async function unnamedOrUntagged(page: Page): Promise<string[]> {
   const cdp = await page.context().newCDPSession(page);
   try {
@@ -284,6 +287,16 @@ async function unnamedOrUntagged(page: Page): Promise<string[]> {
     for (const node of nodes) {
       const role = node.role?.value ?? '';
       if (node.ignored || !INTERACTIVE_ROLES.has(role) || node.backendDOMNodeId === undefined) continue;
+      const { object } = await cdp.send('DOM.resolveNode', { backendNodeId: node.backendDOMNodeId }) as { object: { objectId?: string } };
+      const { result } = await cdp.send('Runtime.callFunctionOn', {
+        objectId: object.objectId!, returnByValue: true,
+        functionDeclaration: 'function () { const root = this.getRootNode(); const host = root instanceof ShadowRoot ? root.host : null; return host && /^(INPUT|SELECT|TEXTAREA)$/.test(host.tagName) ? { tag: host.tagName.toLowerCase(), testId: host.getAttribute("data-testid"), name: host.getAttribute("aria-label") ?? host.labels?.[0]?.textContent ?? "" } : null; }',
+      }) as { result: { value: { tag: string; testId: string | null; name: string } | null } };
+      if (result.value) {
+        const control = result.value;
+        if (!control.name.trim() || !control.testId) problems.push(`${role} dentro <${control.tag}> «${control.name}» testid=${control.testId ?? '—'}`);
+        continue;
+      }
       const { node: element } = await cdp.send('DOM.describeNode', { backendNodeId: node.backendDOMNodeId }) as { node: { attributes?: string[]; localName: string } };
       const attributes = element.attributes ?? [];
       const testId = attributes[attributes.indexOf('data-testid') + 1];
