@@ -183,7 +183,9 @@ describe('T03: read budget, technical timings, isolation', () => {
     const history = await client.getProjectEventHistory(projectId, undefined, 100);
     const added = history.events.filter((event) => !beforeHistory.events.some((previous) => previous.seq === event.seq));
     expect(added.length).toBeGreaterThan(0);
-    expect(added.every((event) => event.type === 'conversation_updated')).toBe(true);
+    // The rejected turns add only conversation updates; the learner's message itself records its one study activity (V06).
+    expect(added.filter((event) => event.type === 'study_activity_recorded').map((event) => event.causedBy)).toEqual([receipt.commandId]);
+    expect(added.every((event) => event.type === 'conversation_updated' || event.type === 'study_activity_recorded')).toBe(true);
     const database = createDatabase(environment.databaseUrl);
     try {
       const attempts = await database.pool.query<{ rejection_reason: string | null; model_config_id: string }>('SELECT rejection_reason, model_config_id FROM provider_attempts WHERE tutor_turn_id=$1 ORDER BY attempt_number', [receipt.refs.turnId]);
