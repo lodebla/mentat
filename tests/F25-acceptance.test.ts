@@ -119,7 +119,7 @@ async function sql(statement: string, params: unknown[] = []): Promise<void> {
 
 /** A worker process outside the harness, with the harness environment changed as asked. */
 function workerProcess(overrides: Record<string, string>): { child: ChildProcess; output: () => string } {
-  const env = { ...process.env, DATABASE_URL: environment.databaseUrl, MENTAT_MASTER_KEY_FILE: environment.masterKeyFile, MENTAT_EXPORT_DIR: environment.exportDirectory,
+  const env: NodeJS.ProcessEnv = { ...process.env, DATABASE_URL: environment.databaseUrl, MENTAT_MASTER_KEY_FILE: environment.masterKeyFile, MENTAT_EXPORT_DIR: environment.exportDirectory,
     MENTAT_TEST_MODE: '1', MENTAT_TEST_NOW: new Date(nowMs).toISOString(), MENTAT_DEPLOYMENT_MODE: 'self-hosted', ...overrides };
   if (!('MENTAT_BUILD_INFO_FILE' in overrides)) {
     const buildFile = join(mkdtempSync(join(tmpdir(), 'f25-build-')), 'build-info.json');
@@ -164,12 +164,18 @@ describe('F25 acceptance: salute e stato operativo aggregati, classi di stato, g
     // A learner with individual facts: a project, its topic, an export.
     ada.accountId = (await admin.client.createAccount({ email: ada.email, password: PASSWORD, birthYear: 1995 })).accountId;
     await login(ada);
+    browser = await chromium.launch();
+  }, 300_000);
+
+  // A learner with individual facts: a project, its topic, an export. Prepared by the first test that runs (expect.poll is not allowed
+  // in a hook).
+  let learnerPrepared: Promise<void> | undefined;
+  const prepareLearner = (): Promise<void> => learnerPrepared ??= (async () => {
     const { projectId } = await ada.client.createProject({ commandId: newCommandId(), topic: TOPIC_MARKER, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
     await expect.poll(async () => (await ada.client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
     const exportReceipt = await ada.client.requestDataExport({ commandId: newCommandId() });
     learnerFacts.push(ada.email, ada.accountId, projectId, TOPIC_MARKER, JSON.stringify(exportReceipt).match(/[0-9a-f]{8}-[0-9a-f-]{27}/)?.[0] ?? ada.accountId);
-    browser = await chromium.launch();
-  }, 300_000);
+  })();
 
   afterAll(async () => {
     await browser?.close();
@@ -178,6 +184,7 @@ describe('F25 acceptance: salute e stato operativo aggregati, classi di stato, g
   });
 
   it('health, readiness e stato: database, schema, heartbeat, code, falliti, provider per ruolo, verifica, ultimo errore, chiave, build, capacità; nulla di individuale', async () => {
+    await prepareLearner();
     const health = await call(null, '/health');
     expect(health.status).toBe(200);
     expect((await call(null, '/ready')).status).toBe(200);
@@ -250,6 +257,7 @@ describe('F25 acceptance: salute e stato operativo aggregati, classi di stato, g
   }, 600_000);
 
   it('heartbeat scaduto, worker fermo e recupero; schema incompatibile; chiave assente con motivo e ripristino dalla CLI', async () => {
+    await prepareLearner();
     // Heartbeat expired: a crashed worker leaves its row; 31 s later on the instance clock it is stale.
     await environment.killWorkers();
     nowMs += 31_000;
@@ -317,6 +325,7 @@ describe('F25 acceptance: salute e stato operativo aggregati, classi di stato, g
   }, 900_000);
 
   it('errori fatali chiari, attesa con backoff sul database, riavvio Compose; documentazione degli stati e dei prerequisiti', async () => {
+    await prepareLearner();
     // Invalid configuration: a clear fatal error, never ready.
     const badLimits = join(mkdtempSync(join(tmpdir(), 'f25-limits-')), 'limits.json');
     writeFileSync(badLimits, '{ "poolSignals": ');
@@ -393,6 +402,7 @@ describe('F25 acceptance: salute e stato operativo aggregati, classi di stato, g
   }, 600_000);
 
   it('flusso Playwright: nomi accessibili, tastiera e stati in parole senza dipendere dal colore', async () => {
+    await prepareLearner();
     // F25 (adattamento): i worker uccisi nel test precedente hanno heartbeat all'istante fisso dell'istanza, freschi finché l'orologio
     // non avanza; 31 s dopo sono scaduti e, fermato il worker vivo, nessun worker è attivo.
     nowMs += 31_000;
