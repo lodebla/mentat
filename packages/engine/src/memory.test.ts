@@ -353,4 +353,10 @@ describe('memory policy (V14)', () => {
     expect(Date.parse(migrated.memory.dueAt!)).toBeGreaterThan(Date.parse(before.memory.dueAt!));
     expect(deriveRecallRating({ memoryMeasurement: 'recall', verdict: 'pass', ruleVersion: 'recall-rating-v2' })).toMatchObject({ rating: Rating.Good, ruleVersion: 'recall-rating-v2' });
   });
+
+  it('refuses a stored configuration the library cannot apply as it is, instead of computing with another', async () => {
+    const initial = await getInitialMemorySchedulerPolicy();
+    const byGrade = { ...initial, schedulerPolicyVersion: 'fsrs-v9', configuration: { ...initial.configuration, desiredRetention: { 1: 0.8, 2: 0.9, 3: 0.9, 4: 0.9 } } };
+    await expect(reconstructMemory({ targetId: 'target-a', targetRevision: 'revision-1', observations: [observation()] }, byGrade)).rejects.toThrow(/fsrs-v9/);
+  });
 });

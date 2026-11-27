@@ -50,7 +50,9 @@ describe('V14: registro delle policy FSRS e migrazione per progetto', () => {
     const initial = await getInitialMemorySchedulerPolicy();
     expect(await readActiveMemoryPolicy(database.pool)).toEqual(initial);
     // Outside the test mode the override is ignored: production has the build's policy only.
-    expect(await buildMemoryPolicy({ MENTAT_TEST_MEMORY_POLICY: JSON.stringify({ libraryVersion: '9.9.9' }) })).toEqual(await buildMemoryPolicyDefinition());
+    const production = { ...process.env, MENTAT_TEST_MODE: '', MENTAT_TEST_MEMORY_POLICY: JSON.stringify({ libraryVersion: '9.9.9' }) };
+    expect(await buildMemoryPolicy(production)).toEqual(await buildMemoryPolicyDefinition());
+    expect(await buildMemoryPolicy({ ...production, MENTAT_TEST_MODE: '1' })).toMatchObject({ libraryVersion: '9.9.9' });
     expect(await register({})).toMatchObject({ status: 'unchanged', version: 'fsrs-v1', rebuild: 'none' });
     expect(JSON.parse(await environment.runCli(['update', '--json'])).memoryPolicy).toMatchObject({ status: 'unchanged', version: 'fsrs-v1', rebuild: 'none' });
   });

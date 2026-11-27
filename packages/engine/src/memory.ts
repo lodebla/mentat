@@ -197,6 +197,32 @@ export function uncountedMemoryObservation(observation: MemoryObservation): 'inv
 }
 
 /**
+ * The scheduler of a stored policy: its complete configuration given back to the library. A configuration the library cannot take
+ * as it is (a desired retention that differs by grade, a field it no longer has) is refused rather than computed otherwise.
+ */
+async function schedulerFor(policy: MemorySchedulerPolicy): Promise<FsrsScheduler<'FSRS-7'>> {
+  const { configuration } = policy;
+  const scheduler = await DefaultScheduler({
+    version: policy.algorithm,
+    weights: [...configuration.weights],
+    enableShortTerm: configuration.enableShortTerm,
+    desiredRetention: configuration.desiredRetention[Rating.Good],
+    learningSteps: [...configuration.learningSteps],
+    relearningSteps: [...configuration.relearningSteps],
+    graduatingInterval: configuration.graduatingInterval,
+    allowModelOverride: configuration.allowModelOverride,
+    enableFuzz: configuration.enableFuzz,
+    maximumInterval: configuration.maximumInterval,
+    clearStatsOnForget: configuration.clearStatsOnForget,
+  });
+  const same = { libraryVersion: '', algorithm: policy.algorithm, recallRuleVersion: '' };
+  if (!sameMemoryPolicyDefinition({ ...same, configuration: scheduler.config }, { ...same, configuration })) {
+    throw new Error(`The FSRS library of this build cannot apply the configuration of policy ${policy.schedulerPolicyVersion}.`);
+  }
+  return scheduler;
+}
+
+/**
  * The single reconstruction path (V01): the memory of a target revision rebuilt from all its usable observations, in answer order, with
  * the policy in force for the project. A policy migration (V14) runs this same path with the new policy, nothing incremental.
  */
@@ -204,7 +230,7 @@ export async function reconstructMemory(
   input: MemoryReconstructionInput,
   policy: MemorySchedulerPolicy,
 ): Promise<MemoryReconstructionResult> {
-  const scheduler = await DefaultScheduler({ ...copySchedulerConfiguration(policy.configuration), version: policy.algorithm });
+  const scheduler = await schedulerFor(policy);
   const observations = input.observations
     .filter((observation): observation is RatedMemoryObservation =>
       isUsableObservation(observation, input.targetId, input.targetRevision))
