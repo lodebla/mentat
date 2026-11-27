@@ -7,7 +7,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
-  applyDeletionRegister, createDatabase, otherVersionHeartbeats, readDeletionRegister, removeStaleHeartbeats, HEARTBEAT_FRESH_SECONDS,
+  applyDeletionRegister, buildMemoryPolicy, createDatabase, otherVersionHeartbeats, readDeletionRegister, registerMemoryPolicy, removeStaleHeartbeats, HEARTBEAT_FRESH_SECONDS,
   type DatabaseConnection, type DeletionRegister, type RegisterApplication,
 } from '@mentat/db';
 import { appliedMigrations, applyMigrations, compareSchema, MIGRATION_ADVISORY_LOCK } from '../../../packages/db/src/migrations';
@@ -508,7 +508,7 @@ export async function runUpdateCommand(args: readonly string[]): Promise<void> {
   const version = readBuildInfo().version;
   const volumesBefore = volumeFingerprint();
   // Serialized with `mentat restore` of the same database, after the leftovers of an interrupted restore are gone.
-  const applied = await withMaintenance(url, async () => {
+  const { applied, memoryPolicy } = await withMaintenance(url, async () => {
     const database = createDatabase(url, 1);
     try {
       const client = await database.pool.connect();
@@ -528,8 +528,11 @@ export async function runUpdateCommand(args: readonly string[]): Promise<void> {
           throw new Error(`The database schema is newer than version ${version} (${schema.unknown.join(', ')}): a downgrade goes only through \`mentat restore\` of the dump taken before the update.`);
         }
         const migrated = await applyMigrations(client, now);
+        // V14: a build whose FSRS library, configuration or rating rule differs registers a new explicit policy here, and only here;
+        // the workers rebuild every project's memory with it in the background, one project per transaction.
+        const registration = await registerMemoryPolicy(client, await buildMemoryPolicy(), now);
         await client.query('COMMIT');
-        return migrated;
+        return { applied: migrated, memoryPolicy: registration };
       } catch (error) {
         await client.query('ROLLBACK').catch(() => undefined);
         throw error;
@@ -550,10 +553,14 @@ export async function runUpdateCommand(args: readonly string[]): Promise<void> {
     // The model suite is not run here: the roles must be verified again with `mentat models verify`.
     modelsReverificationRequired: true,
     volumes: volumeState(),
+    memoryPolicy,
   };
   if (json) console.log(JSON.stringify(report));
   else {
     console.log(`Updated to ${version}: ${applied.length} migrations applied. No backup was taken by the update.`);
+    console.log(memoryPolicy.status === 'registered'
+      ? `FSRS policy ${memoryPolicy.version} registered (was ${memoryPolicy.previousVersion}): the workers rebuild the memory of ${memoryPolicy.pendingProjects} projects in the background.`
+      : `FSRS policy ${memoryPolicy.version} unchanged${memoryPolicy.pendingProjects > 0 ? `; ${memoryPolicy.pendingProjects} projects still to migrate` : ''}.`);
     console.log('Verify the model roles again (`mentat models verify`) before relying on them.');
   }
 }

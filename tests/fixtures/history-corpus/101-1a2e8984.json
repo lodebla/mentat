@@ -1,0 +1,10 @@
+{"commit":"7ead96398cd9d2835635edb8c92ee8035183300d","subject":"V14: fix migration refs, robust episodes test, lint","date":"2026-11-27","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
+ "data":{
+  "7633228456715eca":{"version":1,"planDay":"2026-01-02","calculatedAt":"2026-01-02T03:04:05.000Z","budgetSeconds":0,"timeZone":"corpus","trigger":"policy_migration","reentryEventId":"0190f3a2-7b1c-7d4e-8f00-00000000000c","estimatedSeconds":0,"items":[{"targetId":"corpus","targetRevision":"corpus","conceptId":"corpus","level":3,"reason":"due","estimatedDurationSeconds":0}]},
+  "4acaabba9e38a199":{"policyVersion":"corpus","previousPolicyVersion":"corpus"}
+ },
+ "events":[
+  {"type":"review_plan_versioned","variant":"branch-5","sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000003","causedBy":"0190f3a2-7b1c-7d4e-8f00-000000000006","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000008"},"supportDeleted":true,"data":"7633228456715eca"},
+  {"type":"memory_policy_migrated","variant":"full","sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000003","causedBy":"0190f3a2-7b1c-7d4e-8f00-000000000006","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000008"},"supportDeleted":true,"data":"4acaabba9e38a199"},
+  {"type":"memory_policy_migrated","variant":"lean","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000006"},"data":"4acaabba9e38a199"}
+ ]}

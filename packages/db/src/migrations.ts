@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client, type PoolClient } from 'pg';
+import type { MemoryPolicyDefinition } from '@mentat/engine';
+import { buildMemoryPolicy, memoryPolicyMismatch } from './memory-policies';
 
 /**
  * The schema of this build (F24): the SQL migrations shipped with it, applied in order and recorded in `mentat_schema_migrations`.
@@ -79,16 +81,24 @@ const MAX_RECONNECT_DELAY_SECONDS = 30;
 /**
  * Before a web or worker process serves: waits while the database is unreachable (F25: growing back-off 1, 2, 4… up to 30 s, each retry
  * logged without the connection URL), waits while the schema is older than this build's (the update service has not run yet, or is
- * running) and fails with `IncompatibleSchemaError` when it is newer. Checked on a connection of its own, closed before returning. A
- * server that refuses the connection (credentials, missing database) is a configuration error: thrown, not waited.
+ * running) and fails with `IncompatibleSchemaError` when it is newer. V14: with the schema current, waits too while the FSRS policy of
+ * this build (`memoryPolicy`, the build's by default) is not the active registered one: computing with another library, configuration or
+ * rule under the registered name would reinterpret the past; only `mentat update` registers it. Checked on a connection of its own,
+ * closed before returning. A server that refuses the connection (credentials, missing database) is a configuration error: thrown, not
+ * waited.
  */
-export async function waitForCompatibleSchema(connectionString: string, input: { readonly process: string; readonly pollMilliseconds?: number }): Promise<void> {
+export async function waitForCompatibleSchema(
+  connectionString: string,
+  input: { readonly process: string; readonly pollMilliseconds?: number; readonly memoryPolicy?: MemoryPolicyDefinition },
+): Promise<void> {
+  const memoryPolicy = input.memoryPolicy ?? await buildMemoryPolicy();
   let announced = false;
   let reconnectDelaySeconds = 1;
   while (true) {
     const client = new Client({ connectionString, application_name: `mentat-${input.process}-schema-check`, connectionTimeoutMillis: 10_000 });
     client.on('error', () => undefined);
     let state: SchemaState;
+    let registeredPolicy: string | null = null;
     try {
       try {
         await client.connect();
@@ -103,15 +113,18 @@ export async function waitForCompatibleSchema(connectionString: string, input: {
       }
       reconnectDelaySeconds = 1;
       state = await readSchemaState(client);
+      if (state.kind === 'current') registeredPolicy = await memoryPolicyMismatch(client, memoryPolicy);
     } finally {
       await client.end().catch(() => undefined);
     }
-    if (state.kind === 'current') return;
+    if (state.kind === 'current' && registeredPolicy === null) return;
     if (state.kind === 'newer') {
       throw new IncompatibleSchemaError(`The database schema is newer than this build (${state.unknown.join(', ')}): the ${input.process} does not serve it. Run the version that migrated it, or go back with \`mentat restore\` of the dump taken before the update.`);
     }
     if (!announced) {
-      console.log(`The database schema is older than this build (${state.missing.length} migrations missing): the ${input.process} waits for \`mentat update\`.`);
+      console.log(state.kind === 'older'
+        ? `The database schema is older than this build (${state.missing.length} migrations missing): the ${input.process} waits for \`mentat update\`.`
+        : `The FSRS policy of this build differs from the registered one (${registeredPolicy}): the ${input.process} waits for \`mentat update\` to register it.`);
       announced = true;
     }
     await delay(input.pollMilliseconds ?? 1_000);

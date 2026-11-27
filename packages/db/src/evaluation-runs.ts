@@ -8,6 +8,7 @@ import { calculateProjectLearning, orientationMetByCheck, persistProjectLearning
 import { readCurrentEloState } from './elo-state';
 import { settleAssessmentRunAfterEvaluation } from './assessment-runs';
 import { distributeReentryResiduals, type ReviewPlanSettings } from './review-plan';
+import { readProjectMemoryPolicy } from './memory-policies';
 
 /**
  * Worker side of the evaluation contract. A lease is the possession token of one acquisition of the
@@ -325,7 +326,9 @@ export async function commitEvaluation(
     const evidenceId = randomUUID();
     const flags = Array.isArray(result.detail.flags) ? result.detail.flags : [];
     const verdict = target.answer.kind === 'dont_know' ? 'dont_know' : flags.includes('empty') ? 'empty' : flags.includes('off_topic') ? 'off_topic' : result.outcome;
-    const recall = deriveRecallRating({ memoryMeasurement: target.item.memoryMeasurement, verdict });
+    // V14: the project's policy in force (under its row lock: a migration commits before or after this commit, never across it).
+    const policy = await readProjectMemoryPolicy(client, lease.projectId);
+    const recall = deriveRecallRating({ memoryMeasurement: target.item.memoryMeasurement, verdict, ruleVersion: policy.recallRuleVersion });
     // The orientation this check meets is read before the check counts: the pairing compares it with what the learner did now.
     const met = await orientationMetByCheck(client, { projectId: lease.projectId, exerciseId: lease.exerciseId, targetId: target.target_id, targetRevision: target.target_revision, level: target.item.level, now });
     // An answer given after any clarification round is practice, not proof: the flag is fixed at birth.
@@ -334,12 +337,12 @@ export async function commitEvaluation(
          (id, exercise_id, evaluation_run_id, account_id, project_id, target_id, target_revision, snapshot_id, outcome,
           criteria, detail, perceived_difficulty, answered_at, reviewer_version, closed_scorer_version, engine_version,
           policy_version, created_at, recall_outcome, fsrs_rating, recall_rule_version, scheduler_policy_version, after_clarification)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, 'fsrs-v1',
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
          EXISTS (SELECT 1 FROM exercise_clarifications WHERE exercise_id = $2))`,
       [evidenceId, lease.exerciseId, lease.runId, lease.accountId, lease.projectId, target.target_id, target.target_revision,
         target.snapshot_id, result.outcome, JSON.stringify(result.criteria), JSON.stringify(result.detail),
         job.perceivedDifficulty, job.answeredAt, result.reviewerVersion, result.closedScorerVersion, result.engineVersion,
-        result.policyVersion, now, recall.recallOutcome, recall.rating, recall.ruleVersion],
+        result.policyVersion, now, recall.recallOutcome, recall.rating, recall.ruleVersion, policy.schedulerPolicyVersion],
     );
     if (met) await recordOrientationComparison(client, { projectId: lease.projectId, evidenceId, targetId: target.target_id, targetRevision: target.target_revision, level: target.item.level, verdict, now }, met);
     await client.query(
@@ -367,7 +370,7 @@ export async function commitEvaluation(
       await client.query('UPDATE exercise_administrations SET elo_update = $2::jsonb, elo_applied_seq = $3 WHERE id = $1', [lease.exerciseId, JSON.stringify(elo), seq]);
     }
     const reconstructed = await reconstructMemory({ targetId: target.target_id, targetRevision: target.target_revision,
-      observations: await readMemoryObservations(client, lease.projectId) });
+      observations: await readMemoryObservations(client, lease.projectId) }, policy);
     await client.query(
       `INSERT INTO target_memory_states (project_id, target_id, target_revision, last_event_seq, memory, policy)
        VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb) ON CONFLICT (project_id, target_id, target_revision)

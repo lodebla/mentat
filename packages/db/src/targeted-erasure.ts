@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { appendProjectEvent } from './assessment';
 import { normalizeCitation, reconstructMemory, type RoadmapStructure } from '@mentat/engine';
 import { calculateProjectLearning, persistProjectLearning, readMemoryObservations } from './learning-progress';
+import { readProjectMemoryPolicy } from './memory-policies';
 import { eraseContentCopies } from './content-telemetry';
 import { eraseQualityAggregates } from './quality-telemetry';
 import { withdrawAccountDataExports } from './data-exports';
@@ -225,9 +226,10 @@ async function rebuildErasedMemory(client: PoolClient, projectId: string, eventI
   const roadmap = await client.query<{ proposal: RoadmapStructure }>("SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'", [projectId]);
   if (!roadmap.rows[0]) return;
   const observations = await readMemoryObservations(client, projectId);
+  const policy = await readProjectMemoryPolicy(client, projectId);
   for (const target of roadmap.rows[0].proposal.targets) {
     const result = await reconstructMemory({ targetId: target.id, targetRevision: target.revision,
-      observations });
+      observations }, policy);
     await client.query(`INSERT INTO target_memory_states (project_id, target_id, target_revision, last_event_seq, memory, policy)
       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)`, [projectId, target.id, target.revision, seq, JSON.stringify(result.memory), JSON.stringify(result.policy)]);
     await client.query(`INSERT INTO memory_snapshots (id, project_id, event_id, event_seq, target_id, target_revision, memory, policy)

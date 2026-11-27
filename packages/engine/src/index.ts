@@ -213,7 +213,9 @@ export type {
 } from './elo';
 export {
   deriveRecallRating,
+  buildMemoryPolicyDefinition,
   getInitialMemorySchedulerPolicy,
+  sameMemoryPolicyDefinition,
   uncountedMemoryObservation,
   reconstructMemory,
   FSRS_ALGORITHM_VERSION,
@@ -227,6 +229,8 @@ export type {
   MemoryRating,
   MemoryReconstructionInput,
   MemoryReconstructionResult,
+  MemoryPolicyDefinition,
+  MemoryPolicyOverride,
   MemorySchedulerPolicy,
   RecallOutcome,
   RecallRatingDerivation,
@@ -290,7 +294,7 @@ export type { PoolItemObservation, PoolSignal, PoolSignalThresholds } from './po
 export { calibrationCaseOf, compareEloPredictions, DEFAULT_MIN_CALIBRATION_SAMPLE, ELO_CALIBRATION_VERSION } from './elo-calibration';
 export type { CalibrationBand, CalibrationCase, CalibrationGroup, CalibrationReport } from './elo-calibration';
 export { calculateReviewReading, measureNeedCoverage, measurePlanAdherence, measureReturn, memoryDueEpisodes, REVIEW_READING_DEFINITIONS, reviewNeeds } from './review-adherence';
-export type { CheckObservation, CoverageReading, DueEpisode, HistoricalPlanDay, ReturnReading, ReviewMeasure, ReviewNeed, ReviewPlanDayReading, ReviewReading } from './review-adherence';
+export type { CheckObservation, CoverageReading, DueEpisode, HistoricalPlanDay, RecordedDeadline, ReturnReading, ReviewMeasure, ReviewNeed, ReviewPlanDayReading, ReviewReading } from './review-adherence';
 export { diagnosticMeasurement, DiagnosticMeasurementSchema } from './diagnostics';
 export type { DiagnosticMeasurement } from './diagnostics';
 export { TECHNICAL_RETENTION_MS } from './technical-retention';
