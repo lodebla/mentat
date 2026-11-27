@@ -32,11 +32,13 @@ export async function PUT(request: Request): Promise<Response> {
   const lock = `mentat:git-credential:${context.session.accountId}:${input.sourceId}`;
   try {
     await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [lock]);
+    // G20/FINAL: the worker reads a private import's credential by project, and a private source is keyed by its project;
+    // a project that already holds a public or `local:` source (random id) still takes the credential under its own id.
     const owner = await client.query<{ project_id: string; url: string | null }>(
       `SELECT project_id, url FROM repository_sources WHERE id = $1 AND account_id = $2
        UNION ALL
        SELECT p.id AS project_id, NULL AS url FROM projects p WHERE p.id = $1 AND p.account_id = $2
-         AND NOT EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id = p.id)
+         AND NOT EXISTS (SELECT 1 FROM repository_sources s WHERE s.id = p.id)
        LIMIT 1`,
       [input.sourceId, context.session.accountId],
     );
