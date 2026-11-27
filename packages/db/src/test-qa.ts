@@ -157,10 +157,14 @@ export async function resetTestProject(pool: Pool, input: { accountId: string; r
       counts[category] = rows;
     }
 
-    // Real spending stays: the attempts of everything removed below lose their owner and their contents, never their cost.
+    // Real spending stays: the attempts of everything removed below keep role, model, status, tokens, cost and instants, and lose their
+    // owner, every id that leads back to it (work and cycle: a Tutor turn's id) and their contents. A call still running ends into the
+    // detached row without writing contents (trigger of 0084).
     const detached = await client.query(
       `UPDATE provider_attempts SET detached_at = $4, tutor_turn_id = NULL, evaluation_run_id = NULL, exercise_preparation_work_id = NULL, artifact_id = NULL,
-         raw_output = NULL, partial_text = NULL, partial_text_at = NULL, trace = NULL, roadmap_validation_issues = NULL
+         work_id = NULL, cycle_id = NULL, simulation_id = NULL, verification_run_id = NULL,
+         raw_output = NULL, partial_text = NULL, partial_text_at = NULL, trace = NULL, roadmap_validation_issues = NULL,
+         error_message = NULL, request_capabilities = NULL, rejection_reason = NULL
        WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id = $1) OR evaluation_run_id = ANY($2::uuid[])
          OR exercise_preparation_work_id = ANY($3::uuid[]) OR artifact_id IN (SELECT id FROM static_artifacts WHERE project_id = $1)`,
       [projectId, runs, work, now]);
