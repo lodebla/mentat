@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { appendProjectEvent, buildExerciseView, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
+import { accountNow } from './test-qa';
 import type { CodeCitation } from '@mentat/contract';
 import { DEFAULT_ATTACHMENT_LIMITS, isExplicitSessionChangeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
@@ -385,7 +386,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (active.rows[0] && explicitlyMoving) await supersedeActiveTutorTurns(scope.client, projectId, now);
     // An exercise the Tutor chose is still being prepared: no ordinary turn may start before its outcome, so the message waits.
     const holdingTurn = (explicitlyMoving ? undefined : active.rows[0]) ?? (text !== undefined && !retry && await exerciseInFlight(scope.client, projectId, sessionId)
-      ? (await scope.client.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id=$1 ORDER BY started_at DESC, id LIMIT 1', [sessionId])).rows[0] : undefined);
+      ? (await scope.client.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id=$1 ORDER BY ordinal DESC LIMIT 1', [sessionId])).rows[0] : undefined);
     if (holdingTurn) {
       if (!retry && text === undefined) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: holdingTurn.id, message: 'The tutor is responding.' };
       if (text !== undefined) {
@@ -393,7 +394,8 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
         await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
         const refs = { projectId, sessionId, turnId: holdingTurn.id, entryId };
         const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
-        await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now });
+        // I23: the study activity is the learner's (pause, return, adherence): the account's time; the turn's instants stay the instance's.
+        await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now: await accountNow(scope.client, accountId, now) });
         const receipt = { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };
         await storeCommand(scope, receipt, event.seq, null);
         return { kind: 'completed', receipt, queueWorkId: null };
@@ -432,7 +434,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
     const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
     // A message to the Tutor is a didactic interaction; opening the conversation or retrying a failed turn is not.
-    if (entryId && !retry) await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now });
+    if (entryId && !retry) await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now: await accountNow(scope.client, accountId, now) });
     const receipt = text === undefined
       ? { status: 'accepted', commandId, projectId, refs, workId: turnId, seq: event.seq, acceptedAt: now.toISOString() }
       : { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };

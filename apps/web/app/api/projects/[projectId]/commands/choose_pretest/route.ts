@@ -7,6 +7,5 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request, context: { params: Promise<{ projectId: string }> }): Promise<Response> {
   return handleAssessmentCommand(request, context, ChoosePretestRequestSchema, ({ runtime: state, accountId, projectId, input, now }) =>
-    choosePretest(state.database.pool, { accountId, projectId, commandId: input.commandId, choice: input.choice, now }),
-  );
+    choosePretest(state.database.pool, { accountId, projectId, commandId: input.commandId, choice: input.choice, now }), { clock: 'learner' });
 }

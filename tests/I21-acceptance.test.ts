@@ -535,9 +535,11 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 10_000 }).toMatch(/^\{/);
       const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText())) as { values: Record<string, string> } & Record<string, unknown>;
       const shownAfter = await panel();
-      // IPOTESI (corretta per la corsa): la sequenza copiata è numerica e non supera quella mostrata dopo, perché cresce soltanto.
-      expect(Number(copied.values.seq)).toBeLessThanOrEqual(Number(shownAfter.seq));
-      for (const field of PANEL_FIELDS.filter((name) => name !== 'seq')) {
+      // IPOTESI (corretta per la corsa): le sequenze copiate sono numeriche e non superano quelle mostrate dopo, perché crescono soltanto;
+      // fra le due letture del pannello possono arrivare più eventi, quindi il valore copiato può non coincidere con nessuna delle due.
+      const sequences = ['seq', 'asOfSeq'];
+      for (const field of sequences) expect(Number(copied.values[field]), field).toBeLessThanOrEqual(Number(shownAfter[field]));
+      for (const field of PANEL_FIELDS.filter((name) => !sequences.includes(name))) {
         // IPOTESI: il JSON porta i valori del pannello con le stesse parole mostrate («non applicabile», «mancante»).
         expect([shownBefore[field], shownAfter[field]].some((shown) => shown!.includes(String(copied.values[field]))), field).toBe(true);
       }
@@ -592,6 +594,8 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       await expect.poll(() => brunoPage.page.getByTestId('qa-panel').count(), { timeout: 30_000 }).toBeGreaterThan(0);
       expect(await brunoPage.page.getByTestId('qa-simulations').count()).toBe(0);
       expect(await brunoPage.page.locator('[data-testid^="qa-simulate-"]').count()).toBe(0);
+      // I23: neither the test clock nor the project reset exists in a real account's interface.
+      for (const control of ['qa-test-clock', 'qa-advance-clock', 'qa-reset', 'qa-reset-project']) expect(await brunoPage.page.getByTestId(control).count()).toBe(0);
       // The attribute is never editable from the QA surface.
       // IPOTESI: nessun controllo nominato «di prova» nella pagina.
       expect(await brunoPage.page.getByRole('checkbox', { name: /di prova/i }).count()).toBe(0);

@@ -32,5 +32,5 @@ export async function POST(
         .catch((error: unknown) => { if (!signal.aborted) console.error('Could not write the continuity summary:', error); });
     }
     return outcome;
-  });
+  }, { clock: 'learner' });
 }

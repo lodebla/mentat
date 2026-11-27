@@ -17,6 +17,5 @@ export async function POST(
       exerciseId: input.exerciseId,
       choice: input.choice,
       now,
-    }),
-  );
+    }), { clock: 'learner' });
 }

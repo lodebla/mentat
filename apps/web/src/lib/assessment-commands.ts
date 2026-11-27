@@ -2,6 +2,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Static, TSchema } from '@sinclair/typebox';
 import type { CommandOutcome } from '@mentat/db';
 import { scoreClosedAnswer } from '@mentat/engine';
+import { learnerNow } from './account-clock';
 import { authenticatedSession } from './auth';
 import { errorResponse, jsonResponse, readJson } from './http';
 import { enqueueWork, getRuntime, type WebRuntime } from './runtime';
@@ -19,13 +20,16 @@ export interface AssessmentCommandContext<S extends TSchema> {
 
 /**
  * Shared shell of the project-scoped assessment commands: authenticate, validate the body, run the
- * single-transaction command, and enqueue only after it committed.
+ * single-transaction command, and enqueue only after it committed. I23: `clock: 'learner'` marks a command whose time is the learner's
+ * (sessions, administrations, answers, reviews, test-outs, pretests, progress): it runs at the account's time, its test clock if it has one.
+ * Every other command (attachments, retirement of an item, the Tutor's turns and their stops, retries) keeps the instance's time.
  */
 export async function handleAssessmentCommand<S extends TSchema>(
   request: Request,
   context: { params: Promise<{ projectId: string }> },
   schema: S,
   execute: (command: AssessmentCommandContext<S>) => Promise<CommandOutcome>,
+  options: { readonly clock: 'learner' | 'instance' } = { clock: 'instance' },
 ): Promise<Response> {
   const runtime = await getRuntime();
   const session = await authenticatedSession(runtime, request);
@@ -38,7 +42,8 @@ export async function handleAssessmentCommand<S extends TSchema>(
 
   let outcome: CommandOutcome;
   try {
-    outcome = await execute({ runtime, accountId: session.accountId, projectId, input: body, now: runtime.clock.now() });
+    const now = options.clock === 'learner' ? await learnerNow(runtime, session.accountId) : runtime.clock.now();
+    outcome = await execute({ runtime, accountId: session.accountId, projectId, input: body, now });
   } catch (error) {
     console.error('Assessment command failed:', error);
     return errorResponse('command_not_accepted', 'The command could not be accepted.', 503);
