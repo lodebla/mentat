@@ -157,7 +157,8 @@ export function currentSessionTokenHash(request: Request): string | null {
  * A stream checks again, at each poll, that the session that opened it still opens its account: a revoked or expired session, a
  * deactivated account or a required password change ends the stream as it ends any other request.
  */
-export async function sessionStillValid(runtime: WebRuntime, tokenHash: string, accountId: string): Promise<boolean> {
+export async function sessionStillValid(runtime: WebRuntime, tokenHash: string | null, accountId: string): Promise<boolean> {
+  if (tokenHash === null) return false;
   const result = await runtime.database.pool.query(
     `SELECT 1 FROM sessions s JOIN accounts a ON a.id = s.account_id
      WHERE s.token_hash = $1 AND s.account_id = $2 AND s.revoked_at IS NULL
