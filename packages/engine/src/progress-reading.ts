@@ -69,6 +69,8 @@ export interface ReadingObservation extends MemoryEvidence {
   readonly reviewerVersion: string | null;
   /** Model configuration of the reviewer run that produced this evidence, if a model reviewed it. */
   readonly modelConfigId: string | null;
+  /** Model configurations of the other roles that produced the exercise (generator, solver), when known. */
+  readonly producerConfigIds?: readonly (string | null)[];
   readonly policyVersion: string;
   readonly engineVersion: string;
 }
@@ -128,9 +130,12 @@ export interface MeasureContext {
   /** Copies cited by the measured exercises, not whatever copy is current when the reading is requested. */
   readonly repositorySnapshotIds?: readonly string[];
   readonly exerciseTypes: readonly string[];
+  /** Levels of the exercises administered, as written in their item, distinct from the level a target requires. */
+  readonly exerciseLevels: readonly string[];
   readonly reviewerVersions: readonly string[];
   readonly policyVersions: readonly string[];
   readonly engineVersions: readonly string[];
+  /** Configurations of every role that produced the measured evidence: Reviewer, exercise generator and solver. */
   readonly modelConfigIds: readonly string[];
 }
 
@@ -365,10 +370,11 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
     targetRevisions: [...targetRevisions.values()],
     ...(repositorySnapshotIds.length ? { repositorySnapshotIds } : {}),
     exerciseTypes: distinct(observed.map(({ exerciseType }) => exerciseType)),
+    exerciseLevels: distinct(observed.map(({ level }) => String(level))),
     reviewerVersions: distinct(observed.map(({ reviewerVersion }) => reviewerVersion)),
     policyVersions: distinct(observed.map(({ policyVersion }) => policyVersion)),
     engineVersions: distinct(observed.map(({ engineVersion }) => engineVersion)),
-    modelConfigIds: distinct(observed.map(({ modelConfigId }) => modelConfigId)),
+    modelConfigIds: distinct(observed.flatMap(({ modelConfigId, producerConfigIds }) => [modelConfigId, ...(producerConfigIds ?? [])])),
   };
 
   const measurableFrom = (definition: MeasureDefinition) => [period.from, definition.collectedSince].sort().at(-1)!;
@@ -473,10 +479,11 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
       targetRevisions: [...speedRevisions.values()],
       ...(speedSnapshots.length ? { repositorySnapshotIds: speedSnapshots } : {}),
       exerciseTypes: distinct([...context.exerciseTypes, ...counted.map(({ exerciseType }) => exerciseType)]),
+      exerciseLevels: distinct([...context.exerciseLevels, ...counted.map(({ level }) => String(level))]),
       reviewerVersions: distinct([...context.reviewerVersions, ...counted.map(({ reviewerVersion }) => reviewerVersion)]),
       policyVersions: distinct([...context.policyVersions, ...counted.map(({ policyVersion }) => policyVersion)]),
       engineVersions: distinct([...context.engineVersions, ...counted.map(({ engineVersion }) => engineVersion)]),
-      modelConfigIds: distinct([...context.modelConfigIds, ...counted.map(({ modelConfigId }) => modelConfigId)]),
+      modelConfigIds: distinct([...context.modelConfigIds, ...counted.flatMap(({ modelConfigId, producerConfigIds }) => [modelConfigId, ...(producerConfigIds ?? [])])]),
     },
     domain: input.domain, ...speed,
   };

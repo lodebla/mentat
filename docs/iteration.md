@@ -9,7 +9,7 @@ knowledge:
 # Iterazione: ciclo, letture e confronto fra periodi
 
 L’autore usa Mentat come tester e lo migliora per cicli (spec *Iterazione*, «Ciclo di iterazione»; §17). Questa pagina descrive il ciclo, la
-presentazione delle letture adottata e il confronto fra periodi (I24). I prerequisiti per aprire ad altri learner sono in
+presentazione delle letture proposta e il confronto fra periodi (I24). I prerequisiti per aprire ad altri learner sono in
 [opening-prerequisites.md](opening-prerequisites.md). Non è un sistema di gestione delle iterazioni: nessun registro, stato o comando.
 
 ## Ciclo di iterazione
@@ -32,11 +32,12 @@ distinguono problemi didattici, misure non idonee e configurazione FSRS; con un 
 Un confronto personale prima/dopo è descrittivo: non è una prova causale, non è una certificazione e un risultato positivo su un argomento
 non prova un’efficacia universale.
 
-## Presentazione scelta
+## Presentazione PROPOSTA, non ancora scelta con l’autore
 
-Presentazione adottata il 2026-11-27 sul prototipo costruito con i dati reali del prodotto (le stesse letture servite all’autore), in
-attesa che l’autore la confermi o la cambi sui propri dati: le due forme della lettura personale («In parole» e «In tabella», V10) restano
-entrambe disponibili e mostrano le stesse misure. La scelta di partenza è «In parole», con queste regole:
+Presentazione proposta dall’implementazione il 2026-11-27 sul prototipo costruito con i dati reali del prodotto (le stesse letture
+servite all’autore): non è ancora scelta con l’autore, che la confermerà o la cambierà sui propri dati. Le due forme della lettura
+personale («In parole» e «In tabella», V10) restano entrambe disponibili e mostrano le stesse misure. La forma proposta di partenza è
+«In parole», con queste regole:
 
 - **Milestone e patch:** le prime milestone storiche restano elencate («Target appresi per la prima volta») anche dopo una patch; la
   «Padronanza corrente» segue la revisione corrente, per cui un target precisato da una patch è «da riconfermare» o «in corso», mai
@@ -50,12 +51,16 @@ entrambe disponibili e mostrano le stesse misure. La scelta di partenza è «In 
 - **Guasti e costi:** un guasto tecnico senza voto è contato a parte («Guasti tecnici senza voto»), mai come risposta errata; un costo
   non noto è «non disponibile» e le chiamate senza costo noto sono contate a parte, mai sommate come zero.
 - **Confronto fra periodi:** quattro date (giorni UTC) e «Confronta»; per ogni periodo una frase legge insieme velocità e ricordo; poi
-  l’elenco «Differenze che limitano il confronto» (dominio, revisione, livello richiesto, perimetro, tipo di esercizio, versioni delle
-  definizioni, del Reviewer, delle regole, del motore, della configurazione dei modelli, copia del repository) e la frase che il confronto
-  è descrittivo, non una prova causale né una certificazione.
+  l’elenco «Differenze che limitano il confronto» (periodi dello stesso progetto che si sovrappongono, dominio, revisione, livello
+  richiesto, perimetro, tipo e livello degli esercizi somministrati, versioni delle definizioni, del Reviewer, delle regole di
+  avanzamento, del motore, configurazioni dei modelli di Reviewer, generatore e risolutore degli esercizi, copia del repository) e la
+  frase che il confronto è descrittivo, non una prova causale né una certificazione. Una nota fissa dice che i conteggi di ogni periodo
+  riflettono le evidenze valide oggi: una contestazione o una cancellazione successiva alla fine del periodo li cambia. La versione della
+  policy di memoria (V14) non è ancora una dimensione: V14 non è in `integration/mvp`. Dopo un errore il confronto precedente sparisce.
 
 API del confronto: `GET /api/projects/:id/progress-comparison?firstFrom&firstTo&secondFrom&secondTo[&secondProjectId]`, solo per il titolare
-(un altro account, amministratori compresi, riceve 404). Risponde `{ first, second, comparability: { directlyComparable, differences[] },
+(un altro account, amministratori compresi, riceve 404). Date mancanti o non valide: 400 `invalid_period`; un periodo che finisce prima di
+iniziare: 400 `inverted_period`; un periodo più lungo del massimo: 400 `unsupported_period`. Risponde `{ first, second, comparability: { directlyComparable, differences[] },
 interpretation }`: `first` e `second` sono le letture personali di `GET /api/projects/:id/progress-reading` sui due periodi, con `projectId`,
 `domain` e `readTogether { velocity, recall }`; ogni differenza ha `dimension`, i valori dei due periodi e il testo. Il confronto
 (`compareProgressReadings` in `packages/engine`) legge il contesto conservato dalle letture e non ricalcola nessuna misura.

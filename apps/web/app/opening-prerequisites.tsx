@@ -34,7 +34,7 @@ export function OpeningPrerequisitesPanel() {
           <ul>
             {reading.prerequisites.map((prerequisite) => (
               <li key={prerequisite.name}>
-                <strong>{prerequisite.name}</strong>: {prerequisite.state}.{prerequisite.note ? ` ${prerequisite.note}` : ''} Evidenze: {prerequisite.evidence.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)').replaceAll('`', '') || 'nessuna'}.
+                <strong>{prerequisite.name}</strong>: {prerequisite.state}.{prerequisite.note ? ` ${prerequisite.note}` : ''} Evidenze (materiale, non verifiche): {prerequisite.evidence.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)').replaceAll('`', '') || 'nessuna'} Verifica: {/^(—|-|)$/.test(prerequisite.verification) ? 'nessuna' : prerequisite.verification.replaceAll('`', '')}.
               </li>
             ))}
           </ul>

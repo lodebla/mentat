@@ -57,8 +57,11 @@ export function ProgressComparisonPanel({ projectId, topic }: { projectId: strin
     try {
       const response = await fetch(`/api/projects/${projectId}/progress-comparison?${query.toString()}`, { credentials: 'same-origin' });
       if (response.status === 400) {
+        const { error } = await response.json() as { error?: string };
         setComparison(null);
-        setStatus('Periodi non validi: ogni periodo deve iniziare prima di finire e durare al più dieci anni.');
+        setStatus(error === 'inverted_period' ? 'Periodi non validi: ogni periodo deve iniziare prima di finire.'
+          : error === 'unsupported_period' ? 'Periodi non validi: un periodo può durare al più dieci anni.'
+          : 'Date non valide: scrivi ogni data come AAAA-MM-GG.');
         return;
       }
       if (!response.ok) throw new Error(String(response.status));
@@ -69,6 +72,8 @@ export function ProgressComparisonPanel({ projectId, topic }: { projectId: strin
         ? 'Confronto pronto: nessuna differenza di contesto fra i due periodi.'
         : `Confronto pronto: ${count === 1 ? '1 differenza limita' : `${count} differenze limitano`} il confronto.`);
     } catch {
+      // An earlier comparison may be of other dates: it does not stay under an error.
+      setComparison(null);
       setStatus('Il confronto non è disponibile ora: riprova.');
     } finally {
       setBusy(false);

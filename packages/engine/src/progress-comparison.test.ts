@@ -62,27 +62,45 @@ describe('compareProgressReadings', () => {
     expect(result.readTogether[1].recall.windows.every(({ status }) => status === 'not_assessable')).toBe(true);
     expect(result.interpretation).toMatch(/descrittiv/);
     expect(result.interpretation).toMatch(/non dimostrano cause e non costituiscono una certificazione/);
+    // Descriptive words only: no judgement of progress.
+    expect(result.interpretation).not.toMatch(/progress/i);
+    // A later contest or deletion changes the counts of a closed period: the comparison says it every time.
+    expect(result.interpretation).toContain('I conteggi di ogni periodo riflettono le evidenze valide oggi');
   });
 
-  it('a period compared with itself is directly comparable; another domain, another definition or another Reviewer is declared', () => {
-    expect(compareProgressReadings(firstPeriod, firstPeriod).comparability).toEqual({ directlyComparable: true, differences: [] });
+  it('a period compared with itself in another context is directly comparable; another domain, another definition or another Reviewer is declared', () => {
+    expect(compareProgressReadings(firstPeriod, firstPeriod, { sameProject: false }).comparability).toEqual({ directlyComparable: true, differences: [] });
     const otherDomain = calculateProgressReading({ ...input, domain: 'Statistica' });
-    expect(compareProgressReadings(firstPeriod, otherDomain).comparability.differences).toEqual([
+    expect(compareProgressReadings(firstPeriod, otherDomain, { sameProject: false }).comparability.differences).toEqual([
       { dimension: 'domain', first: ['Join'], second: ['Statistica'], text: 'Dominio diverso: «Join» nel primo periodo, «Statistica» nel secondo.' },
     ]);
     const v2 = MEASURE_DEFINITIONS.map((definition) => definition.id === 'observed_recall' ? { ...definition, version: 'observed-recall-v2' } : definition);
     const newDefinition = calculateProgressReading({ ...input, definitions: v2 });
-    expect(compareProgressReadings(firstPeriod, newDefinition).comparability.differences).toMatchObject([
+    expect(compareProgressReadings(firstPeriod, newDefinition, { sameProject: false }).comparability.differences).toMatchObject([
       { dimension: 'measureVersion', first: ['observed_recall observed-recall-v1'], second: ['observed_recall observed-recall-v2'] },
     ]);
     const newReviewer = calculateProgressReading({ ...input, observations: [first, { ...recall, reviewerVersion: 'rev-2' }, choice] });
-    expect(compareProgressReadings(firstPeriod, newReviewer).comparability.differences).toMatchObject([
+    expect(compareProgressReadings(firstPeriod, newReviewer, { sameProject: false }).comparability.differences).toMatchObject([
       { dimension: 'reviewerVersion', first: ['rev-1'], second: ['rev-1', 'rev-2'] },
+    ]);
+  });
+
+  it('declares overlapping periods of one project, the level of the exercises and the configuration of every producing role', () => {
+    const self = compareProgressReadings(firstPeriod, firstPeriod).comparability;
+    expect(self.directlyComparable).toBe(false);
+    expect(self.differences).toMatchObject([{ dimension: 'overlap', text: 'Periodi sovrapposti dal 2026-01-01 al 2026-01-15: gli stessi fatti contano in entrambi.' }]);
+    const harder = calculateProgressReading({ ...input, observations: [first, { ...recall, level: 3 }, choice] });
+    expect(compareProgressReadings(firstPeriod, harder, { sameProject: false }).comparability.differences).toMatchObject([
+      { dimension: 'exerciseLevel', first: ['2'], second: ['2', '3'] },
+    ]);
+    const newGenerator = calculateProgressReading({ ...input, observations: [first, { ...recall, producerConfigIds: ['generator-2', null] }, choice] });
+    expect(compareProgressReadings(firstPeriod, newGenerator, { sameProject: false }).comparability.differences).toMatchObject([
+      { dimension: 'modelConfig', first: ['m1'], second: ['generator-2', 'm1'] },
     ]);
   });
 
   it('a period without observations declares no versions of its own, only that no exercise was observed', () => {
     const empty = calculateProgressReading({ ...input, period: { from: '2026-01-10T00:00:00.000Z', to: '2026-01-12T00:00:00.000Z' } });
-    expect(compareProgressReadings(firstPeriod, empty).comparability.differences.map(({ dimension }) => dimension)).toEqual(['exerciseType']);
+    expect(compareProgressReadings(firstPeriod, empty).comparability.differences.map(({ dimension }) => dimension)).toEqual(['overlap', 'exerciseType', 'exerciseLevel']);
   });
 });

@@ -29,13 +29,13 @@ export async function GET(request: Request, context: { params: Promise<{ project
   if (owned.rowCount !== new Set([projectId.toLowerCase(), secondProjectId.toLowerCase()]).size) return errorResponse('not_found', 'Project not found.', 404);
   const [firstFrom, firstTo, secondFrom, secondTo] = ['firstFrom', 'firstTo', 'secondFrom', 'secondTo'].map((name) => isoDate(url.searchParams.get(name)));
   if (!firstFrom || !firstTo || !secondFrom || !secondTo) return errorResponse('invalid_period', 'firstFrom, firstTo, secondFrom and secondTo must be dates.', 400);
-  if (firstFrom > firstTo || secondFrom > secondTo) return errorResponse('invalid_period', 'A period must start before it ends.', 400);
+  if (firstFrom > firstTo || secondFrom > secondTo) return errorResponse('inverted_period', 'A period must start before it ends.', 400);
   try {
     const now = await learnerNow(state, session.accountId);
     const first = await readProgressReading(state.database.pool, { accountId: session.accountId, projectId, now, from: firstFrom, to: firstTo });
     const second = await readProgressReading(state.database.pool, { accountId: session.accountId, projectId: secondProjectId, now, from: secondFrom, to: secondTo });
     if (!first || !second) return errorResponse('not_found', 'Project not found.', 404);
-    const { readTogether, comparability, interpretation } = compareProgressReadings(first, second);
+    const { readTogether, comparability, interpretation } = compareProgressReadings(first, second, { sameProject: projectId.toLowerCase() === secondProjectId.toLowerCase() });
     return jsonResponse({
       first: { ...first, projectId, domain: first.velocity.domain, readTogether: readTogether[0] },
       second: { ...second, projectId: secondProjectId, domain: second.velocity.domain, readTogether: readTogether[1] },

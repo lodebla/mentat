@@ -497,26 +497,28 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
 
   it('prerequisiti di apertura con stato ed evidenze, mai abilitati da una soglia; ciclo e presentazione documentati; nessuna conformità o efficacia universale; prova con screen reader registrata', async () => {
     const expect = browserExpect;
-    // IPOTESI: fonte unica dei prerequisiti in `docs/opening-prerequisites.md`, tabella Prerequisito | Stato | Evidenze.
+    // IPOTESI: fonte unica dei prerequisiti in `docs/opening-prerequisites.md`, tabella Prerequisito | Stato | Evidenze | Verifica.
     expect(existsSync('docs/opening-prerequisites.md')).toBe(true);
     const document = readFileSync('docs/opening-prerequisites.md', 'utf8');
     const rows = tableRows(document).slice(1);
-    const declared: { name: string; state: string; evidence: string }[] = [];
+    const declared: { name: string; state: string; evidence: string; verification: string }[] = [];
     for (const [name, patterns] of PREREQUISITES) {
       const row = rows.find((cells) => patterns.every((pattern) => pattern.test(cells[0] ?? '')));
       expect(row, `prerequisito «${name}»`).toBeDefined();
       // IPOTESI: stati «non verificato» | «in verifica» | «verificato».
       expect(STATES).toContain(row![1]!.toLowerCase());
-      declared.push({ name, state: row![1]!.toLowerCase(), evidence: row![2] ?? '' });
+      declared.push({ name, state: row![1]!.toLowerCase(), evidence: row![2] ?? '', verification: row![3] ?? '' });
     }
-    // Unverified prerequisites stay so: a «verificato» needs an evidence that exists; without evidence the state is «non verificato».
-    for (const { name, state, evidence } of declared) {
+    // Unverified prerequisites stay so: material in «Evidenze» is never a verification. A «verificato» needs, in the «Verifica» column,
+    // the date, who verified and a file under `docs/evidence/` that exists; citing only material keeps it «non verificato».
+    expect(tableRows(document)[0]).toEqual(['Prerequisito', 'Stato', 'Evidenze', 'Verifica']);
+    for (const { name, state, evidence, verification } of declared) {
       const missing = !evidence || /^(—|-|nessuna)$/i.test(evidence);
       if (missing) expect(state, `prerequisito «${name}» senza evidenze`).toBe('non verificato');
       if (state === 'verificato') {
-        const path = /\(([^)\s]+\.(?:md|pdf|txt))\)|`([^`]+\.(?:md|pdf|txt))`/.exec(evidence);
-        expect(path, `evidenza di «${name}»`).not.toBeNull();
-        expect(existsSync(join('docs', path![1] ?? path![2]!)) || existsSync(path![1] ?? path![2]!)).toBe(true);
+        const record = /^(\d{4}-\d{2}-\d{2}),\s*([^,]+?),\s*`?(docs\/evidence\/[^\s`]+)`?$/.exec(verification);
+        expect(record, `verifica di «${name}»`).not.toBeNull();
+        expect(existsSync(record![3]!)).toBe(true);
       }
     }
     // No metric threshold opens anything by itself.
@@ -565,7 +567,9 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
     expect(cycle).toMatch(/(non si (modificano|cambiano)|mai)[^.]*retroattiv[^.]*|retroattiv[^.]*(rubric|denominator)/i);
     expect(cycle).toMatch(/rubric/i);
     expect(cycle).toMatch(/denominator/i);
-    const presentation = /## Presentazione scelta\n([\s\S]*?)(?=\n## |$)/.exec(iteration)?.[1] ?? '';
+    // The presentation is a proposal until the author chooses it on his own data: the document must not read as his decision.
+    const presentation = /## Presentazione PROPOSTA, non ancora scelta con l’autore\n([\s\S]*?)(?=\n## |$)/.exec(iteration)?.[1] ?? '';
+    expect(presentation).toMatch(/non è ancora scelta con l’autore/);
     expect(presentation).toMatch(/\b20\d\d-\d\d-\d\d\b/);
     for (const item of [/milestone/i, /patch/i, /ricordo osservato/i, /FSRS/, /finestr/i, /denominator/i, /prior/i, /ricalcol/i, /guast/i, /cost/i]) expect(presentation).toMatch(item);
     expect(presentation).toMatch(/descrittiv/i);
