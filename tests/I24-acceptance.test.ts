@@ -18,7 +18,7 @@ import { once } from 'node:events';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { chromium, expect as browserExpect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
@@ -153,9 +153,9 @@ async function advance(ms: number): Promise<void> {
 const iso = (ms: number) => new Date(ms).toISOString();
 const now = () => environment.clock.now().getTime();
 
-async function waitAdmitted(projectId: string, targetIds: readonly string[]): Promise<void> {
+async function waitAdmitted(projectId: string, targetIds: readonly string[], level: 1 | 2 = 2): Promise<void> {
   const preparations: AcceptedReceipt[] = [];
-  for (const targetId of targetIds) preparations.push(await author.client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 }));
+  for (const targetId of targetIds) preparations.push(await author.client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level }));
   await expect.poll(async () => {
     const snapshot = await author.client.getProject(projectId);
     return preparations.every(({ workId }) => snapshot.exercisePreparations?.some((entry) => entry.workId === workId && entry.status === 'admitted'));
@@ -172,8 +172,8 @@ async function approvedProject(topic: string): Promise<string> {
   return projectId;
 }
 
-async function administer(projectId: string, targetId: string): Promise<string> {
-  const receipt = await author.client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+async function administer(projectId: string, targetId: string, level: 1 | 2 = 2): Promise<string> {
+  const receipt = await author.client.administerExercise(projectId, { commandId: newCommandId(), targetId, level });
   const exerciseId = receipt.refs.exerciseId!;
   await expect.poll(async () => (await author.client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   return exerciseId;
@@ -335,15 +335,15 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
     const firstTo = now() + 60_000;
     const firstBefore = await readingOf(projectId, firstFrom, firstTo);
 
-    // Patch on day 8; second period with multiple-choice items on t2.
+    // Patch on day 8; second period with multiple-choice items on t2 (a multiple-choice item is always level 1: E01 rules).
     await advance(DAY);
     const t1Revision = await patchRoadmap(projectId);
     expect(t1Revision).not.toBe('1');
     const secondFrom = now();
     itemType = 'multiple_choice';
-    await waitAdmitted(projectId, ['t2']);
+    await waitAdmitted(projectId, ['t2'], 1);
     await advance(DAY);
-    await answer(projectId, await administer(projectId, 't2'), 'multiple_choice');
+    await answer(projectId, await administer(projectId, 't2', 1), 'multiple_choice');
     const secondTo = now() + 60_000;
 
     // The first period read after the patch keeps its own context and values: no retroactive change of definitions or denominators.
@@ -407,6 +407,8 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
   }, 1_200_000);
 
   it('presentazione scelta sui dati reali, in parole, con la tastiera e su schermo stretto: milestone dopo patch, ricordo e stima FSRS, finestre vuote, denominatori, prior, ricalcoli, guasti senza voto, costi non noti, confronto fra periodi', async () => {
+    // Locator assertions (`toBeVisible`, `toContainText`, …) are Playwright's: its `expect` also has the generic matchers used here.
+    const expect = browserExpect;
     itemType = 'completion';
     const projectId = await approvedProject('Lettura nel browser');
     await waitAdmitted(projectId, ['t1']);
@@ -494,6 +496,7 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
   }, 900_000);
 
   it('prerequisiti di apertura con stato ed evidenze, mai abilitati da una soglia; ciclo e presentazione documentati; nessuna conformità o efficacia universale; prova con screen reader registrata', async () => {
+    const expect = browserExpect;
     // IPOTESI: fonte unica dei prerequisiti in `docs/opening-prerequisites.md`, tabella Prerequisito | Stato | Evidenze.
     expect(existsSync('docs/opening-prerequisites.md')).toBe(true);
     const document = readFileSync('docs/opening-prerequisites.md', 'utf8');

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { PersonalProgressReading } from '@mentat/db';
-import { day, inProgressWords, medianWords, milestoneLines, type Velocity } from './velocity-words';
+import { day, inProgressWords, medianWords, milestoneLines, uncountedMilestones, type UncountedMilestones, type Velocity } from './velocity-words';
 import { ProgressComparisonPanel } from './progress-comparison';
 
 const measureNames: Record<string, string> = {
@@ -20,7 +20,7 @@ const breakdownWords: Record<string, (breakdown: Readonly<Record<string, number>
 };
 
 /** Learning speed (I08): first milestones by week, then the cases completed and those still in progress, with the perimeter and what the times are. */
-function VelocitySection({ velocity, presentation }: { velocity: Velocity; presentation: 'words' | 'table' }) {
+function VelocitySection({ velocity, presentation, uncounted }: { velocity: Velocity; presentation: 'words' | 'table'; uncounted: UncountedMilestones }) {
   const { completed, inProgress } = velocity.firstMilestone;
   return (
     <>
@@ -40,7 +40,7 @@ function VelocitySection({ velocity, presentation }: { velocity: Velocity; prese
       )}
       <p data-testid="velocity-median">{medianWords(velocity.firstMilestone)} Numerosità: {completed.sampleSize}. Già dimostrati nel pretest o nel test-out, fuori dalla mediana: {completed.demonstrated}. Prime milestone senza tentativi osservati: {completed.unmeasured.count} ({completed.unmeasured.description.replace(/\.$/, '').toLowerCase()}).</p>
       <ul aria-label="Target appresi per la prima volta">
-        {milestoneLines(completed).map((line) => <li key={line}>{line}</li>)}
+        {milestoneLines(completed, uncounted).map((line) => <li key={line}>{line}</li>)}
       </ul>
       <ul aria-label="Target in corso">
         {inProgress.length === 0 && <li>Nessun target in corso.</li>}
@@ -220,7 +220,7 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
           {reading.observedRecall.notLearned.length > 0 && (
             <p>Richiami su target non ancora appresi, fuori dal conteggio:{reading.observedRecall.notLearned.map((target) => ` ${target.targetId} ${target.success ? 'ricordato' : 'non ricordato'} il ${day(target.at)}.`).join('')}</p>
           )}
-          <VelocitySection velocity={reading.velocity} presentation={presentation} />
+          <VelocitySection velocity={reading.velocity} presentation={presentation} uncounted={uncountedMilestones(reading.history.targets, reading.period.from, reading.velocity.firstMilestone.completed)} />
           {reading.reviews ? <ReviewsSection reviews={reading.reviews} /> : <p>{REVIEWS_UNAVAILABLE}</p>}
           <h4>Ritenzione</h4>
           {presentation === 'words' ? (
