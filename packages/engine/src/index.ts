@@ -279,6 +279,8 @@ export { memoryChronology, RETENTION_WINDOWS } from './retention';
 export type { MemoryEvidence, MemoryStep, RetentionCounts, RetentionWindowBounds } from './retention';
 export { calculateProgressReading, MEASURE_DEFINITIONS, roadmapHistory, UnsupportedPeriodError } from './progress-reading';
 export type { Measure, MeasureContext, MeasureDeclaration, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation, RetentionWindowReading, VersionInForce } from './progress-reading';
+export { compareProgressReadings } from './progress-comparison';
+export type { ComparisonDifference, ComparisonDimension, ProgressComparisonResult, ReadTogether } from './progress-comparison';
 export { eloRatingStatus, explainEloAdministration } from './elo-explanation';
 export { explainSelection, normalizeStoredSelection } from './selection-explanation';
 export type { SelectionExplainable, SelectionExplanation, SelectionStep, SelectionStepKind } from './selection-explanation';

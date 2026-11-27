@@ -35,7 +35,7 @@ export function OperationalStatusPanel({ client }: { readonly client: MentatClie
   return (
     <section aria-labelledby="operational-status-title">
       <h2 id="operational-status-title">Stato operativo</h2>
-      <button type="button" onClick={() => { if (!busy) void refresh(); }} aria-disabled={busy}>Aggiorna lo stato</button>
+      <button type="button" data-testid="operational-status-refresh" onClick={() => { if (!busy) void refresh(); }} aria-disabled={busy}>Aggiorna lo stato</button>
       <p role="status" aria-live="polite">
         {error || (description ? `Stato aggiornato (lettura ${readings}). Stato complessivo: ${description.overall}. Worker: ${worker?.summary ?? ''}.` : 'Lettura dello stato…')}
       </p>

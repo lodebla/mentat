@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { PersonalProgressReading } from '@mentat/db';
 import { day, inProgressWords, medianWords, milestoneLines, type Velocity } from './velocity-words';
+import { ProgressComparisonPanel } from './progress-comparison';
 
 const measureNames: Record<string, string> = {
   learned_targets: 'Target appresi per la prima volta',
@@ -251,6 +252,7 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
           </ul>
         </>
       )}
+      <ProgressComparisonPanel projectId={projectId} topic={topic} />
     </section>
   );
 }

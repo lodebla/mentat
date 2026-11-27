@@ -1,0 +1,109 @@
+'use client';
+
+import { useState, type FormEvent } from 'react';
+import type { PersonalProgressReading } from '@mentat/db';
+import type { ComparisonDifference, ReadTogether } from '@mentat/engine';
+import { day } from './velocity-words';
+
+type Period = PersonalProgressReading & { projectId: string; domain: string; readTogether: ReadTogether };
+type Comparison = { first: Period; second: Period; comparability: { directlyComparable: boolean; differences: ComparisonDifference[] }; interpretation: string };
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const FIELDS = [
+  ['first-from', 'Inizio del primo periodo'],
+  ['first-to', 'Fine del primo periodo'],
+  ['second-from', 'Inizio del secondo periodo'],
+  ['second-to', 'Fine del secondo periodo'],
+] as const;
+type Field = typeof FIELDS[number][0];
+
+const figure = (value: number) => String(Math.round(value * 10) / 10).replace('.', ',');
+
+/** Speed and recall of one period in one sentence: each with its own count, «non valutabile» without data, never zero. */
+function togetherWords(name: string, period: Period): string {
+  const { velocity, recall } = period.readTogether;
+  const medians = velocity.medianAttempts === null || velocity.medianCalendarDays === null
+    ? 'mediane non valutabili'
+    : `mediana di ${figure(velocity.medianAttempts)} tentativi e ${figure(velocity.medianCalendarDays)} giorni di calendario su ${velocity.sampleSize} casi`;
+  const windows = recall.windows.map((window) => window.status === 'assessable'
+    ? `a circa ${window.days} giorni ${window.successes} riusciti su ${window.denominator}`
+    : `a circa ${window.days} giorni non valutabile`).join(', ');
+  return `${name} periodo, dal ${day(period.period.from)} al ${day(period.period.to)} (${period.domain}): velocità, ${velocity.firstMilestones} prime milestone, ${medians}, ${velocity.inProgress} target in corso;`
+    + ` ricordo osservato, ${recall.recalledTargets} target ricordati e ${recall.verifiedTargets} verificati su ${recall.learnedTargets} appresi; ritenzione ${windows}.`;
+}
+
+/**
+ * I24: two periods of the learner's own reading side by side. Dates are calendar days in UTC, like the rest of the reading; the result
+ * lists in words every difference that limits the comparison, reads speed and recall together and says it is descriptive.
+ */
+export function ProgressComparisonPanel({ projectId, topic }: { projectId: string; topic: string }) {
+  const [values, setValues] = useState<Record<Field, string>>({ 'first-from': '', 'first-to': '', 'second-from': '', 'second-to': '' });
+  const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [status, setStatus] = useState('Scegli due periodi e premi «Confronta».');
+  const [busy, setBusy] = useState(false);
+
+  async function compare(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    if (FIELDS.some(([field]) => !DATE.test(values[field].trim()) || Number.isNaN(Date.parse(values[field].trim())))) {
+      setStatus('Date non valide: scrivi ogni data come AAAA-MM-GG.');
+      return;
+    }
+    const start = (field: Field) => `${values[field].trim()}T00:00:00.000Z`;
+    const end = (field: Field) => `${values[field].trim()}T23:59:59.999Z`;
+    const query = new URLSearchParams({ firstFrom: start('first-from'), firstTo: end('first-to'), secondFrom: start('second-from'), secondTo: end('second-to') });
+    setBusy(true);
+    setStatus('Confronto in corso.');
+    try {
+      const response = await fetch(`/api/projects/${projectId}/progress-comparison?${query.toString()}`, { credentials: 'same-origin' });
+      if (response.status === 400) {
+        setComparison(null);
+        setStatus('Periodi non validi: ogni periodo deve iniziare prima di finire e durare al più dieci anni.');
+        return;
+      }
+      if (!response.ok) throw new Error(String(response.status));
+      const result = await response.json() as Comparison;
+      setComparison(result);
+      const count = result.comparability.differences.length;
+      setStatus(result.comparability.directlyComparable
+        ? 'Confronto pronto: nessuna differenza di contesto fra i due periodi.'
+        : `Confronto pronto: ${count === 1 ? '1 differenza limita' : `${count} differenze limitano`} il confronto.`);
+    } catch {
+      setStatus('Il confronto non è disponibile ora: riprova.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-label={`Confronto fra periodi per ${topic}`} data-testid={`progress-comparison-${projectId}`}>
+      <h4>Confronto fra periodi</h4>
+      <p>Due periodi tuoi, ciascuno letto con le versioni, le revisioni e i denominatori che aveva. Date in UTC.</p>
+      <form onSubmit={(event) => void compare(event)}>
+        {FIELDS.map(([field, label]) => (
+          <p key={field}>
+            <label htmlFor={`progress-comparison-${field}-${projectId}`}>{label} (AAAA-MM-GG)</label>{' '}
+            <input id={`progress-comparison-${field}-${projectId}`} data-testid={`progress-comparison-${field}-${projectId}`} type="text" inputMode="numeric"
+              autoComplete="off" size={10} maxLength={10} placeholder="AAAA-MM-GG" value={values[field]}
+              onChange={(event) => { const value = event.target.value; setValues((current) => ({ ...current, [field]: value })); }} />
+          </p>
+        ))}
+        <button type="submit" data-testid={`progress-compare-${projectId}`} aria-disabled={busy}>Confronta</button>
+      </form>
+      <p role="status">{status}</p>
+      {comparison && (
+        <>
+          <p>{comparison.interpretation}</p>
+          <ul aria-label="Velocità e ricordo per periodo">
+            <li>{togetherWords('Primo', comparison.first)}</li>
+            <li>{togetherWords('Secondo', comparison.second)}</li>
+          </ul>
+          <ul aria-label="Differenze che limitano il confronto">
+            {comparison.comparability.differences.length === 0 && <li>Nessuna: stesso dominio, stesse revisioni e livelli, stesso perimetro, stessi tipi di esercizio e versioni.</li>}
+            {comparison.comparability.differences.map((difference) => <li key={difference.dimension}>{difference.text}</li>)}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}

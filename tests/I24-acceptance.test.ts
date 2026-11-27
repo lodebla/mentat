@@ -460,7 +460,8 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
 
       // Comparison of two periods from the keyboard, on the narrow screen.
       // IPOTESI: regione «Confronto fra periodi» con quattro date (`progress-comparison-<campo>-<id>`) e «Confronta».
-      const comparison = page.getByRole('region', { name: 'Confronto fra periodi' });
+      // Every project of the dashboard has its own comparison: the region is named after the project, like the reading it belongs to.
+      const comparison = page.getByRole('region', { name: 'Confronto fra periodi per Lettura nel browser' });
       for (const [field, value] of [['first-from', from], ['first-to', from + DAY / 2], ['second-from', from + DAY / 2], ['second-to', to]] as const) {
         await tabTo(page, `progress-comparison-${field}-${projectId}`);
         await page.keyboard.press('Control+A');
