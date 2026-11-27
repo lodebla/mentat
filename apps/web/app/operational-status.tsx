@@ -12,14 +12,17 @@ export function OperationalStatusPanel({ client }: { readonly client: MentatClie
   const [status, setStatus] = useState<OperationalStatus | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // Counts the readings: each refresh is announced, even when no state changed.
+  const [readings, setReadings] = useState(0);
 
   const refresh = useCallback(async () => {
     setBusy(true);
     try {
       setStatus(await client.getOperationalStatus());
       setError('');
+      setReadings((count) => count + 1);
     } catch {
-      setError('Stato operativo non disponibile: riprova.');
+      setError('Stato operativo non disponibile: riprova. I dati sotto sono della lettura precedente.');
     } finally {
       setBusy(false);
     }
@@ -28,12 +31,13 @@ export function OperationalStatusPanel({ client }: { readonly client: MentatClie
   useEffect(() => { void refresh(); }, [refresh]);
 
   const description = status ? describeOperationalStatus(status) : null;
+  const worker = description?.entries.find(({ label }) => label === 'Worker');
   return (
     <section aria-labelledby="operational-status-title">
       <h2 id="operational-status-title">Stato operativo</h2>
-      <button type="button" onClick={() => void refresh()} aria-disabled={busy}>Aggiorna lo stato</button>
+      <button type="button" onClick={() => { if (!busy) void refresh(); }} aria-disabled={busy}>Aggiorna lo stato</button>
       <p role="status" aria-live="polite">
-        {error || (description ? `Stato complessivo: ${description.overall}.` : 'Lettura dello stato…')}
+        {error || (description ? `Stato aggiornato (lettura ${readings}). Stato complessivo: ${description.overall}. Worker: ${worker?.summary ?? ''}.` : 'Lettura dello stato…')}
       </p>
       {description && (
         <ul>

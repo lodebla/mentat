@@ -116,6 +116,10 @@ async function sql(statement: string, params: unknown[] = []): Promise<void> {
   const database = createDatabase(environment.databaseUrl, 1);
   try { await database.pool.query(statement, params); } finally { await database.pool.end(); }
 }
+async function sqlCount(statement: string, params: unknown[] = []): Promise<number> {
+  const database = createDatabase(environment.databaseUrl, 1);
+  try { return (await database.pool.query<{ count: number }>(statement, params)).rows[0]?.count ?? 0; } finally { await database.pool.end(); }
+}
 
 /** A worker process outside the harness, with the harness environment changed as asked. */
 function workerProcess(overrides: Record<string, string>): { child: ChildProcess; output: () => string } {
@@ -143,9 +147,9 @@ async function stopProcess(child: ChildProcess): Promise<void> {
 function expectAggregate(text: string): void {
   for (const secret of [...learnerFacts, API_KEY, PASSWORD]) expect(text, secret).not.toContain(secret);
   // IPOTESI: nessuna chiave di risposta, prompt o progresso individuale nel JSON di stato.
-  // F25 (adattamento): con un valore che non sia un oggetto: `capabilities.email` è il nome della capacità SMTP (le chiavi devono
-  // coincidere con `mentat capabilities --json`), il suo valore è `{ available, reason }`, non un indirizzo.
-  expect(text).not.toMatch(/"(accountId|projectId|exportId|email|answer|prompt|evidenceId)":(?!\{)/);
+  // F25 (adattamento, revisione L3): `capabilities.email` è il nome della capacità SMTP (le chiavi devono coincidere con
+  // `mentat capabilities --json`), con valore `{ available, reason }`: è l'unica eccezione, nessun altro valore di quelle chiavi passa.
+  expect(text).not.toMatch(/"(accountId|projectId|exportId|answer|prompt|evidenceId)":|"email":(?!\{"available")/);
 }
 
 describe('F25 acceptance: salute e stato operativo aggregati, classi di stato, guasti chiari e recupero', () => {
@@ -192,9 +196,13 @@ describe('F25 acceptance: salute e stato operativo aggregati, classi di stato, g
     expect((await call(null, '/ready')).status).toBe(200);
     // Learners do not read the operational status.
     expect([403, 404]).toContain((await call(ada, '/api/admin/status')).status);
+    // Nor does anyone without a session.
+    expect((await call(null, '/api/admin/status')).status).toBe(401);
 
     const status = await apiStatus();
     expect(status.overall).toBe('ready');
+    // Review L7: `mentat status --check` exits 0 only while the instance is ready.
+    expect((await cliOutcome(['status', '--check'])).ok).toBe(true);
     expect(status.database).toMatchObject({ reachable: true, schema: { state: 'compatible' } });
     expect(status.database.schema.applied).toBe(status.database.schema.expected);
     // The worker publishes a persisted heartbeat, every 10 s (F24): fresh.
@@ -253,9 +261,41 @@ describe('F25 acceptance: salute e stato operativo aggregati, classi di stato, g
     // IPOTESI: parole dello stato nella CLI.
     expect(words).toMatch(/degradat/i);
     expect(words).toMatch(/database/i);
+    expect((await cliOutcome(['status', '--check'])).ok).toBe(false);
 
     // Nothing individual, credentials redacted: API, CLI JSON and words.
     for (const text of [JSON.stringify(degraded), JSON.stringify(cli), words]) expectAggregate(text);
+
+    // Review M1/L2: a role in `subscription` mode invokes with the personal ChatGPT access of each learner. A learner's refused access
+    // (401, reconnection), personal quota (429) or an invocation Mentat cancelled itself is not an instance state: the role is not
+    // degraded, and no instant or sentence about those events appears.
+    const solver = await admin.client.configureModel({ role: 'solver', provider: 'openai', api: 'openai-responses', accessMode: 'subscription', model: 'gpt-6.1-sol', endpointCredentialId: null, apiKeyCredentialId: null, parameters: {} });
+    const beforePersonal = await apiStatus();
+    expect(beforePersonal.providers.find(({ role }) => role === 'solver')).toMatchObject({ state: 'ok', lastError: null });
+    const personalAt = [61_000, 62_000, 63_000].map((offset) => new Date(nowMs + offset).toISOString());
+    // Subscription endpoints cannot be redirected to the test provider: the persisted outcome stands in for the learner's invocation (as in
+    // tests/tutor-conversation.test.ts), attached to the owner of an existing attempt.
+    const personalFailures = [
+      ['configuration_error', 'provider_fault', 'reconnect_required', 401, null],
+      ['rejected', 'provider_fault', 'quota_exhausted', 429, null],
+      ['failed', 'stopped', null, null, 'cancelled'],
+    ] as const;
+    for (const [index, [attemptStatus, cause, unavailability, providerStatus, stopReason]] of personalFailures.entries()) {
+      await sql(`INSERT INTO provider_attempts (id, verification_id, work_id, cycle_id, model_config_id, role, attempt_number, status, attempt_class, cause,
+          unavailability, provider_status, stop_reason, started_at, completed_at)
+        SELECT gen_random_uuid(), verification_id, work_id, cycle_id, $1::text, 'solver', attempt_number + 1000 + $2::int, $3::text, $3::text, $4::text,
+          $5::text, $6::int, $7::text, $8::timestamptz, $8::timestamptz
+        FROM provider_attempts WHERE verification_id = $9::uuid ORDER BY attempt_number LIMIT 1`,
+      [solver.modelConfigId, index, attemptStatus, cause, unavailability, providerStatus, stopReason, personalAt[index], verificationId]);
+    }
+    expect(await sqlCount('SELECT count(*)::int AS count FROM provider_attempts WHERE model_config_id = $1', [solver.modelConfigId])).toBe(personalFailures.length);
+    const afterPersonal = await apiStatus();
+    expect(afterPersonal.providers.find(({ role }) => role === 'solver')).toMatchObject({ state: 'ok', lastError: null });
+    expect(afterPersonal.overall).toBe(beforePersonal.overall);
+    for (const text of [JSON.stringify(afterPersonal), JSON.stringify(await cliStatus()), await environment.runCli(['status'])]) {
+      for (const at of personalAt) expect(text).not.toContain(at);
+      expect(text).not.toMatch(/ricollegare|quota|HTTP 401|HTTP 429|interrotta/i);
+    }
   }, 600_000);
 
   it('heartbeat scaduto, worker fermo e recupero; schema incompatibile; chiave assente con motivo e ripristino dalla CLI', async () => {

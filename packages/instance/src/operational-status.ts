@@ -131,29 +131,40 @@ interface AttemptRow {
 }
 
 /**
- * Each role with its active configuration: degraded when its last real invocation (not a QA simulation) was a provider fault, or when
- * its last verification failed with nothing successful after it. A role without configuration is `not_configured`, not degraded.
+ * Invocations that say nothing about the provider of a role: a QA simulation (I21), an invocation Mentat cancelled itself (graceful stop,
+ * cancelled work; a silence beyond the ceiling stays a fault) and, for a role in `subscription` mode, a failure of the learner's own
+ * account (reconnection, personal quota, refused credential): each invocation of such a role uses the personal ChatGPT access of the
+ * learner who asked, so its failure is individual diagnostics (`packages/db/src/provider-status.ts`), never an instance state.
+ */
+const RELEVANT_ATTEMPT = `completed_at IS NOT NULL AND simulation_id IS NULL
+  AND NOT (cause IS NOT DISTINCT FROM 'stopped' AND stop_reason IS DISTINCT FROM 'silence')
+  AND NOT ($3::boolean AND (unavailability IS NOT NULL OR provider_status IN (401, 403, 429)))`;
+
+/**
+ * Each role with its active configuration: degraded when its last relevant invocation was a provider fault, or when its last
+ * verification failed with nothing successful after it. A role without configuration is `not_configured`, not degraded.
  */
 async function readProviders(database: Queryable): Promise<Provider[]> {
-  const configured = new Map((await database.query<{ role: string; model_config_id: string; provider: string; model: string }>(
-    `SELECT r.role, c.model_config_id, c.provider, c.model
+  const configured = new Map((await database.query<{ role: string; model_config_id: string; provider: string; model: string; access_mode: string }>(
+    `SELECT r.role, c.model_config_id, c.provider, c.model, c.access_mode
      FROM model_role_configurations r JOIN model_configurations c ON c.model_config_id = r.model_config_id`)).rows.map((row) => [row.role, row]));
   return Promise.all(PROVIDER_ROLES.map(async (role): Promise<Provider> => {
     const configuration = configured.get(role);
     if (!configuration) return { role, modelConfigId: null, provider: null, model: null, state: 'not_configured', verification: null, lastError: null };
+    const attemptParameters = [configuration.model_config_id, role, configuration.access_mode === 'subscription'];
     const [verificationRows, latestRows, faultRows] = await Promise.all([
       database.query<{ status: string; completed_at: Date | null }>(
         'SELECT status, completed_at FROM model_verifications WHERE role = $1 AND model_config_id = $2 ORDER BY accepted_at DESC, id DESC LIMIT 1',
         [role, configuration.model_config_id]),
       database.query<AttemptRow>(
         `SELECT status, cause, unavailability, provider_status, stop_reason, completed_at FROM provider_attempts
-         WHERE model_config_id = $1 AND role = $2 AND completed_at IS NOT NULL AND simulation_id IS NULL ORDER BY completed_at DESC LIMIT 1`,
-        [configuration.model_config_id, role]),
+         WHERE model_config_id = $1 AND role = $2 AND ${RELEVANT_ATTEMPT} ORDER BY completed_at DESC LIMIT 1`,
+        attemptParameters),
       database.query<AttemptRow>(
         `SELECT status, cause, unavailability, provider_status, stop_reason, completed_at FROM provider_attempts
-         WHERE model_config_id = $1 AND role = $2 AND completed_at IS NOT NULL AND simulation_id IS NULL
+         WHERE model_config_id = $1 AND role = $2 AND ${RELEVANT_ATTEMPT}
            AND status <> 'received' AND cause IS DISTINCT FROM 'invalid_output' ORDER BY completed_at DESC LIMIT 1`,
-        [configuration.model_config_id, role]),
+        attemptParameters),
     ]);
     const verification = verificationRows.rows[0];
     const latest = latestRows.rows[0];
@@ -198,8 +209,9 @@ const STATUS_MESSAGES: Record<string, string> = {
 
 /** Written by Mentat from the class of the failure and the HTTP status: the provider's own text may repeat what it was sent. */
 function attemptFailureMessage(attempt: AttemptRow): string {
+  // Only a silence beyond the ceiling reaches here among the stopped invocations (`RELEVANT_ATTEMPT`).
   const base = attempt.cause === 'stopped'
-    ? attempt.stop_reason === 'silence' ? 'Invocazione interrotta: il provider è rimasto in silenzio oltre il limite' : 'Invocazione interrotta'
+    ? 'Invocazione interrotta: il provider è rimasto in silenzio oltre il limite'
     : (attempt.unavailability && UNAVAILABILITY_MESSAGES[attempt.unavailability]) ?? STATUS_MESSAGES[attempt.status] ?? 'Errore del provider';
   return attempt.provider_status ? `${base} (HTTP ${attempt.provider_status})` : base;
 }

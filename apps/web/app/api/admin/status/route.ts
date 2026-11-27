@@ -1,4 +1,3 @@
-import { instanceCapabilities } from '../../../../../../packages/instance/src/capabilities';
 import { readOperationalStatus } from '../../../../../../packages/instance/src/operational-status';
 import { credentialRouteContext } from '../../../../src/lib/credentials';
 import { jsonResponse } from '../../../../src/lib/http';
@@ -17,7 +16,7 @@ export async function GET(request: Request): Promise<Response> {
     now: state.clock.now(),
     knownMigrations: knownMigrationNames(),
     build: state.build,
-    capabilities: instanceCapabilities(),
+    capabilities: await state.capabilities,
     vaultStatus: () => state.vault.status(),
   }));
 }

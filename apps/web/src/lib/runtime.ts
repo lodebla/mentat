@@ -32,6 +32,7 @@ import { processTutorTurn } from './tutor-conversation';
 import { processExerciseClarification } from './exercise-clarification';
 import { DiagnosticsExporter } from '../../../../packages/instance/src/diagnostics';
 import { readBuildInfo, type BuildInfo } from '../../../../packages/instance/src/build-info';
+import { probeInstanceCapabilities, type Capability } from '../../../../packages/instance/src/capabilities';
 import { telemetryDestination } from '../../../../packages/instance/src/telemetry';
 import { authorizeTelemetry } from './telemetry';
 
@@ -50,6 +51,8 @@ export interface WebRuntime {
   readonly tutorOwners: DatabaseConnection['pool'];
   /** Aborted when the runtime closes: work a request started after its commit and does not await (continuity summaries) stops with it. */
   readonly backgroundWork: AbortController;
+  /** F25: the instance capabilities, probed once at start without blocking (they change only with the installation or a restart). */
+  readonly capabilities: Promise<Record<string, Capability>>;
 }
 
 type RuntimeGlobal = typeof globalThis & { mentatWebRuntime?: Promise<WebRuntime>; mentatWebDraining?: boolean; mentatKnownMigrations?: readonly string[] };
@@ -178,6 +181,7 @@ async function startRuntime(): Promise<WebRuntime> {
       vault,
       tutorOwners: createDatabase(connectionString).pool,
       backgroundWork: new AbortController(),
+      capabilities: probeInstanceCapabilities(),
     };
     diagnostics.start();
     // Nothing of an archived project is resumed: closed first, without facts (R14).
