@@ -467,7 +467,10 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
       // I21 (decisions/I21.md): the simulated fault replaces one invocation; the turn's automatic repetition is real, so the turn is
       // marked simulated in the operations and then ends like a real repeated fault, not necessarily `failed`.
       await expect.poll(async () => (await ada.client.getTesterOperations(study.projectId)).turns.some((turn) => turn.simulated === true), { timeout: 60_000 }).toBe(true);
-      await expect.poll(async () => (await ada.client.getProject(study.projectId)).conversation?.status, { timeout: 60_000 }).not.toBe('sending');
+      // Corretto (I23, review): `sending` is not a conversation status (`idle | responding | failed`): the wait passed at once and the
+      // exercise below raced the turn's real repetition (409 `tutor_turn_active`, logs/I23-review-3.log). The turn's end is awaited.
+      await expect.poll(async () => (await ada.client.getTesterOperations(study.projectId)).turns.every((turn) => turn.completedAt !== null), { timeout: 60_000 }).toBe(true);
+      await expect.poll(async () => (await ada.client.getProject(study.projectId)).conversation?.status, { timeout: 60_000 }).not.toBe('responding');
       expect((await ada.client.getArmedSimulations(study.projectId)).armed).toEqual([]);
       // A real exercise before the advance and the reset.
       const practised = await practice(ada, study.projectId);
