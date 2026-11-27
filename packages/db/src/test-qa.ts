@@ -122,8 +122,9 @@ const REMOVED_TABLES: Readonly<Partial<Record<TestProjectResetRemoved, readonly 
  * repeated path does not pay their generation again). The provider attempts of what it removes are detached, not deleted: they are the
  * instance's record of real spending (`mentat costs`); their contents go, as technical retention empties them. The receipt lists the
  * categories that had something to remove, with their counts. The account-level review plan is rebuilt from what remains at its next
- * reading. Nothing of another project or account is touched. Locks follow the review plan's order (account, plan, project), so a reset
- * and a plan being built for the same account serialize; a job that started before the reset finds its work gone and discards its result.
+ * reading. Nothing of another project or account is touched. Locks: account (shared), project, then the learner's plan, the order of a
+ * grade's commit and of a review's start, so a reset and a plan written for the same account serialize; a job that started before the
+ * reset finds its work gone and discards its result.
  * The same `commandId` returns the same receipt and resets nothing again.
  */
 export async function resetTestProject(pool: Pool, input: { accountId: string; request: ResetTestProjectRequest; now: Date }): Promise<ResetTestProjectOutcome> {
@@ -136,10 +137,12 @@ export async function resetTestProject(pool: Pool, input: { accountId: string; r
     const earlier = await earlierReceipt<TestProjectResetReceipt>(client, accountId, request.commandId, 'reset_test_project', payload);
     if (earlier === 'reused') return { kind: 'command_id_reused' };
     if (earlier) return { kind: 'reset', receipt: earlier.receipt };
-    // The review plan of the account is built under this lock, reading the project's memory and writing its reviews: never across a reset.
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-plan:${accountId}`]);
     const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [projectId, accountId]);
     if (!project.rowCount) return { kind: 'not_found' };
+    // The review plan of the account is built under this lock, reading the project's memory and writing its reviews: never across a reset.
+    // Taken after the project, the order declared for every path that holds both (`distributeReentryResiduals` in a grade's commit,
+    // `startReview` planning the day): project, then the learner's plan.
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-plan:${accountId}`]);
     const roadmap = await client.query<{ version: number }>("SELECT version FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'", [projectId]);
     if (!roadmap.rows[0]) return { kind: 'roadmap_not_approved' };
 
