@@ -18,6 +18,5 @@ export async function POST(
       answer: input.answer,
       validateAnswer: (item) => validateAnswerForItem(item, input.answer),
       now,
-    }),
-  );
+    }), { clock: 'learner' });
 }

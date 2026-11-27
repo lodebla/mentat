@@ -27,5 +27,5 @@ export async function POST(
       budgetSeconds: await readReviewBudgetSeconds(state.database.pool, accountId, reviewPlanSettings()),
       now,
     });
-  });
+  }, { clock: 'learner' });
 }

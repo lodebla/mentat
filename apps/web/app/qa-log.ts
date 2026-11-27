@@ -1,4 +1,4 @@
-import type { ExerciseView, ProjectEvent, ProjectSnapshot, ProviderSimulationReceipt, TesterOperationsView } from '@mentat/contract';
+import type { ExerciseView, ProjectEvent, ProjectSnapshot, ProviderSimulationReceipt, TestClock, TestClockReceipt, TestProjectResetReceipt, TesterOperationsView } from '@mentat/contract';
 import type { CommandExchange } from '@mentat/sdk';
 
 /**
@@ -86,6 +86,35 @@ export function simulationsCancelledEntry(projectId: string): QaEntry {
   return { kind: 'simulation', text: `Simulazioni del progetto ${projectId} annullate: le prossime invocazioni sono reali.`, record: { mentat: 'qa', kind: 'simulation', projectId, status: 'cancelled' } };
 }
 
+/** I23: the advance of the test clock, in words: it moves this test account's learning only. */
+export function testClockEntry(receipt: TestClockReceipt): QaEntry {
+  return {
+    kind: 'simulation',
+    text: `Orologio di prova avanzato di ${receipt.days} giorni (comando ${receipt.commandId}): ora +${receipt.offsetDays} giorni, ${receipt.now}. Vale solo per lo studio di questo account di prova; l’istanza e gli altri account restano sull’orologio vero.`,
+    record: { mentat: 'qa', kind: 'simulation', commandId: receipt.commandId, testClockDays: receipt.days, testClockOffsetDays: receipt.offsetDays, testClockNow: receipt.now },
+  };
+}
+
+export const RESET_WORDS: Readonly<Record<TestProjectResetReceipt['removed'][number], string>> = {
+  exercises: 'esercizi', evidences: 'evidenze', evaluations: 'valutazioni', sessions: 'sessioni',
+  conversation: 'conversazione', memory: 'memoria', review_plans: 'piani di review', elo: 'Elo', artifacts: 'artefatti', open_jobs: 'lavori aperti',
+  simulations: 'simulazioni armate', reference_cases: 'casi di riferimento', test_out: 'test-out', pretest: 'pretest', summaries: 'riassunti',
+};
+
+/** I23: what a reset removed (with how many rows) and the state it restored, in words. */
+export function resetReportText(receipt: TestProjectResetReceipt): string {
+  const removed = receipt.removed.length > 0 ? receipt.removed.map((entry) => `${RESET_WORDS[entry]} (${receipt.removedCounts[entry] ?? 0})`).join(', ') : 'nulla';
+  return `Progetto ${receipt.projectId} azzerato: rimossi ${removed}. Stato iniziale: roadmap approvata (versione ${receipt.roadmapVersion}), con obiettivo, performance, repository ed esercizi già preparati. La spesa del provider resta registrata (${receipt.providerAttemptsKept} invocazioni conservate senza contenuti).`;
+}
+
+export function resetEntry(receipt: TestProjectResetReceipt): QaEntry {
+  return {
+    kind: 'simulation',
+    text: `${resetReportText(receipt)} Comando ${receipt.commandId}.`,
+    record: { mentat: 'qa', kind: 'simulation', projectId: receipt.projectId, commandId: receipt.commandId, status: 'reset', initialState: receipt.initialState, roadmapVersion: receipt.roadmapVersion },
+  };
+}
+
 /**
  * The entries a new reading of the operations adds: jobs, evaluation cycles (the runs of an evaluation job, one per state), invocations
  * of the cycles, quota refusals and silence ceilings not seen yet. `seen` holds the keys already logged and is updated; with `seed` the
@@ -168,7 +197,7 @@ export function screenOf(hash: string, ownProjects: ReadonlySet<string>, dialogP
 }
 
 export const QA_FIELDS = ['screen', 'phase', 'activationVersion', 'roadmapVersion', 'seq', 'asOfSeq',
-  'projectId', 'sessionId', 'exerciseId', 'evidenceId', 'workId', 'evaluationRunId', 'providerAttemptId', 'commandId'] as const;
+  'projectId', 'sessionId', 'exerciseId', 'evidenceId', 'workId', 'evaluationRunId', 'providerAttemptId', 'commandId', 'testClock'] as const;
 export type QaField = typeof QA_FIELDS[number];
 export const QA_ID_FIELDS: Readonly<Partial<Record<QaField, true>>> = {
   projectId: true, sessionId: true, exerciseId: true, evidenceId: true, workId: true, evaluationRunId: true, providerAttemptId: true, commandId: true,
@@ -182,7 +211,12 @@ export interface QaCorrelation {
   readonly seq: number | undefined;
   /** The last command this page sent for the project. */
   readonly commandId: string | undefined;
+  /** I23: the test clock of a test account, in words; absent on a real account. */
+  readonly testClock?: TestClock | undefined;
 }
+
+/** I23: the test clock in words: the days ahead of the instance clock and the time it gives the account's learning. */
+export const testClockText = (clock: TestClock): string => `+${clock.offsetDays} giorni, ora ${clock.now}`;
 
 const NOT_APPLICABLE: QaValue = { state: 'not_applicable' };
 const MISSING: QaValue = { state: 'missing' };
@@ -197,6 +231,7 @@ export function currentExercise(snapshot: ProjectSnapshot): ExerciseView | undef
 
 export function panelValues(screen: QaScreen, snapshot: ProjectSnapshot | undefined, correlation: QaCorrelation, operations: TesterOperationsView | null): Record<QaField, QaValue> {
   const values = Object.fromEntries(QA_FIELDS.map((field) => [field, NOT_APPLICABLE])) as Record<QaField, QaValue>;
+  if (correlation.testClock) values.testClock = { state: 'present', value: testClockText(correlation.testClock) };
   if (screen.kind === 'today') return { ...values, screen: { state: 'present', value: 'Oggi' } };
   values.screen = { state: 'present', value: screen.kind === 'study' ? 'Studio' : 'Repository' };
   values.projectId = { state: 'present', value: screen.projectId };

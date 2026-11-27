@@ -11,5 +11,5 @@ export async function POST(request: Request, context: { params: Promise<{ projec
   return handleAssessmentCommand(request, context, ContinueReviewRequestSchema, ({ runtime: state, accountId, projectId, input, now }) => continueReview(state.database.pool, {
     accountId, projectId, commandId: input.commandId, reviewSessionId: input.reviewSessionId,
     ...(input.dontKnowExerciseId ? { dontKnowExerciseId: input.dontKnowExerciseId } : {}), now, settings: reviewPlanSettings(),
-  }));
+  }), { clock: 'learner' });
 }

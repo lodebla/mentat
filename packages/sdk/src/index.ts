@@ -197,6 +197,12 @@ import {
   type TutorTrace,
   type ProviderSimulationReceipt,
   type ArmedProviderSimulations,
+  type AdvanceTestClockRequest,
+  type ResetTestProjectRequest,
+  type TestClock,
+  type TestSpend,
+  type TestClockReceipt,
+  type TestProjectResetReceipt,
   type SimulateProviderOutcomeRequest,
   type TesterReviewerCalibrationView,
   type TesterMemoryView,
@@ -244,6 +250,12 @@ import {
   ProviderSimulationReceiptSchema,
   ArmedProviderSimulationsSchema,
   SimulateProviderOutcomeRequestSchema,
+  AdvanceTestClockRequestSchema,
+  ResetTestProjectRequestSchema,
+  TestClockSchema,
+  TestSpendSchema,
+  TestClockReceiptSchema,
+  TestProjectResetReceiptSchema,
   TesterReviewerCalibrationViewSchema,
   TesterMemoryViewSchema,
   TesterEloViewSchema,
@@ -936,6 +948,28 @@ export class MentatClient {
   /** I21: the simulations armed in a project and still waiting, each with its expiry. */
   async getArmedSimulations(projectId: string): Promise<ArmedProviderSimulations> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/simulations`, { method: 'GET' }, ArmedProviderSimulationsSchema);
+  }
+
+  /** I23: advances the test clock of this test account by whole days (owner, tester view enabled and on); the same commandId moves it once. */
+  async advanceTestClock(input: AdvanceTestClockRequest): Promise<TestClockReceipt> {
+    if (!Value.Check(AdvanceTestClockRequestSchema, input)) throw new TypeError('Invalid advance-test-clock command.');
+    return this.request('/api/commands/advance_test_clock', { method: 'POST', body: JSON.stringify(input) }, TestClockReceiptSchema);
+  }
+
+  /** I23: the test clock of this test account: offset in days and the time of its learning. */
+  async getTestClock(): Promise<TestClock> {
+    return this.request('/api/account/test-clock', { method: 'GET' }, TestClockSchema);
+  }
+
+  /** I23: what the instance recorded as spent for this test account's learning, all roles; a real account has none (404). */
+  async getTestSpend(): Promise<TestSpend> {
+    return this.request('/api/account/test-spend', { method: 'GET' }, TestSpendSchema);
+  }
+
+  /** I23: puts a project of this test account back to its approved roadmap; the receipt says what was removed and kept. */
+  async resetTestProject(input: ResetTestProjectRequest): Promise<TestProjectResetReceipt> {
+    if (!Value.Check(ResetTestProjectRequestSchema, input)) throw new TypeError('Invalid reset-test-project command.');
+    return this.request('/api/commands/reset_test_project', { method: 'POST', body: JSON.stringify(input) }, TestProjectResetReceiptSchema);
   }
 
   /** I21: cancels the simulations armed in a project; returns what is still armed (nothing). */

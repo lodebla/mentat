@@ -1,5 +1,6 @@
 import { readProgressReading } from '@mentat/db';
 import { UnsupportedPeriodError } from '@mentat/engine';
+import { learnerNow } from '../../../../../src/lib/account-clock';
 import { authenticatedSession } from '../../../../../src/lib/auth';
 import { errorResponse, jsonResponse } from '../../../../../src/lib/http';
 import { getRuntime } from '../../../../../src/lib/runtime';
@@ -23,7 +24,7 @@ export async function GET(request: Request, context: { params: Promise<{ project
   const from = isoDate(url.searchParams.get('from'));
   const to = isoDate(url.searchParams.get('to'));
   try {
-    const reading = await readProgressReading(state.database.pool, { accountId: session.accountId, projectId, now: state.clock.now(), ...(from ? { from } : {}), ...(to ? { to } : {}) });
+    const reading = await readProgressReading(state.database.pool, { accountId: session.accountId, projectId, now: await learnerNow(state, session.accountId), ...(from ? { from } : {}), ...(to ? { to } : {}) });
     if (!reading) return errorResponse('not_found', 'Project not found.', 404);
     return jsonResponse(reading);
   } catch (error) {

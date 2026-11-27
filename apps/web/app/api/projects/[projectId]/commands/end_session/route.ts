@@ -19,5 +19,5 @@ export async function POST(request: Request, context: { params: Promise<{ projec
         .catch((error: unknown) => { if (!signal.aborted) console.error('Could not write the continuity summary:', error); });
     }
     return outcome;
-  });
+  }, { clock: 'learner' });
 }
