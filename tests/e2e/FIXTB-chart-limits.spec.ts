@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
+import { answerReturnPlanForNewAccounts, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
 import { artifactAnswer, openStudy, startProvider, type StudyProvider } from './support/fixtb-study';
 
 const rows = Array.from({ length: 501 }, (_, index) => ({ x: index + 1 }));
@@ -45,6 +45,8 @@ test.beforeAll(async () => {
       ? { name: 'explain', args: { conceptId: 'a', intent: 'Spiegare', presentation: { message: 'Ecco il grafico.', artifacts: [{ type: 'chart', goal: 'Mostrare 501 punti' }] } } }
       : artifactAnswer('Ecco il grafico interattivo.', { type: 'interactive_chart', goal: 'Mostrare 501 punti con un controllo' }));
   environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+  // Its own instance: the learner has answered «Non ora» to the V10 box, as in the runner's instances, so the Tutor starts at once.
+  await answerReturnPlanForNewAccounts(environment.databaseUrl);
   code = await createBootstrapCode(environment);
 });
 test.afterAll(async () => {

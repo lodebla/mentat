@@ -11,6 +11,7 @@ import { fixedClock, type Clock } from '@mentat/engine';
 import type { TestEgressBoundary } from './egress-origin';
 
 export { createTestHttpsOrigin, type TestEgressBoundary, type TestHttpsOrigin } from './egress-origin';
+export { answerReturnPlanForNewAccounts } from './return-plan';
 
 const repositoryRoot = process.cwd();
 const tsxCli = resolve(repositoryRoot, 'node_modules/tsx/dist/cli.mjs');
