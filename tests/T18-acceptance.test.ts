@@ -485,7 +485,9 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
       void racing.catch(() => undefined);
       await expect.poll(() => tutorRequests.length).toBe(priorCalls + 1);
       await projectGate.query('BEGIN');
-      await projectGate.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [current.projectId]);
+      // `FOR NO KEY UPDATE`: it stops the project transaction (`FOR UPDATE`) but not the plan, which since FINAL 6 takes its projects
+      // `FOR KEY SHARE` first, both in the refresh of `next` and in the duration change below.
+      await projectGate.query('SELECT id FROM projects WHERE id=$1 FOR NO KEY UPDATE', [current.projectId]);
       providerGate.resolve();
       await expect.poll(async () => (await raceDb.pool.query(
         "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT activation_version FROM projects%FOR UPDATE'",
