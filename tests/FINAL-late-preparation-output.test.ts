@@ -140,9 +140,21 @@ it('erasing an attachment takes away the preparation still waiting for the provi
   // The generator holds the attachment and has written nothing yet: no text of the preparation names it.
   const sending = await database.pool.query("SELECT 1 FROM provider_attempts WHERE exercise_preparation_work_id = $1 AND status = 'sending'", [workId]);
   expect(sending.rowCount).toBe(1);
+  // A preparation still open whose model calls all started before the attachment was sent never read it: the erasure leaves it
+  // (review FINAL P3). The test clock is fixed, so one of the pool's preparations is made such a one.
+  const unread = (await database.pool.query<{ work_id: string }>(
+    `SELECT p.work_id FROM exercise_preparations p
+     WHERE p.project_id = $1 AND p.work_id <> $2 AND EXISTS (SELECT 1 FROM provider_attempts a WHERE a.exercise_preparation_work_id = p.work_id)
+     ORDER BY p.work_id LIMIT 1`,
+    [projectId, workId],
+  )).rows[0]!.work_id;
+  await database.pool.query('UPDATE exercise_preparations SET completed_at = NULL WHERE work_id = $1', [unread]);
+  await database.pool.query("UPDATE provider_attempts SET started_at = $2::timestamptz - interval '1 minute' WHERE exercise_preparation_work_id = $1", [unread, now]);
 
   await eraseTargetedObject(database.pool, { objectType: 'session', objectId: sessionId, now });
   expect((await client.getProject(projectId)).attachments ?? []).toEqual([]);
+  expect((await database.pool.query('SELECT 1 FROM exercise_preparations WHERE work_id = $1', [unread])).rowCount).toBe(1);
+  expect((await database.pool.query('SELECT 1 FROM exercise_preparations WHERE work_id = $1', [workId])).rowCount).toBe(0);
 
   const late = held.shift()!;
   late.release();
