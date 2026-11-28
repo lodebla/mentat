@@ -23,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { tabTo } from '../packages/testing/src/browser';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type Measure = { id: string; version: string; value: number; denominator: { description: string; value: number }; sampleSize: number; unmeasured: { count: number }; context: { domain: string; roadmapVersions: string[]; targetRevisions: { targetId: string; revision: string; requiredLevel: number }[]; exerciseTypes: string[] } };
@@ -236,23 +237,6 @@ async function openPage(options: { narrow?: boolean; cookie?: string } = {}): Pr
   // No meaning in colour or motion: colours flattened over the forced colours, animations off.
   page.on('load', () => { void page.addStyleTag({ content: '*{color:#000!important;background:#fff!important;border-color:#000!important;animation:none!important;transition:none!important}' }).catch(() => undefined); });
   return { context, page };
-}
-
-/** Tab only (from I20): focuses the element with this test id or fails after 400 presses. */
-async function tabTo(page: Page, testId: string): Promise<void> {
-  const key = await page.evaluate((id) => {
-    const target = document.querySelector(`[data-testid="${id}"]`);
-    const focused = document.activeElement;
-    return target && focused && focused !== document.body && focused.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab';
-  }, testId);
-  const trail: string[] = [];
-  for (let presses = 0; presses < 400; presses += 1) {
-    await page.keyboard.press(key);
-    const focused = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName ?? 'nessuno');
-    if (focused === testId) return;
-    if (trail.at(-1) !== focused) trail.push(focused);
-  }
-  throw new Error(`«${testId}» is not reachable with ${key}: ${trail.slice(-8).join(' → ')}.`);
 }
 
 /** Every interactive node of the accessibility tree inside `root` has a name and a `data-testid` (from I20). */

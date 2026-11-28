@@ -4,10 +4,9 @@ import { reviewPlanDay } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, reserveReviewSeconds, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { administerExerciseInTransaction } from './exercise-administration';
 import { answerDontKnowForSwitch, lockActiveSessionForSwitch, readProjectSessionFocus, suspendLearningSession } from './learning-sessions';
-import { resumeTutorSession } from './tutor-conversation';
+import { resumeTutorSession, supersedeActiveTutorTurns } from './tutor-conversation';
 import { ensureReviewPlan, publicReviewItem, readCurrentReviewPlan, readCurrentReviewPlanVersion, readReviewBudgetSeconds, reviewSessionSummary, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
 import { firstServedItem, reviewExplainAgain, reviewItemExplainAgain } from './review-explain-again';
-import { supersedeActiveTutorTurns } from './tutor-conversation';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;

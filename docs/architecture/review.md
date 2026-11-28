@@ -7,7 +7,7 @@ lastUpdated: 2026-11-23
 **Piano.** Ogni learner ha un piano del giorno, unico per tutti i progetti (`review_plans`, `reviews`; `packages/db/src/review-plan.ts`).
 - Il piano è pigro: `GET /api/review-plan`, `set_review_duration` e `start_review` lo ricalcolano dai fatti correnti, sotto l'advisory lock `review-plan:<account>`.
 - Il calcolo è puro (`composeReviewPlan` in `packages/engine/src/review-plan.ts`). L'ordine è quello di Fondamenta: prima le riconferme, poi il ritardo relativo decrescente, poi `targetId`. Le proposte sono raggruppate per progetto e restano entro `budget − già prenotato`.
-- Una versione nuova nasce solo se cambiano giorno, budget, fuso o proposte. Il bisogno reale (`need`) viene salvato con ogni versione per le metriche, ma resta fuori dall'impronta e dalla vista.
+- Una versione nuova nasce se cambiano giorno, budget, fuso o proposte, e sempre quando si apre un rientro (V-tickets: il rientro forza la ricomposizione, `review-plan.ts`, `reentry.isNew`). Il bisogno reale (`need`) viene salvato con ogni versione per le metriche, ma resta fuori dall'impronta e dalla vista.
 - Una versione nuova sostituisce (`superseded`) solo le proposte non iniziate del giorno. Le righe dei giorni precedenti non vengono mai toccate.
 
 **Sessione di review.** Una review avviata è una `learning_sessions` con `kind = 'review'` (`packages/db/src/review-sessions.ts`).

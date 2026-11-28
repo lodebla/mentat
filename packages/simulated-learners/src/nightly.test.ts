@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { runSimulatedLearners, SimulatedLearnersRefused } from './index';
 import { nightlyConfiguration } from './nightly';
 
 const configured = {
@@ -39,5 +40,37 @@ describe('I23 nightly configuration of the simulated learners', () => {
   it('carries the spend cap of the limits to the run', () => {
     expect(nightlyConfiguration(configured)).toMatchObject({ ok: true, input: { spendCapUsd: 2 } });
     expect(nightlyConfiguration(configured, { simulatedLearnersSpendCapUsd: 0.5 })).toMatchObject({ ok: true, input: { spendCapUsd: 0.5 } });
+  });
+
+  it('reaches a remote model or instance only over HTTPS; plain HTTP stays for loopback and the private network (FINAL)', () => {
+    for (const endpoint of ['http://llm.example.test/v1', 'http://203.0.113.7:11434/v1']) {
+      expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_MODEL_ENDPOINT: endpoint })).toMatchObject({ ok: false, reason: expect.stringMatching(/HTTPS/) });
+    }
+    expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_BASE_URL: 'http://qa.example.test' })).toMatchObject({ ok: false, reason: expect.stringMatching(/HTTPS/) });
+    for (const endpoint of ['http://localhost:11434/v1', 'http://[::1]:11434/v1', 'http://192.168.1.20:11434/v1', 'http://10.0.0.5/v1', 'http://172.20.0.3:8080/v1']) {
+      expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_MODEL_ENDPOINT: endpoint })).toMatchObject({ ok: true });
+    }
+    // A local model reached by name (a Compose service, mDNS, an internal zone) stays on plain HTTP; a public name does not.
+    for (const endpoint of ['http://ollama:11434/v1', 'http://gpu.local:8080/v1', 'http://llm.lab.internal/v1']) {
+      expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_MODEL_ENDPOINT: endpoint })).toMatchObject({ ok: true });
+    }
+    expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_BASE_URL: 'http://mentat-qa:3000' })).toMatchObject({ ok: true });
+    expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_MODEL_ENDPOINT: 'http://local.example.com/v1' })).toMatchObject({ ok: false, reason: expect.stringMatching(/HTTPS/) });
+  });
+});
+
+describe('FINAL: the nightly run reaches only a declared test instance', () => {
+  it('refuses an instance that does not declare itself a test instance, before signing in', async () => {
+    const asked: string[] = [];
+    const fetch: typeof globalThis.fetch = async (target) => {
+      asked.push(new URL(target instanceof Request ? target.url : target).pathname);
+      return new Response('ready', { status: 200 });
+    };
+    await expect(runSimulatedLearners({
+      baseUrl: 'https://qa.example.test', account: { email: 'ada@example.test', password: 'password lunga' },
+      learnerModel: { endpoint: 'https://llm.example.test/v1', model: 'learner-model', apiKey: 'sk-learner' },
+      scenarios: ['help_during_exercise'], reportDirectory: '/tmp/learner-reports', fetch,
+    })).rejects.toThrow(SimulatedLearnersRefused);
+    expect(asked).toEqual(['/ready']);
   });
 });

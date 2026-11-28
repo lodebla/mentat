@@ -246,12 +246,13 @@ interface ErasedAttachment {
   id: string;
   project_id: string;
   logical_path: string;
+  sent_at: Date;
 }
 
 /** The attachments sent with this session's messages: learner content of the session, not of the project. */
 async function sessionAttachments(client: PoolClient, sessionId: string): Promise<ErasedAttachment[]> {
   const result = await client.query<ErasedAttachment>(
-    `SELECT id, project_id, logical_path FROM project_attachments
+    `SELECT id, project_id, logical_path, sent_at FROM project_attachments
      WHERE message_entry_id IN (SELECT id FROM tutor_entries WHERE session_id = $1)`,
     [sessionId],
   );
@@ -378,14 +379,20 @@ async function eraseAttachmentCopies(client: PoolClient, attachments: readonly E
      WHERE project_id = ANY($1::uuid[]) AND jsonb_array_length(read_sources) > 0`,
     [projectIds, labels],
   );
-  // Pool items prepared from the attachment, and any preparation whose generator or solver read it, go with it.
+  // Pool items prepared from the attachment, and any preparation whose generator or solver read it, go with it. A preparation still
+  // open may hold the attachment in a request whose answer has not arrived: nothing of it names the attachment yet, and its late answer
+  // would write the passage into the attempt (FINAL, review FIX4G16). A preparation reads the active attachments when its execution
+  // starts, before its first model call: only one with a call started once the attachment existed can hold it, and only that one goes.
   const preparations = await client.query<{ work_id: string }>(
     `SELECT p.work_id FROM exercise_preparations p
      WHERE p.project_id = ANY($1::uuid[])
-       AND EXISTS (SELECT 1 FROM unnest($2::text[] || $3::text[]) needle
+       AND ((p.completed_at IS NULL AND EXISTS (
+               SELECT 1 FROM provider_attempts a, unnest($4::uuid[], $5::timestamptz[]) AS erased(project_id, sent_at)
+               WHERE a.exercise_preparation_work_id = p.work_id AND erased.project_id = p.project_id AND a.started_at >= erased.sent_at))
+         OR EXISTS (SELECT 1 FROM unnest($2::text[] || $3::text[]) needle
                    WHERE strpos(concat_ws(' ', p.draft::text, p.solver_input::text, p.solver_feedback::text, p.decision::text, p.final_item::text, p.provenance::text,
-                                          (SELECT string_agg(a.raw_output::text, ' ') FROM provider_attempts a WHERE a.exercise_preparation_work_id = p.work_id)), needle) > 0)`,
-    [projectIds, quotedPaths, ids],
+                                          (SELECT string_agg(a.raw_output::text, ' ') FROM provider_attempts a WHERE a.exercise_preparation_work_id = p.work_id)), needle) > 0))`,
+    [projectIds, quotedPaths, ids, attachments.map((entry) => entry.project_id), attachments.map((entry) => entry.sent_at)],
   );
   const workIds = preparations.rows.map((row) => row.work_id);
   if (workIds.length > 0) {
@@ -627,6 +634,14 @@ async function eraseProject(
   await client.query('DELETE FROM target_memory_states WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM memory_snapshots WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM project_learning_cache WHERE project_id = $1', [projectId]);
+  // Deleting the work items takes the import rows with them (cascade): a running import's temporary copy (an interrupted worker left
+  // it) stays findable here.
+  await client.query(
+    `INSERT INTO repository_import_leftovers (work_id)
+     SELECT work_id FROM repository_imports WHERE project_id = $1 AND status = 'running'
+     ON CONFLICT DO NOTHING`,
+    [projectId],
+  );
   await client.query('DELETE FROM work_items WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM object_lifecycle_events WHERE project_id = $1', [projectId]);
   await client.query(

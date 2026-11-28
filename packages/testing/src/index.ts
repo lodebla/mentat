@@ -11,6 +11,7 @@ import { fixedClock, type Clock } from '@mentat/engine';
 import type { TestEgressBoundary } from './egress-origin';
 
 export { createTestHttpsOrigin, type TestEgressBoundary, type TestHttpsOrigin } from './egress-origin';
+export { answerReturnPlanForNewAccounts } from './return-plan';
 
 const repositoryRoot = process.cwd();
 const tsxCli = resolve(repositoryRoot, 'node_modules/tsx/dist/cli.mjs');
@@ -173,7 +174,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   const masterKeyFile = join(keyringDirectory, 'master-key.json');
   const clock = options.clock ?? fixedClock(new Date('2026-01-02T03:04:05.000Z'));
   const testNow = clock.now().toISOString();
-  const adminPool = new Pool({ connectionString: adminUrl, max: 1, application_name: 'mentat-test-harness' });
+  // Bounded: a `DROP DATABASE … WITH (FORCE)` stuck behind a lock fails the cleanup instead of hanging the run.
+  const adminPool = new Pool({ connectionString: adminUrl, max: 1, application_name: 'mentat-test-harness', lock_timeout: 30_000, statement_timeout: 120_000 });
   const children: ManagedProcess[] = [];
   const childEnvironment = { ...process.env };
   delete childEnvironment.MENTAT_TEST_DATABASE_URL;
@@ -189,6 +191,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   childEnvironment.MENTAT_TEST_NOW = testNow;
   childEnvironment.MENTAT_ALLOW_INSECURE_COOKIES = options.allowInsecureCookies === false ? '0' : '1';
   childEnvironment.MENTAT_DEPLOYMENT_MODE = options.deploymentMode ?? 'self-hosted';
+  // The instances of the harness are test instances, and say so (the nightly simulated learners run only on one).
+  childEnvironment.MENTAT_INSTANCE_KIND = 'test';
   delete childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION;
   delete childEnvironment.MENTAT_TEST_ARTIFACT_CHECKER;
   delete childEnvironment.MENTAT_TEST_PROMPT_REVISIONS;
@@ -424,12 +428,20 @@ function databaseUrlFor(adminUrl: string, databaseName: string): string {
   return url.toString();
 }
 
+/** Children still running when the test process exits (a crash, an uncaught error, a runner that stops it) die with it, never orphaned. */
+const runningChildren = new Set<ChildProcess>();
+process.on('exit', () => {
+  for (const child of runningChildren) child.kill('SIGKILL');
+});
+
 function startManaged(name: string, executable: string, args: readonly string[], env: NodeJS.ProcessEnv): ManagedProcess {
   const child = spawn(executable, [...args], {
     cwd: repositoryRoot,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  runningChildren.add(child);
+  child.once('exit', () => runningChildren.delete(child));
   const managed: ManagedProcess = { child, name, output: '' };
   child.stdout?.on('data', (chunk: Buffer) => { managed.output += chunk.toString(); });
   child.stderr?.on('data', (chunk: Buffer) => { managed.output += chunk.toString(); });

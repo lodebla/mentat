@@ -332,6 +332,44 @@ export interface ProjectSubscriptionHandlers {
   readonly onError?: (error: Event) => void;
 }
 
+/** `project_resync` of the account stream: that project's cursor is no longer valid; the other projects go on. */
+export const ProjectResyncEventSchema = Type.Object(
+  { projectId: Type.String({ minLength: 1 }), resync: ResyncEventSchema },
+  { additionalProperties: false },
+);
+
+export interface ProjectsSubscriptionHandlers {
+  readonly onFact: (event: ProjectEvent) => void;
+  readonly onProvisional: (event: ProvisionalProjectEvent) => void;
+  /** The project is no longer followed: read its snapshot and follow it again. */
+  readonly onResync: (projectId: string, event: ResyncEvent) => void;
+  /** The stream ended for every project. */
+  readonly onClientOutdated: (event: ClientOutdatedEvent) => void;
+  /** The stream ended for every project. */
+  readonly onClosed: (event: ClosedEvent) => void;
+  /** The stream is reconnecting by itself; `projectIds` are the projects it carries. */
+  readonly onError?: (projectIds: readonly string[], error: Event) => void;
+}
+
+/**
+ * Projects one account stream follows at most. The URL and `Last-Event-ID` carry one cursor per project (about 55 bytes each), so the
+ * cap keeps both under 4 KB, well inside the header limits of nginx (8 KB) and Node (16 KB). Declared degradation: beyond it the
+ * projects followed earliest leave the stream, and their page updates them when it is reloaded (or the tab becomes visible again).
+ */
+export const maxFollowedProjects = 50;
+
+export interface ProjectsSubscription {
+  /**
+   * Follows the project from `after`; the stream reopens once for the calls made in the same task. A followed project is left as is.
+   * With `maxFollowedProjects` already followed, the one followed earliest leaves the stream.
+   */
+  follow(projectId: string, after: number): void;
+  /** Stops delivering the project; the stream drops it at its next reopening. */
+  unfollow(projectId: string): void;
+  following(projectId: string): boolean;
+  close(): void;
+}
+
 /**
  * I20: one command sent by any client of this page and its receipt, for the tester's event log. Only identifiers and codes leave the
  * request: never its body, which may hold the learner's text.
@@ -1295,6 +1333,121 @@ export class MentatClient {
     });
     source.onerror = (error) => handlers.onError?.(error);
     return source;
+  }
+
+  /**
+   * One stream for every project a page follows: HTTP/1.1 gives a page six connections per origin, so a stream per
+   * project starves the page's other requests once it shows six projects. A project's resync ends only that project:
+   * read its snapshot and `follow` it again from the snapshot's cursor.
+   */
+  subscribeProjects(handlers: ProjectsSubscriptionHandlers): ProjectsSubscription {
+    const cursors = new Map<string, number>();
+    let source: EventSource | null = null;
+    let reopenQueued = false;
+    let ended = false;
+    const decode = (event: Event): unknown => {
+      if (!(event instanceof MessageEvent)) return null;
+      try {
+        return JSON.parse(event.data);
+      } catch {
+        return null;
+      }
+    };
+    // The stream ends for every project; `follow` opens a new one later (after `closed` or `client_outdated`).
+    const stop = () => {
+      source?.close();
+      source = null;
+      cursors.clear();
+    };
+    // A payload this client cannot read: every project reads its snapshot again (or the page reloads for a newer protocol).
+    const handleUnsupported = (payload: unknown) => {
+      const version = typeof payload === 'object' && payload !== null && 'v' in payload && typeof payload.v === 'number' && payload.v > 1 ? payload.v : null;
+      const followed = [...cursors.keys()];
+      stop();
+      if (version !== null) handlers.onClientOutdated({ v: 1, reason: 'protocol_incompatible', requiredProtocol: version });
+      else for (const projectId of followed) handlers.onResync(projectId, { v: 1, reason: 'unknown_event_type' });
+    };
+    const open = () => {
+      reopenQueued = false;
+      source?.close();
+      source = null;
+      if (ended || cursors.size === 0) return;
+      const query = new URLSearchParams({ protocol: '1' });
+      for (const [projectId, after] of cursors) query.append('project', `${projectId}:${after}`);
+      const opened = new EventSource(`${this.baseUrl}/api/events?${query.toString()}`, { withCredentials: true });
+      source = opened;
+      for (const type of ProjectEventTypeValues) {
+        opened.addEventListener(type, (event) => {
+          const payload = decode(event);
+          if (!Value.Check(ProjectEventSchema, payload) || payload.type !== type) {
+            handleUnsupported(payload);
+            return;
+          }
+          if (!cursors.has(payload.projectId)) return;
+          cursors.set(payload.projectId, payload.seq);
+          handlers.onFact(payload);
+        });
+      }
+      opened.addEventListener('provisional', (event) => {
+        const payload = decode(event);
+        if (!Value.Check(ProvisionalProjectEventSchema, payload)) handleUnsupported(payload);
+        else if (cursors.has(payload.projectId)) handlers.onProvisional(payload);
+      });
+      opened.addEventListener('project_resync', (event) => {
+        const payload = decode(event);
+        if (!Value.Check(ProjectResyncEventSchema, payload)) {
+          handleUnsupported(payload);
+          return;
+        }
+        if (!cursors.delete(payload.projectId)) return;
+        handlers.onResync(payload.projectId, payload.resync);
+      });
+      opened.addEventListener('client_outdated', (event) => {
+        const payload = decode(event);
+        if (!Value.Check(ClientOutdatedEventSchema, payload)) {
+          handleUnsupported(payload);
+          return;
+        }
+        stop();
+        handlers.onClientOutdated(payload);
+      });
+      opened.addEventListener('closed', (event) => {
+        const payload = decode(event);
+        if (!Value.Check(ClosedEventSchema, payload)) {
+          handleUnsupported(payload);
+          return;
+        }
+        stop();
+        handlers.onClosed(payload);
+      });
+      opened.onerror = (error) => {
+        if (source === opened) handlers.onError?.([...cursors.keys()], error);
+      };
+    };
+    const queueReopen = () => {
+      if (reopenQueued || ended) return;
+      reopenQueued = true;
+      queueMicrotask(open);
+    };
+    return {
+      follow: (projectId, after) => {
+        if (!Value.Check(PageCursorSchema, after)) {
+          throw new RangeError('The project event cursor must be a non-negative sequence.');
+        }
+        if (ended || cursors.has(projectId)) return;
+        if (cursors.size >= maxFollowedProjects) cursors.delete(cursors.keys().next().value!);
+        cursors.set(projectId, after);
+        queueReopen();
+      },
+      unfollow: (projectId) => {
+        cursors.delete(projectId);
+      },
+      following: (projectId) => cursors.has(projectId),
+      close: () => {
+        ended = true;
+        stop();
+      },
+    };
   }
 
   private async request<S extends TSchema>(path: string, init: RequestInit, schema: S): Promise<Static<S>> {

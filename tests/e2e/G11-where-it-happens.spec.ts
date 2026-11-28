@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
+import { answerReturnPlanForNewAccounts, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
 
 const FUNCTION_NAME = 'applyReplicaLag_e2e';
 let environment: TestEnvironment;
@@ -59,6 +59,8 @@ test.beforeAll(async () => {
   provider.listen(0, '127.0.0.1'); await once(provider, 'listening');
   const address = provider.address(); if (!address || typeof address === 'string') throw new Error('Provider unavailable');
   environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
+  // Its own instance: the learner has answered «Non ora» to the V10 box, as in the runner's instances, so the Tutor starts at once.
+  await answerReturnPlanForNewAccounts(environment.databaseUrl);
   client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (input, init = {}) => {
     const headers = new Headers(init.headers); if (cookie) headers.set('cookie', cookie);
     const response = await fetch(input, { ...init, headers });

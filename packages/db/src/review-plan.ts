@@ -227,6 +227,10 @@ export async function ensureReviewPlanInTransaction(
   if (!(await client.query('SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE', [input.accountId])).rowCount) {
     return Number((await currentPlanRow(client, input.accountId))?.version ?? 0);
   }
+  // One lock order (FINAL, review I23): the projects of the account, then the plan. The reviews written below take a key share on
+  // their project; an evaluation commit holds its project `FOR UPDATE` and then asks the plan lock (`distributeReentryResiduals`).
+  // Taken here first, the plan waits for that commit instead of holding the lock it needs.
+  await client.query('SELECT 1 FROM projects WHERE account_id = $1 ORDER BY id FOR KEY SHARE', [input.accountId]);
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-plan:${input.accountId}`]);
   const { planDay, timeZone } = reviewPlanDay(input.now, null);
   // A request that read the clock before a later day was published (one held before this lock at midnight) changes nothing: the plan

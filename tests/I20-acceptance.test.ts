@@ -35,6 +35,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { tabTo } from '../packages/testing/src/browser';
 
 type Account = { email: string; username: string; password: string; cookie: string; client: MentatClient; accountId: string };
 type ConsoleRecord = { mentat: 'qa'; kind: string } & Record<string, unknown>;
@@ -164,26 +165,6 @@ async function openPage(account: Account): Promise<{ context: BrowserContext; pa
     } catch { /* not a structured line */ }
   });
   return { context, page, records, consoleText };
-}
-
-/**
- * Tab only, as a keyboard user: focuses the element with this test id or fails after 400 presses. A target before the focused element is
- * reached with Shift+Tab: in headless Chromium 400 Tab presses from the study view never came back to the panel above it (I20 run 3).
- */
-async function tabTo(page: Page, testId: string): Promise<void> {
-  const key = await page.evaluate((id) => {
-    const target = document.querySelector(`[data-testid="${id}"]`);
-    const focused = document.activeElement;
-    return target && focused && focused !== document.body && focused.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab';
-  }, testId);
-  const trail: string[] = [];
-  for (let presses = 0; presses < 400; presses += 1) {
-    await page.keyboard.press(key);
-    const focused = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName ?? 'nessuno');
-    if (focused === testId) return;
-    if (trail.at(-1) !== focused) trail.push(focused);
-  }
-  throw new Error(`«${testId}» is not reachable with ${key}: ${trail.slice(-8).join(' → ')}.`);
 }
 
 /** Every interactive node of the accessibility tree has a name, and its DOM element a `data-testid`. */
@@ -356,7 +337,8 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
 
       // A stale command (409), then a reconnection that the server can no longer resume: `resync`.
       await context.setOffline(true);
-      await page.route('**/api/projects/*/events**', (route) => route.abort());
+      // FINAL punto 1: the project events arrive on the one stream of the tab, `/api/events?project=<id>:<cursor>…`.
+      await page.route('**/api/events?**', (route) => route.abort());
       await context.setOffline(false);
       // Neither offline emulation nor a route closes the stream already open (I20 run 7: `session_switched` still arrived and the composer
       // turned read-only): the page is loaded again behind the route, so its stream never connects; the study reopens by keyboard.
@@ -377,7 +359,7 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       await page.getByRole('button', { name: 'Invia', exact: true }).press('Enter');
       await expect.poll(() => logText(page, 'receipt'), { timeout: 30_000 }).toMatch(/\b409\b/);
       expect(records.some((record) => record.kind === 'receipt' && record.status === 409 && typeof record.commandId === 'string')).toBe(true);
-      await page.unroute('**/api/projects/*/events**');
+      await page.unroute('**/api/events?**');
       await expect.poll(() => logText(page, 'resync'), { timeout: 60_000 }).toMatch(/cursor_expired/);
       expect(records.some((record) => record.kind === 'resync' && record.projectId === projectId)).toBe(true);
       const realigned = await ada.client.getProject(projectId);

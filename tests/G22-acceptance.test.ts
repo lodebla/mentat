@@ -36,6 +36,7 @@ import { chromium, expect as ui, type Browser, type BrowserContext, type Page } 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatApiError, MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, type TestEnvironment, type TestHttpsOrigin } from '../packages/testing/src/index';
+import { tabTo } from '../packages/testing/src/browser';
 
 type Account = { email: string; username: string; password: string; cookie: string; client: MentatClient; accountId: string };
 
@@ -248,31 +249,6 @@ async function openPage(account: Account, options: { narrow?: boolean } = {}): P
   page.on('pageerror', (error) => { console.error(`[g22 pageerror] ${error.stack ?? error.message}`); });
   page.on('response', (response) => { if (response.status() >= 400 && response.url().includes('/api/')) console.error(`[g22 api] ${response.status()} ${response.request().method()} ${response.url()}`); });
   return { context, page };
-}
-
-/**
- * Tab only, as a keyboard user (from I20): focuses the element with this test id or fails after a whole round of the page's focusable
- * elements (as I23: with the projects earlier tests leave on the dashboard a fixed 400 presses is not a round).
- */
-async function tabTo(page: Page, testId: string): Promise<void> {
-  await page.getByTestId(testId).waitFor({ state: 'attached' }).catch(async (error: unknown) => {
-    throw new Error(`«${testId}» is not on the page: ${(await page.evaluate(() => document.body.innerText)).slice(0, 3000)}`, { cause: error });
-  });
-  const { key, focusables } = await page.evaluate((id) => {
-    const target = document.querySelector(`[data-testid="${id}"]`);
-    const focused = document.activeElement;
-    const count = document.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]').length;
-    return { key: target && focused && focused !== document.body && focused.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab', focusables: count };
-  }, testId);
-  const trail: string[] = [];
-  for (let presses = 0; presses < focusables + 10; presses += 1) {
-    await page.keyboard.press(key);
-    const focused = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName ?? 'nessuno');
-    if (focused === testId) return;
-    if (trail.at(-1) !== focused) trail.push(focused);
-  }
-  const where = await page.evaluate(() => ({ dialog: document.querySelector('dialog[open]')?.getAttribute('aria-label') ?? 'nessuno', focused: document.activeElement?.outerHTML.slice(0, 300) ?? '', text: document.body.innerText.slice(0, 1500) }));
-  throw new Error(`«${testId}» is not reachable with ${key} (${focusables} focusable elements): ${trail.slice(-8).join(' → ')}; dialog aperto: ${where.dialog}; fuoco: ${where.focused}; pagina: ${where.text}.`);
 }
 
 /** A keyboard user picks an option of the focused, closed `<select>` with ArrowDown, one key at a time (each key is its own change). */

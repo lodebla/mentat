@@ -42,6 +42,7 @@ import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { runSimulatedLearners } from '../packages/simulated-learners/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { tabTo } from '../packages/testing/src/browser';
 
 type Account = { email: string; cookie: string; client: MentatClient; accountId: string; isTest: boolean };
 type Window = { days: number; status: string; successes: number; sampleSize: number };
@@ -224,26 +225,6 @@ async function practice(owner: Account, projectId: string, wait: 'evaluated' | '
   return exerciseId;
 }
 
-/**
- * Keyboard only, as in I20/I21. Corretto (I23): the target is waited for in the DOM first, and the presses are bounded by one full round
- * of the page's focusable elements (the test account has several projects by now, more than a fixed 400 presses cover).
- */
-async function tabTo(page: Page, testId: string): Promise<void> {
-  await page.getByTestId(testId).waitFor({ state: 'attached' }).catch(async (error: unknown) => {
-    throw new Error(`«${testId}» is not on the page: ${(await page.evaluate(() => document.body.innerText)).slice(0, 3000)}`, { cause: error });
-  });
-  const { key, focusables } = await page.evaluate((id) => {
-    const target = document.querySelector(`[data-testid="${id}"]`);
-    const focused = document.activeElement;
-    const count = document.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]').length;
-    return { key: target && focused && focused !== document.body && focused.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab', focusables: count };
-  }, testId);
-  for (let presses = 0; presses < focusables + 10; presses += 1) {
-    await page.keyboard.press(key);
-    if (await page.evaluate(() => document.activeElement?.getAttribute('data-testid')) === testId) return;
-  }
-  throw new Error(`«${testId}» is not reachable with ${key} (${focusables} focusable elements).`);
-}
 const logText = async (page: Page, kind: string) => (await page.getByTestId('qa-event-log').locator(`[data-testid="qa-log-entry"][data-kind="${kind}"]`).allTextContents()).join('\n');
 
 function nightly(env: Record<string, string>): { status: number | null; output: string } {

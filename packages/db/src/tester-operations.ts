@@ -4,6 +4,7 @@ import type {
   OperationsAdministration, OperationsInvocation, OperationsJob, OperationsLatency, OperationsTechnicalProblem, OperationsTurn, TechnicalDetails, TesterOperationsView,
 } from '@mentat/contract';
 import { inTesterSnapshot } from './tester-elo';
+import { technicalContentExpired } from './technical-retention';
 
 export type TesterOperationsOutcome = { kind: 'ok'; view: TesterOperationsView } | { kind: 'forbidden' } | { kind: 'not_found' };
 
@@ -32,6 +33,8 @@ interface AttemptRow {
   unavailability: string | null; rejection_reason: string | null; provider_status: number | null; stop_reason: 'silence' | 'cancelled' | null; started_at: Date; completed_at: Date | null; duration_ms: number | null;
   /** I21: a QA simulation replaced the provider call. */
   simulated: boolean;
+  /** Its technical content is expired by the retention's own rule (`technicalContentExpired`). */
+  technical_expired: boolean;
 }
 
 /** An invocation Mentat sent and the provider executed or may have executed: a rejection and a configuration error were never executed (ticket 20). */
@@ -41,28 +44,28 @@ const tutorFault = (attempt: AttemptRow | undefined): string | null => !attempt 
   : attempt.stop_reason ?? (attempt.validation === 'refused' ? attempt.rejection_reason ?? 'refused' : attempt.unavailability ?? attempt.cause ?? attempt.attempt_class);
 
 /**
- * I22: the technical content of an entry (raw outputs, the Tutor's trace, provider error texts) expires as the technical retention (F19) clears it: 90 days
- * after its last invocation ended, never while the entry is still open. A concluded entry with no invocation never had any: `none`. Its measurements stay.
+ * I22: the technical content of an entry (raw outputs, the Tutor's trace, provider error texts) expires as the technical retention (F19) clears it: when every
+ * invocation of it is expired by the retention's rule, never while the entry is still open. A concluded entry with no invocation never had any: `none`. Its
+ * measurements stay.
  */
-function technicalDetailsOf(concludedAt: Date | null, attempts: readonly AttemptRow[], cutoff: Date): TechnicalDetails {
+function technicalDetailsOf(concludedAt: Date | null, attempts: readonly AttemptRow[]): TechnicalDetails {
   if (concludedAt === null || attempts.some((attempt) => attempt.completed_at === null)) return 'available';
   if (attempts.length === 0) return 'none';
-  const last = attempts.reduce((latest, attempt) => Math.max(latest, attempt.completed_at!.getTime()), 0);
-  return last <= cutoff.getTime() ? 'expired' : 'available';
+  return attempts.every((attempt) => attempt.technical_expired) ? 'expired' : 'available';
 }
 
 /**
  * The invocations of the project, read once (indexed by project on the Tutor turns and the work items, then by turn or work on the invocations): the Tutor's
  * through its turns, every other role's through its work item.
  */
-async function readAttempts(client: PoolClient, projectId: string): Promise<AttemptRow[]> {
+async function readAttempts(client: PoolClient, projectId: string, cutoff: Date): Promise<AttemptRow[]> {
   const columns = `a.id, a.tutor_turn_id, a.work_id, a.evaluation_run_id, a.roadmap_generation_work_id, a.cycle_id, a.model_config_id, a.role, a.attempt_number,
     COALESCE(a.attempt_class, a.status) AS status, a.attempt_class, a.cause, a.validation, a.unavailability, a.rejection_reason, a.provider_status, a.stop_reason,
-    a.started_at, a.completed_at, a.duration_ms, a.simulation_id IS NOT NULL AS simulated`;
+    a.started_at, a.completed_at, a.duration_ms, a.simulation_id IS NOT NULL AS simulated, ${technicalContentExpired('a', '$2::timestamptz')} AS technical_expired`;
   const rows = await client.query<AttemptRow>(
     `SELECT ${columns} FROM tutor_turns t JOIN provider_attempts a ON a.tutor_turn_id = t.id WHERE t.project_id = $1
      UNION ALL SELECT ${columns} FROM work_items w JOIN provider_attempts a ON a.work_id = w.id WHERE w.project_id = $1 AND a.tutor_turn_id IS NULL
-     ORDER BY started_at, attempt_number, id`, [projectId]);
+     ORDER BY started_at, attempt_number, id`, [projectId, cutoff]);
   return rows.rows;
 }
 
@@ -108,7 +111,7 @@ async function readTurnRows(client: PoolClient, projectId: string): Promise<Turn
   return turns.rows;
 }
 
-function jobsOf(executions: readonly ExecutionRow[], turns: readonly TurnRow[], attempts: readonly AttemptRow[], cutoff: Date): OperationsJob[] {
+function jobsOf(executions: readonly ExecutionRow[], turns: readonly TurnRow[], attempts: readonly AttemptRow[]): OperationsJob[] {
   const byWork = groupBy(attempts.filter((attempt) => attempt.tutor_turn_id === null && executed(attempt)), (attempt) => attempt.work_id);
   // An execution owns the invocations sent from its claim to its end; one left without an end (a worker died) ends where the next execution of its work begins.
   const nextClaim = new Map<ExecutionRow, Date>();
@@ -129,7 +132,7 @@ function jobsOf(executions: readonly ExecutionRow[], turns: readonly TurnRow[], 
       outcome: operationalCode(row.outcome === 'accepted' ? 'requeued' : row.outcome) ?? (row.started_at ? 'running' : 'waiting'), interruptionReason,
       ...(sent.some((attempt) => attempt.simulated) ? { simulated: true as const } : {}),
       // The execution's technical content stays while its work is open (F19), as the retention keeps it.
-      technicalDetails: technicalDetailsOf(row.work_concluded_at, sent, cutoff),
+      technicalDetails: technicalDetailsOf(row.work_concluded_at, sent),
     };
   });
   // The Tutor turns: interactive, in the web process.
@@ -142,7 +145,7 @@ function jobsOf(executions: readonly ExecutionRow[], turns: readonly TurnRow[], 
       interruptionReason: turn.status !== 'failed' ? null
         : turn.stopped_by_learner ? 'stopped_by_learner' : operationalCode(turn.failure_unavailability ?? tutorFault(own.at(-1))) ?? 'technical_error',
       ...(own.some((attempt) => attempt.simulated) ? { simulated: true as const } : {}),
-      technicalDetails: technicalDetailsOf(turnConcluded(turn), own, cutoff),
+      technicalDetails: technicalDetailsOf(turnConcluded(turn), own),
     });
   }
   return newestFirst(jobs);
@@ -153,7 +156,7 @@ const invocationOf = (row: AttemptRow): OperationsInvocation => ({
   startedAt: row.started_at.toISOString(), durationMs: row.duration_ms, ...(row.simulated ? { simulated: true as const } : {}),
 });
 
-async function readAdministrations(client: PoolClient, projectId: string, attempts: readonly AttemptRow[], cutoff: Date): Promise<OperationsAdministration[]> {
+async function readAdministrations(client: PoolClient, projectId: string, attempts: readonly AttemptRow[]): Promise<OperationsAdministration[]> {
   const runs = await client.query<{ id: string; exercise_id: string; status: 'active' | 'evaluated' | 'error'; failure_reason: string | null; created_at: Date; closed_at: Date | null }>(
     `SELECT r.id, r.exercise_id, r.status, r.failure_reason, r.created_at, r.closed_at
      FROM (SELECT x.id, x.shown_at FROM exercise_administrations x WHERE x.project_id = $1 ORDER BY x.shown_at DESC, x.id DESC LIMIT $2) x
@@ -166,14 +169,14 @@ async function readAdministrations(client: PoolClient, projectId: string, attemp
     cycles.push({
       cycleId: run.id, status: run.status, failureReason: operationalCode(run.failure_reason), startedAt: run.created_at.toISOString(), closedAt: iso(run.closed_at),
       invocations: (byRun.get(run.id) ?? []).map(invocationOf),
-      technicalDetails: technicalDetailsOf(run.status === 'active' ? null : run.closed_at ?? run.created_at, byRun.get(run.id) ?? [], cutoff),
+      technicalDetails: technicalDetailsOf(run.status === 'active' ? null : run.closed_at ?? run.created_at, byRun.get(run.id) ?? []),
     });
     administrations.set(run.exercise_id, cycles);
   }
   return [...administrations].map(([exerciseId, cycles]) => ({ exerciseId, cycles }));
 }
 
-async function readTurns(client: PoolClient, projectId: string, turns: readonly TurnRow[], attempts: readonly AttemptRow[], cutoff: Date): Promise<OperationsTurn[]> {
+async function readTurns(client: PoolClient, projectId: string, turns: readonly TurnRow[], attempts: readonly AttemptRow[]): Promise<OperationsTurn[]> {
   const corrections = groupBy(attempts.filter((attempt) => attempt.tutor_turn_id !== null
     && ((attempt.attempt_class === 'received' && attempt.validation === 'refused') || (attempt.attempt_class === 'failed' && attempt.cause === 'invalid_output'))), (attempt) => attempt.tutor_turn_id);
   // A session left for another node whose continuity summary was attempted and not written afterwards (T12, FIXT14): the change completed without it.
@@ -188,7 +191,7 @@ async function readTurns(client: PoolClient, projectId: string, turns: readonly 
       .map((attempt) => ({ providerAttemptId: attempt.id, reason: operationalCode(attempt.rejection_reason ?? attempt.cause) ?? 'refused', modelConfigId: attempt.model_config_id })),
     continuitySummaryMissing: turn.last_of_session && missingSessions.has(turn.session_id),
     ...(attempts.some((attempt) => attempt.tutor_turn_id === turn.id && attempt.simulated) ? { simulated: true as const } : {}),
-    technicalDetails: technicalDetailsOf(turnConcluded(turn), attempts.filter((attempt) => attempt.tutor_turn_id === turn.id), cutoff),
+    technicalDetails: technicalDetailsOf(turnConcluded(turn), attempts.filter((attempt) => attempt.tutor_turn_id === turn.id)),
   }));
 }
 
@@ -290,7 +293,7 @@ export async function readTesterOperations(pool: Pool, input: { accountId: strin
   const { accountId, projectId } = input;
   const cutoff = new Date(input.now.getTime() - TECHNICAL_RETENTION_MS);
   const outcome = await inTesterSnapshot(pool, accountId, projectId, async (client): Promise<TesterOperationsView> => {
-    const attempts = await readAttempts(client, projectId);
+    const attempts = await readAttempts(client, projectId, cutoff);
     const turns = await readTurnRows(client, projectId);
     const rejected = attempts.filter((attempt) => attempt.attempt_class === 'rejected');
     return {
@@ -299,9 +302,9 @@ export async function readTesterOperations(pool: Pool, input: { accountId: strin
         rateLimited: rejected.filter((attempt) => attempt.unavailability === 'provider_busy' && (attempt.provider_status === 429 || attempt.provider_status === 529)).length,
         quota: rejected.filter((attempt) => attempt.unavailability === 'quota_exhausted').length,
       },
-      jobs: jobsOf(await readExecutions(client, projectId), turns, attempts, cutoff),
-      administrations: await readAdministrations(client, projectId, attempts, cutoff),
-      turns: await readTurns(client, projectId, turns, attempts, cutoff),
+      jobs: jobsOf(await readExecutions(client, projectId), turns, attempts),
+      administrations: await readAdministrations(client, projectId, attempts),
+      turns: await readTurns(client, projectId, turns, attempts),
       ...await readArtifacts(client, projectId),
       technicalProblems: await readTechnicalProblems(client, projectId, attempts),
     };

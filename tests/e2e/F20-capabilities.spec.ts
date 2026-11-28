@@ -25,7 +25,12 @@ test('HTTP/2 keeps administrator capabilities and project events usable across t
   let http2Streams = 0;
   proxy.on('request', (incoming, outgoing) => {
     if (incoming.httpVersionMajor === 2 && incoming.url?.includes('/events?')) http2Streams += 1;
-    const headers = Object.fromEntries(Object.entries(incoming.headers).filter(([name]) => !name.startsWith(':') && !['connection', 'host', 'transfer-encoding'].includes(name)));
+    // Like a proxy that keeps the Host (Caddy by default; nginx with `proxy_set_header Host $host`): the instance checks the Origin of
+    // the requests that change data against it (without it, `MENTAT_PUBLIC_URL`).
+    const headers = {
+      ...Object.fromEntries(Object.entries(incoming.headers).filter(([name]) => !name.startsWith(':') && !['connection', 'host', 'transfer-encoding'].includes(name))),
+      host: incoming.headers[':authority'] ?? incoming.headers.host,
+    };
     const target = new URL(incoming.url ?? '/', upstream);
     const forwarded = httpRequest(target, { method: incoming.method, headers }, (response) => {
       const responseHeaders = Object.fromEntries(Object.entries(response.headers).filter(([name, value]) => value !== undefined && !['connection', 'transfer-encoding', 'keep-alive', 'upgrade'].includes(name)));

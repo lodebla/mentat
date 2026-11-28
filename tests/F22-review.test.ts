@@ -284,6 +284,11 @@ describe('F22 review fixes', () => {
     await diagram({ entryId: answeredEntry, blockId: answeredId, revealIndex: 0, svg: '<svg><text>SVG-RIVELATO-F22</text></svg>', summary: 'Diagramma del risultato f22' });
     const withheldDiagram = await diagram({ entryId: withheldEntry, blockId: withheldId, revealIndex: 0, svg: '<svg><text>SVG-RISERVATO-F22</text></svg>', summary: 'Diagramma riservato f22' });
     await pool.query("INSERT INTO static_artifact_versions (artifact_id, version, source, svg, semantic_summary, replaced_at) VALUES ($1, 1, 'graph LR', '<svg><text>SVG-VERSIONE-RISERVATA-F22</text></svg>', 'Versione riservata f22', $2)", [withheldDiagram, at(2)]);
+    // FINAL: a diagram the learner reported shows neither drawing nor source in the app; its earlier versions stay out of the archive too.
+    const reportedDiagram = await diagram({ entryId: await entry('Un diagramma segnalato.'), svg: '<svg><text>SVG-SEGNALATO-F22</text></svg>', summary: 'Diagramma segnalato f22', contentVersion: 2 });
+    await pool.query("INSERT INTO static_artifact_versions (artifact_id, version, source, svg, semantic_summary, replaced_at) VALUES ($1, 1, 'graph LR', '<svg><text>SVG-VERSIONE-SEGNALATA-F22</text></svg>', 'Versione segnalata f22', $2)", [reportedDiagram, at(2)]);
+    await pool.query("INSERT INTO artifact_events (id, chart_id, project_id, version, kind, value, created_at, presentation_session_id) VALUES ($1, $2, $3, 1, 'report', '{}'::jsonb, $4, $5)",
+      [randomUUID(), reportedDiagram, projectId, at(3), sessionId]);
     const event = (artifactId: string, kind: string, value: object) => pool.query(
       'INSERT INTO artifact_events (id, artifact_id, project_id, version, kind, value, created_at, presentation_session_id) VALUES ($1, $2, $3, 1, $4, $5::jsonb, $6, $7)',
       [randomUUID(), artifactId, projectId, kind, JSON.stringify(value), at(3), sessionId]);
@@ -330,7 +335,8 @@ describe('F22 review fixes', () => {
     };
     collect(records('data/conversations.json'));
     const interactions = records('data/artifact_interactions.json');
-    expect(interactions.length).toBe(2);
+    // The steps reached, the prediction chosen and the report of the reported diagram.
+    expect(interactions.length).toBe(3);
     for (const interaction of interactions) expect(shownIds).toContain(interaction.artifactId);
 
     expect(records('data/artifact_versions.json')).toEqual([expect.objectContaining({ artifactId: diagramId, version: 1, svg: expect.stringContaining('SVG-VERSIONE-UNO-F22') })]);
@@ -341,5 +347,8 @@ describe('F22 review fixes', () => {
     expect(records('data/projects.json')).toEqual([expect.objectContaining({ projectId, learnMentat: { followsInstalledVersion: false } })]);
     // What stays out by choice is said in the README.
     expect(archive.get('README.md')).toContain('Esclusi per scelta');
+    expect(everything).not.toContain('SVG-VERSIONE-SEGNALATA-F22');
+    // Every field of the versions is described, the drawing's source included.
+    expect(archive.get('README.md')).toContain('sorgente del disegno');
   }, 120_000);
 });

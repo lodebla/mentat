@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import type { TutorTrace, TutorTraceStep } from '@mentat/contract';
 import { TECHNICAL_RETENTION_MS, operationalCode, redactSecrets } from '@mentat/engine';
 import { inTesterSnapshot } from './tester-elo';
+import { technicalContentExpired } from './technical-retention';
 
 export type TutorTraceOutcome = { kind: 'ok'; trace: TutorTrace } | { kind: 'forbidden' } | { kind: 'not_found' };
 
@@ -12,6 +13,8 @@ interface AttemptRow {
   id: string; tutor_turn_id: string; attempt_number: number; status: string; partial_text: string | null; completed_at: Date | null;
   trace: StoredTraceStep[] | null; simulated: boolean; credential_kind: string | null; last_four: string | null; linked_at: Date | null;
   model_config_id: string | null; prompt_version: string | null;
+  /** Expired by the retention's own rule (`technicalContentExpired`). */
+  technical_expired: boolean;
 }
 
 /**
@@ -31,17 +34,17 @@ export async function readTutorTrace(pool: Pool, input: { accountId: string; pro
       'SELECT id, status, started_at, completed_at FROM tutor_turns WHERE session_id = $1 AND project_id = $2 ORDER BY ordinal, started_at, id', [input.sessionId, input.projectId]);
     const attempts = await client.query<AttemptRow>(
       `SELECT a.id, a.tutor_turn_id, a.attempt_number, a.status, a.partial_text, a.completed_at, a.trace, a.simulation_id IS NOT NULL AS simulated,
-              c.kind AS credential_kind, c.last_four, c.linked_at, a.model_config_id, m.prompt_version
+              c.kind AS credential_kind, c.last_four, c.linked_at, a.model_config_id, m.prompt_version, ${technicalContentExpired('a', '$3::timestamptz')} AS technical_expired
        FROM provider_attempts a JOIN tutor_turns t ON t.id = a.tutor_turn_id
        LEFT JOIN model_configurations m ON m.model_config_id = a.model_config_id
        LEFT JOIN secret_credentials c ON c.id = m.api_key_credential_id
-       WHERE t.session_id = $1 AND t.project_id = $2 ORDER BY a.attempt_number, a.id`, [input.sessionId, input.projectId]);
+       WHERE t.session_id = $1 AND t.project_id = $2 ORDER BY a.attempt_number, a.id`, [input.sessionId, input.projectId, cutoff]);
     let expired = false;
     const byTurn = new Map<string, TutorTraceStep[]>();
     const configurationOf = new Map<string, { modelConfigId: string | null; promptVersion: string | null }>();
     for (const attempt of attempts.rows) {
-      // Older than 90 days, or cleared by the retention: no longer available.
-      if (attempt.completed_at !== null && attempt.completed_at <= cutoff) {
+      // Expired as the retention clears it (or already cleared): no longer available.
+      if (attempt.technical_expired) {
         expired = true;
         continue;
       }
