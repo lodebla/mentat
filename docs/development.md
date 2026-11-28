@@ -158,7 +158,7 @@ Qualità (I14) segue lo stesso schema: endpoint `/v1/quality`, ogni `qualityTele
 `tsx scripts/simulated-learners.ts nightly` fa studiare learner simulati da un LLM su un'istanza di test separata, attraverso l'API pubblica e con un account di prova. Non parte mai da solo: servono `MENTAT_SIMULATED_LEARNERS_ENABLED=1` e `MENTAT_SIMULATED_LEARNERS_BASE_URL`, `…_EMAIL`, `…_PASSWORD`, `…_MODEL_ENDPOINT`, `…_MODEL`, `…_API_KEY`, `…_REPORT_DIR`; la spesa di una corsa è limitata da `simulatedLearnersSpendCapUsd` di `config/limits.json`. Rifiuta di partire se:
 
 - l'istanza non si dichiara di test: l'app dell'istanza va avviata con `MENTAT_INSTANCE_KIND=test` (valori ammessi `production`, il default, e `test`; con un altro valore `/ready` risponde 503), che la dichiara nell'intestazione `x-mentat-instance-kind` di `/ready`; la corsa la legge prima di inviare le credenziali dell'account. In Compose la variabile arriva all'app da `compose.yaml`. L'harness dei test la imposta sempre a `test`;
-- l'endpoint del modello o l'istanza non sono in HTTPS: HTTP è ammesso solo verso loopback o rete privata (10/8, 172.16/12, 192.168/16, `fc00::/7`);
+- l'endpoint del modello o l'istanza sono un host pubblico raggiunto senza HTTPS: HTTP è ammesso solo verso host non pubblici, cioè loopback, rete privata (10/8, 172.16/12, 192.168/16, `fc00::/7`), nomi senza punto (un servizio Compose come `http://ollama:11434`), `.local` e `.internal`;
 - gira in modalità di test (`MENTAT_TEST_MODE=1`), dove il modello sarebbe il provider controllato dei test;
 - l'account non è un account di prova.
 

@@ -50,6 +50,12 @@ describe('I23 nightly configuration of the simulated learners', () => {
     for (const endpoint of ['http://localhost:11434/v1', 'http://[::1]:11434/v1', 'http://192.168.1.20:11434/v1', 'http://10.0.0.5/v1', 'http://172.20.0.3:8080/v1']) {
       expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_MODEL_ENDPOINT: endpoint })).toMatchObject({ ok: true });
     }
+    // A local model reached by name (a Compose service, mDNS, an internal zone) stays on plain HTTP; a public name does not.
+    for (const endpoint of ['http://ollama:11434/v1', 'http://gpu.local:8080/v1', 'http://llm.lab.internal/v1']) {
+      expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_MODEL_ENDPOINT: endpoint })).toMatchObject({ ok: true });
+    }
+    expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_BASE_URL: 'http://mentat-qa:3000' })).toMatchObject({ ok: true });
+    expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_MODEL_ENDPOINT: 'http://local.example.com/v1' })).toMatchObject({ ok: false, reason: expect.stringMatching(/HTTPS/) });
   });
 });
 

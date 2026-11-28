@@ -24,10 +24,15 @@ const REQUIRED = {
   MENTAT_SIMULATED_LEARNERS_REPORT_DIR: 'la cartella dei report',
 } as const;
 
-/** Loopback or private network (RFC 1918, IPv6 unique local): where a local model is reached without TLS. */
+/**
+ * A non-public host, where a local model is reached without TLS: loopback, the private network (RFC 1918, IPv6 unique local), a name
+ * without a dot (a Compose service such as `ollama`), `.local` (mDNS) and `.internal`. A public host is reached only over HTTPS.
+ */
 function localHost(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (host === 'localhost' || host.endsWith('.localhost') || host === '::1') return true;
+  if (!host.includes('.') && !host.includes(':')) return true;
+  if (host.endsWith('.local') || host.endsWith('.internal')) return true;
   if (/^f[cd][0-9a-f]{2}:/.test(host)) return true;
   const octets = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(host);
   if (!octets) return false;
