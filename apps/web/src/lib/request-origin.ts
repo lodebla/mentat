@@ -4,6 +4,8 @@ export interface CrossSiteRefusal {
   readonly status: 403 | 415;
   readonly error: 'cross_site_request' | 'unsupported_media_type';
   readonly message: string;
+  /** For the server's log only, never in the response: what was received and what was expected. */
+  readonly logDetail?: string;
 }
 
 const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -32,15 +34,21 @@ function single(value: string | string[] | undefined): string | undefined {
  */
 export function crossSiteRefusal(method: string | undefined, path: string | undefined, headers: IncomingHttpHeaders, publicUrl: string | undefined): CrossSiteRefusal | null {
   if (!path?.startsWith('/api/') || safeMethods.has(method ?? 'GET')) return null;
-  const refused: CrossSiteRefusal = { status: 403, error: 'cross_site_request', message: 'Requests that change data must come from this instance.' };
+  const message = 'Requests that change data must come from this instance.';
   const origin = single(headers.origin);
   if (origin !== undefined) {
     const host = single(headers.host);
     const allowed = new Set([originOf(publicUrl), host ? originOf(`http://${host}`) : null, host ? originOf(`https://${host}`) : null]);
     const requested = originOf(origin);
-    if (requested === null || !allowed.has(requested)) return refused;
+    if (requested === null || !allowed.has(requested)) {
+      const expected = [...allowed].filter((entry): entry is string => entry !== null).join(' or ') || 'none (no Host header and no MENTAT_PUBLIC_URL)';
+      return {
+        status: 403, error: 'cross_site_request', message,
+        logDetail: `Origin ${JSON.stringify(origin)} is not this instance's; expected ${expected}. Behind a proxy that does not keep the Host header (with its port), set MENTAT_PUBLIC_URL.`,
+      };
+    }
   } else if (headers['sec-fetch-site'] !== undefined) {
-    return refused;
+    return { status: 403, error: 'cross_site_request', message, logDetail: 'A browser request (Sec-Fetch-Site present) without an Origin header.' };
   }
   const hasBody = Number(single(headers['content-length']) ?? '0') > 0 || headers['transfer-encoding'] !== undefined;
   const contentType = single(headers['content-type'])?.split(';', 1)[0]?.trim().toLowerCase();

@@ -42,6 +42,7 @@ const server = createServer((request, response) => {
   const method = request.method;
   const refusal = crossSiteRefusal(method, request.url, request.headers, process.env.MENTAT_PUBLIC_URL);
   if (refusal) {
+    if (refusal.logDetail) console.warn(`Refused ${method ?? 'request'} ${request.url?.split('?', 1)[0] ?? ''}: ${refusal.logDetail}`);
     response.writeHead(refusal.status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
     response.end(JSON.stringify({ error: refusal.error, message: refusal.message }));
     return;

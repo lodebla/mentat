@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { crossSiteRefusal } from '../apps/web/src/lib/request-origin';
 
 let environment: TestEnvironment;
 const email = 'cross-site@example.test';
@@ -75,5 +76,24 @@ describe('cross-site requests', () => {
       method: 'POST', headers: { cookie, 'content-type': 'application/json', origin: environment.baseUrl! }, body,
     });
     expect(own.status).toBe(202);
+  });
+});
+
+describe('cross-site rule behind a proxy', () => {
+  const json = { 'content-type': 'application/json', 'content-length': '2' };
+
+  it('accepts the Origin of MENTAT_PUBLIC_URL when the proxy rewrote Host (nginx `$host` drops the port)', () => {
+    const headers = { ...json, origin: 'https://mentat.example.org:8443', host: 'mentat.example.org', 'sec-fetch-site': 'same-origin' };
+    expect(crossSiteRefusal('POST', '/api/auth/login', headers, 'https://mentat.example.org:8443')).toBeNull();
+    // Without MENTAT_PUBLIC_URL the same request is refused, and only the server's log says why.
+    const refused = crossSiteRefusal('POST', '/api/auth/login', headers, undefined);
+    expect(refused).toMatchObject({ status: 403, error: 'cross_site_request', message: 'Requests that change data must come from this instance.' });
+    expect(refused?.logDetail).toContain('Origin "https://mentat.example.org:8443"');
+    expect(refused?.logDetail).toContain('expected http://mentat.example.org or https://mentat.example.org');
+    expect(refused?.logDetail).toContain('MENTAT_PUBLIC_URL');
+  });
+
+  it('keeps the port when the proxy forwards the Host the browser sent (`$http_host`)', () => {
+    expect(crossSiteRefusal('POST', '/api/projects', { ...json, origin: 'https://mentat.example.org:8443', host: 'mentat.example.org:8443' }, undefined)).toBeNull();
   });
 });
