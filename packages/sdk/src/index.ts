@@ -351,8 +351,18 @@ export interface ProjectsSubscriptionHandlers {
   readonly onError?: (projectIds: readonly string[], error: Event) => void;
 }
 
+/**
+ * Projects one account stream follows at most. The URL and `Last-Event-ID` carry one cursor per project (about 55 bytes each), so the
+ * cap keeps both under 4 KB, well inside the header limits of nginx (8 KB) and Node (16 KB). Declared degradation: beyond it the
+ * projects followed earliest leave the stream, and their page updates them when it is reloaded (or the tab becomes visible again).
+ */
+export const maxFollowedProjects = 50;
+
 export interface ProjectsSubscription {
-  /** Follows the project from `after`; the stream reopens once for the calls made in the same task. A followed project is left as is. */
+  /**
+   * Follows the project from `after`; the stream reopens once for the calls made in the same task. A followed project is left as is.
+   * With `maxFollowedProjects` already followed, the one followed earliest leaves the stream.
+   */
   follow(projectId: string, after: number): void;
   /** Stops delivering the project; the stream drops it at its next reopening. */
   unfollow(projectId: string): void;
@@ -1425,6 +1435,7 @@ export class MentatClient {
           throw new RangeError('The project event cursor must be a non-negative sequence.');
         }
         if (ended || cursors.has(projectId)) return;
+        if (cursors.size >= maxFollowedProjects) cursors.delete(cursors.keys().next().value!);
         cursors.set(projectId, after);
         queueReopen();
       },

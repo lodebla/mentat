@@ -7,8 +7,8 @@ import { readProjectSnapshot } from './projects';
 
 export const projectStreamProtocolVersion = 1;
 const deliveryIndexRetentionDays = 7;
-/** Projects one account stream follows at most: the URL carries one cursor per project. */
-export const maxStreamProjects = 200;
+/** Projects one account stream follows at most: the URL carries one cursor per project (the SDK's `maxFollowedProjects`). */
+export const maxStreamProjects = 50;
 
 const streamHeaders = {
   'content-type': 'text/event-stream; charset=utf-8',

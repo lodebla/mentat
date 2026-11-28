@@ -597,7 +597,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       onError: markStreamReconnecting,
     });
     streams.current = subscription;
-    for (const project of initialProjects) {
+    // Oldest first (the list is newest first): beyond the stream's cap the projects followed earliest leave it, so the newest stay.
+    for (const project of initialProjects.toReversed()) {
       subscribeProject(project.projectId, project.asOfSeq);
       loadSnapshot(project.projectId);
     }
@@ -613,7 +614,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
             return currentProject && currentProject.asOfSeq > project.asOfSeq ? currentProject : project;
           });
         });
-        for (const project of listed) {
+        for (const project of listed.toReversed()) {
           subscribeProject(project.projectId, project.asOfSeq);
           loadSnapshot(project.projectId);
         }
