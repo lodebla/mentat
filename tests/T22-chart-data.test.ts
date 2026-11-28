@@ -238,14 +238,21 @@ describe('T22: policy of the instance, persisted data and erasure', () => {
     expect(before).toMatchObject({ status: 'ready', artifactVersion: 1 });
     const history = await client.getProjectEventHistory(projectId);
 
-    // Back to the schema before 0049, as an instance upgraded from an earlier release holds it, then upgraded again.
-    const database = createDatabase(environment.databaseUrl);
-    try {
-      await database.pool.query(`DROP TABLE artifact_data_refreshes; DROP TABLE static_artifact_versions;
-        ALTER TABLE static_artifacts DROP COLUMN content_version, DROP COLUMN data_source, DROP COLUMN data_retrieved_at, DROP COLUMN data_sha256;
-        DELETE FROM mentat_schema_migrations WHERE name LIKE '%_T22_%'`);
-    } finally { await database.pool.end(); }
-    execFileSync('pnpm', ['db:migrate'], { env: { ...process.env, DATABASE_URL: environment.databaseUrl }, stdio: 'ignore' });
+    // Back to the schema before 0049, as an instance upgraded from an earlier release holds it, then upgraded again. As in an
+    // installation's update step, web and worker are stopped meanwhile: DDL beside their live transactions can deadlock with them.
+    await environment.restart({
+      beforeStart: async () => {
+        const database = createDatabase(environment.databaseUrl);
+        try {
+          await database.pool.query(`DROP TABLE artifact_data_refreshes; DROP TABLE static_artifact_versions;
+            ALTER TABLE static_artifacts DROP COLUMN content_version, DROP COLUMN data_source, DROP COLUMN data_retrieved_at, DROP COLUMN data_sha256;
+            DELETE FROM mentat_schema_migrations WHERE name LIKE '%_T22_%'`);
+        } finally { await database.pool.end(); }
+        execFileSync('pnpm', ['db:migrate'], { env: { ...process.env, DATABASE_URL: environment.databaseUrl }, stdio: 'ignore' });
+      },
+    });
+    baseUrl = environment.baseUrl!;
+    client = new MentatClient({ baseUrl, fetch: authenticatedFetch });
 
     const [after] = byMessage(await client.getProject(projectId), 'Ecco il flusso.');
     expect(after).toEqual(before);
