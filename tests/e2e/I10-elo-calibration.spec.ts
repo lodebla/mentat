@@ -118,7 +118,9 @@ test('the tester compares saved Elo predictions with observed pass rates: empty 
 
     // The contest happens while the stream is down and is not announced by a fact: the page recovers by a resynchronisation, which delivers a newer snapshot and
     // restarts the stream from its cursor. The first connection of the reloaded page is cut; the second is held until the contest is made, and answered with a resync.
-    const eventsUrl = new RegExp(`/api/projects/${projectId}/events`);
+    // FINAL punto 1: the project's events arrive on the one stream of the tab, `/api/events?…&project=<id>:<cursor>`, whose resync of a
+    // project is `project_resync` { projectId, resync }.
+    const eventsUrl = new RegExp(`/api/events\\?.*project=${projectId}`);
     let connections = 0;
     const contestMade = Promise.withResolvers<void>();
     await page.route(eventsUrl, async (route) => {
@@ -126,7 +128,7 @@ test('the tester compares saved Elo predictions with observed pass rates: empty 
       if (connections === 1) { await route.abort(); return; }
       if (connections === 2) {
         await contestMade.promise;
-        await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' }, body: 'event: resync\ndata: {"v":1,"reason":"cursor_expired"}\n\n' });
+        await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' }, body: `event: project_resync\ndata: ${JSON.stringify({ projectId, resync: { v: 1, reason: 'cursor_expired' } })}\n\n` });
         return;
       }
       await route.continue();
