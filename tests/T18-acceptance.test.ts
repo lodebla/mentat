@@ -454,7 +454,11 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
       // Concurrently propose `next` on the same project whose review insertion is paused.
       proposing = say(source.projectId, source.sessionId, 'Fin qui tutto chiaro.', { name: 'next', args: { reason: 'objective_met' } });
       void proposing.catch(() => undefined);
-      await waitForAdvisory('SELECT pg_advisory_xact_lock(hashtextextended%');
+      // The proposal waits behind the paused plan: since the plan takes its projects before its lock (FINAL 6, one lock order), the wait
+      // is on the project row the plan holds (`FOR KEY SHARE`) or on the plan's lock, whichever it reaches first.
+      await expect.poll(async () => (await pool.query(
+        "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query NOT LIKE 'INSERT INTO reviews%'",
+      )).rowCount).toBeGreaterThan(0);
     } finally {
       await gate.query('ROLLBACK');
       gate.release();
