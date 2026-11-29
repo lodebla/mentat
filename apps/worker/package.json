@@ -1,0 +1,25 @@
+{
+  "name": "@mentat/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.5.2",
+    "@mentat/contract": "workspace:*",
+    "@mentat/db": "workspace:*",
+    "@mentat/egress": "workspace:*",
+    "@mentat/engine": "workspace:*",
+    "@mentat/llm": "workspace:*",
+    "@mentat/secrets": "workspace:*",
+    "@sinclair/typebox": "0.34.52",
+    "nodemailer": "10.5.0",
+    "pele": "1.13.0",
+    "pg-boss": "12.38.2"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "8.0.2"
+  }
+}

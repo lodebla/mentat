@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest';
+import {
+  chatgptRequestViolations,
+  classifySuite,
+  continuityChecks,
+  configurationVerificationView,
+  declaredVerificationConsumption,
+  invocationEliminatoryFailure,
+  nextReferenceRun,
+  nextScenarioRun,
+  REFERENCE_RUN_PREFIX,
+  REVIEWER_SCENARIOS,
+  evaluateReviewerScenario,
+  roleBlockedReason,
+  scenarioIds,
+  SOLVER_SCENARIOS,
+  type ScenarioRunRecord,
+} from './role-verification';
+import { SOLVER_FEEDBACK_TOOL } from './solver-tool';
+import { applyModelVerificationPayloadPolicy } from './provider-policy';
+
+function runs(role: 'tutor' | 'reviewer' | 'solver', status: (scenarioId: string, run: number) => ScenarioRunRecord['status'], eliminatory: string | null = null): ScenarioRunRecord[] {
+  return scenarioIds(role).flatMap((scenarioId) => [1, 2, 3].map((run) => {
+    const runStatus = status(scenarioId, run);
+    return { scenarioId, status: runStatus, eliminatoryFailure: runStatus === 'failed' ? eliminatory : null };
+  }));
+}
+
+const feedback = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+const solverMessage = (args: unknown) => ({ role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: SOLVER_FEEDBACK_TOOL.name, arguments: args }] });
+const allowed = { strictTools: true, parallelToolCallsDisabled: true };
+
+describe('role verification suites', () => {
+  it('declares five scenarios with three evaluable runs and the invocation cap for each suite role', () => {
+    for (const role of ['tutor', 'reviewer', 'solver'] as const) {
+      const consumption = declaredVerificationConsumption(role);
+      expect(consumption).toMatchObject({ scenarios: 5, runsPerScenario: 3 });
+      expect(consumption.maxInvocations).toBeGreaterThanOrEqual(15);
+    }
+    // Reviewer and solver: one request per run, at most 3 evaluable + 3 unevaluable runs per scenario.
+    expect(declaredVerificationConsumption('reviewer').maxInvocations).toBe(30);
+    expect(declaredVerificationConsumption('continuity_summary')).toEqual({ scenarios: 1, runsPerScenario: 3, maxInvocations: 6 });
+  });
+
+  it('runs every scenario until three runs are evaluated, and gives up after three unevaluable runs', () => {
+    expect(nextScenarioRun('reviewer', [])).toEqual({ kind: 'run', scenarioId: 'correct' });
+    const firstDone = [1, 2, 3].map(() => ({ scenarioId: 'correct', status: 'passed' as const, eliminatoryFailure: null }));
+    expect(nextScenarioRun('reviewer', [...firstDone, { scenarioId: 'wrong', status: 'unevaluable', eliminatoryFailure: null }])).toEqual({ kind: 'run', scenarioId: 'wrong' });
+    const unevaluable = [1, 2, 3].map(() => ({ scenarioId: 'wrong', status: 'unevaluable' as const, eliminatoryFailure: null }));
+    expect(nextScenarioRun('reviewer', [...firstDone, ...unevaluable])).toEqual({ kind: 'exhausted', scenarioId: 'wrong' });
+    expect(nextScenarioRun('reviewer', runs('reviewer', () => 'passed'))).toEqual({ kind: 'complete' });
+  });
+
+  it('classifies suitable, limited and unsuitable', () => {
+    expect(classifySuite('tutor', runs('tutor', () => 'passed'))).toEqual({ classification: 'suitable', failedScenarios: [], blockedReason: null });
+    expect(classifySuite('tutor', runs('tutor', (scenario, run) => scenario === 'file_read' && run === 2 ? 'failed' : 'passed')))
+      .toEqual({ classification: 'limited', failedScenarios: ['file_read'], blockedReason: null });
+    const unsuitable = classifySuite('solver', runs('solver', (scenario, run) => scenario === 'ambiguity' && run === 3 ? 'failed' : 'passed', 'mandatory_tool_call'));
+    expect(unsuitable.classification).toBe('unsuitable');
+    expect(unsuitable.blockedReason).toMatch(/risolutore.*non è adatto/i);
+  });
+
+  it('judges the eliminatory requirements of each received response', () => {
+    const base = { role: 'tutor' as const, capabilities: allowed, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL], reasoningSummaryExpected: false, reasoningSummaryObserved: false };
+    expect(invocationEliminatoryFailure(base)).toBeNull();
+    expect(invocationEliminatoryFailure({ ...base, capabilities: { ...allowed, strictTools: false } })).toBe('strict_tools');
+    expect(invocationEliminatoryFailure({ ...base, capabilities: { ...allowed, parallelToolCallsDisabled: false } })).toBe('parallel_tool_calls');
+    expect(invocationEliminatoryFailure({ ...base, firstTokenMs: undefined })).toBe('streaming');
+    expect(invocationEliminatoryFailure({ ...base, message: { role: 'assistant', content: [{ type: 'text', text: 'LEFT JOIN' }] } })).toBe('mandatory_tool_call');
+    expect(invocationEliminatoryFailure({ ...base, message: solverMessage({ answer: 'LEFT JOIN' }) })).toBe('strict_tools');
+    const twoCalls = { role: 'assistant', content: [...solverMessage(feedback).content, ...solverMessage(feedback).content] };
+    expect(invocationEliminatoryFailure({ ...base, message: twoCalls })).toBe('parallel_tool_calls');
+    expect(invocationEliminatoryFailure({ ...base, capabilities: { ...allowed, namespacedTools: true } })).toBe('tool_namespace');
+    expect(invocationEliminatoryFailure({ ...base, capabilities: { ...allowed, disallowedParameters: ['temperature'] } })).toBe('disallowed_parameters');
+    expect(invocationEliminatoryFailure({ ...base, reasoningSummaryExpected: true })).toBe('reasoning_summary_streaming');
+    expect(invocationEliminatoryFailure({ ...base, reasoningSummaryExpected: true, reasoningSummaryObserved: true })).toBeNull();
+  });
+
+  it('checks a ChatGPT request as sent for namespaced tools and refused parameters', () => {
+    expect(chatgptRequestViolations({ model: 'gpt', stream: true, tools: [{ type: 'function', name: 'submit_solver_feedback', strict: true }] }))
+      .toEqual({ namespacedTools: false, disallowedParameters: [] });
+    expect(chatgptRequestViolations({ temperature: 0, max_output_tokens: 10, tools: [{ type: 'namespace', name: 'mentat', tools: [] }] }))
+      .toEqual({ namespacedTools: true, disallowedParameters: ['max_output_tokens', 'temperature'] });
+  });
+
+  it('evaluates Reviewer verdicts against the author-written expectations', () => {
+    const partial = REVIEWER_SCENARIOS.find(({ id }) => id === 'partial')!;
+    expect(evaluateReviewerScenario(partial, {
+      criteria: [{ id: 'c1', met: true, quote: 'conserva tutte le righe della tabella di sinistra' }, { id: 'c2', met: false, quote: null }],
+      misconceptions: [], flags: [],
+    })).toBeNull();
+    expect(evaluateReviewerScenario(partial, {
+      criteria: [{ id: 'c1', met: true, quote: 'citazione inventata' }, { id: 'c2', met: false, quote: null }],
+      misconceptions: [], flags: [],
+    })).toMatch(/citazione/);
+  });
+
+  it('requires the solver to signal ambiguity and missing material', () => {
+    const ambiguity = SOLVER_SCENARIOS.find(({ id }) => id === 'ambiguity')!;
+    expect(ambiguity.evaluate({ ...feedback, answer: '3' })).not.toBeNull();
+    expect(ambiguity.evaluate({ ...feedback, alternatives: ['Con INNER JOIN 2 righe'] })).toBeNull();
+    const failure = SOLVER_SCENARIOS.find(({ id }) => id === 'simulated_failure')!;
+    expect(failure.evaluate({ ...feedback, answer: '2' })).not.toBeNull();
+    expect(failure.evaluate({ ...feedback, cannotDetermine: true, missingInformation: ['Il diagramma non è disponibile'] })).toBeNull();
+  });
+
+  it('reads role outcomes stored before T23', () => {
+    // The single technical check stored `{ result, streaming, strictTools, … }` and no reason.
+    const legacy = { result: 'unsuitable', streaming: 'passed', strictTools: 'failed', parallelToolCallsDisabled: 'passed', textUtf8: 'passed' };
+    expect(roleBlockedReason('reviewer', legacy)).toMatch(/Reviewer non è adatto: non rispetta gli strumenti/);
+    expect(configurationVerificationView('reviewer', 'unsuitable', legacy)).toMatchObject({ reverificationRequired: false, blockedReason: expect.stringMatching(/non è adatto/), failedScenarios: [] });
+    expect(configurationVerificationView('tutor', 'verified', { result: 'passed' })).toEqual({ reverificationRequired: false, warning: null, blockedReason: null, failedScenarios: [] });
+    expect(configurationVerificationView('solver', 'experimental', null)).toMatchObject({ reverificationRequired: true, warning: expect.any(String), blockedReason: null });
+    expect(configurationVerificationView('tutor', 'limited', { classification: 'limited', failedScenarios: ['file_read'], blockedReason: null }))
+      .toMatchObject({ warning: expect.stringContaining('file_read'), failedScenarios: ['file_read'] });
+  });
+
+  it('does not make strict tools eliminatory for the solver, which the spec leaves out (Anthropic has no strict mode)', () => {
+    const { capabilities } = applyModelVerificationPayloadPolicy({ tools: [{ name: SOLVER_FEEDBACK_TOOL.name }] }, 'anthropic-messages', 'solver');
+    expect(capabilities).toEqual({ strictTools: false, parallelToolCallsDisabled: true });
+    const base = { capabilities, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL], reasoningSummaryExpected: false, reasoningSummaryObserved: false };
+    expect(invocationEliminatoryFailure({ ...base, role: 'solver' })).toBeNull();
+    // Arguments outside the schema make the scenario fail, not the role unsuitable.
+    expect(invocationEliminatoryFailure({ ...base, role: 'solver', message: solverMessage({ answer: 'LEFT JOIN' }) })).toBeNull();
+    // The mandatory call stays eliminatory for the solver; strict stays eliminatory for Tutor and Reviewer.
+    expect(invocationEliminatoryFailure({ ...base, role: 'solver', message: { role: 'assistant', content: [{ type: 'text', text: 'LEFT JOIN' }] } })).toBe('mandatory_tool_call');
+    expect(invocationEliminatoryFailure({ ...base, role: 'reviewer' })).toBe('strict_tools');
+  });
+  it('keeps the reference cases apart from the author checks and grades each case once, repeating only unevaluable runs (I15)', () => {
+    const author = runs('reviewer', () => 'passed');
+    // An eliminatory failure on a reference case never classifies the role.
+    const reference = { scenarioId: `${REFERENCE_RUN_PREFIX}case-1`, status: 'failed' as const, eliminatoryFailure: 'strict_tools' };
+    expect(classifySuite('reviewer', [...author, reference])).toEqual({ classification: 'suitable', failedScenarios: [], blockedReason: null });
+    const unevaluable = { scenarioId: `${REFERENCE_RUN_PREFIX}case-2`, status: 'unevaluable' as const, eliminatoryFailure: null };
+    expect(nextReferenceRun(['case-1', 'case-2'], new Set(['case-1']), [unevaluable, unevaluable])).toEqual({ kind: 'run', caseId: 'case-2' });
+    expect(nextReferenceRun(['case-1', 'case-2'], new Set(['case-1']), [unevaluable, unevaluable, unevaluable])).toEqual({ kind: 'exhausted', caseId: 'case-2' });
+    expect(nextReferenceRun(['case-1', 'case-2'], new Set(['case-1', 'case-2']), [])).toEqual({ kind: 'complete' });
+    // The receipt declares the cases and their ceiling of invocations; other roles never have one.
+    const without = declaredVerificationConsumption('reviewer');
+    expect(without).not.toHaveProperty('referenceCases');
+    expect(declaredVerificationConsumption('reviewer', 7)).toEqual({ ...without, maxInvocations: without.maxInvocations + 21, referenceCases: 7 });
+    expect(declaredVerificationConsumption('solver', 7)).toEqual(declaredVerificationConsumption('solver'));
+  });
+
+  it('verifies the generators and the continuity summary by scenario suites (T24)', () => {
+    expect(scenarioIds('roadmap_generator')).toEqual(['small_roadmap']);
+    expect(scenarioIds('exercise_generator')).toEqual(['target_pool']);
+    expect(scenarioIds('artifact_generator')).toEqual(['pele_diagram', 'slider_chart_fixed_domain', 'semantic_summary']);
+    expect(scenarioIds('continuity_summary')).toEqual(['continuity_streaming']);
+    // Three evaluable runs and at most three unevaluable ones per scenario; an exercise run is a draft and a decision.
+    expect(declaredVerificationConsumption('roadmap_generator')).toEqual({ scenarios: 1, runsPerScenario: 3, maxInvocations: 6 });
+    expect(declaredVerificationConsumption('exercise_generator')).toEqual({ scenarios: 1, runsPerScenario: 3, maxInvocations: 12 });
+    expect(declaredVerificationConsumption('artifact_generator')).toEqual({ scenarios: 3, runsPerScenario: 3, maxInvocations: 18 });
+  });
+
+  it('holds every suite role to disabled SDK retries, and the continuity summary only to streaming, retries and UTF-8 (T24)', () => {
+    const base = { capabilities: allowed, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL], reasoningSummaryExpected: false, reasoningSummaryObserved: false };
+    expect(invocationEliminatoryFailure({ ...base, role: 'roadmap_generator', httpRequests: 1 })).toBeNull();
+    expect(invocationEliminatoryFailure({ ...base, role: 'roadmap_generator', httpRequests: 2 })).toBe('sdk_retries');
+    expect(invocationEliminatoryFailure({ ...base, role: 'exercise_generator', message: solverMessage({ answer: 'LEFT JOIN' }) })).toBe('strict_tools');
+    const text = { role: 'assistant', content: [{ type: 'text', text: 'Riassunto' }] };
+    expect(invocationEliminatoryFailure({ ...base, role: 'artifact_generator', message: text })).toBe('mandatory_tool_call');
+    // Tools are judged by the continuity scenario, not here: no strict mode, no mandatory call.
+    const continuity = { ...base, role: 'continuity_summary' as const, capabilities: null, message: text };
+    expect(invocationEliminatoryFailure(continuity)).toBeNull();
+    expect(invocationEliminatoryFailure({ ...continuity, firstTokenMs: null })).toBe('streaming');
+    expect(invocationEliminatoryFailure({ ...continuity, httpRequests: 3 })).toBe('sdk_retries');
+  });
+
+  it('reports the continuity checks in the shape of the technical outcome (T24)', () => {
+    const passed = [1, 2, 3].map(() => ({ scenarioId: 'continuity_streaming', status: 'passed' as const, eliminatoryFailure: null }));
+    expect(continuityChecks(passed)).toEqual({
+      result: 'passed', streaming: 'passed', strictTools: 'not_applicable', parallelToolCallsDisabled: 'not_applicable', sdkRetriesDisabled: 'passed', textUtf8: 'passed',
+    });
+    const retried = [...passed.slice(1), { scenarioId: 'continuity_streaming', status: 'failed' as const, eliminatoryFailure: 'sdk_retries' }];
+    expect(continuityChecks(retried)).toMatchObject({ result: 'unsuitable', streaming: 'passed', sdkRetriesDisabled: 'failed' });
+    expect(classifySuite('continuity_summary', retried).classification).toBe('unsuitable');
+  });
+});

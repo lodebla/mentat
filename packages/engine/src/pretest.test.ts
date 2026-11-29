@@ -1,0 +1,467 @@
+import { describe, expect, it } from 'vitest';
+import { classifyPretest, selectPretestConcept } from './index.js';
+import type { RoadmapStructure } from './index.js';
+
+const roadmap: RoadmapStructure = {
+  version: 'roadmap-v1',
+  concepts: [
+    { id: 'a', prerequisiteIds: [] },
+    { id: 'b', prerequisiteIds: ['a'] },
+    { id: 'c', prerequisiteIds: ['b'] },
+    { id: 'd', prerequisiteIds: ['c'] },
+    { id: 'e', prerequisiteIds: ['c'] },
+  ],
+  targets: [],
+};
+
+describe('selectPretestConcept', () => {
+  it('uses transitive prerequisites and unoriented descendants to choose the informative frontier', () => {
+    expect(selectPretestConcept(roadmap, [])).toBe('c');
+  });
+  it('breaks equal scores by concept ID and excludes oriented descendants', () => {
+    const equalFrontiers: RoadmapStructure = {
+      version: 'roadmap-v1',
+      concepts: [
+        { id: 'a', prerequisiteIds: [] },
+        { id: 'b', prerequisiteIds: ['a'] },
+        { id: 'c', prerequisiteIds: ['b'] },
+        { id: 'd', prerequisiteIds: ['c'] },
+        { id: 'e', prerequisiteIds: ['d'] },
+        { id: 'f', prerequisiteIds: [] },
+        { id: 'g', prerequisiteIds: ['f'] },
+        { id: 'h', prerequisiteIds: ['g'] },
+        { id: 'i', prerequisiteIds: ['h'] },
+        { id: 'j', prerequisiteIds: ['i'] },
+      ],
+      targets: [],
+    };
+
+    expect(selectPretestConcept(equalFrontiers, [])).toBe('c');
+    expect(selectPretestConcept(equalFrontiers, ['d', 'e'])).toBe('h');
+    expect(selectPretestConcept(equalFrontiers, equalFrontiers.concepts.map(({ id }) => id))).toBeNull();
+  });
+});
+
+describe('classifyPretest', () => {
+  it('verifies only observed current L2 targets and reports their direct support', () => {
+    const currentRoadmap: RoadmapStructure = {
+      version: 'roadmap-v3',
+      concepts: [
+        { id: 'base', prerequisiteIds: [] },
+        { id: 'advanced', prerequisiteIds: ['base'] },
+        { id: 'sibling', prerequisiteIds: [] },
+      ],
+      targets: [
+        { id: 'base-target', conceptId: 'base', revision: 'r1', requiredLevel: 2 },
+        { id: 'advanced-a', conceptId: 'advanced', revision: 'r3', requiredLevel: 3 },
+        { id: 'advanced-b', conceptId: 'advanced', revision: 'r1', requiredLevel: 2 },
+        { id: 'sibling-target', conceptId: 'sibling', revision: 'r1', requiredLevel: 2 },
+      ],
+    };
+    const responses = [
+      {
+        evidenceId: 'pass-a',
+        targetId: 'advanced-a',
+        targetRevision: 'r3',
+        level: 2 as const,
+        verdict: 'pass' as const,
+        response: 'I can explain this.',
+        observedAt: '2026-11-12T12:01:00.000Z',
+        validity: 'active' as const,
+        afterClarification: false,
+      },
+      {
+        evidenceId: 'pass-b',
+        targetId: 'advanced-b',
+        targetRevision: 'r1',
+        level: 2 as const,
+        verdict: 'pass' as const,
+        response: 'I can apply this.',
+        observedAt: '2026-11-12T12:02:00.000Z',
+        validity: 'active' as const,
+        afterClarification: false,
+      },
+    ];
+
+    const result = classifyPretest({
+      roadmap: currentRoadmap,
+      runId: 'run-1',
+      queriedConceptIds: ['advanced'],
+      responses,
+      now: new Date('2026-11-12T12:03:00.000Z'),
+    });
+
+    expect(result.find(({ conceptId }) => conceptId === 'advanced')).toMatchObject({
+      origin: 'direct',
+      status: 'verified_l2',
+      roadmapVersion: 'roadmap-v3',
+      targetRevisions: [
+        { targetId: 'advanced-a', revision: 'r3' },
+        { targetId: 'advanced-b', revision: 'r1' },
+      ],
+      supportEvidenceIds: ['pass-a', 'pass-b'],
+      supportOrientationIds: [],
+      supportResponses: [
+        { evidenceId: 'pass-a', targetId: 'advanced-a', targetRevision: 'r3', response: 'I can explain this.', verdict: 'pass' },
+        { evidenceId: 'pass-b', targetId: 'advanced-b', targetRevision: 'r1', response: 'I can apply this.', verdict: 'pass' },
+      ],
+      occurredAt: '2026-11-12T12:03:00.000Z',
+    });
+    expect(result.some(({ conceptId }) => conceptId === 'sibling')).toBe(false);
+    const singleTarget = classifyPretest({
+      roadmap: currentRoadmap,
+      runId: 'run-1',
+      queriedConceptIds: ['advanced'],
+      responses: [responses[0]!],
+      now: new Date('2026-11-12T12:03:00.000Z'),
+    });
+    expect(singleTarget.find(({ conceptId }) => conceptId === 'advanced')).toMatchObject({
+      origin: 'direct',
+      status: 'verified_l2',
+      targetRevisions: [{ targetId: 'advanced-a', revision: 'r3' }],
+      supportEvidenceIds: ['pass-a'],
+    });
+    const incomplete = classifyPretest({
+      roadmap: currentRoadmap,
+      runId: 'run-1',
+      queriedConceptIds: ['advanced'],
+      responses: [
+        responses[0]!,
+        {
+          evidenceId: 'unknown-b',
+          targetId: 'advanced-b',
+          targetRevision: 'r1',
+          level: 2,
+          verdict: 'dont_know',
+          response: 'I do not know.',
+          observedAt: '2026-11-12T12:02:00.000Z',
+          validity: 'active',
+          afterClarification: false,
+        },
+      ],
+      now: new Date('2026-11-12T12:03:00.000Z'),
+    });
+    expect(incomplete).toMatchObject([{
+      conceptId: 'advanced',
+      origin: 'direct',
+      status: 'unassessed',
+      targetRevisions: [
+        { targetId: 'advanced-a', revision: 'r3' },
+        { targetId: 'advanced-b', revision: 'r1' },
+      ],
+      supportEvidenceIds: ['pass-a', 'unknown-b'],
+    }]);
+  });
+  it('infers only current ancestors with no incompatible direct observation and keeps support references', () => {
+    const graph: RoadmapStructure = {
+      version: 'roadmap-v1',
+      concepts: [
+        { id: 'base', prerequisiteIds: [] },
+        { id: 'middle', prerequisiteIds: ['base'] },
+        { id: 'advanced', prerequisiteIds: ['middle'] },
+        { id: 'downstream', prerequisiteIds: ['advanced'] },
+      ],
+      targets: [
+        { id: 'base-target', conceptId: 'base', revision: 'r2', requiredLevel: 2 },
+        { id: 'middle-target', conceptId: 'middle', revision: 'r1', requiredLevel: 2 },
+        { id: 'advanced-target', conceptId: 'advanced', revision: 'r3', requiredLevel: 3 },
+        { id: 'downstream-target', conceptId: 'downstream', revision: 'r1', requiredLevel: 2 },
+      ],
+    };
+    const pass = {
+      evidenceId: 'advanced-pass',
+      targetId: 'advanced-target',
+      targetRevision: 'r3',
+      level: 2 as const,
+      verdict: 'pass' as const,
+      response: 'I can explain the advanced concept.',
+      observedAt: '2026-11-12T12:01:00.000Z',
+      validity: 'active' as const,
+      afterClarification: false,
+    };
+    const now = new Date('2026-11-12T12:03:00.000Z');
+    const inferred = classifyPretest({
+      roadmap: graph,
+      runId: 'run-2',
+      queriedConceptIds: ['advanced'],
+      responses: [pass],
+      now,
+    });
+    const advanced = inferred.find(({ conceptId }) => conceptId === 'advanced')!;
+
+    expect(inferred.find(({ conceptId }) => conceptId === 'base')).toMatchObject({
+      origin: 'inferred',
+      status: 'presumed_known',
+      targetRevisions: [{ targetId: 'base-target', revision: 'r2' }],
+      supportEvidenceIds: ['advanced-pass'],
+      supportOrientationIds: [advanced.id],
+      supportResponses: [{
+        evidenceId: 'advanced-pass',
+        targetId: 'advanced-target',
+        targetRevision: 'r3',
+        response: 'I can explain the advanced concept.',
+        verdict: 'pass',
+        occurredAt: '2026-11-12T12:01:00.000Z',
+      }],
+      occurredAt: '2026-11-12T12:03:00.000Z',
+    });
+    expect(inferred.find(({ conceptId }) => conceptId === 'middle')?.status).toBe('presumed_known');
+    expect(inferred.some(({ conceptId }) => conceptId === 'downstream')).toBe(false);
+    const withDirectUnassessed = classifyPretest({
+      roadmap: graph,
+      runId: 'run-2',
+      queriedConceptIds: ['advanced', 'base'],
+      responses: [pass],
+      now,
+    });
+    expect(withDirectUnassessed.find(({ conceptId, origin }) => conceptId === 'base' && origin === 'direct')?.status)
+      .toBe('unassessed');
+    expect(withDirectUnassessed.find(({ conceptId, origin }) => conceptId === 'base' && origin === 'inferred')?.status)
+      .toBe('presumed_known');
+
+    const withDirectDifficulty = classifyPretest({
+      roadmap: graph,
+      runId: 'run-2',
+      queriedConceptIds: ['advanced'],
+      responses: [
+        pass,
+        {
+          evidenceId: 'base-fail',
+          targetId: 'base-target',
+          targetRevision: 'r2',
+          level: 2,
+          verdict: 'fail',
+          response: 'I cannot explain this.',
+          observedAt: '2026-11-12T12:02:00.000Z',
+          validity: 'active',
+          afterClarification: false,
+        },
+      ],
+      now,
+    });
+
+    expect(withDirectDifficulty.find(({ conceptId }) => conceptId === 'base')).toMatchObject({
+      origin: 'direct',
+      status: 'needs_check',
+      supportEvidenceIds: ['base-fail'],
+    });
+    expect(withDirectDifficulty.filter(({ conceptId }) => conceptId === 'base')).toHaveLength(1);
+    expect(withDirectDifficulty.find(({ conceptId }) => conceptId === 'middle')?.status).toBe('presumed_known');
+    expect(withDirectDifficulty.some(({ conceptId, status }) => conceptId === 'downstream' && status === 'needs_check')).toBe(false);
+    const withDirectPass = classifyPretest({
+      roadmap: graph,
+      runId: 'run-2',
+      queriedConceptIds: ['advanced'],
+      responses: [
+        pass,
+        {
+          evidenceId: 'base-pass',
+          targetId: 'base-target',
+          targetRevision: 'r2',
+          level: 2,
+          verdict: 'pass',
+          response: 'I can explain this.',
+          observedAt: '2026-11-12T12:02:00.000Z',
+          validity: 'active',
+          afterClarification: false,
+        },
+      ],
+      now,
+    });
+
+    expect(withDirectPass.find(({ conceptId }) => conceptId === 'base')).toMatchObject({
+      origin: 'direct',
+      status: 'verified_l2',
+      supportEvidenceIds: ['base-pass'],
+    });
+    expect(withDirectPass.filter(({ conceptId }) => conceptId === 'base')).toHaveLength(1);
+  });
+  it('retains direct difficulty after interruption and treats insufficient or technical data as unassessed', () => {
+    const graph: RoadmapStructure = {
+      version: 'roadmap-v1',
+      concepts: [
+        { id: 'interrupted', prerequisiteIds: [] },
+        { id: 'descendant', prerequisiteIds: ['interrupted'] },
+        { id: 'insufficient', prerequisiteIds: [] },
+        { id: 'technical', prerequisiteIds: [] },
+      ],
+      targets: [
+        { id: 'interrupted-a', conceptId: 'interrupted', revision: 'r1', requiredLevel: 2 },
+        { id: 'interrupted-b', conceptId: 'interrupted', revision: 'r1', requiredLevel: 2 },
+        { id: 'descendant-target', conceptId: 'descendant', revision: 'r1', requiredLevel: 2 },
+        { id: 'insufficient-target', conceptId: 'insufficient', revision: 'r1', requiredLevel: 2 },
+        { id: 'technical-target', conceptId: 'technical', revision: 'r1', requiredLevel: 2 },
+      ],
+    };
+
+    const result = classifyPretest({
+      roadmap: graph,
+      runId: 'run-3',
+      queriedConceptIds: ['interrupted', 'insufficient', 'technical'],
+      responses: [
+        {
+          evidenceId: 'partial-interrupted',
+          targetId: 'interrupted-a',
+          targetRevision: 'r1',
+          level: 2,
+          verdict: 'partial',
+          response: 'I can explain part of this.',
+          observedAt: '2026-11-12T12:01:00.000Z',
+          validity: 'active',
+          afterClarification: false,
+        },
+        {
+          evidenceId: 'technical-error',
+          targetId: 'technical-target',
+          targetRevision: 'r1',
+          level: 2,
+          verdict: 'technical_failure',
+          response: 'The evaluator was unavailable.',
+          observedAt: '2026-11-12T12:02:00.000Z',
+          validity: 'active',
+          afterClarification: false,
+        },
+      ],
+      now: new Date('2026-11-12T12:03:00.000Z'),
+    });
+
+    expect(result.find(({ conceptId }) => conceptId === 'interrupted')).toMatchObject({
+      origin: 'direct',
+      status: 'needs_check',
+      supportEvidenceIds: ['partial-interrupted'],
+      targetRevisions: [{ targetId: 'interrupted-a', revision: 'r1' }],
+    });
+    expect(result.find(({ conceptId }) => conceptId === 'insufficient')?.status).toBe('unassessed');
+    expect(result.find(({ conceptId }) => conceptId === 'technical')).toMatchObject({
+      origin: 'direct',
+      status: 'unassessed',
+      supportEvidenceIds: ['technical-error'],
+      supportResponses: [{ evidenceId: 'technical-error', verdict: 'technical_failure' }],
+    });
+    expect(result.some(({ conceptId }) => conceptId === 'descendant')).toBe(false);
+  });
+  it('re-evaluates inferred scope when revisions change and drops inference when support is lost', () => {
+    const currentRoadmap: RoadmapStructure = {
+      version: 'roadmap-v1',
+      concepts: [
+        { id: 'base', prerequisiteIds: [] },
+        { id: 'advanced', prerequisiteIds: ['base'] },
+      ],
+      targets: [
+        { id: 'base-target', conceptId: 'base', revision: 'r1', requiredLevel: 2 },
+        { id: 'advanced-target', conceptId: 'advanced', revision: 'r1', requiredLevel: 2 },
+      ],
+    };
+    const pass = {
+      evidenceId: 'advanced-pass',
+      targetId: 'advanced-target',
+      targetRevision: 'r1',
+      level: 2 as const,
+      verdict: 'pass' as const,
+      response: 'I can explain the advanced concept.',
+      observedAt: '2026-11-12T12:01:00.000Z',
+      validity: 'active' as const,
+      afterClarification: false,
+    };
+    const first = classifyPretest({
+      roadmap: currentRoadmap,
+      runId: 'run-4',
+      queriedConceptIds: ['advanced'],
+      responses: [pass],
+      now: new Date('2026-11-12T12:02:00.000Z'),
+    });
+    const revisedRoadmap: RoadmapStructure = {
+      ...currentRoadmap,
+      version: 'roadmap-v2',
+      targets: currentRoadmap.targets.map((target) =>
+        target.id === 'base-target' ? { ...target, revision: 'r2' } : target,
+      ),
+    };
+    const revised = classifyPretest({
+      roadmap: revisedRoadmap,
+      runId: 'run-4',
+      queriedConceptIds: ['advanced'],
+      responses: [pass],
+      now: new Date('2026-11-12T12:03:00.000Z'),
+    });
+
+    expect(revised.find(({ conceptId }) => conceptId === 'base')).toMatchObject({
+      origin: 'inferred',
+      status: 'presumed_known',
+      roadmapVersion: 'roadmap-v2',
+      targetRevisions: [{ targetId: 'base-target', revision: 'r2' }],
+      supportEvidenceIds: ['advanced-pass'],
+    });
+    expect(revised.find(({ conceptId }) => conceptId === 'base')?.id)
+      .not.toBe(first.find(({ conceptId }) => conceptId === 'base')?.id);
+
+    const unsupported = classifyPretest({
+      roadmap: revisedRoadmap,
+      runId: 'run-4',
+      queriedConceptIds: ['advanced'],
+      responses: [{ ...pass, validity: 'contested' }],
+      now: new Date('2026-11-12T12:04:00.000Z'),
+    });
+    expect(unsupported.find(({ conceptId }) => conceptId === 'advanced')).toMatchObject({
+      origin: 'direct',
+      status: 'unassessed',
+      supportEvidenceIds: [],
+    });
+    expect(unsupported.some(({ conceptId, origin }) => conceptId === 'base' && origin === 'inferred')).toBe(false);
+    const revisedSourceRoadmap: RoadmapStructure = {
+      ...currentRoadmap,
+      version: 'roadmap-v2',
+      targets: currentRoadmap.targets.map((target) =>
+        target.id === 'advanced-target' ? { ...target, revision: 'r2' } : target,
+      ),
+    };
+    const staleSource = classifyPretest({
+      roadmap: revisedSourceRoadmap,
+      runId: 'run-4',
+      queriedConceptIds: ['advanced'],
+      responses: [pass],
+      now: new Date('2026-11-12T12:05:00.000Z'),
+    });
+    expect(staleSource.find(({ conceptId }) => conceptId === 'advanced')?.status).toBe('unassessed');
+    expect(staleSource.some(({ conceptId, origin }) => conceptId === 'base' && origin === 'inferred')).toBe(false);
+  });
+  it('lets the newest direct observation of a target and revision prevail, keeps the earlier ones readable and rebuilds the inferences', () => {
+    const chain: RoadmapStructure = {
+      version: 'roadmap-v1',
+      concepts: [{ id: 'base', prerequisiteIds: [] }, { id: 'advanced', prerequisiteIds: ['base'] }],
+      targets: [
+        { id: 'base-target', conceptId: 'base', revision: 'r1', requiredLevel: 2 },
+        { id: 'advanced-target', conceptId: 'advanced', revision: 'r1', requiredLevel: 3 },
+      ],
+    };
+    const observation = (evidenceId: string, verdict: 'pass' | 'fail', observedAt: string, source: 'pretest' | 'exercise', level: 2 | 3 = 2) => ({
+      evidenceId, administrationId: `${evidenceId}-exercise`, source, targetId: 'advanced-target', targetRevision: 'r1', level, verdict,
+      response: verdict, observedAt, validity: 'active' as const, afterClarification: false,
+    });
+    const pretestPass = observation('pretest-pass', 'pass', '2026-11-12T12:00:00.000Z', 'pretest');
+    const now = new Date('2026-11-12T13:00:00.000Z');
+    const before = classifyPretest({ roadmap: chain, runId: 'run-5', queriedConceptIds: ['advanced'], responses: [pretestPass], now });
+    expect(before.find(({ conceptId }) => conceptId === 'base')).toMatchObject({ origin: 'inferred', status: 'presumed_known' });
+
+    // A later failed check on the same target and revision prevails: the descendant needs a check and the inference loses its support.
+    const laterFail = observation('later-fail', 'fail', '2026-11-12T12:30:00.000Z', 'exercise');
+    const failed = classifyPretest({ roadmap: chain, runId: 'run-5', queriedConceptIds: ['advanced'], responses: [laterFail, pretestPass], now });
+    const advanced = failed.find(({ conceptId }) => conceptId === 'advanced')!;
+    expect(advanced).toMatchObject({ origin: 'direct', status: 'needs_check', supportEvidenceIds: ['later-fail'] });
+    // The origin stays readable: the pretest observation is kept as superseded, with its source and exercise.
+    expect(advanced.supportResponses.map(({ evidenceId, source }) => [evidenceId, source])).toEqual([['later-fail', 'exercise']]);
+    expect(advanced.supersededResponses?.map(({ evidenceId, source, administrationId }) => [evidenceId, source, administrationId])).toEqual([['pretest-pass', 'pretest', 'pretest-pass-exercise']]);
+    expect(failed.some(({ conceptId }) => conceptId === 'base')).toBe(false);
+
+    // A still later pass prevails again, and the inference is rebuilt on it.
+    const laterPass = observation('later-pass', 'pass', '2026-11-12T12:45:00.000Z', 'exercise', 3);
+    const passed = classifyPretest({ roadmap: chain, runId: 'run-5', queriedConceptIds: ['advanced'], responses: [pretestPass, laterFail, laterPass], now });
+    expect(passed.find(({ conceptId }) => conceptId === 'advanced')).toMatchObject({ status: 'verified_l2', supportEvidenceIds: ['later-pass'] });
+    expect(passed.find(({ conceptId }) => conceptId === 'base')).toMatchObject({ origin: 'inferred', status: 'presumed_known', supportEvidenceIds: ['later-pass'] });
+
+    // A direct observation on the ancestor always prevails over the inference.
+    const baseFail = { ...observation('base-fail', 'fail', '2026-11-12T12:50:00.000Z', 'exercise'), targetId: 'base-target' };
+    const direct = classifyPretest({ roadmap: chain, runId: 'run-5', queriedConceptIds: ['advanced'], responses: [pretestPass, baseFail], now });
+    expect(direct.filter(({ conceptId }) => conceptId === 'base')).toEqual([expect.objectContaining({ origin: 'direct', status: 'needs_check' })]);
+  });
+});

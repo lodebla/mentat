@@ -1,0 +1,20 @@
+# Include in nginx's http context; provide a real DNS name and TLS certificate.
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name mentat.example.org;
+    ssl_certificate /etc/ssl/mentat/fullchain.pem;
+    ssl_certificate_key /etc/ssl/mentat/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        # The Host the browser sent, port included: Mentat compares it with the request's Origin (or set MENTAT_PUBLIC_URL).
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+    }
+}

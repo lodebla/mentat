@@ -1,13 +1,14 @@
 ---
 title: Mentat — documentazione
-lastUpdated: 2026-11-11
+lastUpdated: 2026-11-27
 knowledge:
   - intent
+  - observed
 ---
 
 # Mentat — documentazione
 
-Indice per persone e agenti. Il repository contiene ancora solo progettazione: nessun codice, quindi nessuna pagina `observed`.
+Indice per persone e agenti; `observed` indica ciò che codice e test dimostrano. Le pagine di architettura con `verified_against_commit` descrivono lo stato a quel commit.
 
 ## Fonti canoniche
 
@@ -18,4 +19,16 @@ Indice per persone e agenti. Il repository contiene ancora solo progettazione: n
 ## Pagine
 
 - [Panoramica dell'architettura](architecture/overview.md): stack, struttura prevista, ordine di costruzione e seam di test.
+- [Orientamento del pretest](architecture/pretest.md): selezione della frontiera, classificazioni e validità dei supporti.
+- [Selezione degli esercizi](architecture/exercises.md): policy pura e versionata per difficoltà e candidato.
+- [Storico ricercabile e domande aperte](architecture/history.md): strumenti di storico del Tutor, log paginato, domande aperte.
+- [Sviluppo](development.md): avvio, seam di test e procedure per estendere API, worker e migrazioni.
 - [Decisione: FSRS riceve solo `Good`/`Again`](decisions/fsrs-solo-good-again.md).
+- [Commit della valutazione](architecture/assessment-commit.md): confine atomico di valutazione, evidenze e memoria.
+- [Review](architecture/review.md): piano del giorno, sessioni di review e rientri.
+- [Telemetria](architecture/telemetry.md): livelli, preparazione e invio.
+- [Uscita di rete](architecture/egress.md): policy condivisa delle richieste in uscita.
+- [Accessibilità](accessibility.md): requisiti e prove automatiche.
+- [Matrice di sicurezza](security-matrix.md): minacce, controlli, prove e accesso di ogni rotta.
+- [Iterazione](iteration.md): lettura delle iterazioni.
+- [Prerequisiti di apertura](opening-prerequisites.md): cosa va verificato prima di aprire l’istanza ad altri.

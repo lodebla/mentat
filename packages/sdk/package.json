@@ -1,0 +1,14 @@
+{
+  "name": "@mentat/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@mentat/contract": "workspace:*",
+    "@sinclair/typebox": "0.34.52",
+    "uuid": "14.0.3"
+  }
+}

@@ -1,0 +1,14 @@
+# Optional: docker compose -f compose.yaml -f compose.local-repositories.yaml up
+# The host directory must exist and contain one subdirectory per learner.
+services:
+  app:
+    environment:
+      MENTAT_REPOSITORY_ROOT: /repos
+  worker:
+    environment:
+      MENTAT_REPOSITORY_ROOT: /repos
+    volumes:
+      - type: bind
+        source: ${MENTAT_REPOSITORY_ROOT:?Set MENTAT_REPOSITORY_ROOT to the host directory}
+        target: /repos
+        read_only: true

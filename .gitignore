@@ -1,0 +1,16 @@
+node_modules/
+.pnpm-store/
+.next/
+apps/web/next-env.d.ts
+**/.next-test-*/
+dist/
+build/
+coverage/
+playwright-report/
+test-results/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.artifacts/

@@ -1,0 +1,15 @@
+{
+  "name": "@mentat/artifacts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "vega": "6.2.0",
+    "vega-expression": "6.2.2",
+    "vega-interpreter": "2.1.0",
+    "vega-lite": "6.4.3"
+  }
+}

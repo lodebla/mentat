@@ -1,0 +1,1401 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import type { NextNodeRequest, ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, ReviewPlanView, Session, SessionClosure, TesterViewState } from '@mentat/contract';
+import { MentatApiError, MentatClient, newCommandId, type ProjectsSubscription } from '@mentat/sdk';
+import { PerformanceEditor } from './performance-editor';
+import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
+import { RoadmapReview } from './roadmap-review';
+import { learnerError } from './learner-error';
+import { RoadmapMap } from './roadmap-map';
+import type { AwayView } from './tutor-conversation';
+import { PretestPanel } from './assessment-panels';
+import { SearchExclusion } from './search-exclusion';
+import { LearnMentat } from './learn-mentat';
+import { TesterElo, TesterEloCalibration } from './tester-elo';
+import { TesterSelections } from './tester-selections';
+import { TesterOperations } from './tester-operations';
+import { TesterReviewerCalibration } from './tester-reviewer-calibration';
+import { TesterMemory } from './tester-memory';
+import { nextEloRevisions, type EloReadingSignal } from './tester-elo-events';
+import { nextPoolRevisions } from './tester-pool-events';
+import { TesterPoolDiagnostics } from './tester-pool-diagnostics';
+import { TesterPool } from './tester-pool';
+import { ProgressReadingPanel } from './progress-reading';
+import { PersonalDashboardPanel } from './personal-dashboard';
+import { CostsPanel } from './costs-reading';
+import { LeaveExerciseDialog } from './leave-exercise-dialog';
+import { providerRecipients } from './attachments-view';
+import { refreshesSnapshot } from './dashboard-events';
+import { ReviewSession } from './review-session';
+import { suspendedStudySession } from './session-choice';
+import { TodayPlan } from './today-plan';
+import { RepositoryUpdate } from './repository-update';
+import { ArchivedProjects, ArchiveProjectControl } from './project-archive';
+import { QaSurface, useQaLog } from './qa-panel';
+
+interface PendingCommand {
+  readonly commandId: string;
+  readonly topic: string;
+  readonly goal: ProjectGoal;
+}
+
+interface PendingFocusCommand {
+  readonly commandId: string;
+  readonly expectedActivationVersion: number;
+  readonly nodeId: string;
+  readonly sessionId?: string;
+  readonly access?: 'recommendation' | 'learner_request';
+  readonly dontKnowExerciseId?: string;
+}
+
+interface FocusAttempt {
+  readonly command: PendingFocusCommand;
+  readonly confirmation: string;
+  confirmed: boolean;
+  onConfirmation?: (message: string) => void;
+}
+
+function isPendingCommand(value: unknown): value is PendingCommand {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  const goal = candidate.goal;
+  if (typeof goal !== 'object' || goal === null) return false;
+  const values = goal as Record<string, unknown>;
+  return typeof candidate.commandId === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(candidate.commandId)
+    && typeof candidate.topic === 'string'
+    && typeof values.expectedKnowledge === 'string'
+    && typeof values.expectedCapabilities === 'string';
+}
+
+function restorePendingCommand(storageKey: string): PendingCommand | null {
+  try {
+    const stored = localStorage.getItem(storageKey);
+    if (!stored) return null;
+    const value: unknown = JSON.parse(stored);
+    if (isPendingCommand(value)) return value;
+    localStorage.removeItem(storageKey);
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function savePendingCommand(storageKey: string, command: PendingCommand): void {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(command));
+  } catch {
+    // The current page can still retry the in-memory command if browser storage is unavailable.
+  }
+}
+
+function clearPendingCommand(storageKey: string): void {
+  try {
+    localStorage.removeItem(storageKey);
+  } catch {
+    // The persisted copy is best-effort; command receipts remain authoritative on the server.
+  }
+}
+
+function pendingCommandStorageKey(accountId: string): string {
+  return `mentat.pending-project-command.${accountId}`;
+}
+
+interface ProjectDashboardProps {
+  readonly account: Session;
+  readonly initialProjects: readonly ProjectSummary[];
+  readonly localRepositoriesEnabled: boolean;
+}
+
+function summaryFromSnapshot(snapshot: ProjectSnapshot): ProjectSummary {
+  return {
+    projectId: snapshot.projectId,
+    topic: snapshot.topic,
+    status: snapshot.status,
+    asOfSeq: snapshot.asOfSeq,
+    ...(snapshot.archivedAt !== undefined ? { archivedAt: snapshot.archivedAt } : {}),
+  };
+}
+
+function providerDisclosureText(disclosures: readonly ProviderDisclosure[] | null): string {
+  if (disclosures === null) return 'informativa non disponibile';
+  if (disclosures.length === 0) return 'nessun provider configurato';
+  return disclosures.map((item) => `${item.provider} ${item.model} (${item.role})`).join(', ');
+}
+
+export default function ProjectDashboard({ account, initialProjects, localRepositoriesEnabled }: ProjectDashboardProps) {
+  const client = useMemo(() => new MentatClient(), []);
+  const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
+  const [testerView, setTesterView] = useState<TesterViewState | null>(null);
+  const qa = useQaLog(testerView?.active === true);
+  // I20: the project whose modal view (study, map, outcome) is open; the QA surface moves inside it, since the rest of the page is inert.
+  const [dialogProject, setDialogProject] = useState<string | null>(null);
+  const { fact: qaFact, resync: qaResync } = qa;
+  // Per project, how many events that can change the tester Elo panels arrived: the panels load again when it moves.
+  const [eloRevisions, setEloRevisions] = useState<ReadonlyMap<string, number>>(new Map());
+  const [poolRevisions, setPoolRevisions] = useState<ReadonlyMap<string, number>>(new Map());
+  const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, ProjectSnapshot>>(() => new Map());
+  const snapshotsRef = useRef(projectSnapshots);
+  snapshotsRef.current = projectSnapshots;
+  // The session this tab keeps showing, read-only, after another tab moved the project to a different node.
+  const [away, setAway] = useState<ReadonlyMap<string, AwayView>>(() => new Map());
+  // T19: the closure cards of the sessions ended while this tab was open, by session; the study view showing that session turns into its card.
+  const [closures, setClosures] = useState<ReadonlyMap<string, SessionClosure>>(() => new Map());
+  const ownFocusCommands = useRef(new Set<string>());
+  const [provisionalTurns, setProvisionalTurns] = useState<ReadonlyMap<string, ProvisionalDisplay>>(() => new Map());
+  const [resumeRequest, setResumeRequest] = useState<{ projectId: string; exerciseId: string; nonce: number } | null>(null);
+  const [reviewFocus, setReviewFocus] = useState<{ projectId: string; plan: ReviewPlanView }>();
+  // V11: the reviews «Non ora» hid in this visit; a new load of the page is a new visit and shows them again.
+  const [notNow, setNotNow] = useState<ReadonlySet<string>>(() => new Set());
+  const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string; expectedActivationVersion: number; onConfirmation?: (message: string) => void } | null>(null);
+  // «Parti da qui», «Studia questo nodo» and «Prosegui comunque» open the study view when the confirmed focus reaches `atVersion` on that node, never from the command's answer.
+  const [studyRequest, setStudyRequest] = useState<{ projectId: string; nodeId: string; atVersion: number } | null>(null);
+  // I11: «vai al nodo» of the personal dashboard is `#nodo/<projectId>/<nodeId>`: the roadmap of that project opens the node by its id.
+  const [nodeRequest, setNodeRequest] = useState<{ projectId: string; nodeId: string } | null>(null);
+  const [topic, setTopic] = useState('');
+  const [expectedKnowledge, setExpectedKnowledge] = useState('');
+  const [expectedCapabilities, setExpectedCapabilities] = useState('');
+  const [nodeIds, setNodeIds] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [pending, setPending] = useState<PendingCommand | null>(null);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+  // One stream for every project of the page (HTTP/1.1 gives a page six connections per origin).
+  const streams = useRef<ProjectsSubscription | null>(null);
+  const archivedProjects = useRef(new Set<string>());
+  const [archiveRevision, setArchiveRevision] = useState(0);
+  const minimumSnapshotSeq = useRef(new Map<string, number>());
+  const [repositoryUrls, setRepositoryUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [localProject, setLocalProject] = useState<string | null>(null);
+  const [localRepositories, setLocalRepositories] = useState<readonly string[] | null>(null);
+  const [localSelection, setLocalSelection] = useState('');
+  const [localProviders, setLocalProviders] = useState<readonly ProviderDisclosure[] | null>(null);
+  const [localError, setLocalError] = useState(false);
+  const [repositoryBusy, setRepositoryBusy] = useState<string | null>(null);
+  const [repositoryReportReasons, setRepositoryReportReasons] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [repositoryReports, setRepositoryReports] = useState<ReadonlyMap<string, RepositoryImportReportView>>(() => new Map());
+  const [repositoryReferences, setRepositoryReferences] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [repositoryPrivate, setRepositoryPrivate] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const [repositoryTokens, setRepositoryTokens] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [providerDisclosures, setProviderDisclosures] = useState<readonly ProviderDisclosure[] | null>(null);
+  const [repositoryHistory, setRepositoryHistory] = useState<ReadonlyMap<string, { events: readonly ProjectEvent[]; nextBefore: number | null }>>(() => new Map());
+  const pendingFocusCommands = useRef(new Map<string, FocusAttempt>());
+  const staleFocusProjects = useRef(new Set<string>());
+  const active = useRef(false);
+  /** Attachments the loaded snapshots already list, or whose refresh is on its way. */
+  const knownAttachments = useRef(new Set<string>());
+  const attachmentsSeq = useRef(new Map<string, number>());
+  const pendingStorageKey = pendingCommandStorageKey(account.accountId);
+
+  useEffect(() => {
+    let mounted = true;
+    void client.getProviderDisclosures().then((items) => { if (mounted) setProviderDisclosures(items); }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, [client]);
+
+  useEffect(() => {
+    const readNodeRequest = () => {
+      const match = /^#nodo\/([^/]+)\/(.+)$/.exec(window.location.hash);
+      if (!match) return;
+      setNodeRequest({ projectId: match[1]!, nodeId: decodeURIComponent(match[2]!) });
+      // The hash is consumed: the same link opens the node again, and a reload does not.
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    };
+    readNodeRequest();
+    window.addEventListener('hashchange', readNodeRequest);
+    return () => window.removeEventListener('hashchange', readNodeRequest);
+  }, []);
+
+  useEffect(() => {
+    const restored = restorePendingCommand(pendingStorageKey);
+    if (restored) {
+      setPending(restored);
+      setTopic(restored.topic);
+      setExpectedKnowledge(restored.goal.expectedKnowledge);
+      setExpectedCapabilities(restored.goal.expectedCapabilities);
+      setMessage('Il comando precedente non è stato confermato. Puoi riprenderlo con lo stesso identificatore.');
+    }
+    setHydrated(true);
+  }, [pendingStorageKey]);
+
+  const applySnapshot = useCallback((snapshot: ProjectSnapshot) => {
+    for (const attachment of snapshot.attachments ?? []) knownAttachments.current.add(attachment.attachmentId);
+    if (archivedProjects.current.has(snapshot.projectId)) return;
+    if (snapshot.asOfSeq < (minimumSnapshotSeq.current.get(snapshot.projectId) ?? 0)) return;
+    const summary = summaryFromSnapshot(snapshot);
+    setProjects((current) => {
+      const existing = current.find((project) => project.projectId === summary.projectId);
+      return existing && existing.asOfSeq > summary.asOfSeq
+        ? current
+        : [summary, ...current.filter((project) => project.projectId !== summary.projectId)];
+    });
+    setProjectSnapshots((current) => {
+      const existing = current.get(snapshot.projectId);
+      if (existing && existing.asOfSeq > snapshot.asOfSeq) return current;
+      return new Map(current).set(snapshot.projectId, snapshot);
+    });
+    setProvisionalTurns((current) => reconcileProvisionals(current, snapshot));
+  }, []);
+
+  // «Inizia» and «Sessione lampo» of «Oggi» lead to the session in the project: its snapshot is read again and the review gets the focus.
+  const startedFromToday = useCallback(async (projectId: string) => {
+    applySnapshot(await client.getProject(projectId));
+    // The review section renders once the snapshot is applied: the focus waits for it, for a few frames.
+    let frames = 0;
+    const focusReview = () => {
+      const section = document.getElementById(`review-${projectId}`);
+      if (section) section.focus();
+      else if (++frames < 60) window.requestAnimationFrame(focusReview);
+    };
+    window.requestAnimationFrame(focusReview);
+  }, [applySnapshot, client]);
+
+  const reloadTesterReadings = useCallback((signal: EloReadingSignal) => {
+    setEloRevisions((current) => nextEloRevisions(current, signal));
+    setPoolRevisions((current) => nextPoolRevisions(current, signal));
+  }, []);
+
+  // An archived project leaves the active views at once, whether this tab archived it or the event arrived from another one.
+  const forgetArchivedProject = useCallback((projectId: string) => {
+    archivedProjects.current.add(projectId);
+    streams.current?.unfollow(projectId);
+    setProjects((current) => current.filter((project) => project.projectId !== projectId));
+    setProjectSnapshots((current) => {
+      const next = new Map(current);
+      next.delete(projectId);
+      return next;
+    });
+    setProvisionalTurns((current) => clearProjectProvisionals(current, projectId));
+    setRepositoryReports((current) => {
+      const next = new Map(current);
+      next.delete(projectId);
+      return next;
+    });
+    setArchiveRevision((current) => current + 1);
+    setMessage('Il progetto è stato archiviato: lo trovi in «Progetti archiviati».');
+  }, []);
+
+  const applyEvent = useCallback((event: ProjectEvent) => {
+    reloadTesterReadings({ kind: 'event', projectId: event.projectId, type: event.type });
+    if (event.type === 'project_archived') {
+      forgetArchivedProject(event.projectId);
+      return;
+    }
+    if (event.type === 'session_support_deleted' || event.type === 'project_support_deleted') {
+      minimumSnapshotSeq.current.set(event.projectId, Math.max(
+        minimumSnapshotSeq.current.get(event.projectId) ?? 0, event.seq,
+      ));
+      pendingFocusCommands.current.delete(event.projectId);
+      // The conversation a tab kept showing read-only is a copy of what was just erased: it goes with it.
+      setAway((current) => { if (!current.has(event.projectId)) return current; const next = new Map(current); next.delete(event.projectId); return next; });
+      setProjectSnapshots((current) => {
+        const next = new Map(current);
+        next.delete(event.projectId);
+        return next;
+      });
+      setProvisionalTurns((current) => clearProjectProvisionals(current, event.projectId));
+      void client.getProject(event.projectId).then((snapshot) => {
+        if (active.current) applySnapshot(snapshot);
+      }).catch(() => {
+        if (active.current) setMessage('Il supporto è stato cancellato. Ricarica per riallineare il progetto.');
+      });
+      setMessage('Il supporto è stato cancellato su richiesta.');
+      return;
+    }
+    if (event.seq < (minimumSnapshotSeq.current.get(event.projectId) ?? 0)) return;
+    if (
+      event.type === 'project_creation_accepted'
+      || event.type === 'project_created'
+      || event.type === 'project_creation_failed'
+      || event.type === 'repository_import_accepted'
+      || event.type === 'repository_reference_selection_required'
+      || event.type === 'repository_redirect_required'
+      || event.type === 'repository_import_failed'
+      || event.type === 'repository_import_succeeded'
+      || event.type === 'repository_import_cancelled'
+      || event.type === 'repository_update_accepted'
+      || event.type === 'repository_update_completed'
+      || event.type === 'repository_update_failed'
+      || event.type === 'repository_references_refreshed'
+      || event.type === 'repository_reference_refresh_failed'
+      || event.type === 'repository_credential_disconnected'
+      || event.type === 'repository_credential_connected'
+      || event.type === 'performances_confirmed'
+      || event.type === 'performance_proposal_accepted'
+      || event.type === 'performance_proposal_completed'
+      || event.type === 'performance_proposal_failed'
+      || event.type === 'roadmap_generation_accepted'
+      || event.type === 'roadmap_generation_completed'
+      || event.type === 'roadmap_generation_failed'
+      || event.type === 'roadmap_approved'
+      || event.type === 'roadmap_patch_requested'
+      || event.type === 'roadmap_patch_proposed'
+      || event.type === 'roadmap_patch_applied'
+      || event.type === 'roadmap_patch_failed'
+      || event.type === 'project_search_exclusion_changed'
+    ) {
+      applySnapshot(event.data);
+      const confirmedTurnId = event.refs.turnId;
+      if (confirmedTurnId) {
+        setProvisionalTurns((current) => {
+          const next = new Map(current);
+          next.delete(provisionalKey(event.projectId, 'turn', confirmedTurnId));
+          return next;
+        });
+      }
+      if (event.type.startsWith('repository_') && event.type !== 'repository_import_accepted' && event.refs.workId) {
+        const workId = event.refs.workId;
+        setProvisionalTurns((current) => {
+          const next = new Map(current);
+          next.delete(provisionalKey(event.projectId, 'work', workId));
+          return next;
+        });
+      }
+      if (event.type === 'project_creation_accepted') {
+        setMessage(`Progetto in creazione: ${event.data.topic}.`);
+      } else if (event.type === 'project_created') {
+        setMessage(`Progetto creato: ${event.data.topic}.`);
+      } else if (event.type === 'project_creation_failed') {
+        setMessage(`Creazione non riuscita: ${event.data.topic}.`);
+      } else if (event.type === 'repository_import_accepted') {
+        setMessage('Importazione del repository accettata.');
+      } else if (event.type === 'repository_reference_selection_required') {
+        setMessage('Scegli un branch, tag o commit per continuare l’importazione.');
+      } else if (event.type === 'repository_redirect_required') {
+        setMessage('Il repository si è spostato. Scegli se usare il nuovo indirizzo.');
+      } else if (event.type === 'repository_import_failed') {
+        setMessage(learnerError(event.data.repositoryImport?.errorCode, event.data.repositoryImport?.message));
+      } else if (event.type === 'repository_import_cancelled' && event.data.repositoryUpdate?.operation === 'exclusions'
+        && event.data.repositoryUpdate.updateId === event.refs.repositoryImportId) {
+        setMessage('Applicazione delle esclusioni annullata dal learner.');
+      } else if (event.type === 'repository_import_cancelled') {
+        setMessage(event.data.repositoryImport?.message ?? 'Importazione annullata dal learner.');
+      } else if (event.type === 'repository_update_accepted') {
+        setMessage('Aggiornamento del repository accettato.');
+      } else if (event.type === 'repository_update_completed' || event.type === 'repository_update_failed') {
+        setMessage((event.data.repositoryUpdate?.message ?? 'Aggiornamento del repository concluso.').replaceAll('`', ''));
+      } else if (event.type === 'repository_reference_refresh_failed') {
+        setMessage('Non è stato possibile verificare i nuovi riferimenti. Il resoconto della copia resta disponibile.');
+      } else if (event.type === 'performances_confirmed') {
+        setMessage('Prestazioni confermate.');
+      } else if (event.type === 'performance_proposal_accepted') {
+        setMessage('Proposta di prestazioni in corso.');
+      } else if (event.type === 'performance_proposal_completed') {
+        setMessage('Il Tutor ha proposto le prestazioni.');
+      } else if (event.type === 'performance_proposal_failed') {
+        setMessage('La proposta non è disponibile per un errore tecnico.');
+      } else if (event.type === 'roadmap_generation_accepted') {
+        setMessage('Generazione della roadmap in corso.');
+      } else if (event.type === 'roadmap_generation_completed') {
+        setMessage('La proposta di roadmap è pronta da esaminare.');
+      } else if (event.type === 'roadmap_generation_failed') {
+        setMessage('La generazione della roadmap non è riuscita.');
+      } else if (event.type === 'roadmap_approved') {
+        setMessage('Roadmap approvata e confermata.');
+      } else if (event.type === 'roadmap_patch_requested') {
+        setMessage('Proposta di patch in preparazione.');
+      } else if (event.type === 'roadmap_patch_proposed') {
+        setMessage('La proposta di patch è pronta da esaminare.');
+      } else if (event.type === 'roadmap_patch_failed') {
+        setMessage('La proposta di patch non è riuscita.');
+      } else if (event.type === 'project_search_exclusion_changed') {
+        setMessage('Preferenza di ricerca salvata.');
+      } else {
+        setMessage('Repository importato e snapshot disponibile.');
+      }
+      return;
+    }
+    if (event.type === 'conversation_updated') {
+      if (event.data.sessionId !== null) {
+        const sessionId = event.data.sessionId;
+        setAway((current) => {
+          const shown = current.get(event.projectId);
+          return shown?.sessionId === sessionId ? new Map(current).set(event.projectId, { ...shown, conversation: event.data }) : current;
+        });
+      }
+      // A confirmed upload adds attachments the event's conversation only names by id: the project snapshot carries the list.
+      const unknown = event.data.entries.flatMap((entry) => entry.attachmentIds ?? []).filter((attachmentId) => !knownAttachments.current.has(attachmentId));
+      if (unknown.length > 0) {
+        for (const attachmentId of unknown) knownAttachments.current.add(attachmentId);
+        void client.getProject(event.projectId).then((snapshot) => {
+          // Only the attachment list is taken: later events may already have moved the loaded snapshot past this one.
+          if (!active.current || snapshot.asOfSeq < (attachmentsSeq.current.get(snapshot.projectId) ?? 0)) return;
+          attachmentsSeq.current.set(snapshot.projectId, snapshot.asOfSeq);
+          for (const attachment of snapshot.attachments ?? []) knownAttachments.current.add(attachment.attachmentId);
+          setProjectSnapshots((current) => {
+            const existing = current.get(snapshot.projectId);
+            return existing ? new Map(current).set(snapshot.projectId, { ...existing, ...(snapshot.attachments ? { attachments: snapshot.attachments } : {}), ...(snapshot.hadAttachments ? { hadAttachments: snapshot.hadAttachments } : {}) }) : current;
+          });
+        }).catch(() => {
+          for (const attachmentId of unknown) knownAttachments.current.delete(attachmentId);
+        });
+      }
+      setProjectSnapshots((current) => {
+        const existing = current.get(event.projectId);
+        if (!existing || existing.asOfSeq > event.seq) return current;
+        return new Map(current).set(event.projectId, { ...existing, ...(event.data.sessionId === existing.focus.activeSessionId ? { conversation: event.data } : {}), asOfSeq: event.seq });
+      });
+      if (event.refs.turnId && (event.data.status !== 'responding' || event.refs.nextTurnId || event.data.entries.some((entry) => entry.entryId === event.refs.entryId && entry.author === 'tutor'))) {
+        const turnId = event.refs.turnId;
+        setProvisionalTurns((current) => {
+          const next = new Map(current);
+          next.delete(provisionalKey(event.projectId, 'turn', turnId));
+          next.delete(`${provisionalKey(event.projectId, 'turn', turnId)}:reads`);
+          next.delete(`${provisionalKey(event.projectId, 'turn', turnId)}:busy`);
+          return next;
+        });
+      }
+      return;
+    }
+    if (event.type === 'session_ended') {
+      const closure = event.data;
+      setClosures((current) => new Map(current).set(closure.sessionId, closure));
+      // A Tutor turn of the ended session can no longer commit: its provisional text goes, and the snapshot is read again below.
+      setProvisionalTurns((current) => new Map([...current].filter(([key]) => !key.startsWith(`${event.projectId}:turn:`))));
+    }
+    if (event.type === 'session_switched') {
+      const shown = snapshotsRef.current.get(event.projectId);
+      const shownSession = shown?.focus.sessions.find((session) => session.sessionId === shown.focus.activeSessionId);
+      const ownFocus = event.causedBy && ownFocusCommands.current.has(event.causedBy);
+      if (shown?.conversation && shownSession && shown.conversation.sessionId === shownSession.sessionId && event.data.activeSessionId !== shownSession.sessionId
+          && !ownFocus) {
+        const left = { sessionId: shownSession.sessionId, nodeId: shownSession.nodeId, conversation: shown.conversation };
+        setAway((current) => current.has(event.projectId) ? current : new Map(current).set(event.projectId, left));
+      } else {
+        setAway((current) => {
+          if (current.get(event.projectId)?.sessionId !== event.data.activeSessionId) return current;
+          const next = new Map(current);
+          next.delete(event.projectId);
+          return next;
+        });
+      }
+      setProvisionalTurns((current) => new Map([...current].filter(([key]) => !key.startsWith(`${event.projectId}:turn:`))));
+      setProjects((current) => current.map((project) => project.projectId === event.projectId
+        ? { ...project, asOfSeq: Math.max(project.asOfSeq, event.seq) }
+        : project));
+      setProjectSnapshots((current) => {
+        const existing = current.get(event.projectId);
+        if (!existing || existing.asOfSeq > event.seq) return current;
+        return new Map(current).set(event.projectId, { ...existing, focus: event.data, asOfSeq: event.seq });
+      });
+      void client.getProject(event.projectId).then((snapshot) => {
+        if (active.current) applySnapshot(snapshot);
+      }).catch(() => {
+        if (active.current) setMessage('Ricarica il progetto per ritrovare la conversazione.');
+      });
+      const attempt = pendingFocusCommands.current.get(event.projectId);
+      if (attempt && event.causedBy === attempt.command.commandId) {
+        attempt.confirmed = true;
+        setMessage(attempt.confirmation);
+        attempt.onConfirmation?.(attempt.confirmation);
+      } else if (!ownFocus && !staleFocusProjects.current.has(event.projectId)) {
+        const activeSession = event.data.sessions.find((session) => session.sessionId === event.data.activeSessionId);
+        setMessage(activeSession ? `Sessione attiva sul nodo ${activeSession.nodeId}.` : 'Sessione didattica aggiornata.');
+      }
+      return;
+    }
+    if (event.type === 'exercise_administered' || event.type === 'exercise_answer_submitted' || event.type === 'exercise_difficulty_closed' ||
+        event.type === 'exercise_evaluation_completed' || event.type === 'exercise_evaluation_failed' || event.type === 'exercise_evaluation_retried' || event.type === 'exercise_evaluation_contested' ||
+        event.type === 'exercise_clarification_requested' || event.type === 'exercise_clarification_answered') {
+      setProjectSnapshots((current) => {
+        const existing = current.get(event.projectId);
+        if (!existing || existing.asOfSeq > event.seq) return current;
+        const exercises = [...(existing.exercises ?? [])];
+        const index = exercises.findIndex((exercise) => exercise.exerciseId === event.data.exerciseId);
+        if (index === -1) exercises.push(event.data);
+        else exercises[index] = event.data;
+        return new Map(current).set(event.projectId, { ...existing, exercises, asOfSeq: event.seq });
+      });
+    }
+    if (event.type === 'exercise_evaluation_completed' || event.type === 'exercise_evaluation_failed' || event.type === 'exercise_evaluation_retried') {
+      const workId = event.refs.workId;
+      if (workId) setProvisionalTurns((current) => clearWorkProvisional(current, event.projectId, workId));
+    }
+    if (refreshesSnapshot(event.type)) {
+      void client.getProject(event.projectId).then((snapshot) => {
+        if (active.current) applySnapshot(snapshot);
+      }).catch(() => {
+        if (active.current) setMessage('L’attività è stata aggiornata; ricarica per riallineare la sessione sospesa.');
+      });
+    }
+  }, [applySnapshot, client, forgetArchivedProject, reloadTesterReadings]);
+  const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
+    setProvisionalTurns((current) => applyProvisionalEvent(current, event));
+  }, []);
+  // A wait is announced once and never revoked by the server: the notice leaves with the deadline it carries.
+  useEffect(() => {
+    const deadlines = [...provisionalTurns.values()].flatMap((provisional) => provisional.expiresAt === undefined ? [] : [provisional.expiresAt]);
+    if (deadlines.length === 0) return;
+    const deadline = Math.min(...deadlines);
+    const timer = setTimeout(() => setProvisionalTurns((current) => expireProvisionals(current, Math.max(Date.now(), deadline))), Math.max(0, deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [provisionalTurns]);
+  const markStreamReconnecting = useCallback((projectIds: readonly string[]) => {
+    setProvisionalTurns((current) => {
+      const next = new Map(current);
+      for (const [key, value] of current) {
+        if (projectIds.some((projectId) => key.startsWith(`${projectId}:`))) next.set(key, { ...value, state: 'reconnecting' });
+      }
+      return next;
+    });
+  }, []);
+  const loadSnapshot = useCallback((projectId: string) => {
+    void client.getProject(projectId).then((snapshot) => {
+      if (active.current) applySnapshot(snapshot);
+    }).catch(() => {
+      if (active.current) setMessage('Non è stato possibile recuperare gli obiettivi del progetto. Ricarica la pagina.');
+    });
+  }, [applySnapshot, client]);
+
+  const refreshTesterView = useCallback(async () => {
+    try {
+      setTesterView(await client.getTesterView());
+    } catch {
+      setTesterView(null);
+    }
+  }, [client]);
+
+  const subscribeProject = useCallback((projectId: string, after: number) => {
+    if (active.current) streams.current?.follow(projectId, after);
+  }, []);
+
+  useEffect(() => {
+    void refreshTesterView();
+  }, [refreshTesterView]);
+
+  useEffect(() => {
+    if (testerView?.active) void refreshTesterView();
+  }, [projects, refreshTesterView, testerView?.active]);
+  useEffect(() => {
+    active.current = true;
+    const subscription = client.subscribeProjects({
+      onFact: (event) => { qaFact(event); applyEvent(event); },
+      onProvisional: applyProvisional,
+      onResync: (projectId, event) => {
+        qaResync(projectId, event.reason);
+        void client.getProject(projectId).then((snapshot) => {
+          if (!active.current || archivedProjects.current.has(projectId)) return;
+          applySnapshot(snapshot);
+          // The snapshot may hold facts no event announces (the stream restarts from its cursor): the tester Elo panels read again.
+          reloadTesterReadings({ kind: 'resync', projectId });
+          subscribeProject(projectId, snapshot.asOfSeq);
+        }).catch(() => {
+          if (active.current) setMessage('La vista non è aggiornata. Ricarica la pagina per riallinearla.');
+        });
+      },
+      onClientOutdated: () => {
+        if (active.current) setMessage('È disponibile una nuova versione. Ricarica la pagina per continuare.');
+      },
+      onClosed: (event) => {
+        if (active.current) {
+          setMessage(event.reason === 'server_shutdown'
+            ? 'Il server si sta arrestando. Il flusso sarà riallineato al prossimo accesso.'
+            : 'L’account è in chiusura; il flusso è stato terminato.');
+        }
+      },
+      onError: markStreamReconnecting,
+    });
+    streams.current = subscription;
+    // Oldest first (the list is newest first): beyond the stream's cap the projects followed earliest leave it, so the newest stay.
+    for (const project of initialProjects.toReversed()) {
+      subscribeProject(project.projectId, project.asOfSeq);
+      loadSnapshot(project.projectId);
+    }
+    const refreshProjects = () => {
+      if (document.visibilityState !== 'visible') return;
+      void refreshTesterView();
+      void client.listProjects().then((listed) => {
+        if (!active.current) return;
+        setProjects((current) => {
+          const currentById = new Map(current.map((project) => [project.projectId, project]));
+          return listed.map((project) => {
+            const currentProject = currentById.get(project.projectId);
+            return currentProject && currentProject.asOfSeq > project.asOfSeq ? currentProject : project;
+          });
+        });
+        for (const project of listed.toReversed()) {
+          subscribeProject(project.projectId, project.asOfSeq);
+          loadSnapshot(project.projectId);
+        }
+      }).catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', refreshProjects);
+    return () => {
+      active.current = false;
+      document.removeEventListener('visibilitychange', refreshProjects);
+      subscription.close();
+      streams.current = null;
+    };
+  }, [applyEvent, applyProvisional, applySnapshot, client, initialProjects, loadSnapshot, markStreamReconnecting, qaFact, qaResync, refreshTesterView, reloadTesterReadings, subscribeProject]);
+
+
+  async function toggleTesterView() {
+    if (!testerView) return;
+    setBusy(true);
+    try {
+      setTesterView(await client.setTesterView({ active: !testerView.active }));
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile cambiare la vista tester.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** The tab leaves the session it kept showing read-only: from now on it follows the active one (after a refused stale command it says so). */
+  function followActiveSession(projectId: string, stale: boolean) {
+    setAway((current) => { if (!current.has(projectId)) return current; const next = new Map(current); next.delete(projectId); return next; });
+    if (stale) setMessage('Questa scheda non era aggiornata. La vista passa alla sessione attiva.');
+    void client.getProject(projectId).then(applySnapshot).catch(() => setMessage('Ricarica il progetto per ritrovare la sessione attiva.'));
+  }
+
+  /** Requests a node change and resolves with the last outcome shown to the learner. */
+  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request', dontKnowExerciseId?: string, expectedActivationVersion?: number, onConfirmation?: (message: string) => void): Promise<string> {
+    const snapshot = projectSnapshots.get(projectId);
+    const destinationNodeId = nodeId.trim();
+    if (!snapshot || !destinationNodeId) return '';
+    const version = expectedActivationVersion ?? snapshot.focus.activationVersion;
+    staleFocusProjects.current.delete(projectId);
+    let outcome = '';
+    const report = (text: string) => { outcome = text; setMessage(text); };
+    // A change refused for good leaves no request to open the study view behind it; an unknown outcome keeps it for the same command's retry.
+    const dropStudyRequest = () => setStudyRequest((current) => current?.projectId === projectId ? null : current);
+
+    let attempt = pendingFocusCommands.current.get(projectId);
+    const prior = attempt?.command;
+    if (!attempt || !prior || (expectedActivationVersion !== undefined && prior.expectedActivationVersion !== version)
+      || snapshot.focus.activationVersion > prior.expectedActivationVersion + 1
+      || prior.nodeId !== destinationNodeId || prior.sessionId !== sessionId || prior.access !== access || prior.dontKnowExerciseId !== dontKnowExerciseId) {
+      const left = snapshot.focus.sessions.find((session) => session.status === 'active');
+      const leftTitle = left ? snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === left.nodeId)?.title ?? left.nodeId : null;
+      attempt = {
+        command: {
+          commandId: newCommandId(), expectedActivationVersion: version, nodeId: destinationNodeId,
+          ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
+        },
+        confirmation: leftTitle ? `Sessione su ${leftTitle} sospesa: la ritrovi dal suo nodo.` : 'Cambio richiesto; la sessione attiva si aggiorna dal flusso del progetto.',
+        confirmed: false,
+      };
+    }
+    if (onConfirmation) attempt.onConfirmation = onConfirmation;
+    const { command } = attempt;
+    pendingFocusCommands.current.set(projectId, attempt);
+    ownFocusCommands.current.add(command.commandId);
+    setAway((current) => { if (!current.has(projectId)) return current; const next = new Map(current); next.delete(projectId); return next; });
+    setBusy(true);
+    if (!attempt.confirmed) report(`Attivazione del nodo ${destinationNodeId}…`);
+    try {
+      await client.activateSession(projectId, command);
+      pendingFocusCommands.current.delete(projectId);
+      report(attempt.confirmation);
+      attempt.onConfirmation?.(attempt.confirmation);
+    } catch (error) {
+      if (attempt.confirmed) {
+        report(attempt.confirmation);
+      } else if (error instanceof MentatApiError && error.code === 'stale') {
+        pendingFocusCommands.current.delete(projectId);
+        staleFocusProjects.current.add(projectId);
+        dropStudyRequest();
+        report('Questa scheda non era aggiornata. La sessione precedente è in sola lettura; riallineamento in corso.');
+        try {
+          applySnapshot(await client.getProject(projectId));
+        } catch {
+          report('Questa scheda non era aggiornata. Ricarica per riallineare la sessione attiva.');
+        }
+      } else if (error instanceof MentatApiError && error.code === 'conflict') {
+        pendingFocusCommands.current.delete(projectId);
+        const conflictType = error.details && 'conflictType' in error.details ? error.details.conflictType : null;
+        const exerciseId = error.details && 'factId' in error.details ? error.details.factId : null;
+        if (conflictType === 'exercise_answer_required' && typeof exerciseId === 'string') {
+          // Opening the window records nothing: the learner decides there.
+          setLeaving({ projectId, nodeId: destinationNodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), exerciseId, expectedActivationVersion: version, ...(onConfirmation ? { onConfirmation } : {}) });
+        } else dropStudyRequest();
+        report(conflictType === 'exercise_answer_required'
+          ? 'Rispondi all’esercizio aperto o scegli «Non lo so» prima di cambiare nodo.'
+          : error.message);
+      } else {
+        if (error instanceof MentatApiError && error.status < 500) dropStudyRequest();
+        report(error instanceof MentatApiError ? error.message : 'Il cambio non è stato confermato. Riprova lo stesso comando.');
+      }
+    } finally {
+      setBusy(false);
+    }
+    return outcome;
+  }
+
+  /** The one entry of every Roadmap action into the shared node change: a suspended study session of the node is resumed, never duplicated. */
+  function chooseNode(snapshot: ProjectSnapshot, nodeId: string, access?: 'recommendation' | 'learner_request', next?: Omit<NextNodeRequest, 'commandId'>, onConfirmation?: (message: string) => void): Promise<string> {
+    const suspended = suspendedStudySession(snapshot.focus.sessions, nodeId);
+    return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access, next?.dontKnowExerciseId, next?.expectedActivationVersion, onConfirmation);
+  }
+
+  function submitNodeFocus(event: FormEvent<HTMLFormElement>, projectId: string) {
+    event.preventDefault();
+    void changeFocus(projectId, nodeIds.get(projectId) ?? '');
+  }
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const command = pending ?? {
+      commandId: newCommandId(),
+      topic: topic.trim(),
+      goal: {
+        expectedKnowledge: expectedKnowledge.trim(),
+        expectedCapabilities: expectedCapabilities.trim(),
+      },
+    };
+    if (!command.topic || !command.goal.expectedKnowledge || !command.goal.expectedCapabilities) return;
+    savePendingCommand(pendingStorageKey, command);
+    setPending(command);
+    setBusy(true);
+    setMessage('Invio del comando…');
+    try {
+      const receipt = await client.createProject(command);
+      clearPendingCommand(pendingStorageKey);
+      setPending(null);
+      setTopic('');
+      setExpectedKnowledge('');
+      setExpectedCapabilities('');
+      setMessage('Comando accettato. Creazione del progetto in corso.');
+      subscribeProject(receipt.projectId, receipt.seq - 1);
+    } catch (error) {
+      if (error instanceof MentatApiError && (error.code === 'stale' || error.code === 'conflict' || error.code === 'command_id_reused')) {
+        clearPendingCommand(pendingStorageKey);
+        setPending(null);
+        setMessage(error.code === 'stale'
+          ? 'Questa scheda non era aggiornata. Lo stato è stato rifiutato; ricarica prima di riprovare.'
+          : error.code === 'command_id_reused'
+            ? 'Questo identificatore è già stato usato con dati diversi. La bozza non è stata applicata.'
+            : 'Conflitto: lo stato già confermato ha priorità. La bozza non è stata applicata.');
+      } else {
+        const detail = error instanceof MentatApiError ? error.message : 'Il comando non è stato confermato. Riprova.';
+        setMessage(detail);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+  function setRepositoryUrl(projectId: string, url: string) {
+    setRepositoryUrls((current) => new Map(current).set(projectId, url));
+  }
+
+  async function showLocalRepositories(projectId: string) {
+    setLocalProject(projectId);
+    setLocalSelection('');
+    setLocalProviders(null);
+    setLocalError(false);
+    setLocalRepositories(null);
+    try {
+      await Promise.all([
+        client.listLocalRepositories().then((listing) => setLocalRepositories(listing.repositories)),
+        client.getProviderDisclosures().then((providers) => setLocalProviders(providers)),
+      ]);
+    } catch {
+      setLocalError(true);
+      setMessage('Impossibile caricare cartelle e informativa provider. Riprova.');
+    }
+  }
+
+  async function startRepositoryImport(projectId: string, url: string, reference?: string) {
+    const repositoryUrl = url.trim();
+    if (!repositoryUrl || repositoryBusy !== null) return;
+    // Remote content may only leave after the learner has seen the provider disclosure; local folders load their own.
+    if (!repositoryUrl.startsWith('local:') && providerDisclosures === null) {
+      setMessage('Informativa provider non disponibile: ricarica la pagina prima di importare.');
+      return;
+    }
+    const selectedReference = reference?.trim();
+    setRepositoryBusy(projectId);
+    setMessage('Invio del comando di importazione…');
+    try {
+      const snapshot = projectSnapshots.get(projectId);
+      const isPrivate = !repositoryUrl.startsWith('local:') && (repositoryPrivate.get(projectId) ?? snapshot?.repositoryImport?.private ?? false);
+      const token = repositoryTokens.get(projectId) ?? '';
+      if (isPrivate && token) {
+        await client.saveGitCredential({ sourceId: projectId, origin: new URL(repositoryUrl).origin, token });
+        setRepositoryTokens((current) => new Map(current).set(projectId, ''));
+      }
+      const receipt = await client.importRepository(projectId, {
+        commandId: newCommandId(),
+        url: repositoryUrl,
+        ...(selectedReference ? { reference: selectedReference } : {}),
+        ...(isPrivate ? { private: true } : {}),
+      });
+      setMessage('Importazione accettata. Attendo la conferma del worker.');
+      subscribeProject(projectId, receipt.seq - 1);
+    } catch (error) {
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
+    } finally {
+      setRepositoryBusy(null);
+    }
+  }
+  async function disconnectRepositoryCredential(projectId: string, sourceId: string) {
+    setRepositoryBusy(projectId);
+    try {
+      const result = await client.disconnectGitCredential(sourceId);
+      setMessage(result.message);
+      applySnapshot(await client.getProject(projectId));
+    } catch (error) {
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
+    } finally {
+      setRepositoryBusy(null);
+    }
+  }
+  async function reconnectRepositoryCredential(projectId: string, sourceId: string, url: string) {
+    const token = repositoryTokens.get(projectId) ?? '';
+    if (!token) return;
+    setRepositoryBusy(projectId);
+    try {
+      await client.saveGitCredential({ sourceId, origin: new URL(url).origin, token });
+      setRepositoryTokens((current) => new Map(current).set(projectId, ''));
+      applySnapshot(await client.getProject(projectId));
+      setMessage('Credenziale Git collegata.');
+    } catch (error) {
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
+    } finally {
+      setRepositoryBusy(null);
+    }
+  }
+
+
+  async function cancelRepositoryImport(projectId: string) {
+    setRepositoryBusy(projectId);
+    try {
+      await client.cancelRepositoryImport(projectId, { commandId: newCommandId() });
+    } catch (error) {
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
+    } finally {
+      setRepositoryBusy(null);
+    }
+  }
+  async function loadRepositoryHistory(projectId: string, before?: number) {
+    try {
+      const page = await client.getProjectEventHistory(projectId, before, 100);
+      const events = page.events.filter((event) =>
+        event.type === 'repository_import_succeeded' || event.type === 'repository_import_failed'
+        || event.type === 'repository_import_cancelled' || event.type === 'repository_redirect_required'
+        || event.type === 'repository_reference_selection_required'
+        || event.type === 'repository_update_completed' || event.type === 'repository_update_failed');
+      setRepositoryHistory((current) => new Map(current).set(projectId, {
+        events: before === undefined ? events : [...(current.get(projectId)?.events ?? []), ...events],
+        nextBefore: page.nextBefore,
+      }));
+    } catch (error) {
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
+    }
+  }
+
+
+  async function loadRepositoryReport(projectId: string, reason: string) {
+    try {
+      const report = await client.getRepositoryImportReport(projectId, reason || undefined);
+      setRepositoryReports((current) => new Map(current).set(projectId, report));
+    } catch (error) {
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
+    }
+  }
+
+  return (
+    <main>
+      {leaving && (
+        <LeaveExerciseDialog
+          busy={busy}
+          onBack={() => { setStudyRequest(null); setResumeRequest({ projectId: leaving.projectId, exerciseId: leaving.exerciseId, nonce: Date.now() }); setLeaving(null); }}
+          onDontKnow={() => { const choice = leaving; setLeaving(null); void changeFocus(choice.projectId, choice.nodeId, choice.sessionId, choice.access, choice.exerciseId, choice.expectedActivationVersion, choice.onConfirmation); }}
+        />
+      )}
+      <h1>Mentat</h1>
+      <p>Accesso effettuato come {account.email}.</p>
+      {account.isTestAccount && <p>Account di prova: resta escluso da Qualità, Contenuti e metriche di prodotto.</p>}
+      <p><a href="/telemetry" data-testid="telemetry-link">Preferenze telemetriche</a></p>
+      <p><a href="/account" data-testid="account-link">Account e accessi</a></p>
+      {account.isAdmin && <p><a href="/admin" data-testid="admin-link">Amministrazione</a></p>}
+      <TodayPlan client={client} projects={projects} snapshots={projectSnapshots} onStarted={startedFromToday}
+        notNow={notNow} onNotNow={(key) => setNotNow((current) => new Set(current).add(key))}
+        onResumeStudy={(projectId, nodeId, sessionId, onResumed) => {
+          // The project is shown only once the change is confirmed (also after «Non lo so» in the window of an open exercise).
+          void changeFocus(projectId, nodeId, sessionId, undefined, undefined, undefined, () => { window.location.hash = `project-${projectId}`; onResumed(); });
+        }} />
+
+      {testerView && (
+        <section aria-label="Vista tester" data-testid="tester-view-panel">
+          <h2>Vista tester</h2>
+          <p role="status">{testerView.active ? 'Vista tester accesa.' : 'Vista tester spenta.'}</p>
+          <button
+            type="button"
+            aria-label={testerView.active ? 'Spegni vista tester' : 'Accendi vista tester'}
+            aria-pressed={testerView.active}
+            data-testid="tester-view-toggle"
+            disabled={busy}
+            onClick={() => void toggleTesterView()}
+          >
+            {testerView.active ? 'Spegni vista tester' : 'Accendi vista tester'}
+          </button>
+          {testerView.active && dialogProject === null && <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={null} simulations={testerView.simulations === true} />}
+          {testerView.panel && (
+            <div>
+              <h3>Diagnostica per la schermata</h3>
+              <dl>
+                <dt>Fase</dt>
+                <dd><code>{testerView.panel.phase}</code></dd>
+                <dt>Schermata</dt>
+                <dd><code>{testerView.panel.screen}</code></dd>
+                <dt>Account titolare</dt>
+                <dd><code>{testerView.panel.accountId}</code></dd>
+              </dl>
+              <h4>Progetti della schermata</h4>
+              {testerView.panel.projects.length === 0 ? <p>Nessun progetto.</p> : (
+                <ul>
+                  {testerView.panel.projects.map((project) => (
+                    <li key={project.projectId}>
+                      <code>{project.projectId}</code> — {project.status} — sequenza {project.asOfSeq}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {testerView.panel.projects.map((project) => {
+                const loaded = projectSnapshots.get(project.projectId);
+                return loaded ? <div key={project.projectId}><TesterPool snapshot={loaded} client={client} onReload={applySnapshot} /><TesterPoolDiagnostics snapshot={loaded} client={client} revision={poolRevisions.get(project.projectId) ?? 0} /><TesterElo snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterEloCalibration snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterSelections snapshot={loaded} client={client} /><TesterOperations snapshot={loaded} client={client} /><TesterMemory snapshot={loaded} client={client} /></div> : null;
+              })}
+            </div>
+          )}
+          {testerView.active && <TesterReviewerCalibration client={client} />}
+        </section>
+      )}
+      <h2>Inizia un progetto</h2>
+      <form onSubmit={submit}>
+        <label htmlFor="project-topic">Argomento</label>
+        <input
+          id="project-topic"
+          data-testid="project-topic"
+          name="topic"
+          value={pending?.topic ?? topic}
+          onChange={(event) => setTopic(event.target.value)}
+          disabled={!hydrated || busy || pending !== null}
+          required
+          maxLength={100}
+        />
+        <fieldset disabled={!hydrated || busy || pending !== null}>
+          <legend>Conversazione iniziale</legend>
+          <label htmlFor="expected-knowledge">Cosa ti aspetti di sapere?</label>
+          <textarea
+            id="expected-knowledge"
+            data-testid="expected-knowledge"
+            name="expectedKnowledge"
+            value={pending?.goal.expectedKnowledge ?? expectedKnowledge}
+            onChange={(event) => setExpectedKnowledge(event.target.value)}
+            required
+            maxLength={5000}
+          />
+          <label htmlFor="expected-capabilities">Cosa ti aspetti di saper fare?</label>
+          <textarea
+            id="expected-capabilities"
+            data-testid="expected-capabilities"
+            name="expectedCapabilities"
+            value={pending?.goal.expectedCapabilities ?? expectedCapabilities}
+            onChange={(event) => setExpectedCapabilities(event.target.value)}
+            required
+            maxLength={5000}
+          />
+        </fieldset>
+        <button type="submit" data-testid="create-project" disabled={!hydrated || busy}>
+          {pending ? 'Riprova creazione' : 'Crea progetto'}
+        </button>
+      </form>
+      <LearnMentat
+        client={client}
+        disclosureText={providerDisclosureText(providerDisclosures)}
+        disclosuresReady={providerDisclosures !== null}
+        onAccepted={(receipt) => { setMessage('Comando accettato. Importazione del repository in corso.'); subscribeProject(receipt.projectId, receipt.seq - 1); }}
+        onMessage={setMessage}
+      />
+      <p role="status" aria-live="polite">{message}</p>
+      <h2>Progetti</h2>
+      {projects.length === 0 ? <p>Nessun progetto.</p> : (
+        <ul>
+          {projects.map((project) => {
+            const snapshot = projectSnapshots.get(project.projectId);
+            const repositorySource = snapshot?.repositorySource ?? null;
+            const repositoryImport = snapshot?.repositoryImport ?? null;
+            const repositoryUrl = repositoryUrls.get(project.projectId) ?? repositoryImport?.url ?? '';
+            const repositoryReference = repositoryReferences.get(project.projectId) ?? '';
+            const selectedReason = repositoryReportReasons.get(project.projectId) ?? '';
+            const repositoryReport = repositoryReports.get(project.projectId);
+            const isPrivate = repositoryPrivate.get(project.projectId) ?? repositoryImport?.private ?? false;
+            const excludedEntries = repositoryReport && repositoryReport.snapshotId === repositorySource?.snapshot.snapshotId
+              ? repositoryReport.entries : repositorySource?.snapshot.importReport.excluded ?? [];
+            const provisionals = [...provisionalTurns].filter(([key]) => key.startsWith(`${project.projectId}:`));
+            return (
+              <li key={project.projectId} id={`project-${project.projectId}`}>
+                <strong>{project.topic}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
+                {snapshot?.learnMentat?.follow === 'installed_version' && <> — Segue la versione installata</>}
+                {snapshot?.status === 'ready' && <> — <a href={`#repository-${project.projectId}`} data-testid={`repository-link-${project.projectId}`}>Repository di {project.topic}</a></>}
+                {project.status !== 'creating' && <ArchiveProjectControl client={client} projectId={project.projectId} topic={project.topic} onArchived={forgetArchivedProject} />}
+                {snapshot && (
+                  <>
+                    <section aria-label={`Conversazione iniziale per ${snapshot.topic}`}>
+                      <p><strong>Mentat:</strong> Cosa ti aspetti di sapere?</p>
+                      <p><strong>Tu:</strong> {snapshot.goal?.expectedKnowledge ?? 'Risposta non registrata.'}</p>
+                      <p><strong>Mentat:</strong> Cosa ti aspetti di saper fare?</p>
+                      <p><strong>Tu:</strong> {snapshot.goal?.expectedCapabilities ?? 'Risposta non registrata.'}</p>
+                    </section>
+                    <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <PretestPanel snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} client={client} onReload={applySnapshot} onChoose={(nodeId, access, startHere, onConfirmation) => {
+                      const { activationVersion, activeSessionId, sessions } = snapshot.focus;
+                      // The node already being studied is not activated again: its study view opens.
+                      if (sessions.find((session) => session.sessionId === activeSessionId)?.nodeId === nodeId) {
+                        setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion });
+                        return Promise.resolve('');
+                      }
+                      if (startHere) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion + 1 });
+                      return chooseNode(snapshot, nodeId, access, undefined, onConfirmation);
+                    }} />
+                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null}
+                      study={studyRequest?.projectId === snapshot.projectId ? studyRequest : null} onStudyHandled={() => setStudyRequest(null)}
+                      open={nodeRequest?.projectId === snapshot.projectId ? nodeRequest : null} onOpenHandled={() => setNodeRequest(null)}
+                      onChoose={(nodeId, access, next, onConfirmation) => {
+                        // «Studia questo nodo» and «Prosegui comunque» open the study view once the change is confirmed; the «Prossimo nodo» chooser opens it itself.
+                        if (!next) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: snapshot.focus.activationVersion + 1 });
+                        return chooseNode(snapshot, nodeId, access, next, onConfirmation);
+                      }} onReview={setReviewFocus} closures={closures} onToday={() => {
+                        const heading = document.querySelector<HTMLElement>('[data-testid="today-plan"] h2');
+                        heading?.scrollIntoView({ block: 'start' });
+                        heading?.focus();
+                      }}
+                      qa={testerView?.active && dialogProject === snapshot.projectId ? <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={dialogProject} simulations={testerView.simulations === true} /> : null}
+                      onDialogChange={(open) => setDialogProject((current) => open ? snapshot.projectId : current === snapshot.projectId ? null : current)} />
+                    <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
+                      <h3>Informazioni sul percorso</h3>
+                      <p>Proposta di partenza: {snapshot.pretest?.proposal ? `${snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === snapshot.pretest!.proposal!.conceptId)?.title ?? snapshot.pretest.proposal.conceptId}. ${snapshot.pretest.proposal.reason}` : 'non ancora disponibile.'}</p>
+                      {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
+                      <p>Memoria e piano di review: non ancora disponibili.</p>
+                    </section>
+                    <ReviewSession snapshot={snapshot} client={client} onReload={applySnapshot} focusPlan={reviewFocus?.projectId === snapshot.projectId ? reviewFocus.plan : undefined} notNow={notNow}
+                      onChoose={(nodeId, access, expectedActivationVersion, onConfirmation) => {
+                        // T21: the study view opens on the node chosen from a review, once the change is confirmed.
+                        setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: expectedActivationVersion + 1 });
+                        return chooseNode(snapshot, nodeId, access, { expectedActivationVersion }, onConfirmation);
+                      }} />
+                    <ProgressReadingPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
+                    <PersonalDashboardPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
+                    <CostsPanel snapshot={snapshot} />
+                    <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
+                      <h3>Focus didattico</h3>
+                      <p>Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>
+                      {snapshot.focus.activeSessionId ? (
+                        <p data-testid={`active-session-${snapshot.projectId}`}>
+                          Sessione attiva sul nodo {snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId ?? 'sconosciuto'}.
+                        </p>
+                      ) : <p>Nessuna sessione didattica attiva.</p>}
+                      <form onSubmit={(event) => submitNodeFocus(event, snapshot.projectId)}>
+                        <label htmlFor={`focus-node-${snapshot.projectId}`}>ID del nodo per {snapshot.topic}</label>
+                        <input
+                          id={`focus-node-${snapshot.projectId}`}
+                          data-testid={`focus-node-${snapshot.projectId}`}
+                          value={nodeIds.get(snapshot.projectId) ?? ''}
+                          onChange={(event) => { const nodeId = event.target.value; setNodeIds((current) => new Map(current).set(snapshot.projectId, nodeId)); }}
+                          disabled={busy || project.status !== 'ready'}
+                          required
+                          maxLength={128}
+                        />
+                        <button type="submit" data-testid={`activate-node-${snapshot.projectId}`} disabled={busy || project.status !== 'ready'}>
+                          Attiva nodo
+                        </button>
+                      </form>
+                      {snapshot.focus.sessions.length > 0 && (
+                        <ul aria-label={`Sessioni didattiche per ${snapshot.topic}`}>
+                          {snapshot.focus.sessions.map((learningSession) => (
+                            <li key={learningSession.sessionId} data-testid={`learning-session-${learningSession.sessionId}`}>
+                              <p>{learningSession.status === 'active' ? 'Sessione attiva' : 'Sessione sospesa'} sul nodo {learningSession.nodeId}.</p>
+                              {learningSession.status === 'suspended' && (
+                                <p aria-readonly="true" data-testid={`session-readonly-${learningSession.sessionId}`}>
+                                  Questa sessione è sospesa e in sola lettura.
+                                </p>
+                              )}
+                              {learningSession.activities.length > 0 && (
+                                <ul aria-label={`Attività conservate sul nodo ${learningSession.nodeId}`}>
+                                  {learningSession.activities.map((activity) => (
+                                    <li key={activity.exerciseId}>Esercizio {activity.exerciseId}: {activity.phase}.{activity.phase === 'error' && (
+                                      <> <button type="button" data-testid={`session-resume-evaluation-${activity.exerciseId}`} onClick={() => setResumeRequest({ projectId: snapshot.projectId, exerciseId: activity.exerciseId, nonce: Date.now() })}>
+                                        Riprendi la valutazione
+                                      </button></>
+                                    )}</li>
+                                  ))}
+                                </ul>
+                              )}
+                              {/* A review session is reopened by «Riprendi la review di oggi», never as a node. */}
+                              {learningSession.status === 'suspended' && learningSession.kind !== 'review' && (
+                                <button
+                                  type="button"
+                                  data-testid={`session-resume-node-${learningSession.sessionId}`}
+                                  disabled={busy || project.status !== 'ready'}
+                                  onClick={() => void changeFocus(snapshot.projectId, learningSession.nodeId, learningSession.sessionId)}
+                                >
+                                  Riprendi nodo {learningSession.nodeId}
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+                  </>
+                )}
+                {snapshot?.status === 'ready' && (
+                  <section aria-label={`Repository Git per ${snapshot.topic}`} id={`repository-${project.projectId}`} data-testid={`repository-section-${project.projectId}`}>
+                    <h3>Repository Git</h3>
+                    {(repositorySource?.private || repositoryImport?.private) && (
+                      <div>
+                        <p>{(repositorySource?.credential ?? repositoryImport?.credential)
+                          ? `Token Git · ultimi quattro: ${(repositorySource?.credential ?? repositoryImport?.credential)?.lastFour ?? 'non disponibili'} · collegato il ${(repositorySource?.credential ?? repositoryImport?.credential)?.linkedAt}`
+                          : 'Credenziale Git da ricollegare.'}</p>
+                        <p>La revoca del token sul servizio Git resta a tuo carico.</p>
+                        <button type="button" data-testid={`repository-disconnect-${project.projectId}`} disabled={repositoryBusy !== null} onClick={() => void disconnectRepositoryCredential(project.projectId, repositorySource?.sourceId ?? project.projectId)}>Scollega</button>
+                      </div>
+                    )}
+                    <button type="button" data-testid={`repository-history-${project.projectId}`} onClick={() => void loadRepositoryHistory(project.projectId)}>Cronologia importazioni</button>
+                    {repositoryHistory.has(project.projectId) && (
+                      <section aria-label="Cronologia importazioni">
+                        <ul>
+                          {repositoryHistory.get(project.projectId)?.events.map((event) => (
+                            <li key={event.eventId}>
+                              {event.type === 'repository_import_cancelled'
+                                ? event.data.repositoryUpdate && event.data.repositoryUpdate.updateId === event.refs.repositoryImportId
+                                  ? event.data.repositoryUpdate.operation === 'exclusions' ? 'Applicazione delle esclusioni annullata' : 'Aggiornamento annullato'
+                                  : event.data.repositoryImport?.message ?? 'Importazione annullata'
+                                : event.type === 'repository_update_completed' || event.type === 'repository_update_failed'
+                                  ? <>{event.type === 'repository_update_failed' ? 'Aggiornamento non riuscito' : 'Aggiornamento completato'}
+                                    {event.data.repositoryUpdate?.message ? `: ${event.data.repositoryUpdate.message.replaceAll('`', '')}` : ''}</>
+                                  : event.type === 'repository_import_succeeded' ? 'Importazione completata'
+                                    : event.type === 'repository_import_failed' ? 'Importazione non riuscita'
+                                      : event.type === 'repository_redirect_required' ? 'Nuovo indirizzo richiesto'
+                                        : 'Scelta del riferimento richiesta'}
+                              {' — '}{event.recordedAt}
+                            </li>
+                          ))}
+                        </ul>
+                        {repositoryHistory.get(project.projectId)?.nextBefore != null && (
+                          <button type="button" data-testid={`repository-history-more-${project.projectId}`} onClick={() => void loadRepositoryHistory(project.projectId, repositoryHistory.get(project.projectId)?.nextBefore ?? undefined)}>Mostra importazioni precedenti</button>
+                        )}
+                      </section>
+                    )}
+                    {(repositorySource?.contentNotice ?? repositoryImport?.contentNotice) && (
+                      <p role="note" data-testid="private-source-notice">{repositorySource?.contentNotice ?? repositoryImport?.contentNotice}</p>
+                    )}
+                    {repositorySource ? (
+                      <>
+                        {repositorySource.private && !repositorySource.credential && (
+                          <form onSubmit={(event) => { event.preventDefault(); void reconnectRepositoryCredential(project.projectId, repositorySource.sourceId, repositorySource.url); }}>
+                            <label htmlFor={`reconnect-token-${project.projectId}`}>Token Git personale</label>
+                            <input id={`reconnect-token-${project.projectId}`} data-testid={`repository-reconnect-token-${project.projectId}`} type="password" autoComplete="off" required value={repositoryTokens.get(project.projectId) ?? ''} onChange={(event) => { const value = event.currentTarget.value; setRepositoryTokens((current) => new Map(current).set(project.projectId, value)); }} />
+                            <button type="submit" data-testid={`repository-reconnect-${project.projectId}`} disabled={repositoryBusy !== null}>Ricollega</button>
+                          </form>
+                        )}
+                        <p>Riferimento completo: <code>{repositorySource.ref}</code></p>
+                        <p>Commit immutabile: <code>{repositorySource.snapshot.commit}</code></p>
+                        {repositorySource.url.startsWith('local:') && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(repositorySource.ref) && (
+                          <p>HEAD era staccato: per un aggiornamento scegli un branch.</p>
+                        )}
+                        {snapshot && (
+                          <RepositoryUpdate
+                            snapshot={snapshot}
+                            client={client}
+                            onAccepted={(receipt) => {
+                              setMessage(receipt.status === 'completed' ? 'Annullamento registrato.' : 'Aggiornamento accettato. Attendo la conferma del worker.');
+                              subscribeProject(receipt.projectId, receipt.seq - 1);
+                            }}
+                          />
+                        )}
+                        <p>
+                          {repositorySource.snapshot.counts.files} file, {repositorySource.snapshot.counts.bytes} byte inclusi,
+                          {' '}{repositorySource.snapshot.counts.excluded} esclusioni.
+                        </p>
+                        <label htmlFor={`repository-report-reason-${project.projectId}`}>Motivo di esclusione</label>
+                        <select
+                          id={`repository-report-reason-${project.projectId}`}
+                          data-testid={`repository-report-reason-${project.projectId}`}
+                          value={selectedReason}
+                          onChange={(event) => { const reason = event.currentTarget.value; setRepositoryReportReasons((current) => new Map(current).set(project.projectId, reason)); }}
+                        >
+                          <option value="">Tutti i motivi</option>
+                          {Object.keys(repositorySource.snapshot.importReport.excludedByReason).sort().map((reason) => (
+                            <option key={reason} value={reason}>{reason}</option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          data-testid={`repository-report-load-${project.projectId}`}
+                          disabled={repositoryBusy !== null}
+                          onClick={() => void loadRepositoryReport(project.projectId, selectedReason)}
+                        >
+                          Carica resoconto filtrato
+                        </button>
+                        {excludedEntries.length > 0 && (
+                          <ul aria-label="Esclusioni del repository">
+                            {excludedEntries.map((entry) => (
+                              <li key={entry.path}><code>{entry.path}</code> — {entry.reason}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {repositoryImport?.status === 'importing' && (
+                          <>
+                            <p role="status">Importazione del repository in corso.</p>
+                            <button type="button" data-testid={`repository-import-cancel-${project.projectId}`} disabled={repositoryBusy !== null} onClick={() => void cancelRepositoryImport(project.projectId)}>Annulla</button>
+                          </>
+                        )}
+                        {repositoryImport?.status === 'cancelled' && <p role="status">{repositoryImport.message === 'Annullata dal learner' ? 'Annullata dal learner.' : repositoryImport.message ?? 'Annullata dal learner.'}</p>}
+                        {repositoryImport?.status === 'failed' && <p role="status">{learnerError(repositoryImport.errorCode, repositoryImport.message)}</p>}
+                        {repositoryImport?.status === 'redirect_required' && repositoryImport.redirectUrl && (
+                          <>
+                            <p>Il repository richiede un nuovo indirizzo: <code>{repositoryImport.redirectUrl}</code></p>
+                            <button
+                              type="button"
+                              data-testid={`repository-redirect-accept-${project.projectId}`}
+                              disabled={repositoryBusy !== null}
+                              onClick={() => {
+                                void disconnectRepositoryCredential(project.projectId, project.projectId);
+                                setRepositoryTokens((current) => new Map(current).set(project.projectId, ''));
+                                setRepositoryUrl(project.projectId, repositoryImport.redirectUrl ?? '');
+                              }}
+                            >
+                              Usa il nuovo indirizzo
+                            </button>
+                          </>
+                        )}
+                        {repositoryImport?.status === 'awaiting_reference' && (
+                          <>
+                            <p>Scegli il riferimento completo da importare.</p>
+                            <p>Il contenuto verrà inviato a: {providerDisclosureText(providerDisclosures)}.</p>
+                            <ul aria-label="Riferimenti Git disponibili">
+                              {repositoryImport.availableReferences.map((reference) => (
+                                <li key={`${reference.name}:${reference.commit}`}>
+                                  <button
+                                    type="button"
+                                    data-testid={`repository-reference-${project.projectId}-${reference.name}`}
+                                    disabled={repositoryBusy !== null || providerDisclosures === null}
+                                    onClick={() => void startRepositoryImport(project.projectId, repositoryImport.url, reference.name)}
+                                  >
+                                    {reference.name} — {reference.commit}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          </>
+                        )}
+                        {(!repositoryImport || repositoryImport.status !== 'awaiting_reference' || (isPrivate && !repositoryImport.credential)) && (
+                          <form onSubmit={(event) => {
+                            event.preventDefault();
+                            void startRepositoryImport(project.projectId, repositoryUrl, repositoryReference);
+                          }}>
+                            <fieldset disabled={repositoryImport?.status === 'importing'}>
+                            <label>
+                              <input type="checkbox" data-testid={`repository-private-${project.projectId}`} checked={isPrivate} onChange={(event) => { const checked = event.currentTarget.checked; setRepositoryPrivate((current) => new Map(current).set(project.projectId, checked)); }} />
+                              Repository privato
+                            </label>
+                            <p>Il contenuto verrà inviato a: {providerDisclosureText(providerDisclosures)}.</p>
+                            {isPrivate && (
+                              <div>
+                                <p>Usa un token in sola lettura limitato a questo repository.</p>
+                                <p>Istruzioni: <a href="https://docs.github.com/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens" data-testid="repository-token-help-github">GitHub</a> · <a href="https://docs.gitlab.com/user/profile/personal_access_tokens/" data-testid="repository-token-help-gitlab">GitLab</a> · <a href="https://forgejo.org/docs/latest/user/token-scope/" data-testid="repository-token-help-forgejo">Forgejo/Gitea</a></p>
+                                <label htmlFor={`repository-token-${project.projectId}`}>Token Git personale</label>
+                                <input id={`repository-token-${project.projectId}`} data-testid={`repository-token-${project.projectId}`} type="password" autoComplete="off" value={repositoryTokens.get(project.projectId) ?? ''} onChange={(event) => { const value = event.currentTarget.value; setRepositoryTokens((current) => new Map(current).set(project.projectId, value)); }} required={!repositoryImport?.credential || repositoryImport.errorCode === 'token_rejected' || repositoryImport.errorCode === 'credential_missing'} />
+                              </div>
+                            )}
+                            <label htmlFor={`repository-url-${project.projectId}`}>URL HTTPS del repository</label>
+                            <input
+                              id={`repository-url-${project.projectId}`}
+                              data-testid={`repository-url-${project.projectId}`}
+                              type="url"
+                              value={repositoryUrl}
+                              onChange={(event) => setRepositoryUrl(project.projectId, event.currentTarget.value)}
+                              maxLength={2048}
+                              required
+                            />
+                            <label htmlFor={`repository-reference-${project.projectId}`}>Riferimento Git completo (opzionale)</label>
+                            <input
+                              id={`repository-reference-${project.projectId}`}
+                              data-testid={`repository-reference-input-${project.projectId}`}
+                              value={repositoryReference}
+                              onChange={(event) => { const reference = event.currentTarget.value; setRepositoryReferences((current) => new Map(current).set(project.projectId, reference)); }}
+                              maxLength={1024}
+                              placeholder="refs/heads/main, refs/tags/v1.0 o SHA del commit"
+                            />
+                            <button type="submit" data-testid={`repository-import-${project.projectId}`} disabled={repositoryBusy !== null || busy || providerDisclosures === null}>
+                              {repositoryBusy === project.projectId || repositoryImport?.status === 'importing' ? 'Importazione in corso…' : repositoryImport?.errorCode === 'token_rejected' ? 'Aggiorna token e importa' : repositoryImport?.errorCode === 'credential_missing' ? 'Ricollega e importa' : repositoryImport?.status === 'failed' ? 'Riprova' : 'Importa repository'}
+                            </button>
+                            </fieldset>
+                          </form>
+                        )}
+                        {localRepositoriesEnabled && repositoryImport?.status !== 'importing' && (
+                          <section aria-label="Importa da cartella locale">
+                            <button type="button" data-testid={`repository-local-${project.projectId}`} onClick={() => void showLocalRepositories(project.projectId)}>Cartella locale</button>
+                            {localProject === project.projectId && (
+                              <>
+                                <p>Si importa l’ultimo commit del branch attivo: le modifiche non salvate in un commit e i file non tracciati restano fuori.</p>
+                                {localError ? <p role="alert">Impossibile caricare cartelle e informativa provider. Riprova.</p> : localProviders === null ? <p role="status">Caricamento cartelle e informativa provider…</p> : (
+                                  <form onSubmit={(event) => {
+                                    event.preventDefault();
+                                    if (localSelection) void startRepositoryImport(project.projectId, `local:${localSelection}`);
+                                  }}>
+                                    <p>Il contenuto verrà inviato a: {providerRecipients(localProviders)}. La cartella locale è privata e non viene inviata nel livello Contenuti.</p>
+                                    <label htmlFor={`local-repository-${project.projectId}`}>Repository locale</label>
+                                    <select id={`local-repository-${project.projectId}`} data-testid={`repository-local-select-${project.projectId}`} disabled={localRepositories === null} value={localSelection} onChange={(event) => setLocalSelection(event.target.value)} required>
+                                      <option value="">Scegli una cartella</option>
+                                      {localRepositories?.map((path) => <option key={path} value={path}>{path}</option>)}
+                                    </select>
+                                    {localRepositories === null && <p role="status">Caricamento delle cartelle locali…</p>}
+                                    {localRepositories?.length === 0 && <p>Nessun repository disponibile nella tua cartella.</p>}
+                                    <button type="submit" data-testid={`repository-local-import-${project.projectId}`} disabled={!localSelection || repositoryBusy !== null}>Importa cartella locale</button>
+                                  </form>
+                                )}
+                              </>
+                            )}
+                          </section>
+                        )}
+                      </>
+                )}
+              </section>
+            )}
+                {provisionals.filter(([, provisional]) => provisional.workId !== null).map(([key, provisional]) => (
+                  <section key={key}
+                    aria-label={provisional.workId ? `Stato del lavoro per ${project.topic}` : `Stato provvisorio del Tutor per ${project.topic}`}
+                    data-testid="provisional-response"
+                  >
+                    <p role="status" aria-live="polite">
+                      {provisional.state === 'revising'
+                        ? 'Il Tutor sta riformulando…'
+                        : provisional.state === 'retracted'
+                          ? 'Il testo provvisorio è stato ritirato; non è un fatto confermato.'
+                          : provisional.state === 'interrupted'
+                            ? 'Risposta interrotta. Ultimo testo salvato e recuperabile.'
+                            : provisional.state === 'provider_busy'
+                              ? provisional.text
+                              : provisional.state === 'work_progress'
+                                ? provisional.progressText ?? 'Il lavoro è in corso.'
+                                : provisional.state === 'reconnecting'
+                                  ? 'Connessione interrotta; il testo salvato verrà recuperato alla riconnessione.'
+                                  : provisional.workId
+                                    ? 'Output operativo provvisorio; non è un messaggio confermato.'
+                                    : 'Risposta provvisoria del Tutor.'}
+                    </p>
+                    {provisional.progressText && provisional.state !== 'work_progress' && (
+                      <p role="status" aria-live="polite">{provisional.progressText}</p>
+                    )}
+                    {provisional.text && provisional.state !== 'provider_busy' && (
+                      <p>{provisional.text}</p>
+                    )}
+                  </section>
+                ))}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <ArchivedProjects client={client} revision={archiveRevision} />
+    </main>
+  );
+}

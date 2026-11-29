@@ -1,0 +1,172 @@
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { describe, expect, it } from 'vitest';
+import { createImmutableModelConfiguration } from './model-configurations';
+import { invokePiAi } from './provider-runtime';
+import { createPiModelSession } from './provider-session';
+
+const localConfiguration = createImmutableModelConfiguration({
+  role: 'reviewer',
+  provider: 'openai-compatible',
+  api: 'openai-completions',
+  accessMode: 'local',
+  model: 'controlled-provider',
+  endpointCredentialId: '123e4567-e89b-42d3-a456-426614174001',
+  apiKeyCredentialId: null,
+  parameters: { reasoningEffort: 'high' },
+});
+
+describe('pi-ai provider requests', () => {
+  it('sends strict required tools, disables parallel calls and makes one streamed HTTP request', async () => {
+    const requestObserved = Promise.withResolvers<Record<string, unknown>>();
+    let requestCount = 0;
+    const server = createServer((request, response) => {
+      void (async () => {
+        requestCount += 1;
+        let body = '';
+        for await (const chunk of request) body += Buffer.from(chunk).toString('utf8');
+        requestObserved.resolve(JSON.parse(body) as Record<string, unknown>);
+        response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+        response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled-provider","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"mentat_model_verification","arguments":"{\\"ready\\":true,\\"summary\\":\\"streamed\\"}"}}]},"finish_reason":null}]}\n\n');
+        response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled-provider","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}\n\n');
+        response.end('data: [DONE]\n\n');
+      })();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('The controlled provider did not bind a TCP port.');
+
+    try {
+      const session = createPiModelSession({
+        configuration: localConfiguration,
+        endpoint: `http://127.0.0.1:${address.port}/v1`,
+      });
+      const result = await invokePiAi({
+        ...session,
+        input: 'Verifica l’invocazione del reviewer.',
+        silenceTimeoutMs: 1_000,
+      });
+      const payload = await requestObserved.promise;
+      const tools = payload.tools as Array<{ function?: Record<string, unknown> }>;
+
+      expect(requestCount).toBe(1);
+      expect(payload.stream).toBe(true);
+      expect(payload.tool_choice).toBe('required');
+      expect(payload.parallel_tool_calls).toBe(false);
+      expect(tools[0]?.function?.strict).toBe(true);
+      expect(result.message.content).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'toolCall', name: 'mentat_model_verification' }),
+      ]));
+      expect(result.message.usage).toMatchObject({ input: 12, output: 3 });
+      expect(session.capabilities).toEqual({ strictTools: true, parallelToolCallsDisabled: true });
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
+  });
+
+  it('streams strict reviewer requests without unsupported ChatGPT output or sampling fields', async () => {
+    const requestObserved = Promise.withResolvers<Record<string, unknown>>();
+    let requestCount = 0;
+    const controlledFetch = async (request: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      requestCount += 1;
+      const outbound = new Request(request, init);
+      requestObserved.resolve(await outbound.json() as Record<string, unknown>);
+      return new Response(JSON.stringify({ error: { message: 'invalid_api_key' } }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const session = createPiModelSession({
+      configuration: {
+        role: 'reviewer',
+        provider: 'openai',
+        api: 'openai-responses',
+        accessMode: 'subscription',
+        model: 'gpt-6.1-sol',
+        endpointCredentialId: null,
+        apiKeyCredentialId: null,
+        parameters: { reasoningEffort: 'high' },
+      },
+      apiKey: 'controlled-access-token',
+    });
+    await expect(invokePiAi({
+      ...session,
+      fetch: controlledFetch,
+      input: 'Verifica i controlli del payload Responses.',
+      silenceTimeoutMs: 1_000,
+    })).rejects.toMatchObject({ status: 401 });
+    const payload = await requestObserved.promise;
+
+    expect(requestCount).toBe(1);
+    expect(payload.stream).toBe(true);
+    expect(payload.tool_choice).toBe('required');
+    expect(payload.parallel_tool_calls).toBe(false);
+    expect(payload.input).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: 'additional_tools',
+        tools: expect.arrayContaining([expect.objectContaining({ name: 'mentat_model_verification', strict: true })]),
+      }),
+    ]));
+    expect(session.capabilities).toEqual({ strictTools: true, parallelToolCallsDisabled: true, namespacedTools: false, disallowedParameters: [] });
+    expect(payload).not.toHaveProperty('max_output_tokens');
+    expect(payload).not.toHaveProperty('temperature');
+    expect(payload.reasoning).toMatchObject({ effort: 'high', summary: 'auto' });
+  });
+
+
+
+  it('preserves an authentication rejection status for Mentat classification', async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(401, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: 'invalid_api_key' } }));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('The controlled provider did not bind a TCP port.');
+
+    try {
+      const session = createPiModelSession({
+        configuration: localConfiguration,
+        endpoint: `http://127.0.0.1:${address.port}/v1`,
+      });
+      await expect(invokePiAi({
+        ...session,
+        input: 'Verifica il rifiuto della credenziale.',
+        silenceTimeoutMs: 1_000,
+      })).rejects.toMatchObject({ status: 401 });
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
+  });
+
+  it('preserves a certain rate-limit rejection and Retry-After', async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '45' });
+      response.end(JSON.stringify({ error: { message: 'Rate limit reached' } }));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('The controlled provider did not bind a TCP port.');
+
+    try {
+      const session = createPiModelSession({
+        configuration: localConfiguration,
+        endpoint: `http://127.0.0.1:${address.port}/v1`,
+      });
+      await expect(invokePiAi({
+        ...session,
+        input: 'Verifica il limite del provider.',
+        silenceTimeoutMs: 1_000,
+      })).rejects.toMatchObject({ status: 429, retryAfterMs: 45_000 });
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
+  });
+});

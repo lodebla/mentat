@@ -1,0 +1,304 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import type { Conversation, ProjectSnapshot, ProviderDisclosure, RephraseChoice, SendTutorMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
+import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
+import { ExercisePanel } from './exercise-panel';
+import { EntryArtifacts } from './tutor-block';
+import { ArtifactsReadOnly } from './artifact-read-only';
+import { CodeCitations } from './code-citations';
+import { RephraseControl, RephrasedFrom } from './rephrase-control';
+import { AttachmentsView, providerRecipients } from './attachments-view';
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  return btoa(binary);
+}
+
+/** What a reading is shown as once done: a repository path, a past conversation or a node. */
+function readSourceLabel(source: string): string {
+  return source.startsWith('repository:') ? source.slice(11) : source.startsWith('storico:') ? `Storico: ${source.slice(8)}` : `Nodo ${source}`;
+}
+
+/** The same, while the Tutor is still reading it. */
+function sourceBeingRead(source: string): string {
+  return source.startsWith('repository:') ? source.slice(11) : source.startsWith('storico:') ? source.slice(8) : `il nodo ${source}`;
+}
+
+/** A message that was not delivered, with the very command that failed. */
+interface UnsentMessage { command: SendTutorMessageRequest; retryable: boolean }
+
+/** The session a tab keeps showing after another tab moved the project elsewhere: its conversation as last seen, kept up to date, read-only. */
+export interface AwayView { readonly sessionId: string; readonly nodeId: string; readonly conversation: NonNullable<ProjectSnapshot['conversation']> }
+
+/** `holdStart` keeps the Tutor's first turn from starting (V10: the «se… allora» box comes first when it is due). */
+export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, holdStart = false }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; away: AwayView | null; onFollow: (stale: boolean) => void; holdStart?: boolean }) {
+  // What is being written belongs to the active session, never to the one this tab keeps showing read-only.
+  const provisionals = away ? [] : projectProvisionals;
+  const client = useMemo(() => new MentatClient(), []);
+  const [text, setText] = useState('');
+  const composerText = useRef('');
+  composerText.current = text;
+  const [unsent, setUnsent] = useState<readonly UnsentMessage[]>([]);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState('');
+  const [showEarlier, setShowEarlier] = useState(false);
+  const [files, setFiles] = useState<readonly File[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [disclosures, setDisclosures] = useState<readonly ProviderDisclosure[] | null>(null);
+  const startingSession = useRef<string | null>(null);
+  const failedMessages = useRef<SendTutorMessageRequest[]>([]);
+  const retryTurnCommand = useRef<StartTutorRequest | null>(null);
+  const stopCommand = useRef<StopTutorRequest | null>(null);
+  // One command per choice not yet confirmed: overlapping choices neither share nor clear each other's identity.
+  const rephraseCommands = useRef(new Map<string, string>());
+  const [stopping, setStopping] = useState(false);
+  const [waitingAfter, setWaitingAfter] = useState<number | null>(null);
+  // The log shown so far: the snapshot carries only the latest page, so what scrolled out of it and the older pages the learner asked for are kept here,
+  // with the cursor of the page before the oldest one kept.
+  const [loaded, setLoaded] = useState<{ sessionId: string | null; entries: Conversation['entries']; cursor: number | undefined } | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  // The open question the next message answers, cited above the composer.
+  const [replyTo, setReplyTo] = useState<{ entryId: string; text: string } | null>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const sessionId = away?.sessionId ?? snapshot.focus.activeSessionId;
+  const shown = away ? away.conversation : snapshot.conversation;
+  const conversation = shown?.sessionId === sessionId ? shown.entries : [];
+  const loadedBefore = loaded?.sessionId === sessionId ? loaded.entries.filter((entry) => !conversation.length || entry.seq < conversation[0]!.seq) : [];
+  const olderCursor = loaded?.sessionId === sessionId ? loaded.cursor : shown?.sessionId === sessionId ? shown.olderCursor : undefined;
+  // An older question stays open in the page that was loaded: it closes when an entry answers it, here or in another tab, and stays closed
+  // when the answer scrolls out of the latest page: the answers are read from everything loaded, not from the latest page alone.
+  const answered = new Set([...(loaded?.sessionId === sessionId ? loaded.entries : []), ...conversation].flatMap((entry) => (entry.replyToEntryId ? [entry.replyToEntryId] : [])));
+  const everyEntry = [...loadedBefore.map((entry) => (entry.open && answered.has(entry.entryId) ? { ...entry, open: false } : entry)), ...conversation];
+  const items = [
+    ...everyEntry.map((entry) => ({ seq: entry.seq, entry, resumption: undefined })),
+    ...(shown?.sessionId === sessionId ? shown.resumptions ?? [] : []).map((resumption) => ({ seq: resumption.seq, entry: undefined, resumption })),
+  ].sort((first, second) => first.seq - second.seq);
+  const activeNodeId = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
+  const activeTitle = (snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal?.concepts.find((concept) => concept.id === activeNodeId)?.title : undefined) ?? activeNodeId;
+  const latest = conversation.at(-1);
+  const responding = waitingAfter !== null || (shown?.sessionId === sessionId && shown.status === 'responding');
+  const exercise = away ? undefined : snapshot.exercises?.filter((entry) => !entry.sessionId || entry.sessionId === sessionId).at(-1);
+  // Earlier outcomes of the same conversation stay reachable, and contestable like the current one.
+  const earlier = away ? [] : (snapshot.exercises ?? []).filter((entry) => (!entry.sessionId || entry.sessionId === sessionId) && entry.phase === 'evaluated' && entry.exerciseId !== exercise?.exerciseId);
+  const exerciseBlocking = exercise !== undefined && exercise.phase !== 'evaluated' && exercise.phase !== 'error';
+  const latestTutorEntry = conversation.findLast((entry) => entry.author === 'tutor' && !entry.interrupted);
+  useEffect(() => {
+    if (waitingAfter !== null && (snapshot.conversation?.status === 'failed'
+      || (snapshot.asOfSeq > waitingAfter && snapshot.conversation?.nextStep)
+      || conversation.some((entry) => entry.author === 'tutor' && entry.seq > waitingAfter))) setWaitingAfter(null);
+  }, [conversation, snapshot.asOfSeq, snapshot.conversation?.nextStep, snapshot.conversation?.status, waitingAfter]);
+  useEffect(() => {
+    if (holdStart || exerciseBlocking || !sessionId || snapshot.conversation?.sessionId !== sessionId || snapshot.conversation.status !== 'idle' || snapshot.conversation.entries.length || snapshot.conversation.nextStep || startingSession.current === sessionId) return;
+    startingSession.current = sessionId;
+    setPending(true);
+    void client.startTutor(snapshot.projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion })
+      .then((receipt) => { setWaitingAfter(receipt.seq); })
+      .catch((error: unknown) => {
+        if (error instanceof MentatApiError && error.code === 'conflict') return;
+        setMessage(error instanceof MentatApiError && error.code === 'provider_disclosure_required'
+          ? 'Prima di iniziare, leggi e conferma le informazioni sul provider nella pagina Account.'
+          : 'Non è stato possibile avviare il Tutor.');
+      })
+      .finally(() => setPending(false));
+  }, [client, exerciseBlocking, holdStart, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId]);
+  useEffect(() => { setWaitingAfter(null); setMessage(''); setUnsent([]); setReplyTo(null); }, [sessionId]);
+  // Each snapshot replaces the latest page: what it pushed out is kept, as long as the pages touch (otherwise the log would have a hole).
+  useEffect(() => {
+    if (!sessionId || shown?.sessionId !== sessionId || !shown.entries.length) return;
+    setLoaded((current) => {
+      const first = shown.entries[0]!.seq;
+      if (current?.sessionId !== sessionId || (current.entries.at(-1)?.seq ?? first) < first) return { sessionId, entries: shown.entries, cursor: shown.olderCursor };
+      return { sessionId, entries: [...current.entries.filter((entry) => entry.seq < first), ...shown.entries], cursor: shown.olderCursor === undefined ? undefined : current.cursor };
+    });
+  }, [sessionId, shown]);
+  // The question stops being open when it is answered (here or in another tab): it is no longer cited.
+  useEffect(() => {
+    if (replyTo && everyEntry.some((entry) => entry.entryId === replyTo.entryId && !entry.open)) setReplyTo(null);
+  }, [everyEntry, replyTo]);
+  const firstAttachment = !snapshot.hadAttachments;
+  useEffect(() => {
+    if (!firstAttachment) return;
+    let mounted = true;
+    void client.getProviderDisclosures().then((items) => { if (mounted) setDisclosures(items); }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, [client, firstAttachment]);
+
+  async function showOlder() {
+    if (!sessionId || olderCursor === undefined || loadingOlder) return;
+    setLoadingOlder(true);
+    setMessage('');
+    try {
+      const page = await client.getConversationPage(snapshot.projectId, { sessionId, before: olderCursor });
+      setLoaded((current) => ({ sessionId, entries: [...page.entries, ...(current?.sessionId === sessionId ? current.entries : conversation)], cursor: page.olderCursor }));
+    } catch {
+      setMessage('Non è stato possibile caricare i messaggi precedenti. Riprova.');
+    } finally { setLoadingOlder(false); }
+  }
+  async function send(value: string, optionFor?: string) {
+    if (exerciseBlocking || !sessionId || !value.trim()) return;
+    const replyToEntryId = optionFor ?? replyTo?.entryId;
+    setPending(true);
+    setMessage('');
+    const selected = files;
+    let command: SendTutorMessageRequest;
+    try {
+      const attachments = await Promise.all(selected.map(async (file) => ({ name: file.name, contentBase64: toBase64(new Uint8Array(await file.arrayBuffer())) })));
+      // A failed command is reused (same commandId) only for the very same request: same text and the same files, by name and by content.
+      const previous = failedMessages.current.find((entry) => entry.sessionId === sessionId && entry.expectedActivationVersion === snapshot.focus.activationVersion && entry.text === value
+        && JSON.stringify(entry.attachments ?? []) === JSON.stringify(attachments) && entry.replyToEntryId === replyToEntryId);
+      command = previous ?? { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value, ...(attachments.length ? { attachments } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) };
+    } catch {
+      setMessage('Non è stato possibile leggere i file allegati.');
+      setPending(false);
+      return;
+    }
+    await deliver(command, value, selected.length > 0, optionFor === undefined);
+  }
+  async function resend(entry: UnsentMessage) {
+    if (exerciseBlocking) return;
+    setPending(true);
+    setMessage('');
+    // A retryable failure keeps its command; one the server refused is a new request with the same content.
+    await deliver(entry.retryable ? entry.command : { ...entry.command, commandId: newCommandId() }, entry.command.text, false, false);
+  }
+  /**
+   * Sends one prepared command. Every failed message keeps its own command: it goes back to the composer when this is free,
+   * otherwise it stays in the list of unsent messages, so concurrent failures never lose a message.
+   */
+  async function deliver(command: SendTutorMessageRequest, value: string, withFiles: boolean, fromComposer: boolean) {
+    setUnsent((list) => list.filter((entry) => entry.command.commandId !== command.commandId));
+    if (fromComposer) setText((current) => current === value ? '' : current);
+    try {
+      await client.sendTutorMessage(snapshot.projectId, command);
+      if (command.replyToEntryId) setReplyTo((current) => current?.entryId === command.replyToEntryId ? null : current);
+      failedMessages.current = failedMessages.current.filter((entry) => entry.commandId !== command.commandId);
+      if (withFiles) {
+        setFiles([]);
+        if (fileInput.current) fileInput.current.value = '';
+      }
+    } catch (error) {
+      if (error instanceof MentatApiError && error.code === 'stale') onFollow(true);
+      if (error instanceof MentatApiError && error.code === 'conflict' && command.replyToEntryId) setReplyTo((current) => current?.entryId === command.replyToEntryId ? null : current);
+      const retryable = !(error instanceof MentatApiError) || error.status >= 500;
+      if (retryable && !failedMessages.current.some((entry) => entry.commandId === command.commandId)) failedMessages.current.push(command);
+      if (fromComposer && (composerText.current === '' || composerText.current === value)) {
+        composerText.current = value;
+        setText(value);
+      } else setUnsent((list) => [...list.filter((entry) => entry.command.commandId !== command.commandId), { command, retryable }]);
+      setMessage(error instanceof MentatApiError && error.code === 'attachment_refused'
+        ? error.message
+        : error instanceof MentatApiError && error.code === 'provider_disclosure_required'
+          ? 'Prima di iniziare, leggi e conferma le informazioni sul provider nella pagina Account.'
+          : 'Il messaggio non è stato inviato. Riprova.');
+    } finally { setPending(false); }
+  }
+  async function retryTurn() {
+    if (!sessionId || pending || responding) return;
+    setPending(true);
+    setMessage('');
+    try {
+      const previous = retryTurnCommand.current;
+      const command = previous && previous.sessionId === sessionId && previous.expectedActivationVersion === snapshot.focus.activationVersion
+        ? previous : { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion };
+      retryTurnCommand.current = command;
+      const receipt = await client.retryTutor(snapshot.projectId, command);
+      retryTurnCommand.current = null;
+      setWaitingAfter(receipt.seq);
+    } catch {
+      setMessage('Non è stato possibile riprovare. Riprova.');
+    } finally { setPending(false); }
+  }
+  async function stopTurn() {
+    const turnId = snapshot.conversation?.turnId;
+    if (!sessionId || !turnId || !responding || stopping) return;
+    setStopping(true);
+    setMessage('');
+    try {
+      const previous = stopCommand.current;
+      const command = previous?.turnId === turnId ? previous : { commandId: newCommandId(), sessionId, turnId, expectedActivationVersion: snapshot.focus.activationVersion };
+      stopCommand.current = command;
+      await client.stopTutor(snapshot.projectId, command);
+      stopCommand.current = null;
+    } catch {
+      setMessage('Non è stato possibile fermare il Tutor. Riprova.');
+    } finally { setStopping(false); }
+  }
+  async function rephrase(entryId: string, choice: RephraseChoice) {
+    if (!sessionId || exerciseBlocking) return;
+    setMessage('');
+    // A failed choice is repeated with the same command until the server has taken it.
+    const key = `${sessionId}:${snapshot.focus.activationVersion}:${entryId}:${choice}`;
+    const commandId = rephraseCommands.current.get(key) ?? newCommandId();
+    rephraseCommands.current.set(key, commandId);
+    try {
+      const receipt = await client.rephraseTutorEntry(snapshot.projectId, { commandId, sessionId, expectedActivationVersion: snapshot.focus.activationVersion, entryId, choice });
+      rephraseCommands.current.delete(key);
+      setWaitingAfter(receipt.seq);
+    } catch (error) {
+      if (error instanceof MentatApiError && error.status < 500) rephraseCommands.current.delete(key);
+      setMessage('La riformulazione non è stata inviata. Riprova.');
+    }
+  }
+  function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); void send(text); }
+  function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.altKey && event.key === '.' && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void stopTurn();
+      return;
+    }
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing || (event.shiftKey && !event.ctrlKey && !event.metaKey)) return;
+    event.preventDefault();
+    void send(text);
+  }
+  return <section aria-label="Conversazione di studio">
+    <h2>Conversazione</h2>
+    {away && <div role="alert"><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" data-testid="tutor-follow-active-session" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></div>}
+      {!away && snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account" data-testid="tutor-failure-account">Account</a></>}</p><button type="button" data-testid="tutor-retry-turn" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
+    {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
+      {olderCursor !== undefined && <button type="button" data-testid="tutor-show-older" disabled={loadingOlder} onClick={() => void showOlder()}>Mostra messaggi precedenti</button>}
+      <ArtifactsReadOnly.Provider value={away !== null}><div aria-live="polite" aria-relevant="additions text">
+        {items.map(({ seq, entry, resumption }) => resumption ? <p key={`resumption:${seq}`} role="separator"><em>Ripresa · sospesa il {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" style={entry.interrupted ? { opacity: 0.65 } : undefined}>{entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}<p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}{entry.delivery === 'queued' && <p>{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}{entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}{entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}{entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}{entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && !away && <RephraseControl entryId={entry.entryId} latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}</div>)}
+      </div></ArtifactsReadOnly.Provider>
+      {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
+        <summary data-testid={`tutor-reads-${read.turnId}`}>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
+        <ul>{read.sources.map((source, index) => <li key={`${index}:${source}`}>{readSourceLabel(source)}</li>)}</ul>
+      </details>)}
+      {provisionals.filter((provisional) => provisional.state === 'reading').map((provisional) => <div key={`${provisional.turnId}:reads`} role="status">
+        {provisional.sources?.map((source, index) => <p key={`${index}:${source}`}>Sto leggendo {sourceBeingRead(source)}…</p>)}
+      </div>)}
+      {provisionals.filter((provisional) => provisional.turnId !== null).map((provisional) => provisional.state === 'provider_busy'
+        ? <p key={`${provisional.turnId}:busy`} role="status">{provisional.text}</p>
+        : provisional.state === 'revising'
+        ? <p key={provisional.turnId} role="status">Il Tutor sta riformulando…</p>
+        : provisional.text ? <p key={provisional.turnId} aria-hidden="true"><strong>Tutor:</strong> {provisional.text}</p> : null)}
+      {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option, index) => <button key={option} type="button" data-testid={`tutor-option-${latest.entryId}-${index}`} onClick={() => void send(option, latest.entryId)}>{option}</button>)}</div>}
+      {responding && <p role="status">Il Tutor sta rispondendo…</p>}
+      {earlier.length > 0 && <section data-testid="exercise-history" aria-label="Esiti precedenti">
+        <button type="button" data-testid="tutor-earlier-outcomes-toggle" aria-expanded={showEarlier} onClick={() => setShowEarlier(!showEarlier)}>Esiti precedenti ({earlier.length})</button>
+        {showEarlier && earlier.map((entry) => <ExercisePanel key={entry.exerciseId} exercise={entry} client={client} />)}
+      </section>}
+      {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client}
+        providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />}
+      {!exerciseBlocking && <form onSubmit={submit}><fieldset disabled={away !== null} style={{ border: 0, padding: 0, margin: 0 }}>
+        {replyTo && <p aria-label="Domanda a cui rispondi">Rispondi a: «{replyTo.text}» <button type="button" data-testid="tutor-reply-cancel" onClick={() => setReplyTo(null)}>Annulla</button></p>}
+        <label htmlFor={`tutor-message-${snapshot.projectId}`}>Messaggio al Tutor</label>
+        <textarea ref={composer} id={`tutor-message-${snapshot.projectId}`} data-testid="tutor-message" value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
+        <p>Invio per inviare; Maiusc+Invio per andare a capo; Ctrl/⌘+Invio per inviare sempre. Alt+. per fermare il Tutor.</p>
+        <button type="submit" data-testid="tutor-send" disabled={!text.trim()}>Invia</button>
+        {unsent.length > 0 && <ul aria-label="Messaggi non inviati">{unsent.map((entry) => <li key={entry.command.commandId}>
+          <span style={{ whiteSpace: 'pre-wrap' }}>{entry.command.text}</span> <button type="button" data-testid={`tutor-resend-${entry.command.commandId}`} aria-label={`Reinvia il messaggio: ${entry.command.text}`} disabled={pending} onClick={() => void resend(entry)}>Reinvia</button>
+        </li>)}</ul>}
+        <label htmlFor={`tutor-attachments-${snapshot.projectId}`}>Allega file di testo</label>
+        <input ref={fileInput} id={`tutor-attachments-${snapshot.projectId}`} data-testid="tutor-attachments" type="file" multiple onChange={(event) => setFiles([...(event.target.files ?? [])])} />
+        {files.length > 0 && <ul aria-label="File da inviare">{files.map((file, index) => <li key={`${index}:${file.name}`}>{file.name}</li>)}</ul>}
+        {firstAttachment && <p>Il contenuto verrà inviato a: {disclosures === null ? 'informativa non disponibile' : providerRecipients(disclosures)}. Solo file di testo UTF-8: fino a 1 MB per file, 10 file per messaggio, 20 MB di allegati attivi nel progetto.</p>}
+        {responding && !away && <button type="button" data-testid="tutor-stop" aria-keyshortcuts="Alt+." disabled={stopping} onClick={() => void stopTurn()}>Ferma</button>}
+      </fieldset></form>}
+      {message && <p role="alert">{message} <a href="/account" data-testid="tutor-error-account">Account</a></p>}
+      <AttachmentsView snapshot={snapshot} client={client} />
+    </>}
+  </section>;
+}
