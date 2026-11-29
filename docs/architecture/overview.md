@@ -59,7 +59,7 @@ L'LLM è il controller di un ambiente di apprendimento persistente, non il prodo
 | Agent loop e modelli | pi-agent-core, pi-ai |
 | Schemi | TypeBox |
 | Web e API | Next.js come server Node in container |
-| Database, code, job | Postgres con Drizzle; pg-boss |
+| Database, code, job | Postgres con SQL `pg` e migrazioni SQL; pg-boss |
 | Memoria | `ts-fsrs@6.0.0` (FSRS-7), versione esatta; Node ≥24 |
 | Padronanza interna | Elo `elo-v1` |
 | Test | Vitest per engine e schemi, Playwright per i flussi |
@@ -99,7 +99,7 @@ Il risultato contiene gli ID selezionati e quelli idonei esclusi dalla capienza;
 
 ## Implementazione F01
 
-`apps/web` valida il contratto TypeBox e usa `packages/sdk`; la creazione di un progetto è una ricevuta `accepted`, completata dal worker e confermata da SSE/snapshot. `packages/db` contiene schema Drizzle e migrazioni SQL incrementali. `apps/cli` emette il codice monouso iniziale. I test API ed e2e avviano web e worker reali con database temporanei Postgres.
+`apps/web` valida il contratto TypeBox e usa `packages/sdk`; la creazione di un progetto è una ricevuta `accepted`, completata dal worker e confermata da SSE/snapshot. `packages/db` contiene le query SQL `pg` e le migrazioni SQL incrementali, che sono la fonte dello schema; `packages/db/src/schema.ts` è uno schema Drizzle parziale non usato dalle query. `apps/cli` emette il codice monouso iniziale. I test API ed e2e avviano web e worker reali con database temporanei Postgres.
 
 Sostituti ammessi solo ai confini del sistema: provider controllato al confine di pi-ai, orologio iniettato, origini Git/HTTP e DNS locali di test, cattura di email e push. Nessun seam sul worker e nessun test degli interni.
 
