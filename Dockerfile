@@ -17,5 +17,7 @@ RUN MENTAT_SOURCE_URL="$MENTAT_SOURCE_URL" MENTAT_SOURCE_COMMIT="$MENTAT_SOURCE_
 RUN pnpm install --frozen-lockfile && pnpm --filter @mentat/web build
 
 ENV NODE_ENV=production
+# `pnpm --filter` starts web and worker in their package directory: the default relative `build-info.json` is not found from there.
+ENV MENTAT_BUILD_INFO_FILE=/app/build-info.json
 EXPOSE 3000
 CMD ["pnpm", "--filter", "@mentat/web", "start"]
