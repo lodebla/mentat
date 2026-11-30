@@ -80,7 +80,7 @@ export async function POST(request: Request): Promise<Response> {
       isTestAccount: account.is_test,
       isMinor: isMinorBirthYear(account.birth_year, now),
       passwordChangeRequired: account.password_change_required,
-    }, { client, userAgent: request.headers.get('user-agent') });
+    }, { client, request });
     if (account.password_change_required) {
       await client.query(
         `INSERT INTO account_security_events (id, account_id, event_type, occurred_at)

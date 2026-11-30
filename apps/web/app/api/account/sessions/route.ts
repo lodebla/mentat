@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   authenticatedSession,
-  sessionCookieName,
+  sessionCookie,
 } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse } from '../../../../src/lib/http';
 import { getRuntime } from '../../../../src/lib/runtime';
@@ -29,9 +29,8 @@ export async function DELETE(request: Request): Promise<Response> {
       );
     }
     await client.query('COMMIT');
-    const secure = process.env.MENTAT_ALLOW_INSECURE_COOKIES === '1' && process.env.NODE_ENV !== 'production' ? '' : '; Secure';
     return jsonResponse({ message: 'All access sessions have been closed. Sign in again to continue.' }, 200, {
-      'set-cookie': `${sessionCookieName}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`,
+      'set-cookie': sessionCookie(request, '', 0),
     });
   } catch {
     await client.query('ROLLBACK').catch(() => undefined);

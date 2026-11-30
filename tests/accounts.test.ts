@@ -119,7 +119,6 @@ describe('account bootstrap and ownership', () => {
         telemetryDestination: capture.destination,
         startWeb: true,
         startWorker: true,
-        allowInsecureCookies: false,
       });
     } catch (error) {
       await capture.close();
@@ -576,7 +575,16 @@ describe('account bootstrap and ownership', () => {
     expect(login.status).toBe(200);
     expect(login.headers.get('set-cookie')).toContain('HttpOnly');
     expect(login.headers.get('set-cookie')).toContain('SameSite=Strict');
-    expect(login.headers.get('set-cookie')).toContain('Secure');
+    // Plain HTTP (a self-hosted instance on a private network): the browser must be able to keep the cookie.
+    expect(login.headers.get('set-cookie')).not.toContain('Secure');
+
+    const behindHttpsProxy = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-proto': 'https' },
+      body: JSON.stringify({ identifier: adminEmail, password: adminPassword }),
+    });
+    expect(behindHttpsProxy.status).toBe(200);
+    expect(behindHttpsProxy.headers.get('set-cookie')).toContain('; Secure');
 
     const failedAttempts: Response[] = [];
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -1009,7 +1017,6 @@ describe('account bootstrap and ownership', () => {
   it('allows self-hosted username aliases only when configured', async () => {
     const usernameEnvironment = await createTestEnvironment({
       allowUsernames: true,
-      allowInsecureCookies: true,
       startWeb: true,
       startWorker: false,
     });

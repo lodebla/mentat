@@ -85,7 +85,6 @@ export interface TestEnvironmentOptions {
   readonly startWorker?: boolean;
   readonly deploymentMode?: 'self-hosted' | 'managed';
   readonly allowUsernames?: boolean;
-  readonly allowInsecureCookies?: boolean;
   readonly telemetryDestination?: string;
   /** Conversation entries beyond which the Tutor context is compacted (the installation default otherwise). */
   readonly compactionThresholdEntries?: number;
@@ -189,7 +188,6 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   }
   childEnvironment.MENTAT_TEST_MODE = '1';
   childEnvironment.MENTAT_TEST_NOW = testNow;
-  childEnvironment.MENTAT_ALLOW_INSECURE_COOKIES = options.allowInsecureCookies === false ? '0' : '1';
   childEnvironment.MENTAT_DEPLOYMENT_MODE = options.deploymentMode ?? 'self-hosted';
   // The instances of the harness are test instances, and say so (the nightly simulated learners run only on one).
   childEnvironment.MENTAT_INSTANCE_KIND = 'test';

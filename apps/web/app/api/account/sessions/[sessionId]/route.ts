@@ -4,7 +4,7 @@ import { UuidSchema } from '@mentat/contract';
 import {
   authenticatedSession,
   currentSessionTokenHash,
-  sessionCookieName,
+  sessionCookie,
 } from '../../../../../src/lib/auth';
 import { errorResponse, jsonResponse } from '../../../../../src/lib/http';
 import { getRuntime } from '../../../../../src/lib/runtime';
@@ -45,10 +45,7 @@ export async function DELETE(
     await client.query('COMMIT');
 
     const headers: Record<string, string> = {};
-    if (revokedSession.token_hash === currentTokenHash) {
-      const secure = process.env.MENTAT_ALLOW_INSECURE_COOKIES === '1' && process.env.NODE_ENV !== 'production' ? '' : '; Secure';
-      headers['set-cookie'] = `${sessionCookieName}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`;
-    }
+    if (revokedSession.token_hash === currentTokenHash) headers['set-cookie'] = sessionCookie(request, '', 0);
     return jsonResponse({ message: 'The access session has been closed.' }, 200, headers);
   } catch {
     await client.query('ROLLBACK').catch(() => undefined);

@@ -134,7 +134,7 @@ async function waitForRotation(
 
 describe('credential ownership, encryption and recovery', () => {
   beforeAll(async () => {
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowInsecureCookies: false });
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true });
   }, 90_000);
 
   afterAll(async () => {

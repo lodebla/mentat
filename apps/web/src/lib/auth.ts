@@ -5,7 +5,7 @@ import type { Session } from '@mentat/contract';
 import { isMinorBirthYear } from '@mentat/engine';
 import type { WebRuntime } from './runtime.js';
 
-export const sessionCookieName = 'mentat_session';
+const sessionCookieName = 'mentat_session';
 const sessionLifetimeSeconds = 30 * 24 * 60 * 60;
 const loginAttemptLimit = 5;
 const loginWindowMilliseconds = 15 * 60 * 1000;
@@ -30,7 +30,19 @@ export function meetsManagedMinimumAge(birthYear: number, now: Date): boolean {
 
 interface CreateSessionOptions {
   readonly client?: PoolClient;
-  readonly userAgent?: string | null;
+  /** The request that signs in: its user agent names the session, its scheme decides the cookie's `Secure`. */
+  readonly request: Request;
+}
+
+/**
+ * The session cookie as the browser must store it (`maxAgeSeconds` 0 removes it). `Secure` only when the browser reached the
+ * instance over HTTPS, directly or through a proxy that says so (`X-Forwarded-Proto`): a self-hosted instance served in plain
+ * HTTP must still be able to sign in, and publishing it over HTTPS is the operator's choice.
+ */
+export function sessionCookie(request: Request, token: string, maxAgeSeconds: number): string {
+  const forwarded = request.headers.get('x-forwarded-proto')?.split(',', 1)[0]?.trim().toLowerCase();
+  const https = forwarded ? forwarded === 'https' : new URL(request.url).protocol === 'https:';
+  return `${sessionCookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${https ? '; Secure' : ''}`;
 }
 
 export function hashSecret(secret: string): string {
@@ -82,7 +94,7 @@ export async function issueEmailToken(
 export async function createSession(
   runtime: WebRuntime,
   account: SessionAccount,
-  options: CreateSessionOptions = {},
+  options: CreateSessionOptions,
 ): Promise<{ session: Session; cookie: string }> {
   const token = randomBytes(32).toString('base64url');
   const issuedAt = runtime.clock.now();
@@ -90,14 +102,10 @@ export async function createSession(
   await (options.client ?? runtime.database.pool).query(
     `INSERT INTO sessions (id, token_hash, account_id, user_agent, issued_at, last_used_at, expires_at)
      VALUES ($1, $2, $3, $4, $5, $5, $6)`,
-    [randomUUID(), hashSecret(token), account.accountId, options.userAgent?.slice(0, 512) ?? null, issuedAt, expiresAt],
+    [randomUUID(), hashSecret(token), account.accountId, options.request.headers.get('user-agent')?.slice(0, 512) ?? null, issuedAt, expiresAt],
   );
 
-  const secure = process.env.MENTAT_ALLOW_INSECURE_COOKIES === '1' && process.env.NODE_ENV !== 'production' ? '' : '; Secure';
-  return {
-    session: account,
-    cookie: `${sessionCookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${sessionLifetimeSeconds}${secure}`,
-  };
+  return { session: account, cookie: sessionCookie(options.request, token, sessionLifetimeSeconds) };
 }
 
 export async function authenticatedSession(
