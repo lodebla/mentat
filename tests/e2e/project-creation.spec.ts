@@ -2,6 +2,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { busyAnswer, resumeAsStartedBeforeT24 } from './support/pre-t24-verification';
+import { tabTo } from '../../packages/testing/src/browser';
 
 interface ControlledProvider {
   readonly endpoint: string;
@@ -405,8 +406,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await page.getByTestId('login-submit').click();
     await page.waitForURL('/', { timeout: 10_000 });
     await expect(page.getByRole('link', { name: 'Amministrazione' })).toBeVisible();
-    await page.keyboard.press('Tab');
-    await expect(page.getByRole('link', { name: 'Preferenze telemetriche' })).toBeFocused();
+    // The links live in the sidebar: reached by keyboard, whatever precedes them in the shell.
+    await tabTo(page, 'telemetry-link');
     await page.keyboard.press('Tab');
     await expect(page.getByRole('link', { name: 'Account e accessi' })).toBeFocused();
     await page.keyboard.press('Enter');

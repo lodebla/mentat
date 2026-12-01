@@ -33,6 +33,16 @@ import { TodayPlan } from './today-plan';
 import { RepositoryUpdate } from './repository-update';
 import { ArchivedProjects, ArchiveProjectControl } from './project-archive';
 import { QaSurface, useQaLog } from './qa-panel';
+import { announceProjects } from './app-shell';
+
+/** The project card's areas, in reading order; the strip under the title jumps to each one. */
+const PROJECT_GROUPS = [
+  { id: 'obiettivi', title: 'Obiettivi' },
+  { id: 'percorso', title: 'Percorso' },
+  { id: 'ripasso', title: 'Ripasso' },
+  { id: 'progressi', title: 'Progressi' },
+  { id: 'focus', title: 'Focus' },
+] as const;
 
 interface PendingCommand {
   readonly commandId: string;
@@ -127,6 +137,7 @@ function providerDisclosureText(disclosures: readonly ProviderDisclosure[] | nul
 export default function ProjectDashboard({ account, initialProjects, localRepositoriesEnabled }: ProjectDashboardProps) {
   const client = useMemo(() => new MentatClient(), []);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
+  useEffect(() => { announceProjects(projects); }, [projects]);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
   const qa = useQaLog(testerView?.active === true);
   // I20: the project whose modal view (study, map, outcome) is open; the QA surface moves inside it, since the rest of the page is inert.
@@ -895,7 +906,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }
 
   return (
-    <main>
+    <main className="dashboard">
       {leaving && (
         <LeaveExerciseDialog
           busy={busy}
@@ -903,12 +914,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           onDontKnow={() => { const choice = leaving; setLeaving(null); void changeFocus(choice.projectId, choice.nodeId, choice.sessionId, choice.access, choice.exerciseId, choice.expectedActivationVersion, choice.onConfirmation); }}
         />
       )}
-      <h1>Mentat</h1>
-      <p>Accesso effettuato come {account.email}.</p>
-      {account.isTestAccount && <p>Account di prova: resta escluso da Qualità, Contenuti e metriche di prodotto.</p>}
-      <p><a href="/telemetry" data-testid="telemetry-link">Preferenze telemetriche</a></p>
-      <p><a href="/account" data-testid="account-link">Account e accessi</a></p>
-      {account.isAdmin && <p><a href="/admin" data-testid="admin-link">Amministrazione</a></p>}
+      <h1 className="visually-hidden">Mentat</h1>
+      {account.isTestAccount && <p className="page-note">Account di prova: resta escluso da Qualità, Contenuti e metriche di prodotto.</p>}
       <TodayPlan client={client} projects={projects} snapshots={projectSnapshots} onStarted={startedFromToday}
         notNow={notNow} onNotNow={(key) => setNotNow((current) => new Set(current).add(key))}
         onResumeStudy={(projectId, nodeId, sessionId, onResumed) => {
@@ -961,7 +968,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           {testerView.active && <TesterReviewerCalibration client={client} />}
         </section>
       )}
-      <h2>Inizia un progetto</h2>
+      <section id="new-project" className="panel" aria-labelledby="new-project-title">
+      <h2 id="new-project-title">Inizia un progetto</h2>
+      <p className="panel-lede">Scrivi l’argomento e che cosa ti aspetti: Mentat prepara il percorso a partire dalle tue risposte.</p>
       <form onSubmit={submit}>
         <label htmlFor="project-topic">Argomento</label>
         <input
@@ -1001,6 +1010,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           {pending ? 'Riprova creazione' : 'Crea progetto'}
         </button>
       </form>
+      </section>
       <LearnMentat
         client={client}
         disclosureText={providerDisclosureText(providerDisclosures)}
@@ -1008,10 +1018,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         onAccepted={(receipt) => { setMessage('Comando accettato. Importazione del repository in corso.'); subscribeProject(receipt.projectId, receipt.seq - 1); }}
         onMessage={setMessage}
       />
-      <p role="status" aria-live="polite">{message}</p>
-      <h2>Progetti</h2>
-      {projects.length === 0 ? <p>Nessun progetto.</p> : (
-        <ul>
+      <p role="status" aria-live="polite" className="page-status">{message}</p>
+      <h2 className="list-title">Progetti</h2>
+      {projects.length === 0 ? <p className="empty-note">Nessun progetto.</p> : (
+        <ul className="project-list">
           {projects.map((project) => {
             const snapshot = projectSnapshots.get(project.projectId);
             const repositorySource = snapshot?.repositorySource ?? null;
@@ -1025,13 +1035,20 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               ? repositoryReport.entries : repositorySource?.snapshot.importReport.excluded ?? [];
             const provisionals = [...provisionalTurns].filter(([key]) => key.startsWith(`${project.projectId}:`));
             return (
-              <li key={project.projectId} id={`project-${project.projectId}`}>
-                <strong>{project.topic}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
-                {snapshot?.learnMentat?.follow === 'installed_version' && <> — Segue la versione installata</>}
-                {snapshot?.status === 'ready' && <> — <a href={`#repository-${project.projectId}`} data-testid={`repository-link-${project.projectId}`}>Repository di {project.topic}</a></>}
+              <li key={project.projectId} id={`project-${project.projectId}`} className="project-card">
+                <div className="project-header">
+                <strong className="project-title">{project.topic}</strong> <span className="badge" data-status={project.status}>{project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}</span>
+                {snapshot?.learnMentat?.follow === 'installed_version' && <span className="project-meta">Segue la versione installata</span>}
+                {snapshot?.status === 'ready' && <a className="project-meta" href={`#repository-${project.projectId}`} data-testid={`repository-link-${project.projectId}`}>Repository di {project.topic}</a>}
                 {project.status !== 'creating' && <ArchiveProjectControl client={client} projectId={project.projectId} topic={project.topic} onArchived={forgetArchivedProject} />}
+                </div>
                 {snapshot && (
                   <>
+                    <nav className="project-tabs" aria-label={`Sezioni di ${snapshot.topic}`}>
+                      {PROJECT_GROUPS.map((group) => <a key={group.id} href={`#project-${project.projectId}-${group.id}`}>{group.title}</a>)}
+                      {snapshot.status === 'ready' && <a href={`#repository-${project.projectId}`}>Repository</a>}
+                    </nav>
+                    <div className="project-group" id={`project-${project.projectId}-obiettivi`} data-title="Obiettivi">
                     <section aria-label={`Conversazione iniziale per ${snapshot.topic}`}>
                       <p><strong>Mentat:</strong> Cosa ti aspetti di sapere?</p>
                       <p><strong>Tu:</strong> {snapshot.goal?.expectedKnowledge ?? 'Risposta non registrata.'}</p>
@@ -1039,6 +1056,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       <p><strong>Tu:</strong> {snapshot.goal?.expectedCapabilities ?? 'Risposta non registrata.'}</p>
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    </div>
+                    <div className="project-group" id={`project-${project.projectId}-percorso`} data-title="Percorso">
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <PretestPanel snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} client={client} onReload={applySnapshot} onChoose={(nodeId, access, startHere, onConfirmation) => {
                       const { activationVersion, activeSessionId, sessions } = snapshot.focus;
@@ -1071,15 +1090,21 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
                       <p>Memoria e piano di review: non ancora disponibili.</p>
                     </section>
+                    </div>
+                    <div className="project-group" id={`project-${project.projectId}-ripasso`} data-title="Ripasso">
                     <ReviewSession snapshot={snapshot} client={client} onReload={applySnapshot} focusPlan={reviewFocus?.projectId === snapshot.projectId ? reviewFocus.plan : undefined} notNow={notNow}
                       onChoose={(nodeId, access, expectedActivationVersion, onConfirmation) => {
                         // T21: the study view opens on the node chosen from a review, once the change is confirmed.
                         setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: expectedActivationVersion + 1 });
                         return chooseNode(snapshot, nodeId, access, { expectedActivationVersion }, onConfirmation);
                       }} />
+                    </div>
+                    <div className="project-group" id={`project-${project.projectId}-progressi`} data-title="Progressi">
                     <ProgressReadingPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
                     <PersonalDashboardPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
                     <CostsPanel snapshot={snapshot} />
+                    </div>
+                    <div className="project-group" id={`project-${project.projectId}-focus`}>
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
                       <h3>Focus didattico</h3>
                       <p>Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>
@@ -1140,6 +1165,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         </ul>
                       )}
                     </section>
+                    </div>
                   </>
                 )}
                 {snapshot?.status === 'ready' && (

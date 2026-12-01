@@ -220,7 +220,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
   const open = openSessions(snapshots.values(), plan);
 
   return (
-    <section aria-label="Oggi" data-testid="today-plan">
+    <section id="today" className="panel panel-today" aria-label="Oggi" data-testid="today-plan">
       <h2 ref={todayHeading} tabIndex={-1}>Oggi</h2>
       {unavailable && !plan && <p role="status">Il piano di oggi non è disponibile: riprova tra poco.</p>}
       {plan && (

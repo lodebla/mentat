@@ -69,7 +69,7 @@ test('«Impara Mentat» creates the project on the installed commit with one act
       const [summary] = await session.client.listProjects();
       return summary ? (await session.client.getProject(summary.projectId)).repositoryImport?.status : undefined;
     }, { timeout: 60_000 }).toBe('completed');
-    await expect(page.getByText('Impara Mentat — Pronto — Segue la versione installata')).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Segue la versione installata' })).toContainText('Impara Mentat Pronto');
   } finally { await session.environment.close(); }
 });
 
@@ -86,7 +86,7 @@ test('a build without a commit asks for URL and reference, proposing the version
     }, { timeout: 60_000 }).toBe('completed');
     const [summary] = await session.client.listProjects();
     await expect(session.client.getProject(summary!.projectId)).resolves.toMatchObject({ repositorySource: { ref: 'refs/tags/v1.2.3', snapshot: { commit } } });
-    await expect(page.getByText('Impara Mentat — Pronto — Segue la versione installata')).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Segue la versione installata' })).toContainText('Impara Mentat Pronto');
   } finally { await session.environment.close(); }
 });
 

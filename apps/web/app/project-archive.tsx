@@ -38,10 +38,10 @@ export function ArchiveProjectControl({ client, projectId, topic, onArchived }: 
     } finally { setBusy(false); }
   }
 
-  return <section aria-label={`Archiviazione di ${topic}`}>
+  return <section className="project-archive" aria-label={`Archiviazione di ${topic}`}>
     {impact === null
       ? <button type="button" data-testid={`project-archive-${projectId}`} disabled={busy} onClick={() => void ask()}>Archivia</button>
-      : <div role="dialog" aria-modal="false" aria-label={`Conferma l’archiviazione di ${topic}`}>
+      : <div className="confirm-box" role="dialog" aria-modal="false" aria-label={`Conferma l’archiviazione di ${topic}`}>
           <p>{impact.notice}</p>
           <button type="button" data-testid={`project-archive-confirm-${projectId}`} disabled={busy} onClick={() => void confirm()}>Archivia</button>
           {' '}<button type="button" data-testid={`project-archive-cancel-${projectId}`} disabled={busy} onClick={() => { setImpact(null); commandId.current = null; }}>Annulla</button>
