@@ -154,7 +154,7 @@ test('an owner resumes an uncertain project command and persisted provider text'
     await expect(page.getByLabel('Argomento')).toHaveValue('Progetto ripreso dopo arresto');
     await expect(page.getByLabel('Cosa ti aspetti di sapere?')).toHaveValue('Ripetere una richiesta senza duplicare effetti.');
     await expect(page.getByLabel('Cosa ti aspetti di saper fare?')).toHaveValue('Riconciliare una ricevuta incerta.');
-    await expect(page.getByRole('listitem').filter({ hasText: 'Progetto ripreso dopo arresto' })).toHaveCount(1);
+    await expect(page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: 'Progetto ripreso dopo arresto', exact: true })).toHaveCount(1);
     await page.unroute('**/api/projects');
     const resumedRequest = page.waitForRequest((request) =>
       new URL(request.url()).pathname === '/api/projects' && request.method() === 'POST',
@@ -167,8 +167,8 @@ test('an owner resumes an uncertain project command and persisted provider text'
     const resumedReceipt = await (await resumedResponse).json() as { commandId: string; projectId: string; seq: number };
     expect(resumedCommand.postDataJSON()).toMatchObject({ commandId: interruptedCommandIds[0] });
     expect(resumedReceipt.commandId).toBe(interruptedCommandIds[0]);
-    await expect(page.getByRole('listitem').filter({ hasText: 'Progetto ripreso dopo arresto' })).toHaveCount(1);
-    await expect(page.getByRole('listitem').filter({ hasText: 'Progetto ripreso dopo arresto' })).toContainText('Pronto');
+    await expect(page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: 'Progetto ripreso dopo arresto', exact: true })).toHaveCount(1);
+    await expect(page.getByTestId(`project-workspace-${resumedReceipt.projectId}`)).toContainText('Pronto');
     const resumedHistory = await page.evaluate(async (projectId) =>
       (await fetch(`/api/projects/${projectId}/events/history?limit=100`)).json() as Promise<{
         events: { type: string }[];

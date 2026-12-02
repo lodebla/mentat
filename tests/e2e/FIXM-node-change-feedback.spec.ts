@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openTab } from '../../packages/testing/src/browser';
 import { createDatabase } from '../../packages/db/src/index';
 
 test('the node detail dialog shows why a node change was not applied', async ({ page }) => {
@@ -67,16 +68,18 @@ test('the node detail dialog shows why a node change was not applied', async ({ 
     const detail = page.getByRole('dialog', { name: 'Vista del percorso' });
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
     await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
-    await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo a.');
+    // R13: «Studia questo nodo» opened the study view of the confirmed node. The focus panel lives in «Sessioni», behind the study view.
+    await expect(detail.getByTestId('study-active-node')).toHaveText('Nodo attivo: Alfa');
     const focus = await page.evaluate(async () => {
       const projects = await (await fetch('/api/projects')).json();
       const snapshot = await (await fetch(`/api/projects/${projects[0].projectId}`)).json();
       return { projectId: snapshot.projectId as string, sessionId: snapshot.focus.activeSessionId as string };
     });
-    // R13: «Studia questo nodo» opened the study view of the confirmed node.
-    await expect(detail.getByTestId('study-active-node')).toHaveText('Nodo attivo: Alfa');
     await detail.getByRole('button', { name: 'Indietro al progetto' }).click();
     await expect(detail).toHaveCount(0);
+    await openTab(page, 'Sessioni');
+    await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo a.');
+    await openTab(page, 'Percorso');
 
     // A network failure while switching is explained inside the modal, which stays usable.
     await page.route('**/commands/activate_session', (route) => route.abort('failed'));

@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { openProject } from '../../packages/testing/src/browser';
 
 // I07: both presentations of the personal reading show each retention window with successes, failures, sample size, denominator and real
 // delays, and a window without recalls as «non valutabile», never zero. The browser environment runs on a fixed clock, so the fixture moves
@@ -81,6 +82,7 @@ test('words and table show each retention window with its counts and real delays
       return ['t1', 't2', 't3', 't4'].every((targetId) => preparations.filter((entry) => entry.targetId === targetId && entry.level === 2 && entry.status === 'admitted').length >= 2);
     }).toBe(true);
     await page.reload();
+    await openProject(page, 'SQL ritenzione', 'Progressi');
 
     // Without any recall both windows are «non valutabile», never a 0% retention and never passed.
     const reading = page.getByRole('region', { name: 'Lettura personale per SQL ritenzione' });

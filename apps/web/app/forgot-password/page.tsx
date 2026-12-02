@@ -3,51 +3,60 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { PublicAuthConfiguration } from '@mentat/contract';
 import { MentatApiError, MentatClient } from '@mentat/sdk';
+import { Callout, Field } from '../ui';
+import { Feedback, failed, ok, type Notice } from '../settings-kit';
 
 export default function ForgotPasswordPage() {
   const client = useMemo(() => new MentatClient(), []);
   const [configuration, setConfiguration] = useState<PublicAuthConfiguration | null>(null);
   const [email, setEmail] = useState('');
-  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     void client.getAuthConfiguration().then(setConfiguration).catch(() => {
-      setMessage('La configurazione dell’istanza non è disponibile.');
+      setNotice(failed('La configurazione dell’istanza non è disponibile.'));
     });
   }, [client]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setMessage('Invio della richiesta…');
+    setNotice(ok('Invio della richiesta…'));
     try {
       const result = await client.requestPasswordReset({ email });
-      setMessage(result.message);
+      setNotice(ok(result.message));
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile completare la richiesta.');
+      setNotice(failed(error instanceof MentatApiError ? error.message : 'Impossibile completare la richiesta.'));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <main>
-      <h1>Recupera la password</h1>
-      {!configuration?.emailEnabled ? (
-        <p>Questa istanza non ha servizi email. Chiedi all’amministratore di reimpostare la password dalla CLI dell’host; non verrà inviato alcun messaggio.</p>
+    <main className="auth-page">
+      <header className="auth-head">
+        <h1>Recupera la password</h1>
+        {configuration?.emailEnabled && <p className="auth-lede">Se l’indirizzo può essere recuperato, riceverai un link monouso che scade dopo 30 minuti.</p>}
+      </header>
+      {configuration === null && notice === null ? (
+        <p className="muted">Caricamento…</p>
+      ) : !configuration?.emailEnabled ? (
+        <Callout tone="neutral" icon="lock">
+          <p>Questa istanza non ha servizi email. Chiedi all’amministratore di reimpostare la password dalla CLI dell’host; non verrà inviato alcun messaggio.</p>
+        </Callout>
       ) : (
-        <>
-          <p>Se l’indirizzo può essere recuperato, riceverai un link monouso che scade dopo 30 minuti.</p>
-          <form method="post" onSubmit={submit}>
-            <label htmlFor="email">Email</label>
-            <input id="email" name="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="email" />
-            <button type="submit" disabled={busy}>Invia il link di recupero</button>
-          </form>
-          <p role="status" aria-live="polite">{message}</p>
-        </>
+        <form method="post" onSubmit={submit}>
+          <Field id="email" label="Email">
+            <input id="email" name="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={254} autoComplete="email" />
+          </Field>
+          <button type="submit" disabled={busy} aria-busy={busy}>Invia il link di recupero</button>
+        </form>
       )}
-      <a href="/login">Vai all’accesso</a>
+      <Feedback notice={notice} />
+      <footer className="auth-footer">
+        <div className="auth-links"><a href="/login">Vai all’accesso</a></div>
+      </footer>
     </main>
   );
 }

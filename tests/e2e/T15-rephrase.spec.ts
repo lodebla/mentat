@@ -122,6 +122,8 @@ test('the creation form offers no preference about how to be explained to', asyn
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
   await page.goto('/');
   const form = page.locator('form').filter({ has: page.locator('#project-topic') });
+  // The questions open with the topic once the account has a project.
+  await page.locator('#project-topic').click();
   await expect(form.locator('input, textarea, select')).toHaveCount(3);
   await expect(form.locator('input[type="radio"], input[type="checkbox"], select')).toHaveCount(0);
   await expect(form.getByText(/diagramm|esempi|breve|dettagliat|Riformula/i)).toHaveCount(0);

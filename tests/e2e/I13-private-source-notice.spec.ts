@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
+import { openTab } from '../../packages/testing/src/browser';
 
 // I13: a local folder is a private source without any token; the dashboard shows the notice of a private source for it.
 test.describe('private source notice', () => {
@@ -56,6 +57,7 @@ test.describe('private source notice', () => {
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Struttura degli appunti');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Ritrovare le note');
     await page.getByRole('button', { name: 'Crea progetto' }).click();
+    await openTab(page, 'Repository');
     await page.getByRole('button', { name: 'Cartella locale' }).click();
     await page.getByLabel('Repository locale', { exact: true }).selectOption('appunti');
     await page.getByRole('button', { name: 'Importa cartella locale' }).click();

@@ -5,6 +5,7 @@ import { createSecureServer, type ServerHttp2Session } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { openTab } from '../../packages/testing/src/browser';
 
 test.use({ ignoreHTTPSErrors: true });
 
@@ -84,10 +85,12 @@ test('HTTP/2 keeps administrator capabilities and project events usable across t
     const accepted = page.waitForResponse((response) => response.url().endsWith('/api/projects') && response.request().method() === 'POST');
     await page.getByTestId('create-project').click();
     const receipt = await (await accepted).json() as { projectId: string };
-    // The project item holds nested lists of its own (the progress reading, I03): the check reads the item of this project.
-    await expect(page.getByRole('listitem').filter({ hasText: 'Progetto HTTP2' })).toContainText('Pronto');
+    // The check reads the workspace of this project.
+    await expect(page.getByTestId(`project-workspace-${receipt.projectId}`)).toContainText('Pronto');
     await second.reload();
-    await expect(second.getByRole('listitem').filter({ hasText: 'Progetto HTTP2' })).toContainText('Pronto');
+    await expect(second.getByTestId(`project-workspace-${receipt.projectId}`)).toContainText('Pronto');
+    await openTab(page, 'Sessioni');
+    await openTab(second, 'Sessioni');
     await page.getByLabel('ID del nodo per Progetto HTTP2').fill('node-one');
     await page.getByTestId(`activate-node-${receipt.projectId}`).click();
     await expect(second.getByTestId(`activation-version-${receipt.projectId}`)).toHaveText('1');

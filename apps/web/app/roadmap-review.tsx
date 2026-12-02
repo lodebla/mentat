@@ -6,13 +6,24 @@ import { performanceConcepts } from '@mentat/engine';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { learnerError } from './learner-error';
 import { ConceptCodeRefs } from './concept-code-refs';
+import { Icon } from './icons';
+import { Badge, Callout, Field, fieldHintIds, Spinner, Stat } from './ui';
 
 type Pending = { kind: 'generate'; commandId: string; expectedPerformanceVersion: number; expectedRoadmapVersion?: number; modification?: string } | { kind: 'approve'; commandId: string; expectedVersion: number };
+const SENDING = 'Invio della richiesta in corso.';
+const GENERATE_PENDING = 'Generazione richiesta; attendo il risultato confermato.';
+const APPROVE_PENDING = 'Approvazione inviata; attendo lo stato confermato.';
+const SLOW = 'La richiesta sta impiegando più tempo del previsto. Le connessioni potrebbero essere occupate: chiudi le altre schede di Mentat o chiedi all’amministratore di abilitare HTTP/2.';
+/** Lines that only say «waiting»: shown until the roadmap they wait for moves, never under the result. */
+const WAITING_LINES = new Set([SENDING, GENERATE_PENDING, APPROVE_PENDING, SLOW]);
 
 export function RoadmapReview({ snapshot, client, onReload }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
   const [modification, setModification] = useState('');
-  const [busy, setBusy] = useState(false);
+  // The command in flight: its button shows the spinner, and every command waits for it.
+  const [busy, setBusy] = useState<Pending['kind'] | null>(null);
   const [message, setMessage] = useState('');
+  // The roadmap state a «waiting» line was written against: once the roadmap moves (generation started, proposal ready, approved) the line is stale.
+  const [waitingOn, setWaitingOn] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const roadmap = snapshot.roadmap;
   const key = `mentat.roadmap-command.${snapshot.projectId}`;
@@ -24,18 +35,19 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
   }, [key]);
 
   async function send(command: Pending) {
-    setBusy(true);
-    setMessage('Invio della richiesta in corso.');
-    const warning = window.setTimeout(() => setMessage('La richiesta sta impiegando più tempo del previsto. Le connessioni potrebbero essere occupate: chiudi le altre schede di Mentat o chiedi all’amministratore di abilitare HTTP/2.'), 5_000);
+    setBusy(command.kind);
+    setWaitingOn(roadmapState);
+    setMessage(SENDING);
+    const warning = window.setTimeout(() => setMessage(SLOW), 5_000);
     try {
       localStorage.setItem(key, JSON.stringify(command));
       setPending(command);
       if (command.kind === 'generate') {
         await client.generateRoadmap(snapshot.projectId, { commandId: command.commandId, expectedPerformanceVersion: command.expectedPerformanceVersion, ...(command.expectedRoadmapVersion !== undefined ? { expectedRoadmapVersion: command.expectedRoadmapVersion } : {}), ...(command.modification ? { modification: command.modification } : {}) });
-        setMessage('Generazione richiesta; attendo il risultato confermato.');
+        setMessage(GENERATE_PENDING);
       } else {
         await client.approveRoadmap(snapshot.projectId, { commandId: command.commandId, expectedVersion: command.expectedVersion });
-        setMessage('Approvazione inviata; attendo lo stato confermato.');
+        setMessage(APPROVE_PENDING);
       }
       localStorage.removeItem(key);
       setPending(null);
@@ -46,10 +58,11 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
         setPending(null);
         onReload(await client.getProject(snapshot.projectId));
       }
+      setWaitingOn(null);
       setMessage(error instanceof MentatApiError ? learnerError(error.code) : error instanceof Error ? error.message : learnerError(null));
     } finally {
       window.clearTimeout(warning);
-      setBusy(false);
+      setBusy(null);
     }
   }
 
@@ -70,36 +83,83 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
   const applied = snapshot.roadmapPatch?.status === 'applied' && snapshot.roadmapPatch.appliedRoadmapVersion === roadmap?.version ? snapshot.roadmapPatch : null;
   const addedConcepts = new Set(applied?.effects.flatMap((effect) => effect.type === 'concept_added' ? [effect.conceptId] : effect.type === 'concepts_split' ? effect.newConceptIds : []) ?? []);
   const addedPerformances = new Set(applied?.effects.flatMap((effect) => effect.type === 'performance_changed' && effect.action === 'added' ? [effect.performanceId] : []) ?? []);
-  return <section aria-label={`Roadmap per ${snapshot.topic}`}>
-    <h3>Roadmap</h3>
-    {!roadmap && <p>Genera il percorso sulla base dei risultati scelti.</p>}
-    {roadmap?.status === 'pending' && <p>Generazione in corso. Puoi disconnetterti: il lavoro continuerà.</p>}
+  const proposal = roadmap?.proposal;
+  const proposed = roadmap?.status === 'proposed';
+  const approved = roadmap?.status === 'approved';
+  const roadmapState = `${roadmap?.version ?? 'none'}:${roadmap?.status ?? 'none'}`;
+  const feedback = WAITING_LINES.has(message) && waitingOn !== null && waitingOn !== roadmapState ? '' : message;
+  const hasPerformances = Boolean(snapshot.performances?.confirmed.length);
+  const blocking = roadmap?.issues.some((issue) => issue.severity === 'blocking') ?? false;
+  const titleOf = (id: string) => proposal?.concepts.find((concept) => concept.id === id)?.title ?? id;
+  const coverage = proposal ? proposal.performances.map((performance) => ({ performance, conceptIds: performanceConcepts(proposal, performance) })) : [];
+  const modificationId = `roadmap-modification-${snapshot.projectId}`;
+  const concepts = proposal && <ul className="list-rows roadmap-concepts">{proposal.concepts.map((node) => <li key={node.id}>
+    <div className="row-main">
+      <span className="row-title"><strong>{node.title}</strong></span>
+      <span className="row-meta">
+        {node.estimatedMinutes} minuti
+        {node.prerequisiteIds.length > 0 && <> · Prerequisiti: {node.prerequisiteIds.map(titleOf).join(', ')}</>}
+      </span>
+      <ConceptCodeRefs codeRefs={node.codeRefs} projectId={snapshot.projectId} />
+      <ul className="roadmap-targets">{proposal.targets.filter((target) => target.conceptId === node.id).map((target) => <li key={target.id}>{target.statement}<span className="roadmap-level"> — livello minimo L{target.requiredLevel}</span></li>)}</ul>
+    </div>
+  </li>)}</ul>;
+  return <section className="card setup-step" aria-label={`Roadmap per ${snapshot.topic}`}>
+    <header className="card-header">
+      <div className="card-heading">
+        <h3><span className="setup-step-number" aria-hidden="true">2</span>Roadmap</h3>
+        {!roadmap && <p className="card-description">Genera il percorso sulla base dei risultati scelti.</p>}
+        {proposed && <p className="card-description">Controlla nodi e copertura, poi approva o chiedi una modifica.</p>}
+      </div>
+      <div className="card-actions">
+        {!roadmap ? <Badge>Da generare</Badge>
+          : roadmap.status === 'pending' ? <Badge tone="warning" dot>In generazione</Badge>
+            : roadmap.status === 'failed' ? <Badge tone="danger" dot>Non riuscita</Badge>
+              : proposed ? <Badge tone="accent" dot>Da approvare</Badge>
+                : <Badge tone="success" dot>Approvata</Badge>}
+      </div>
+    </header>
+    {roadmap?.status === 'pending' && <p className="setup-progress"><Spinner />Generazione in corso. Puoi disconnetterti: il lavoro continuerà.</p>}
     {roadmap?.status === 'failed' && <p role="alert">{learnerError(roadmap.failure)}</p>}
-    {roadmap?.proposal && <>
-      <p>{roadmap.status === 'approved' ? 'Roadmap approvata' : 'Proposta da esaminare'}. Durata totale: {roadmap.proposal.concepts.reduce((sum, node) => sum + node.estimatedMinutes, 0)} minuti.</p>
-      <p>Livello 2: richiamo e spiegazione diretta. Livello 3: applicazione o rielaborazione.</p>
-      {roadmap.issues.length > 0 && <div role="status"><strong>Avvisi</strong><ul>{roadmap.issues.map((issue, index) => <li key={`${issue.code}-${index}`}>{issue.message}</li>)}</ul></div>}
-      <ul>{roadmap.proposal.concepts.map((node) => <li key={node.id}>
-        <strong>{node.title}</strong> — {node.estimatedMinutes} minuti
-        {node.prerequisiteIds.length > 0 && <p>Prerequisiti: {node.prerequisiteIds.join(', ')}</p>}
-        <ConceptCodeRefs codeRefs={node.codeRefs} projectId={snapshot.projectId} />
-        <ul>{roadmap.proposal!.targets.filter((target) => target.conceptId === node.id).map((target) => <li key={target.id}>{target.statement} — livello minimo L{target.requiredLevel}</li>)}</ul>
+    {roadmap && proposal && <>
+      <p className="roadmap-summary">{approved ? 'Roadmap approvata' : 'Proposta da esaminare'}. Durata totale: {proposal.concepts.reduce((sum, node) => sum + node.estimatedMinutes, 0)} minuti.</p>
+      <div className="stat-grid">
+        <Stat label="Nodi" value={proposal.concepts.length} />
+        <Stat label="Target" value={proposal.targets.length} />
+        <Stat label="Prestazioni coperte" value={`${coverage.filter(({ conceptIds }) => conceptIds.length > 0).length} su ${coverage.length}`} />
+      </div>
+      {roadmap.issues.length > 0 && <Callout tone="warning" role="status" title="Avvisi"><ul>{roadmap.issues.map((issue, index) => <li key={`${issue.code}-${index}`}>{issue.message}</li>)}</ul></Callout>}
+      <h4>Nodi e target</h4>
+      {concepts}
+      <p className="setup-meta">Livello 2: richiamo e spiegazione diretta. Livello 3: applicazione o rielaborazione.</p>
+      <h4>Copertura delle prestazioni</h4>
+      <ul className="list-rows roadmap-coverage">{coverage.map(({ performance, conceptIds }) => <li key={performance.id}>
+        <div className="row-main">
+          <span className="row-title">{performance.description}</span>
+          {conceptIds.length > 0 && <ol className="roadmap-path">{conceptIds.map((id) => <li key={id} data-new={addedConcepts.has(id) || undefined}>{titleOf(id)}{addedConcepts.has(id) ? ' (nuovo nodo)' : ''}</li>)}</ol>}
+        </div>
+        <span className="row-actions">
+          {conceptIds.length ? <Badge tone="success">{`${conceptIds.length} nodi necessari`}</Badge> : <Badge tone="warning">prestazione non coperta</Badge>}
+          {addedPerformances.has(performance.id) && <Badge tone="accent">nuova copertura</Badge>}
+        </span>
       </li>)}</ul>
-      <ul>{roadmap.proposal.performances.map((performance) => {
-        const conceptIds = performanceConcepts(roadmap.proposal!, performance);
-        return <li key={performance.id}>
-          {performance.description}: {conceptIds.length ? `${conceptIds.length} nodi necessari` : 'prestazione non coperta'}{addedPerformances.has(performance.id) ? ' — nuova copertura' : ''}
-          {conceptIds.length > 0 && <ol>{conceptIds.map((id) => <li key={id}>{roadmap.proposal!.concepts.find((concept) => concept.id === id)?.title}{addedConcepts.has(id) ? ' (nuovo nodo)' : ''}</li>)}</ol>}
-        </li>;
-      })}</ul>
-      {applied && <p>Copertura aggiornata dalla patch confermata (roadmap versione {applied.appliedRoadmapVersion}). Milestone e accessi già ottenuti restano invariati; i nuovi nodi partono senza evidenze ereditate.</p>}
+      {applied && <Callout tone="success">Copertura aggiornata dalla patch confermata (roadmap versione {applied.appliedRoadmapVersion}). Milestone e accessi già ottenuti restano invariati; i nuovi nodi partono senza evidenze ereditate.</Callout>}
     </>}
-    {roadmap?.status !== 'approved' && <>
-      {roadmap?.status === 'proposed' && <><label htmlFor={`roadmap-modification-${snapshot.projectId}`}>Chiedi una modifica</label><textarea id={`roadmap-modification-${snapshot.projectId}`} data-testid={`roadmap-modification-${snapshot.projectId}`} maxLength={5000} value={modification} onChange={(event) => setModification(event.target.value)} /></>}
-      <button type="button" data-testid={`roadmap-generate-${snapshot.projectId}`} disabled={busy || !snapshot.performances?.confirmed.length || roadmap?.status === 'pending'} onClick={() => void issue('generate')}>{roadmap?.status === 'proposed' ? 'Richiedi modifica' : 'Genera roadmap'}</button>
-      {roadmap?.status === 'proposed' && <button type="button" data-testid={`roadmap-approve-${snapshot.projectId}`} disabled={busy || roadmap.issues.some((issue) => issue.severity === 'blocking')} onClick={() => void issue('approve')}>Approva roadmap</button>}
-    </>}
-    {pending && <button type="button" data-testid={`roadmap-retry-${snapshot.projectId}`} disabled={busy} onClick={() => void send(pending)}>Ripeti {pending.kind === 'approve' ? 'approvazione' : 'richiesta di generazione'} non confermata</button>}
-    <p aria-live="polite">{message}</p>
+    {!approved && <div className="roadmap-decide">
+      {proposed && <Field id={modificationId} label="Chiedi una modifica" count={modification.length} max={5000} hint="Facoltativa: descrivi che cosa cambiare e il Tutor propone una nuova versione.">
+        <textarea id={modificationId} data-testid={`roadmap-modification-${snapshot.projectId}`} className="setup-textarea" maxLength={5000} value={modification}
+          aria-describedby={fieldHintIds(modificationId, { hint: true })} onChange={(event) => setModification(event.target.value)} />
+      </Field>}
+      <div className="actions">
+        <button type="button" className={proposed ? undefined : 'primary'} data-testid={`roadmap-generate-${snapshot.projectId}`} disabled={busy !== null || !hasPerformances || roadmap?.status === 'pending'}
+          aria-busy={busy === 'generate'} onClick={() => void issue('generate')}>{proposed ? 'Richiedi modifica' : 'Genera roadmap'}</button>
+        {proposed && <button type="button" className="primary" data-testid={`roadmap-approve-${snapshot.projectId}`} disabled={busy !== null || blocking}
+          aria-busy={busy === 'approve'} onClick={() => void issue('approve')}><Icon name="check" />Approva roadmap</button>}
+      </div>
+      {!hasPerformances && <p className="setup-meta">Serve almeno una prestazione confermata per generare la roadmap.</p>}
+      {proposed && blocking && <p className="setup-meta">L’approvazione sarà possibile quando la proposta non avrà impedimenti: chiedi una modifica.</p>}
+    </div>}
+    {pending && <div className="actions"><button type="button" data-testid={`roadmap-retry-${snapshot.projectId}`} disabled={busy !== null} onClick={() => void send(pending)}>Ripeti {pending.kind === 'approve' ? 'approvazione' : 'richiesta di generazione'} non confermata</button></div>}
+    <p className="setup-feedback" aria-live="polite">{feedback}</p>
   </section>;
 }

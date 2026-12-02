@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { openTab } from '../../packages/testing/src/browser';
 
 // V04: «Oggi» manages the plan of the day. It groups the plan by project with the number of reviews, the estimate and «Inizia»; both
 // «Inizia» (here and in the project) lead to the same session, which a second tab follows; «Sessione lampo» takes one or two reviews
@@ -117,6 +118,7 @@ test('manages the plan from «Oggi»: starts the review, follows it in two tabs,
     await page.reload();
     const other = await context.newPage();
     await other.goto('/');
+    await openTab(other, 'Ripasso');
     const today = page.getByRole('region', { name: 'Oggi', exact: true });
     const otherToday = other.getByRole('region', { name: 'Oggi', exact: true });
     await expect(today.getByRole('heading', { name: 'Oggi', exact: true })).toBeVisible();

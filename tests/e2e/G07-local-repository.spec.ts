@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
+import { openTab } from '../../packages/testing/src/browser';
 
 test.describe('committed local repository', () => {
   let root: string;
@@ -54,16 +55,18 @@ test.describe('committed local repository', () => {
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Struttura del repository');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Leggere il codice');
     await page.getByRole('button', { name: 'Crea progetto' }).click();
+    await openTab(page, 'Repository');
+    const repository = page.getByRole('region', { name: 'Repository Git per Repository locale' });
     await page.getByLabel('Repository privato').check();
     await page.getByLabel('Token Git personale').fill('unused-token-1234');
     await environment.stopWorkersGracefully();
     await page.getByRole('button', { name: 'Cartella locale' }).click();
     await expect(page.getByText(/Il contenuto verrà inviato a: openai-compatible \(tutor\)/)).toBeVisible();
-    await expect(page.getByLabel('Repository locale', { exact: true })).toBeDisabled();
+    await expect(repository.getByLabel('Repository locale', { exact: true })).toBeDisabled();
     await expect(page.getByText('Caricamento delle cartelle locali…')).toBeVisible();
     await environment.startWorker();
     await expect(page.getByText(/modifiche non salvate in un commit/)).toBeVisible();
-    await page.getByLabel('Repository locale', { exact: true }).selectOption('repo');
+    await repository.getByLabel('Repository locale', { exact: true }).selectOption('repo');
     await page.getByRole('button', { name: 'Importa cartella locale' }).click();
     await expect(page.getByText('refs/heads/main')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText('Credenziale Git da ricollegare.')).toHaveCount(0);
@@ -95,6 +98,7 @@ test.describe('unconfigured local repository root', () => {
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Git');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Leggere il codice');
     await page.getByRole('button', { name: 'Crea progetto' }).click();
+    await openTab(page, 'Repository');
     await expect(page.getByRole('heading', { name: 'Repository Git' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Cartella locale' })).toHaveCount(0);
   });
@@ -139,6 +143,7 @@ test.describe('detached local repository', () => {
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Git');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Leggere il codice');
     await page.getByRole('button', { name: 'Crea progetto' }).click();
+    await openTab(page, 'Repository');
     await page.getByRole('button', { name: 'Cartella locale' }).click();
     await page.getByLabel('Repository locale', { exact: true }).selectOption('detached');
     await page.getByRole('button', { name: 'Importa cartella locale' }).click();

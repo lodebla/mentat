@@ -2,7 +2,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { busyAnswer, resumeAsStartedBeforeT24 } from './support/pre-t24-verification';
-import { tabTo } from '../../packages/testing/src/browser';
+import { openTab, tabTo } from '../../packages/testing/src/browser';
 
 interface ControlledProvider {
   readonly endpoint: string;
@@ -152,16 +152,19 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     };
     expect(receipt).toMatchObject({ status: 'accepted', refs: { projectId: receipt.projectId }, seq: 1 });
     await expect(page.getByRole('status').filter({ hasText: 'Comando accettato. Creazione del progetto in corso.' })).toContainText('Comando accettato. Creazione del progetto in corso.');
-    await expect(page.getByRole('listitem')).toHaveCount(0);
+    // Until its events arrive the project is neither shown nor listed in the sidebar.
+    await expect(page.getByTestId(`project-workspace-${receipt.projectId}`)).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: 'Progetto Playwright', exact: true })).toHaveCount(0);
 
     openProjectEvents();
     await projectEventsContinued;
     await page.unroute('**/api/events?**');
     await expect(page.getByRole('status').filter({ hasText: 'Progetto creato: Progetto Playwright.' })).toContainText('Progetto creato: Progetto Playwright.');
-    // The project item holds nested lists of its own (the progress reading, I03): the checks read the item of this project.
-    await expect(page.getByRole('listitem').filter({ hasText: 'Progetto Playwright' })).toContainText('Pronto');
-    await expect(page.getByRole('listitem').filter({ hasText: 'Progetto Playwright' })).toContainText('Come un log replicato resta coerente.');
-    await expect(page.getByRole('listitem').filter({ hasText: 'Progetto Playwright' })).toContainText('Diagnosticare uno split brain.');
+    // The checks read the workspace of this project: its header (status) and the initial conversation (goals).
+    const workspace = page.getByTestId(`project-workspace-${receipt.projectId}`);
+    await expect(workspace).toContainText('Pronto');
+    await expect(workspace).toContainText('Come un log replicato resta coerente.');
+    await expect(workspace).toContainText('Diagnosticare uno split brain.');
     const movedRepositoryUrl = 'https://new-host.example.test/group/repository.git';
     const importCommands: Array<{ commandId: string; url: string; reference?: string }> = [];
     await page.route(`**/api/projects/${receipt.projectId}`, async (route) => {
@@ -201,6 +204,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       });
     });
     await page.reload();
+    await openTab(page, 'Repository');
     const repositoryPanel = page.getByRole('region', { name: 'Repository Git per Progetto Playwright' });
     await expect(repositoryPanel).toContainText('Usa il nuovo indirizzo');
     await page.getByRole('button', { name: 'Usa il nuovo indirizzo' }).click();
@@ -214,9 +218,12 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await page.unroute(`**/api/projects/${receipt.projectId}/commands/import_repository`);
     await mirrorPage.bringToFront();
     await mirrorPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    await expect(mirrorPage.getByRole('listitem').filter({ hasText: 'Progetto Playwright' })).toContainText('Pronto');
-    await expect(mirrorPage.getByRole('listitem').filter({ hasText: 'Progetto Playwright' })).toContainText('Come un log replicato resta coerente.');
-    await expect(mirrorPage.getByRole('listitem').filter({ hasText: 'Progetto Playwright' })).toContainText('Diagnosticare uno split brain.');
+    const mirrorWorkspace = mirrorPage.getByTestId(`project-workspace-${receipt.projectId}`);
+    await expect(mirrorWorkspace).toContainText('Pronto');
+    await expect(mirrorWorkspace).toContainText('Come un log replicato resta coerente.');
+    await expect(mirrorWorkspace).toContainText('Diagnosticare uno split brain.');
+    await openTab(mirrorPage, 'Sessioni');
+    await openTab(page, 'Sessioni');
 
     const focusVersionTestId = `activation-version-${receipt.projectId}`;
     const activeFocusTestId = `active-session-${receipt.projectId}`;
@@ -393,6 +400,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     expect(reused.status()).toBe(409);
     expect(await reused.json()).toMatchObject({ error: 'command_id_reused' });
     await expect(page.locator('[data-testid^="project-focus-"]')).toHaveCount(1);
+    // Only one project is shown at a time: the sidebar lists every project of the account.
+    await expect(page.getByRole('navigation', { name: 'Navigazione principale' }).locator('a[href^="/#project-"]')).toHaveCount(1);
     await page.unroute('**/api/projects');
     await mirrorPage.close();
     mirror = undefined;
@@ -422,6 +431,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByRole('heading', { name: 'Amministrazione dell’istanza' })).toBeVisible();
     await expect(page.getByText('Servizi email: assenti')).toBeVisible();
     await expect(page.getByText(/non i contenuti o i progressi dei learner/)).toBeVisible();
+    await page.getByRole('tab', { name: 'Account' }).click();
     await page.getByLabel('Email', { exact: true }).fill('learner@example.test');
     await page.getByLabel('Password iniziale (almeno 12 caratteri)').fill('a-learner-test-password');
     await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1995');
@@ -438,6 +448,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await learnerRow.getByRole('button', { name: 'Riattiva account' }).click();
     await expect(learnerRow).toContainText('account attivo');
 
+    await page.getByRole('tab', { name: 'Credenziali' }).click();
     const instanceSecret = 'e2e-instance-key-secret-1001';
     await page.getByLabel('Credenziale').fill(instanceSecret);
     await page.getByRole('button', { name: 'Salva credenziale cifrata' }).click();
@@ -448,6 +459,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.locator('#instance-credential-value')).toHaveValue('');
 
     await page.goto('/account');
+    await page.getByRole('tab', { name: 'Modelli e provider' }).click();
     await expect(page.getByRole('heading', { name: 'Informazioni sui dati condivisi con i provider' })).toBeVisible();
     await expect(page.getByText('Categorie previste: obiettivi di apprendimento, esercizi e contesto richiesto.')).toBeVisible();
     await expect(page.getByText(/non dichiarate o non note per questo endpoint personalizzato/)).toBeVisible();
@@ -478,6 +490,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByRole('status').filter({ hasText: 'Connessione ChatGPT annullata.' }))
       .toContainText('Connessione ChatGPT annullata.');
 
+    await page.getByRole('tab', { name: 'Token Git' }).click();
     await page.getByLabel('ID della fonte').fill(receipt.projectId);
     await page.getByLabel('Origine HTTPS autorizzata').fill('https://git.example.test');
     await page.getByLabel('Token Git in sola lettura').fill('e2e-git-secret-4004');
@@ -498,6 +511,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     }
     await page.goto('/admin');
     await expect(page.getByRole('heading', { name: 'Amministrazione dell’istanza' })).toBeVisible();
+    await page.getByRole('tab', { name: 'Account' }).click();
 
     const learnerId = await page.evaluate(async () => {
       const accounts = await (await fetch('/api/admin/accounts')).json() as Array<{ accountId: string; email: string }>;

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { expect, test } from '@playwright/test';
+import { openTab } from '../../packages/testing/src/browser';
 
 test('an open dashboard removes a session erased by the operator', async ({ page }) => {
   const code = process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
@@ -33,7 +34,8 @@ test('an open dashboard removes a session erased by the operator', async ({ page
   const response = page.waitForResponse((item) => new URL(item.url()).pathname === '/api/projects' && item.request().method() === 'POST');
   await page.getByTestId('create-project').click();
   const receipt = await (await response).json() as { projectId: string };
-  await expect(page.getByRole('listitem').filter({ hasText: 'Cancellazione in diretta' })).toContainText('Pronto');
+  await expect(page.getByTestId(`project-workspace-${receipt.projectId}`)).toContainText('Pronto');
+  await openTab(page, 'Sessioni');
   await page.getByLabel('ID del nodo per Cancellazione in diretta').fill('private-node');
   await page.getByTestId(`activate-node-${receipt.projectId}`).click();
   const session = page.locator('[data-testid^="learning-session-"]');

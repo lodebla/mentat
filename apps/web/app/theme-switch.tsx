@@ -31,7 +31,7 @@ export function ThemeSwitch({ initial }: { initial: ThemeChoice }) {
   return (
     <div className="theme-switch" role="group" aria-label="Tema">
       {CHOICES.map((item) => (
-        <button key={item.value} type="button" className="icon-button" aria-pressed={choice === item.value} aria-label={item.label} title={item.label} onClick={() => choose(item.value)}>
+        <button key={item.value} type="button" className="icon-button" data-testid={`theme-${item.value}`} aria-pressed={choice === item.value} aria-label={item.label} title={item.label} onClick={() => choose(item.value)}>
           <Icon name={item.icon} />
         </button>
       ))}

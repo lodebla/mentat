@@ -16,6 +16,7 @@ test('offers the reminder only on an available channel and explains in Diagnosti
   const preferences = async () => page.evaluate(async () => (await fetch('/api/account/reminder-preferences')).json() as Promise<{ enabled: boolean; availableChannels: string[] }>);
   await expect.poll(preferences).toMatchObject({ enabled: false, availableChannels: [] });
   await page.goto('/account');
+  await page.getByRole('tab', { name: 'Promemoria e piano' }).click();
   const reminder = page.getByRole('region', { name: 'Promemoria delle review' });
   await expect(reminder.getByText('Nessun canale disponibile')).toBeVisible();
   await expect(reminder.getByRole('checkbox', { name: 'Ricordamelo alle' })).not.toBeChecked();
@@ -27,6 +28,7 @@ test('offers the reminder only on an available channel and explains in Diagnosti
   const diagnostics = await page.evaluate(async () => (await fetch('/api/admin/diagnostics')).json() as Promise<{ reminders: { email: { available: boolean; reason: string | null } } }>);
   expect(diagnostics.reminders.email.available).toBe(false);
   await page.goto('/admin');
+  await page.getByRole('tab', { name: 'Diagnostica' }).click();
   const panel = page.getByRole('region', { name: 'Diagnostica' });
   await expect(panel.getByText(`Promemoria via email: disattivati. ${diagnostics.reminders.email.reason!}`)).toBeVisible();
 });

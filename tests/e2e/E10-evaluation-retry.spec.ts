@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { openTab } from '../../packages/testing/src/browser';
 
 const answer = 'Conserva le righe di sinistra anche senza corrispondenza, usando NULL a destra.';
 const item = {
@@ -131,6 +132,8 @@ test('a failed evaluation is not a grade, stays reachable from three places and 
   await page.getByTestId('evaluations-to-resume').getByTestId(`resume-evaluation-${exerciseId}`).click();
   await expect(resumed).toHaveAttribute('data-exercise-id', exerciseId);
   await page.getByRole('dialog').getByRole('button', { name: 'Indietro' }).click();
+  // The session history lives in «Sessioni»; resuming from it opens the administration back in «Percorso».
+  await openTab(page, 'Sessioni');
   await page.getByTestId(`session-resume-evaluation-${exerciseId}`).click();
   await expect(resumed).toHaveAttribute('data-exercise-id', exerciseId);
   await page.getByRole('dialog').getByRole('button', { name: 'Indietro' }).click();

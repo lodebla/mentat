@@ -5,6 +5,7 @@ import type { ReminderChannel, ReminderPreferencesView, ReturnPlanView, SaveRetu
 import { returnPlanSentence } from '@mentat/engine';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { browserTimeZone, channelLabels } from './reminder-settings';
+import { Badge, Card } from './ui';
 
 /** The two clickable examples: they fill the field, never save it. */
 export const RETURN_PLAN_EXAMPLES = ['apro il computer al mattino', 'finisco di cenare'] as const;
@@ -339,17 +340,19 @@ export function ReturnPlanSettings({ client }: { client: MentatClient }) {
   }, [client]);
   useEffect(load, [load]);
   return (
-    <section aria-label="Piano per le review">
-      <h2>Piano per le review</h2>
+    <Card title="Piano per le review" label="Piano per le review" className="return-plan-settings"
+      description="Un momento concreto della giornata in cui fai le review. Facoltativo, si cambia quando vuoi."
+      actions={view && <Badge tone={view.returnPlan ? 'success' : 'neutral'} dot={!!view.returnPlan}>{view.returnPlan ? 'Piano salvato' : 'Nessun piano'}</Badge>}>
       {failed && !view && <p role="alert">Il piano per le review non è disponibile.</p>}
+      {!view && !failed && <p className="muted">Caricamento del piano…</p>}
       {view && (
         <>
-          <p>{view.returnPlan ? `Il tuo piano: «${returnPlanSentence(view.returnPlan.text)}».` : 'Nessun piano salvato. Se vuoi, scrivi quando farai le review.'}</p>
+          <p className="return-plan-current">{view.returnPlan ? `Il tuo piano: «${returnPlanSentence(view.returnPlan.text)}».` : 'Nessun piano salvato. Se vuoi, scrivi quando farai le review.'}</p>
           <ReturnPlanEditor client={client} initial={view.returnPlan?.text ?? ''} submitLabel="Salva il piano"
             onSaved={(plan) => { setMessage(`Piano salvato: «${returnPlanSentence(plan)}».`); load(); }} />
         </>
       )}
       <p role="status" aria-live="polite">{message}</p>
-    </section>
+    </Card>
   );
 }

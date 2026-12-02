@@ -3,6 +3,7 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
+import { openTab } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 test.describe.configure({ mode: 'serial' });
 
@@ -138,6 +139,7 @@ test('«Parti da qui» apre lo studio sul nodo proposto quando lo conferma il fl
   expect(focus.sessions).toHaveLength(1);
   sessions[start] = focus.activeSessionId!;
   await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await openTab(page, 'Sessioni');
   await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo ${start}.`);
 });
 
@@ -156,7 +158,9 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Finestre');
   await expect(screen.getByRole('status').filter({ hasText: 'sospesa' })).toHaveText(`Sessione su ${titles[start]} sospesa: la ritrovi dal suo nodo.`);
   await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await openTab(page, 'Sessioni');
   await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText('Sessione attiva sul nodo windows.');
+  await openTab(page, 'Percorso');
 
   await nodeList(page).getByRole('button', { name: `${titles[other]}: disponibile` }).click();
   await expect(screen.getByRole('button', { name: 'Prosegui comunque' })).toHaveCount(0);
@@ -213,7 +217,9 @@ test('«Prossimo nodo» con la prova aperta: «Non lo so» al cambio e segno dis
 
 test('dopo il ricaricamento lo snapshot mostra lo stesso nodo attivo e il segno sparisce alla ripresa', async ({ page }) => {
   const screen = screenOf(page);
+  await openTab(page, 'Sessioni');
   await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo ${other}.`);
+  await openTab(page, 'Percorso');
   await expect(nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` })).toBeVisible();
   await nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` }).click();
   await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
@@ -242,6 +248,8 @@ test('dopo «Torna all’esercizio» la richiesta di aprire lo studio cade: un c
   // Another tab makes the same change at the very version the abandoned request waited for.
   await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: other, sessionId: sessions[other]!, dontKnowExerciseId: openId });
   await expect.poll(activeNode).toBe(other);
+  await openTab(page, 'Sessioni');
   await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo ${other}.`);
+  await openTab(page, 'Percorso');
   await expect(screen).toHaveCount(0);
 });

@@ -191,7 +191,7 @@ export type QaScreen = { readonly kind: 'today' } | { readonly kind: 'study' | '
  */
 export function screenOf(hash: string, ownProjects: ReadonlySet<string>, dialogProjectId: string | null = null): QaScreen {
   if (dialogProjectId && ownProjects.has(dialogProjectId)) return { kind: 'study', projectId: dialogProjectId };
-  const match = /^#(project|repository)-([0-9a-f-]{36})$/i.exec(hash);
+  const match = /^#(project|repository)-([0-9a-f-]{36})(?:-(?:ripasso|progressi|esperienza|costi|obiettivi|sessioni))?$/i.exec(hash);
   if (!match || !ownProjects.has(match[2]!)) return { kind: 'today' };
   return { kind: match[1] === 'project' ? 'study' : 'repository', projectId: match[2]! };
 }

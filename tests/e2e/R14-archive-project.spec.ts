@@ -19,7 +19,7 @@ test('archives a project with one informed confirmation and keeps it readable am
   await page.getByTestId('create-project').click();
   const receipt = await (await response).json() as { projectId: string };
   await expect.poll(async () => (await (await page.request.get(`/api/projects/${receipt.projectId}`)).json() as { status: string }).status, { timeout: 30_000 }).toBe('ready');
-  const project = page.getByRole('listitem').filter({ hasText: 'Progetto da archiviare R14' });
+  const project = page.getByTestId(`project-workspace-${receipt.projectId}`);
   await expect(project).toContainText('Pronto');
 
   // One action, one confirmation that says what is kept and what stops; «Annulla» changes nothing.
@@ -54,7 +54,7 @@ test('archives a project with one informed confirmation and keeps it readable am
 
   // After a reload the project is still out of the active list and still in the archive.
   await page.reload();
-  await expect(page.getByRole('listitem').filter({ hasText: 'Progetto da archiviare R14' })).toHaveCount(0);
+  await expect(page.getByTestId(`project-workspace-${receipt.projectId}`)).toHaveCount(0);
   await page.getByRole('region', { name: 'Progetti in archivio' }).getByRole('button', { name: 'Mostra i progetti archiviati' }).click();
   await expect(page.getByRole('region', { name: 'Progetti in archivio' }).getByRole('listitem').filter({ hasText: 'Progetto da archiviare R14' })).toBeVisible();
 });

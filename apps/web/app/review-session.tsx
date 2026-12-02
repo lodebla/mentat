@@ -7,6 +7,8 @@ import { ExplainAgain } from './assessment-panels';
 import { ExercisePanel } from './exercise-panel';
 import { EntryArtifacts } from './tutor-block';
 import { ReviewNextStep, type ReviewNodeChoice } from './review-next-step';
+import { EmptyState } from './ui';
+import { Icon } from './icons';
 import { notNowKey } from './today-plan';
 
 /** «circa N min»: the estimate of the planned items still ahead, the current one included. */
@@ -78,6 +80,8 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
   const projectId = snapshot.projectId;
   const [plan, setPlan] = useState<ReviewPlanView | null>(null);
   const [busy, setBusy] = useState(false);
+  // The kind of command in flight («start», «next», «more», «resume», «ask»): only its button shows the work.
+  const [working, setWorking] = useState('');
   const [message, setMessage] = useState('');
   const [openExerciseId, setOpenExerciseId] = useState<string | null>(null);
   const [question, setQuestion] = useState('');
@@ -103,6 +107,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
     const commandId = pending.current?.key === key ? pending.current.commandId : newCommandId();
     pending.current = { key, commandId };
     setBusy(true);
+    setWorking(key.slice(0, key.indexOf(':')));
     setMessage('');
     try {
       const result = await send(commandId);
@@ -193,85 +198,101 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
     const trialOpen = exercise && (exercise.phase === 'awaiting_answer' || exercise.phase === 'difficulty_pending' || exercise.phase === 'evaluating');
     const conversation = snapshot.conversation?.sessionId === inProgress.sessionId ? snapshot.conversation : undefined;
     body = <>
-      <h3>{`${modeTitles[inProgress.mode]} · ${inProgress.position} di ${inProgress.items.length} · circa ${remainingMinutes(inProgress)} min`}</h3>
-      {notice && <p>{notice}</p>}
-      <ol aria-label="Mappa ridotta della review">
-        {[...new Set(inProgress.items.map((item) => item.conceptId))].map((conceptId) => (
-          <li key={conceptId} aria-current={conceptId === highlighted?.conceptId ? 'step' : undefined}>
-            {conceptId === highlighted?.conceptId ? <strong>{title(conceptId)} (concetto in ripasso)</strong> : title(conceptId)}
-          </li>
-        ))}
-      </ol>
+      <div className="review-head">
+        <h3>{`${modeTitles[inProgress.mode]} · ${inProgress.position} di ${inProgress.items.length} · circa ${remainingMinutes(inProgress)} min`}</h3>
+        <progress className="review-progress" max={Math.max(1, inProgress.items.length)} value={inProgress.position} aria-hidden="true" />
+        <ol className="review-steps" aria-label="Mappa ridotta della review">
+          {[...new Set(inProgress.items.map((item) => item.conceptId))].map((conceptId) => (
+            <li key={conceptId} aria-current={conceptId === highlighted?.conceptId ? 'step' : undefined}>
+              {conceptId === highlighted?.conceptId ? <strong>{title(conceptId)} (concetto in ripasso)</strong> : title(conceptId)}
+            </li>
+          ))}
+        </ol>
+        {notice && <p className="review-notice"><Icon name="clock" />{notice}</p>}
+      </div>
       {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} />}
-      {!trialOpen && <section aria-label="Conversazione fra le prove">
+      {!trialOpen && <section className="review-between" aria-label="Conversazione fra le prove">
         {inProgress.explainAgain && <ExplainAgain offer={inProgress.explainAgain} snapshot={snapshot} client={client} onReload={onReload} showReply={false} ignore="passare al prossimo ripasso" />}
-        {conversation && conversation.entries.length > 0 && <ol aria-label="Conversazione della review">
-          {conversation.entries.map((entry) => <li key={entry.entryId}>
+        {conversation && conversation.entries.length > 0 && <ol className="review-chat" aria-label="Conversazione della review">
+          {conversation.entries.map((entry) => <li key={entry.entryId} data-author={entry.author}>
             <strong>{entry.author === 'tutor' ? 'Tutor' : 'Tu'}:</strong> {entry.text}
             {entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={projectId} />}
           </li>)}
         </ol>}
-        {conversation?.status === 'responding' && <p role="status">Il Tutor sta rispondendo…</p>}
+        {conversation?.status === 'responding' && <p role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta rispondendo…</p>}
         {onChoose && <ReviewNextStep snapshot={snapshot} review={inProgress} client={client} title={title} onChoose={onChoose} />}
-        <form onSubmit={(event) => { event.preventDefault(); ask(inProgress); }}>
-          <label>Chiedi al Tutor <textarea data-testid={`review-question-${projectId}`} value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
-          <button type="submit" data-testid={`review-question-send-${projectId}`} disabled={busy || !question.trim()}>Invia</button>
+        <form className="review-ask" onSubmit={(event) => { event.preventDefault(); ask(inProgress); }}>
+          <label>Chiedi al Tutor <textarea data-testid={`review-question-${projectId}`} rows={2} value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
+          <button type="submit" data-testid={`review-question-send-${projectId}`} disabled={busy || !question.trim()} aria-busy={busy && working === 'ask'}>Invia</button>
         </form>
       </section>}
-      <button type="button" data-testid={`review-next-${projectId}`} disabled={busy || current?.state === 'current'} onClick={() => next(inProgress)}>Prossimo ripasso</button>
+      <div className="review-bar">
+        <button type="button" className="primary large" data-testid={`review-next-${projectId}`} disabled={busy || current?.state === 'current'} aria-busy={busy && working === 'next'} onClick={() => next(inProgress)}>Prossimo ripasso<Icon name="arrowRight" /></button>
+      </div>
     </>;
   } else {
     // The plan's own review of the project can start whenever none of its reviews is going: also after a quick session or a
     // continuation, which hold no share of the plan.
     // V11: «Non ora» in «Oggi» hides the proposal here too, for this visit: the project is reached without passing through the review.
-    const planStart = (proposal?.status === 'proposed' && !notNow?.has(notNowKey(plan!.planDay, projectId))) || proposal?.status === 'started' ? <>
-      <button type="button" data-testid={`review-start-${projectId}`} disabled={busy} onClick={() => start()}>
-        {proposal.status === 'started' ? 'Riprendi la review di oggi' : `Inizia la review · circa ${Math.max(1, Math.ceil(proposal.estimatedSeconds / 60))} min`}
-      </button>
-      {openExerciseId && <button type="button" data-testid={`review-start-dont-know-${projectId}`} disabled={busy} onClick={() => start(openExerciseId)}>Rispondo «Non lo so» e inizio la review</button>}
-    </> : null;
+    const planStart = (proposal?.status === 'proposed' && !notNow?.has(notNowKey(plan!.planDay, projectId))) || proposal?.status === 'started' ? <div className="review-start">
+      <span className="review-start-icon" aria-hidden="true"><Icon name="repeat" size={20} /></span>
+      <div className="actions">
+        <button type="button" className="primary large" data-testid={`review-start-${projectId}`} disabled={busy} aria-busy={busy && working === 'start'} onClick={() => start()}>
+          {proposal.status === 'started' ? 'Riprendi la review di oggi' : `Inizia la review · circa ${Math.max(1, Math.ceil(proposal.estimatedSeconds / 60))} min`}
+        </button>
+        {openExerciseId && <button type="button" className="large" data-testid={`review-start-dont-know-${projectId}`} disabled={busy} onClick={() => start(openExerciseId)}>Rispondo «Non lo so» e inizio la review</button>}
+      </div>
+    </div> : null;
     // V11: the other reviews of a return's concepts, spread by the graded samples (V09), said in words.
     const distributed = plan?.distributedReviews.find((entry) => entry.projectId === projectId);
     const distribution = distributed ? distributionSentences(distributed.conceptIds.map(title), distributed.deferredConceptIds.map(title)) : [];
     if (shown?.kind === 'summary') {
       const summary = shown.review;
       const group = (state: string) => summary.items.filter((item) => item.state === state);
-      const groups = [['Verificati', group('verified')], ['Non misurati', group('not_measured')], ['Non fatti', group('not_done')]] as const;
+      const groups = [['Verificati', group('verified'), 'success'], ['Non misurati', group('not_measured'), 'neutral'], ['Non fatti', group('not_done'), 'warning']] as const;
       body = <>
-        <section aria-label="Review di oggi fatte">
-          <h3>Review di oggi fatte</h3>
-          {groups.map(([label, items]) => items.length > 0 && <div key={label}>
-            <h4>{label}</h4>
-            <ul aria-label={label}>{items.map((item) => <li key={item.targetId}>{statement(item.targetId)}</li>)}</ul>
-          </div>)}
-          {group('verified').length === 0 && <p>Nessun obiettivo verificato in questa review.</p>}
-          {summary.mode === 'ordinary' && distribution.map((sentence) => <p key={sentence}>{sentence}</p>)}
-          <p id={`review-more-note-${projectId}`}>Ripassare ancora supera il tempo di review di oggi: lo scegli tu, nulla parte da solo.</p>
-          <button type="button" data-testid={`review-more-${projectId}`} disabled={busy} aria-describedby={`review-more-note-${projectId}`} onClick={() => reviewMore(summary)}>Ripassa ancora</button>
-          {activeReview?.resumeSession && (
-            <button type="button" data-testid={`review-summary-resume-session-${projectId}`} disabled={busy} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button>
-          )}
+        <section className="review-summary" aria-label="Review di oggi fatte">
+          <h3><Icon name="success" />Review di oggi fatte</h3>
+          <div className="review-groups">
+            {groups.map(([label, items, tone]) => items.length > 0 && <div key={label} className="review-group">
+              <h4><span className="status-dot" data-tone={tone} aria-hidden="true" />{label}</h4>
+              <ul className="list-rows" aria-label={label}>{items.map((item) => <li key={item.targetId}>{statement(item.targetId)}</li>)}</ul>
+            </div>)}
+          </div>
+          {group('verified').length === 0 && <p className="muted">Nessun obiettivo verificato in questa review.</p>}
+          {summary.mode === 'ordinary' && distribution.map((sentence) => <p key={sentence} className="review-distribution">{sentence}</p>)}
+          <div className="actions">
+            {activeReview?.resumeSession && (
+              <button type="button" className="primary" data-testid={`review-summary-resume-session-${projectId}`} disabled={busy} aria-busy={busy && working === 'resume'} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button>
+            )}
+            <button type="button" data-testid={`review-more-${projectId}`} disabled={busy} aria-busy={busy && working === 'more'} aria-describedby={`review-more-note-${projectId}`} onClick={() => reviewMore(summary)}><Icon name="repeat" />Ripassa ancora</button>
+          </div>
+          <p className="review-more-note" id={`review-more-note-${projectId}`}>Ripassare ancora supera il tempo di review di oggi: lo scegli tu, nulla parte da solo.</p>
         </section>
         {summary.mode !== 'ordinary' && planStart}
       </>;
     } else if (planStart) {
       body = planStart;
     } else if (proposal?.status === 'completed') {
-      body = <p>Review di oggi fatte.</p>;
+      body = <p className="review-done"><Icon name="success" />Review di oggi fatte.</p>;
     }
     // A sample graded late, on a day after the return's (after a Reviewer failure): the words come on the day of the distribution.
     if (shown?.kind !== 'summary' && !plan?.reentry && distribution.length > 0) {
-      body = <>{body}{distribution.map((sentence) => <p key={sentence}>{sentence}</p>)}</>;
+      body = <>{body}{distribution.map((sentence) => <p key={sentence} className="review-distribution">{sentence}</p>)}</>;
     }
   }
-  if (!body && !message) return null;
+  // Nothing due: a plain note (no region, id or test id), so the review section itself stays absent.
+  if (!body && !message) return plan ? <div className="review-empty"><EmptyState icon="repeat" title="Niente da ripassare per questo progetto">
+    <p>Le review compaiono qui dopo che hai studiato dei nodi, quando arriva il momento di ripassarli.</p>
+  </EmptyState></div> : null;
   return (
-    <section ref={panel} id={`review-${projectId}`} tabIndex={-1} aria-label={`Review di ${snapshot.topic}`} data-testid={`review-${projectId}`}>
+    <section ref={panel} className="review-session" id={`review-${projectId}`} tabIndex={-1} aria-label={`Review di ${snapshot.topic}`} data-testid={`review-${projectId}`}>
       {body}
       {shown?.kind !== 'summary' && activeReview?.resumeSession && (
-        <button type="button" data-testid={`review-resume-session-${projectId}`} disabled={busy} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button>
+        <div className="actions"><button type="button" data-testid={`review-resume-session-${projectId}`} disabled={busy} aria-busy={busy && working === 'resume'} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button></div>
       )}
-      <p role="status" aria-live="polite" data-testid={`review-status-${projectId}`}>{message || announcement}</p>
+      {/* The position or the end of the review is already on screen (heading, summary): the announcement is for assistive tech only; a message stays visible. */}
+      <p role="status" aria-live="polite" className={message ? undefined : 'visually-hidden'} data-testid={`review-status-${projectId}`}>{message || announcement}</p>
     </section>
   );
 }

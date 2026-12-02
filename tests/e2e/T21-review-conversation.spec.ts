@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { openTab } from '../../packages/testing/src/browser';
 
 // T21: between two review trials the learner talks with the Tutor (it explains, nothing is graded or administered); during a trial the
 // conversation is not there. Asking in words to study the node takes the code's choice, not the Tutor: «Studia questo nodo» switches to
@@ -111,6 +112,7 @@ test('talks with the Tutor between two review trials, then a request to study sw
     const callsBeforeReview = tutorCalls.length;
 
     await page.reload();
+    await openTab(page, 'Ripasso');
     const review = page.getByRole('region', { name: 'Review di SQL prove' });
     const between = review.getByRole('region', { name: 'Conversazione fra le prove' });
     await review.getByRole('button', { name: /^Inizia la review/ }).click();
@@ -154,6 +156,8 @@ test('talks with the Tutor between two review trials, then a request to study sw
     expect((await client.getReviewPlan()).projects.find((entry) => entry.projectId === projectId)?.status).toBe('started');
     // The study view opens on the node; the review waits for «Riprendi la review di oggi», with no new trial.
     await expect(page.getByTestId('study-active-node')).toHaveText('Nodo attivo: Join');
+    await page.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Indietro al progetto' }).click();
+    await openTab(page, 'Ripasso');
     await expect(review.getByRole('button', { name: 'Riprendi la review di oggi' })).toBeAttached();
     expect((switched.exercises ?? []).length).toBe(evaluatedBefore);
   } finally {

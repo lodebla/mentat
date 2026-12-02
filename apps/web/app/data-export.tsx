@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { DataExportView } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
+import { Badge, Card, Disclosure, type Tone } from './ui';
+import { Icon } from './icons';
+import { Feedback, failed, ok, type Notice } from './settings-kit';
 
 function statusText(view: DataExportView | null): string {
   if (!view) return 'Nessuna esportazione richiesta.';
@@ -20,6 +23,14 @@ function statusText(view: DataExportView | null): string {
   }
 }
 
+const STATUS_BADGE: Record<DataExportView['status'], { readonly tone: Tone; readonly label: string }> = {
+  pending: { tone: 'warning', label: 'In coda' },
+  running: { tone: 'warning', label: 'In preparazione' },
+  completed: { tone: 'success', label: 'Pronta' },
+  expired: { tone: 'neutral', label: 'Scaduta' },
+  failed: { tone: 'danger', label: 'Non riuscita' },
+};
+
 /**
  * F22 «Esporta i miei dati»: one export at work per account, followed in words while it is prepared; the download link while it lasts.
  * The archive is for reading and keeping, not for moving to another instance.
@@ -27,13 +38,13 @@ function statusText(view: DataExportView | null): string {
 export function DataExportSettings({ client }: { client: MentatClient }) {
   const [view, setView] = useState<DataExportView | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   const load = useCallback(async () => {
     try {
       setView(await client.getDataExport());
     } catch {
-      setMessage('Non è stato possibile leggere lo stato dell\'esportazione.');
+      setNotice(failed('Non è stato possibile leggere lo stato dell\'esportazione.'));
     }
   }, [client]);
 
@@ -47,32 +58,45 @@ export function DataExportSettings({ client }: { client: MentatClient }) {
 
   async function request() {
     setBusy(true);
-    setMessage('');
+    setNotice(null);
     try {
       await client.requestDataExport({ commandId: newCommandId() });
-      setMessage('Esportazione richiesta: ti avviseremo qui e, se disponibile, via email quando è pronta.');
+      setNotice(ok('Esportazione richiesta: ti avviseremo qui e, se disponibile, via email quando è pronta.'));
     } catch (error) {
-      setMessage(error instanceof MentatApiError && error.status === 409
+      setNotice(failed(error instanceof MentatApiError && error.status === 409
         ? 'C\'è già un\'esportazione in preparazione: ne è consentita una alla volta.'
-        : 'Non è stato possibile richiedere l\'esportazione. Riprova.');
+        : 'Non è stato possibile richiedere l\'esportazione. Riprova.'));
     } finally {
       setBusy(false);
       await load();
     }
   }
 
+  const badge = view ? STATUS_BADGE[view.status] : null;
   return (
-    <>
-      <h2>Esporta i miei dati</h2>
-      <section aria-label="Esportazione dei dati">
-        <p>Uno ZIP con i dati del prodotto del tuo account, anche dei progetti archiviati, leggibile senza Mentat: JSON documentati, sessioni in Markdown e allegati originali ancora presenti. Non contiene password, token, esercizi mai somministrati, copie inviate alla telemetria né il codice dei repository.</p>
-        <p role="status" aria-live="polite">{view === undefined ? 'Caricamento dello stato dell\'esportazione…' : statusText(view)}</p>
-        {view?.status === 'completed' && view.downloadUrl && <p><a href={view.downloadUrl} download data-testid="data-export-download">Scarica l&apos;esportazione</a></p>}
-        <button type="button" data-testid="data-export-request" onClick={() => void request()} disabled={busy || active || view === undefined}>
+    <Card
+      title="Esporta i miei dati"
+      label="Esportazione dei dati"
+      description="Uno ZIP con i dati del tuo account, anche dei progetti archiviati, leggibile senza Mentat."
+      actions={badge && <Badge tone={badge.tone} dot={active}>{badge.label}</Badge>}
+    >
+      <p role="status" aria-live="polite" className="export-state">{view === undefined ? 'Caricamento dello stato dell\'esportazione…' : statusText(view)}</p>
+      {view?.status === 'running' && view.progress.total > 0 && (
+        <progress className="export-progress" value={view.progress.done} max={view.progress.total} aria-label="Avanzamento dell’esportazione" />
+      )}
+      <div className="actions">
+        {view?.status === 'completed' && view.downloadUrl && (
+          <a className="settings-cta" href={view.downloadUrl} download data-testid="data-export-download"><Icon name="download" />Scarica l&apos;esportazione</a>
+        )}
+        <button type="button" className={view?.status === 'completed' && view.downloadUrl ? undefined : 'primary'} data-testid="data-export-request"
+          onClick={() => void request()} disabled={busy || active || view === undefined} aria-busy={busy || active}>
           {active ? 'Esportazione in preparazione' : 'Esporta i miei dati'}
         </button>
-        {message && <p role="alert">{message}</p>}
-      </section>
-    </>
+      </div>
+      <Feedback notice={notice} />
+      <Disclosure summary="Cosa contiene e cosa no">
+        <p>Uno ZIP con i dati del prodotto del tuo account, anche dei progetti archiviati, leggibile senza Mentat: JSON documentati, sessioni in Markdown e allegati originali ancora presenti. Non contiene password, token, esercizi mai somministrati, copie inviate alla telemetria né il codice dei repository.</p>
+      </Disclosure>
+    </Card>
   );
 }

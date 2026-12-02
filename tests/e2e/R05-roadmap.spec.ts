@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openTab } from '../../packages/testing/src/browser';
 
 test('a test learner reviews and explicitly approves a roadmap, then reconnects', async ({ page }) => {
   let performanceId = '';
@@ -82,7 +83,9 @@ test('a test learner reviews and explicitly approves a roadmap, then reconnects'
     await expect(review.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled();
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
+    await openTab(page, 'Obiettivi');
     await expect(editor.getByRole('button', { name: 'Conferma prestazioni' })).toBeDisabled();
+    await openTab(page, 'Percorso');
     await page.reload();
     await expect(page.getByRole('region', { name: 'Roadmap per SQL' }).getByText('Roadmap approvata', { exact: false })).toBeVisible();
   } finally {

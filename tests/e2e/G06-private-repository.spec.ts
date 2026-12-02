@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openTab } from '../../packages/testing/src/browser';
 
 test('private repository connection shows provider disclosure and a dedicated token field', async ({ page }) => {
   const token = process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
@@ -15,6 +16,7 @@ test('private repository connection shows provider disclosure and a dedicated to
   await page.getByLabel('Cosa ti aspetti di sapere?').fill('La struttura');
   await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Leggere il codice');
   await page.getByTestId('create-project').click();
+  await openTab(page, 'Repository');
   const repository = page.getByRole('region', { name: 'Repository Git per Repository privato' });
   await expect(repository).toBeVisible();
   await repository.getByLabel('Repository privato').check();

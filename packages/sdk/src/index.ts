@@ -123,6 +123,7 @@ import {
   BootstrapResponseSchema,
   PublicAuthConfigurationSchema,
   ModelConfigurationListSchema,
+  ModelCatalogSchema,
   ModelConfigurationReceiptSchema,
   ModelVerificationReceiptSchema,
   ModelVerificationSnapshotSchema,
@@ -223,6 +224,7 @@ import {
   type ProjectArchiveImpact,
   type ManagedRegistrationRequest,
   type ModelConfigurationList,
+  type ModelCatalog,
   type ModelConfigurationReceipt,
   type ModelConfigurationRequest,
   type ModelVerificationReceipt,
@@ -456,6 +458,11 @@ export class MentatClient {
 
   async listModelConfigurations(): Promise<ModelConfigurationList> {
     return this.request('/api/models/configurations', { method: 'GET' }, ModelConfigurationListSchema);
+  }
+
+  /** The models offered per provider and access mode by the admin model picker (OpenAI-compatible endpoints have none). */
+  async getModelCatalog(): Promise<ModelCatalog> {
+    return this.request('/api/models/catalog', { method: 'GET' }, ModelCatalogSchema);
   }
 
   async configureModel(input: ModelConfigurationRequest): Promise<ModelConfigurationReceipt> {

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Session, TelemetryPreferences } from '@mentat/contract';
 import { MentatApiError, MentatClient } from '@mentat/sdk';
 import { TelemetrySettings } from '../telemetry-settings';
+import { EmptyState, PageHeader } from '../ui';
 
 export default function TelemetryPage() {
   const client = useMemo(() => new MentatClient(), []);
@@ -30,9 +31,24 @@ export default function TelemetryPage() {
     return () => { active = false; };
   }, [client]);
 
-  if (loading) return <main><h1>Preferenze telemetriche</h1><p role="status">Caricamento delle scelte…</p></main>;
+  if (loading) {
+    return (
+      <main className="telemetry-page">
+        <PageHeader title="Preferenze telemetriche" icon="shield" description="Cosa può lasciare questa istanza, livello per livello." />
+        <p role="status" className="visually-hidden">Caricamento delle scelte…</p>
+        <div className="telemetry-levels" aria-hidden="true"><span className="skeleton telemetry-skeleton" /><span className="skeleton telemetry-skeleton" /><span className="skeleton telemetry-skeleton" /></div>
+      </main>
+    );
+  }
   if (!session || !preferences) {
-    return <main><h1>Preferenze telemetriche</h1><p role="status">{message}</p><a href="/login">Accedi</a></main>;
+    return (
+      <main className="telemetry-page">
+        <PageHeader title="Preferenze telemetriche" icon="shield" />
+        <EmptyState icon="lock" title="Preferenze non disponibili" action={<a className="settings-cta" href="/login">Accedi</a>}>
+          <p role="status">{message}</p>
+        </EmptyState>
+      </main>
+    );
   }
   return <TelemetrySettings initial={preferences} onSaved={setPreferences} />;
 }

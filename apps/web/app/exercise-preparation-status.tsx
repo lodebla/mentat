@@ -4,6 +4,19 @@ import { useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
 
+/** The worker's preparation failure codes, said in words; any other reason (a held item's explanation) is shown as written. */
+const FAILURE_TEXT: Readonly<Record<string, string>> = {
+  independent_models_required: 'Generatore di esercizi e Solver devono usare due modelli diversi: chiedi all’amministratore di configurarli in Amministrazione › Modelli.',
+  misconfigured: 'La configurazione del modello per gli esercizi non è valida: chiedi all’amministratore di controllarla.',
+  work_superseded: 'Una preparazione più recente ha sostituito questa.',
+  invalid_draft: 'La bozza dell’esercizio non ha superato i controlli.',
+  invalid_solver_feedback: 'La verifica del Solver non era valida.',
+  invalid_decision: 'La decisione finale sull’esercizio non era valida.',
+  invalid_final_item: 'L’esercizio finale non ha superato i controlli.',
+  duplicate_item_id: 'L’esercizio generato ripeteva uno già presente nel progetto: preparane un altro.',
+  roadmap_changed: 'Il percorso è cambiato durante la preparazione: preparane un altro.',
+};
+
 export function ExercisePreparationStatus({ snapshot, targetId, level, client, onReload }: {
   snapshot: ProjectSnapshot; targetId: string; level: 1 | 2 | 3; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void;
 }) {
@@ -15,9 +28,9 @@ export function ExercisePreparationStatus({ snapshot, targetId, level, client, o
   const pending = preparations.some((entry) => entry.status === 'pending');
   const unavailable = !pending && (latest.status === 'failed' || latest.status === 'hold');
   if (!pending && !unavailable) return null;
-  return <div aria-label={`Preparazione esercizio livello ${level}`}>
+  return <div className="exercise-preparation" data-state={pending ? 'pending' : 'unavailable'} aria-label={`Preparazione esercizio livello ${level}`}>
     <p role="status">{pending ? 'Preparazione della verifica in corso. Puoi continuare con la chat.' : 'Verifica non disponibile. Puoi continuare con la chat.'}</p>
-    {unavailable && <><p>{latest.failure ?? 'L’esercizio è rimasto fuori dal pool dopo la validazione.'}</p><button type="button" data-testid={`exercise-prepare-${snapshot.projectId}-${targetId}-${level}`} disabled={busy} onClick={() => {
+    {unavailable && <><p className="exercise-preparation-failure">{latest.failure ? FAILURE_TEXT[latest.failure] ?? latest.failure : 'L’esercizio è rimasto fuori dal pool dopo la validazione.'}</p><button type="button" className="small" data-testid={`exercise-prepare-${snapshot.projectId}-${targetId}-${level}`} disabled={busy} aria-busy={busy} onClick={() => {
       setBusy(true); setMessage('');
       void client.prepareExercise(snapshot.projectId, { commandId: newCommandId(), targetId, level })
         .then(() => client.getProject(snapshot.projectId)).then(onReload)

@@ -151,5 +151,6 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   await expect(page.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
   await expect(page.getByTestId('return-plan-prompt')).toHaveCount(0);
   await page.goto('/account');
+  await page.getByRole('tab', { name: 'Promemoria e piano' }).click();
   await expect(page.getByRole('region', { name: 'Piano per le review' })).toContainText('Il tuo piano: «Quando finisco di cenare, faccio le review».');
 });

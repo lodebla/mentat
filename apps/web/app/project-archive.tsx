@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProjectArchiveImpact, ProjectSnapshot, ProjectSummary } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
+import { Icon } from './icons';
+import { Spinner } from './ui';
 
 const dateFormat = new Intl.DateTimeFormat('it-IT', { dateStyle: 'long' });
 
@@ -40,13 +42,16 @@ export function ArchiveProjectControl({ client, projectId, topic, onArchived }: 
 
   return <section className="project-archive" aria-label={`Archiviazione di ${topic}`}>
     {impact === null
-      ? <button type="button" data-testid={`project-archive-${projectId}`} disabled={busy} onClick={() => void ask()}>Archivia</button>
-      : <div className="confirm-box" role="dialog" aria-modal="false" aria-label={`Conferma l’archiviazione di ${topic}`}>
+      ? <button type="button" className="ghost small" data-testid={`project-archive-${projectId}`} disabled={busy} aria-busy={busy} onClick={() => void ask()}><Icon name="archive" />Archivia</button>
+      : <div className="confirm-box project-archive-confirm" role="dialog" aria-modal="false" aria-label={`Conferma l’archiviazione di ${topic}`}>
+          <p className="project-archive-title"><Icon name="archive" />{`Archiviare «${topic}»?`}</p>
           <p>{impact.notice}</p>
-          <button type="button" data-testid={`project-archive-confirm-${projectId}`} disabled={busy} onClick={() => void confirm()}>Archivia</button>
-          {' '}<button type="button" data-testid={`project-archive-cancel-${projectId}`} disabled={busy} onClick={() => { setImpact(null); commandId.current = null; }}>Annulla</button>
+          <div className="actions">
+            <button type="button" className="danger solid" data-testid={`project-archive-confirm-${projectId}`} disabled={busy} aria-busy={busy} onClick={() => void confirm()}>Archivia</button>
+            <button type="button" className="ghost" data-testid={`project-archive-cancel-${projectId}`} disabled={busy} onClick={() => { setImpact(null); commandId.current = null; }}>Annulla</button>
+          </div>
         </div>}
-    <p aria-live="polite">{message}</p>
+    <p role="alert">{message}</p>
   </section>;
 }
 
@@ -78,16 +83,26 @@ export function ArchivedProjects({ client, revision }: { client: MentatClient; r
   // Opened, and again whenever a project is archived from the active list.
   useEffect(() => { if (open) void load(); }, [open, revision, load]);
 
-  return <section aria-label="Progetti in archivio">
-    <h2>Progetti archiviati</h2>
-    <button type="button" data-testid="archived-projects-toggle" aria-expanded={open} onClick={() => { setOpen(!open); setSelected(null); }}>
-      {open ? 'Nascondi i progetti archiviati' : 'Mostra i progetti archiviati'}
-    </button>
-    <p aria-live="polite">{message}</p>
-    {open && projects !== null && (projects.length === 0 ? <p>Nessun progetto archiviato.</p> : <ul>
-      {projects.map((project) => <li key={project.projectId}>
-        <strong>{project.topic}</strong> — archiviato il {dateFormat.format(new Date(project.archivedAt!))}
-        {' '}<button type="button" data-testid={`archived-project-consult-${project.projectId}`} onClick={() => void consult(project.projectId)}>Consulta</button>
+  return <section className="archive-area" aria-label="Progetti in archivio">
+    <header className="archive-area-head">
+      <span className="archive-area-icon"><Icon name="archive" /></span>
+      <div className="archive-area-text">
+        <h2>Progetti archiviati</h2>
+        <p>Restano leggibili qui, senza nuove attività.</p>
+      </div>
+      <button type="button" className="ghost small" data-testid="archived-projects-toggle" aria-expanded={open} onClick={() => { setOpen(!open); setSelected(null); }}>
+        <Icon name={open ? 'chevronDown' : 'chevronRight'} />{open ? 'Nascondi i progetti archiviati' : 'Mostra i progetti archiviati'}
+      </button>
+    </header>
+    <p role="alert">{message}</p>
+    {open && projects === null && !message && <p className="archive-area-loading"><Spinner />Caricamento dei progetti archiviati…</p>}
+    {open && projects !== null && (projects.length === 0 ? <p className="archive-area-empty">Nessun progetto archiviato.</p> : <ul className="list-rows">
+      {projects.map((project) => <li key={project.projectId} aria-current={selected?.projectId === project.projectId || undefined}>
+        <span className="row-main">
+          <strong className="row-title">{project.topic}</strong>
+          <span className="row-meta"><span className="visually-hidden"> — </span>archiviato il {dateFormat.format(new Date(project.archivedAt!))}</span>
+        </span>
+        <button type="button" className="small" data-testid={`archived-project-consult-${project.projectId}`} onClick={() => void consult(project.projectId)}>Consulta</button>
       </li>)}
     </ul>)}
     {open && selected && <ArchivedProjectView snapshot={selected} />}
@@ -98,25 +113,27 @@ function ArchivedProjectView({ snapshot }: { snapshot: ProjectSnapshot }) {
   const proposal = snapshot.roadmap?.proposal;
   const patch = snapshot.roadmapPatch;
   const entries = snapshot.conversation?.entries ?? [];
-  return <article aria-label={`Archivio di ${snapshot.topic}`}>
+  return <article className="archive-view" aria-label={`Archivio di ${snapshot.topic}`}>
     <h3>{snapshot.topic}</h3>
-    <p>Progetto archiviato{snapshot.archivedAt ? ` il ${dateFormat.format(new Date(snapshot.archivedAt))}` : ''}: storico, copia e risposte restano conservati, ma il progetto non riceve nuove attività e non entra nelle ricerche degli altri progetti.</p>
-    {proposal && <section aria-label="Roadmap archiviata">
-      <h4>Roadmap</h4>
-      <ul>{proposal.concepts.map((concept) => <li key={concept.id}>{concept.title}</li>)}</ul>
-      {(proposal.archivedConcepts?.length ?? 0) > 0 && <>
-        <h4>Nodi archiviati</h4>
-        <ul>{proposal.archivedConcepts!.map((entry) => <li key={entry.concept.id}>{entry.concept.title}</li>)}</ul>
-      </>}
-    </section>}
-    {patch && <section aria-label="Patch archiviata">
-      <h4>Ultima patch</h4>
-      <p>{patch.request} — {patch.status === 'applied' ? 'applicata' : patch.status === 'proposed' ? 'proposta, non confermata' : patch.status === 'failed' ? 'non riuscita' : 'interrotta dall’archiviazione'}</p>
-    </section>}
+    <p className="archive-view-note">Progetto archiviato{snapshot.archivedAt ? ` il ${dateFormat.format(new Date(snapshot.archivedAt))}` : ''}: storico, copia e risposte restano conservati, ma il progetto non riceve nuove attività e non entra nelle ricerche degli altri progetti.</p>
+    <div className="archive-view-grid">
+      {proposal && <section aria-label="Roadmap archiviata">
+        <h4>Roadmap</h4>
+        <ul className="archive-view-list">{proposal.concepts.map((concept) => <li key={concept.id}>{concept.title}</li>)}</ul>
+        {(proposal.archivedConcepts?.length ?? 0) > 0 && <>
+          <h4>Nodi archiviati</h4>
+          <ul className="archive-view-list">{proposal.archivedConcepts!.map((entry) => <li key={entry.concept.id}>{entry.concept.title}</li>)}</ul>
+        </>}
+      </section>}
+      {patch && <section aria-label="Patch archiviata">
+        <h4>Ultima patch</h4>
+        <p>{patch.request} — {patch.status === 'applied' ? 'applicata' : patch.status === 'proposed' ? 'proposta, non confermata' : patch.status === 'failed' ? 'non riuscita' : 'interrotta dall’archiviazione'}</p>
+      </section>}
+    </div>
     <section aria-label="Storico archiviato">
       <h4>Storico</h4>
-      {entries.length === 0 ? <p>Nessun messaggio.</p> : <ol>
-        {entries.map((entry) => <li key={entry.entryId}><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> {entry.text}</li>)}
+      {entries.length === 0 ? <p className="archive-area-empty">Nessun messaggio.</p> : <ol className="archive-view-history">
+        {entries.map((entry) => <li key={entry.entryId} data-author={entry.author}><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> {entry.text}</li>)}
       </ol>}
     </section>
   </article>;

@@ -1,24 +1,27 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-01T09:00:00Z",
+  "generatedAt": "2026-12-02T12:00:00Z",
   "title": "Design System: Mentat",
   "extensions": {
     "colorMeta": {
-      "accent": { "role": "primary", "displayName": "Workbench Blue", "canonical": "light-dark(#0069cc, #2b7da3)" },
-      "shell": { "role": "neutral", "displayName": "Shell Grey", "canonical": "light-dark(#ecedf0, #0e0f10)" },
-      "surface": { "role": "neutral", "displayName": "Panel", "canonical": "light-dark(#ffffff, #18191a)" },
-      "surface-2": { "role": "neutral", "displayName": "Inset", "canonical": "light-dark(#f6f7f9, #1f2022)" },
-      "fg": { "role": "neutral", "displayName": "Ink", "canonical": "light-dark(#202124, #cfd0d2)" },
-      "muted": { "role": "neutral", "displayName": "Muted Ink", "canonical": "light-dark(#5d5f65, #969a9f)" }
+      "accent": { "role": "primary", "displayName": "Workbench Blue", "canonical": "light-dark(#0b63ce, #2f7bd6)" },
+      "shell": { "role": "neutral", "displayName": "Shell", "canonical": "light-dark(#eef0f3, #0b0c0e)" },
+      "surface": { "role": "neutral", "displayName": "Surface", "canonical": "light-dark(#ffffff, #141518)" },
+      "surface-2": { "role": "neutral", "displayName": "Inset", "canonical": "light-dark(#f7f8fa, #1a1b1f)" },
+      "fg": { "role": "neutral", "displayName": "Ink", "canonical": "light-dark(#2b2f36, #d5d8de)" },
+      "muted": { "role": "neutral", "displayName": "Muted Ink", "canonical": "light-dark(#5f6672, #969ca6)" }
     },
     "shadows": [
-      { "name": "float", "value": "0 8px 28px light-dark(rgb(15 20 30 / 0.16), rgb(0 0 0 / 0.5)), 0 1px 3px light-dark(rgb(15 20 30 / 0.08), rgb(0 0 0 / 0.4))", "purpose": "Dialogs, session menu, mobile sidebar: only what floats above the page." }
+      { "name": "raised", "value": "0 1px 2px light-dark(rgb(15 20 30 / 0.05), rgb(0 0 0 / 0.4)), 0 2px 8px light-dark(rgb(15 20 30 / 0.04), rgb(0 0 0 / 0.25))", "purpose": "The work surface, the current nav row, the selected segmented item." },
+      { "name": "float", "value": "0 12px 32px light-dark(rgb(15 20 30 / 0.16), rgb(0 0 0 / 0.55)), 0 2px 6px light-dark(rgb(15 20 30 / 0.08), rgb(0 0 0 / 0.4))", "purpose": "Dialogs, menus, the model picker list, the mobile sidebar." }
     ],
     "motion": [
-      { "name": "state", "value": "120ms ease-out", "purpose": "Hover and focus colour changes on controls." },
-      { "name": "drawer", "value": "200ms cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Mobile sidebar slide." }
+      { "name": "state", "value": "140ms ease-out", "purpose": "Hover, focus and validity colour changes on controls." },
+      { "name": "panel", "value": "200ms cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Tab panels and the composer questions fading in." },
+      { "name": "drawer", "value": "220ms cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Mobile sidebar slide." }
     ],
     "breakpoints": [
+      { "name": "band", "value": "1100px" },
       { "name": "narrow", "value": "860px" },
       { "name": "phone", "value": "700px" }
     ]
@@ -30,73 +33,96 @@
       "refersTo": "button",
       "description": "Default action.",
       "html": "<button class=\"ds-btn\">Apri mappa</button>",
-      "css": ".ds-btn { min-height: 32px; padding: 0.25rem 0.85rem; border: 1px solid var(--border-strong, #c4c6cc); border-radius: 4px; background: var(--surface, #fff); color: var(--fg-strong, #0d0e10); font: 500 14px system-ui, sans-serif; cursor: pointer; transition: background-color 120ms ease-out; } .ds-btn:hover { background: color-mix(in srgb, var(--surface, #fff) 100%, #000 6%); } .ds-btn:focus-visible { outline: 2px solid var(--focus, #0069cc); outline-offset: 2px; }"
+      "css": ".ds-btn { display: inline-flex; align-items: center; gap: 0.45rem; min-height: 32px; padding: 0.3rem 0.9rem; border: 1px solid var(--border-strong, #cdd2d9); border-radius: 6px; background: var(--surface, #fff); color: var(--fg-strong, #0f1217); font: 540 14px system-ui, sans-serif; cursor: pointer; transition: background-color 140ms ease-out; } .ds-btn:hover { background: color-mix(in srgb, #fff 100%, #0f1217 6%); } .ds-btn:focus-visible { outline: 2px solid var(--focus, #0b63ce); outline-offset: 2px; }"
     },
     {
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "Submit of a form: the one action that moves the task on.",
+      "description": "Submit of a form: the one action that moves the task on. Shows a spinner while busy.",
       "html": "<button class=\"ds-btn-primary\">Crea progetto</button>",
-      "css": ".ds-btn-primary { min-height: 32px; padding: 0.25rem 0.85rem; border: 1px solid var(--accent, #0069cc); border-radius: 4px; background: var(--accent, #0069cc); color: #fff; font: 500 14px system-ui, sans-serif; cursor: pointer; transition: background-color 120ms ease-out; } .ds-btn-primary:hover { background: var(--accent-hover, #005fb8); } .ds-btn-primary:focus-visible { outline: 2px solid var(--focus, #0069cc); outline-offset: 2px; }"
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; min-height: 32px; padding: 0.3rem 0.9rem; border: 1px solid var(--accent, #0b63ce); border-radius: 6px; background: var(--accent, #0b63ce); color: #fff; font: 540 14px system-ui, sans-serif; cursor: pointer; transition: background-color 140ms ease-out; } .ds-btn-primary:hover { background: var(--accent-hover, #0957b6); } .ds-btn-primary:focus-visible { outline: 2px solid var(--focus, #0b63ce); outline-offset: 2px; }"
     },
     {
-      "name": "Text Field",
+      "name": "Field",
       "kind": "input",
       "refersTo": "input",
-      "description": "Single-line field; label sits 0.35rem above.",
-      "html": "<label class=\"ds-label\">Argomento<input class=\"ds-input\"></label>",
-      "css": ".ds-label { display: grid; gap: 0.35rem; font: 500 14px system-ui, sans-serif; } .ds-input { min-height: 32px; padding: 0.3rem 0.6rem; border: 1px solid var(--border-strong, #c4c6cc); border-radius: 4px; background: var(--input, #fff); font: inherit; } .ds-input:focus-visible { outline: none; border-color: var(--focus, #0069cc); box-shadow: 0 0 0 1px var(--focus, #0069cc); }"
+      "description": "Label with counter, control, hint or error; validity shown once the field is left.",
+      "html": "<div class=\"ds-field\"><div class=\"ds-row\"><label for=\"t\">Argomento</label><span class=\"ds-count\">0/100</span></div><input id=\"t\" class=\"ds-input\" placeholder=\"Es. SQL per l’analisi dei dati\"><p class=\"ds-hint\">Un argomento per progetto.</p></div>",
+      "css": ".ds-field { display: grid; gap: 0.3rem; font: 14px system-ui, sans-serif; } .ds-row { display: flex; justify-content: space-between; font-weight: 540; } .ds-count, .ds-hint { margin: 0; font-size: 0.78rem; color: var(--muted, #5f6672); } .ds-input { min-height: 34px; padding: 0.35rem 0.65rem; border: 1px solid var(--border-strong, #cdd2d9); border-radius: 6px; background: var(--input, #fff); font: inherit; } .ds-input:focus-visible { outline: none; border-color: var(--focus, #0b63ce); box-shadow: 0 0 0 3px rgb(11 99 206 / 0.22); }"
+    },
+    {
+      "name": "Tabs",
+      "kind": "nav",
+      "refersTo": "tab-current",
+      "description": "Project sections; blue underline on the selected tab, only its panel renders.",
+      "html": "<div class=\"ds-tabs\" role=\"tablist\"><button role=\"tab\" aria-selected=\"true\">Percorso</button><button role=\"tab\" aria-selected=\"false\">Ripasso</button><button role=\"tab\" aria-selected=\"false\">Progressi</button></div>",
+      "css": ".ds-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border, #e3e6ea); font: 14px system-ui, sans-serif; } .ds-tabs [role=tab] { position: relative; min-height: 38px; padding: 0 0.75rem; border: 0; border-radius: 6px 6px 0 0; background: none; color: var(--muted, #5f6672); font: inherit; font-weight: 540; cursor: pointer; } .ds-tabs [aria-selected=true] { color: var(--fg-strong, #0f1217); } .ds-tabs [aria-selected=true]::after { content: ''; position: absolute; left: 0.5rem; right: 0.5rem; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent, #0b63ce); }"
     },
     {
       "name": "Sidebar Row",
       "kind": "nav",
       "refersTo": "nav-row",
-      "description": "Navigation row with status dot; current page in soft blue.",
-      "html": "<a class=\"ds-nav-row\" href=\"#\"><span class=\"ds-dot\"></span>SQL per l’analisi dei dati</a><a class=\"ds-nav-row ds-current\" href=\"#\">Account e accessi</a>",
-      "css": ".ds-nav-row { display: flex; align-items: center; gap: 0.55rem; min-height: 30px; padding: 0.2rem 0.55rem; border-radius: 4px; color: var(--fg, #202124); text-decoration: none; font: 14px system-ui, sans-serif; } .ds-nav-row:hover { background: rgb(0 0 0 / 0.05); } .ds-current { background: var(--accent-soft, #e3eefa); font-weight: 500; } .ds-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success, #1d7a3e); }"
+      "description": "Navigation row with status dot; the current page or project raised on surface.",
+      "html": "<a class=\"ds-nav-row ds-current\" href=\"#\"><span class=\"ds-dot\"></span>SQL per l’analisi dei dati</a><a class=\"ds-nav-row\" href=\"#\">Account e accessi</a>",
+      "css": ".ds-nav-row { display: flex; align-items: center; gap: 0.6rem; min-height: 32px; padding: 0.25rem 0.6rem; border-radius: 6px; color: var(--fg, #2b2f36); text-decoration: none; font: 14px system-ui, sans-serif; } .ds-nav-row:hover { background: rgb(15 18 23 / 0.05); } .ds-current { background: var(--surface, #fff); font-weight: 580; box-shadow: 0 1px 2px rgb(15 20 30 / 0.05), 0 2px 8px rgb(15 20 30 / 0.04); } .ds-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success, #17763a); }"
     },
     {
       "name": "Status Badge",
       "kind": "chip",
       "refersTo": "badge",
-      "description": "Project status next to the title.",
-      "html": "<span class=\"ds-badge\">Pronto</span>",
-      "css": ".ds-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 0.5rem; border-radius: 4px; background: var(--success-soft, #e3f3e8); color: var(--success, #1d7a3e); font: 600 0.79rem system-ui, sans-serif; }"
+      "description": "State next to a title or a row.",
+      "html": "<span class=\"ds-badge\"><span class=\"ds-badge-dot\"></span>Pronto</span>",
+      "css": ".ds-badge { display: inline-flex; align-items: center; gap: 0.35rem; height: 22px; padding: 0 0.55rem; border-radius: 999px; background: var(--success-soft, #e5f4ea); color: var(--success, #17763a); font: 600 0.78rem system-ui, sans-serif; } .ds-badge-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }"
     },
     {
       "name": "Card",
       "kind": "card",
       "refersTo": "card",
-      "description": "Floating panel on the shell ground.",
-      "html": "<section class=\"ds-card\"><h2>Oggi</h2><p>Oggi non c’è nessuna review da fare.</p></section>",
-      "css": ".ds-card { padding: 1.1rem 1.5rem 1.25rem; background: var(--surface, #fff); border: 1px solid var(--border, #e2e3e7); border-radius: 8px; font: 14px/1.55 system-ui, sans-serif; } .ds-card h2 { margin: 0 0 0.75rem; font-size: 1.14rem; font-weight: 600; }"
+      "description": "A titled group on the work surface; border only, never nested.",
+      "html": "<section class=\"ds-card\"><h3>Accessi attivi</h3><p>I browser collegati al tuo account.</p></section>",
+      "css": ".ds-card { padding: 1.1rem 1.25rem 1.25rem; background: var(--surface, #fff); border: 1px solid var(--border, #e3e6ea); border-radius: 12px; font: 14px/1.55 system-ui, sans-serif; } .ds-card h3 { margin: 0 0 0.25rem; font-size: 1rem; font-weight: 620; } .ds-card p { margin: 0; color: var(--muted, #5f6672); font-size: 0.93rem; }"
     }
   ],
   "narrative": {
     "northStar": "The Study Workbench",
-    "overview": "Mentat looks like a well-kept workbench: floating panels on a neutral shell, the next step always in reach, nothing shouting. The owner chose the 2026 modernized VS Code interface as the reference, as a reference and not a copy: panels separated by a thin gutter, quiet neutrals, one blue accent, moderate corners.",
+    "overview": "Mentat is a workbench for studying day after day: a quiet sidebar on the shell ground, one raised work surface, the next step always in reach. The owner chose the 2026 modernized VS Code interface as the reference, as a reference and not a copy: a neutral shell, one blue accent, moderate corners, tabs instead of long scrolls.",
     "keyCharacteristics": [
-      "Neutral shell with floating surface cards (8px) separated by a 6px gutter.",
-      "One accent blue, used for primary actions, current navigation, focus and section labels.",
-      "Moderate corners: 4px controls, 6px inner boxes, 8px cards; never pills.",
-      "Sentence case everywhere; no uppercase labels.",
-      "System UI faces only; monospace only for code."
+      "The sidebar sits on the shell ground; the page is one raised surface (12px) with an 8px gutter.",
+      "One accent blue for primary actions, the selected tab, focus and links.",
+      "Moderate corners: 6px controls, 8px inner boxes, 12px cards; only badges and dots are round.",
+      "Inline, immediate feedback: status pills, field states, button spinners; no toasts.",
+      "Mona Sans, vendored; sentence case everywhere."
     ],
     "rules": [
-      { "name": "The One Blue Rule", "body": "Blue means \"act here\" or \"you are here\". A second accent hue is a defect.", "section": "colors" },
-      { "name": "The Tone-Not-Shadow Rule", "body": "A card at rest gets a border or a tone change, never both a border and a wide shadow.", "section": "elevation" }
+      {
+        "name": "The One Blue Rule",
+        "body": "Blue means \"act here\" or \"you are here\". A second accent hue is a defect.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tone-Not-Shadow Rule",
+        "body": "A card at rest gets a border or a tone change, never both a border and a wide shadow.",
+        "section": "elevation"
+      },
+      {
+        "name": "The One Panel Rule",
+        "body": "Only the selected tab panel is in the DOM: names and texts stay unique on screen.",
+        "section": "layout"
+      }
     ],
     "dos": [
       "Do take every colour from the tokens; add new ones as light-dark() pairs.",
-      "Do keep role, accessible name and data-testid of controls intact when restyling: end-to-end tests address them.",
-      "Do use the 16px line icons in app/icons.tsx (1.5 stroke) for any new icon."
+      "Do keep role, accessible name, label and data-testid of controls intact; every interactive element needs a data-testid.",
+      "Do put feedback where the action happened: status in the card, error under the field.",
+      "Do use the 16px line icons in app/icons.tsx for any new icon."
     ],
     "donts": [
-      "Don't round past 8px or make pill buttons: the owner asked for moderate corners.",
+      "Don't round controls past 6px or make pill buttons.",
       "Don't use uppercase labels or eyebrow text above headings.",
       "Don't nest cards or give a resting card a wide shadow.",
-      "Don't load web fonts or remote assets (CSP, LAN use)."
+      "Don't load remote fonts or assets; vendor them.",
+      "Don't add toasts."
     ]
   }
 }

@@ -31,6 +31,7 @@ test('asks for the push permission on request, states a refusal, and offers push
   expect(await page.evaluate(async () => (await fetch('/api/push/configuration')).json() as Promise<{ available: boolean }>)).toMatchObject({ available: true });
   await expect.poll(preferences).toMatchObject({ availableChannels: [], push: { permission: 'default', subscribed: false } });
   await page.goto('/account');
+  await page.getByRole('tab', { name: 'Promemoria e piano' }).click();
   const reminder = page.getByRole('region', { name: 'Promemoria delle review' });
   const pushControl = reminder.getByRole('group', { name: 'Notifiche push' });
 

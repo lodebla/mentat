@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { Icon } from './icons';
 
 /**
  * Shown when a node change, or «Termina sessione» (`ending`), meets an exercise without an answer. Opening it records nothing:
@@ -13,15 +14,16 @@ export function LeaveExerciseDialog({ busy, onBack, onDontKnow, choosingNode = f
   }, []);
   return (
     <dialog
+      className="leave-exercise-dialog"
       ref={dialog}
       aria-labelledby="leave-exercise-title"
       onCancel={(event) => { event.preventDefault(); onBack(); }}
     >
-      <h2 id="leave-exercise-title">Hai un esercizio senza risposta</h2>
+      <h2 id="leave-exercise-title"><Icon name="alert" size={20} />Hai un esercizio senza risposta</h2>
       <p>{ending ? 'Per terminare la sessione' : 'Per cambiare nodo'} rispondi all’esercizio oppure scegli «Non lo so»: così il Tutor sa a che punto sei.</p>
       <div className="actions">
-        <button type="button" data-testid="leave-exercise-back" autoFocus onClick={onBack}>Torna all’esercizio</button>
-        <button type="button" data-testid="leave-exercise-dont-know" disabled={busy} onClick={onDontKnow}>{ending ? 'Rispondo “Non lo so” e termino' : choosingNode ? 'Scegli un nodo e rispondi “Non lo so” al cambio' : 'Rispondo “Non lo so” e cambio nodo'}</button>
+        <button type="button" className="primary" data-testid="leave-exercise-back" autoFocus onClick={onBack}><Icon name="arrowLeft" />Torna all’esercizio</button>
+        <button type="button" className="ghost" data-testid="leave-exercise-dont-know" disabled={busy} aria-busy={busy} onClick={onDontKnow}>{ending ? 'Rispondo “Non lo so” e termino' : choosingNode ? 'Scegli un nodo e rispondi “Non lo so” al cambio' : 'Rispondo “Non lo so” e cambio nodo'}</button>
       </div>
     </dialog>
   );

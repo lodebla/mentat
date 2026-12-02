@@ -362,6 +362,7 @@ describe('F23 acceptance: cancellazione dell’account con blocco immediato, ann
       await context.addCookies([{ name: name!, value: value.join('='), url: environment!.baseUrl! }]);
       const page = await context.newPage();
       await page.goto('/account');
+      await page.getByRole('tab', { name: 'I tuoi dati' }).click();
       // IPOTESI: testi e nomi accessibili della sezione «Cancella l'account».
       const section = page.getByRole('region', { name: 'Cancella l’account' });
       await expect.poll(() => section.textContent(), { timeout: 30_000 }).toMatch(/esporta/i);

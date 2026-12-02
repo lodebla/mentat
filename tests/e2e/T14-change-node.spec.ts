@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { openTab } from '../../packages/testing/src/browser';
 
 const prompt = 'Quale join conserva tutte le righe a sinistra?';
 const itemFor = (itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt,
@@ -133,6 +134,8 @@ test('a node change meets an unanswered exercise: the window opens without recor
       await route.abort('failed');
     });
     const version = (await client.getProject(projectId)).focus.activationVersion;
+    await openTab(page, 'Sessioni');
+    await page.getByText('Attiva un nodo per identificativo').click();
     const activate = page.getByTestId(`activate-node-${projectId}`);
     await page.getByLabel('ID del nodo per SQL ritorno').fill('joins');
     await activate.click();
@@ -172,6 +175,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
       delayed.resolve(route.request().postDataJSON() as Parameters<MentatClient['activateSession']>[1]);
       await route.abort('failed');
     });
+    await openTab(page, 'Percorso');
     await askToChange();
     await expect(screen.getByRole('status').filter({ hasText: 'Il cambio non è stato confermato.' })).toBeVisible();
     await client.activateSession(projectId, await delayed.promise);

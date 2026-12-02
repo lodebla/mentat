@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { openProject } from '../../packages/testing/src/browser';
 
 // FIXI03 (review of I03, finding 5): both presentations of the personal reading name learning along the path apart from knowledge already
 // demonstrated in a test-out, and keep reconfirmations as their own quantity.
@@ -90,6 +91,7 @@ test('words and table separate first-time learning along the path from knowledge
     await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
     await pass('t2');
     await page.reload();
+    await openProject(page, 'SQL origini', 'Progressi');
 
     const reading = page.getByRole('region', { name: 'Lettura personale per SQL origini' });
     const measures = reading.getByRole('list', { name: 'Misure' });

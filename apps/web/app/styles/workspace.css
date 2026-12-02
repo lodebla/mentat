@@ -1,0 +1,178 @@
+/* workspace surfaces. Built on the tokens and kit classes in ../styles.css; never redefine tokens here. */
+
+/* ---------- Sidebar additions ---------- */
+
+.sidebar-head { justify-content: space-between; }
+.nav-close { display: none; }
+@media (max-width: 860px) {
+  /* The titlebar shows the wordmark; inside the open drawer (which covers the titlebar) the sidebar's own wordmark and a close button take over. */
+  .sidebar-head .wordmark { visibility: hidden; }
+  .shell[data-nav-open] .sidebar-head .wordmark { visibility: visible; }
+  .shell[data-nav-open] .nav-close { display: inline-grid; }
+  .sidebar-head .theme-switch { margin-left: auto; }
+}
+
+/* ---------- Home band: «Oggi» beside «Inizia un progetto» ---------- */
+
+.workarea > main.workspace > * { max-width: 76rem; }
+
+.home-band {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(19rem, 1fr);
+  gap: 1rem;
+  align-items: stretch;
+}
+.home-band > .today { margin: 0; }
+@media (max-width: 1100px) {
+  .home-band { grid-template-columns: minmax(0, 1fr); }
+}
+/* Phones with a project open: the project comes first; the composer and the archive follow it (the drawer has «Nuovo progetto»).
+   «Oggi» stays above the project while something is due, and follows it when there is nothing to review. */
+@media (max-width: 860px) {
+  .workarea > main.workspace:has(> .project-workspace) { display: flex; flex-direction: column; }
+  .workarea > main.workspace:has(> .project-workspace) > .home-band { display: contents; }
+  .workarea > main.workspace:has(> .project-workspace) > .home-band > * { order: 1; margin-top: 1rem; }
+  .workarea > main.workspace:has(> .project-workspace) > .home-band > .today:not([data-compact], :has(.today-loading)) { order: -1; margin: 0 0 1.5rem; }
+  .workarea > main.workspace:has(> .project-workspace) > .home-band > .today[data-compact] { margin-top: 2rem; }
+  .workarea > main.workspace:has(> .project-workspace) > :not(.home-band, .project-workspace, .page-note) { order: 2; }
+}
+/* First run: nothing to review yet, so the composer is the page: one centred column, «Oggi» under it. */
+.workarea > main.workspace > .home-band[data-first-run] { grid-template-columns: minmax(0, 1fr); max-width: 42rem; margin: clamp(0rem, 4vh, 2.5rem) auto 0; }
+.home-band[data-first-run] .composer { padding: 1.5rem 1.6rem 1.6rem; }
+.home-band[data-first-run] .composer-head h2 { font-size: 1.3rem; letter-spacing: -0.015em; }
+.home-band[data-first-run] .composer-icon { width: 40px; height: 40px; }
+
+.composer {
+  display: grid;
+  align-content: start;
+  gap: 0.9rem;
+  padding: 1.1rem 1.25rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  scroll-margin-top: 1rem;
+}
+.composer[data-expanded] { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+.composer-head { display: flex; gap: 0.75rem; align-items: flex-start; }
+.composer-icon { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-inner); background: var(--accent-soft); color: var(--accent-text); }
+.composer-head h2 { margin: 0.1rem 0 0.15rem; font-size: 1rem; }
+.composer-lede { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.composer form { display: grid; gap: 0.85rem; margin: 0; }
+.composer-questions { display: grid; gap: 0.85rem; margin: 0; padding: 0; border: 0; min-width: 0; animation: panel-in 200ms var(--ease-out); }
+.composer-questions > legend { padding: 0; margin-bottom: 0.1rem; font-size: 0.78rem; font-weight: 620; color: var(--muted); text-transform: none; }
+.composer-questions textarea { min-height: 4.5rem; }
+.composer-actions { display: flex; gap: 0.5rem; align-items: center; }
+.composer-alt { justify-self: start; }
+/* Collapsed (a project is open, nothing typed yet): topic and button on one row, so the project starts higher. */
+.composer:not([data-expanded]) { gap: 0.6rem; padding: 0.9rem 1.1rem 0.75rem; }
+.composer:not([data-expanded]) .composer-head { align-items: center; }
+.composer:not([data-expanded]) .composer-head h2 { margin: 0; }
+.composer:not([data-expanded]) form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0.6rem; }
+.composer:not([data-expanded]) .composer-actions { min-height: 34px; }
+.composer:not([data-expanded]) .composer-alt { margin-top: -0.1rem; }
+/* «Impara Mentat» lives inside the composer: a flat section under a rule, never a card inside a card. */
+.composer > .learn { margin: 0; padding: 0.9rem 0 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; box-shadow: none; }
+
+.page-status:empty { display: none; }
+.page-status { margin: 0 0 1rem; }
+.workspace > .page-status { margin-top: 1rem; }
+
+/* ---------- Project workspace ---------- */
+
+.workspace > .empty-state { margin-top: 1.5rem; }
+
+.project-workspace {
+  margin-top: 1.75rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border);
+  scroll-margin-top: 1rem;
+}
+.project-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.project-head-main { display: grid; gap: 0.4rem; min-width: 0; }
+.project-head .project-title { margin: 0; font-size: 1.5rem; letter-spacing: -0.022em; overflow-wrap: anywhere; }
+.project-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; }
+.project-meta { font-size: 0.86rem; color: var(--muted); }
+.project-meta-link { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--muted); text-decoration: none; }
+.project-meta-link:hover { color: var(--accent-text); text-decoration: underline; }
+.project-head-actions { display: flex; gap: 0.5rem; align-items: center; }
+
+.project-workspace > [data-testid="provisional-response"] {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--r-inner);
+  background: var(--info-soft);
+}
+.project-workspace > [data-testid="provisional-response"] p { margin: 0; }
+
+.project-tabs { position: sticky; top: 0; z-index: 5; background: var(--surface); }
+@media (max-width: 860px) {
+  .project-tabs { top: 48px; }
+}
+
+.project-group { display: grid; gap: 1.25rem; min-width: 0; }
+.project-group + .project-group { margin-top: 2rem; }
+.project-group > * { margin-block: 0; min-width: 0; }
+/* Views inside a tab: a segmented control, quieter than the tab strip above it. */
+.sub-tabs { display: inline-flex; width: fit-content; max-width: 100%; gap: 2px; padding: 3px; margin: 0; border: 0; border-radius: var(--r-inner); background: var(--surface-3); }
+.sub-tabs > [role="tab"] { min-height: 30px; padding: 0 0.8rem; border-radius: var(--r-control); }
+.sub-tabs > [role="tab"][aria-selected="true"] { background: var(--surface); color: var(--fg-strong); box-shadow: var(--shadow-raised); }
+.sub-tabs > [role="tab"][aria-selected="true"]::after { display: none; }
+
+/* «Sessioni»: the focus card. */
+.focus-version { margin: 0; font-size: 0.86rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.focus-now { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 1rem; padding: 0.6rem 0.85rem; border-radius: var(--r-inner); background: var(--surface-2); color: var(--fg-strong); font-weight: 540; }
+.focus-now[data-state="active"] { background: var(--success-soft); }
+.focus-form { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.5rem 0.75rem; margin: 0 0 1rem; }
+.focus-form > .field { flex: 1 1 16rem; max-width: 28rem; }
+.focus-form > button { margin-top: 1.55rem; }
+.focus-sessions > li { display: grid; gap: 0.35rem; justify-items: start; }
+.focus-sessions p { display: flex; align-items: center; gap: 0.5rem; margin: 0; }
+.focus-sessions ul { margin: 0; padding-left: 1.1rem; color: var(--muted); font-size: 0.9rem; }
+.focus-manual { margin: 1rem 0 0; }
+.focus-manual .focus-form { margin: 0.75rem 0 0; }
+
+/* «Obiettivi»: the starting conversation as chat turns. */
+.goal-chat { display: grid; gap: 0.5rem; max-width: 46rem; }
+.goal-turn { margin: 0; padding: 0.6rem 0.85rem; border-radius: var(--r-card); line-height: 1.5; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
+.goal-turn[data-author="mentat"] { background: var(--surface-2); border: 1px solid var(--border); border-bottom-left-radius: var(--r-control); }
+.goal-turn[data-author="learner"] { justify-self: end; background: var(--accent-soft); border: 1px solid var(--accent-line); border-bottom-right-radius: var(--r-control); }
+.goal-turn > strong { display: block; font-size: 0.78rem; font-weight: 640; color: var(--muted); }
+
+/* «Informazioni sul percorso»: three quiet facts, not a section of prose. */
+.path-facts { padding: 0.8rem 1rem; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface-2); font-size: 0.88rem; color: var(--muted); }
+.path-facts > h3 { display: flex; align-items: center; gap: 0.4rem; margin: 0 0 0.35rem; font-size: 0.86rem; font-weight: 620; color: var(--fg); }
+.path-facts > p { margin: 0.15rem 0 0; }
+
+.repository-card label:has(> .switch) { display: inline-flex; align-items: center; gap: 0.6rem; font-weight: 540; }
+.status-dot[data-status="idle"] { background: var(--border-strong); }
+.status-dot[data-tone="success"] { background: var(--success); }
+.status-dot[data-tone="warning"] { background: var(--warning); }
+
+/* «Repository»: one card; the forms inside are flat, never a box in a box. */
+.repository-card > fieldset, .repository-card > form > fieldset { margin: 0 0 1rem; padding: 0; border: 0; }
+.repository-card > form { display: grid; gap: 0.6rem; max-width: 40rem; }
+.repository-card > section[aria-label="Cronologia importazioni"] { margin: 0 0 1rem; padding: 0.75rem 0.9rem; border-radius: var(--r-inner); background: var(--surface-2); }
+.repository-card > section[aria-label="Cronologia importazioni"] ul { margin: 0; padding-left: 1.1rem; font-size: 0.9rem; }
+.repository-card code { font-size: 0.86em; }
+
+.group-title { margin: 0; font-size: 0.78rem; font-weight: 640; letter-spacing: 0.02em; color: var(--muted); }
+
+.workspace-loading { display: grid; gap: 0.75rem; margin-top: 1rem; }
+.workspace-loading .skeleton:nth-child(1) { height: 36px; width: 60%; }
+.workspace-loading .skeleton:nth-child(2) { height: 120px; }
+.workspace-loading .skeleton:nth-child(3) { height: 80px; width: 80%; }
+
+/* ---------- Tester view: a tool area at the bottom ---------- */
+
+.workspace > [data-testid="tester-view-panel"] {
+  margin-top: 2.5rem;
+  padding: 1rem 1.25rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-card);
+}
+.workspace > [data-testid="tester-view-panel"] > h2 { margin-top: 0; font-size: 1rem; }
+/* The screen diagnostics: one field per cell, cells wrap; long ids break instead of widening the page. */
+[data-testid="qa-panel"] > dl { grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 0.5rem 1rem; }
+[data-testid="qa-panel"] > dl > div { min-width: 0; }
+[data-testid="qa-panel"] > dl dt { font-size: 0.78rem; color: var(--muted); }
+[data-testid="qa-panel"] > dl dd { margin: 0; overflow-wrap: anywhere; }

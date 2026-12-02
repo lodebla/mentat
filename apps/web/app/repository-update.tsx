@@ -3,6 +3,8 @@
 import { useId, useState, type ReactNode } from 'react';
 import type { AcceptedReceipt, CompletedReceipt, ProjectSnapshot, RepositoryUpdateState } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
+import { Icon } from './icons';
+import { Field, fieldHintIds } from './ui';
 import { RepositoryReferenceReport } from './repository-reference-report';
 
 const commitPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -41,7 +43,8 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
   const [choosing, setChoosing] = useState(false);
   const [reference, setReference] = useState('');
   const [url, setUrl] = useState('');
-  const [busy, setBusy] = useState(false);
+  // The command in flight («update», «follow», «cancel», «exclusions», «reference:<name>»): its button shows the spinner.
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const source = snapshot.repositorySource;
   if (!source) return null;
@@ -53,7 +56,7 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
   const notice = learnMentat?.notice ?? null;
 
   async function run(action: { reference?: string; url?: string; excludedPaths?: string[]; cancel?: true; follow?: true } = {}): Promise<void> {
-    setBusy(true);
+    setBusy(action.cancel ? 'cancel' : action.follow ? 'follow' : action.excludedPaths ? 'exclusions' : action.reference ? `reference:${action.reference}` : 'update');
     setError(null);
     try {
       const commandId = newCommandId();
@@ -78,56 +81,69 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
             ? 'Indica percorsi relativi validi, uno per riga.'
             : 'Il comando non è stato accettato: riprova.');
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
+  const working = busy !== null;
+  const leavesId = `update-leaves-follow-${snapshot.projectId}`;
   return (
-    <section aria-label="Aggiornamento del repository" data-testid={`repository-update-${snapshot.projectId}`}>
+    <section className="repo-update" aria-label="Aggiornamento del repository" data-testid={`repository-update-${snapshot.projectId}`}>
       {update && <p role="status">{outcome(update)}</p>}
       {/* G20: the notice appears on its own after a background update, so it is announced like the update status. */}
       {notice && <p role="status" data-testid={`learn-mentat-notice-${snapshot.projectId}`}>{notice.text}</p>}
-      {notice && 'action' in notice
-        && <button type="button" data-testid={`learn-mentat-follow-${snapshot.projectId}`} disabled={busy || updating} onClick={() => void run({ follow: true })}>{notice.action}</button>}
-      {missing && <p>La copia corrente resta quella del commit <code>{update.previousCommit.slice(0, 7)}</code>.</p>}
-      {fixed || missing
-        ? !choosing && !missing && (
-          <button type="button" data-testid={`repository-update-choose-${snapshot.projectId}`} disabled={busy || updating} onClick={() => setChoosing(true)}>Scegli un altro riferimento</button>
-        )
-        : <button type="button" data-testid={`repository-update-run-${snapshot.projectId}`} disabled={busy || updating} onClick={() => void run()}>Aggiorna</button>}
+      {missing && <p className="repo-update-note">La copia corrente resta quella del commit <code>{update.previousCommit.slice(0, 7)}</code>.</p>}
+      <div className="actions repo-update-actions">
+        {notice && 'action' in notice
+          && <button type="button" className="primary" data-testid={`learn-mentat-follow-${snapshot.projectId}`} disabled={working || updating} aria-busy={busy === 'follow'} onClick={() => void run({ follow: true })}>{notice.action}</button>}
+        {fixed || missing
+          ? !choosing && !missing && (
+            <button type="button" data-testid={`repository-update-choose-${snapshot.projectId}`} disabled={working || updating} onClick={() => setChoosing(true)}><Icon name="branch" />Scegli un altro riferimento</button>
+          )
+          : <button type="button" className={notice && 'action' in notice ? undefined : 'primary'} data-testid={`repository-update-run-${snapshot.projectId}`} disabled={working || updating} aria-busy={busy === 'update' || updating}
+            onClick={() => void run()}><Icon name="download" />Aggiorna</button>}
+        {updating &&
+          <button type="button" className="ghost" data-testid={`repository-update-cancel-${snapshot.projectId}`} disabled={working} aria-busy={busy === 'cancel'} onClick={() => void run({ cancel: true })}>Annulla</button>}
+      </div>
       {(choosing || missing) && (
-        <form onSubmit={(event) => {
+        <form className="repo-update-choose" onSubmit={(event) => {
           event.preventDefault();
           if (reference.trim()) void run({ reference: reference.trim(), ...(url.trim() ? { url: url.trim() } : {}) });
         }}>
-          {learnMentat && <p id={`update-leaves-follow-${snapshot.projectId}`}>Scegliendo un altro riferimento o repository il progetto smette di seguire la versione installata.</p>}
+          {learnMentat && <p className="repo-update-note" id={leavesId}>Scegliendo un altro riferimento o repository il progetto smette di seguire la versione installata.</p>}
           {missing && update.availableReferences.length > 0 && (
-            <ul aria-label="Riferimenti disponibili">
+            <ul className="repo-update-references" aria-label="Riferimenti disponibili">
               {update.availableReferences.map((entry) => (
                 <li key={entry.name}>
-                  <button type="button" data-testid={`repository-update-reference-${snapshot.projectId}-${entry.name}`} disabled={busy || updating} onClick={() => void run({ reference: entry.name })}>
+                  <button type="button" className="small" data-testid={`repository-update-reference-${snapshot.projectId}-${entry.name}`} disabled={working || updating} aria-busy={busy === `reference:${entry.name}`}
+                    onClick={() => void run({ reference: entry.name })}>
                     {shortReference(entry.name)} — {entry.commit.slice(0, 7)}
                   </button>
                 </li>
               ))}
             </ul>
           )}
-          {learnMentat && <>
-            <label htmlFor={`update-url-${snapshot.projectId}`}>Repository (vuoto: lo stesso)</label>
-            <input id={`update-url-${snapshot.projectId}`} data-testid={`repository-update-url-input-${snapshot.projectId}`} value={url} onChange={(event) => setUrl(event.currentTarget.value)}
-              aria-describedby={`update-leaves-follow-${snapshot.projectId}`} />
-          </>}
-          <label htmlFor={`update-reference-${snapshot.projectId}`}>Branch, tag o commit</label>
-          <input id={`update-reference-${snapshot.projectId}`} data-testid={`repository-update-reference-input-${snapshot.projectId}`} value={reference} onChange={(event) => setReference(event.currentTarget.value)}
-            aria-describedby={learnMentat ? `update-leaves-follow-${snapshot.projectId}` : undefined} />
-          <button type="submit" data-testid={`repository-update-reference-submit-${snapshot.projectId}`} disabled={busy || updating || !reference.trim()}>Aggiorna a questo riferimento</button>
+          <div className="field-row">
+            {learnMentat && (
+              <Field id={`update-url-${snapshot.projectId}`} label="Repository (vuoto: lo stesso)">
+                <input id={`update-url-${snapshot.projectId}`} data-testid={`repository-update-url-input-${snapshot.projectId}`} value={url} onChange={(event) => setUrl(event.currentTarget.value)}
+                  aria-describedby={leavesId} />
+              </Field>
+            )}
+            <Field id={`update-reference-${snapshot.projectId}`} label="Branch, tag o commit">
+              <input id={`update-reference-${snapshot.projectId}`} data-testid={`repository-update-reference-input-${snapshot.projectId}`} value={reference} onChange={(event) => setReference(event.currentTarget.value)}
+                required placeholder="main, v1.2.3 o un commit" aria-describedby={learnMentat ? leavesId : undefined} />
+            </Field>
+          </div>
+          <div className="actions">
+            <button type="submit" data-testid={`repository-update-reference-submit-${snapshot.projectId}`} disabled={working || updating || !reference.trim()} aria-busy={busy === `reference:${reference.trim()}`}>Aggiorna a questo riferimento</button>
+            {choosing && !missing && <button type="button" className="ghost" data-testid={`repository-update-close-${snapshot.projectId}`} disabled={working} onClick={() => { setChoosing(false); setReference(''); setUrl(''); }}>Chiudi</button>}
+          </div>
         </form>
       )}
       <RepositoryExclusionsEditor key={source.snapshot.snapshotId} projectId={snapshot.projectId}
-        excludedPaths={source.excludedPaths ?? []} disabled={busy || updating}
+        excludedPaths={source.excludedPaths ?? []} disabled={working || updating} applying={busy === 'exclusions'}
         onApply={(excludedPaths) => void run({ excludedPaths })} />
-      {updating &&
-        <button type="button" data-testid={`repository-update-cancel-${snapshot.projectId}`} disabled={busy} onClick={() => void run({ cancel: true })}>Annulla</button>}
       {source.snapshot.changeReport && <RepositoryReferenceReport key={source.snapshot.snapshotId}
         projectId={snapshot.projectId} client={client} current={source.snapshot.changeReport} />}
       {error && <p role="alert">{error}</p>}
@@ -135,17 +151,24 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
   );
 }
 
-function RepositoryExclusionsEditor({ projectId, excludedPaths, disabled, onApply }: {
-  projectId: string; excludedPaths: readonly string[]; disabled: boolean; onApply: (paths: string[]) => void;
+function RepositoryExclusionsEditor({ projectId, excludedPaths, disabled, applying, onApply }: {
+  projectId: string; excludedPaths: readonly string[]; disabled: boolean; applying: boolean; onApply: (paths: string[]) => void;
 }) {
   const [draft, setDraft] = useState(excludedPaths.join('\n'));
   const id = `repository-exclusions-${useId()}`;
   const paths = [...new Set(draft.split(/\r?\n/).filter(Boolean))];
   const unchanged = paths.length === excludedPaths.length && paths.every((path) => excludedPaths.includes(path));
-  return <form onSubmit={(event) => { event.preventDefault(); if (!disabled && !unchanged) onApply(paths); }}>
-    <label htmlFor={id}>Percorsi da escludere</label>
-    <p id={`${id}-hint`}>Un percorso relativo per riga. Applica reimporta il commit corrente, senza chiederti di riconfermare il codice.</p>
-    <textarea id={id} data-testid={`repository-exclusions-${projectId}`} aria-describedby={`${id}-hint`} rows={4} value={draft} disabled={disabled} onChange={(event) => setDraft(event.currentTarget.value)} />
-    <button type="submit" data-testid={`repository-exclusions-apply-${projectId}`} disabled={disabled || unchanged}>Applica</button>
+  const hint = 'Un percorso relativo per riga. Applica reimporta il commit corrente, senza chiederti di riconfermare il codice.';
+  return <form className="repo-exclusions" onSubmit={(event) => { event.preventDefault(); if (!disabled && !unchanged) onApply(paths); }}>
+    <Field id={id} label="Percorsi da escludere" hint={hint}>
+      <textarea id={id} data-testid={`repository-exclusions-${projectId}`} className="repo-exclusions-input" aria-describedby={fieldHintIds(id, { hint })} rows={3} value={draft} disabled={disabled}
+        placeholder={'node_modules\nvendor/'} spellCheck={false} onChange={(event) => setDraft(event.currentTarget.value)} />
+    </Field>
+    <div className="actions">
+      <button type="submit" className="secondary" data-testid={`repository-exclusions-apply-${projectId}`} disabled={disabled || unchanged} aria-busy={applying}>Applica</button>
+      <span className="repo-exclusions-meta">{unchanged
+        ? (excludedPaths.length === 0 ? 'Nessun percorso escluso.' : excludedPaths.length === 1 ? '1 percorso escluso.' : `${excludedPaths.length} percorsi esclusi.`)
+        : 'Modifiche da applicare.'}</span>
+    </div>
   </form>;
 }

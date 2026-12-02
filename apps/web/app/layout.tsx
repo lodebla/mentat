@@ -1,6 +1,12 @@
 import type { Metadata } from 'next';
+import localFont from 'next/font/local';
 import { cookies, headers } from 'next/headers';
 import './styles.css';
+import './styles/workspace.css';
+import './styles/study.css';
+import './styles/panels.css';
+import './styles/settings.css';
+import './styles/admin.css';
 import { AccountNotices } from './account-notices';
 import { AppShell, type ShellAccount, type ShellProject } from './app-shell';
 import { THEME_COOKIE, type ThemeChoice } from './theme-switch';
@@ -8,6 +14,17 @@ import { Icon } from './icons';
 import { authenticatedSession } from '../src/lib/auth';
 import { listProjectSummaries } from '../src/lib/projects';
 import { getRuntime } from '../src/lib/runtime';
+
+// Mona Sans (SIL OFL 1.1, fonts/OFL-mona-sans.txt), self-hosted: the LAN instance never reaches a font host.
+const mona = localFont({
+  src: [
+    { path: './fonts/mona-sans-latin-wght-normal.woff2', style: 'normal', weight: '200 900' },
+    { path: './fonts/mona-sans-latin-wght-italic.woff2', style: 'italic', weight: '200 900' },
+  ],
+  variable: '--font-mona',
+  display: 'swap',
+  fallback: ['Segoe UI', 'system-ui', 'sans-serif'],
+});
 
 // Per-request CSP nonces must also cover Next's inline hydration scripts.
 export const dynamic = 'force-dynamic';
@@ -38,12 +55,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const theme: ThemeChoice = stored === 'light' || stored === 'dark' ? stored : 'system';
   const shell = await shellState();
   return (
-    <html lang="it" data-theme={theme === 'system' ? undefined : theme}>
+    <html lang="it" data-theme={theme === 'system' ? undefined : theme} className={mona.variable}>
       <body>
         <AccountNotices />
         {shell
           ? <AppShell account={shell.account} projects={shell.projects} theme={theme}>{children}</AppShell>
-          : <div className="auth-shell"><p className="auth-wordmark"><Icon name="mark" />Mentat</p>{children}</div>}
+          : <div className="auth-shell"><p className="auth-wordmark"><Icon name="mark" size={20} />Mentat</p>{children}</div>}
       </body>
     </html>
   );

@@ -80,34 +80,47 @@ export function ProgressComparisonPanel({ projectId, topic }: { projectId: strin
     }
   }
 
+  const input = (field: Field, label: string) => (
+    <div className="field" key={field}>
+      <label htmlFor={`progress-comparison-${field}-${projectId}`}>{label} (AAAA-MM-GG)</label>
+      <input id={`progress-comparison-${field}-${projectId}`} data-testid={`progress-comparison-${field}-${projectId}`} type="text" inputMode="numeric"
+        autoComplete="off" size={10} maxLength={10} placeholder="AAAA-MM-GG" value={values[field]}
+        onChange={(event) => { const value = event.target.value; setValues((current) => ({ ...current, [field]: value })); }} />
+    </div>
+  );
+
   return (
-    <section aria-label={`Confronto fra periodi per ${topic}`} data-testid={`progress-comparison-${projectId}`}>
-      <h4>Confronto fra periodi</h4>
-      <p>Due periodi tuoi, ciascuno letto con le versioni, le revisioni e i denominatori che aveva. Date in UTC.</p>
-      <form onSubmit={(event) => void compare(event)}>
-        {FIELDS.map(([field, label]) => (
-          <p key={field}>
-            <label htmlFor={`progress-comparison-${field}-${projectId}`}>{label} (AAAA-MM-GG)</label>{' '}
-            <input id={`progress-comparison-${field}-${projectId}`} data-testid={`progress-comparison-${field}-${projectId}`} type="text" inputMode="numeric"
-              autoComplete="off" size={10} maxLength={10} placeholder="AAAA-MM-GG" value={values[field]}
-              onChange={(event) => { const value = event.target.value; setValues((current) => ({ ...current, [field]: value })); }} />
-          </p>
-        ))}
-        <button type="submit" data-testid={`progress-compare-${projectId}`} aria-disabled={busy}>Confronta</button>
+    <section className="comparison" aria-label={`Confronto fra periodi per ${topic}`} data-testid={`progress-comparison-${projectId}`}>
+      {/* The reading's in-page index leads here: same id scheme as `readingAnchor` in progress-reading.tsx. */}
+      <h4 id={`reading-${projectId}-confronto`} tabIndex={-1}>Confronto fra periodi</h4>
+      <p className="reading-lede">Due periodi tuoi, ciascuno letto con le versioni, le revisioni e i denominatori che aveva. Date in UTC.</p>
+      <form className="comparison-form" onSubmit={(event) => void compare(event)}>
+        <fieldset className="comparison-period">
+          <legend>Primo periodo</legend>
+          {FIELDS.slice(0, 2).map(([field, label]) => input(field, label))}
+        </fieldset>
+        <fieldset className="comparison-period">
+          <legend>Secondo periodo</legend>
+          {FIELDS.slice(2).map(([field, label]) => input(field, label))}
+        </fieldset>
+        <div className="actions">
+          <button type="submit" className="primary" data-testid={`progress-compare-${projectId}`} aria-disabled={busy} aria-busy={busy}>Confronta</button>
+        </div>
       </form>
       <p role="status">{status}</p>
       {comparison && (
-        <>
-          <p>{comparison.interpretation}</p>
-          <ul aria-label="Velocità e ricordo per periodo">
+        <div className="comparison-result">
+          <p className="reading-lede">{comparison.interpretation}</p>
+          <ul className="reading-list" aria-label="Velocità e ricordo per periodo">
             <li>{togetherWords('Primo', comparison.first)}</li>
             <li>{togetherWords('Secondo', comparison.second)}</li>
           </ul>
-          <ul aria-label="Differenze che limitano il confronto">
+          <p className="reading-caption">Cosa limita il confronto</p>
+          <ul className="reading-list" aria-label="Differenze che limitano il confronto">
             {comparison.comparability.differences.length === 0 && <li>Nessuna: stesso dominio, stesse revisioni e livelli, stesso perimetro, stessi tipi di esercizio e versioni.</li>}
             {comparison.comparability.differences.map((difference) => <li key={difference.dimension}>{difference.text}</li>)}
           </ul>
-        </>
+        </div>
       )}
     </section>
   );

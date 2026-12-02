@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { openProject, openTab } from '../../packages/testing/src/browser';
 
 const itemFor = (itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: `Domanda ${itemId}: quale join conserva tutte le righe a sinistra?`, options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 45, version: 1, status: 'draft' });
 
@@ -76,6 +77,8 @@ test('the learner reads Esperienza, Reviewer, Affidabilità and the waits of a p
     const turnEnd = (await read()).performance.latencies.find(({ phase }) => phase === 'tutor_turn_end')!;
 
     await page.reload();
+    await openProject(page, 'SQL dashboard', 'Progressi');
+    await openTab(page, 'Esperienza e affidabilità');
     const panel = page.getByTestId(`personal-dashboard-${projectId}`);
     await expect(panel).toBeVisible();
     await expect(page.getByTestId('dashboard-experience')).toContainText('Risposte del Tutor che hai fermato: 0.');
@@ -140,6 +143,9 @@ test('the learner reads Esperienza, Reviewer, Affidabilità and the waits of a p
     // An archived project is read only: no invitation to retry.
     await page.route(dashboardUrl, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...fixture, projects: [{ projectId, topic: 'SQL dashboard', archived: true }] }) }));
     await page.reload();
+    // «vai al nodo» moved the view to «Percorso» (#project-<id>): the dashboard is back in «Progressi».
+    await openTab(page, 'Progressi');
+    await openTab(page, 'Esperienza e affidabilità');
     await expect(page.getByTestId(`personal-dashboard-${projectId}`)).toContainText('Progetto archiviato: in sola lettura, nulla si può riprovare.');
     await expect(page.getByTestId('dashboard-unresolved')).not.toContainText('Puoi riprovare');
     await page.unroute(dashboardUrl);

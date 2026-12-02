@@ -18,7 +18,7 @@ test('an already open dashboard removes an archived project', async ({ page }) =
   const response = page.waitForResponse((item) => new URL(item.url()).pathname === '/api/projects' && item.request().method() === 'POST');
   await page.getByTestId('create-project').click();
   const receipt = await (await response).json() as { projectId: string };
-  const project = page.getByRole('listitem').filter({ hasText: 'Archivio in diretta' });
+  const project = page.getByTestId(`project-workspace-${receipt.projectId}`);
   await expect(project).toContainText('Pronto');
   const archive = await page.request.post(`/api/projects/${receipt.projectId}/commands/archive`, {
     data: { commandId: newCommandId() },

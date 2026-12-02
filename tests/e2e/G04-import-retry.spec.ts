@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openTab } from '../../packages/testing/src/browser';
 
 test('a failed repository import offers a retry without creating a source', async ({ page }) => {
   const token = process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
@@ -15,6 +16,7 @@ test('a failed repository import offers a retry without creating a source', asyn
   await page.getByLabel('Cosa ti aspetti di sapere?').fill('La struttura');
   await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Leggere il codice');
   await page.getByTestId('create-project').click();
+  await openTab(page, 'Repository');
   const repository = page.getByRole('region', { name: 'Repository Git per Repository non disponibile' });
   await expect(repository).toBeVisible();
   await repository.getByLabel('URL HTTPS del repository').fill('https://127.0.0.1/repository.git');

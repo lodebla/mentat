@@ -134,6 +134,20 @@ export const ModelConfigurationSnapshotSchema = Type.Object(
 
 export const ModelConfigurationListSchema = Type.Array(ModelConfigurationSnapshotSchema);
 
+/** The models a provider lists for an access mode (pi-ai catalogs), offered by the admin model picker; prices in USD per 1M tokens. */
+export const ModelCatalogSchema = Type.Array(Type.Object({
+  provider: Type.Union([Type.Literal('openai'), Type.Literal('anthropic')]),
+  accessMode: Type.Union([Type.Literal('api_key'), Type.Literal('subscription')]),
+  models: Type.Array(Type.Object({
+    id: Type.String({ minLength: 1, maxLength: 160 }),
+    name: Type.String({ minLength: 1 }),
+    reasoning: Type.Boolean(),
+    contextWindow: Type.Integer({ minimum: 0 }),
+    inputPerMTok: Type.Optional(Type.Number({ minimum: 0 })),
+    outputPerMTok: Type.Optional(Type.Number({ minimum: 0 })),
+  }, { additionalProperties: false })),
+}, { additionalProperties: false }));
+
 export const ModelVerificationRequestSchema = Type.Object(
   {
     role: ProviderRoleSchema,
@@ -326,6 +340,7 @@ export type ModelConfigurationReceipt = Static<typeof ModelConfigurationReceiptS
 export type ModelVerificationRequest = Static<typeof ModelVerificationRequestSchema>;
 export type ModelConfigurationSnapshot = Static<typeof ModelConfigurationSnapshotSchema>;
 export type ModelConfigurationList = Static<typeof ModelConfigurationListSchema>;
+export type ModelCatalog = Static<typeof ModelCatalogSchema>;
 export type ModelVerificationReceipt = Static<typeof ModelVerificationReceiptSchema>;
 export type ProviderAttemptSnapshot = Static<typeof ProviderAttemptSnapshotSchema>;
 export type ModelVerificationSnapshot = Static<typeof ModelVerificationSnapshotSchema>;

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
+import { openTab } from '../../packages/testing/src/browser';
 
 let directory: string;
 let server: Server;
@@ -105,6 +106,7 @@ test('does not start the import from a reference choice while the provider discl
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('La struttura');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Leggere il codice');
     await page.getByTestId('create-project').click();
+    await openTab(page, 'Repository');
     const repository = page.getByRole('region', { name: 'Repository Git per Scelta del riferimento' });
     await repository.getByLabel('URL HTTPS del repository').fill(`https://127.0.0.1:${port}/repository.git`);
     await repository.getByRole('button', { name: 'Importa repository' }).click();

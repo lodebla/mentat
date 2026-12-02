@@ -1,4 +1,21 @@
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
+
+/**
+ * Shows a project from the sidebar of the home page (only one project is shown at a time) and waits for its heading; with a tab name,
+ * also opens that tab of the project workspace («Percorso», «Ripasso», «Progressi», «Obiettivi», «Repository», «Sessioni»).
+ */
+export async function openProject(page: Page, topic: string, tab?: string): Promise<void> {
+  await page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: topic, exact: true }).click();
+  await expect(page.getByRole('heading', { level: 2, name: topic, exact: true })).toBeVisible();
+  if (tab !== undefined) await openTab(page, tab);
+}
+
+/** Opens a tab of the project already shown and waits until it is selected; the tab lands in the address, so a reload keeps it. */
+export async function openTab(page: Page, tab: string): Promise<void> {
+  const control = page.getByRole('tab', { name: tab, exact: true });
+  await control.click();
+  await expect(control).toHaveAttribute('aria-selected', 'true');
+}
 
 /**
  * Tab only, as a keyboard user: moves the focus to the target (an element with this test id, or a locator) or fails after a whole round

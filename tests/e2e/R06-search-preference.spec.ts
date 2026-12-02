@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openTab } from '../../packages/testing/src/browser';
 
 test('a learner saves the cross-project search preference', async ({ page }) => {
   const code = process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
@@ -33,7 +34,9 @@ test('a learner saves the cross-project search preference', async ({ page }) => 
   await expect(information.getByText('Patch pendenti: nessuna.')).toBeVisible();
   // I03: history and current mastery live in the personal reading; the information box no longer declares them unavailable.
   await expect(information.getByText(/Progresso storico e padronanza corrente/)).toHaveCount(0);
+  await openTab(page, 'Progressi');
   await expect(page.getByRole('region', { name: 'Lettura personale per SQL' })).toBeVisible();
+  await openTab(page, 'Percorso');
   await expect(information.getByText('Memoria e piano di review: non ancora disponibili.')).toBeVisible();
   await checkbox.click();
   await expect(checkbox).toBeChecked();

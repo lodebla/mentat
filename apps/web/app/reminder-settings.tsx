@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AdminDiagnostics, PushConfiguration, ReminderChannel, ReminderPreferencesView } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
+import { Badge, Callout, Card } from './ui';
+import { Icon } from './icons';
+import { Feedback, failed, ok, type Notice } from './settings-kit';
 
 export const channelLabels: Record<ReminderChannel, string> = { email: 'Email', push: 'Notifica push' };
 
@@ -35,7 +38,7 @@ function PushChannelControl({ client, push, onChange }: {
 }) {
   const [configuration, setConfiguration] = useState<PushConfiguration | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -58,12 +61,12 @@ function PushChannelControl({ client, push, onChange }: {
   async function enable() {
     if (!configuration?.publicKey) return;
     setBusy(true);
-    setMessage('');
+    setNotice(null);
     try {
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') {
         await record(permission, null);
-        setMessage(permission === 'denied' ? 'Permesso negato: nessuna notifica push.' : 'Permesso non concesso: nessuna notifica push.');
+        setNotice(ok(permission === 'denied' ? 'Permesso negato: nessuna notifica push.' : 'Permesso non concesso: nessuna notifica push.'));
         return;
       }
       let subscription: PushSubscription;
@@ -73,13 +76,13 @@ function PushChannelControl({ client, push, onChange }: {
         subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: applicationServerKey(configuration.publicKey) });
       } catch {
         await record('granted', null);
-        setMessage('Il browser non è riuscito ad attivare le notifiche push.');
+        setNotice(failed('Il browser non è riuscito ad attivare le notifiche push.'));
         return;
       }
       await record('granted', subscription.toJSON());
-      setMessage('Notifiche push attive su questo browser.');
+      setNotice(ok('Notifiche push attive su questo browser.'));
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile salvare le notifiche push.');
+      setNotice(failed(error instanceof MentatApiError ? error.message : 'Impossibile salvare le notifiche push.'));
     } finally {
       setBusy(false);
     }
@@ -87,36 +90,46 @@ function PushChannelControl({ client, push, onChange }: {
 
   async function disable() {
     setBusy(true);
-    setMessage('');
+    setNotice(null);
     try {
       const registration = await navigator.serviceWorker.getRegistration('/push-worker.js');
       await (await registration?.pushManager.getSubscription())?.unsubscribe();
       await record(Notification.permission, null);
-      setMessage('Notifiche push disattivate.');
+      setNotice(ok('Notifiche push disattivate.'));
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile disattivare le notifiche push.');
+      setNotice(failed(error instanceof MentatApiError ? error.message : 'Impossibile disattivare le notifiche push.'));
     } finally {
       setBusy(false);
     }
   }
 
   if (!configuration) return null;
+  const usable = configuration.available && pushSupported();
   return (
-    <div role="group" aria-label="Notifiche push">
-      {!configuration.available && <p>Notifiche push non configurate in questa istanza.</p>}
-      {configuration.available && !pushSupported() && <p>Questo browser non supporta le notifiche push.</p>}
-      {configuration.available && pushSupported() && (push.subscribed ? (
-        <>
-          <p>Notifiche push attive per il tuo account.</p>
-          <button type="button" data-testid="reminder-push-disable" disabled={busy} onClick={() => void disable()}>Disattiva le notifiche push</button>
-        </>
-      ) : (
-        <>
-          {push.permission === 'denied' && <p>Hai negato il permesso delle notifiche: puoi concederlo dalle impostazioni del browser.</p>}
-          <button type="button" data-testid="reminder-push-enable" disabled={busy} onClick={() => void enable()}>Attiva le notifiche push</button>
-        </>
-      ))}
-      <p role="status">{message}</p>
+    <div role="group" aria-label="Notifiche push" className="push-control">
+      <div className="push-control-head">
+        <span className="settings-row-icon"><Icon name="bell" /></span>
+        <div className="row-main">
+          <span className="row-title">Notifiche push su questo browser</span>
+          {!configuration.available && <span className="row-meta">Notifiche push non configurate in questa istanza.</span>}
+          {configuration.available && !pushSupported() && <span className="row-meta">Questo browser non supporta le notifiche push.</span>}
+          {usable && push.subscribed && <span className="row-meta">Notifiche push attive per il tuo account.</span>}
+          {usable && !push.subscribed && push.permission === 'denied' && (
+            <span className="row-meta">Hai negato il permesso delle notifiche: puoi concederlo dalle impostazioni del browser.</span>
+          )}
+        </div>
+        {usable && (push.subscribed
+          ? <Badge tone="success" dot>Attive</Badge>
+          : <Badge tone={push.permission === 'denied' ? 'warning' : 'neutral'}>{push.permission === 'denied' ? 'Permesso negato' : 'Non attive'}</Badge>)}
+        {usable && (
+          <div className="row-actions">
+            {push.subscribed
+              ? <button type="button" className="small" data-testid="reminder-push-disable" disabled={busy} aria-busy={busy} onClick={() => void disable()}>Disattiva le notifiche push</button>
+              : <button type="button" className="small" data-testid="reminder-push-enable" disabled={busy} aria-busy={busy} onClick={() => void enable()}>Attiva le notifiche push</button>}
+          </div>
+        )}
+      </div>
+      <Feedback notice={notice} />
     </div>
   );
 }
@@ -131,7 +144,7 @@ export function ReminderSettings({ client }: { client: MentatClient }) {
   const [channel, setChannel] = useState<ReminderChannel | null>(null);
   const [localTime, setLocalTime] = useState('09:00');
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState<Notice | null>(null);
   const pending = useRef<{ readonly key: string; readonly commandId: string } | null>(null);
 
   function adopt(view: ReminderPreferencesView) {
@@ -145,7 +158,7 @@ export function ReminderSettings({ client }: { client: MentatClient }) {
     let active = true;
     client.getReminderPreferences()
       .then((view) => { if (active) adopt(view); })
-      .catch(() => { if (active) setMessage('Le preferenze del promemoria non sono disponibili.'); });
+      .catch(() => { if (active) setNotice(failed('Le preferenze del promemoria non sono disponibili.')); });
     return () => { active = false; };
   }, [client]);
 
@@ -159,76 +172,100 @@ export function ReminderSettings({ client }: { client: MentatClient }) {
     const commandId = pending.current?.key === key ? pending.current.commandId : newCommandId();
     pending.current = { key, commandId };
     setBusy(true);
-    setMessage('');
+    setNotice(null);
     try {
       await client.setReminderPreferences({ commandId, ...input });
       pending.current = null;
       adopt(await client.getReminderPreferences());
-      setMessage(enabled ? `Promemoria attivo alle ${localTime} (${timeZone}) via ${channelLabels[channel ?? 'email'].toLowerCase()}.` : 'Promemoria disattivato.');
+      setNotice(ok(enabled ? `Promemoria attivo alle ${localTime} (${timeZone}) via ${channelLabels[channel ?? 'email'].toLowerCase()}.` : 'Promemoria disattivato.'));
     } catch (error) {
       pending.current = null;
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile salvare il promemoria.');
+      setNotice(failed(error instanceof MentatApiError ? error.message : 'Impossibile salvare il promemoria.'));
     } finally {
       setBusy(false);
     }
   }
 
-  if (!preferences) return <section aria-label="Promemoria delle review"><h2>Promemoria delle review</h2><p role="status">{message || 'Caricamento…'}</p></section>;
+  const description = 'Facoltativo: al massimo una volta al giorno, solo con review in scadenza, sul canale che scegli. Riceverlo non conta come studio.';
+  if (!preferences) {
+    return (
+      <Card title="Promemoria delle review" label="Promemoria delle review" description={description}>
+        {notice ? <Feedback notice={notice} /> : <p role="status" className="muted">Caricamento…</p>}
+      </Card>
+    );
+  }
   const available = preferences.availableChannels;
+  const saved = preferences.enabled && preferences.channel
+    ? <Badge tone="success" dot>Attivo alle {preferences.localTime} · {channelLabels[preferences.channel].toLowerCase()}</Badge>
+    : <Badge>Disattivato</Badge>;
   return (
-    <section aria-label="Promemoria delle review">
-      <h2>Promemoria delle review</h2>
-      <p>Facoltativo: arriva al massimo una volta al giorno, solo se ci sono review in scadenza, sul solo canale che scegli. Riceverlo non conta come studio.</p>
+    <Card title="Promemoria delle review" label="Promemoria delle review" description={description} actions={saved}>
       {available.length === 0 && (
-        <p>Nessun canale disponibile: l’istanza non ha un servizio email o push configurato per il tuo account. Lo studio funziona comunque.</p>
+        <Callout tone="neutral">
+          <p>Nessun canale disponibile: l’istanza non ha un servizio email o push configurato per il tuo account. Lo studio funziona comunque.</p>
+        </Callout>
       )}
-      <PushChannelControl client={client} push={preferences.push} onChange={async () => adopt(await client.getReminderPreferences())} />
-      <form onSubmit={(event) => void save(event)}>
-        <label>
-          <input type="checkbox" data-testid="reminder-enabled" checked={enabled} disabled={busy || (available.length === 0 && !enabled)} onChange={(event) => setEnabled(event.target.checked)} />
-          Ricordamelo alle
-        </label>
-        <label htmlFor="reminder-time">Ora del promemoria</label>
-        <input id="reminder-time" data-testid="reminder-time" type="time" value={localTime} required disabled={busy || !enabled} onChange={(event) => setLocalTime(event.target.value)} />
-        <fieldset disabled={busy || !enabled}>
+      {preferences.enabled && preferences.delivery.state === 'stopped_until_study' && (
+        <Callout tone="warning"><p>I promemoria sono in pausa: ripartono dopo la tua prossima attività di studio.</p></Callout>
+      )}
+      <form className="settings-form reminder-form" onSubmit={(event) => void save(event)}>
+        <div className="reminder-when">
+          <label>
+            <input type="checkbox" className="switch" data-testid="reminder-enabled" checked={enabled} disabled={busy || (available.length === 0 && !enabled)}
+              onChange={(event) => setEnabled(event.target.checked)} />
+            Ricordamelo alle
+          </label>
+          <label htmlFor="reminder-time" className="visually-hidden">Ora del promemoria</label>
+          <input id="reminder-time" data-testid="reminder-time" type="time" value={localTime} required disabled={busy || !enabled} onChange={(event) => setLocalTime(event.target.value)} />
+        </div>
+        <fieldset className="choice-group" disabled={busy || !enabled}>
           <legend>Canale</legend>
           {(['email', 'push'] as const).map((option) => (
-            <label key={option}>
+            <label key={option} className="choice-option">
               <input type="radio" data-testid={`reminder-channel-${option}`} name="reminder-channel" value={option} checked={channel === option} disabled={!available.includes(option)}
                 onChange={() => setChannel(option)} />
               {channelLabels[option]}{available.includes(option) ? '' : ' (non disponibile)'}
             </label>
           ))}
         </fieldset>
-        <button type="submit" data-testid="reminder-save" disabled={busy || (enabled && (!channel || !available.includes(channel)))}>Salva il promemoria</button>
+        <div className="actions">
+          <button type="submit" data-testid="reminder-save" disabled={busy || (enabled && (!channel || !available.includes(channel)))} aria-busy={busy}>Salva il promemoria</button>
+        </div>
+        <Feedback notice={notice} />
       </form>
-      {preferences.enabled && preferences.delivery.state === 'stopped_until_study' && (
-        <p>I promemoria sono in pausa: ripartono dopo la tua prossima attività di studio.</p>
-      )}
-      <p role="status">{message}</p>
-    </section>
+      <PushChannelControl client={client} push={preferences.push} onChange={async () => adopt(await client.getReminderPreferences())} />
+    </Card>
   );
 }
 
 /** V06 Diagnostica for the administrator: whether the optional reminder services work, and why not. No learner data. */
 export function ReminderDiagnosticsPanel({ client }: { client: MentatClient }) {
   const [diagnostics, setDiagnostics] = useState<AdminDiagnostics | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failedToLoad, setFailedToLoad] = useState(false);
   useEffect(() => {
     let active = true;
     client.getAdminDiagnostics()
       .then((value) => { if (active) setDiagnostics(value); })
-      .catch(() => { if (active) setFailed(true); });
+      .catch(() => { if (active) setFailedToLoad(true); });
     return () => { active = false; };
   }, [client]);
+  const services = diagnostics ? [
+    { key: 'email', label: 'Promemoria via email', state: diagnostics.reminders.email },
+    { key: 'push', label: 'Promemoria push', state: diagnostics.reminders.push },
+  ] : [];
   return (
-    <section aria-labelledby="diagnostics-title">
+    <section aria-labelledby="diagnostics-title" className="reminder-diagnostics">
       <h2 id="diagnostics-title">Diagnostica</h2>
-      {failed && <p role="alert">La diagnostica non è disponibile.</p>}
+      {failedToLoad && <p role="alert">La diagnostica non è disponibile.</p>}
+      {!diagnostics && !failedToLoad && <p className="muted">Caricamento della diagnostica…</p>}
       {diagnostics && (
-        <ul>
-          <li>Promemoria via email: {diagnostics.reminders.email.available ? 'attivi' : `disattivati. ${diagnostics.reminders.email.reason ?? ''}`}</li>
-          <li>Promemoria push: {diagnostics.reminders.push.available ? 'attivi' : `disattivati. ${diagnostics.reminders.push.reason ?? ''}`}</li>
+        <ul className="list-rows">
+          {services.map(({ key, label, state }) => (
+            <li key={key}>
+              <span className="status-dot" data-status={state.available ? 'ready' : 'failed'} aria-hidden="true" />
+              <span className="row-main">{label}: {state.available ? 'attivi' : `disattivati. ${state.reason ?? ''}`}</span>
+            </li>
+          ))}
         </ul>
       )}
     </section>

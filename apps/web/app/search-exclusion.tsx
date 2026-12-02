@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import type { ProjectSnapshot, SetSearchExclusionRequest } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
+import { Spinner } from './ui';
 
 export function SearchExclusion({ snapshot, client, onReload }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
   const [busy, setBusy] = useState(false);
@@ -15,6 +16,7 @@ export function SearchExclusion({ snapshot, client, onReload }: { snapshot: Proj
     const command = previous?.excludeFromOtherProjectsSearch === exclude ? previous : { commandId: newCommandId(), excludeFromOtherProjectsSearch: exclude };
     pending.current = command;
     setBusy(true);
+    setMessage('');
     try {
       await client.setSearchExclusion(snapshot.projectId, command);
       onReload(await client.getProject(snapshot.projectId));
@@ -25,11 +27,16 @@ export function SearchExclusion({ snapshot, client, onReload }: { snapshot: Proj
     } finally { setBusy(false); }
   }
 
-  return <section aria-label={`Ricerca per ${snapshot.topic}`}>
-    <label>
-      <input type="checkbox" data-testid={`search-exclusion-${snapshot.projectId}`} checked={snapshot.excludeFromOtherProjectsSearch ?? false} disabled={busy} onChange={(event) => void save(event.currentTarget.checked)} />
-      Escludi dalla ricerca dagli altri progetti
-    </label>
-    <p aria-live="polite">{message}</p>
+  const hintId = `search-exclusion-hint-${snapshot.projectId}`;
+  return <section className="search-exclusion" aria-label={`Ricerca per ${snapshot.topic}`}>
+    <div className="search-exclusion-row">
+      <label className="search-exclusion-label">
+        <input type="checkbox" className="switch" data-testid={`search-exclusion-${snapshot.projectId}`} aria-describedby={hintId} checked={snapshot.excludeFromOtherProjectsSearch ?? false} disabled={busy} onChange={(event) => void save(event.currentTarget.checked)} />
+        Escludi dalla ricerca dagli altri progetti
+      </label>
+      {busy && <Spinner label="Salvataggio in corso" />}
+    </div>
+    <p className="search-exclusion-hint" id={hintId}>Le ricerche avviate dagli altri tuoi progetti non includeranno questo.</p>
+    <p role="status">{message}</p>
   </section>;
 }

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openTab } from '../../packages/testing/src/browser';
 
 test('an exhausted roadmap generation explains the failure and recovery', async ({ page }) => {
   const provider = createServer((_request, response) => {
@@ -57,6 +58,7 @@ test('an exhausted roadmap generation explains the failure and recovery', async 
     await editor.getByRole('button', { name: 'Chiedi prestazioni al Tutor' }).click();
     await expect(editor.getByText('Si è verificato un errore. Riprova o contatta l’amministratore.')).toBeVisible();
     await page.route('**/commands/import_repository', (route) => route.fulfill({ status: 500, json: unknown }));
+    await openTab(page, 'Repository');
     const repository = page.getByRole('region', { name: 'Repository Git per SQL' });
     await repository.getByLabel('URL HTTPS del repository').fill('https://example.test/repo.git');
     await repository.getByRole('button', { name: 'Importa repository' }).click();
@@ -68,6 +70,7 @@ test('an exhausted roadmap generation explains the failure and recovery', async 
       await route.fulfill({ response, json: snapshot });
     });
     await page.reload();
+    await openTab(page, 'Percorso');
     await expect(alert).toHaveText('Si è verificato un errore. Riprova o contatta l’amministratore.');
     await expect(page.getByText('unknown_internal_code')).toHaveCount(0);
   } finally {

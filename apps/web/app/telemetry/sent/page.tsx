@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { TelemetryDeletionRequestView, TelemetrySentView } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+import { Badge, Card, Disclosure, PageHeader, Stat } from '../../ui';
+import { Icon } from '../../icons';
+import { Feedback, failed, ok, type Notice } from '../../settings-kit';
 
 const LEVEL = { content: 'Contenuti', quality: 'Qualità' } as const;
 const ORIGIN = { learner: 'chiesta da te', targeted_erasure: 'cancellazione mirata', account_deletion: 'cancellazione dell’account' } as const;
@@ -27,8 +30,13 @@ function instant(iso: string): string {
 function DeletionRequest({ request }: { readonly request: TelemetryDeletionRequestView }) {
   return (
     <li>
-      Richiesta {request.requestId} del {instant(request.requestedAt)} ({ORIGIN[request.origin]}): {LOCAL[request.local]}; {REMOTE[request.remote]}.
-      {request.copyIds.length > 0 && <> Identificativi: {request.copyIds.join(', ')}.</>}
+      <span className="settings-row-icon"><Icon name="trash" /></span>
+      <div className="row-main">
+        <span className="row-title">Richiesta <code>{request.requestId}</code></span>
+        <span className="row-meta">Del {instant(request.requestedAt)} ({ORIGIN[request.origin]}): {LOCAL[request.local]}; {REMOTE[request.remote]}.</span>
+        {request.copyIds.length > 0 && <span className="row-meta sent-ids">Identificativi: {request.copyIds.join(', ')}.</span>}
+      </div>
+      <Badge tone={request.local === 'removed' ? 'success' : 'warning'}>{request.local === 'removed' ? 'Copie locali rimosse' : 'In corso'}</Badge>
     </li>
   );
 }
@@ -40,15 +48,16 @@ function DeletionRequest({ request }: { readonly request: TelemetryDeletionReque
 export default function TelemetrySentPage() {
   const client = useMemo(() => new MentatClient(), []);
   const [view, setView] = useState<TelemetrySentView | null>(null);
-  const [message, setMessage] = useState('Caricamento dei dati inviati…');
+  const [loadNotice, setLoadNotice] = useState<Notice | null>(ok('Caricamento dei dati inviati…'));
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
       setView(await client.getTelemetrySent());
-      setMessage('');
+      setLoadNotice(null);
     } catch (error) {
-      setMessage(error instanceof MentatApiError && error.status === 401 ? 'Accedi per vedere i dati inviati.' : 'I dati inviati non sono disponibili.');
+      setLoadNotice(failed(error instanceof MentatApiError && error.status === 401 ? 'Accedi per vedere i dati inviati.' : 'I dati inviati non sono disponibili.'));
     }
   }, [client]);
 
@@ -64,69 +73,95 @@ export default function TelemetrySentPage() {
 
   async function requestDeletion() {
     setBusy(true);
-    setMessage('Invio della richiesta di cancellazione…');
+    setNotice(null);
     try {
       await client.requestTelemetryDeletion({ commandId: newCommandId() });
-      setMessage('Richiesta registrata. Lo stato si aggiorna qui sotto.');
+      setNotice(ok('Richiesta registrata. Lo stato si aggiorna qui sotto.'));
       await load();
     } catch {
-      setMessage('La richiesta non è stata registrata. Riprova.');
+      setNotice(failed('La richiesta non è stata registrata. Riprova.'));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <main>
-      <h1>Dati inviati</h1>
-      <p>
-        Qui vedi le copie telemetriche del tuo account, distinte dagli originali, che restano con l’account. Ogni copia scade 90 giorni dopo la
-        raccolta. I report Qualità sono aggregati dell’istanza, con i dati di più learner insieme e nessun valore tuo: vedi solo che un report è
-        partito in un periodo a cui hai contribuito. Una richiesta di cancellazione non li cancella: i report aggregati già partiti scadono 90
-        giorni dopo la raccolta, e i tuoi fatti Qualità non ancora inviati non partono più.
-      </p>
+    <main className="telemetry-sent-page">
+      <PageHeader
+        title="Dati inviati"
+        icon="archive"
+        description="Le copie telemetriche del tuo account: cosa è partito, cosa no, e le richieste di cancellazione."
+        actions={<a className="settings-link" href="/telemetry" data-testid="telemetry-sent-preferences"><Icon name="shield" />Preferenze telemetriche</a>}
+      />
+      <Disclosure summary="Come leggere questa pagina">
+        <p>
+          Qui vedi le copie telemetriche del tuo account, distinte dagli originali, che restano con l’account. Ogni copia scade 90 giorni dopo la
+          raccolta. I report Qualità sono aggregati dell’istanza, con i dati di più learner insieme e nessun valore tuo: vedi solo che un report è
+          partito in un periodo a cui hai contribuito. Una richiesta di cancellazione non li cancella: i report aggregati già partiti scadono 90
+          giorni dopo la raccolta, e i tuoi fatti Qualità non ancora inviati non partono più.
+        </p>
+      </Disclosure>
+      {loadNotice?.tone === 'alert' ? <Feedback notice={loadNotice} /> : loadNotice && <p role="status" className="muted">{loadNotice.text}</p>}
       {view && (
         <>
-          <p>Il tuo identificativo pseudonimo: {view.subject ?? 'nessuno, nulla è mai stato preparato'}.</p>
-          <section aria-labelledby="telemetry-sent-heading">
-            <h2 id="telemetry-sent-heading">Inviati</h2>
-            <p>{view.sent.length < view.totals.sent ? `I più recenti ${view.sent.length} di ${view.totals.sent}.` : `${view.totals.sent} invii non ancora scaduti.`}</p>
-            <ul>
-              {view.sent.map((entry) => (
-                <li key={entry.copyId ?? entry.reportId}>
-                  {LEVEL[entry.level]} {entry.copyId ?? entry.reportId}: inviato il {instant(entry.sentAt)} a {entry.destination ?? 'destinazione non registrata'},
-                  periodo {instant(entry.period.from)} – {instant(entry.period.to)}, raccolto il {instant(entry.collectedAt)}, scade il {instant(entry.expiresAt)}
-                  {entry.status === 'deletion_requested' ? '; cancellazione chiesta' : ''}.
-                </li>
-              ))}
-            </ul>
-          </section>
-          <section aria-labelledby="telemetry-not-sent-heading">
-            <h2 id="telemetry-not-sent-heading">Preparati o mai inviati</h2>
-            <p>{view.notSent.length < view.totals.notSent ? `I più recenti ${view.notSent.length} di ${view.totals.notSent}.` : `${view.totals.notSent} copie non inviate.`}</p>
-            <ul>
-              {view.notSent.map((entry) => (
-                <li key={entry.copyId}>
-                  {LEVEL[entry.level]} {entry.copyId}: {NOT_SENT[entry.status]}; raccolto il {instant(entry.collectedAt)}, scade il {instant(entry.expiresAt)}.
-                </li>
-              ))}
-            </ul>
-          </section>
-          <section aria-labelledby="telemetry-deletions-heading">
-            <h2 id="telemetry-deletions-heading">Richieste di cancellazione</h2>
-            <p>
-              La richiesta rimuove le copie telemetriche Contenuti locali e chiede al servizio di raccolta di cancellare quelle inviate o con esito
-              incerto, solo tramite identificativi pseudonimi. Senza un servizio che la confermi, la cancellazione remota resta non confermata.
-            </p>
-            {view.deletionRequests.length === 0 ? <p>Nessuna richiesta.</p> : (
-              <ul>{view.deletionRequests.map((request) => <DeletionRequest key={request.requestId} request={request} />)}</ul>
+          <div className="stat-grid">
+            <Stat label="Inviati, non scaduti" value={view.totals.sent} />
+            <Stat label="Non inviati" value={view.totals.notSent} />
+            <Stat label="Cancellazioni chieste" value={view.deletionRequests.length} />
+          </div>
+          <p className="sent-subject">Il tuo identificativo pseudonimo: <code>{view.subject ?? 'nessuno, nulla è mai stato preparato'}</code>.</p>
+          <Card title="Inviati" headingId="telemetry-sent-heading"
+            description={view.sent.length < view.totals.sent ? `I più recenti ${view.sent.length} di ${view.totals.sent}.` : `${view.totals.sent} invii non ancora scaduti.`}>
+            {view.sent.length > 0 && (
+              <ul className="list-rows">
+                {view.sent.map((entry) => (
+                  <li key={entry.copyId ?? entry.reportId}>
+                    <div className="row-main">
+                      <span className="row-title">{LEVEL[entry.level]} <code>{entry.copyId ?? entry.reportId}</code></span>
+                      <span className="row-meta">
+                        Inviato il {instant(entry.sentAt)} a {entry.destination ?? 'destinazione non registrata'}, periodo {instant(entry.period.from)} – {instant(entry.period.to)},
+                        raccolto il {instant(entry.collectedAt)}, scade il {instant(entry.expiresAt)}.
+                      </span>
+                    </div>
+                    {entry.status === 'deletion_requested' && <Badge tone="warning">Cancellazione chiesta</Badge>}
+                  </li>
+                ))}
+              </ul>
             )}
-            <button type="button" data-testid="telemetry-sent-request-deletion" onClick={() => void requestDeletion()} disabled={busy}>Chiedi la cancellazione</button>
-          </section>
+          </Card>
+          <Card title="Preparati o mai inviati" headingId="telemetry-not-sent-heading"
+            description={view.notSent.length < view.totals.notSent ? `I più recenti ${view.notSent.length} di ${view.totals.notSent}.` : `${view.totals.notSent} copie non inviate.`}>
+            {view.notSent.length > 0 && (
+              <ul className="list-rows">
+                {view.notSent.map((entry) => (
+                  <li key={entry.copyId}>
+                    <div className="row-main">
+                      <span className="row-title">{LEVEL[entry.level]} <code>{entry.copyId}</code></span>
+                      <span className="row-meta">Raccolto il {instant(entry.collectedAt)}, scade il {instant(entry.expiresAt)}.</span>
+                    </div>
+                    <Badge tone={entry.status === 'uncertain' ? 'warning' : 'neutral'}>{NOT_SENT[entry.status]}</Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+          <Card title="Richieste di cancellazione" headingId="telemetry-deletions-heading"
+            description="Rimuove le copie Contenuti locali e chiede al servizio di raccolta di cancellare quelle inviate o incerte."
+            actions={(
+              <button type="button" className="danger" data-testid="telemetry-sent-request-deletion" onClick={() => void requestDeletion()} disabled={busy} aria-busy={busy}>
+                Chiedi la cancellazione
+              </button>
+            )}>
+            <Feedback notice={notice} />
+            {view.deletionRequests.length === 0 ? <p className="muted">Nessuna richiesta.</p> : (
+              <ul className="list-rows">{view.deletionRequests.map((request) => <DeletionRequest key={request.requestId} request={request} />)}</ul>
+            )}
+            <p className="field-hint settings-gap">
+              La richiesta passa solo tramite identificativi pseudonimi. Senza un servizio che la confermi, la cancellazione remota resta non confermata.
+            </p>
+          </Card>
         </>
       )}
-      <p role="status" aria-live="polite">{message}</p>
-      <a href="/telemetry" data-testid="telemetry-sent-preferences">Preferenze telemetriche</a>
     </main>
   );
 }

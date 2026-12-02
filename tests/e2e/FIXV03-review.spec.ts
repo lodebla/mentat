@@ -3,6 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { openTab } from '../../packages/testing/src/browser';
 
 // FIXV03, the browser's findings of the V03 review: the plan offer follows a fact that makes a review possible (12), today's summary
 // stays after going back to studying (11), and the map never tries to resume a review session as a study session (10).
@@ -140,7 +141,9 @@ test.beforeAll(async () => {
 
 test('a ready item admitted after the page loaded brings «Inizia la review» without a reload or a change of focus (finding 12)', async ({ page, baseURL }) => {
   await open(page, baseURL);
+  await openTab(page, 'Sessioni');
   await expect(page.getByTestId(`project-focus-${projectId}`)).toBeVisible();
+  await openTab(page, 'Ripasso');
   const review = page.getByRole('region', { name: 'Review di SQL ripasso' });
   await expect(review).toHaveCount(0);
   const { activationVersion } = (await client.getProject(projectId)).focus;
@@ -154,6 +157,7 @@ test('a ready item admitted after the page loaded brings «Inizia la review» wi
 
 test('today’s summary keeps its outcomes after «Riprendi la sessione su Join» (finding 11)', async ({ page, baseURL }) => {
   await open(page, baseURL);
+  await openTab(page, 'Ripasso');
   const review = page.getByRole('region', { name: 'Review di SQL ripasso' });
   await review.getByRole('button', { name: 'Inizia la review · circa 1 min' }).click();
   await expect.poll(async () => (await client.getProject(projectId)).review?.status).toBe('started');

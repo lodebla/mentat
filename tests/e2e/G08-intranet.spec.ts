@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
+import { openTab } from '../../packages/testing/src/browser';
 
 let environment: TestEnvironment;
 let previousHosts: string | undefined;
@@ -32,6 +33,7 @@ test('shows the provider disclosure before importing an unauthenticated intranet
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('La struttura');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Leggere il codice');
     await page.getByTestId('create-project').click();
+    await openTab(page, 'Repository');
     const repository = page.getByRole('region', { name: 'Repository Git per Repository intranet' });
     await repository.getByLabel('URL HTTPS del repository').fill('https://forge.example.test/repository.git');
     await expect(repository.getByText('Il contenuto verrà inviato a:', { exact: false })).toBeVisible();

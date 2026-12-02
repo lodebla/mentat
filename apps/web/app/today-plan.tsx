@@ -5,6 +5,7 @@ import type { ProjectSnapshot, ReviewMode, ReviewPlanView } from '@mentat/contra
 import { returnPlanSentence } from '@mentat/engine';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { ReturnPlanEditor } from './return-plan';
+import { Icon } from './icons';
 
 interface TodayProject {
   readonly projectId: string;
@@ -128,6 +129,8 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
   const [plan, setPlan] = useState<ReviewPlanView | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Which command is in flight («start:<project>», «quick:<project>», …): its button shows the spinner.
+  const [running, setRunning] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   // The exercise of the session being left, when the learner must choose «Non lo so» before a review can start.
   const [openExercise, setOpenExercise] = useState<{ readonly projectId: string; readonly exerciseId: string; readonly command: ReviewCommand } | null>(null);
@@ -173,6 +176,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
     const commandId = pending.current?.key === key ? pending.current.commandId : newCommandId();
     pending.current = { key, commandId };
     setBusy(true);
+    setRunning(dontKnowExerciseId ? 'dont-know' : `${command.kind}:${projectId}`);
     setMessage('');
     try {
       const receipt = await send(projectId, command, commandId, dontKnowExerciseId);
@@ -191,6 +195,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
       else setMessage('Comando non confermato: riprova.');
     } finally {
       setBusy(false);
+      setRunning(null);
       load();
     }
   };
@@ -218,115 +223,173 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
   }, [resumedSession, snapshots]);
 
   const open = openSessions(snapshots.values(), plan);
+  const inFlight = (key: string) => busy && running === key;
+  // The learner's words for a node: its title in the project's roadmap, the id only when the roadmap does not name it.
+  const nodeTitle = (projectId: string, nodeId: string) => snapshots.get(projectId)?.roadmap?.proposal?.concepts.find((concept) => concept.id === nodeId)?.title ?? nodeId;
+  // The ordinary review of a project is already going (the plan says so, or the project does before the plan is read again).
+  const live = (entry: ReviewPlanView['projects'][number]) => entry.status === 'started'
+    || (entry.status === 'proposed' && snapshots.get(entry.projectId)?.review?.status === 'started' && snapshots.get(entry.projectId)?.review?.mode === 'ordinary');
+  // Nothing left to start: the band stays one compact row (done and running reviews are short rows, the session itself is in the project).
+  const compact = plan !== null && (plan.projects.length === 0 || shown!.cards.length === 0 || shown!.cards.every((entry) => entry.status === 'completed' || live(entry)));
+  // The projects whose review the band shows as running: their active review session is not offered a second time under «Sessioni aperte».
+  const liveProjects = new Set(shown?.cards.filter(live).map((entry) => entry.projectId) ?? []);
+  const shownTwice = (session: OpenSession) => session.mode !== null && session.status === 'active' && liveProjects.has(session.projectId);
+  // A review of the project (any mode) is going: the quick session is not offered on top of it, whatever the plan read last says.
+  const reviewing = (projectId: string) => snapshots.get(projectId)?.review?.status === 'started' || liveProjects.has(projectId);
+  const emptyHint = plan?.emptyReason === 'no_exercises'
+    ? 'Gli esercizi si preparano mentre studi: ricontrolla più tardi.'
+    : plan?.emptyReason === 'over_budget'
+      ? 'Se hai due minuti, una sessione lampo prende uno o due ripassi.'
+      : 'Studia un nodo del percorso: i ripassi compaiono qui quando servono.';
 
   return (
-    <section id="today" className="panel panel-today" aria-label="Oggi" data-testid="today-plan">
-      <h2 ref={todayHeading} tabIndex={-1}>Oggi</h2>
+    <section id="today" className="card today" aria-label="Oggi" data-testid="today-plan" data-compact={compact || undefined}>
+      <header className="card-header today-header">
+        <div className="card-heading">
+          <h2 ref={todayHeading} tabIndex={-1}>Oggi</h2>
+          {plan && plan.projects.length > 0 && shown!.cards.length > 0 && (
+            <p className="card-description">{`Piano di oggi: circa ${minutes(shown!.estimatedSeconds)} min su ${minutes(plan.budgetSeconds)} min di tempo per le review.`}</p>
+          )}
+        </div>
+      </header>
       {unavailable && !plan && <p role="status">Il piano di oggi non è disponibile: riprova tra poco.</p>}
+      {!plan && !unavailable && (
+        <div className="today-loading" aria-hidden="true">
+          <div className="skeleton" /><div className="skeleton" />
+        </div>
+      )}
       {plan && (
         <>
           {plan.returnPlan && (editingPlan ? (
-            <section aria-label="Modifica il piano per le review">
+            <section className="today-return-editor" aria-label="Modifica il piano per le review">
               <ReturnPlanEditor client={client} initial={plan.returnPlan.text} submitLabel="Salva"
                 onSaved={(text) => { setEditingPlan(false); setMessage(`Piano aggiornato: «${returnPlanSentence(text)}».`); load(); }}
                 onCancel={() => setEditingPlan(false)} />
             </section>
           ) : (
-            <p data-testid="today-return-plan">
-              {`Il tuo piano: «${returnPlanSentence(plan.returnPlan.text)}». `}
-              <button ref={editPlanButton} type="button" data-testid="today-plan-edit-return-plan" aria-label="Modifica il piano per le review" onClick={() => setEditingPlan(true)}>Modifica</button>
+            <p className="today-return-plan" data-testid="today-return-plan">
+              <Icon name="repeat" />
+              <span className="today-return-text">{`Il tuo piano: «${returnPlanSentence(plan.returnPlan.text)}». `}</span>
+              <button ref={editPlanButton} type="button" className="ghost small" data-testid="today-plan-edit-return-plan" aria-label="Modifica il piano per le review" onClick={() => setEditingPlan(true)}>Modifica</button>
             </p>
           ))}
           {plan.projects.length === 0 ? (
-            <p data-testid="today-empty">
-              {plan.emptyReason === 'no_exercises'
-                ? 'Oggi nessuna review è pronta: mancano esercizi per gli obiettivi da ripassare.'
-                : plan.emptyReason === 'over_budget'
-                  ? 'Oggi nessuna review entra nel tempo che hai scelto per le review.'
-                  : 'Oggi non c’è nessuna review da fare: la coda è vuota.'}
+            <p className="today-empty-line" title={emptyHint}>
+              <Icon name="check" />
+              <strong className="today-empty-title">Niente da ripassare adesso</strong>{' '}
+              <span className="today-empty-reason" data-testid="today-empty">
+                {plan.emptyReason === 'no_exercises'
+                  ? 'Oggi nessuna review è pronta: mancano esercizi per gli obiettivi da ripassare.'
+                  : plan.emptyReason === 'over_budget'
+                    ? 'Oggi nessuna review entra nel tempo che hai scelto per le review.'
+                    : 'Oggi non c’è nessuna review da fare: la coda è vuota.'}
+              </span>
             </p>
           ) : (
-            shown!.cards.length > 0 && <>
-              <p>{`Piano di oggi: circa ${minutes(shown!.estimatedSeconds)} min su ${minutes(plan.budgetSeconds)} min di tempo per le review.`}</p>
-              <ul aria-label="Piano di oggi per progetto">
+            shown!.cards.length > 0 && (
+              <ul className="today-list" aria-label="Piano di oggi per progetto">
                 {shown!.cards.map((entry) => {
                   const topic = topicOf(entry.projectId);
                   if (entry.status === 'completed') {
-                    return <li key={entry.projectId} data-testid={`today-project-${entry.projectId}`}><strong>{topic}</strong> — review di oggi fatte</li>;
+                    return (
+                      <li key={entry.projectId} className="today-item" data-state="done" data-testid={`today-project-${entry.projectId}`}>
+                        <span className="today-item-icon"><Icon name="check" /></span>
+                        <span className="today-item-done"><strong>{topic}</strong> — review di oggi fatte</span>
+                      </li>
+                    );
                   }
-                  const verb = entry.status === 'started' ? 'Riprendi' : 'Inizia';
+                  const going = live(entry);
+                  const verb = going ? 'Riprendi' : 'Inizia';
                   // V11: the ordinary card, on a day after a pause too: its title, the number of reviews (V04), at most the reason of the
-                  // order, and the commands.
+                  // order, and the commands. A review already going is a short «in corso» row whose one command goes back to it.
                   return (
-                    <li key={entry.projectId} data-testid={`today-project-${entry.projectId}`}>
-                      <h3>{reviewCardTitle(topic, entry)}</h3>
-                      <p>{`${entry.items.length} review`}</p>
-                      {/* V07: the plan after a pause looks like any other; only the reason of its order is said. */}
-                      {plan.reentry?.orderReason && plan.reentry.referenceProjectId === entry.projectId && (
-                        <p data-testid={`today-order-reason-${entry.projectId}`}>{plan.reentry.orderReason}</p>
-                      )}
-                      <div className="today-card-actions">
-                        <div>
-                          <button type="button" data-testid={`today-plan-start-${entry.projectId}`} disabled={busy} aria-label={`${verb} la review di ${topic}`} onClick={() => void run(entry.projectId, { kind: 'start' })}>
-                            {verb}
-                          </button>
-                        </div>
-                        {shown!.quickInCard === entry.projectId && (
-                          <div>
-                            <button type="button" data-testid={`today-plan-quick-${entry.projectId}`} disabled={busy} onClick={() => void run(entry.projectId, { kind: 'quick' })}>Sessione lampo · 2 min</button>
-                          </div>
+                    <li key={entry.projectId} className="today-item" data-state={going ? 'started' : entry.status} data-testid={`today-project-${entry.projectId}`}>
+                      <span className="today-item-icon"><Icon name="repeat" /></span>
+                      <div className="today-item-main">
+                        <h3>{reviewCardTitle(topic, entry)}</h3>
+                        <p className="today-item-meta">{`${entry.items.length} review`}{going && <span className="today-item-live"> · in corso</span>}</p>
+                        {/* V07: the plan after a pause looks like any other; only the reason of its order is said. */}
+                        {!going && plan.reentry?.orderReason && plan.reentry.referenceProjectId === entry.projectId && (
+                          <p className="today-item-reason" data-testid={`today-order-reason-${entry.projectId}`}>{plan.reentry.orderReason}</p>
                         )}
-                        {entry.status === 'proposed' && (
-                          <div>
-                            <button type="button" data-testid={`today-plan-not-now-${entry.projectId}`} aria-label={`Non ora: nascondi la review di ${topic} fino alla prossima apertura di «Oggi»`} onClick={() => notNowFor(entry.projectId)}>
-                              Non ora
-                            </button>
-                          </div>
+                      </div>
+                      <div className="today-card-actions">
+                        <button type="button" className={going ? 'secondary' : 'primary'} data-testid={`today-plan-start-${entry.projectId}`} disabled={busy} aria-busy={inFlight(`start:${entry.projectId}`)}
+                          aria-label={`${verb} la review di ${topic}`} onClick={() => void run(entry.projectId, { kind: 'start' })}>
+                          {verb}
+                        </button>
+                        {!going && shown!.quickInCard === entry.projectId && (
+                          <button type="button" data-testid={`today-plan-quick-${entry.projectId}`} disabled={busy} aria-busy={inFlight(`quick:${entry.projectId}`)}
+                            onClick={() => void run(entry.projectId, { kind: 'quick' })}>Sessione lampo · 2 min</button>
+                        )}
+                        {!going && entry.status === 'proposed' && (
+                          <button type="button" className="ghost" data-testid={`today-plan-not-now-${entry.projectId}`} aria-label={`Non ora: nascondi la review di ${topic} fino alla prossima apertura di «Oggi»`} onClick={() => notNowFor(entry.projectId)}>
+                            Non ora
+                          </button>
                         )}
                       </div>
                     </li>
                   );
                 })}
               </ul>
-            </>
+            )
           )}
-          {quickProjectId && shown!.quickOutside && (
-            <p>
-              <button type="button" data-testid={`today-plan-quick-outside-${quickProjectId}`} disabled={busy} onClick={() => void run(quickProjectId, { kind: 'quick' })}>Sessione lampo · 2 min</button>
-            </p>
+          {quickProjectId && shown!.quickOutside && !reviewing(quickProjectId) && (
+            <div className="today-quick">
+              <span className="today-item-icon"><Icon name="bolt" /></span>
+              <p className="today-quick-text">Uno o due ripassi rapidi, quando hai un momento.</p>
+              <button type="button" data-testid={`today-plan-quick-outside-${quickProjectId}`} disabled={busy} aria-busy={inFlight(`quick:${quickProjectId}`)}
+                onClick={() => void run(quickProjectId, { kind: 'quick' })}>Sessione lampo · 2 min</button>
+            </div>
           )}
           {openExercise && (
-            <button type="button" data-testid={`today-plan-dont-know-${openExercise.exerciseId}`} disabled={busy} onClick={() => void run(openExercise.projectId, openExercise.command, openExercise.exerciseId)}>
-              Rispondo «Non lo so» e inizio la review
-            </button>
+            <div className="actions">
+              <button type="button" className="primary" data-testid={`today-plan-dont-know-${openExercise.exerciseId}`} disabled={busy} aria-busy={inFlight('dont-know')}
+                onClick={() => void run(openExercise.projectId, openExercise.command, openExercise.exerciseId)}>
+                Rispondo «Non lo so» e inizio la review
+              </button>
+            </div>
           )}
           {open.length > 0 && (
-            <>
+            // The review already running in the band keeps its row for assistive tech only (the band says it and resumes it); with nothing
+            // else open the block is read the same way.
+            <div className={open.every(shownTwice) ? 'today-sessions visually-hidden' : 'today-sessions'}>
               <h3>Sessioni aperte</h3>
-              <ul aria-label="Sessioni aperte o sospese">
+              <ul className="list-rows" aria-label="Sessioni aperte o sospese">
                 {open.map((session) => {
                   const names = session.mode ? modeNames[session.mode] : null;
                   const described = names
                     ? `${names.noun} ${session.status === 'active' ? names.active : names.suspended}`
                     : `sessione di studio ${session.status === 'active' ? 'attiva' : 'sospesa'}`;
                   const command = session.status === 'suspended' ? session.command : null;
+                  if (shownTwice(session)) {
+                    return (
+                      <li key={session.sessionId} data-status={session.status} className="visually-hidden">
+                        {`${session.topic} — ${described} sul nodo «${nodeTitle(session.projectId, session.nodeId)}»`}
+                      </li>
+                    );
+                  }
                   return (
-                    <li key={session.sessionId}>
-                      {`${session.topic} — ${described} sul nodo ${session.nodeId} `}
+                    <li key={session.sessionId} data-status={session.status}>
+                      <span className="row-main">
+                        <span className="row-title">{session.topic}</span>
+                        <span className="row-meta"><span className="visually-hidden"> — </span>{`${described} sul nodo «${nodeTitle(session.projectId, session.nodeId)}» `}</span>
+                      </span>
                       {names && command
-                        ? <button type="button" data-testid={`today-session-resume-${session.sessionId}`} disabled={busy} aria-label={`Riprendi ${names.resume} di ${session.topic}`} onClick={() => void run(session.projectId, command)}>Riprendi</button>
+                        ? <button type="button" className="small" data-testid={`today-session-resume-${session.sessionId}`} disabled={busy} aria-busy={inFlight(`${command.kind}:${session.projectId}`)}
+                          aria-label={`Riprendi ${names.resume} di ${session.topic}`} onClick={() => void run(session.projectId, command)}>Riprendi</button>
                         : names
-                          ? <a href={`#project-${session.projectId}`} data-testid={`today-session-open-${session.sessionId}`} aria-label={`Apri ${session.topic}`}>Apri</a>
+                          ? <a className="today-link-button" href={`#project-${session.projectId}`} data-testid={`today-session-open-${session.sessionId}`} aria-label={`Apri ${session.topic}`}>Apri</a>
                           // V11: a suspended study session is resumed from «Oggi», never through the review; an active one is opened.
                           : studySessionControl(session).kind === 'resume'
-                            ? <button type="button" data-testid={`today-session-resume-${session.sessionId}`} disabled={busy} data-session-control={session.sessionId} aria-label={studySessionControl(session).label}
+                            ? <button type="button" className="small" data-testid={`today-session-resume-${session.sessionId}`} disabled={busy} data-session-control={session.sessionId} aria-label={studySessionControl(session).label}
                               onClick={() => onResumeStudy(session.projectId, session.nodeId, session.sessionId, () => setResumedSession(session.sessionId))}>Riprendi</button>
-                            : <a href={`#project-${session.projectId}`} data-testid={`today-session-open-${session.sessionId}`} data-session-control={session.sessionId} aria-label={studySessionControl(session).label}>Apri</a>}
+                            : <a className="today-link-button" href={`#project-${session.projectId}`} data-testid={`today-session-open-${session.sessionId}`} data-session-control={session.sessionId} aria-label={studySessionControl(session).label}>Apri</a>}
                     </li>
                   );
                 })}
               </ul>
-            </>
+            </div>
           )}
         </>
       )}

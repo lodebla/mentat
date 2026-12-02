@@ -410,7 +410,7 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
     const reading = await readingOf(projectId, from, to);
     const { context, page } = await openPage({ narrow: true });
     try {
-      await page.goto(`/#project-${projectId}`);
+      await page.goto(`/#project-${projectId}-progressi`);
       const panel = page.getByTestId(`progress-reading-${projectId}`);
       await expect(panel).toBeVisible({ timeout: 30_000 });
       await expect(panel).toHaveAccessibleName('Lettura personale per Lettura nel browser');
@@ -434,7 +434,10 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
         await expect(panel.getByTestId(`measure-${measure.id}`)).toContainText('Casi non misurati:');
       }
       // A technical failure without a vote and costs not known stay words, never zero.
+      // «Progressi» shows one view at a time: «Lettura» (default), «Esperienza e affidabilità», «Consumi».
+      await page.getByTestId('progress-view-esperienza').click();
       await expect(page.getByTestId(`personal-dashboard-${projectId}`)).toContainText(/Guasti tecnici senza voto: \d+/);
+      await page.getByTestId('progress-view-costi').click();
       await expect(page.getByTestId(`costs-${projectId}`)).toContainText(/non disponibile|non noto/);
       await expect(page.getByTestId(`costs-${projectId}`)).toContainText(/senza costo noto/);
       // Reserved diagnostics: a prior without observations and a recalculation, in words.
@@ -443,6 +446,7 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
       await expect(elo.getByRole('table', { name: 'Rating per target e livello' })).toContainText('stima iniziale (prior)');
       // IPOTESI: la contestazione produce un aggiornamento «ricalcolato» distinto dalla prova originale.
       await expect(elo.getByTestId(`tester-elo-administration-${exerciseId}`)).toContainText('ricalcolato');
+      await page.getByTestId('progress-view-lettura').click();
 
       // Comparison of two periods from the keyboard, on the narrow screen.
       // IPOTESI: regione «Confronto fra periodi» con quattro date (`progress-comparison-<campo>-<id>`) e «Confronta».
@@ -512,6 +516,7 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
     const { context, page } = await openPage();
     try {
       await page.goto('/admin');
+      await page.getByRole('tab', { name: 'Diagnostica' }).click({ timeout: 30_000 });
       // IPOTESI: regione «Prerequisiti di apertura» nella pagina /admin, una voce per prerequisito con lo stato in parole.
       const region = page.getByRole('region', { name: 'Prerequisiti di apertura' });
       await expect(region).toBeVisible({ timeout: 30_000 });

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openTab } from '../../packages/testing/src/browser';
 
 test('the study view splits chat and mini-map, centres the active node and opens a full-page detail on the phone', async ({ page }) => {
   let performanceId = '';
@@ -67,7 +68,6 @@ test('the study view splits chat and mini-map, centres the active node and opens
     await page.getByRole('button', { name: 'Beta: non ancora raccomandato' }).click();
     const screen = page.getByRole('dialog', { name: 'Vista del percorso' });
     await screen.getByRole('button', { name: 'Prosegui comunque' }).click();
-    await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo b.');
     // R13: «Prosegui comunque» opens the study view at once.
     await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
     const mini = screen.getByRole('region', { name: 'Mappa ridotta' });
@@ -104,6 +104,11 @@ test('the study view splits chat and mini-map, centres the active node and opens
     expect(await screen.boundingBox()).toMatchObject({ x: 0, y: 0, width: 390, height: 844 });
     await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
     await expect(screen.getByRole('heading', { name: 'Mappa del percorso' })).toBeVisible();
+    // The focus panel lives in the «Sessioni» tab, which the study view covers: it is read once the page is back.
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.reload();
+    await openTab(page, 'Sessioni');
+    await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo b.');
   } finally {
     const { promise, resolve } = Promise.withResolvers<void>();
     provider.close(() => resolve());

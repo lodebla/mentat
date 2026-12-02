@@ -8,6 +8,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { RepositoryUpdateState } from '../../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
+import { openProject, openTab } from '../../packages/testing/src/browser';
 
 // G17 in the browser: «Aggiorna» on the repository view of a project imported from a local Git folder. Setup through the API; every
 // outcome is awaited on the server (the update is a worker job) before the view is checked.
@@ -143,12 +144,14 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     expect((await client.getProject(id)).focus.availability.find(({ conceptId }) => conceptId === 'replica')?.progress).toBe('learned');
     expect((await client.getReviewPlan()).projects.some(({ projectId }) => projectId === id)).toBe(false);
     await open(page);
+    await openTab(page, 'Ripasso');
     const review = page.getByRole('region', { name: `Review di ${topic}` });
     await expect(review.getByRole('button', { name: /Inizia la review/ })).toHaveCount(0);
     // A new commit renews the target even though its cited passage is identical.
     writeFileSync(join(repository, 'review-note.md'), 'Follow-up\n');
     git('add', 'review-note.md');
     git('commit', '-m', 'review refresh');
+    await openTab(page, 'Repository');
     await page.getByTestId(`repository-update-${id}`).getByRole('button', { name: 'Aggiorna', exact: true }).click();
     await settled(id, 'updated');
     const renewed = await client.getProject(id);
@@ -158,6 +161,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
       ?.some(({ status, targetRevision, level, replacesItemId }) => status === 'admitted' && targetRevision === revision && level === 2 && replacesItemId),
     { timeout: 15_000 }).toBe(true);
     await expect.poll(async () => (await client.getReviewPlan()).projects.some(({ projectId }) => projectId === id)).toBe(true);
+    await openTab(page, 'Ripasso');
     await expect(review.getByRole('button', { name: /Inizia la review/ })).toBeVisible();
   });
 
@@ -165,6 +169,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     const first = git('rev-parse', 'HEAD');
     const projectId = await imported('Aggiorna dal browser');
     await open(page);
+    await openTab(page, 'Repository');
     const view = page.getByTestId(`repository-update-${projectId}`);
     await expect(view.getByRole('button', { name: 'Scegli un altro riferimento' })).toHaveCount(0);
 
@@ -187,6 +192,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     const projectId = await imported('Branch sparito dal browser', 'topic');
     git('branch', '-q', '-D', 'topic');
     await open(page);
+    await openTab(page, 'Repository');
     const view = page.getByTestId(`repository-update-${projectId}`);
 
     await view.getByRole('button', { name: 'Aggiorna', exact: true }).click();
@@ -201,6 +207,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     const older = git('rev-parse', 'main~1');
     const fixedId = await imported('Commit fisso dal browser', older);
     await page.reload();
+    await openProject(page, 'Commit fisso dal browser', 'Repository');
     const fixed = page.getByTestId(`repository-update-${fixedId}`);
     await expect(fixed.getByRole('button', { name: 'Scegli un altro riferimento' })).toBeVisible();
     await expect(fixed.getByRole('button', { name: 'Aggiorna', exact: true })).toHaveCount(0);
@@ -216,6 +223,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     const snapshot = (await client.getProject(projectId)).repositorySource!.snapshot;
     commit('export const lag = 5;\n', 'will not be applied');
     await open(page);
+    await openTab(page, 'Repository');
     const view = page.getByTestId(`repository-update-${projectId}`);
     await environment.stopWorkersGracefully();
     try {
@@ -239,6 +247,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     git('commit', '-m', 'old exclusion');
     const id = await imported('Resoconto della copia corrente');
     await open(page);
+    await openTab(page, 'Repository');
     const section = page.getByRole('region', { name: 'Repository Git per Resoconto della copia corrente' });
     await section.getByLabel('Motivo di esclusione').selectOption('excluded-directory');
     await section.getByRole('button', { name: 'Carica resoconto filtrato' }).click();
@@ -267,6 +276,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     await client.updateRepository(id, { commandId: newCommandId() });
     await settled(id, 'reference_missing');
     await open(page);
+    await openTab(page, 'Repository');
     const section = page.getByRole('region', { name: 'Repository Git per Cronologia aggiornamenti' });
     await section.getByRole('button', { name: 'Cronologia importazioni' }).click();
     const history = section.getByRole('region', { name: 'Cronologia importazioni' });
@@ -281,6 +291,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     await client.updateAccount(self.accountId, { testerViewEnabled: true });
     await client.setTesterView({ active: true });
     await open(page);
+    await openTab(page, 'Repository');
     const elo = page.getByTestId(`tester-elo-${id}`);
     await expect(elo.getByText('lag (rev. 1)', { exact: true }).first()).toBeVisible();
     commit('export const lag = 9;\n', 'Elo refresh');

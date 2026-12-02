@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AcceptedReceipt, LearnMentatStatus } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { learnerError } from './learner-error';
+import { Icon } from './icons';
+import { Badge, Field } from './ui';
 
 type StatusState = { readonly kind: 'loading' } | { readonly kind: 'unavailable' } | { readonly kind: 'ready'; readonly status: LearnMentatStatus };
 
@@ -34,9 +36,12 @@ export function LearnMentat({ client, disclosureText, disclosuresReady, onAccept
     return () => { current = false; };
   }, [client]);
 
-  if (state.kind === 'loading') return null;
+  const heading = <header className="learn-head"><span className="learn-icon"><Icon name="book" /></span><h2>Impara Mentat</h2></header>;
+  if (state.kind === 'loading') {
+    return <section aria-label="Impara Mentat" aria-busy="true" className="card learn">{heading}<div className="skeleton learn-skeleton" /></section>;
+  }
   if (state.kind === 'unavailable') {
-    return <section aria-label="Impara Mentat"><h2>Impara Mentat</h2><p>{learnerError('configuration_error')}</p></section>;
+    return <section aria-label="Impara Mentat" className="card learn">{heading}<p className="learn-lede">{learnerError('configuration_error')}</p></section>;
   }
   const { status } = state;
   const withoutCommit = status.commit === null;
@@ -66,22 +71,34 @@ export function LearnMentat({ client, disclosureText, disclosuresReady, onAccept
     }
   }
 
-  return <section aria-label="Impara Mentat">
-    <h2>Impara Mentat</h2>
-    <form onSubmit={(event) => void create(event)}>
+  return <section aria-label="Impara Mentat" className="card learn">
+    {heading}
+    <form className="learn-form" onSubmit={(event) => void create(event)}>
       {withoutCommit ? (
         <>
-          <p>Questa build non indica un commit: scegli il repository e il riferimento da studiare{status.proposedRef ? ` (proposto il tag della versione ${status.version})` : ''}.</p>
-          <label htmlFor="learn-mentat-url">URL del repository</label>
-          <input id="learn-mentat-url" data-testid="learn-mentat-url" value={url ?? status.repositoryUrl} onChange={(event) => setUrl(event.currentTarget.value)} maxLength={2048} required disabled={busy} />
-          <label htmlFor="learn-mentat-ref">Branch, tag o commit</label>
-          <input id="learn-mentat-ref" data-testid="learn-mentat-ref" value={ref ?? status.proposedRef ?? ''} onChange={(event) => setRef(event.currentTarget.value)} maxLength={1024} required disabled={busy} />
+          <p className="learn-lede">Questa build non indica un commit: scegli il repository e il riferimento da studiare{status.proposedRef ? ` (proposto il tag della versione ${status.version})` : ''}.</p>
+          <div className="field-row">
+            <Field id="learn-mentat-url" label="URL del repository">
+              <input id="learn-mentat-url" data-testid="learn-mentat-url" value={url ?? status.repositoryUrl} onChange={(event) => setUrl(event.currentTarget.value)} maxLength={2048} required disabled={busy} />
+            </Field>
+            <Field id="learn-mentat-ref" label="Branch, tag o commit">
+              <input id="learn-mentat-ref" data-testid="learn-mentat-ref" value={ref ?? status.proposedRef ?? ''} onChange={(event) => setRef(event.currentTarget.value)} maxLength={1024} required disabled={busy} />
+            </Field>
+          </div>
         </>
       ) : (
-        <p>Studia il codice della versione installata ({status.version}, commit {status.commit?.slice(0, 12)}).</p>
+        <p className="learn-lede">Studia il codice della versione di Mentat installata qui, con il Tutor che cita i file.</p>
       )}
-      <p>Il contenuto verrà inviato a: {disclosureText}.{!remote && ' La cartella locale è privata e non viene inviata nel livello Contenuti.'}</p>
-      <button type="submit" data-testid="learn-mentat-create" disabled={busy || !disclosuresReady}>Impara Mentat</button>
+      <p className="learn-disclosure"><Icon name="lock" /><span>Il contenuto verrà inviato a: {disclosureText}.{!remote && ' La cartella locale è privata e non viene inviata nel livello Contenuti.'}</span></p>
+      <div className="learn-row">
+        {!withoutCommit && (
+          <span className="learn-chips">
+            <Badge>{`versione ${status.version}`}</Badge>
+            <code className="learn-commit">commit {status.commit?.slice(0, 12)}</code>
+          </span>
+        )}
+        <button type="submit" data-testid="learn-mentat-create" disabled={busy || !disclosuresReady} aria-busy={busy}>Impara Mentat</button>
+      </div>
     </form>
   </section>;
 }

@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import type { ConfirmRoadmapPatch, ProjectSnapshot, RequestRoadmapPatch } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+import { Icon } from './icons';
+import { Badge, Callout, Field, fieldHintIds, Spinner } from './ui';
 
 type Patch = NonNullable<ProjectSnapshot['roadmapPatch']>;
 
@@ -36,7 +38,8 @@ function describeEffect(effect: Patch['effects'][number]): string {
 export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
   const patch = snapshot.roadmapPatch;
   const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
+  // The command in flight: its button shows the spinner, and every command waits for it.
+  const [busy, setBusy] = useState<'request' | 'confirm' | null>(null);
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState<RequestRoadmapPatch | null>(null);
   const key = `mentat.patch-command.${snapshot.projectId}`;
@@ -45,7 +48,7 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
     if (saved) { try { setPending(JSON.parse(saved) as RequestRoadmapPatch); } catch { localStorage.removeItem(key); } }
   }, [key]);
   async function send(command: RequestRoadmapPatch) {
-    setBusy(true);
+    setBusy('request');
     setPending(command);
     localStorage.setItem(key, JSON.stringify(command));
     try {
@@ -62,7 +65,7 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
         onReload(await client.getProject(snapshot.projectId));
       }
       setMessage(error instanceof Error ? error.message : 'Richiesta non confermata. Puoi riprovare.');
-    } finally { setBusy(false); }
+    } finally { setBusy(null); }
   }
   function requestPatch() {
     if (!snapshot.roadmap || !text.trim()) return;
@@ -76,7 +79,7 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
     if (saved) { try { setPendingConfirm(JSON.parse(saved) as ConfirmRoadmapPatch); } catch { localStorage.removeItem(confirmKey); } }
   }, [confirmKey]);
   async function confirm(command: ConfirmRoadmapPatch) {
-    setBusy(true);
+    setBusy('confirm');
     setPendingConfirm(command);
     localStorage.setItem(confirmKey, JSON.stringify(command));
     try {
@@ -92,7 +95,7 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
         onReload(await client.getProject(snapshot.projectId));
         setMessage('La proposta non può più essere confermata: la roadmap o la proposta sono cambiate, oppure la struttura ha un impedimento.');
       } else setMessage('Conferma non ricevuta. Puoi riprovare: la stessa conferma non viene applicata due volte.');
-    } finally { setBusy(false); }
+    } finally { setBusy(null); }
   }
   const blocking = patch?.issues.some(({ severity }) => severity === 'blocking') ?? true;
   const names = new Map<string, string>();
@@ -103,28 +106,49 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
     for (const performance of structure.performances) names.set(performance.id, performance.description);
   }
   const name = (id: string) => names.get(id) ?? id;
-  return <section id={`patch-card-${snapshot.projectId}`} aria-label={patch ? 'Proposta di patch' : 'Richiesta di patch'}>
+  const requestId = `patch-request-${snapshot.projectId}`;
+  const requestHint = patch ? undefined : 'Descrivi che cosa cambiare: Mentat prepara un’anteprima, e nulla cambia finché non la confermi.';
+  return <section id={`patch-card-${snapshot.projectId}`} className="patch-card" aria-label={patch ? 'Proposta di patch' : 'Richiesta di patch'}>
     {patch && <>
-      <h3>Proposta {patch.version} di patch</h3>
-      <p>Versione di base della roadmap: {patch.baseVersion}. Richiesta: {patch.request}</p>
-      {patch.status === 'pending' && <p>Proposta in preparazione. Puoi disconnetterti senza interrompere il lavoro.</p>}
+      <header className="patch-head">
+        <h3>Proposta {patch.version} di patch</h3>
+        {patch.status === 'pending' ? <Badge tone="warning" dot>In preparazione</Badge>
+          : patch.status === 'failed' ? <Badge tone="danger" dot>Non riuscita</Badge>
+            : patch.status === 'proposed' ? <Badge tone="accent" dot>Da confermare</Badge>
+              : patch.status === 'applied' ? <Badge tone="success" dot>Applicata</Badge> : null}
+      </header>
+      <dl className="kv patch-kv">
+        <dt>Richiesta</dt><dd>{patch.request}</dd>
+        <dt>Versione di base della roadmap</dt><dd>{patch.baseVersion}</dd>
+      </dl>
+      {patch.status === 'pending' && <p className="setup-progress"><Spinner />Proposta in preparazione. Puoi disconnetterti senza interrompere il lavoro.</p>}
       {patch.status === 'failed' && <p role="alert">Proposta non disponibile: {patch.failure}. Puoi chiedere una nuova modifica.</p>}
       {patch.status === 'proposed' && <>
-        <p>Questa è un'anteprima: nessuna modifica è stata applicata.</p>
-        <h4>Operazioni</h4><ol>{patch.operations.map((operation, index) => <li key={index}>{describeOperation(operation, name)}</li>)}</ol>
-        <h4>Effetti su target, progresso ed evidenze</h4><ul>{patch.effects.map((effect, index) => <li key={index}>{describeEffect(effect)}</li>)}</ul>
-        {patch.issues.length > 0 && <><h4>Controlli della struttura</h4><ul>{patch.issues.map((issue, index) => <li key={index}><strong>{issue.severity === 'blocking' ? 'Impedimento' : 'Avviso'}:</strong> {issue.message}</li>)}</ul></>}
-        {blocking
-          ? <p>La conferma sarà possibile quando la proposta non avrà impedimenti: chiedi una modifica.</p>
-          : <button type="button" data-testid={`roadmap-patch-confirm-${snapshot.projectId}`} disabled={busy || !!pendingConfirm} onClick={() => void confirm({ commandId: newCommandId(), workId: patch.workId, expectedRoadmapVersion: patch.baseVersion, expectedPatchVersion: patch.version })}>Conferma</button>}
-        {pendingConfirm && <button type="button" data-testid={`roadmap-patch-confirm-retry-${snapshot.projectId}`} disabled={busy} onClick={() => void confirm(pendingConfirm)}>Riprova la conferma</button>}
+        <Callout tone="neutral" icon="info">Questa è un'anteprima: nessuna modifica è stata applicata.</Callout>
+        <h4>Operazioni</h4><ol className="patch-list">{patch.operations.map((operation, index) => <li key={index}>{describeOperation(operation, name)}</li>)}</ol>
+        <h4>Effetti su target, progresso ed evidenze</h4><ul className="patch-list">{patch.effects.map((effect, index) => <li key={index}>{describeEffect(effect)}</li>)}</ul>
+        {patch.issues.length > 0 && <><h4>Controlli della struttura</h4><ul className="patch-list">{patch.issues.map((issue, index) => <li key={index} data-severity={issue.severity}><strong>{issue.severity === 'blocking' ? 'Impedimento' : 'Avviso'}:</strong> {issue.message}</li>)}</ul></>}
+        <div className="actions">
+          {blocking
+            ? <Callout tone="warning">La conferma sarà possibile quando la proposta non avrà impedimenti: chiedi una modifica.</Callout>
+            : <button type="button" className="primary" data-testid={`roadmap-patch-confirm-${snapshot.projectId}`} disabled={busy !== null || !!pendingConfirm} aria-busy={busy === 'confirm' && !pendingConfirm}
+              onClick={() => void confirm({ commandId: newCommandId(), workId: patch.workId, expectedRoadmapVersion: patch.baseVersion, expectedPatchVersion: patch.version })}><Icon name="check" />Conferma</button>}
+          {pendingConfirm && <button type="button" data-testid={`roadmap-patch-confirm-retry-${snapshot.projectId}`} disabled={busy !== null} aria-busy={busy === 'confirm'} onClick={() => void confirm(pendingConfirm)}>Riprova la conferma</button>}
+        </div>
       </>}
-      {patch.status === 'applied' && <p>Patch applicata: roadmap alla versione {patch.appliedRoadmapVersion}. Le milestone e gli accessi precedenti restano invariati.</p>}
+      {patch.status === 'applied' && <Callout tone="success">Patch applicata: roadmap alla versione {patch.appliedRoadmapVersion}. Le milestone e gli accessi precedenti restano invariati.</Callout>}
     </>}
-    <label htmlFor={`patch-request-${snapshot.projectId}`}>{patch ? 'Chiedi una modifica' : 'Modifica del percorso'}</label>
-    <textarea id={`patch-request-${snapshot.projectId}`} data-testid={`roadmap-patch-request-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} maxLength={5000} />
-    <button type="button" data-testid={`roadmap-patch-request-send-${snapshot.projectId}`} disabled={busy || !!pending || !text.trim()} onClick={requestPatch}>{patch ? 'Richiedi modifica' : 'Richiedi patch'}</button>
-    {pending && <button type="button" data-testid={`roadmap-patch-request-retry-${snapshot.projectId}`} disabled={busy} onClick={() => void send(pending)}>Riprova invio precedente</button>}
-    <p aria-live="polite">{message}</p>
+    <div className="patch-request">
+      <Field id={requestId} label={patch ? 'Chiedi una modifica' : 'Modifica del percorso'} count={text.length} max={5000} hint={requestHint}>
+        <textarea id={requestId} data-testid={`roadmap-patch-request-${snapshot.projectId}`} className="patch-textarea" value={text} onChange={(event) => setText(event.target.value)} maxLength={5000}
+          aria-describedby={fieldHintIds(requestId, { hint: requestHint })} />
+      </Field>
+      <div className="actions">
+        <button type="button" data-testid={`roadmap-patch-request-send-${snapshot.projectId}`} disabled={busy !== null || !!pending || !text.trim()} aria-busy={busy === 'request' && !pending}
+          onClick={requestPatch}>{patch ? 'Richiedi modifica' : 'Richiedi patch'}</button>
+        {pending && <button type="button" data-testid={`roadmap-patch-request-retry-${snapshot.projectId}`} disabled={busy !== null} aria-busy={busy === 'request'} onClick={() => void send(pending)}>Riprova invio precedente</button>}
+      </div>
+    </div>
+    <p className="setup-feedback" aria-live="polite">{message}</p>
   </section>;
 }

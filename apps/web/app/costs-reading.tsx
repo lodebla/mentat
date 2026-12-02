@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import type { CostBreakdown, CostProvenance, ModelUse, ProjectCosts, RoleCost, SessionCost } from '@mentat/engine';
 import type { ProjectSnapshot } from '@mentat/contract';
 import { costSessionTitle } from './cost-session-title';
+import { Icon } from './icons';
+import { Badge, Card, Disclosure, Spinner, Stat } from './ui';
 
 const roleNames: Record<string, string> = {
   tutor: 'Tutor', reviewer: 'Reviewer', solver: 'Solver', exercise_generator: 'Generatore di esercizi', roadmap_generator: 'Generatore della roadmap',
@@ -58,32 +60,41 @@ function RoleLine({ scope, role }: { scope: string; role: RoleCost }) {
 
 function CallDetail({ scope, session }: { scope: string; session: SessionCost }) {
   return (
-    <details>
-      <summary data-testid={`cost-call-detail-${scope}`}>Dettaglio per chiamata</summary>
-      <table aria-label="Chiamate">
-        <thead><tr><th scope="col">Ruolo</th><th scope="col">Modello</th><th scope="col">Esito</th><th scope="col">Provenienza</th><th scope="col">Costo</th></tr></thead>
-        <tbody>
-          {session.callList.map((call) => (
-            <tr key={call.callId}>
-              <th scope="row">{roleNames[call.role] ?? call.role}</th>
-              <td>{call.model ?? '—'}{call.piAiVersion ? ` (pi-ai ${call.piAiVersion})` : ''}</td>
-              <td>{call.status}</td>
-              <td>{provenanceWords[call.provenance]}</td>
-              <td>{call.usd === null ? (call.provenance === 'unavailable' ? 'non disponibile' : 'non noto') : usd(call.usd)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <details className="disclosure">
+      <summary data-testid={`cost-call-detail-${scope}`}><Icon name="chevronRight" /><span>Dettaglio per chiamata</span></summary>
+      <div className="disclosure-body table-scroll">
+        <table aria-label="Chiamate">
+          <thead><tr><th scope="col">Ruolo</th><th scope="col">Modello</th><th scope="col">Esito</th><th scope="col">Provenienza</th><th scope="col">Costo</th></tr></thead>
+          <tbody>
+            {session.callList.map((call) => (
+              <tr key={call.callId}>
+                <th scope="row">{roleNames[call.role] ?? call.role}</th>
+                <td>{call.model ?? '—'}{call.piAiVersion ? ` (pi-ai ${call.piAiVersion})` : ''}</td>
+                <td>{call.status}</td>
+                <td>{provenanceWords[call.provenance]}</td>
+                <td>{call.usd === null ? (call.provenance === 'unavailable' ? 'non disponibile' : 'non noto') : usd(call.usd)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </details>
   );
 }
 
 function Group({ title, scope, cost }: { title: string; scope: string; cost: SessionCost }) {
   return (
-    <section aria-label={title} data-testid={`cost-group-${scope}`}>
-      <h4>{title}</h4>
-      <p data-testid={`cost-total-${scope}`}>{calls(cost.calls)} ({provenanceCounts(cost)}). {totalWords(cost)}{subscriptionWords(cost)}</p>
-      <ul aria-label={`Ruoli: ${title}`}>{cost.roles.map((role) => <RoleLine key={role.role} scope={scope} role={role} />)}</ul>
+    <section className="cost-group" aria-label={title} data-testid={`cost-group-${scope}`}>
+      <header className="cost-group-head">
+        <h4>{title}</h4>
+        <Badge>{calls(cost.calls)}</Badge>
+      </header>
+      <p className="pnl-lede" data-testid={`cost-total-${scope}`}>{calls(cost.calls)} ({provenanceCounts(cost)}). {totalWords(cost)}{subscriptionWords(cost)}</p>
+      {cost.roles.length > 0 && (
+        <Disclosure summary={`Per ruolo (${cost.roles.length})`}>
+          <ul className="pnl-list" aria-label={`Ruoli: ${title}`}>{cost.roles.map((role) => <RoleLine key={role.role} scope={scope} role={role} />)}</ul>
+        </Disclosure>
+      )}
       <CallDetail scope={scope} session={cost} />
     </section>
   );
@@ -104,17 +115,27 @@ export function CostsPanel({ snapshot }: { snapshot: ProjectSnapshot }) {
       .then((value) => { if (current) { setCosts(value); setFailed(false); } }, () => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [projectId, snapshot.asOfSeq]);
+  const groups = costs ? [...costs.sessions, costs.outsideSessions] : [];
+  const totalCalls = groups.reduce((sum, group) => sum + group.calls, 0);
+  const withoutKnownCost = groups.reduce((sum, group) => sum + group.callsWithoutKnownCost, 0);
+  const known = groups.filter((group) => group.knownTotalUsd !== null);
   return (
-    <section aria-label={`Consumo per ${topic}`} data-testid={`costs-${projectId}`}>
-      <h3>Consumo</h3>
-      <p>Importi in USD, senza conversioni né costo dell’infrastruttura. Una chiamata senza costo noto è contata a parte, mai come zero.</p>
+    <Card className="costs" label={`Consumo per ${topic}`} testId={`costs-${projectId}`} title="Consumo" as="h3"
+      description="Importi in USD, senza conversioni né costo dell’infrastruttura. Una chiamata senza costo noto è contata a parte, mai come zero.">
       {failed && <p role="alert">Il consumo non è disponibile ora.</p>}
-      {!costs && !failed && <p>Consumo in caricamento.</p>}
-      {costs && costs.sessions.length === 0 && costs.outsideSessions.calls === 0 && <p>Nessuna chiamata ai modelli registrata per questo progetto.</p>}
+      {!costs && !failed && <p className="reading-loading"><Spinner />Consumo in caricamento.</p>}
+      {costs && totalCalls > 0 && (
+        <div className="stat-grid">
+          <Stat label="Chiamate ai modelli" value={totalCalls} />
+          <Stat label="Somma dei costi noti" value={known.length === 0 ? 'nessun importo noto' : usd(known.reduce((sum, group) => sum + group.knownTotalUsd!, 0))} />
+          <Stat label="Chiamate senza costo noto" value={withoutKnownCost} hint={withoutKnownCost > 0 ? 'contate a parte, escluse dalla somma' : undefined} />
+        </div>
+      )}
+      {costs && costs.sessions.length === 0 && costs.outsideSessions.calls === 0 && <p className="pnl-lede">Nessuna chiamata ai modelli registrata per questo progetto.</p>}
       {costs?.sessions.map((session) => (
         <Group key={session.sessionId} scope={session.sessionId} title={costSessionTitle(snapshot.focus.sessions, session.sessionId)} cost={session} />
       ))}
       {costs && costs.outsideSessions.calls > 0 && <Group scope="project" title="Fuori dalle sessioni: preparazione del pool, roadmap e proposte" cost={costs.outsideSessions} />}
-    </section>
+    </Card>
   );
 }

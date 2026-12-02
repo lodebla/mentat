@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { openProject } from '../../packages/testing/src/browser';
 
 // Review findings of T16 on the read-only view a tab keeps after another tab moved the project to a different node.
 const options = ['Nessuno', 'Circa 200 ms', 'Diversi secondi'];
@@ -90,7 +91,8 @@ async function openChat(page: Page, topic: string): Promise<Locator> {
   await page.goto('/');
   const telemetry = page.getByTestId('telemetry-choice-submit');
   if (await telemetry.isVisible()) await telemetry.click();
-  await page.getByRole('listitem').filter({ hasText: topic }).getByRole('button', { name: 'Apri conversazione' }).click();
+  await openProject(page, topic);
+  await page.getByRole('region', { name: topic, exact: true }).getByRole('button', { name: 'Apri conversazione' }).click();
   return page.getByRole('region', { name: 'Conversazione di studio' });
 }
 
@@ -139,7 +141,7 @@ test('a session erased while a tab shows it read-only disappears from that tab t
   await expect.poll(async () => (await client.getProject(projectId)).focus.sessions.some((session) => session.sessionId === sessionId)).toBe(false);
   await expect(page.getByText('Il supporto è stato cancellato su richiesta.')).toBeVisible();
   // The tab reopens the conversation: it is the one of the active session, and nothing of the erased one is left.
-  const reopen = page.getByRole('listitem').filter({ hasText: 'Cancellazione con scheda indietro' }).getByRole('button', { name: 'Apri conversazione' });
+  const reopen = page.getByRole('region', { name: 'Cancellazione con scheda indietro', exact: true }).getByRole('button', { name: 'Apri conversazione' });
   if (await reopen.isVisible()) await reopen.click();
   // Beta, the active node, speaks: the tab shows it, not the copy it kept of Alfa.
   tutorActions.push({ name: 'explain', args: { conceptId: 'b', intent: 'Spiegare', presentation: { message: 'Risposta su Beta.' } } });

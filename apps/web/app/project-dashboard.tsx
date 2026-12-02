@@ -33,16 +33,53 @@ import { TodayPlan } from './today-plan';
 import { RepositoryUpdate } from './repository-update';
 import { ArchivedProjects, ArchiveProjectControl } from './project-archive';
 import { QaSurface, useQaLog } from './qa-panel';
-import { announceProjects } from './app-shell';
+import { announceCurrentProject, announceProjects } from './app-shell';
+import { Disclosure, Field, TabPanel, Tabs, type TabItem } from './ui';
+import { Icon } from './icons';
 
-/** The project card's areas, in reading order; the strip under the title jumps to each one. */
-const PROJECT_GROUPS = [
-  { id: 'obiettivi', title: 'Obiettivi' },
-  { id: 'percorso', title: 'Percorso' },
-  { id: 'ripasso', title: 'Ripasso' },
-  { id: 'progressi', title: 'Progressi' },
-  { id: 'focus', title: 'Focus' },
-] as const;
+/** The project workspace's tabs, in reading order. «Obiettivi» joins the tabs once the roadmap is approved: before, it leads «Percorso».
+ *  «Progressi» has three views (reading, experience, costs): `esperienza` and `costi` are views of that tab, with their own address. */
+export type WorkspaceTab = 'percorso' | 'ripasso' | 'progressi' | 'esperienza' | 'costi' | 'obiettivi' | 'repository' | 'sessioni';
+
+const WORKSPACE_TABS: readonly TabItem[] = [
+  { id: 'percorso', label: 'Percorso', icon: 'map', testId: 'workspace-tab-percorso' },
+  { id: 'ripasso', label: 'Ripasso', icon: 'repeat', testId: 'workspace-tab-ripasso' },
+  { id: 'progressi', label: 'Progressi', icon: 'chart', testId: 'workspace-tab-progressi' },
+  { id: 'obiettivi', label: 'Obiettivi', icon: 'target', testId: 'workspace-tab-obiettivi' },
+  { id: 'repository', label: 'Repository', icon: 'branch', testId: 'workspace-tab-repository' },
+  { id: 'sessioni', label: 'Sessioni', icon: 'clock', testId: 'workspace-tab-sessioni' },
+];
+
+const PROGRESS_VIEWS: readonly TabItem[] = [
+  { id: 'progressi', label: 'Lettura', testId: 'progress-view-lettura' },
+  { id: 'esperienza', label: 'Esperienza e affidabilità', testId: 'progress-view-esperienza' },
+  { id: 'costi', label: 'Consumi', testId: 'progress-view-costi' },
+];
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
+/** The address of a workspace view: `#project-<id>` for «Percorso», `#repository-<id>`, `#project-<id>-<tab>` for the others. */
+export function workspaceHash(projectId: string, tab: WorkspaceTab = 'percorso'): string {
+  if (tab === 'percorso') return `#project-${projectId}`;
+  if (tab === 'repository') return `#repository-${projectId}`;
+  return `#project-${projectId}-${tab}`;
+}
+
+function parseWorkspaceHash(hash: string): { projectId: string; tab: WorkspaceTab } | 'new-project' | null {
+  if (hash === '#new-project') return 'new-project';
+  const repository = new RegExp(`^#repository-(${UUID})$`, 'i').exec(hash);
+  if (repository) return { projectId: repository[1]!, tab: 'repository' };
+  const project = new RegExp(`^#project-(${UUID})(?:-(ripasso|progressi|esperienza|costi|obiettivi|sessioni))?$`, 'i').exec(hash);
+  if (project) return { projectId: project[1]!, tab: (project[2] as WorkspaceTab | undefined) ?? 'percorso' };
+  return null;
+}
+
+/** Shows a project's tab from anywhere on the page, as a history entry (Back returns to the previous view); every hash reader follows. */
+export function openWorkspace(projectId: string, tab: WorkspaceTab = 'percorso'): void {
+  const hash = workspaceHash(projectId, tab);
+  if (window.location.hash !== hash) window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
 
 interface PendingCommand {
   readonly commandId: string;
@@ -172,6 +209,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  // The workspace in view (project and tab) follows the address; the composer opens on demand once projects exist.
+  const [view, setView] = useState<{ projectId: string | null; tab: WorkspaceTab }>({ projectId: null, tab: 'percorso' });
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [learnOpen, setLearnOpen] = useState(false);
   // One stream for every project of the page (HTTP/1.1 gives a page six connections per origin).
   const streams = useRef<ProjectsSubscription | null>(null);
   const archivedProjects = useRef(new Set<string>());
@@ -252,7 +293,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   // «Inizia» and «Sessione lampo» of «Oggi» lead to the session in the project: its snapshot is read again and the review gets the focus.
   const startedFromToday = useCallback(async (projectId: string) => {
     applySnapshot(await client.getProject(projectId));
-    // The review section renders once the snapshot is applied: the focus waits for it, for a few frames.
+    openWorkspace(projectId, 'ripasso');
+    // The review section renders once the snapshot is applied and its tab is shown: the focus waits for it, for a few frames.
     let frames = 0;
     const focusReview = () => {
       const section = document.getElementById(`review-${projectId}`);
@@ -284,8 +326,27 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       return next;
     });
     setArchiveRevision((current) => current + 1);
+    setView((current) => (current.projectId === projectId ? { projectId: null, tab: 'percorso' } : current));
     setMessage('Il progetto è stato archiviato: lo trovi in «Progetti archiviati».');
   }, []);
+
+  // One read of a project at a time: events arriving meanwhile ask for one more read after it, never a pile of parallel reads
+  // that would hold the learner's commands back (HTTP/1.1 gives a page six connections per origin, one held by the stream).
+  const refreshing = useRef(new Map<string, { again: boolean; failure: string }>());
+  const refreshProject = useCallback((projectId: string, failure: string) => {
+    const running = refreshing.current.get(projectId);
+    if (running) { running.again = true; running.failure = failure; return; }
+    const state = { again: false, failure };
+    refreshing.current.set(projectId, state);
+    const read = () => {
+      void client.getProject(projectId)
+        .then((snapshot) => { if (active.current) applySnapshot(snapshot); }, () => { if (active.current) setMessage(state.failure); })
+        .finally(() => {
+          if (state.again && active.current) { state.again = false; read(); } else refreshing.current.delete(projectId);
+        });
+    };
+    read();
+  }, [applySnapshot, client]);
 
   const applyEvent = useCallback((event: ProjectEvent) => {
     reloadTesterReadings({ kind: 'event', projectId: event.projectId, type: event.type });
@@ -490,11 +551,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         if (!existing || existing.asOfSeq > event.seq) return current;
         return new Map(current).set(event.projectId, { ...existing, focus: event.data, asOfSeq: event.seq });
       });
-      void client.getProject(event.projectId).then((snapshot) => {
-        if (active.current) applySnapshot(snapshot);
-      }).catch(() => {
-        if (active.current) setMessage('Ricarica il progetto per ritrovare la conversazione.');
-      });
+      refreshProject(event.projectId, 'Ricarica il progetto per ritrovare la conversazione.');
       const attempt = pendingFocusCommands.current.get(event.projectId);
       if (attempt && event.causedBy === attempt.command.commandId) {
         attempt.confirmed = true;
@@ -502,7 +559,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         attempt.onConfirmation?.(attempt.confirmation);
       } else if (!ownFocus && !staleFocusProjects.current.has(event.projectId)) {
         const activeSession = event.data.sessions.find((session) => session.sessionId === event.data.activeSessionId);
-        setMessage(activeSession ? `Sessione attiva sul nodo ${activeSession.nodeId}.` : 'Sessione didattica aggiornata.');
+        const title = activeSession && snapshotsRef.current.get(event.projectId)?.roadmap?.proposal?.concepts.find((concept) => concept.id === activeSession.nodeId)?.title;
+        // A review announces itself in its own panel: the page line stays quiet instead of naming a study session.
+        setMessage(activeSession?.kind === 'review' ? '' : activeSession ? `Ora stai studiando «${title ?? activeSession.nodeId}».` : 'Sessione didattica aggiornata.');
       }
       return;
     }
@@ -523,14 +582,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       const workId = event.refs.workId;
       if (workId) setProvisionalTurns((current) => clearWorkProvisional(current, event.projectId, workId));
     }
-    if (refreshesSnapshot(event.type)) {
-      void client.getProject(event.projectId).then((snapshot) => {
-        if (active.current) applySnapshot(snapshot);
-      }).catch(() => {
-        if (active.current) setMessage('L’attività è stata aggiornata; ricarica per riallineare la sessione sospesa.');
-      });
-    }
-  }, [applySnapshot, client, forgetArchivedProject, reloadTesterReadings]);
+    if (refreshesSnapshot(event.type)) refreshProject(event.projectId, 'L’attività è stata aggiornata; ricarica per riallineare la sessione sospesa.');
+  }, [applySnapshot, client, forgetArchivedProject, refreshProject, reloadTesterReadings]);
   const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
     setProvisionalTurns((current) => applyProvisionalEvent(current, event));
   }, []);
@@ -677,14 +730,15 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     if (!attempt || !prior || (expectedActivationVersion !== undefined && prior.expectedActivationVersion !== version)
       || snapshot.focus.activationVersion > prior.expectedActivationVersion + 1
       || prior.nodeId !== destinationNodeId || prior.sessionId !== sessionId || prior.access !== access || prior.dontKnowExerciseId !== dontKnowExerciseId) {
+      const titleOf = (nodeId: string) => snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === nodeId)?.title ?? nodeId;
       const left = snapshot.focus.sessions.find((session) => session.status === 'active');
-      const leftTitle = left ? snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === left.nodeId)?.title ?? left.nodeId : null;
+      const leftTitle = left ? titleOf(left.nodeId) : null;
       attempt = {
         command: {
           commandId: newCommandId(), expectedActivationVersion: version, nodeId: destinationNodeId,
           ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
         },
-        confirmation: leftTitle ? `Sessione su ${leftTitle} sospesa: la ritrovi dal suo nodo.` : 'Cambio richiesto; la sessione attiva si aggiorna dal flusso del progetto.',
+        confirmation: leftTitle ? `Sessione su ${leftTitle} sospesa: la ritrovi dal suo nodo.` : `Ora stai studiando «${titleOf(destinationNodeId)}».`,
         confirmed: false,
       };
     }
@@ -694,7 +748,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     ownFocusCommands.current.add(command.commandId);
     setAway((current) => { if (!current.has(projectId)) return current; const next = new Map(current); next.delete(projectId); return next; });
     setBusy(true);
-    if (!attempt.confirmed) report(`Attivazione del nodo ${destinationNodeId}…`);
+    if (!attempt.confirmed) report(`Attivazione di «${snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === destinationNodeId)?.title ?? destinationNodeId}»…`);
     try {
       await client.activateSession(projectId, command);
       pendingFocusCommands.current.delete(projectId);
@@ -746,6 +800,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const form = event.currentTarget;
     const command = pending ?? {
       commandId: newCommandId(),
       topic: topic.trim(),
@@ -754,7 +809,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         expectedCapabilities: expectedCapabilities.trim(),
       },
     };
-    if (!command.topic || !command.goal.expectedKnowledge || !command.goal.expectedCapabilities) return;
+    if (!command.topic || !command.goal.expectedKnowledge || !command.goal.expectedCapabilities) {
+      // The two questions open with the topic: the person is led to the first empty answer.
+      setComposerOpen(true);
+      const missing = !command.topic ? 'project-topic' : !command.goal.expectedKnowledge ? 'expected-knowledge' : 'expected-capabilities';
+      window.requestAnimationFrame(() => document.getElementById(missing)?.focus());
+      return;
+    }
     savePendingCommand(pendingStorageKey, command);
     setPending(command);
     setBusy(true);
@@ -766,8 +827,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       setTopic('');
       setExpectedKnowledge('');
       setExpectedCapabilities('');
+      // The emptied fields are not mistakes: the reset clears their «already touched» validity.
+      form.reset();
       setMessage('Comando accettato. Creazione del progetto in corso.');
       subscribeProject(receipt.projectId, receipt.seq - 1);
+      setComposerOpen(false);
+      openWorkspace(receipt.projectId);
     } catch (error) {
       if (error instanceof MentatApiError && (error.code === 'stale' || error.code === 'conflict' || error.code === 'command_id_reused')) {
         clearPendingCommand(pendingStorageKey);
@@ -905,8 +970,74 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     }
   }
 
+  const rememberedKey = `mentat.current-project.${account.accountId}`;
+  // The project in view: the hash names it; without one, the last project this browser showed, else the newest.
+  const currentProject = projects.find((project) => project.projectId === view.projectId) ?? projects[0] ?? null;
+  const firstRun = projects.length === 0;
+  // The page's status line sits where the work is: under the project header, or under the band before the first project.
+  const statusLine = <p role="status" aria-live="polite" className="page-status">{message}</p>;
+  const today = (
+    <TodayPlan client={client} projects={projects} snapshots={projectSnapshots} onStarted={startedFromToday}
+      notNow={notNow} onNotNow={(key) => setNotNow((current) => new Set(current).add(key))}
+      onResumeStudy={(projectId, nodeId, sessionId, onResumed) => {
+        // The project is shown only once the change is confirmed (also after «Non lo so» in the window of an open exercise).
+        void changeFocus(projectId, nodeId, sessionId, undefined, undefined, undefined, () => { window.location.hash = `project-${projectId}`; onResumed(); });
+      }} />
+  );
+  const composerExpanded = composerOpen || firstRun || pending !== null
+    || topic.trim() !== '' || expectedKnowledge !== '' || expectedCapabilities !== '';
+
+  useEffect(() => {
+    let remembered: string | null = null;
+    try { remembered = localStorage.getItem(rememberedKey); } catch { /* private mode: no memory, the newest project shows */ }
+    const readView = () => {
+      const parsed = parseWorkspaceHash(window.location.hash);
+      if (parsed === 'new-project') {
+        setComposerOpen(true);
+        window.requestAnimationFrame(() => {
+          document.getElementById('new-project')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+          document.getElementById('project-topic')?.focus({ preventScroll: true });
+        });
+        return;
+      }
+      if (parsed) {
+        setView((current) => {
+          if (current.projectId !== parsed.projectId) window.scrollTo({ top: 0 });
+          return parsed;
+        });
+        remembered = parsed.projectId;
+        try { localStorage.setItem(rememberedKey, parsed.projectId); } catch { /* best effort */ }
+        return;
+      }
+      const fallback = remembered;
+      if (fallback) setView((current) => (current.projectId === null ? { projectId: fallback, tab: 'percorso' } : current));
+    };
+    readView();
+    window.addEventListener('hashchange', readView);
+    window.addEventListener('popstate', readView);
+    return () => {
+      window.removeEventListener('hashchange', readView);
+      window.removeEventListener('popstate', readView);
+    };
+  }, [rememberedKey]);
+
+  // Study, node and exercise requests open in «Percorso», where the study view lives; a review focus opens «Ripasso».
+  useEffect(() => {
+    const target = studyRequest?.projectId ?? nodeRequest?.projectId ?? resumeRequest?.projectId;
+    if (target) openWorkspace(target, 'percorso');
+  }, [studyRequest, nodeRequest, resumeRequest]);
+  useEffect(() => {
+    if (reviewFocus) openWorkspace(reviewFocus.projectId, 'ripasso');
+  }, [reviewFocus]);
+  const currentProjectId = currentProject?.projectId ?? null;
+  useEffect(() => { announceCurrentProject(currentProjectId); }, [currentProjectId]);
+  // The project shown without an address stays put while events reorder the list.
+  useEffect(() => {
+    if (view.projectId === null && currentProjectId) setView((current) => (current.projectId === null ? { projectId: currentProjectId, tab: 'percorso' } : current));
+  }, [view.projectId, currentProjectId]);
+
   return (
-    <main className="dashboard">
+    <main className="dashboard workspace">
       {leaving && (
         <LeaveExerciseDialog
           busy={busy}
@@ -916,113 +1047,92 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       )}
       <h1 className="visually-hidden">Mentat</h1>
       {account.isTestAccount && <p className="page-note">Account di prova: resta escluso da Qualità, Contenuti e metriche di prodotto.</p>}
-      <TodayPlan client={client} projects={projects} snapshots={projectSnapshots} onStarted={startedFromToday}
-        notNow={notNow} onNotNow={(key) => setNotNow((current) => new Set(current).add(key))}
-        onResumeStudy={(projectId, nodeId, sessionId, onResumed) => {
-          // The project is shown only once the change is confirmed (also after «Non lo so» in the window of an open exercise).
-          void changeFocus(projectId, nodeId, sessionId, undefined, undefined, undefined, () => { window.location.hash = `project-${projectId}`; onResumed(); });
-        }} />
+      <div className="home-band" data-first-run={firstRun || undefined}>
+      {!firstRun && today}
 
-      {testerView && (
-        <section aria-label="Vista tester" data-testid="tester-view-panel">
-          <h2>Vista tester</h2>
-          <p role="status">{testerView.active ? 'Vista tester accesa.' : 'Vista tester spenta.'}</p>
-          <button
-            type="button"
-            aria-label={testerView.active ? 'Spegni vista tester' : 'Accendi vista tester'}
-            aria-pressed={testerView.active}
-            data-testid="tester-view-toggle"
-            disabled={busy}
-            onClick={() => void toggleTesterView()}
-          >
-            {testerView.active ? 'Spegni vista tester' : 'Accendi vista tester'}
-          </button>
-          {testerView.active && dialogProject === null && <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={null} simulations={testerView.simulations === true} />}
-          {testerView.panel && (
-            <div>
-              <h3>Diagnostica per la schermata</h3>
-              <dl>
-                <dt>Fase</dt>
-                <dd><code>{testerView.panel.phase}</code></dd>
-                <dt>Schermata</dt>
-                <dd><code>{testerView.panel.screen}</code></dd>
-                <dt>Account titolare</dt>
-                <dd><code>{testerView.panel.accountId}</code></dd>
-              </dl>
-              <h4>Progetti della schermata</h4>
-              {testerView.panel.projects.length === 0 ? <p>Nessun progetto.</p> : (
-                <ul>
-                  {testerView.panel.projects.map((project) => (
-                    <li key={project.projectId}>
-                      <code>{project.projectId}</code> — {project.status} — sequenza {project.asOfSeq}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {testerView.panel.projects.map((project) => {
-                const loaded = projectSnapshots.get(project.projectId);
-                return loaded ? <div key={project.projectId}><TesterPool snapshot={loaded} client={client} onReload={applySnapshot} /><TesterPoolDiagnostics snapshot={loaded} client={client} revision={poolRevisions.get(project.projectId) ?? 0} /><TesterElo snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterEloCalibration snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterSelections snapshot={loaded} client={client} /><TesterOperations snapshot={loaded} client={client} /><TesterMemory snapshot={loaded} client={client} /></div> : null;
-              })}
-            </div>
+      <section id="new-project" className="composer" aria-labelledby="new-project-title" data-expanded={composerExpanded || undefined}>
+        <div className="composer-head">
+          <span className="composer-icon" aria-hidden="true"><Icon name="plus" /></span>
+          <div>
+            <h2 id="new-project-title">Inizia un progetto</h2>
+            {composerExpanded && <p className="composer-lede">Un argomento e due risposte: Mentat prepara obiettivi, percorso ed esercizi.</p>}
+          </div>
+        </div>
+        <form onSubmit={submit} noValidate={!composerExpanded}>
+          <Field id="project-topic" label="Argomento" count={(pending?.topic ?? topic).length} max={100}>
+            <input
+              id="project-topic"
+              data-testid="project-topic"
+              name="topic"
+              value={pending?.topic ?? topic}
+              onChange={(event) => setTopic(event.target.value)}
+              onFocus={() => setComposerOpen(true)}
+              disabled={!hydrated || busy || pending !== null}
+              required
+              maxLength={100}
+              placeholder="Es. SQL per l’analisi dei dati"
+              autoComplete="off"
+            />
+          </Field>
+          {composerExpanded && (
+            <fieldset disabled={!hydrated || busy || pending !== null} className="composer-questions">
+              <legend>Conversazione iniziale</legend>
+              <Field id="expected-knowledge" label="Cosa ti aspetti di sapere?" count={(pending?.goal.expectedKnowledge ?? expectedKnowledge).length} max={5000}
+                hint="Concetti e idee che vuoi capire.">
+                <textarea
+                  id="expected-knowledge"
+                  data-testid="expected-knowledge"
+                  name="expectedKnowledge"
+                  value={pending?.goal.expectedKnowledge ?? expectedKnowledge}
+                  onChange={(event) => setExpectedKnowledge(event.target.value)}
+                  aria-describedby="expected-knowledge-hint"
+                  required
+                  maxLength={5000}
+                />
+              </Field>
+              <Field id="expected-capabilities" label="Cosa ti aspetti di saper fare?" count={(pending?.goal.expectedCapabilities ?? expectedCapabilities).length} max={5000}
+                hint="Compiti concreti che vuoi saper svolgere da solo.">
+                <textarea
+                  id="expected-capabilities"
+                  data-testid="expected-capabilities"
+                  name="expectedCapabilities"
+                  value={pending?.goal.expectedCapabilities ?? expectedCapabilities}
+                  onChange={(event) => setExpectedCapabilities(event.target.value)}
+                  aria-describedby="expected-capabilities-hint"
+                  required
+                  maxLength={5000}
+                />
+              </Field>
+            </fieldset>
           )}
-          {testerView.active && <TesterReviewerCalibration client={client} />}
-        </section>
-      )}
-      <section id="new-project" className="panel" aria-labelledby="new-project-title">
-      <h2 id="new-project-title">Inizia un progetto</h2>
-      <p className="panel-lede">Scrivi l’argomento e che cosa ti aspetti: Mentat prepara il percorso a partire dalle tue risposte.</p>
-      <form onSubmit={submit}>
-        <label htmlFor="project-topic">Argomento</label>
-        <input
-          id="project-topic"
-          data-testid="project-topic"
-          name="topic"
-          value={pending?.topic ?? topic}
-          onChange={(event) => setTopic(event.target.value)}
-          disabled={!hydrated || busy || pending !== null}
-          required
-          maxLength={100}
-        />
-        <fieldset disabled={!hydrated || busy || pending !== null}>
-          <legend>Conversazione iniziale</legend>
-          <label htmlFor="expected-knowledge">Cosa ti aspetti di sapere?</label>
-          <textarea
-            id="expected-knowledge"
-            data-testid="expected-knowledge"
-            name="expectedKnowledge"
-            value={pending?.goal.expectedKnowledge ?? expectedKnowledge}
-            onChange={(event) => setExpectedKnowledge(event.target.value)}
-            required
-            maxLength={5000}
-          />
-          <label htmlFor="expected-capabilities">Cosa ti aspetti di saper fare?</label>
-          <textarea
-            id="expected-capabilities"
-            data-testid="expected-capabilities"
-            name="expectedCapabilities"
-            value={pending?.goal.expectedCapabilities ?? expectedCapabilities}
-            onChange={(event) => setExpectedCapabilities(event.target.value)}
-            required
-            maxLength={5000}
-          />
-        </fieldset>
-        <button type="submit" data-testid="create-project" disabled={!hydrated || busy}>
-          {pending ? 'Riprova creazione' : 'Crea progetto'}
+          <div className="button-row composer-actions">
+            <button type="submit" data-testid="create-project" disabled={!hydrated || busy} aria-busy={busy || undefined}>
+              {pending ? 'Riprova creazione' : 'Crea progetto'}
+            </button>
+            {composerOpen && projects.length > 0 && pending === null && topic === '' && expectedKnowledge === '' && expectedCapabilities === '' && (
+              <button type="button" className="ghost" data-testid="composer-close" onClick={() => setComposerOpen(false)}>Annulla</button>
+            )}
+          </div>
+        </form>
+        <button type="button" className="ghost small composer-alt" data-testid="composer-learn-mentat" aria-expanded={learnOpen} onClick={() => setLearnOpen((open) => !open)}>
+          <Icon name={learnOpen ? 'chevronDown' : 'book'} />Oppure studia il codice di Mentat
         </button>
-      </form>
+        {learnOpen && (
+          <LearnMentat
+            client={client}
+            disclosureText={providerDisclosureText(providerDisclosures)}
+            disclosuresReady={providerDisclosures !== null}
+            onAccepted={(receipt) => { setMessage('Comando accettato. Importazione del repository in corso.'); subscribeProject(receipt.projectId, receipt.seq - 1); setLearnOpen(false); setComposerOpen(false); openWorkspace(receipt.projectId); }}
+            onMessage={setMessage}
+          />
+        )}
       </section>
-      <LearnMentat
-        client={client}
-        disclosureText={providerDisclosureText(providerDisclosures)}
-        disclosuresReady={providerDisclosures !== null}
-        onAccepted={(receipt) => { setMessage('Comando accettato. Importazione del repository in corso.'); subscribeProject(receipt.projectId, receipt.seq - 1); }}
-        onMessage={setMessage}
-      />
-      <p role="status" aria-live="polite" className="page-status">{message}</p>
-      <h2 className="list-title">Progetti</h2>
-      {projects.length === 0 ? <p className="empty-note">Nessun progetto.</p> : (
-        <ul className="project-list">
-          {projects.map((project) => {
+      {firstRun && today}
+      </div>
+      {currentProject === null && statusLine}
+      {currentProject !== null && (
+        <>
+          {[currentProject].map((project) => {
             const snapshot = projectSnapshots.get(project.projectId);
             const repositorySource = snapshot?.repositorySource ?? null;
             const repositoryImport = snapshot?.repositoryImport ?? null;
@@ -1034,31 +1144,77 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
             const excludedEntries = repositoryReport && repositoryReport.snapshotId === repositorySource?.snapshot.snapshotId
               ? repositoryReport.entries : repositorySource?.snapshot.importReport.excluded ?? [];
             const provisionals = [...provisionalTurns].filter(([key]) => key.startsWith(`${project.projectId}:`));
+            const setup = snapshot?.roadmap?.status !== 'approved';
+            const tabs = snapshot ? WORKSPACE_TABS.filter((item) => (item.id !== 'obiettivi' || !setup) && (item.id !== 'repository' || snapshot.status === 'ready')) : [];
+            const progressView = view.tab === 'esperienza' || view.tab === 'costi' ? view.tab : 'progressi';
+            const requested: WorkspaceTab = progressView === 'progressi' ? view.tab : 'progressi';
+            const tab: WorkspaceTab = view.projectId === project.projectId && tabs.some((item) => item.id === requested) ? requested : 'percorso';
             return (
-              <li key={project.projectId} id={`project-${project.projectId}`} className="project-card">
-                <div className="project-header">
-                <strong className="project-title">{project.topic}</strong> <span className="badge" data-status={project.status}>{project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}</span>
-                {snapshot?.learnMentat?.follow === 'installed_version' && <span className="project-meta">Segue la versione installata</span>}
-                {snapshot?.status === 'ready' && <a className="project-meta" href={`#repository-${project.projectId}`} data-testid={`repository-link-${project.projectId}`}>Repository di {project.topic}</a>}
-                {project.status !== 'creating' && <ArchiveProjectControl client={client} projectId={project.projectId} topic={project.topic} onArchived={forgetArchivedProject} />}
-                </div>
-                {snapshot && (
+              <section key={project.projectId} className="project-workspace" aria-labelledby={`project-title-${project.projectId}`} data-testid={`project-workspace-${project.projectId}`}>
+                <header className="project-head">
+                  <div className="project-head-main">
+                    <h2 id={`project-title-${project.projectId}`} className="project-title">{project.topic}</h2>
+                    <div className="project-meta-row">
+                      <span className="badge" data-status={project.status}><span className="badge-dot" aria-hidden="true" />{project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}</span>
+                      {snapshot?.learnMentat?.follow === 'installed_version' && <span className="project-meta">Segue la versione installata</span>}
+                      {snapshot?.status === 'ready' && <a className="project-meta project-meta-link" href={`#repository-${project.projectId}`} data-testid={`repository-link-${project.projectId}`}><Icon name="branch" />Repository di {project.topic}</a>}
+                    </div>
+                  </div>
+                  {project.status !== 'creating' && <div className="project-head-actions"><ArchiveProjectControl client={client} projectId={project.projectId} topic={project.topic} onArchived={forgetArchivedProject} /></div>}
+                </header>
+                {statusLine}
+                {provisionals.filter(([, provisional]) => provisional.workId !== null).map(([key, provisional]) => (
+                  <section key={key}
+                    aria-label={provisional.workId ? `Stato del lavoro per ${project.topic}` : `Stato provvisorio del Tutor per ${project.topic}`}
+                    data-testid="provisional-response"
+                  >
+                    <p role="status" aria-live="polite">
+                      {provisional.state === 'revising'
+                        ? 'Il Tutor sta riformulando…'
+                        : provisional.state === 'retracted'
+                          ? 'Il testo provvisorio è stato ritirato; non è un fatto confermato.'
+                          : provisional.state === 'interrupted'
+                            ? 'Risposta interrotta. Ultimo testo salvato e recuperabile.'
+                            : provisional.state === 'provider_busy'
+                              ? provisional.text
+                              : provisional.state === 'work_progress'
+                                ? provisional.progressText ?? 'Il lavoro è in corso.'
+                                : provisional.state === 'reconnecting'
+                                  ? 'Connessione interrotta; il testo salvato verrà recuperato alla riconnessione.'
+                                  : provisional.workId
+                                    ? 'Output operativo provvisorio; non è un messaggio confermato.'
+                                    : 'Risposta provvisoria del Tutor.'}
+                    </p>
+                    {provisional.progressText && provisional.state !== 'work_progress' && (
+                      <p role="status" aria-live="polite">{provisional.progressText}</p>
+                    )}
+                    {provisional.text && provisional.state !== 'provider_busy' && (
+                      <p>{provisional.text}</p>
+                    )}
+                  </section>
+                ))}
+                {snapshot ? (
                   <>
-                    <nav className="project-tabs" aria-label={`Sezioni di ${snapshot.topic}`}>
-                      {PROJECT_GROUPS.map((group) => <a key={group.id} href={`#project-${project.projectId}-${group.id}`}>{group.title}</a>)}
-                      {snapshot.status === 'ready' && <a href={`#repository-${project.projectId}`}>Repository</a>}
-                    </nav>
-                    <div className="project-group" id={`project-${project.projectId}-obiettivi`} data-title="Obiettivi">
-                    <section aria-label={`Conversazione iniziale per ${snapshot.topic}`}>
-                      <p><strong>Mentat:</strong> Cosa ti aspetti di sapere?</p>
-                      <p><strong>Tu:</strong> {snapshot.goal?.expectedKnowledge ?? 'Risposta non registrata.'}</p>
-                      <p><strong>Mentat:</strong> Cosa ti aspetti di saper fare?</p>
-                      <p><strong>Tu:</strong> {snapshot.goal?.expectedCapabilities ?? 'Risposta non registrata.'}</p>
+                    <Tabs label={`Sezioni di ${snapshot.topic}`} idBase={`project-${project.projectId}`} items={tabs} value={tab}
+                      onChange={(next) => { setMessage(''); openWorkspace(project.projectId, next as WorkspaceTab); }} className="project-tabs" />
+                    <TabPanel idBase={`project-${project.projectId}`} id={tab}>
+                    {(tab === 'obiettivi' || (tab === 'percorso' && setup)) && (
+                    <div className="project-group" data-group="obiettivi">
+                    {setup && <h3 className="group-title">Obiettivi</h3>}
+                    <section className="goal-chat" aria-label={`Conversazione iniziale per ${snapshot.topic}`}>
+                      <p className="goal-turn" data-author="mentat"><strong>Mentat:</strong> Cosa ti aspetti di sapere?</p>
+                      <p className="goal-turn" data-author="learner"><strong>Tu:</strong> {snapshot.goal?.expectedKnowledge ?? 'Risposta non registrata.'}</p>
+                      <p className="goal-turn" data-author="mentat"><strong>Mentat:</strong> Cosa ti aspetti di saper fare?</p>
+                      <p className="goal-turn" data-author="learner"><strong>Tu:</strong> {snapshot.goal?.expectedCapabilities ?? 'Risposta non registrata.'}</p>
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     </div>
-                    <div className="project-group" id={`project-${project.projectId}-percorso`} data-title="Percorso">
-                    <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    )}
+                    {tab === 'percorso' && (
+                    <div className="project-group" data-group="percorso">
+                    {setup && <h3 className="group-title">Percorso</h3>}
+                    {/* While the roadmap is being made it leads; once approved, the nodes to study come first and the roadmap follows as reference. */}
+                    {setup && <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />}
                     <PretestPanel snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} client={client} onReload={applySnapshot} onChoose={(nodeId, access, startHere, onConfirmation) => {
                       const { activationVersion, activeSessionId, sessions } = snapshot.focus;
                       // The node already being studied is not activated again: its study view opens.
@@ -1070,6 +1226,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       return chooseNode(snapshot, nodeId, access, undefined, onConfirmation);
                     }} />
                     <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null}
+                      onResumeHandled={() => setResumeRequest(null)}
                       study={studyRequest?.projectId === snapshot.projectId ? studyRequest : null} onStudyHandled={() => setStudyRequest(null)}
                       open={nodeRequest?.projectId === snapshot.projectId ? nodeRequest : null} onOpenHandled={() => setNodeRequest(null)}
                       onChoose={(nodeId, access, next, onConfirmation) => {
@@ -1083,15 +1240,18 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       }}
                       qa={testerView?.active && dialogProject === snapshot.projectId ? <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={dialogProject} simulations={testerView.simulations === true} /> : null}
                       onDialogChange={(open) => setDialogProject((current) => open ? snapshot.projectId : current === snapshot.projectId ? null : current)} />
+                    {!setup && <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />}
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
-                    <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
-                      <h3>Informazioni sul percorso</h3>
+                    <section className="path-facts" aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
+                      <h3><Icon name="info" />Informazioni sul percorso</h3>
                       <p>Proposta di partenza: {snapshot.pretest?.proposal ? `${snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === snapshot.pretest!.proposal!.conceptId)?.title ?? snapshot.pretest.proposal.conceptId}. ${snapshot.pretest.proposal.reason}` : 'non ancora disponibile.'}</p>
                       {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
                       <p>Memoria e piano di review: non ancora disponibili.</p>
                     </section>
                     </div>
-                    <div className="project-group" id={`project-${project.projectId}-ripasso`} data-title="Ripasso">
+                    )}
+                    {tab === 'ripasso' && (
+                    <div className="project-group" data-group="ripasso">
                     <ReviewSession snapshot={snapshot} client={client} onReload={applySnapshot} focusPlan={reviewFocus?.projectId === snapshot.projectId ? reviewFocus.plan : undefined} notNow={notNow}
                       onChoose={(nodeId, access, expectedActivationVersion, onConfirmation) => {
                         // T21: the study view opens on the node chosen from a review, once the change is confirmed.
@@ -1099,40 +1259,38 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         return chooseNode(snapshot, nodeId, access, { expectedActivationVersion }, onConfirmation);
                       }} />
                     </div>
-                    <div className="project-group" id={`project-${project.projectId}-progressi`} data-title="Progressi">
-                    <ProgressReadingPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
-                    <PersonalDashboardPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
-                    <CostsPanel snapshot={snapshot} />
+                    )}
+                    {tab === 'progressi' && (
+                    <div className="project-group" data-group="progressi">
+                    <Tabs label={`Viste dei progressi di ${snapshot.topic}`} idBase={`progress-${project.projectId}`} items={PROGRESS_VIEWS} value={progressView}
+                      onChange={(next) => { setMessage(''); openWorkspace(project.projectId, next as WorkspaceTab); }} className="sub-tabs" />
+                    <TabPanel idBase={`progress-${project.projectId}`} id={progressView}>
+                    {progressView === 'progressi' && <ProgressReadingPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />}
+                    {progressView === 'esperienza' && <PersonalDashboardPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />}
+                    {progressView === 'costi' && <CostsPanel snapshot={snapshot} />}
+                    </TabPanel>
                     </div>
-                    <div className="project-group" id={`project-${project.projectId}-focus`}>
-                    <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
-                      <h3>Focus didattico</h3>
-                      <p>Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>
+                    )}
+                    {tab === 'sessioni' && (
+                    <div className="project-group" data-group="sessioni">
+                    <section className="card focus-card" aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
+                      <div className="card-header">
+                        <div className="card-heading">
+                          <h3>Focus didattico</h3>
+                          <p className="card-description">Il nodo su cui stai studiando e le sessioni conservate. Di solito il nodo si sceglie dalla mappa in «Percorso».</p>
+                        </div>
+                        <p className="focus-version">Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>
+                      </div>
                       {snapshot.focus.activeSessionId ? (
-                        <p data-testid={`active-session-${snapshot.projectId}`}>
+                        <p className="focus-now" data-state="active" data-testid={`active-session-${snapshot.projectId}`}>
                           Sessione attiva sul nodo {snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId ?? 'sconosciuto'}.
                         </p>
-                      ) : <p>Nessuna sessione didattica attiva.</p>}
-                      <form onSubmit={(event) => submitNodeFocus(event, snapshot.projectId)}>
-                        <label htmlFor={`focus-node-${snapshot.projectId}`}>ID del nodo per {snapshot.topic}</label>
-                        <input
-                          id={`focus-node-${snapshot.projectId}`}
-                          data-testid={`focus-node-${snapshot.projectId}`}
-                          value={nodeIds.get(snapshot.projectId) ?? ''}
-                          onChange={(event) => { const nodeId = event.target.value; setNodeIds((current) => new Map(current).set(snapshot.projectId, nodeId)); }}
-                          disabled={busy || project.status !== 'ready'}
-                          required
-                          maxLength={128}
-                        />
-                        <button type="submit" data-testid={`activate-node-${snapshot.projectId}`} disabled={busy || project.status !== 'ready'}>
-                          Attiva nodo
-                        </button>
-                      </form>
+                      ) : <p className="focus-now">Nessuna sessione didattica attiva.</p>}
                       {snapshot.focus.sessions.length > 0 && (
-                        <ul aria-label={`Sessioni didattiche per ${snapshot.topic}`}>
+                        <ul className="list-rows focus-sessions" aria-label={`Sessioni didattiche per ${snapshot.topic}`}>
                           {snapshot.focus.sessions.map((learningSession) => (
-                            <li key={learningSession.sessionId} data-testid={`learning-session-${learningSession.sessionId}`}>
-                              <p>{learningSession.status === 'active' ? 'Sessione attiva' : 'Sessione sospesa'} sul nodo {learningSession.nodeId}.</p>
+                            <li key={learningSession.sessionId} data-testid={`learning-session-${learningSession.sessionId}`} data-status={learningSession.status}>
+                              <p><span className="status-dot" data-status={learningSession.status === 'active' ? 'ready' : 'idle'} aria-hidden="true" />{learningSession.status === 'active' ? 'Sessione attiva' : 'Sessione sospesa'} sul nodo {learningSession.nodeId}.</p>
                               {learningSession.status === 'suspended' && (
                                 <p aria-readonly="true" data-testid={`session-readonly-${learningSession.sessionId}`}>
                                   Questa sessione è sospesa e in sola lettura.
@@ -1164,13 +1322,47 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                           ))}
                         </ul>
                       )}
+                      {/* Nodes are normally chosen on the map: activation by identifier is the advanced path, open by default only without a roadmap. */}
+                      <Disclosure summary="Attiva un nodo per identificativo" className="focus-manual" testId={`focus-manual-${snapshot.projectId}`}
+                        defaultOpen={(snapshot.roadmap?.proposal?.concepts.length ?? 0) === 0}>
+                      <form className="focus-form" onSubmit={(event) => submitNodeFocus(event, snapshot.projectId)}>
+                        <Field id={`focus-node-${snapshot.projectId}`} label={`ID del nodo per ${snapshot.topic}`} hint="Scrivi l’identificativo o sceglilo dai suggerimenti.">
+                          <input
+                            id={`focus-node-${snapshot.projectId}`}
+                            data-testid={`focus-node-${snapshot.projectId}`}
+                            list={`focus-node-options-${snapshot.projectId}`}
+                            value={nodeIds.get(snapshot.projectId) ?? ''}
+                            onChange={(event) => { const nodeId = event.target.value; setNodeIds((current) => new Map(current).set(snapshot.projectId, nodeId)); }}
+                            disabled={busy || project.status !== 'ready'}
+                            aria-describedby={`focus-node-${snapshot.projectId}-hint`}
+                            required
+                            maxLength={128}
+                            autoComplete="off"
+                          />
+                        </Field>
+                        {/* Titles as option labels, not text: the node titles stay unique text on the page. */}
+                        <datalist id={`focus-node-options-${snapshot.projectId}`}>
+                          {snapshot.roadmap?.proposal?.concepts.map((concept) => <option key={concept.id} value={concept.id} label={concept.title} />)}
+                        </datalist>
+                        <button type="submit" data-testid={`activate-node-${snapshot.projectId}`} disabled={busy || project.status !== 'ready'} aria-busy={busy || undefined}>
+                          Attiva nodo
+                        </button>
+                      </form>
+                      </Disclosure>
                     </section>
                     </div>
-                  </>
-                )}
-                {snapshot?.status === 'ready' && (
-                  <section aria-label={`Repository Git per ${snapshot.topic}`} id={`repository-${project.projectId}`} data-testid={`repository-section-${project.projectId}`}>
-                    <h3>Repository Git</h3>
+                    )}
+                {tab === 'repository' && snapshot.status === 'ready' && (
+                  <section className="card repository-card" aria-label={`Repository Git per ${snapshot.topic}`} id={`repository-${project.projectId}`} data-testid={`repository-section-${project.projectId}`}>
+                    <div className="card-header">
+                      <div className="card-heading">
+                        <h3>Repository Git</h3>
+                        <p className="card-description">Il codice che il Tutor legge e cita per questo progetto.</p>
+                      </div>
+                      <div className="card-actions">
+                        <button type="button" className="ghost small" data-testid={`repository-history-${project.projectId}`} onClick={() => void loadRepositoryHistory(project.projectId)}><Icon name="clock" />Cronologia importazioni</button>
+                      </div>
+                    </div>
                     {(repositorySource?.private || repositoryImport?.private) && (
                       <div>
                         <p>{(repositorySource?.credential ?? repositoryImport?.credential)
@@ -1180,7 +1372,6 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         <button type="button" data-testid={`repository-disconnect-${project.projectId}`} disabled={repositoryBusy !== null} onClick={() => void disconnectRepositoryCredential(project.projectId, repositorySource?.sourceId ?? project.projectId)}>Scollega</button>
                       </div>
                     )}
-                    <button type="button" data-testid={`repository-history-${project.projectId}`} onClick={() => void loadRepositoryHistory(project.projectId)}>Cronologia importazioni</button>
                     {repositoryHistory.has(project.projectId) && (
                       <section aria-label="Cronologia importazioni">
                         <ul>
@@ -1319,7 +1510,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                           }}>
                             <fieldset disabled={repositoryImport?.status === 'importing'}>
                             <label>
-                              <input type="checkbox" data-testid={`repository-private-${project.projectId}`} checked={isPrivate} onChange={(event) => { const checked = event.currentTarget.checked; setRepositoryPrivate((current) => new Map(current).set(project.projectId, checked)); }} />
+                              <input type="checkbox" className="switch" data-testid={`repository-private-${project.projectId}`} checked={isPrivate} onChange={(event) => { const checked = event.currentTarget.checked; setRepositoryPrivate((current) => new Map(current).set(project.projectId, checked)); }} />
                               Repository privato
                             </label>
                             <p>Il contenuto verrà inviato a: {providerDisclosureText(providerDisclosures)}.</p>
@@ -1386,42 +1577,62 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                 )}
               </section>
             )}
-                {provisionals.filter(([, provisional]) => provisional.workId !== null).map(([key, provisional]) => (
-                  <section key={key}
-                    aria-label={provisional.workId ? `Stato del lavoro per ${project.topic}` : `Stato provvisorio del Tutor per ${project.topic}`}
-                    data-testid="provisional-response"
-                  >
-                    <p role="status" aria-live="polite">
-                      {provisional.state === 'revising'
-                        ? 'Il Tutor sta riformulando…'
-                        : provisional.state === 'retracted'
-                          ? 'Il testo provvisorio è stato ritirato; non è un fatto confermato.'
-                          : provisional.state === 'interrupted'
-                            ? 'Risposta interrotta. Ultimo testo salvato e recuperabile.'
-                            : provisional.state === 'provider_busy'
-                              ? provisional.text
-                              : provisional.state === 'work_progress'
-                                ? provisional.progressText ?? 'Il lavoro è in corso.'
-                                : provisional.state === 'reconnecting'
-                                  ? 'Connessione interrotta; il testo salvato verrà recuperato alla riconnessione.'
-                                  : provisional.workId
-                                    ? 'Output operativo provvisorio; non è un messaggio confermato.'
-                                    : 'Risposta provvisoria del Tutor.'}
-                    </p>
-                    {provisional.progressText && provisional.state !== 'work_progress' && (
-                      <p role="status" aria-live="polite">{provisional.progressText}</p>
-                    )}
-                    {provisional.text && provisional.state !== 'provider_busy' && (
-                      <p>{provisional.text}</p>
-                    )}
-                  </section>
-                ))}
-              </li>
+                    </TabPanel>
+                  </>
+                ) : (
+                  <div className="workspace-loading" role="status" aria-label="Caricamento del progetto"><span className="skeleton" /><span className="skeleton" /><span className="skeleton" /></div>
+                )}
+              </section>
             );
           })}
-        </ul>
+        </>
       )}
       <ArchivedProjects client={client} revision={archiveRevision} />
+      {testerView && (
+        <section aria-label="Vista tester" data-testid="tester-view-panel">
+          <h2>Vista tester</h2>
+          <p role="status">{testerView.active ? 'Vista tester accesa.' : 'Vista tester spenta.'}</p>
+          <button
+            type="button"
+            aria-label={testerView.active ? 'Spegni vista tester' : 'Accendi vista tester'}
+            aria-pressed={testerView.active}
+            data-testid="tester-view-toggle"
+            disabled={busy}
+            onClick={() => void toggleTesterView()}
+          >
+            {testerView.active ? 'Spegni vista tester' : 'Accendi vista tester'}
+          </button>
+          {testerView.active && dialogProject === null && <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={null} simulations={testerView.simulations === true} />}
+          {testerView.panel && (
+            <div>
+              <h3>Diagnostica per la schermata</h3>
+              <dl>
+                <dt>Fase</dt>
+                <dd><code>{testerView.panel.phase}</code></dd>
+                <dt>Schermata</dt>
+                <dd><code>{testerView.panel.screen}</code></dd>
+                <dt>Account titolare</dt>
+                <dd><code>{testerView.panel.accountId}</code></dd>
+              </dl>
+              <h4>Progetti della schermata</h4>
+              {testerView.panel.projects.length === 0 ? <p>Nessun progetto.</p> : (
+                <ul>
+                  {testerView.panel.projects.map((project) => (
+                    <li key={project.projectId}>
+                      <code>{project.projectId}</code> — {project.status} — sequenza {project.asOfSeq}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {testerView.panel.projects.map((project) => {
+                const loaded = projectSnapshots.get(project.projectId);
+                return loaded ? <div key={project.projectId}><TesterPool snapshot={loaded} client={client} onReload={applySnapshot} /><TesterPoolDiagnostics snapshot={loaded} client={client} revision={poolRevisions.get(project.projectId) ?? 0} /><TesterElo snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterEloCalibration snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterSelections snapshot={loaded} client={client} /><TesterOperations snapshot={loaded} client={client} /><TesterMemory snapshot={loaded} client={client} /></div> : null;
+              })}
+            </div>
+          )}
+          {testerView.active && <TesterReviewerCalibration client={client} />}
+        </section>
+      )}
     </main>
   );
 }

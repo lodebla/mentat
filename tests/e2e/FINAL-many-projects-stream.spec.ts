@@ -52,7 +52,7 @@ test('a dashboard with seven projects keeps one stream and its other requests an
   page.on('requestfinished', (request) => openStreams.delete(request));
   await page.reload();
   for (let index = 1; index <= projectCount; index += 1) {
-    await expect(page.getByRole('listitem').filter({ hasText: `Progetto parallelo ${index}` })).toHaveCount(1);
+    await expect(page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: `Progetto parallelo ${index}`, exact: true })).toHaveCount(1);
   }
   // Every other request of the page still gets its answer while the streams are open.
   const statuses = await page.evaluate(async () => Promise.all([
@@ -66,7 +66,7 @@ test('a dashboard with seven projects keeps one stream and its other requests an
   expect(openStreams.size).toBe(1);
 
   // The single stream still carries the facts of the last project.
-  const last = page.getByRole('listitem').filter({ hasText: `Progetto parallelo ${projectCount}` });
+  const last = page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: `Progetto parallelo ${projectCount}`, exact: true });
   const archive = await page.request.post(`${baseUrl}/api/projects/${projectIds[projectCount - 1]}/commands/archive`, {
     headers: { origin: baseUrl },
     data: { commandId: newCommandId() },

@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import type { AttachmentArchiveImpact, ProjectSnapshot, ProviderDisclosure } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+import { Icon } from './icons';
 
 const statusLabels = { active: 'attivo', archived: 'archiviato', deleted: 'cancellato' } as const;
 
@@ -43,21 +44,27 @@ export function AttachmentsView({ snapshot, client }: { snapshot: ProjectSnapsho
     } finally { setBusy(false); }
   }
 
-  return <section aria-label="Allegati">
-    <h3>Allegati</h3>
-    {attachments.length === 0 ? <p>Nessun allegato in questo progetto.</p> : <ul>
-      {attachments.map((attachment) => <li key={attachment.attachmentId} data-testid={`attachment-${attachment.attachmentId}`}>
-        {attachment.contentUrl ? <a href={attachment.contentUrl} download={attachment.name} data-testid={`attachment-download-${attachment.attachmentId}`}>{attachment.name}</a> : attachment.name}
-        {' '}— {attachment.logicalPath} · {statusLabels[attachment.status]} · {attachment.byteSize} byte
-        {attachment.status === 'deleted' && attachment.deletedAt && <> · cancellato il {dateFormat.format(new Date(attachment.deletedAt))}, il contenuto non c’è più</>}
-        {attachment.status === 'archived' && attachment.restorableUntil && <> · ripristinabile fino al {dateFormat.format(new Date(attachment.restorableUntil))}</>}
-        {attachment.status === 'active' && confirming?.attachmentId !== attachment.attachmentId && <> <button type="button" data-testid={`attachment-archive-${attachment.attachmentId}`} disabled={busy} onClick={() => void review(attachment.attachmentId)}>Archivia {attachment.name}</button></>}
-        {attachment.status === 'archived' && attachment.restorableUntil && <> <button type="button" data-testid={`attachment-restore-${attachment.attachmentId}`} disabled={busy}
-          onClick={() => void run(`restore:${attachment.attachmentId}`, (commandId) => client.restoreAttachment(snapshot.projectId, { commandId, attachmentId: attachment.attachmentId }), 'Ripristino non inviato. Riprova.')}>Ripristina {attachment.name}</button></>}
-        {confirming?.attachmentId === attachment.attachmentId && <div role="group" aria-label={`Archiviare ${attachment.name}`} data-testid="attachment-archive-notice">
+  return <section className="attachments-view" aria-label="Allegati">
+    <h3><Icon name="archive" />Allegati</h3>
+    {attachments.length === 0 ? <p className="muted">Nessun allegato in questo progetto.</p> : <ul className="list-rows attachments-list">
+      {attachments.map((attachment) => <li key={attachment.attachmentId} data-testid={`attachment-${attachment.attachmentId}`} data-status={attachment.status}>
+        <div className="row-main">
+          <span className="row-title">{attachment.contentUrl ? <a href={attachment.contentUrl} download={attachment.name} data-testid={`attachment-download-${attachment.attachmentId}`}>{attachment.name}</a> : attachment.name}</span>
+          <span className="row-meta">
+            {' '}— {attachment.logicalPath} · {statusLabels[attachment.status]} · {attachment.byteSize} byte
+            {attachment.status === 'deleted' && attachment.deletedAt && <> · cancellato il {dateFormat.format(new Date(attachment.deletedAt))}, il contenuto non c’è più</>}
+            {attachment.status === 'archived' && attachment.restorableUntil && <> · ripristinabile fino al {dateFormat.format(new Date(attachment.restorableUntil))}</>}
+          </span>
+        </div>
+        {attachment.status === 'active' && confirming?.attachmentId !== attachment.attachmentId && <div className="row-actions"> <button type="button" className="ghost small" data-testid={`attachment-archive-${attachment.attachmentId}`} disabled={busy} onClick={() => void review(attachment.attachmentId)}>Archivia {attachment.name}</button></div>}
+        {attachment.status === 'archived' && attachment.restorableUntil && <div className="row-actions"> <button type="button" className="small" data-testid={`attachment-restore-${attachment.attachmentId}`} disabled={busy}
+          onClick={() => void run(`restore:${attachment.attachmentId}`, (commandId) => client.restoreAttachment(snapshot.projectId, { commandId, attachmentId: attachment.attachmentId }), 'Ripristino non inviato. Riprova.')}>Ripristina {attachment.name}</button></div>}
+        {confirming?.attachmentId === attachment.attachmentId && <div className="attachment-archive-notice" role="group" aria-label={`Archiviare ${attachment.name}`} data-testid="attachment-archive-notice">
           <p>{confirming.impact.notice}</p>
-          <button type="button" data-testid={`attachment-archive-confirm-${attachment.attachmentId}`} disabled={busy} onClick={() => void run(`archive:${attachment.attachmentId}`, (commandId) => client.archiveAttachment(snapshot.projectId, { commandId, attachmentId: attachment.attachmentId }), 'Archiviazione non inviata. Riprova.')}>Conferma archiviazione</button>
-          <button type="button" data-testid={`attachment-archive-cancel-${attachment.attachmentId}`} disabled={busy} onClick={() => setConfirming(null)}>Annulla</button>
+          <div className="actions">
+            <button type="button" className="danger" data-testid={`attachment-archive-confirm-${attachment.attachmentId}`} disabled={busy} aria-busy={busy} onClick={() => void run(`archive:${attachment.attachmentId}`, (commandId) => client.archiveAttachment(snapshot.projectId, { commandId, attachmentId: attachment.attachmentId }), 'Archiviazione non inviata. Riprova.')}>Conferma archiviazione</button>
+            <button type="button" className="ghost" data-testid={`attachment-archive-cancel-${attachment.attachmentId}`} disabled={busy} onClick={() => setConfirming(null)}>Annulla</button>
+          </div>
         </div>}
       </li>)}
     </ul>}

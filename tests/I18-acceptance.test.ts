@@ -352,7 +352,7 @@ describe('I18 acceptance: adesione e copertura distinte sui piani storici, ritor
       const separator = cookie.indexOf('=');
       await context.addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: environment!.baseUrl! }]);
       const page = await context.newPage();
-      await page.goto('/');
+      await page.goto(`/#project-${projectId}-progressi`);
       const reading = page.getByRole('region', { name: `Lettura personale per ${TOPIC}` });
       const dayItem = reading.getByRole('list', { name: 'Piano di review per giorno' }).getByTestId(`review-day-${plan.planDay}`);
       await dayItem.waitFor({ timeout: 60_000 });

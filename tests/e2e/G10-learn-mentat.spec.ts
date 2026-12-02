@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
+import { openTab } from '../../packages/testing/src/browser';
 
 let root = '';
 let commit = '';
@@ -38,6 +39,12 @@ async function open(page: Page, session: Session): Promise<void> {
   await page.goto(session.environment.baseUrl!);
 }
 
+/** «Impara Mentat» sits behind «Oppure studia il codice di Mentat» in the composer: one click, and the offer is shown. */
+async function openLearnMentat(page: Page): Promise<void> {
+  await page.getByTestId('composer-learn-mentat').click();
+  await expect(page.getByRole('region', { name: 'Impara Mentat' })).toBeVisible();
+}
+
 test.beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'mentat-g10-browser-'));
   const source = join(root, 'learner', 'mentat');
@@ -62,6 +69,7 @@ test('«Impara Mentat» creates the project on the installed commit with one act
   const session = await start('g10-browser-commit', commit);
   try {
     await open(page, session);
+    await openLearnMentat(page);
     await expect(page.getByRole('region', { name: 'Impara Mentat' }).getByText(`commit ${commit.slice(0, 12)}`)).toBeVisible();
     await expect(page.getByTestId('learn-mentat-url')).toHaveCount(0);
     await page.getByTestId('learn-mentat-create').click();
@@ -69,7 +77,9 @@ test('«Impara Mentat» creates the project on the installed commit with one act
       const [summary] = await session.client.listProjects();
       return summary ? (await session.client.getProject(summary.projectId)).repositoryImport?.status : undefined;
     }, { timeout: 60_000 }).toBe('completed');
-    await expect(page.getByRole('listitem').filter({ hasText: 'Segue la versione installata' })).toContainText('Impara Mentat Pronto');
+    // The created project is the one shown: its header carries title, status and the «follows the installed version» note.
+    const [created] = await session.client.listProjects();
+    await expect(page.getByTestId(`project-workspace-${created!.projectId}`).locator('header.project-head').filter({ hasText: 'Segue la versione installata' })).toContainText(/Impara Mentat\s*Pronto/);
   } finally { await session.environment.close(); }
 });
 
@@ -77,6 +87,7 @@ test('a build without a commit asks for URL and reference, proposing the version
   const session = await start('g10-browser-nocommit', '');
   try {
     await open(page, session);
+    await openLearnMentat(page);
     await expect(page.getByTestId('learn-mentat-url')).toHaveValue('local:mentat');
     await expect(page.getByTestId('learn-mentat-ref')).toHaveValue('v1.2.3');
     await page.getByTestId('learn-mentat-create').click();
@@ -86,7 +97,7 @@ test('a build without a commit asks for URL and reference, proposing the version
     }, { timeout: 60_000 }).toBe('completed');
     const [summary] = await session.client.listProjects();
     await expect(session.client.getProject(summary!.projectId)).resolves.toMatchObject({ repositorySource: { ref: 'refs/tags/v1.2.3', snapshot: { commit } } });
-    await expect(page.getByRole('listitem').filter({ hasText: 'Segue la versione installata' })).toContainText('Impara Mentat Pronto');
+    await expect(page.getByTestId(`project-workspace-${summary!.projectId}`).locator('header.project-head').filter({ hasText: 'Segue la versione installata' })).toContainText(/Impara Mentat\s*Pronto/);
   } finally { await session.environment.close(); }
 });
 
@@ -95,12 +106,14 @@ test('a local repository is announced like a remote one: recipients shown before
   try {
     await page.route('**/api/account/provider-disclosures', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"code":"unavailable","message":"Unavailable."}' }));
     await open(page, session);
+    await openLearnMentat(page);
     const region = page.getByRole('region', { name: 'Impara Mentat' });
     await expect(region.getByText(/Il contenuto verrà inviato a: informativa non disponibile/)).toBeVisible();
     await expect(page.getByTestId('learn-mentat-create')).toBeDisabled();
 
     await page.unroute('**/api/account/provider-disclosures');
     await page.reload();
+    await openLearnMentat(page);
     await expect(region.getByText(/Il contenuto verrà inviato a: nessun provider configurato/)).toBeVisible();
     await expect(region.getByText(/La cartella locale è privata/)).toBeVisible();
     await expect(page.getByTestId('learn-mentat-create')).toBeEnabled();
@@ -119,6 +132,7 @@ test('G20: the notice is announced, leaving the installed version is said on the
     const project = () => session.client.getProject(projectId);
     await expect.poll(async () => (await project()).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
     await open(page, session);
+    await openTab(page, 'Repository');
     const view = page.getByTestId(`repository-update-${projectId}`);
 
     // A manual choice: the form says on its fields that it leaves the installed version, the notice is a status.

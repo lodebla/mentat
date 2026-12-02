@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { expect, test, type BrowserContext, type Page, type Request, type Route } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { openTab } from '../../packages/testing/src/browser';
 
 // FIXV04: «Oggi» and the project panel after the V04 review. A completed quick session leaves the project's ordinary review startable
 // (finding 9); the second tab keeps the latest plan it read even when an older reading arrives late, and names «Riprendi» as it shows it
@@ -180,6 +181,7 @@ test('the second tab keeps the latest plan it read and names «Riprendi» as it 
     };
   });
   await other.goto('/');
+  await openTab(other, 'Ripasso');
   const otherToday = other.getByRole('region', { name: 'Oggi', exact: true });
   // «Oggi» and the project's panel are both on the page: each has asked for the plan, and both readings are held.
   await expect(otherToday.getByRole('heading', { name: 'Oggi', exact: true })).toBeVisible();

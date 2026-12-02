@@ -1,0 +1,106 @@
+/* admin surfaces. Built on the tokens and kit classes in ../styles.css; never redefine tokens here. */
+
+/* ---------- Page header action: a link drawn as a ghost button ---------- */
+.admin-header-action { display: inline-flex; align-items: center; gap: 0.45rem; min-height: 32px; padding: 0.3rem 0.75rem; border-radius: var(--r-control); color: var(--fg); font-weight: 540; font-size: 0.9rem; text-decoration: none; transition: background-color 140ms ease-out, color 140ms ease-out; }
+.admin-header-action:hover { background: var(--hover); color: var(--fg-strong); }
+.admin-header-action > .icon { color: var(--muted); }
+
+/* ---------- Layout: nothing inside the admin page may widen it past the viewport ---------- */
+.admin-layout, .admin-layout > * { min-width: 0; max-width: 100%; }
+.admin-layout :is(.row-meta, .row-title, dd, .card-description, .field-hint, .callout-body) { overflow-wrap: anywhere; }
+.admin-layout .kv { grid-template-columns: minmax(0, max-content) minmax(0, 1fr); }
+
+/* ---------- Shared row helpers ---------- */
+.admin-row-wide { flex: 1 0 100%; min-width: 0; }
+.admin-row-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.admin-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin-top: 0.25rem; }
+.admin-badges > .row-meta { margin-inline-end: 0.25rem; }
+.disclosure.admin-row-disclosure { margin-block: 0.15rem 0; }
+.disclosure.admin-row-disclosure > summary { font-size: 0.84rem; font-weight: 500; color: var(--muted); }
+.disclosure.admin-row-disclosure > summary:hover { color: var(--fg-strong); }
+.disclosure.admin-row-disclosure .disclosure-body { padding-top: 0.35rem; font-size: 0.88rem; }
+.disclosure.admin-row-disclosure .disclosure-body ul { margin: 0; }
+.admin-confirm-text { font-size: 0.86rem; color: var(--fg-strong); }
+.admin-note { margin: 0.75rem 0 0; font-size: 0.88rem; color: var(--muted); }
+.admin-kv-pair { display: contents; }
+
+/* An in-place confirmation or approval: a tinted strip under the control that asked for it, never a modal. */
+.admin-inline-panel { display: grid; gap: 0.5rem; justify-items: start; margin-block: 0.5rem; padding: 0.75rem 0.9rem; border-radius: var(--r-inner); background: var(--surface-2); animation: feedback-in 180ms var(--ease-out); }
+.admin-inline-panel > p { margin: 0; }
+.admin-inline-panel > .button-row { margin-top: 0.25rem; }
+
+/* ---------- Forms ---------- */
+.admin-form { margin: 0; justify-items: stretch; }
+.admin-form > .field-row:not(:first-child) { margin-top: 0.75rem; }
+.admin-form > button { justify-self: start; }
+.admin-switch-label { display: inline-flex; align-items: center; gap: 0.15rem; justify-self: start; }
+.admin-field-label { font-weight: 540; color: var(--fg-strong); font-size: 0.93rem; }
+.admin-static-value { margin: 0; min-height: 34px; display: flex; align-items: center; color: var(--fg-strong); }
+
+/* ---------- Panoramica ---------- */
+.admin-health .stat-grid { margin-bottom: 0.75rem; }
+.admin-health-overall { margin: 0 0 0.75rem; font-weight: 540; color: var(--fg-strong); }
+.admin-health-list > li { align-items: flex-start; }
+.admin-health-list > li > .badge { margin-top: 0.1rem; }
+.admin-health-list .row-meta { font-size: 0.88rem; }
+.admin-facts > li { justify-content: space-between; padding-block: 0.55rem; }
+.admin-fact-label { color: var(--muted); }
+
+/* ---------- Diagnostica ---------- */
+.admin-diagnostics > section > h2 { margin-top: 0; font-size: 1rem; }
+.admin-diagnostics > section > ul { margin: 0; }
+.admin-prerequisites .list-rows > li { align-items: flex-start; }
+
+/* ---------- Modelli: role matrix ---------- */
+.admin-role-list { overflow: visible; }
+.admin-role-list > li:first-child { border-start-start-radius: var(--r-inner); border-start-end-radius: var(--r-inner); }
+.admin-role-list > li:last-child { border-end-start-radius: var(--r-inner); border-end-end-radius: var(--r-inner); }
+.admin-role-list > li[data-open] { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+.admin-role-list .row-meta code { font-size: 0.82rem; }
+.admin-role-badges { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.admin-skeleton-rows { display: grid; gap: 0.4rem; }
+.admin-skeleton-rows > .skeleton { height: 3rem; }
+
+.admin-role-editor { gap: 0.25rem; margin: 0.25rem 0; padding-top: 0.9rem; border-top: 1px solid var(--border); justify-items: stretch; }
+.admin-role-editor > .field-row { margin-top: 0.75rem; }
+.admin-role-editor > .callout { margin: 0.5rem 0 0; }
+.admin-role-editor > .button-row { margin-top: 1.1rem; }
+.admin-role-purpose { margin: 0; color: var(--muted); }
+
+/* Segmented single choice over native radios (keyboard: arrows inside the group). */
+.admin-segmented { display: inline-flex; flex-wrap: wrap; gap: 2px; width: fit-content; max-width: 100%; padding: 2px; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--surface-2); }
+.admin-segmented > .admin-segmented-option { position: relative; display: inline-flex; align-items: center; min-height: 28px; padding: 0 0.75rem; border-radius: 4px; font-size: 0.9rem; font-weight: 540; color: var(--muted); cursor: pointer; transition: background-color 140ms ease-out, color 140ms ease-out; }
+.admin-segmented > .admin-segmented-option > input[type="radio"] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.admin-segmented > .admin-segmented-option:hover { color: var(--fg-strong); background: var(--hover); }
+.admin-segmented > .admin-segmented-option:has(> input:checked) { background: var(--surface); color: var(--fg-strong); box-shadow: 0 0 0 1px var(--border-strong), 0 1px 2px light-dark(rgb(15 20 30 / 0.08), rgb(0 0 0 / 0.3)); }
+.admin-segmented > .admin-segmented-option:has(> input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+.admin-segmented > .admin-segmented-option:has(> input:disabled) { opacity: 0.5; cursor: not-allowed; }
+.admin-segmented > .admin-segmented-option:has(> input:disabled):hover { background: transparent; color: var(--muted); }
+
+/* Model picker: a combobox whose list floats under the input. */
+.admin-combobox { position: relative; }
+.admin-combobox > input { width: 100%; padding-inline-end: 2.5rem; }
+.admin-combobox-toggle { position: absolute; top: 2px; right: 2px; }
+.admin-combobox-list { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; max-height: 20rem; overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-inner); box-shadow: var(--shadow-float); animation: feedback-in 140ms var(--ease-out); }
+.admin-combobox-list > li { margin: 0; }
+.admin-combobox-list > [role="option"] { display: grid; gap: 0.1rem; padding: 0.4rem 0.6rem; border-radius: var(--r-control); cursor: pointer; }
+.admin-combobox-list > [role="option"][data-active] { background: var(--hover); }
+.admin-combobox-list > [role="option"][aria-selected="true"] { background: var(--accent-soft); }
+.admin-combobox-empty { padding: 0.5rem 0.6rem; font-size: 0.86rem; color: var(--muted); }
+.admin-option-head { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.admin-option-name { font-weight: 600; color: var(--fg-strong); }
+.admin-option-head > code { font-size: 0.78rem; color: var(--muted); }
+.admin-option-head > .icon { margin-inline-start: auto; color: var(--accent-text); }
+.admin-option-facts { font-size: 0.8rem; color: var(--muted); }
+
+@media (max-width: 860px) {
+  /* The section strip turns horizontal and scrolls: it must not size the page, and its edge fades to say there is more. */
+  .settings-layout > .admin-tabs { contain: inline-size; width: 100%; padding-inline-end: 1.5rem; mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); }
+}
+
+@media (max-width: 720px) {
+  .admin-role-list > li > .row-actions { width: 100%; }
+  .admin-layout .kv { grid-template-columns: minmax(0, 1fr); gap: 0.1rem; }
+  .admin-layout .kv > dd { margin-bottom: 0.5rem; }
+  .admin-layout .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
