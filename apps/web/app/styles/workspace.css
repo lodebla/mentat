@@ -34,7 +34,9 @@
   .workarea > main.workspace:has(> .project-workspace) > .home-band > * { order: 1; margin-top: 1rem; }
   .workarea > main.workspace:has(> .project-workspace) > .home-band > .today:not([data-compact], :has(.today-loading)) { order: -1; margin: 0 0 1.5rem; }
   .workarea > main.workspace:has(> .project-workspace) > .home-band > .today[data-compact] { margin-top: 2rem; }
-  .workarea > main.workspace:has(> .project-workspace) > :not(.home-band, .project-workspace, .page-note) { order: 2; }
+  .workarea > main.workspace:has(> .project-workspace) > :not(.home-band, .project-workspace, .page-note, .chatgpt-missing) { order: 2; }
+  /* The missing ChatGPT link blocks every model call: it leads the page on phones too. */
+  .workarea > main.workspace:has(> .project-workspace) > .chatgpt-missing { order: -2; }
   /* Nothing due, or «Oggi» still loading: the project opens the page, so the rule that separated it from «Oggi» goes.
      Two rules because :has() cannot nest. */
   .workarea > main.workspace:has(> .project-workspace):not(:has(> .home-band > .today:not([data-compact]))) > .project-workspace,
