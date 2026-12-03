@@ -180,3 +180,30 @@
 [data-testid="qa-panel"] > dl > div { min-width: 0; }
 [data-testid="qa-panel"] > dl dt { font-size: 0.78rem; color: var(--muted); }
 [data-testid="qa-panel"] > dl dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Phones: the project's tabs become a bottom bar within thumb reach, icon over a short label, like a native app. The page keeps
+   room for it at its foot, and scrolling a control into view stops above it. Study and exercise sheets cover it. */
+@media (max-width: 700px) {
+  .tabs.project-tabs {
+    position: fixed; inset: auto 0 0 0; z-index: 25;
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0;
+    margin: 0; padding: 0.25rem 0.25rem calc(0.25rem + env(safe-area-inset-bottom));
+    overflow: visible; border-bottom: 0; border-top: 1px solid var(--border);
+    background: var(--surface); box-shadow: 0 -4px 16px light-dark(rgb(15 20 30 / 0.06), rgb(0 0 0 / 0.35));
+  }
+  .tabs.project-tabs > [role="tab"] { flex-direction: column; justify-content: center; min-height: 52px; padding: 0.3rem 0.1rem; gap: 0.2rem; border-radius: var(--r-inner); font-size: 0.64rem; font-weight: 560; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tabs.project-tabs > [role="tab"] .icon { width: 20px; height: 20px; }
+  .tabs.project-tabs > [role="tab"][aria-selected="true"] { color: var(--accent-text); background: var(--accent-soft); }
+  .tabs.project-tabs > [role="tab"][aria-selected="true"]::after { display: none; }
+  .workarea > main.workspace:has(.project-tabs) { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
+  html:has(.project-tabs) { scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+}
+/* Narrowest phones (under 375px): six labels no longer fit side by side, so only the selected tab spells its name; the others keep it
+   for assistive technology and show their icon, as native tab bars do. */
+@media (max-width: 374px) {
+  .tabs.project-tabs > [role="tab"]:not([aria-selected="true"]) > span:not(.tab-badge) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tabs.project-tabs > [role="tab"] .icon { width: 22px; height: 22px; }
+}
+
+/* The instance runs on the learner's own ChatGPT and this account has none linked: the way to fix it leads the page. */
+.callout.chatgpt-missing { margin-bottom: 1.25rem; align-items: center; }
