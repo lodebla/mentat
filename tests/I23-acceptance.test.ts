@@ -508,7 +508,8 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     await context.addCookies([{ name: name!, value: rest.join('='), url: environment.baseUrl! }]);
     const page = await context.newPage();
     try {
-      await page.goto('/');
+      // The workspace shows one project at a time: Ada has several, so the address names this one.
+      await page.goto(`/#project-${study.projectId}`);
       await tabTo(page, `roadmap-open-conversation-${study.projectId}`);
       await page.keyboard.press('Enter');
       if (await page.getByTestId('return-plan-decline').count()) { await tabTo(page, 'return-plan-decline'); await page.keyboard.press('Enter'); }

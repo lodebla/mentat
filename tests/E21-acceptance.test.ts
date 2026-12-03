@@ -224,9 +224,18 @@ async function administerChoice(owner: Account, projectId: string): Promise<{ ex
 }
 
 async function openExercise(owner: Account, projectId: string): Promise<string> {
-  const exerciseId = (await owner.client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 2 })).refs.exerciseId!;
-  await expect.poll(async () => (await owner.client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
-  return exerciseId;
+  const known = new Set(((await owner.client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
+  const receipt = await owner.client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
+  // No ready item (e.g. its replacement is still being prepared): the receipt accepts a preparation, and the worker administers the item when it is ready.
+  let exerciseId = receipt.refs.exerciseId;
+  if (!exerciseId) {
+    await expect.poll(async () => {
+      exerciseId = ((await owner.client.getProject(projectId)).exercises ?? []).find((exercise) => !known.has(exercise.exerciseId))?.exerciseId;
+      return exerciseId;
+    }, { timeout: 120_000 }).toBeDefined();
+  }
+  await expect.poll(async () => (await owner.client.getExercise(projectId, exerciseId!)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
+  return exerciseId!;
 }
 
 async function submitOpen(owner: Account, projectId: string, exerciseId: string, text = OPEN_ANSWER): Promise<void> {
