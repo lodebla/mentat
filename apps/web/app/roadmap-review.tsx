@@ -17,6 +17,39 @@ const SLOW = 'La richiesta sta impiegando più tempo del previsto. Le connession
 /** Lines that only say «waiting»: shown until the roadmap they wait for moves, never under the result. */
 const WAITING_LINES = new Set([SENDING, GENERATE_PENDING, APPROVE_PENDING, SLOW]);
 
+/** The validator's findings in the learner's language; an unknown code keeps the validator's own sentence. */
+const ISSUE_TEXT: Readonly<Record<string, string>> = {
+  target_count_outside_recommended_range: 'Obiettivi per concetto fuori dall’intervallo consigliato (3–7)',
+  duration_outside_recommended_range: 'Durata fuori dall’intervallo consigliato (20–45 minuti)',
+  unused_concept: 'Concetto che non serve a nessuna prestazione',
+  performance_without_required_concepts: 'Prestazione non coperta da alcun concetto',
+  duplicate_normalized_title: 'Titoli di concetto quasi identici',
+  unverified_code_reference: 'Riferimento al codice rimosso: non verificato nel repository',
+  ambiguous_code_reference_verification: 'Riferimento al codice rimosso: verifica ambigua nel repository',
+  invalid_code_reference: 'Riferimento al codice rimosso: il repository non lo conferma',
+};
+
+type RoadmapIssue = NonNullable<ProjectSnapshot['roadmap']>['issues'][number];
+
+/** One line per kind of finding, naming the concepts it touches, instead of one identical line per concept. */
+function groupedIssues(issues: readonly RoadmapIssue[], titles: ReadonlyMap<string, string>): { key: string; text: string }[] {
+  const groups = new Map<string, { text: string; names: string[]; count: number }>();
+  for (const issue of issues) {
+    const key = ISSUE_TEXT[issue.code] ? issue.code : `${issue.code}:${issue.message}`;
+    const group = groups.get(key) ?? { text: ISSUE_TEXT[issue.code] ?? issue.message, names: [], count: 0 };
+    group.count += 1;
+    for (const place of issue.affected) {
+      const name = place.kind === 'concept' && place.id ? titles.get(place.id) : undefined;
+      if (name && !group.names.includes(name)) group.names.push(name);
+    }
+    groups.set(key, group);
+  }
+  return [...groups].map(([key, { text, names, count }]) => ({
+    key,
+    text: names.length > 0 ? `${text}: ${names.join(', ')}.` : count > 1 ? `${text} (×${count}).` : `${text}${/[.!?]$/.test(text) ? '' : '.'}`,
+  }));
+}
+
 export function RoadmapReview({ snapshot, client, onReload }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
   const [modification, setModification] = useState('');
   // The command in flight: its button shows the spinner, and every command waits for it.
@@ -128,7 +161,7 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
         <Stat label="Target" value={proposal.targets.length} />
         <Stat label="Prestazioni coperte" value={`${coverage.filter(({ conceptIds }) => conceptIds.length > 0).length} su ${coverage.length}`} />
       </div>
-      {roadmap.issues.length > 0 && <Callout tone="warning" role="status" title="Avvisi"><ul>{roadmap.issues.map((issue, index) => <li key={`${issue.code}-${index}`}>{issue.message}</li>)}</ul></Callout>}
+      {roadmap.issues.length > 0 && <Callout tone="warning" role="status" title="Avvisi"><ul>{groupedIssues(roadmap.issues, new Map(proposal.concepts.map((concept) => [concept.id, concept.title]))).map(({ key, text }) => <li key={key}>{text}</li>)}</ul></Callout>}
       <h4>Nodi e target</h4>
       {concepts}
       <p className="setup-meta">Livello 2: richiamo e spiegazione diretta. Livello 3: applicazione o rielaborazione.</p>

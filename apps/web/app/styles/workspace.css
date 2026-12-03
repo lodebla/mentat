@@ -35,6 +35,10 @@
   .workarea > main.workspace:has(> .project-workspace) > .home-band > .today:not([data-compact], :has(.today-loading)) { order: -1; margin: 0 0 1.5rem; }
   .workarea > main.workspace:has(> .project-workspace) > .home-band > .today[data-compact] { margin-top: 2rem; }
   .workarea > main.workspace:has(> .project-workspace) > :not(.home-band, .project-workspace, .page-note) { order: 2; }
+  /* Nothing due, or «Oggi» still loading: the project opens the page, so the rule that separated it from «Oggi» goes.
+     Two rules because :has() cannot nest. */
+  .workarea > main.workspace:has(> .project-workspace):not(:has(> .home-band > .today:not([data-compact]))) > .project-workspace,
+  .workarea > main.workspace:has(> .home-band > .today .today-loading) > .project-workspace { margin-top: 0; padding-top: 0; border-top: 0; }
 }
 /* First run: nothing to review yet, so the composer is the page: one centred column, «Oggi» under it. */
 .workarea > main.workspace > .home-band[data-first-run] { grid-template-columns: minmax(0, 1fr); max-width: 42rem; margin: clamp(0rem, 4vh, 2.5rem) auto 0; }

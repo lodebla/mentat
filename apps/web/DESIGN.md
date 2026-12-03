@@ -59,6 +59,7 @@ typography:
     fontSize: "0.9em"
 rounded:
   control: "6px"
+  button: "8px"
   inner: "8px"
   card: "12px"
 spacing:
@@ -70,13 +71,13 @@ components:
   button:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.fg-strong}"
-    rounded: "{rounded.control}"
+    rounded: "{rounded.button}"
     padding: "0.3rem 0.9rem"
     height: "32px"
   button-primary:
     backgroundColor: "{colors.accent}"
     textColor: "#ffffff"
-    rounded: "{rounded.control}"
+    rounded: "{rounded.button}"
     padding: "0.3rem 0.9rem"
     height: "32px"
   button-primary-hover:
@@ -159,12 +160,14 @@ Restrained: tinted neutrals plus one blue; state colours appear only where they 
 
 ## Layout
 
-- **Shell:** a 16.5rem sticky sidebar on the shell ground (wordmark and theme switch, «Nuovo progetto», «Oggi», the project list with status dots and the current project marked, then telemetry, account, administration and identity at the bottom) and the work area: one raised surface, content capped at 68rem (76rem on the home page).
-- **Home (`/`):** a band with «Oggi» and the «Inizia un progetto» composer side by side (stacked under 1100px), then the workspace of ONE project. With a project open both stay compact: «Oggi» is one row when nothing is due, the composer is topic plus «Crea progetto» on one row until something is typed. First run (no project): the composer is the page, one centred 42rem column with «Oggi» under it. «Impara Mentat» opens from «Oppure studia il codice di Mentat». The project in view is named by the address (`#project-<id>`, `#project-<id>-<tab>`, `#repository-<id>`); without one, the last project this browser opened, else the newest.
-- **Project workspace:** header (title, status badge, repository link, archive), then sticky tabs «Percorso», «Ripasso», «Progressi», «Obiettivi» (after approval; before, goals lead «Percorso»), «Repository», «Sessioni». Only the selected panel renders. «Progressi» has three views as a segmented control: «Lettura», «Esperienza e affidabilità», «Consumi».
+- **Shell:** a 16.5rem sticky sidebar on the shell ground (wordmark and theme switch, «Nuovo progetto», «Cerca e vai a…» with its shortcut, «Oggi», the project list with status dots and the current project marked, then telemetry, account, administration and identity at the bottom) and the work area: one raised surface, content capped at 68rem (76rem on the home page).
+- **Command palette:** Ctrl+K / ⌘K anywhere, or «Cerca e vai a…» in the sidebar: a native modal `<dialog>` with a combobox over a grouped listbox (pages, tabs of the project in view, its nodes, projects, settings, theme). Sentence-case group labels; the active option in soft blue; ↑ ↓ Invio Esc; the shortcut hint hides on touch and in the drawer.
+- **Home (`/`):** a band with «Oggi» and the «Inizia un progetto» composer side by side (stacked under 1100px), then the workspace of ONE project. With a project open both stay compact: «Oggi» is one row when nothing is due, the composer is topic plus «Crea progetto» on one row until something is typed, and its submit stays a plain button until a topic is typed (the project's next step is the one primary). First run (no project): the composer is the page, one centred 42rem column with «Oggi» under it. «Impara Mentat» opens from «Oppure studia il codice di Mentat». The project in view is named by the address (`#project-<id>`, `#project-<id>-<tab>`, `#repository-<id>`); without one, the last project this browser opened, else the newest.
+- **Project workspace:** header (title, status badge, repository link, archive), then sticky tabs «Percorso», «Ripasso», «Progressi», «Obiettivi» (after approval; before, goals lead «Percorso»), «Repository», «Sessioni». Only the selected panel renders. «Percorso» opens with the project overview (progress ring, «Prossimo passo» with the view's one primary action, the review queue when there is one). «Progressi» has three views as a segmented control: «Lettura», «Esperienza e affidabilità», «Consumi».
 - **Settings pages** (`/account`, `/admin`): page header plus vertical tabs beside the panel (`settings-layout`); the tab follows the address hash. Under 860px the tabs become a horizontal strip.
 - **Signed-out pages:** one centred card 27rem wide under the wordmark.
-- **Narrow (≤860px):** a 48px title bar with the menu button; the sidebar is an off-canvas sheet with a scrim; the work surface goes edge to edge.
+- **Narrow (≤860px):** a 48px title bar with the menu button; the sidebar is an off-canvas sheet with a scrim; the work surface goes edge to edge. The project leads the page; «Oggi» stays above it only while something is due.
+- **Phones (≤700px):** the project tabs become a bottom bar (icon over label, safe-area aware, the page keeps room at its foot); under 375px only the selected tab shows its label, the others keep it for assistive technology. During a running review the bar stays opaque.
 
 ## Feedback
 
@@ -183,14 +186,15 @@ Flat by default. The work surface carries the raised shadow (`0 1px 2px` + `0 2p
 
 ## Shapes
 
-6px for every control (buttons, inputs, nav rows, tabs, segmented items), 8px for boxes inside a card (callouts, insets, list-row groups, menus), 12px for cards, the work surface and dialogs. Badges and status dots are fully round; buttons never are.
+6px for inputs, nav rows, tabs and segmented items; 8px for buttons and for boxes inside a card (callouts, insets, list-row groups, menus); 12px for cards, the work surface and dialogs; 14px for the command palette. Badges and status dots are fully round; buttons never are.
 
 ## Components
 
 ### Buttons
-- **Default:** surface fill, control line, strong ink, 32px; hover darkens 6%.
-- **Primary:** every `type="submit"` and `.primary`: blue fill, white text. One per view.
-- **Secondary / Ghost / Danger:** `.secondary` outlined, `.ghost` transparent until hover, `.danger` red outline (solid red once confirming).
+- **Default:** a top-lit fill (white to a 3% grey; in dark a lifted grey), a hairline edge a shade darker at the bottom, a 1px short shadow; 32px, weight 560; hover brightens the fill and the edge. Icons are muted and take the text colour on hover.
+- **Primary:** every `type="submit"` and `.primary`: blue gradient with an inset top highlight, white text. One per view: where the view already has its primary, other ways in are default buttons.
+- **Secondary / Ghost / Danger:** `.secondary` is the default look, `.ghost` transparent until hover, `.danger` red outline; `type="submit".danger` and `.danger.solid` are solid red.
+- **Disabled:** flat, never faded: inset fill and muted ink; a disabled primary or solid danger keeps a pale tint of its colour.
 - **Sizes:** `.small` 26px, `.large` 40px (study and exercise actions).
 - **Icon buttons:** 28px square, transparent, muted until hover; their name is text (visually hidden) or `aria-label`, never both.
 
@@ -219,6 +223,10 @@ Flat by default. The work surface carries the raised shadow (`0 1px 2px` + `0 2p
 ### Study conversation
 - Tutor messages left, learner messages right in a soft-blue bubble; the composer is one box with «Invia» inside; a three-dot indicator while the Tutor writes.
 
+### Figures and charts (Progressi)
+- A row of KPI tiles leads each view: one big figure with its unit in words, a small inline SVG (ring for «N su M», sparkline for a trend, columns per window) and a muted caption. Figures share one baseline; a value that cannot be assessed reads «non valutabile», never 0.
+- Charts are `role="img"` with their numbers in words; colours from the state tokens by meaning only (never warning amber as decoration). Under two data points no chart is drawn: one muted line says what is missing.
+
 ## Do's and Don'ts
 
 ### Do:
@@ -229,7 +237,7 @@ Flat by default. The work surface carries the raised shadow (`0 1px 2px` + `0 2p
 - **Do** put feedback where the action happened (status in the card, error under the field).
 
 ### Don't:
-- **Don't** round controls past 6px or make pill buttons.
+- **Don't** round buttons past 8px (other controls past 6px) or make pill buttons.
 - **Don't** use uppercase labels or eyebrow text above headings.
 - **Don't** nest cards or give a resting card a wide shadow.
 - **Don't** load remote fonts or assets (CSP, LAN use); vendor them.

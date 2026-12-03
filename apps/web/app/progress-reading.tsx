@@ -4,7 +4,7 @@ import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import type { PersonalProgressReading } from '@mentat/db';
 import { day, inProgressWords, medianWords, milestoneLines, uncountedMilestones, type UncountedMilestones, type Velocity } from './velocity-words';
 import { ProgressComparisonPanel } from './progress-comparison';
-import { Badge, Card, Disclosure, Spinner, Stat, type Tone } from './ui';
+import { Badge, Card, Disclosure, Spinner, type Tone } from './ui';
 
 const measureNames: Record<string, string> = {
   learned_targets: 'Target appresi per la prima volta',
@@ -57,6 +57,132 @@ function Method({ narrow, testId, children }: { narrow: boolean; testId: string;
   return narrow ? <Disclosure summary="Come si misura" className="reading-method" testId={testId}>{meta}</Disclosure> : meta;
 }
 
+/* ── Small charts ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ * Pure SVG drawn from figures the views already have. Each one is an image named with its numbers in words; the sentences under it stay
+ * the exact reading. Colours come from the tokens through `data-tone`.
+ */
+export type ChartTone = 'accent' | 'success' | 'warning' | 'muted' | 'info';
+const share = (ratio: number | null) => ratio === null || !Number.isFinite(ratio) ? null : Math.min(1, Math.max(0, ratio));
+
+/**
+ * A share as a ring, with its percentage written inside when asked (so an empty share reads «0%», not as a placeholder); without a
+ * denominator the track is dashed, never an empty ring that would read as zero.
+ */
+export function RingChart({ ratio, label, tone = 'accent', showPercent = false }: { ratio: number | null; label: string; tone?: ChartTone; showPercent?: boolean }) {
+  const value = share(ratio);
+  return (
+    <svg className="chart chart-ring" data-tone={tone} data-empty={value === null || undefined} viewBox="0 0 36 36" role="img" aria-label={label}>
+      <circle className="chart-track" cx="18" cy="18" r="15" />
+      {value !== null && value > 0 && <circle className="chart-arc" cx="18" cy="18" r="15" pathLength={1} strokeDasharray={`${value} 1`} transform="rotate(-90 18 18)" />}
+      {showPercent && value !== null && <text className="chart-center" x="18" y="18" textAnchor="middle" dominantBaseline="central">{`${Math.round(value * 100)}%`}</text>}
+    </svg>
+  );
+}
+
+/** A series over time as a line with its area; the last point is marked. */
+export function SparkChart({ values, label, tone = 'accent' }: { values: readonly number[]; label: string; tone?: ChartTone }) {
+  const width = 96;
+  const height = 32;
+  const pad = 3;
+  const max = Math.max(1, ...values);
+  const points = values.map((value, index) => [
+    values.length > 1 ? pad + (index * (width - pad * 2)) / (values.length - 1) : width / 2,
+    height - pad - (value / max) * (height - pad * 2),
+  ] as const);
+  const line = points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const last = points.at(-1);
+  return (
+    <svg className="chart chart-spark" data-tone={tone} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}>
+      <line className="chart-base" x1={pad} x2={width - pad} y1={height - pad} y2={height - pad} />
+      {points.length > 1 && <path className="chart-area" d={`M${points[0]![0].toFixed(1)},${height - pad} L${line.replaceAll(' ', ' L')} L${last![0].toFixed(1)},${height - pad} Z`} />}
+      {points.length > 1 && <polyline className="chart-line" points={line} />}
+      {last && <circle className="chart-dot" cx={last[0]} cy={last[1]} r="2.6" />}
+    </svg>
+  );
+}
+
+/** Parts of a whole side by side in one bar (states, outcomes); an empty whole is a dashed track. */
+export function StackChart({ parts, label }: { parts: readonly { readonly value: number; readonly tone: ChartTone }[]; label: string }) {
+  const total = parts.reduce((sum, part) => sum + part.value, 0);
+  let start = 0;
+  return (
+    <svg className="chart chart-stack" data-empty={total === 0 || undefined} viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label={label}>
+      <rect className="chart-track" x="0" y="0" width="100" height="8" rx="4" />
+      {total > 0 && parts.map((part, index) => {
+        const width = (part.value / total) * 100;
+        const rect = width > 0 ? <rect key={index} className="chart-part" data-tone={part.tone} x={start} y="0" width={width} height="8" /> : null;
+        start += width;
+        return rect;
+      })}
+    </svg>
+  );
+}
+
+/** A few values as columns, each with its figure above and its caption below; a value that cannot be assessed is a dashed outline. */
+export function ColumnsChart({ columns, label, max }: {
+  columns: readonly { readonly key: string; readonly value: number | null; readonly display: string; readonly caption: string; readonly tone?: ChartTone }[];
+  label: string;
+  max?: number;
+}) {
+  const slot = 30;
+  const height = 78;
+  const top = 14;
+  const bottom = 16;
+  const plot = height - top - bottom;
+  const highest = max ?? Math.max(1, ...columns.map((column) => column.value ?? 0));
+  const width = Math.max(1, columns.length) * slot;
+  return (
+    <svg className="chart chart-columns" viewBox={`0 0 ${width} ${height}`} style={{ maxInlineSize: `${width * 1.5}px` }} role="img" aria-label={label}>
+      <line className="chart-base" x1="0" x2={width} y1={top + plot} y2={top + plot} />
+      {columns.map((column, index) => {
+        const x = index * slot + 6;
+        const barWidth = slot - 12;
+        const barHeight = column.value === null ? plot : Math.max(column.value > 0 ? 2 : 0, (column.value / highest) * plot);
+        return (
+          <g key={column.key}>
+            <rect className={column.value === null ? 'chart-void' : 'chart-bar'} data-tone={column.tone ?? 'accent'} x={x} y={top + plot - barHeight} width={barWidth} height={barHeight} rx="2" />
+            <text className="chart-figure" x={x + barWidth / 2} y={column.value === null ? top - 3 : top + plot - barHeight - 3} textAnchor="middle">{column.display}</text>
+            <text className="chart-caption" x={x + barWidth / 2} y={height - 3} textAnchor="middle">{column.caption}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+/**
+ * A big-number tile of a view's header: the label, the figure first with its denominator small beside it, a small chart, at most a short
+ * caption. A link (named with the figure in words) when it leads to the rows that say it exactly.
+ */
+export function KpiTile({ label, value, detail, chart, caption, link }: {
+  label: string;
+  value: ReactNode;
+  detail?: ReactNode;
+  chart?: ReactNode;
+  caption?: ReactNode;
+  link?: { readonly href: string; readonly testId: string; readonly name: string; readonly onClick?: (event: MouseEvent<HTMLAnchorElement>) => void };
+}) {
+  const body = (
+    <>
+      <span className="kpi-label">{label}</span>
+      <span className="kpi-main">
+        <span className="kpi-value">{value}{detail !== undefined && <small> {detail}</small>}</span>
+        {chart}
+      </span>
+      {caption && <span className="kpi-caption">{caption}</span>}
+    </>
+  );
+  return link
+    ? <a className="kpi" href={link.href} data-testid={link.testId} aria-label={link.name} onClick={link.onClick}>{body}</a>
+    : <div className="kpi">{body}</div>;
+}
+const percent = (ratio: number) => `${Math.round(ratio * 100)}%`;
+/** «dd/mm» of a week's first day, for a column caption. */
+const shortDay = (isoDay: string) => `${isoDay.slice(8, 10)}/${isoDay.slice(5, 7)}`;
+/** Said in place of a chart that would have too little to show: a single point is not a trend. */
+const WEEKS_NOTE = 'Il grafico compare con almeno due settimane di dati.';
+const RETENTION_NOTE = 'Il grafico compare quando almeno una finestra ha richiami idonei.';
+
 /**
  * Learning speed (I08): the median and the targets in progress in sight, the weeks beside them (scrolling when long); the completed first
  * milestones and how the speed is measured are folded.
@@ -77,6 +203,13 @@ function VelocitySection({ velocity, presentation, uncounted, anchor }: { veloci
         </div>
         <div>
           <p className="reading-caption">Per settimana</p>
+          {velocity.weeks.length < 2 ? <p className="chart-note">{WEEKS_NOTE}</p> : (() => {
+            const recent = velocity.weeks.slice(-12);
+            return (
+              <ColumnsChart label={`Target appresi per la prima volta, ultime ${recent.length} settimane: ${recent.map((week) => `settimana dal ${day(`${week.weekStart}T00:00:00.000Z`)}, ${week.learnedTargets}`).join('; ')}.`}
+                columns={recent.map((week) => ({ key: week.weekStart, value: week.learnedTargets, display: String(week.learnedTargets), caption: shortDay(week.weekStart) }))} />
+            );
+          })()}
           {presentation === 'words' ? (
             <ul className="reading-list reading-weeks reading-scroll" aria-label="Apprendimenti per settimana">
               {velocity.weeks.map((week) => <li key={week.weekStart}>Settimana dal {day(`${week.weekStart}T00:00:00.000Z`)}: {week.learnedTargets} target e {week.learnedConcepts} concetti appresi per la prima volta.</li>)}
@@ -236,21 +369,32 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
   const bounds = reading?.retention.windows.flatMap(({ minDays, maxDays }) => [minDays, maxDays]) ?? [];
 
   const anchor = (key: string) => readingAnchor(projectId, key);
-  // Each tile leads to its own row in words, to its section in the table.
-  const stats = reading ? [
-    ...reading.measures.map((measure) => ({
+  // Each tile leads to its own row in words, to its section in the table. The figure leads; the denominator and a chart sit beside it.
+  type Tile = { readonly id: string; readonly label: string; readonly value: string; readonly figure: string; readonly detail?: string; readonly ratio: number | null; readonly caption?: string; readonly target: string };
+  const tiles: readonly Tile[] = reading ? [
+    ...reading.measures.map((measure): Tile => ({
       id: measure.id, label: measureNames[measure.id] ?? measure.id, value: `${measure.value} su ${measure.denominator.value}`,
+      figure: String(measure.value), detail: `su ${measure.denominator.value}`, ratio: measure.denominator.value > 0 ? measure.value / measure.denominator.value : null,
+      caption: phrase(measure.denominator.description), target: presentation === 'words' ? `measure-${measure.id}` : 'misure',
+    })),
+    ...(reading.reviews ? [reading.reviews.adherence, reading.reviews.coverage] : []).map((measure): Tile => ({
+      id: measure.id, label: reviewMeasureNames[measure.id] ?? measure.id, value: measure.value === null ? 'non valutabile' : percent(measure.value),
+      figure: measure.value === null ? 'non valutabile' : percent(measure.value), ratio: measure.value,
       target: presentation === 'words' ? `measure-${measure.id}` : 'misure',
     })),
-    ...(reading.reviews ? [reading.reviews.adherence, reading.reviews.coverage] : []).map((measure) => ({
-      id: measure.id, label: reviewMeasureNames[measure.id] ?? measure.id, value: measure.value === null ? 'non valutabile' : `${Math.round(measure.value * 100)}%`,
-      target: presentation === 'words' ? `measure-${measure.id}` : 'misure',
-    })),
-    ...reading.retention.windows.map((window) => ({
-      id: window.id, label: `Ritenzione a circa ${window.days} giorni`, value: window.status === 'assessable' ? `${Math.round(window.rate * 100)}%` : 'non valutabile',
+    ...reading.retention.windows.map((window): Tile => ({
+      id: window.id, label: `Ritenzione a circa ${window.days} giorni`, value: window.status === 'assessable' ? percent(window.rate) : 'non valutabile',
+      figure: window.status === 'assessable' ? percent(window.rate) : 'non valutabile', ratio: window.status === 'assessable' ? window.rate : null,
+      caption: window.status === 'assessable' ? `${window.successes} riusciti su ${window.denominator.value} richiami` : 'nessun richiamo idoneo nel periodo',
       target: presentation === 'words' ? `retention-${window.days}` : 'ritenzione',
     })),
   ] : [];
+  // The header: what was learned, what is remembered, the first retention window and the speed week by week; the other figures follow small.
+  const leading = ['learned_targets', 'observed_recall', reading?.retention.windows[0]?.id];
+  const primary = leading.flatMap((id) => tiles.filter((tile) => tile.id === id));
+  const secondary = tiles.filter((tile) => !primary.includes(tile));
+  const weeks = reading?.velocity.weeks ?? [];
+  const learnedInWeeks = weeks.reduce((sum, week) => sum + week.learnedTargets, 0);
   const sections: readonly (readonly [string, string])[] = [
     ['misure', 'Misure'], ['padronanza', 'Padronanza'], ['ricordo', 'Ricordo'], ['velocita', 'Velocità'],
     ...(reading?.reviews ? [['piano', 'Piano'], ['ritorno', 'Ritorno']] as const : []),
@@ -278,14 +422,30 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
               ))}
             </ul>
           </nav>
-          <div className="stat-grid reading-stats">
-            {stats.map((stat) => (
-              <a key={stat.id} className="reading-stat-link" href={`#${anchor(stat.target)}`} data-testid={`reading-stat-${stat.id}-${projectId}`}
-                aria-label={`${stat.label}: ${stat.value}`} onClick={jump}>
-                <Stat label={stat.label} value={stat.value} />
-              </a>
+          <div className="kpi-grid reading-kpis">
+            {primary.map((tile) => (
+              <KpiTile key={tile.id} label={tile.label} value={tile.ratio === null && !tile.detail ? <span className="kpi-na">{tile.figure}</span> : tile.figure} detail={tile.detail}
+                caption={tile.caption}
+                chart={tile.ratio === null ? undefined : <RingChart ratio={tile.ratio} showPercent label={`${tile.label}: ${tile.value}.`} />}
+                link={{ href: `#${anchor(tile.target)}`, testId: `reading-stat-${tile.id}-${projectId}`, name: `${tile.label}: ${tile.value}`, onClick: jump }} />
             ))}
+            <KpiTile label="Velocità" value={String(learnedInWeeks)} detail={weeks.length === 1 ? 'target in 1 settimana' : `target in ${weeks.length} settimane`}
+              caption={weeks.length < 2 ? WEEKS_NOTE : reading.velocity.firstMilestone.inProgress.length > 0 ? `${reading.velocity.firstMilestone.inProgress.length} ancora in corso` : undefined}
+              chart={weeks.length < 2 ? undefined : <SparkChart values={weeks.slice(-12).map((week) => week.learnedTargets)}
+                label={`Target appresi per la prima volta per settimana: ${weeks.slice(-12).map((week) => week.learnedTargets).join(', ')}.`} />}
+              link={{ href: `#${anchor('velocita')}`, testId: `reading-stat-velocity-${projectId}`, name: `Velocità: ${learnedInWeeks} target appresi per la prima volta in ${weeks.length} settimane`, onClick: jump }} />
           </div>
+          {secondary.length > 0 && (
+            <ul className="kpi-chips" aria-label="Altri indicatori in breve">
+              {secondary.map((tile) => (
+                <li key={tile.id}>
+                  <a className="kpi-chip" href={`#${anchor(tile.target)}`} data-testid={`reading-stat-${tile.id}-${projectId}`} aria-label={`${tile.label}: ${tile.value}`} onClick={jump}>
+                    {tile.ratio !== null && <RingChart ratio={tile.ratio} label={`${tile.label}: ${tile.value}.`} />}<span className="kpi-chip-label">{tile.label}</span> <b className="kpi-chip-value">{tile.value}</b>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="reading-block">
             <h4 id={anchor('misure')} tabIndex={-1}>Misure</h4>
             {presentation === 'words' ? (
@@ -339,6 +499,20 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
           <div className="reading-grid">
             <div className="reading-block">
               <h4 id={anchor('padronanza')} tabIndex={-1}>Padronanza corrente</h4>
+              {reading.currentMastery.length > 0 && (() => {
+                const order = ['mastered', 'learning', 'to_reconfirm', 'unseen'] as const;
+                const tones: Record<(typeof order)[number], ChartTone> = { mastered: 'success', learning: 'info', to_reconfirm: 'warning', unseen: 'muted' };
+                const counts = order.map((state) => ({ state, value: reading.currentMastery.filter((target) => target.state === state).length }));
+                return (
+                  <div className="chart-block">
+                    <StackChart parts={counts.map(({ state, value }) => ({ value, tone: tones[state] }))}
+                      label={`Padronanza corrente su ${reading.currentMastery.length} target: ${counts.map(({ state, value }) => `${masteryWords[state]} ${value}`).join(', ')}.`} />
+                    <p className="chart-legend" aria-hidden="true">
+                      {counts.filter(({ value }) => value > 0).map(({ state, value }) => <span key={state} data-tone={tones[state]}>{masteryWords[state]} {value}</span>)}
+                    </p>
+                  </div>
+                );
+              })()}
               <ul className="reading-list reading-scroll" aria-label="Padronanza corrente">
                 {reading.currentMastery.map((target) => (
                   <li key={target.targetId}>Target {target.targetId}, revisione {target.revision}: <Badge tone={masteryTones[target.state]}>{masteryWords[target.state]}</Badge>.</li>
@@ -365,6 +539,13 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
           {reading.reviews ? <ReviewsSection reviews={reading.reviews} anchors={{ plan: anchor('piano'), comeback: anchor('ritorno') }} /> : <p className="reading-lede">{REVIEWS_UNAVAILABLE}</p>}
           <div className="reading-block">
             <h4 id={anchor('ritenzione')} tabIndex={-1}>Ritenzione</h4>
+            {reading.retention.windows.some((window) => window.status === 'assessable') ? (
+              <ColumnsChart max={100} label={`Ritenzione per finestra: ${reading.retention.windows.map((window) => `circa ${window.days} giorni, ${window.status === 'assessable' ? `${percent(window.rate)} (${window.successes} su ${window.denominator.value})` : 'non valutabile'}`).join('; ')}.`}
+                columns={reading.retention.windows.map((window) => ({
+                  key: window.id, value: window.status === 'assessable' ? Math.round(window.rate * 100) : null,
+                  display: window.status === 'assessable' ? percent(window.rate) : '—', caption: `~${window.days} g`, tone: 'success' as const,
+                }))} />
+            ) : <p className="chart-note">{RETENTION_NOTE}</p>}
             {presentation === 'words' ? (
               <ul className="reading-list reading-rows" aria-label="Ritenzione">
                 {reading.retention.windows.map((window) => {
@@ -387,7 +568,7 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
                         <td>{window.status === 'assessable' ? 'valutabile' : 'non valutabile'}</td>
                         <td>{window.successes ?? '—'}</td><td>{window.failures ?? '—'}</td><td>{window.status === 'assessable' ? `${Math.round(window.rate * 100)}%` : '—'}</td>
                         <td>{window.denominator.value}</td><td>{window.sampleSize}</td><td>{delayList(window.observedDelaysDays, bounds)}</td><td>{window.notYetObservable}</td>
-                        <td>{excludedWords(window)}</td><td>{window.version}</td><td>{definitionWords(window)}</td>
+                        <td className="prose-cell">{excludedWords(window)}</td><td>{window.version}</td><td className="prose-cell">{definitionWords(window)}</td>
                       </tr>
                     ))}
                   </tbody>

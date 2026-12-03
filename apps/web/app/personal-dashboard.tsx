@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import type { PersonalDashboard } from '@mentat/db';
-import { Card, Spinner, Stat } from './ui';
+import { Card, Spinner } from './ui';
+import { KpiTile, RingChart, StackChart } from './progress-reading';
 
 const phaseNames: Record<string, string> = {
   tutor_first_token: 'Prima parola del Tutor', tutor_turn_end: 'Risposta completa del Tutor', evaluation_wait: 'Valutazione della risposta (senza il tempo dell’autovalutazione)',
@@ -50,12 +51,39 @@ export function PersonalDashboardPanel({ projectId, topic, version }: { projectI
         const { costs } = view.performance;
         return (
         <>
-          <div className="stat-grid">
-            <Stat label="Valutazioni da riprovare" value={atLeast(view.reliability.unresolvedErrors.length, view.limits.reached.unresolvedErrors)} />
-            <Stat label="Contenuti sospesi" value={atLeast(view.reliability.suspendedContents.length, view.limits.reached.suspendedContents)} />
-            <Stat label="Valutazioni contestate" value={view.reviewer.contested} />
-            <Stat label="Chiamate ai modelli" value={costs.calls} />
-          </div>
+          {(() => {
+            const { outcomes } = view.reviewer;
+            const judged = outcomes.pass + outcomes.partial + outcomes.fail;
+            const difficulty = view.experience.perceivedDifficulty;
+            const firstWord = view.performance.latencies.find((latency) => latency.phase === 'tutor_first_token');
+            const timed = firstWord && firstWord.sampleSize > 0 && firstWord.median !== null && firstWord.p95 !== null ? firstWord : null;
+            const knownCalls = costs.calls - costs.callsWithoutKnownCost;
+            return (
+              <>
+                <div className="kpi-grid">
+                  <KpiTile label="Esiti del Reviewer" value={String(outcomes.pass)} detail={`corrette su ${judged}`}
+                    caption={<span className="chart-legend"><span data-tone="success">corrette {outcomes.pass}</span><span data-tone="warning">in parte {outcomes.partial}</span><span data-tone="muted">errate {outcomes.fail}</span></span>}
+                    chart={judged === 0 ? undefined : <StackChart parts={[{ value: outcomes.pass, tone: 'success' }, { value: outcomes.partial, tone: 'warning' }, { value: outcomes.fail, tone: 'muted' }]}
+                      label={`Esiti delle risposte valutate dal Reviewer: corrette ${outcomes.pass}, in parte ${outcomes.partial}, errate ${outcomes.fail}.`} />} />
+                  <KpiTile label="Difficoltà percepita" value={String(difficulty.sampleSize)} detail={difficulty.sampleSize === 1 ? 'risposta' : 'risposte'}
+                    caption={<span className="chart-legend"><span data-tone="success">facile {difficulty.easy}</span><span data-tone="info">impegnativo {difficulty.effortful}</span><span data-tone="warning">molto difficile {difficulty.very_hard}</span></span>}
+                    chart={difficulty.easy + difficulty.effortful + difficulty.very_hard === 0 ? undefined : <StackChart parts={[{ value: difficulty.easy, tone: 'success' }, { value: difficulty.effortful, tone: 'info' }, { value: difficulty.very_hard, tone: 'warning' }]}
+                      label={`Difficoltà percepita su ${difficulty.sampleSize} risposte: facile ${difficulty.easy}, impegnativo ${difficulty.effortful}, molto difficile ${difficulty.very_hard}.`} />} />
+                  <KpiTile label={phaseNames.tutor_first_token!} value={timed ? seconds(timed.median!) : <span className="kpi-na">non valutabile</span>}
+                    detail={timed ? 'mediana' : undefined} caption={timed ? `p95 ${seconds(timed.p95!)}` : 'nessuna osservazione'}
+                    chart={timed ? <StackChart parts={[{ value: timed.median!, tone: 'accent' }, { value: Math.max(0, timed.p95! - timed.median!), tone: 'muted' }]}
+                      label={`${phaseNames.tutor_first_token}: mediana ${seconds(timed.median!)} su un p95 di ${seconds(timed.p95!)}.`} /> : undefined} />
+                  <KpiTile label="Chiamate ai modelli" value={String(costs.calls)} caption={`${knownCalls} su ${costs.calls} con costo noto · ${costs.callsWithoutKnownCost} senza`}
+                    chart={costs.calls === 0 ? undefined : <RingChart ratio={knownCalls / costs.calls} showPercent label={`Chiamate con costo noto: ${knownCalls} su ${costs.calls}.`} />} />
+                </div>
+                <p className="kpi-notes">
+                  <span>Valutazioni da riprovare <b>{atLeast(view.reliability.unresolvedErrors.length, view.limits.reached.unresolvedErrors)}</b></span>
+                  <span>Contenuti sospesi <b>{atLeast(view.reliability.suspendedContents.length, view.limits.reached.suspendedContents)}</b></span>
+                  <span>Valutazioni contestate <b>{view.reviewer.contested}</b></span>
+                </p>
+              </>
+            );
+          })()}
           <div className="pnl-grid">
             <div className="pnl-block">
               <h4>Esperienza</h4>

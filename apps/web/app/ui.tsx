@@ -3,8 +3,16 @@
 // Mentat's small component kit. Every surface builds from these and from the classes in styles.css;
 // names, roles and labels stay plain HTML so the end-to-end tests keep addressing controls by role, label and test id.
 
-import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { Icon, type IconName } from './icons';
+
+/** A «a · b · c» line that wraps between its parts only, each «·» staying with the part before it; the text is unchanged. */
+export function DotSeparated({ text }: { text: string }) {
+  const parts = text.split(' · ');
+  return parts.map((part, index) => (
+    <Fragment key={index}>{index > 0 && ' '}<span className="dot-part">{part}{index < parts.length - 1 && ' ·'}</span></Fragment>
+  ));
+}
 
 export type Tone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'accent';
 

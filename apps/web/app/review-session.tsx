@@ -7,7 +7,7 @@ import { ExplainAgain } from './assessment-panels';
 import { ExercisePanel } from './exercise-panel';
 import { EntryArtifacts } from './tutor-block';
 import { ReviewNextStep, type ReviewNodeChoice } from './review-next-step';
-import { EmptyState } from './ui';
+import { DotSeparated, EmptyState } from './ui';
 import { Icon } from './icons';
 import { notNowKey } from './today-plan';
 
@@ -198,9 +198,13 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
     const trialOpen = exercise && (exercise.phase === 'awaiting_answer' || exercise.phase === 'difficulty_pending' || exercise.phase === 'evaluating');
     const conversation = snapshot.conversation?.sessionId === inProgress.sessionId ? snapshot.conversation : undefined;
     body = <>
+      {/* The running review is a focused sheet: one sticky row with its position, progress and the way back to the study session. */}
       <div className="review-head">
-        <h3>{`${modeTitles[inProgress.mode]} · ${inProgress.position} di ${inProgress.items.length} · circa ${remainingMinutes(inProgress)} min`}</h3>
-        <progress className="review-progress" max={Math.max(1, inProgress.items.length)} value={inProgress.position} aria-hidden="true" />
+        <div className="review-head-bar">
+          <h3><DotSeparated text={`${modeTitles[inProgress.mode]} · ${inProgress.position} di ${inProgress.items.length} · circa ${remainingMinutes(inProgress)} min`} /></h3>
+          {activeReview?.resumeSession && <button type="button" className="ghost small" data-testid={`review-resume-session-${projectId}`} disabled={busy} aria-busy={busy && working === 'resume'} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button>}
+          <progress className="review-progress" max={Math.max(1, inProgress.items.length)} value={inProgress.position} aria-hidden="true" />
+        </div>
         <ol className="review-steps" aria-label="Mappa ridotta della review">
           {[...new Set(inProgress.items.map((item) => item.conceptId))].map((conceptId) => (
             <li key={conceptId} aria-current={conceptId === highlighted?.conceptId ? 'step' : undefined}>
@@ -286,9 +290,9 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
     <p>Le review compaiono qui dopo che hai studiato dei nodi, quando arriva il momento di ripassarli.</p>
   </EmptyState></div> : null;
   return (
-    <section ref={panel} className="review-session" id={`review-${projectId}`} tabIndex={-1} aria-label={`Review di ${snapshot.topic}`} data-testid={`review-${projectId}`}>
+    <section ref={panel} className="review-session" id={`review-${projectId}`} tabIndex={-1} aria-label={`Review di ${snapshot.topic}`} data-testid={`review-${projectId}`} data-review-running={shown?.kind === 'in_progress' || undefined}>
       {body}
-      {shown?.kind !== 'summary' && activeReview?.resumeSession && (
+      {shown?.kind !== 'summary' && shown?.kind !== 'in_progress' && activeReview?.resumeSession && (
         <div className="actions"><button type="button" data-testid={`review-resume-session-${projectId}`} disabled={busy} aria-busy={busy && working === 'resume'} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button></div>
       )}
       {/* The position or the end of the review is already on screen (heading, summary): the announcement is for assistive tech only; a message stays visible. */}

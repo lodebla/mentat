@@ -267,6 +267,15 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     const element = scroller.current;
     if (element && atEnd.current) element.scrollTop = element.scrollHeight;
   }, [followKey]);
+  // The provider sentence is small print: two lines, the rest behind «Mostra tutto» only when it does not fit.
+  const note = useRef<HTMLParagraphElement>(null);
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteClamped, setNoteClamped] = useState(false);
+  const noteText = !exerciseBlocking && firstAttachment ? `Il contenuto verrà inviato a: ${disclosures === null ? 'informativa non disponibile' : providerRecipients(disclosures)}. Solo file di testo UTF-8: fino a 1 MB per file, 10 file per messaggio, 20 MB di allegati attivi nel progetto.` : '';
+  useLayoutEffect(() => {
+    const element = note.current;
+    setNoteClamped(element !== null && !noteOpen && element.scrollHeight > element.clientHeight + 1);
+  }, [noteText, noteOpen]);
   return <section className="tutor-conversation" aria-label="Conversazione di studio">
     <h2 className="tutor-heading"><Icon name="chat" />Conversazione</h2>
     {away && <div role="alert" className="tutor-callout" data-tone="warning"><Icon name="alert" /><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" className="primary" data-testid="tutor-follow-active-session" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></div>}
@@ -338,8 +347,11 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
             <span style={{ whiteSpace: 'pre-wrap' }}>{entry.command.text}</span> <button type="button" className="small" data-testid={`tutor-resend-${entry.command.commandId}`} aria-label={`Reinvia il messaggio: ${entry.command.text}`} disabled={pending} onClick={() => void resend(entry)}><Icon name="repeat" />Reinvia</button>
           </li>)}</ul>}
         </fieldset></form>}
-        <AttachmentsView snapshot={snapshot} client={client} />
-        {!exerciseBlocking && firstAttachment && <p className="tutor-attach-note">Il contenuto verrà inviato a: {disclosures === null ? 'informativa non disponibile' : providerRecipients(disclosures)}. Solo file di testo UTF-8: fino a 1 MB per file, 10 file per messaggio, 20 MB di allegati attivi nel progetto.</p>}
+        <div className="tutor-smallprint">
+          <AttachmentsView snapshot={snapshot} client={client} />
+          {noteText && <p ref={note} id={`${fileInputId}-note`} className="tutor-attach-note" data-open={noteOpen || undefined}>{noteText}</p>}
+          {noteText && (noteClamped || noteOpen) && <button type="button" className="ghost small tutor-note-toggle" data-testid="tutor-attach-note-toggle" aria-expanded={noteOpen} aria-controls={`${fileInputId}-note`} onClick={() => setNoteOpen((open) => !open)}>{noteOpen ? 'Mostra meno' : 'Mostra tutto'}</button>}
+        </div>
       </div>
     </>}
   </section>;

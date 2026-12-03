@@ -32,14 +32,12 @@ import { suspendedStudySession } from './session-choice';
 import { TodayPlan } from './today-plan';
 import { RepositoryUpdate } from './repository-update';
 import { ArchivedProjects, ArchiveProjectControl } from './project-archive';
+import { ProjectOverview } from './project-overview';
 import { QaSurface, useQaLog } from './qa-panel';
-import { announceCurrentProject, announceProjects } from './app-shell';
-import { Disclosure, Field, TabPanel, Tabs, type TabItem } from './ui';
+import { announceCurrentNodes, announceCurrentProject, announceProjects } from './app-shell';
+import { Callout, Disclosure, Field, TabPanel, Tabs, type TabItem } from './ui';
 import { Icon } from './icons';
-
-/** The project workspace's tabs, in reading order. «Obiettivi» joins the tabs once the roadmap is approved: before, it leads «Percorso».
- *  «Progressi» has three views (reading, experience, costs): `esperienza` and `costi` are views of that tab, with their own address. */
-export type WorkspaceTab = 'percorso' | 'ripasso' | 'progressi' | 'esperienza' | 'costi' | 'obiettivi' | 'repository' | 'sessioni';
+import { openWorkspace, type WorkspaceTab } from './workspace-nav';
 
 const WORKSPACE_TABS: readonly TabItem[] = [
   { id: 'percorso', label: 'Percorso', icon: 'map', testId: 'workspace-tab-percorso' },
@@ -58,13 +56,6 @@ const PROGRESS_VIEWS: readonly TabItem[] = [
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
-/** The address of a workspace view: `#project-<id>` for «Percorso», `#repository-<id>`, `#project-<id>-<tab>` for the others. */
-export function workspaceHash(projectId: string, tab: WorkspaceTab = 'percorso'): string {
-  if (tab === 'percorso') return `#project-${projectId}`;
-  if (tab === 'repository') return `#repository-${projectId}`;
-  return `#project-${projectId}-${tab}`;
-}
-
 function parseWorkspaceHash(hash: string): { projectId: string; tab: WorkspaceTab } | 'new-project' | null {
   if (hash === '#new-project') return 'new-project';
   const repository = new RegExp(`^#repository-(${UUID})$`, 'i').exec(hash);
@@ -72,13 +63,6 @@ function parseWorkspaceHash(hash: string): { projectId: string; tab: WorkspaceTa
   const project = new RegExp(`^#project-(${UUID})(?:-(ripasso|progressi|esperienza|costi|obiettivi|sessioni))?$`, 'i').exec(hash);
   if (project) return { projectId: project[1]!, tab: (project[2] as WorkspaceTab | undefined) ?? 'percorso' };
   return null;
-}
-
-/** Shows a project's tab from anywhere on the page, as a history entry (Back returns to the previous view); every hash reader follows. */
-export function openWorkspace(projectId: string, tab: WorkspaceTab = 'percorso'): void {
-  const hash = workspaceHash(projectId, tab);
-  if (window.location.hash !== hash) window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
-  window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
 interface PendingCommand {
@@ -231,6 +215,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [repositoryPrivate, setRepositoryPrivate] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const [repositoryTokens, setRepositoryTokens] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [providerDisclosures, setProviderDisclosures] = useState<readonly ProviderDisclosure[] | null>(null);
+  // The instance runs some roles on the requester's own ChatGPT subscription and this account has not linked one.
+  const [chatGptMissing, setChatGptMissing] = useState(false);
+  const chatGptMissingRef = useRef(false);
+  chatGptMissingRef.current = chatGptMissing;
   const [repositoryHistory, setRepositoryHistory] = useState<ReadonlyMap<string, { events: readonly ProjectEvent[]; nextBefore: number | null }>>(() => new Map());
   const pendingFocusCommands = useRef(new Map<string, FocusAttempt>());
   const staleFocusProjects = useRef(new Set<string>());
@@ -242,7 +230,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
 
   useEffect(() => {
     let mounted = true;
-    void client.getProviderDisclosures().then((items) => { if (mounted) setProviderDisclosures(items); }).catch(() => undefined);
+    void client.getProviderDisclosures().then(async (items) => {
+      if (!mounted) return;
+      setProviderDisclosures(items);
+      // Subscription roles run on the requester's own ChatGPT: without that link every call fails, so the page says so up front.
+      if (!items.some((item) => item.accessMode === 'subscription')) return;
+      const credentials = await client.getPersonalCredentials();
+      if (mounted) setChatGptMissing(!credentials.some((credential) => credential.kind === 'provider_oauth' && credential.provider === 'openai'));
+    }).catch(() => undefined);
     return () => { mounted = false; };
   }, [client]);
 
@@ -456,13 +451,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       } else if (event.type === 'performance_proposal_completed') {
         setMessage('Il Tutor ha proposto le prestazioni.');
       } else if (event.type === 'performance_proposal_failed') {
-        setMessage('La proposta non è disponibile per un errore tecnico.');
+        setMessage(chatGptMissingRef.current ? 'La proposta non è partita: collega il tuo account ChatGPT in Account › Modelli e provider.' : 'La proposta non è disponibile per un errore tecnico.');
       } else if (event.type === 'roadmap_generation_accepted') {
         setMessage('Generazione della roadmap in corso.');
       } else if (event.type === 'roadmap_generation_completed') {
         setMessage('La proposta di roadmap è pronta da esaminare.');
       } else if (event.type === 'roadmap_generation_failed') {
-        setMessage('La generazione della roadmap non è riuscita.');
+        setMessage(chatGptMissingRef.current ? 'La roadmap non è partita: collega il tuo account ChatGPT in Account › Modelli e provider.' : 'La generazione della roadmap non è riuscita.');
       } else if (event.type === 'roadmap_approved') {
         setMessage('Roadmap approvata e confermata.');
       } else if (event.type === 'roadmap_patch_requested') {
@@ -1031,6 +1026,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }, [reviewFocus]);
   const currentProjectId = currentProject?.projectId ?? null;
   useEffect(() => { announceCurrentProject(currentProjectId); }, [currentProjectId]);
+  // The command palette lists the nodes of the project in view: titles only, read from the approved roadmap.
+  const currentConcepts = currentProjectId ? projectSnapshots.get(currentProjectId)?.roadmap?.proposal?.concepts : undefined;
+  const nodesSignature = currentConcepts?.map((concept) => `${concept.id}\u0000${concept.title}`).join('\u0001') ?? '';
+  useEffect(() => {
+    announceCurrentNodes(nodesSignature ? nodesSignature.split('\u0001').map((entry) => { const [nodeId, title] = entry.split('\u0000'); return { nodeId: nodeId!, title: title! }; }) : []);
+  }, [nodesSignature]);
   // The project shown without an address stays put while events reorder the list.
   useEffect(() => {
     if (view.projectId === null && currentProjectId) setView((current) => (current.projectId === null ? { projectId: currentProjectId, tab: 'percorso' } : current));
@@ -1047,6 +1048,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       )}
       <h1 className="visually-hidden">Mentat</h1>
       {account.isTestAccount && <p className="page-note">Account di prova: resta escluso da Qualità, Contenuti e metriche di prodotto.</p>}
+      {chatGptMissing && (
+        <Callout tone="warning" icon="key" testId="chatgpt-missing" className="chatgpt-missing" title="Collega il tuo account ChatGPT"
+          action={<a className="button primary" href="/account#provider" data-testid="chatgpt-missing-link">Collega ChatGPT</a>}>
+          I modelli di questa istanza usano l’abbonamento ChatGPT di chi li usa: finché non colleghi il tuo, Tutor, roadmap ed esercizi non possono partire.
+        </Callout>
+      )}
       <div className="home-band" data-first-run={firstRun || undefined}>
       {!firstRun && today}
 
@@ -1106,7 +1113,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
             </fieldset>
           )}
           <div className="button-row composer-actions">
-            <button type="submit" data-testid="create-project" disabled={!hydrated || busy} aria-busy={busy || undefined}>
+            {/* With projects open the composer is a side door: its submit stays quiet until a topic is typed, so the project's own next step is the one primary. */}
+            <button type="submit" data-testid="create-project" disabled={!hydrated || busy} aria-busy={busy || undefined}
+              data-quiet={projects.length > 0 && pending === null && topic.trim() === '' ? '' : undefined}>
               {pending ? 'Riprova creazione' : 'Crea progetto'}
             </button>
             {composerOpen && projects.length > 0 && pending === null && topic === '' && expectedKnowledge === '' && expectedCapabilities === '' && (
@@ -1215,6 +1224,16 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     {setup && <h3 className="group-title">Percorso</h3>}
                     {/* While the roadmap is being made it leads; once approved, the nodes to study come first and the roadmap follows as reference. */}
                     {setup && <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />}
+                    {!setup && <ProjectOverview snapshot={snapshot} onReview={() => openWorkspace(snapshot.projectId, 'ripasso')} onStudy={(nodeId) => {
+                      const { activationVersion, activeSessionId, sessions } = snapshot.focus;
+                      // The node already being studied opens its study view; another one is activated first, then opened.
+                      if (sessions.find((session) => session.sessionId === activeSessionId)?.nodeId === nodeId) {
+                        setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion });
+                        return;
+                      }
+                      setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion + 1 });
+                      void chooseNode(snapshot, nodeId, 'learner_request');
+                    }} />}
                     <PretestPanel snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} client={client} onReload={applySnapshot} onChoose={(nodeId, access, startHere, onConfirmation) => {
                       const { activationVersion, activeSessionId, sessions } = snapshot.focus;
                       // The node already being studied is not activated again: its study view opens.

@@ -5,7 +5,8 @@ import type { CostBreakdown, CostProvenance, ModelUse, ProjectCosts, RoleCost, S
 import type { ProjectSnapshot } from '@mentat/contract';
 import { costSessionTitle } from './cost-session-title';
 import { Icon } from './icons';
-import { Badge, Card, Disclosure, Spinner, Stat } from './ui';
+import { Card, Badge, Disclosure, Spinner } from './ui';
+import { KpiTile, RingChart, StackChart, type ChartTone } from './progress-reading';
 
 const roleNames: Record<string, string> = {
   tutor: 'Tutor', reviewer: 'Reviewer', solver: 'Solver', exercise_generator: 'Generatore di esercizi', roadmap_generator: 'Generatore della roadmap',
@@ -17,6 +18,10 @@ const provenanceWords: Record<CostProvenance, string> = {
 };
 const accessWords = { api_key: 'a consumo', local: 'locale', subscription: 'abbonamento' } as const;
 const PROVENANCES = Object.keys(provenanceWords) as CostProvenance[];
+/** Legend of a bar: each part's colour beside its words, so no colour is left to guess. */
+function Legend({ parts }: { parts: readonly { readonly words: string; readonly value: number; readonly tone: ChartTone }[] }) {
+  return <span className="chart-legend">{parts.filter(({ value }) => value > 0).map(({ words, value, tone }) => <span key={words} data-tone={tone}>{words} {value}</span>)}</span>;
+}
 
 /** USD as the stores keep it, with no conversion: rounding is presentation only, and a small amount is not shown as zero. */
 const usd = (value: number) => `${value.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 6 })} USD`;
@@ -119,16 +124,29 @@ export function CostsPanel({ snapshot }: { snapshot: ProjectSnapshot }) {
   const totalCalls = groups.reduce((sum, group) => sum + group.calls, 0);
   const withoutKnownCost = groups.reduce((sum, group) => sum + group.callsWithoutKnownCost, 0);
   const known = groups.filter((group) => group.knownTotalUsd !== null);
+  const knownSum = known.length === 0 ? 'nessun importo noto' : usd(known.reduce((sum, group) => sum + group.knownTotalUsd!, 0));
+  const outsideCalls = costs?.outsideSessions.calls ?? 0;
+  const knownCalls = totalCalls - withoutKnownCost;
+  const where = [{ words: 'nelle sessioni', value: totalCalls - outsideCalls, tone: 'accent' }, { words: 'fuori dalle sessioni', value: outsideCalls, tone: 'info' }] as const;
+  const why = [
+    { words: provenanceWords.unknown, value: groups.reduce((sum, group) => sum + group.byProvenance.unknown, 0), tone: 'muted' },
+    { words: provenanceWords.unavailable, value: groups.reduce((sum, group) => sum + group.byProvenance.unavailable, 0), tone: 'info' },
+  ] as const;
   return (
     <Card className="costs" label={`Consumo per ${topic}`} testId={`costs-${projectId}`} title="Consumo" as="h3"
       description="Importi in USD, senza conversioni né costo dell’infrastruttura. Una chiamata senza costo noto è contata a parte, mai come zero.">
       {failed && <p role="alert">Il consumo non è disponibile ora.</p>}
       {!costs && !failed && <p className="reading-loading"><Spinner />Consumo in caricamento.</p>}
       {costs && totalCalls > 0 && (
-        <div className="stat-grid">
-          <Stat label="Chiamate ai modelli" value={totalCalls} />
-          <Stat label="Somma dei costi noti" value={known.length === 0 ? 'nessun importo noto' : usd(known.reduce((sum, group) => sum + group.knownTotalUsd!, 0))} />
-          <Stat label="Chiamate senza costo noto" value={withoutKnownCost} hint={withoutKnownCost > 0 ? 'contate a parte, escluse dalla somma' : undefined} />
+        <div className="kpi-grid">
+          <KpiTile label="Chiamate ai modelli" value={String(totalCalls)} caption={<Legend parts={where} />}
+            chart={<StackChart parts={where} label={`Chiamate ai modelli: ${where.map(({ words, value }) => `${words} ${value}`).join(', ')}.`} />} />
+          <KpiTile label="Somma dei costi noti" value={known.length === 0 ? <span className="kpi-na">{knownSum}</span> : knownSum}
+            chart={<RingChart ratio={knownCalls / totalCalls} showPercent label={`Chiamate con costo noto: ${knownCalls} su ${totalCalls}.`} />}
+            caption={`${knownCalls} su ${totalCalls} chiamate con costo noto`} />
+          <KpiTile label="Chiamate senza costo noto" value={String(withoutKnownCost)}
+            caption={withoutKnownCost > 0 ? <>Contate a parte, escluse dalla somma. <Legend parts={why} /></> : undefined}
+            chart={why.some(({ value }) => value > 0) ? <StackChart parts={why} label={`Chiamate senza costo noto: ${why.map(({ words, value }) => `${words} ${value}`).join(', ')}.`} /> : undefined} />
         </div>
       )}
       {costs && costs.sessions.length === 0 && costs.outsideSessions.calls === 0 && <p className="pnl-lede">Nessuna chiamata ai modelli registrata per questo progetto.</p>}

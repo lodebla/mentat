@@ -6,6 +6,7 @@ import { returnPlanSentence } from '@mentat/engine';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { ReturnPlanEditor } from './return-plan';
 import { Icon } from './icons';
+import { DotSeparated } from './ui';
 
 interface TodayProject {
   readonly projectId: string;
@@ -306,7 +307,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
                     <li key={entry.projectId} className="today-item" data-state={going ? 'started' : entry.status} data-testid={`today-project-${entry.projectId}`}>
                       <span className="today-item-icon"><Icon name="repeat" /></span>
                       <div className="today-item-main">
-                        <h3>{reviewCardTitle(topic, entry)}</h3>
+                        <h3><DotSeparated text={reviewCardTitle(topic, entry)} /></h3>
                         <p className="today-item-meta">{`${entry.items.length} review`}{going && <span className="today-item-live"> · in corso</span>}</p>
                         {/* V07: the plan after a pause looks like any other; only the reason of its order is said. */}
                         {!going && plan.reentry?.orderReason && plan.reentry.referenceProjectId === entry.projectId && (

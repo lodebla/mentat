@@ -34,17 +34,98 @@
 .pnl-list > li.pnl-more { color: var(--muted); font-size: 0.86rem; }
 .pnl-list a { font-weight: 540; }
 
+/* A wide table keeps readable columns and scrolls sideways in its own box, instead of breaking words letter by letter. */
 .table-scroll { max-width: 100%; overflow-x: auto; }
-.table-scroll > table { margin-block: 0.25rem 0.75rem; }
+.table-scroll > table { margin-block: 0.25rem 0.75rem; overflow: clip; }
+.table-scroll :is(th, td) { min-width: 7.5rem; overflow-wrap: normal; word-break: normal; }
+.table-scroll td { hyphens: auto; }
+/* Sentences (what is excluded, the definition) get a reading width, so they do not stretch their row into a tall strip. */
+.table-scroll td.prose-cell { min-width: 24rem; }
+/* The box scrolls sideways: the row headers stay in view and a soft edge says more columns follow. */
+.table-scroll tr > th:first-child { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--surface); box-shadow: inset -1px 0 0 var(--border); }
+.table-scroll thead tr > th:first-child { background: var(--surface-2); }
+.table-scroll { background: linear-gradient(to left, var(--surface) 30%, transparent) right / 2.5rem 100% no-repeat local, linear-gradient(to left, color-mix(in srgb, var(--fg) 10%, transparent), transparent) right / 0.75rem 100% no-repeat scroll; }
 
-.reading .stat-grid, .dash .stat-grid, .costs .stat-grid { margin-bottom: 0.25rem; }
-.reading-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.reading-stats .stat { height: 100%; padding: 0.55rem 0.75rem; border: 1px solid transparent; transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out); }
-.reading-stats .stat-value { font-size: 1rem; }
-.reading-stat-link { display: block; color: inherit; text-decoration: none; border-radius: var(--r-inner); }
-.reading-stat-link:hover { text-decoration: none; }
-.reading-stat-link:hover .stat { border-color: var(--border-strong); background: var(--surface-3); }
-.reading-stat-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* ── KPI header and small charts (Lettura, Esperienza, Consumi, project overview) ───────────────────── */
+/* Tiles share their rows (label, figure, caption) through a subgrid, so figures sit on one baseline however long a label is. */
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr)); grid-auto-rows: auto; gap: 0.5rem; margin: 0 0 0.75rem; }
+.kpi { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0.25rem; min-width: 0; padding: 0.7rem 0.85rem 0.75rem; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface); color: inherit; text-decoration: none; transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out); }
+a.kpi:hover { border-color: var(--border-strong); background: var(--surface-2); text-decoration: none; }
+a.kpi:focus-visible, .kpi-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kpi-label { font-size: 0.8rem; font-weight: 540; color: var(--muted); overflow-wrap: anywhere; }
+/* A fixed figure row: text values («non valutabile») sit inside the same 1.65rem line as numbers, so their baselines match. */
+.kpi-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.35rem 0.6rem; min-width: 0; min-height: 2.75rem; }
+.kpi-caption .chart-legend { display: inline-flex; gap: 0.1rem 0.7rem; margin: 0; }
+.chart-note { margin: 0.25rem 0 0.6rem; font-size: 0.8rem; color: var(--muted); }
+.kpi-value { min-width: 0; font-size: 1.65rem; font-weight: 680; line-height: 1.1; letter-spacing: -0.02em; color: var(--fg-strong); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.kpi-value > small { font-size: 0.8rem; font-weight: 540; letter-spacing: 0; color: var(--muted); }
+.kpi-na { font-size: 0.95rem; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.kpi-caption { font-size: 0.78rem; line-height: 1.35; color: var(--muted); }
+.kpi .chart-ring { inline-size: 2.6rem; block-size: 2.6rem; flex: none; }
+.kpi .chart-spark { inline-size: 5.5rem; block-size: 2rem; flex: none; }
+.kpi .chart-stack { inline-size: 4.75rem; block-size: 0.5rem; flex: none; }
+.kpi-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0 0 0.75rem; padding: 0; }
+.kpi-chips > li { margin: 0; min-width: 0; max-width: 100%; }
+.kpi-chip { display: inline-flex; align-items: center; gap: 0.4rem; max-width: 100%; min-height: 28px; padding: 0.15rem 0.65rem 0.15rem 0.35rem; border: 1px solid var(--border); border-radius: 999px; font-size: 0.82rem; color: var(--fg); text-decoration: none; }
+.kpi-chip:hover { background: var(--hover); text-decoration: none; }
+.kpi-chip .chart-ring { inline-size: 1.1rem; block-size: 1.1rem; flex: none; }
+.kpi-chip-label { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.kpi-chip-value { color: var(--fg-strong); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kpi-notes { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin: 0 0 0.75rem; font-size: 0.84rem; color: var(--muted); }
+.kpi-notes b { margin-inline-start: 0.3rem; color: var(--fg-strong); font-variant-numeric: tabular-nums; }
+
+/* Charts take their colour from `data-tone` (on the chart or on one of its parts) through the tokens. */
+.chart { display: block; overflow: visible; --chart: var(--accent); }
+:is(.chart, .chart-legend > span)[data-tone="accent"], .chart [data-tone="accent"] { --chart: var(--accent); }
+:is(.chart, .chart-legend > span)[data-tone="success"], .chart [data-tone="success"] { --chart: var(--success); }
+:is(.chart, .chart-legend > span)[data-tone="warning"], .chart [data-tone="warning"] { --chart: var(--warning); }
+:is(.chart, .chart-legend > span)[data-tone="info"], .chart [data-tone="info"] { --chart: var(--info); }
+/* Muted is «nothing yet» (not started, unknown): a pale track colour, never the darkest mark on the chart. */
+:is(.chart, .chart-legend > span)[data-tone="muted"], .chart [data-tone="muted"] { --chart: color-mix(in srgb, var(--muted) 42%, var(--surface)); }
+.chart-ring .chart-track { fill: none; stroke: color-mix(in srgb, var(--muted) 38%, transparent); stroke-width: 4.5; }
+.chart-ring[data-empty] .chart-track { stroke: var(--border-strong); stroke-width: 2; stroke-dasharray: 2.5 2.5; }
+.chart-center { font-size: 9px; font-weight: 650; fill: var(--fg-strong); font-variant-numeric: tabular-nums; }
+.chart-arc { fill: none; stroke: var(--chart); stroke-width: 4.5; stroke-linecap: round; }
+.chart-base { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.chart-area { fill: var(--chart); opacity: 0.14; }
+.chart-line { fill: none; stroke: var(--chart); stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.chart-dot { fill: var(--chart); }
+.chart-stack { inline-size: 100%; block-size: 8px; clip-path: inset(0 round 999px); }
+.chart-stack .chart-track { fill: var(--surface-3); }
+.chart-stack[data-empty] .chart-track { fill: none; stroke: var(--border-strong); stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; }
+.chart-part { fill: var(--chart); }
+.chart-columns { inline-size: 100%; block-size: auto; margin: 0.25rem 0 0.6rem; }
+.chart-bar { fill: var(--chart); }
+.chart-void { fill: none; stroke: var(--border-strong); stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.chart-figure { font-size: 9px; font-weight: 650; fill: var(--fg-strong); font-variant-numeric: tabular-nums; }
+.chart-caption { font-size: 8px; fill: var(--muted); }
+.chart-block { margin: 0 0 0.6rem; }
+.chart-block .chart-stack { block-size: 10px; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 0.15rem 0.9rem; margin: 0.4rem 0 0; font-size: 0.78rem; color: var(--muted); }
+.chart-legend > span::before { content: ''; display: inline-block; inline-size: 0.55rem; block-size: 0.55rem; margin-inline-end: 0.3rem; border-radius: 2px; background: var(--chart); }
+@media (prefers-reduced-motion: no-preference) {
+  .chart-arc { transition: stroke-dasharray 500ms var(--ease-out); }
+  .chart-part, .chart-bar { transition: x 400ms var(--ease-out), y 400ms var(--ease-out), width 400ms var(--ease-out), height 400ms var(--ease-out); }
+}
+
+/* Project overview at the top of «Percorso»: progress, the next node with its one command, the review waiting. */
+.overview { display: grid; grid-template-columns: auto minmax(0, 1.4fr) minmax(0, 1fr); align-items: center; gap: 0.75rem 1.5rem; padding-block: 0.9rem; }
+/* Without a review waiting the next step takes the rest of the card, its command at the card's right edge. */
+.overview:not(:has(> .overview-review)) { grid-template-columns: auto minmax(0, 1fr); }
+.overview > div { min-width: 0; }
+.overview-progress { display: flex; align-items: center; gap: 0.75rem; }
+.overview-progress .chart-ring { inline-size: 3.5rem; block-size: 3.5rem; flex: none; }
+.overview-figure { display: grid; gap: 0.1rem; margin: 0; }
+.overview-number { font-size: 1.5rem; font-weight: 680; line-height: 1.1; letter-spacing: -0.02em; color: var(--fg-strong); font-variant-numeric: tabular-nums; }
+.overview-number small { font-size: 0.85rem; font-weight: 540; letter-spacing: 0; color: var(--muted); }
+.overview-caption { font-size: 0.8rem; color: var(--muted); }
+.overview-caption[data-tone="warning"]::before { content: ''; display: inline-block; inline-size: 0.45rem; block-size: 0.45rem; margin-inline-end: 0.35rem; border-radius: 50%; background: var(--warning); }
+.overview-step, .overview-review { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.15rem 0.9rem; padding-inline-start: 1.5rem; border-inline-start: 1px solid var(--border); }
+.overview-label { grid-column: 1; margin: 0; font-size: 0.78rem; font-weight: 600; color: var(--muted); }
+.overview-title { grid-column: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.6rem; min-width: 0; margin: 0; }
+.overview-title strong { font-size: 1rem; color: var(--fg-strong); overflow-wrap: anywhere; }
+.overview-state { font-size: 0.82rem; color: var(--muted); }
+.overview-step > button, .overview-review > button { grid-column: 2; grid-row: 1 / span 2; }
 
 /* In-page index: sticks at the top of the panel while the reading scrolls under it. */
 .reading-index { position: sticky; top: 0; z-index: 2; margin: 0 -0.25rem 0.75rem; padding: 0.4rem 0.25rem; background: var(--surface); border-bottom: 1px solid var(--border); }
@@ -130,8 +211,7 @@
 .today[data-compact] { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 0.5rem 1rem; padding-block: 0.75rem; }
 .today[data-compact] > * { flex: 1 1 100%; margin: 0; }
 .today[data-compact] > .today-header { flex: 0 0 auto; margin: 0; }
-/* Beside the composer in the home band (a grid above phone width) the compact card keeps its own height instead of the composer's. */
-@media (min-width: 861px) { .home-band > .today[data-compact] { align-self: start; } }
+/* Beside the composer in the home band the compact card takes the band's height, its one row centred, so the band reads as one strip. */
 .today[data-compact] > .today-header .card-heading { flex: none; }
 .today[data-compact] > .today-header .card-description { display: none; }
 .today[data-compact] > .today-list { flex: 1 1 22rem; order: 1; }
@@ -295,7 +375,12 @@
   .reading-grid, .pnl-grid { grid-template-columns: minmax(0, 1fr); }
   .reading-measures > li, .reading-rows > li { grid-template-columns: minmax(0, 1fr); padding-inline-start: 3rem; }
   .reading-meter { inline-size: 2.4rem; }
-  .reading-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi { padding: 0.6rem 0.7rem; }
+  .kpi-value { font-size: 1.35rem; }
+  .overview, .overview:not(:has(> .overview-review)) { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+  .overview-step, .overview-review { padding: 0.75rem 0 0; border-inline-start: 0; border-top: 1px solid var(--border); }
+  .overview-step > button, .overview-review > button { min-height: 44px; }
   .today[data-compact] > .today-return-plan { max-width: none; flex-basis: 100%; }
   .comparison-form { grid-template-columns: minmax(0, 1fr); }
   .cost-group { padding: 0.75rem; }

@@ -396,9 +396,10 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
       onDontKnow={() => { const confirmed = leaveToChoose; setLeaveToChoose(undefined); void requestNext(confirmed); }} />}
     {view === 'project' && <div className="roadmap-entry">
       <div className="roadmap-entry-bar">
-        <button type="button" className="primary large" data-testid={`roadmap-open-conversation-${snapshot.projectId}`} onClick={() => setView('study')}><Icon name="chat" />Apri conversazione</button>
-        <button type="button" className="large" data-testid={`roadmap-open-map-${snapshot.projectId}`} onClick={() => openMap('project')}><Icon name="map" />Apri mappa</button>
-        {snapshot.roadmapPatch && <button type="button" className="large roadmap-patch-open" data-testid={`roadmap-open-patch-${snapshot.projectId}`} onClick={() => setView('study')}><Icon name="bell" />Patch in attesa — apri la proposta {snapshot.roadmapPatch.version}</button>}
+        {/* The overview above carries the one primary action («Studia ora» / «Continua lo studio»): these are the quieter ways in. */}
+        <button type="button" data-testid={`roadmap-open-conversation-${snapshot.projectId}`} onClick={() => setView('study')}><Icon name="chat" />Apri conversazione</button>
+        <button type="button" data-testid={`roadmap-open-map-${snapshot.projectId}`} onClick={() => openMap('project')}><Icon name="map" />Apri mappa</button>
+        {snapshot.roadmapPatch && <button type="button" className="roadmap-patch-open" data-testid={`roadmap-open-patch-${snapshot.projectId}`} onClick={() => setView('study')}><Icon name="bell" />Patch in attesa — apri la proposta {snapshot.roadmapPatch.version}</button>}
       </div>
       <ul className="roadmap-node-list" aria-label="Nodi del percorso">{proposal.concepts.map((item) => {
         const state = states[item.id]!;
