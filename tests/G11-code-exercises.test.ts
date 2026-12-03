@@ -216,7 +216,8 @@ describe('G11 exercises on the code', () => {
   it('keeps repository items private and unchanged when new sources arrive', async () => {
     scenario = 'quote';
     const projectId = await approvedProject('Privato e stabile', true);
-    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.status === 'admitted'), { timeout: 120_000 }).toBe(true);
+    // Every item of the first fill is prepared before the new source: the one administered at the end was prepared earlier too.
+    expect((await settledPreparations(projectId)).some((entry) => entry.status === 'admitted')).toBe(true);
     const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     const exerciseId = receipt.refs.exerciseId!;
     const before = await client.getExercise(projectId, exerciseId);
