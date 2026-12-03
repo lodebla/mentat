@@ -199,6 +199,8 @@ describe('FIXTB: the artifact generator is a provider role of its own', () => {
         await askForDiagram(projectId, sessionId, goal);
         const artifactId = (await eventually(async () => (await artifactsOf(projectId))[0]))?.artifactId;
         await eventually(async () => (await database.pool.query('SELECT 1 FROM provider_attempts WHERE artifact_id=$1 AND status=\'sending\'', [artifactId])).rowCount ? true : undefined);
+        // «sending» is stored just before the request leaves: wait until the provider holds it, or the restart's request would take the held answer.
+        await eventually(async () => generatorRequestsFor(goal).length >= 1 ? true : undefined);
         await environment.killWorkers();
         await environment.startWorker();
         await eventually(async () => (await artifactsOf(projectId)).find((artifact) => artifact.status === 'ready'));

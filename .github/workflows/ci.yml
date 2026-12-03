@@ -36,6 +36,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
-      - run: pnpm test
+      # Several acceptance tests in `pnpm test` (G22, I16–I24, F23, F25, V11) drive Chromium too: install it first.
       - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test
       - run: pnpm test:e2e

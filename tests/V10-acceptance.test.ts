@@ -348,17 +348,16 @@ describe('V10 acceptance: il piano «se… allora» si chiede una sola volta e s
     expect(await returnPlanView()).toEqual({ prompt: false, decision: null, returnPlan: null });
     const preferencesBefore = await getJson<ReminderPreferences>('/api/account/reminder-preferences');
 
-    // Due schede premono «Non ora» insieme; il retry dello stesso comando ripete la ricevuta.
-    const decline = { commandId: newCommandId() };
-    const [one, other] = await Promise.all([
-      learnerCommand('decline_return_plan', decline),
-      learnerCommand('decline_return_plan', { commandId: newCommandId() }),
-    ]);
-    expect(one.status).toBeLessThan(300);
-    expect(other.status < 300 || other.status === 409).toBe(true);
-    const declineReceipt = await one.json() as unknown;
+    // Due schede premono «Non ora» insieme: vince l'una o l'altra, l'altra riceve 409 o la stessa decisione;
+    // il retry del comando vincente ripete la sua ricevuta.
+    const declines = [{ commandId: newCommandId() }, { commandId: newCommandId() }];
+    const responses = await Promise.all(declines.map((command) => learnerCommand('decline_return_plan', command)));
+    expect(responses.every((response) => response.status < 300 || response.status === 409)).toBe(true);
+    const winner = responses.findIndex((response) => response.status < 300);
+    expect(winner).toBeGreaterThanOrEqual(0);
+    const declineReceipt = await responses[winner]!.json() as unknown;
     expect(declineReceipt).toMatchObject({ status: 'completed', decision: 'declined', reminder: null });
-    expect(await (await learnerCommand('decline_return_plan', decline)).json()).toEqual(declineReceipt);
+    expect(await (await learnerCommand('decline_return_plan', declines[winner]!)).json()).toEqual(declineReceipt);
     const declined = await returnPlanView();
     expect(declined).toEqual({ prompt: false, decision: 'declined', returnPlan: null });
     expect((await getJson<TodayPlan>('/api/review-plan')).returnPlan ?? null).toBeNull();
