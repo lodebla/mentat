@@ -361,6 +361,12 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
 .callout-body p { max-width: 72ch; }
 .callout-title { font-weight: 620; color: var(--fg-strong); margin-bottom: 0.2rem; }
 .callout-action { flex: none; align-self: center; }
+/* Phones: the text keeps the width and the action moves under it, aligned with the text. */
+@media (max-width: 700px) {
+  .callout:has(> .callout-action) { flex-wrap: wrap; }
+  .callout:has(> .callout-action) > .callout-body { flex-basis: calc(100% - 1.7rem); }
+  .callout-action { margin-inline-start: 1.7rem; align-self: flex-start; }
+}
 .callout[data-tone="accent"] { background: var(--accent-soft); } .callout[data-tone="accent"] > .icon { color: var(--accent-text); }
 .callout[data-tone="success"] { background: var(--success-soft); } .callout[data-tone="success"] > .icon { color: var(--success); }
 .callout[data-tone="warning"] { background: var(--warning-soft); } .callout[data-tone="warning"] > .icon { color: var(--warning); }
