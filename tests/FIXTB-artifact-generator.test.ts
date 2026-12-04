@@ -20,8 +20,12 @@ let client: MentatClient;
 let baseUrl = '';
 let cookie = '';
 const requestsByModel: Record<string, { body: string; at: number }[]> = { [TUTOR_MODEL]: [], [GENERATOR_MODEL]: [] };
-const tutorScripts: object[][] = [];
-const generatorPlan: GeneratorStep[] = [];
+/**
+ * Scripted answers belong to the sentinel goal of one test (the Tutor's by the learner's message, the generator's by the requested goal),
+ * so that a late request of another test consumes none of them.
+ */
+const tutorScripts = new Map<string, object>();
+const generatorPlans = new Map<string, GeneratorStep[]>();
 let onGeneratorRequest: ((index: number) => Promise<void>) | undefined;
 
 const provider = createServer((request, response) => {
@@ -35,7 +39,8 @@ const provider = createServer((request, response) => {
     let call: { name: string; args: object };
     if (generator) {
       await onGeneratorRequest?.(requestsByModel[GENERATOR_MODEL]!.length - 1);
-      const step = generatorPlan.shift() ?? { output: validDiagram };
+      const goal = [...generatorPlans.keys()].find((key) => body.includes(key));
+      const step = (goal === undefined ? undefined : generatorPlans.get(goal)?.shift()) ?? { output: validDiagram };
       if ('status' in step) {
         response.writeHead(step.status, { 'content-type': 'application/json', ...step.headers });
         response.end(JSON.stringify({ error: { message: `controlled ${step.status}`, type: 'controlled' } }));
@@ -44,7 +49,10 @@ const provider = createServer((request, response) => {
       await step.gate;
       call = { name: 'submit_artifact', args: step.output };
     } else {
-      call = (tutorScripts.shift() ?? [{ name: 'ask', args: { conceptId: 'node-a', intent: 'Check', presentation: { message: 'Che cosa succede?' }, response: { kind: 'free_text' } } }])[0] as typeof call;
+      const goal = [...tutorScripts.keys()].find((key) => body.includes(`Mostrami ${key}`));
+      const scripted = goal === undefined ? undefined : tutorScripts.get(goal);
+      if (goal !== undefined) tutorScripts.delete(goal);
+      call = (scripted ?? { name: 'ask', args: { conceptId: 'node-a', intent: 'Check', presentation: { message: 'Che cosa succede?' }, response: { kind: 'free_text' } } }) as typeof call;
     }
     const chunk = (payload: object) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model, ...payload })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -82,7 +90,7 @@ async function startStudy(topic: string): Promise<{ projectId: string; sessionId
 
 /** The learner asks; the Tutor answers with an explanation that requests a diagram for `goal`. */
 async function askForDiagram(projectId: string, sessionId: string, goal: string): Promise<void> {
-  tutorScripts.push([{ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: { message: `Spiegazione per ${goal}.`, artifacts: [{ type: 'diagram', goal }] } } }]);
+  tutorScripts.set(goal, { name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: { message: `Spiegazione per ${goal}.`, artifacts: [{ type: 'diagram', goal }] } } });
   const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: `Mostrami ${goal}` });
   await waitForEvent(projectId, receipt.seq, 'conversation_updated');
 }
@@ -161,7 +169,7 @@ describe('FIXTB: the artifact generator is a provider role of its own', () => {
       const { projectId, sessionId } = await startStudy('Recover received output');
       const database = createDatabase(environment.databaseUrl);
       const lock = await database.pool.connect();
-      generatorPlan.push({ output: invalidDiagram('invalid one') }, { output: invalidDiagram('invalid two') }, { output: validDiagram });
+      generatorPlans.set(goal, [{ output: invalidDiagram('invalid one') }, { output: invalidDiagram('invalid two') }, { output: validDiagram }]);
       // The third answer arrives while the project is locked: its commit cannot happen before the restart.
       onGeneratorRequest = async (index) => {
         if (index !== requestsByModel[GENERATOR_MODEL]!.length - 1 || generatorRequestsFor(goal).length !== 3) return;
@@ -182,7 +190,7 @@ describe('FIXTB: the artifact generator is a provider role of its own', () => {
         expect((await database.pool.query('SELECT count(*)::int AS n FROM provider_attempts WHERE artifact_id=$1', [artifactId])).rows[0]).toEqual({ n: 3 });
       } finally {
         onGeneratorRequest = undefined;
-        generatorPlan.length = 0;
+        generatorPlans.delete(goal);
         await lock.query('ROLLBACK').catch(() => undefined);
         lock.release();
         await database.pool.end();
@@ -194,7 +202,7 @@ describe('FIXTB: the artifact generator is a provider role of its own', () => {
       const { projectId, sessionId } = await startStudy('Recover sending attempt');
       const database = createDatabase(environment.databaseUrl);
       const held = Promise.withResolvers<void>();
-      generatorPlan.push({ output: validDiagram, gate: held.promise }, { output: validDiagram });
+      generatorPlans.set(goal, [{ output: validDiagram, gate: held.promise }, { output: validDiagram }]);
       try {
         await askForDiagram(projectId, sessionId, goal);
         const artifactId = (await eventually(async () => (await artifactsOf(projectId))[0]))?.artifactId;
@@ -212,7 +220,7 @@ describe('FIXTB: the artifact generator is a provider role of its own', () => {
         expect(generatorRequestsFor(goal)).toHaveLength(2);
       } finally {
         held.resolve();
-        generatorPlan.length = 0;
+        generatorPlans.delete(goal);
         await database.pool.end();
       }
     }, 240_000);
@@ -220,7 +228,7 @@ describe('FIXTB: the artifact generator is a provider role of its own', () => {
     it('stops after one call on a rejected credential and reports a configuration error', async () => {
       const goal = 'SENTINEL_UNAUTHORIZED';
       const { projectId, sessionId } = await startStudy('Generator 401');
-      generatorPlan.push({ status: 401 }, { output: validDiagram });
+      generatorPlans.set(goal, [{ status: 401 }, { output: validDiagram }]);
       const database = createDatabase(environment.databaseUrl);
       try {
         await askForDiagram(projectId, sessionId, goal);
@@ -231,7 +239,7 @@ describe('FIXTB: the artifact generator is a provider role of its own', () => {
         const attempts = (await database.pool.query('SELECT attempt_class, unavailability FROM provider_attempts WHERE artifact_id=$1', [artifact.artifactId])).rows;
         expect(attempts).toEqual([{ attempt_class: 'configuration_error', unavailability: 'reconnect_required' }]);
       } finally {
-        generatorPlan.length = 0;
+        generatorPlans.delete(goal);
         await database.pool.end();
       }
     }, 180_000);
@@ -239,7 +247,7 @@ describe('FIXTB: the artifact generator is a provider role of its own', () => {
     it('waits for Retry-After after a 429 and does not spend one of the three attempts', async () => {
       const goal = 'SENTINEL_RATE_LIMITED';
       const { projectId, sessionId } = await startStudy('Generator 429');
-      generatorPlan.push({ status: 429, headers: { 'retry-after': '2' } }, { output: validDiagram });
+      generatorPlans.set(goal, [{ status: 429, headers: { 'retry-after': '2' } }, { output: validDiagram }]);
       const database = createDatabase(environment.databaseUrl);
       try {
         await askForDiagram(projectId, sessionId, goal);
@@ -255,7 +263,7 @@ describe('FIXTB: the artifact generator is a provider role of its own', () => {
         // The rejection is not an attempt: the artifact still has the whole budget after the first valid answer.
         expect((await database.pool.query('SELECT attempts FROM static_artifacts WHERE id=$1', [artifact.artifactId])).rows[0]).toEqual({ attempts: 1 });
       } finally {
-        generatorPlan.length = 0;
+        generatorPlans.delete(goal);
         await database.pool.end();
       }
     }, 180_000);
@@ -264,7 +272,7 @@ describe('FIXTB: the artifact generator is a provider role of its own', () => {
       const goal = 'SENTINEL_RETENTION';
       const rawSentinel = 'RAW_OUTPUT_SENTINEL_REFUSED';
       const { projectId, sessionId } = await startStudy('Artifact retention');
-      generatorPlan.push({ output: invalidDiagram(rawSentinel) }, { output: validDiagram });
+      generatorPlans.set(goal, [{ output: invalidDiagram(rawSentinel) }, { output: validDiagram }]);
       const database = createDatabase(environment.databaseUrl);
       try {
         await askForDiagram(projectId, sessionId, goal);
@@ -286,7 +294,7 @@ describe('FIXTB: the artifact generator is a provider role of its own', () => {
         expect(kept).toMatchObject({ status: 'ready', semanticSummary: validDiagram.semanticSummary });
         expect(kept?.source).toContain('primario[Primario] --> replica[Replica]');
       } finally {
-        generatorPlan.length = 0;
+        generatorPlans.delete(goal);
         await database.pool.end();
       }
     }, 180_000);
