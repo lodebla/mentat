@@ -489,14 +489,35 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
     const heldIndex = order.findIndex(({ learner }) => learner !== order[0]!.learner);
     const { learner: heldLearner, projectId: heldProjectId } = order[heldIndex]!;
     const planLock = `review-plan:${heldLearner.accountId}`;
+    // The migration of a project takes its row `FOR UPDATE SKIP LOCKED` and passes over a project another transaction holds (memory-policies.ts
+    // `migrateProjectMemoryPolicy`): the starting worker's own jobs (a pool refill, an evaluation) lock project rows for a moment, so an
+    // earlier project can be skipped, and the run then stops on the held plan without coming back to it. The precondition is therefore
+    // read once the run waits on the held lock: when a project before the held one was skipped, that run is crashed and the worker started
+    // again (its next run takes the skipped project first) until every project before the held one is migrated.
+    const holderPid = (await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+    const blockedOnHolder = async () => (await holder.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))', [holderPid],
+    )).rows[0]!.count;
+    const migratedBefore = async () => {
+      const migrated: boolean[] = [];
+      for (const { learner, projectId } of order.slice(0, heldIndex)) {
+        migrated.push((await migrations(learner, projectId)).some(({ data }) => data.policyVersion === patchVersion));
+      }
+      return migrated;
+    };
     try {
       await holder.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [planLock]);
-      await environment.startWorker();
-      await expect.poll(async () => {
-        let done = 0;
-        for (const { learner, projectId } of allProjects()) done += (await migrations(learner, projectId)).filter(({ data }) => data.policyVersion === patchVersion).length;
-        return done;
-      }, { timeout: 180_000, interval: 50 }).toBe(heldIndex);
+      for (let attempt = 1; ; attempt += 1) {
+        await environment.startWorker();
+        await expect.poll(blockedOnHolder, { timeout: 180_000, interval: 50 }).toBeGreaterThan(0);
+        const migrated = await migratedBefore();
+        if (migrated.every(Boolean)) break;
+        await environment.killWorkers();
+        expect(attempt, `attempt ${attempt}: projects before the held one migrated ${JSON.stringify(migrated)}`).toBeLessThan(5);
+      }
+      let done = 0;
+      for (const { learner, projectId } of allProjects()) done += (await migrations(learner, projectId)).filter(({ data }) => data.policyVersion === patchVersion).length;
+      expect(done).toBe(heldIndex);
       await environment.killWorkers();
     } finally {
       await holder.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [planLock]);

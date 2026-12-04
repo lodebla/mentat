@@ -59,7 +59,11 @@ test('selecting every option with two correct and one wrong gives partial and a 
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.[0]?.status).toBe('admitted');
+    // The worker fills the pool on its own too, and the provider drafts one item id: which preparation admits it depends on their order.
+    await expect.poll(async () => {
+      const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
+      return preparations.some((entry) => entry.status === 'admitted' && entry.itemId === item.itemId) ? 'admitted' : JSON.stringify(preparations.map(({ status, level, failure }) => ({ status, level, failure })));
+    }, { timeout: 30_000 }).toBe('admitted');
     await page.reload();
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
     await expect(page.getByText('Parliamo delle join.')).toBeVisible();

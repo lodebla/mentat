@@ -421,6 +421,9 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     // Choosing it reuses the existing Tutor conversation and gets an explanation only (FIXR9): the session is on node a, and a valid
     // `exercise` for its target is refused; no evidence, no trial administered, skipped or completed.
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: offered.focus.activationVersion, nodeId: 'a' });
+    // The unlock pool of node a (three background L2 preparations for `ta`, `scheduleUnlockedExercisePools`) may still be pending:
+    // the refused action must add no preparation of its own, so the check compares against the work known before it.
+    const preparationsBefore = new Set(((await client.getProject(projectId)).exercisePreparations ?? []).map(({ workId }) => workId));
     explainAgainCalls = 0;
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: offered.focus.activationVersion + 1,
       text: explainAgainRequest, explainAgain: offered.testOut!.explainAgain! });
@@ -433,7 +436,7 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     const after = await client.getProject(projectId);
     expect(after.exercises).toHaveLength(tried.length);
     expect(after.exercises!.filter((exercise) => exercise.phase === 'evaluated')).toHaveLength(before.exercises!.filter((exercise) => exercise.phase === 'evaluated').length);
-    expect(after.exercisePreparations?.filter((entry) => entry.targetId === 'ta' && entry.level === 2 && entry.status === 'pending') ?? []).toEqual([]);
+    expect(after.exercisePreparations?.filter((entry) => entry.targetId === 'ta' && entry.level === 2 && !preparationsBefore.has(entry.workId)) ?? []).toEqual([]);
     expect(after.testOut).toMatchObject({ status: 'running', currentExerciseId: null, explainAgain: { targetId: 'tc', targetRevision: '1', level: 3 } });
     expect(after.pretest).toMatchObject({ classifications: {}, orientations: [] });
 

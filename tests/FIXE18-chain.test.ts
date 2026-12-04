@@ -185,8 +185,9 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
   /** Administers t1 L1 until `itemId` is shown, passing every exercise on the way; returns that exercise. */
   async function administerItem(id: string, itemId: string): Promise<string> {
     const shown: string[] = [];
-    // The code picks within the band the item never shown first (lowest id first), then the least recently used. Every admitted, not
-    // retired item of the pool can come first: the bound follows the pool, not a fixed count.
+    // The code picks within the band the item never shown first (lowest id first), then the least recently used; the clock of this
+    // environment is fixed, so items already shown tie and the two lowest ids alternate (the last one is never repeated). Only an item
+    // never shown is reached for sure: ask this for a fresh item (a replacement), never for one the selection may already have shown.
     const poolSize = ((await client.getProject(id)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && entry.itemId && !entry.retirement).length;
     for (let attempt = 0; attempt < 2 * poolSize + 2; attempt += 1) {
       const before = new Set(((await client.getProject(id)).exercises ?? []).map((exercise) => exercise.exerciseId));
@@ -204,13 +205,6 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
 
   const rows = async <T extends object>(sql: string, values: unknown[]): Promise<T[]> => (await database.pool.query<T>(sql, values)).rows;
   const stopEvents = async (id: string) => (await allEvents(id)).filter((event) => /target_review/.test(event.type));
-
-  /** A second admitted item of t1 L1, asked explicitly (an interactive preparation stays allowed). */
-  async function anotherItem(id: string, known: readonly string[]): Promise<string> {
-    await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    const snapshot = await eventually(() => client.getProject(id), (project) => (project.exercisePreparations ?? []).some((entry) => entry.status === 'admitted' && entry.itemId && !known.includes(entry.itemId) && !entry.replacesItemId && !entry.retirement), 'No other item.', 120_000);
-    return snapshot.exercisePreparations!.find((entry) => entry.status === 'admitted' && entry.itemId && !known.includes(entry.itemId) && !entry.replacesItemId && !entry.retirement)!.itemId!;
-  }
 
   /** An evaluated pass on any pool item of t1 L1 outside `excluded`, as the selection offers it. */
   async function otherExercise(id: string, excluded: readonly string[]): Promise<{ exerciseId: string; itemId: string }> {
@@ -277,8 +271,9 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
     expect((await contest(id, { commandId: newCommandId(), exerciseId })).status).toBeLessThan(300);
     const second = await replacementOf(id, first);
     const secondExercise = await administerItem(id, second);
-    const third = await anotherItem(id, [first, second]);
-    const thirdExercise = await administerItem(id, third);
+    // Any item but the first two: the one the selection offers, not an item picked from the pool, which may already have been shown
+    // and then is never offered again (see administerItem).
+    const { exerciseId: thirdExercise, itemId: third } = await otherExercise(id, [first, second]);
     failDrafts = true;
     try {
       expect((await contest(id, { commandId: newCommandId(), exerciseId: thirdExercise })).status).toBeLessThan(300);
