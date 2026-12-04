@@ -192,9 +192,10 @@ test('the second tab keeps the latest plan it read and names «Riprendi» as it 
   await other.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect.poll(() => held.length).toBeGreaterThan(heldBefore);
 
+  // From here every reading is answered at once: the one the start causes must not join the held ones.
+  holding = false;
   await review().getByRole('button', { name: 'Inizia la review · circa 1 min' }).click();
   await expect.poll(async () => (await client.getProject(projectId)).review?.mode).toBe('ordinary');
-  holding = false;
   const resume = otherToday.getByRole('button', { name: 'Riprendi la review di SQL ripasso' });
   await expect(resume).toHaveText('Riprendi');
 

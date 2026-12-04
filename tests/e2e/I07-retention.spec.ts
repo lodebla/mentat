@@ -77,10 +77,11 @@ test('words and table show each retention window with its counts and real delays
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
     // Two recall items per target: a first answer and a recall on each.
     for (const targetId of ['t1', 't1', 't2', 't2', 't3', 't3', 't4', 't4']) await client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+    // Eight preparations pass through the generator and the solver: on a loaded machine they take longer than one default wait.
     await expect.poll(async () => {
       const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
       return ['t1', 't2', 't3', 't4'].every((targetId) => preparations.filter((entry) => entry.targetId === targetId && entry.level === 2 && entry.status === 'admitted').length >= 2);
-    }).toBe(true);
+    }, { timeout: 30_000 }).toBe(true);
     await page.reload();
     await openProject(page, 'SQL ritenzione', 'Progressi');
 

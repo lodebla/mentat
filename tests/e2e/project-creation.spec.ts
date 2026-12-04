@@ -591,7 +591,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(panel).toContainText(testerReceipt.projectId);
 
     await toggle.click();
-    await expect(panel.getByRole('status')).toHaveText('Vista tester spenta.');
+    await expect(panel.getByRole('status').filter({ hasText: /^Vista tester/ })).toHaveText('Vista tester spenta.');
     await expect(panel).not.toContainText(learnerId);
     await expect(panel).not.toContainText(testReceipt.projectId);
     await expect(panel).not.toContainText(testerReceipt.projectId);
