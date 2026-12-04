@@ -1,10 +1,12 @@
 // I07: retention read through the public API with the real worker and an injected clock. Recalls on the bounds of both windows, Good and
 // Again as the worker persisted them, a delay outside both windows, an answer that measures no memory and a contested evidence give the same
-// windows as the pure rules of the engine, with external telemetry off.
+// windows as the pure rules of the engine, with external telemetry off. The reading takes each evidence with the recall outcome and the FSRS
+// rating persisted with it, from one snapshot: an evaluation committed while the reading runs is in all of it or in none of it.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase, readProgressReading, type DatabaseConnection } from '../packages/db/src/index';
 import { calculateProgressReading, type ProgressReading, type ReadingObservation, type RoadmapStructure } from '../packages/engine/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -15,6 +17,7 @@ let environment: TestEnvironment;
 let server: Server;
 let client: MentatClient;
 let cookie = '';
+let database: DatabaseConnection;
 let projectId = '';
 let approvedAt = '';
 const performanceId = crypto.randomUUID();
@@ -111,6 +114,33 @@ const counted = ({ retention }: ProgressReading) => ({
 });
 const windowOf = (value: ProgressReading, days: number) => value.retention.windows.find((entry) => entry.days === days)!;
 
+type Pool = DatabaseConnection['pool'];
+/**
+ * The pool a reading runs on: right after the first statement of the reading whose text matches `after`, `meanwhile` commits from other
+ * connections, then the reading goes on. A reading from one snapshot does not see that commit; separate statements see it in part.
+ */
+function interleaved(pool: Pool, after: RegExp, meanwhile: () => Promise<void>): Pool {
+  let done = false;
+  const wrap = <T extends object>(target: T): T => new Proxy(target, {
+    get(object, property) {
+      const value: unknown = Reflect.get(object, property, object);
+      if (typeof value !== 'function') return value;
+      const method = value as (...args: unknown[]) => unknown;
+      if (property === 'connect') return async () => wrap(await (method.call(object) as Promise<object>));
+      if (property !== 'query') return method.bind(object);
+      return async (...args: unknown[]) => {
+        const result = await method.apply(object, args);
+        if (!done && typeof args[0] === 'string' && after.test(args[0])) {
+          done = true;
+          await meanwhile();
+        }
+        return result;
+      };
+    },
+  });
+  return wrap(pool);
+}
+
 describe('I07: retention through the API with the real worker gives the windows of the pure rules', () => {
   beforeAll(async () => {
     server = createServer((request, response) => {
@@ -141,6 +171,7 @@ describe('I07: retention through the API with the real worker gives the windows 
 
     // No telemetry destination, and every level off: the personal reading needs none of it.
     environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => now } });
+    database = createDatabase(environment.databaseUrl);
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'i07-retention@example.test', password: 'a-long-i07-retention-password', birthYear: 1990 });
     await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: false, quality: false, content: false } });
@@ -165,6 +196,7 @@ describe('I07: retention through the API with the real worker gives the windows 
   }, 400_000);
 
   afterAll(async () => {
+    await database?.pool.end();
     await environment?.close();
     if (server) { const closed = once(server, 'close'); server.close(); await closed; }
   }, 60_000);
@@ -208,4 +240,55 @@ describe('I07: retention through the API with the real worker gives the windows 
     expect(windowOf(value, 30)).toMatchObject({ successes: 1, failures: 1, observedDelaysDays: [34, 35] });
     expect(counted(value)).toEqual(counted(pureReading(value.period, new Set([contested.evidence.evidenceId]))));
   }, 120_000);
+
+  describe('FIXI07: a recall evaluated while the reading runs is never read without its outcome', () => {
+    let recallProjectId = '';
+    let accountId = '';
+
+    /** Opens an L2 exercise on t1 of the project and answers it correctly; the evaluation starts when the perceived difficulty is closed. */
+    async function answerOpen(): Promise<string> {
+      await client.administerExercise(recallProjectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+      const snapshot = await eventually(() => client.getProject(recallProjectId), (value) => (value.exercises ?? []).some((entry) => entry.targetId === 't1' && entry.phase === 'awaiting_answer'), 'No open exercise on t1.', 120_000);
+      const exerciseId = snapshot.exercises!.find((entry) => entry.targetId === 't1' && entry.phase === 'awaiting_answer')!.exerciseId;
+      await client.submitExerciseAnswer(recallProjectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
+      await eventually(() => client.getExercise(recallProjectId, exerciseId), (view) => view.phase === 'difficulty_pending', 'The answer was not accepted.');
+      return exerciseId;
+    }
+    async function evaluate(exerciseId: string): Promise<void> {
+      await client.closeExerciseDifficulty(recallProjectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+      await eventually(() => client.getExercise(recallProjectId, exerciseId), (view) => view.phase === 'evaluated', 'The answer was not evaluated.');
+    }
+
+    beforeAll(async () => {
+      recallProjectId = (await client.createProject({ commandId: newCommandId(), topic: 'SQL in lettura', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } })).projectId;
+      await eventually(() => client.getProject(recallProjectId), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
+      accountId = (await database.pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = $1', [recallProjectId])).rows[0]!.account_id;
+      await client.confirmPerformances(recallProjectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+      await client.generateRoadmap(recallProjectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+      const proposed = await eventually(() => client.getProject(recallProjectId), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap was not proposed.');
+      await client.approveRoadmap(recallProjectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
+      await eventually(() => client.getProject(recallProjectId), (snapshot) => (snapshot.exercisePreparations ?? []).some((entry) => entry.targetId === 't1' && entry.level === 2 && entry.status === 'admitted'), 'L2 items were not prepared.', 120_000);
+    }, 400_000);
+
+    it('a recall evaluated between the reading of the administrations and of the evidence is in all of the reading or in none of it', async () => {
+      // The anchor: a pass today; the recall a week later.
+      await evaluate(await answerOpen());
+      await travel(7);
+      const recall = await answerOpen();
+      const input = { accountId, projectId: recallProjectId, now };
+      const before = await readProgressReading(database.pool, input);
+      let evaluated = false;
+      // The worker commits the evaluation right after the reading read the administrations, before it reads the evidence.
+      const during = await readProgressReading(interleaved(database.pool, /reviewer_model_config_id/, async () => {
+        await evaluate(recall);
+        evaluated = true;
+      }), input);
+      const after = await readProgressReading(database.pool, input);
+      expect(evaluated).toBe(true);
+      expect(windowOf(before!, 7)).toMatchObject({ sampleSize: 0, excluded: { ineligible: 0 } });
+      expect(windowOf(after!, 7)).toMatchObject({ successes: 1, sampleSize: 1, observedDelaysDays: [7], excluded: { ineligible: 0 } });
+      expect(windowOf(during!, 7).excluded.ineligible).toBe(0);
+      expect([before, after]).toContainEqual(during);
+    }, 400_000);
+  });
 });

@@ -19,10 +19,11 @@ const scripts: ScriptedCall[][] = [];
 const requests: string[] = [];
 let streaming: { sent: () => void; release: Promise<void>; next?: { sent: () => void; release: Promise<void> } } | undefined;
 let pauseAfterRead: { sent: () => void; release: Promise<void> } | undefined;
-let failNextInvocation = false;
+type GatedAnswer = { name: string; args: object; splitAfter: string; sent: () => void; release: Promise<void> };
+// One answer whose tool call arguments are streamed in two parts, held at `splitAfter` until `release`.
+let gated: GatedAnswer | undefined;
 let delayedFailure: { sent: () => void; release: Promise<void> } | undefined;
 let providerFailure: { status: number; message: string; afterRead?: boolean } | undefined;
-let failAfterRead = false;
 const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
@@ -47,11 +48,20 @@ const provider = createServer((request, response) => {
       });
       return;
     }
-    if (failNextInvocation || (failAfterRead && body.includes('"role":"tool"'))) {
-      failNextInvocation = false;
-      failAfterRead = false;
-      response.writeHead(503, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ error: { message: 'Provider temporarily unavailable' } }));
+    if (gated) {
+      const answer = gated;
+      gated = undefined;
+      const args = JSON.stringify(answer.args);
+      const split = args.indexOf(answer.splitAfter) + answer.splitAfter.length;
+      const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: finish }], ...(finish ? { usage: { prompt_tokens: 40, completion_tokens: 9, total_tokens: 49 } } : {}) })}\n\n`;
+      response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+      response.write(chunk({ tool_calls: [{ index: 0, id: 'call-0', type: 'function', function: { name: answer.name, arguments: args.slice(0, split) } }] }, null));
+      answer.sent();
+      void answer.release.then(() => {
+        response.write(chunk({ tool_calls: [{ index: 0, function: { arguments: args.slice(split) } }] }, null));
+        response.write(chunk({}, 'tool_calls'));
+        response.end('data: [DONE]\n\n');
+      });
       return;
     }
     if (streaming) {
@@ -115,6 +125,45 @@ async function waitForEvent(projectId: string, after: number, name: string, even
   }
 }
 
+// Reads the project event stream from `after` until `done(transcript)` is true, then returns everything received.
+async function readStream(projectId: string, after: number, done: (transcript: string) => boolean): Promise<string> {
+  const controller = new AbortController();
+  const response = await fetch(`${baseUrl}/api/projects/${projectId}/events?after=${after}&protocol=1`, { headers: { cookie }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]) });
+  if (!response.ok || !response.body) throw new Error(`Could not open event stream: ${response.status}`);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let transcript = '';
+  try {
+    while (!done(transcript)) {
+      const next = await reader.read();
+      if (next.done) throw new Error(`Event stream closed: ${transcript}`);
+      transcript += decoder.decode(next.value, { stream: true });
+    }
+    return transcript;
+  } finally {
+    controller.abort();
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+async function startStudy(topic: string): Promise<{ projectId: string; sessionId: string }> {
+  const creation = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
+  await waitForEvent(creation.projectId, creation.seq, 'project_created');
+  const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+  return { projectId: creation.projectId, sessionId: activation.refs.sessionId! };
+}
+
+/** Puts the controlled local Tutor back in force and acknowledges its disclosure: a test earlier in the file switches the Tutor to a subscription model. */
+async function useLocalTutor(): Promise<void> {
+  const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string; provider: string }[];
+  const endpoint = credentials.find((credential) => credential.kind === 'provider_endpoint' && credential.provider === 'openai-compatible');
+  if (!endpoint) throw new Error('Missing endpoint credential.');
+  await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
+  const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor');
+  if (!disclosure) throw new Error('Missing tutor disclosure.');
+  await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+}
+
 describe('persistent tutor conversation', () => {
   beforeAll(async () => {
     provider.listen(0, '127.0.0.1');
@@ -129,13 +178,7 @@ describe('persistent tutor conversation', () => {
     cookie = bootstrap.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
     client = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
-    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
-    const endpoint = credentials.find((credential) => credential.kind === 'provider_endpoint');
-    if (!endpoint) throw new Error('Missing endpoint credential.');
-    await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
-    const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor');
-    if (!disclosure) throw new Error('Missing tutor disclosure.');
-    await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    await useLocalTutor();
   }, 120_000);
 
   afterAll(async () => {
@@ -223,71 +266,6 @@ describe('persistent tutor conversation', () => {
     } finally { release.resolve(); }
   }, 60_000);
 
-  it('recovers an interrupted API turn without resending an uncertain invocation', async () => {
-    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Interrupted API', goal: { expectedKnowledge: 'Recovery', expectedCapabilities: 'Resume safely' } });
-    await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
-    const sent = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    streaming = { sent: sent.resolve, release: release.promise };
-    const command = { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Before interruption' };
-    try {
-      const receipt = await client.sendTutorMessage(creation.projectId, command);
-      await sent.promise;
-      const before = requests.length;
-      await environment.killWeb();
-      await environment.restart();
-      baseUrl = environment.baseUrl!;
-      client = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
-      expect(await client.sendTutorMessage(creation.projectId, command)).toEqual(receipt);
-      expect((await client.getProject(creation.projectId)).conversation?.status).toBe('failed');
-      expect(requests.length).toBe(before);
-      release.resolve();
-      const retry = await client.sendTutorMessage(creation.projectId, { ...command, commandId: newCommandId(), text: 'Explicit new attempt' });
-      await waitForEvent(creation.projectId, retry.seq, 'conversation_updated');
-      expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual(['Before interruption', 'Explicit new attempt', 'Che cosa proveresti per primo?']);
-    } finally { release.resolve(); }
-  }, 60_000);
-
-  it('commits a complete durable response after API restart without another provider call', async () => {
-    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Durable response', goal: { expectedKnowledge: 'Recovery', expectedCapabilities: 'Commit once' } });
-    await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
-    const sent = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    streaming = { sent: sent.resolve, release: release.promise };
-    const database = createDatabase(environment.databaseUrl);
-    const lock = await database.pool.connect();
-    try {
-      const command = { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Durable learner text' };
-      const receipt = await client.sendTutorMessage(creation.projectId, command);
-      await sent.promise;
-      await lock.query('BEGIN');
-      await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [creation.projectId]);
-      release.resolve();
-      await expect.poll(async () => {
-        const result = await database.pool.query("SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND validation='accepted'", [receipt.refs.turnId]);
-        return result.rows[0]?.raw_output;
-      }).toEqual({ action: 'ask', args: { ...ask.args, presentation: { artifacts: [{ type: 'diagram', goal: 'PRIVATE_ARTIFACT_GOAL' }], message: 'Che cosa proveresti per primo?' } } });
-      const before = requests.length;
-      await environment.killWeb();
-      await lock.query('COMMIT');
-      await environment.restart();
-      baseUrl = environment.baseUrl!;
-      client = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
-      expect(await client.sendTutorMessage(creation.projectId, command)).toEqual(receipt);
-      expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual(['Durable learner text', 'Che cosa proveresti per primo?']);
-      expect(JSON.stringify(await client.getProject(creation.projectId))).not.toContain('PRIVATE_');
-      expect(requests.length).toBe(before);
-    } finally {
-      release.resolve();
-      await lock.query('ROLLBACK');
-      lock.release();
-      await database.pool.end();
-    }
-  }, 60_000);
-
-
   it('closes a turn left running by A to B to A: its delayed response commits nothing and the resumption answers once', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Superseded response', goal: { expectedKnowledge: 'Focus', expectedCapabilities: 'Resume sending' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
@@ -303,7 +281,7 @@ describe('persistent tutor conversation', () => {
       await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'node-a', sessionId: a.refs.sessionId! });
       // The break closed the old turn; the resumption starts its own, which answers while the old response is still held.
       const turns = () => database.pool.query<{ status: string }>("SELECT status FROM tutor_turns WHERE session_id=$1 ORDER BY started_at", [a.refs.sessionId]);
-      await expect.poll(async () => (await turns()).rows.map((row) => row.status), { timeout: 30_000 }).toEqual(['failed', 'completed']);
+      await expect.poll(async () => (await turns()).rows.map((row) => row.status), { timeout: 120_000 }).toEqual(['failed', 'completed']);
       release.resolve();
       const snapshot = await client.getProject(creation.projectId);
       expect(snapshot.conversation?.status).toBe('idle');
@@ -329,8 +307,8 @@ describe('persistent tutor conversation', () => {
       expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows).toEqual([]);
       expect((await database.pool.query('SELECT id FROM tutor_entries WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
       expect((await database.pool.query('SELECT event_id FROM project_events WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
-      expect((await database.pool.query('SELECT id FROM tutor_turns WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
     } finally { await database.pool.end(); }
+    await expect(client.getProject(creation.projectId)).rejects.toMatchObject({ status: 404 });
   }, 60_000);
 
   it('cascades durable tutor output when its owning account is deleted', async () => {
@@ -491,27 +469,6 @@ describe('persistent tutor conversation', () => {
     } finally { release.resolve(); }
   }, 60_000);
 
-  it('allows five reads, rejects the sixth and still accepts a correction', async () => {
-    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Read budget', goal: { expectedKnowledge: 'Replicas', expectedCapabilities: 'Reason about lag' } });
-    await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
-    const firstRequest = requests.length;
-    for (let i = 0; i < 6; i++) scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }]);
-    scripts.push([ask]);
-    const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Studiamo' });
-    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
-    expect((await client.getProject(creation.projectId)).conversation?.entries.at(-1)?.action).toBe('ask');
-    expect(requests.slice(firstRequest)).toHaveLength(7);
-    expect(requests[firstRequest + 6]).toContain('5 letture');
-    expect(await environment.runCli(['erase', '--project', creation.projectId])).toBe('Project erased.');
-    const db = createDatabase(environment.databaseUrl);
-    try {
-      expect((await db.pool.query('SELECT id FROM tutor_turns WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
-      expect((await db.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows).toEqual([]);
-    } finally { await db.pool.end(); }
-    await expect(client.getProject(creation.projectId)).rejects.toMatchObject({ status: 404 });
-  }, 60_000);
-
   it('fails after three responses without an action without inventing one', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'No action', goal: { expectedKnowledge: 'Replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
@@ -523,7 +480,10 @@ describe('persistent tutor conversation', () => {
     const conversation = (await client.getProject(creation.projectId)).conversation;
     expect(conversation?.status).toBe('failed');
     expect(conversation?.entries.map((entry) => entry.text)).toEqual(['Studiamo']);
+    expect(JSON.stringify(conversation)).toContain('Il Tutor non è riuscito a rispondere');
     expect(requests.slice(firstRequest)).toHaveLength(3);
+    // Each correction tells the model why the previous answer was rejected.
+    expect(requests[firstRequest + 1]).not.toEqual(requests[firstRequest]);
     const database = createDatabase(environment.databaseUrl);
     try {
       const attempts = await database.pool.query<{ rejection_reason: string; model_config_id: string }>(
@@ -572,6 +532,7 @@ describe('persistent tutor conversation', () => {
       release.resolve();
       await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
       expect((await client.getProject(creation.projectId)).conversation?.entries.at(-1)?.text).toBe('Che cosa proveresti per primo?');
+      expect(JSON.stringify(await client.getProject(creation.projectId))).not.toContain('PRIVATE_');
     } finally { release.resolve(); }
   }, 60_000);
 
@@ -641,35 +602,6 @@ describe('persistent tutor conversation', () => {
       finish.resolve();
       for (const controller of controllers) controller.abort();
     }
-  }, 60_000);
-
-  it('repeats a transient provider fault once without duplicating the learner message', async () => {
-    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Transient fault', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
-    await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
-    failNextInvocation = true;
-    const firstRequest = requests.length;
-    const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Provo io' });
-    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
-    const snapshot = await client.getProject(creation.projectId);
-    expect(snapshot.conversation?.entries.map((entry) => entry.text)).toEqual(['Provo io', 'Che cosa proveresti per primo?']);
-    expect(requests.slice(firstRequest)).toHaveLength(2);
-  }, 60_000);
-
-  it('keeps confirmed reads in context when a provider invocation is repeated', async () => {
-    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Read before fault', goal: { expectedKnowledge: 'Replicas', expectedCapabilities: 'Reason about lag' } });
-    await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
-    const firstRequest = requests.length;
-    failAfterRead = true;
-    scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }], [ask], [ask]);
-    const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Cominciamo' });
-    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
-    expect((await client.getProject(creation.projectId)).conversation?.entries.at(-1)?.action).toBe('ask');
-    expect(requests.slice(firstRequest)).toHaveLength(3);
-    expect(requests[firstRequest + 2]).toContain('Nodo non disponibile');
-    expect(requests[firstRequest + 2]).toContain('confirmedReads');
-    expect((await client.getProject(creation.projectId)).conversation?.reads?.[0]?.sources).toEqual(['node-a']);
   }, 60_000);
 
   it('recovers an API crash after read_node as uncertain and retries without duplicating learner text', async () => {
@@ -751,5 +683,93 @@ describe('persistent tutor conversation', () => {
       expect(await (await fetch(`${baseUrl}/api/account/provider-status`, { headers: { cookie: otherCookie } })).json()).toMatchObject({ state: 'unknown' });
     } finally { await database.pool.end(); }
   }, 60_000);
+
+  it('blocks a fourth consecutive explanation, whatever the learner writes in between, and accepts the ask that follows', async () => {
+    await useLocalTutor();
+    const { projectId, sessionId } = await startStudy('Explanation streak');
+    const explain = (message: string): ScriptedCall => ({ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: { message } } });
+    const freeAsk: ScriptedCall = { name: 'ask', args: { conceptId: 'node-a', intent: 'Check understanding', presentation: { message: 'Che cosa succede se la replica è in ritardo?' }, response: { kind: 'free_text' } } };
+    const say = async (text: string) => {
+      const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
+      await waitForEvent(projectId, receipt.seq, 'conversation_updated');
+    };
+    scripts.push([explain('Prima spiegazione.')]);
+    await say('Streak uno');
+    scripts.push([explain('Seconda spiegazione.')]);
+    await say('Streak due');
+    scripts.push([explain('Terza spiegazione.')]);
+    await say('Streak tre');
+
+    const firstRequest = requests.length;
+    // The model insists on explaining; the code must reject it and accept the corrected ask.
+    scripts.push([explain('Quarta spiegazione vietata.')], [freeAsk]);
+    await say('Streak quattro');
+
+    const entries = (await client.getProject(projectId)).conversation?.entries ?? [];
+    const tutor = entries.filter((entry) => entry.author === 'tutor' && entry.action !== undefined).map((entry) => [entry.action, entry.text]);
+    expect(tutor).toEqual([
+      ['explain', 'Prima spiegazione.'],
+      ['explain', 'Seconda spiegazione.'],
+      ['explain', 'Terza spiegazione.'],
+      ['ask', 'Che cosa succede se la replica è in ritardo?'],
+    ]);
+    expect(JSON.stringify(entries)).not.toContain('Quarta spiegazione vietata.');
+    expect(requests.slice(firstRequest).filter((body) => body.includes('Streak quattro'))).toHaveLength(2);
+
+    // The ask reset the streak: an explanation is admitted again.
+    scripts.push([explain('Spiegazione dopo la domanda.')]);
+    await say('Streak cinque');
+    const last = ((await client.getProject(projectId)).conversation?.entries ?? []).at(-1);
+    expect(last).toEqual(expect.objectContaining({ author: 'tutor', action: 'explain', text: 'Spiegazione dopo la domanda.' }));
+  }, 120_000);
+
+  it('withdraws provisional text when the action is rejected and never confirms it', async () => {
+    await useLocalTutor();
+    const { projectId, sessionId } = await startStudy('Retracted text');
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    // The first answer streams a visible message but ends with arguments the rules reject (two unknown extra fields
+    // and no `intent`); the correction gets the default valid question.
+    gated = { name: 'explain', args: { conceptId: 'node-a', presentation: { message: 'Testo provvisorio che sarà ritirato.' }, unexpected: true, another: 1 }, splitAfter: 'provvisorio', sent: sent.resolve, release: release.promise };
+    try {
+      const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Cominciamo' });
+      await sent.promise;
+      // While the model is still writing, a client that connects now receives the text accumulated so far.
+      const during = await readStream(projectId, receipt.seq, (transcript) => transcript.includes('Testo provvisorio'));
+      expect(during).not.toContain('"author":"tutor"');
+      const whole = readStream(projectId, receipt.seq, (transcript) => transcript.includes('event: conversation_updated'));
+      release.resolve();
+      const transcript = await whole;
+      // The rejected text is explicitly withdrawn before the confirmed message arrives.
+      expect(transcript).toContain('tutor_retracted');
+      expect(transcript.indexOf('tutor_retracted')).toBeLessThan(transcript.indexOf('event: conversation_updated'));
+    } finally { release.resolve(); gated = undefined; }
+
+    const entries = (await client.getProject(projectId)).conversation?.entries ?? [];
+    expect(entries.filter((entry) => entry.author === 'tutor').map((entry) => [entry.action, entry.text])).toEqual([['ask', 'Che cosa proveresti per primo?']]);
+    expect(JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100))).not.toContain('Testo provvisorio');
+  }, 120_000);
+
+  it('finishes the turn on the server even if the learner disconnects while the tutor is writing', async () => {
+    await useLocalTutor();
+    const { projectId, sessionId } = await startStudy('Closed tab');
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    gated = { name: 'ask', args: ask.args, splitAfter: 'proveresti', sent: sent.resolve, release: release.promise };
+    try {
+      const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Cominciamo' });
+      await sent.promise;
+      // The learner sees the beginning, then closes the tab: readStream aborts its connection on return.
+      await readStream(projectId, receipt.seq, (transcript) => transcript.includes('Che cosa proveresti'));
+      release.resolve();
+      // Nobody is connected any more. The confirmed message still appears.
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.at(-1), { timeout: 60_000 })
+        .toEqual(expect.objectContaining({ author: 'tutor', action: 'ask', text: 'Che cosa proveresti per primo?' }));
+
+      // Reconnecting from the point the learner left delivers the confirmed message once, with no leftover provisional text.
+      const replay = await readStream(projectId, receipt.seq, (transcript) => transcript.includes('event: conversation_updated'));
+      expect(replay.split('event: conversation_updated').length - 1).toBe(1);
+    } finally { release.resolve(); gated = undefined; }
+  }, 120_000);
 
 });

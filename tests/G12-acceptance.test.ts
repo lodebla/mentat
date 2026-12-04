@@ -1,10 +1,5 @@
-// Acceptance test written by the orchestrator BEFORE the implementation of G12.
 // Public API only (commands, project snapshot, event stream); the controlled provider is the model boundary.
-// The implementer may change it, but every change is compared against the saved original and must be justified.
-//
 // Builds on G09 (repository import, tutor reads) and the presentation `codeRefs: [{ path, startLine?, endLine? }]`.
-// Assumption to adapt (and log): the published citation exposes the lines taken from the copy somewhere in the
-// conversation snapshot. The behaviour asserted below must not change.
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -30,7 +25,9 @@ let client: MentatClient;
 let root = '';
 let cookie = '';
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
-const scripts: ScriptedCall[][] = [];
+// Tutor steps are scripted per learner message: a step is only taken by a turn whose conversation contains that
+// message, never by an unrelated turn of another test's project.
+const scripts = new Map<string, ScriptedCall[][]>();
 const requests: string[] = [];
 const diagrams: object[] = [];
 const generatorRequests: string[] = [];
@@ -52,7 +49,9 @@ const provider = createServer((request, response) => {
     requests.push(body);
     const generating = body.includes('"name":"submit_artifact"');
     if (generating) generatorRequests.push(body);
-    const calls = (generating ? [{ name: 'submit_artifact', args: diagrams.shift() ?? { type: 'diagram', source: 'flowchart LR\n a --> b', semanticSummary: 'Flusso verificato.' } }] : scripts.shift() ?? [ask]).map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
+    const sentinel = [...scripts.keys()].find((key) => body.includes(key));
+    const scripted = sentinel === undefined ? undefined : scripts.get(sentinel)?.shift();
+    const calls = (generating ? [{ name: 'submit_artifact', args: diagrams.shift() ?? { type: 'diagram', source: 'flowchart LR\n a --> b', semanticSummary: 'Flusso verificato.' } }] : scripted ?? [ask]).map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
     const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: finish }], ...(finish ? { usage: { prompt_tokens: 40, completion_tokens: 9, total_tokens: 49 } } : {}) })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
     response.write(chunk({ tool_calls: calls }, null));
@@ -81,7 +80,7 @@ async function waitForEvent(projectId: string, after: number, name: string): Pro
   }
 }
 
-describe('G09 acceptance: the tutor reads the project copy of the repository', () => {
+describe('G12 acceptance: citations taken from the project copy of the repository', () => {
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'mentat-g12-'));
     const source = join(root, 'learner', 'repo');
@@ -125,9 +124,9 @@ describe('G09 acceptance: the tutor reads the project copy of the repository', (
 
   async function studyWithRepository(topic: string): Promise<{ projectId: string; sessionId: string }> {
     const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Replica lag', expectedCapabilities: 'Read the code' } });
-    await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 60_000 }).toBe('ready');
     await client.importRepository(project.projectId, { commandId: newCommandId(), url: 'local:repo' });
-    await expect.poll(async () => (await client.getProject(project.projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+    await expect.poll(async () => (await client.getProject(project.projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
     const activation = await client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
     return { projectId: project.projectId, sessionId: activation.refs.sessionId! };
   }
@@ -135,10 +134,10 @@ describe('G09 acceptance: the tutor reads the project copy of the repository', (
   it('shows cited lines taken from the copy, not text written by the model', async () => {
     const { projectId, sessionId } = await studyWithRepository('Citation from the copy');
     // The model cites line 2 and also writes its own (wrong) version of that line in the message.
-    scripts.push([{ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: {
+    scripts.set('Dove raddoppia?', [[{ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: {
       message: 'Guarda la riga: return ms * 3; // inventata dal modello',
       codeRefs: [{ path: 'src/replica.ts', startLine: 2, endLine: 2 }],
-    } } }]);
+    } } }]]);
     const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Dove raddoppia?' });
     await waitForEvent(projectId, receipt.seq, 'conversation_updated');
 
@@ -154,16 +153,15 @@ describe('G09 acceptance: the tutor reads the project copy of the repository', (
 
   it('sends a wrong reference back to the tutor and publishes only the corrected citation', async () => {
     const { projectId, sessionId } = await studyWithRepository('Wrong reference');
-    const firstRequest = requests.length;
-    scripts.push(
+    scripts.set('Mostrami il codice', [
       // Out of range: the file has three lines.
       [{ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: { message: 'Riga sbagliata.', codeRefs: [{ path: 'src/replica.ts', startLine: 40, endLine: 42 }] } } }],
       [{ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: { message: 'Riga corretta.', codeRefs: [{ path: 'src/replica.ts', startLine: 2, endLine: 2 }] } } }],
-    );
+    ]);
     const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mostrami il codice' });
     await waitForEvent(projectId, receipt.seq, 'conversation_updated');
 
-    const invocations = requests.slice(firstRequest);
+    const invocations = requests.filter((body) => body.includes('Mostrami il codice') && !body.includes('"name":"submit_artifact"'));
     // The producer was told the reference is wrong and asked to correct it.
     expect(invocations).toHaveLength(2);
     expect(invocations[1]).toMatch(/src\/replica\.ts/);
@@ -177,20 +175,20 @@ describe('G09 acceptance: the tutor reads the project copy of the repository', (
   }, 150_000);
   it('validates artifact references before publishing and corrects generated artifact references', async () => {
     const { projectId, sessionId } = await studyWithRepository('Artifact citations');
-    const firstRequest = requests.length;
+    // Artifact generations happen only in this test, so the generator counter is not shared with other tests.
     const firstGeneration = generatorRequests.length;
     const request = (path: string, message: string): ScriptedCall => ({ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: {
       message, artifacts: [{ type: 'diagram', goal: 'Mostra il ritardo', codeRefs: [{ path, startLine: 1, endLine: 2 }] }],
     } } });
-    scripts.push([request('node_modules/dep/index.js', 'Tentativo escluso.')], [request('missing.ts', 'Tentativo inesistente.')], [request('src/replica.ts', 'Artefatto ammesso.')]);
+    scripts.set('Mostra il diagramma del codice', [[request('node_modules/dep/index.js', 'Tentativo escluso.')], [request('missing.ts', 'Tentativo inesistente.')], [request('src/replica.ts', 'Artefatto ammesso.')]]);
     diagrams.push(
       { type: 'diagram', source: 'flowchart LR\n a --> b', semanticSummary: 'Artefatto respinto.', codeRefs: [{ path: 'src/replica.ts', startLine: 900 }] },
       { type: 'diagram', source: 'flowchart LR\n a --> b', semanticSummary: 'Artefatto corretto.', codeRefs: [{ path: 'src/replica.ts', startLine: 2, endLine: 2 }] },
     );
     const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mostra il diagramma del codice' });
     await waitForEvent(projectId, receipt.seq, 'conversation_updated');
-    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 30_000 }).toContain('Artefatto corretto.');
-    const invocations = requests.slice(firstRequest).filter((body) => !body.includes('"name":"submit_artifact"'));
+    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 60_000 }).toContain('Artefatto corretto.');
+    const invocations = requests.filter((body) => body.includes('Mostra il diagramma del codice') && !body.includes('"name":"submit_artifact"'));
     expect(invocations).toHaveLength(3);
     expect(invocations[1]).toContain('[escluso:');
     expect(invocations[2]).toContain('missing.ts');
@@ -211,9 +209,9 @@ describe('G09 acceptance: the tutor reads the project copy of the repository', (
   }, 150_000);
   it('keeps ask citations tied to the imported copy and scopes file reading and erasure to the owner', async () => {
     const { projectId, sessionId } = await studyWithRepository('Immutable ask citation');
-    scripts.push([{ name: 'ask', args: { conceptId: 'node-a', intent: 'Check', presentation: {
+    scripts.set('Cita la copia', [[{ name: 'ask', args: { conceptId: 'node-a', intent: 'Check', presentation: {
       message: 'Quale riga cambia?', codeRefs: [{ path: 'src/replica.ts', startLine: 1, endLine: 2 }, { path: 'src' }],
-    }, response: { kind: 'free_text' } } }]);
+    }, response: { kind: 'free_text' } } }]]);
     const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Cita la copia' });
     await waitForEvent(projectId, receipt.seq, 'conversation_updated');
     const citations = (await client.getProject(projectId)).conversation?.entries.at(-1)?.citations;

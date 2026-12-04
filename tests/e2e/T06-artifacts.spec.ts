@@ -110,7 +110,17 @@ test('keeps chat active while checking and mounts the artifact in its original m
     const image = chat.getByRole('img', { name: 'Il primario invia le scritture alla replica.' });
     await expect(image.locator('svg')).toBeVisible();
     await expect(image.locator('a, image, script, foreignObject')).toHaveCount(0);
-    await expect(image.locator('.highlight rect')).toHaveCSS('fill', 'rgb(220, 235, 247)');
+    // The highlighted node takes the soft accent of the page (the stylesheet reaches the diagram under the real CSP), whatever its value.
+    const softAccent = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--accent-soft)';
+      document.body.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
+    expect(softAccent).toMatch(/^rgb\(/);
+    await expect(image.locator('.highlight rect')).toHaveCSS('fill', softAccent);
     await page.screenshot({ path: testInfo.outputPath('T06-desktop.png'), fullPage: true });
     await expect(chat.getByText('Controllato che funzioni, non che sia corretto', { exact: true })).toBeVisible();
     expect(await image.locator('..').locator('..').textContent()).toContain('Il percorso delle scritture.');

@@ -1,11 +1,6 @@
-// Acceptance tests written by the orchestrator BEFORE the implementation of I07.
-// The implementer may change it, but every change is compared against the saved original and must be justified
-// under «Modifiche ai test di acceptance» in decisions/I07.md. The behaviour asserted below must not change;
-// fixtures, names and output shapes may be adapted (the orchestrator could not run this file).
-// Harness copied from tests/I03-acceptance.test.ts (`GET /api/projects/:id/progress-reading` exists), with the injected
-// clock and restart of tests/G16-acceptance.test.ts. Unknown at writing time, to be adapted: where the retention reading
-// lives (here `retention.windows[]` inside the personal reading) and its shape (days, status, successes, failures,
-// sampleSize, denominator, observedDelaysDays, excluded).
+// I07 acceptance: the retention windows of the personal reading (`retention.windows[]`: days, status, successes, failures, sampleSize,
+// denominator, observedDelaysDays, excluded) are not assessable without observed recalls, whatever the calendar, and are read only by the owner.
+// The clock is injected; `travel` restarts web and worker on a later day.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -23,7 +18,8 @@ let server: Server;
 let client: MentatClient;
 let cookie = '';
 const performanceId = crypto.randomUUID();
-const tutorScript: object[] = [];
+/** The Tutor actions scripted for a project, keyed by a sentinel in its goal: the Tutor's context carries the goal, so no turn of another project takes them. */
+const tutorScripts = new Map<string, object[]>();
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -54,7 +50,9 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
 
 // A project with two independent nodes, a ready pool item on «joins», an active session on «joins» and one administered exercise.
 async function administered(topic: string): Promise<{ id: string; sessionId: string; exerciseId: string }> {
-  const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join e subquery', expectedCapabilities: 'Scrivere query' } });
+  const key = crypto.randomUUID();
+  tutorScripts.set(key, [{ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
+  const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: `Join e subquery ${key}`, expectedCapabilities: 'Scrivere query' } });
   const id = project.projectId;
   await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
   await client.confirmPerformances(id, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
@@ -64,7 +62,6 @@ async function administered(topic: string): Promise<{ id: string; sessionId: str
   await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.');
   const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
   const sessionId = activation.refs.sessionId!;
-  tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
   await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
   const view = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises?.length ?? 0) > 0, 'Exercise missing.');
   return { id, sessionId, exerciseId: view.exercises![0]!.exerciseId };
@@ -103,7 +100,7 @@ describe('I07 acceptance: retention at about 7 and 30 days is read from observed
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subquery'] }],
         };
         else if (input.model === 'tutor') {
-          const next = tutorScript.shift() ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
+          const next = [...tutorScripts].find(([key]) => body.includes(key))?.[1].shift() ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
           name = (next as { name: string }).name;
           output = (next as { args: object }).args;
         }
@@ -194,7 +191,9 @@ describe('I07 acceptance: retention at about 7 and 30 days is read from observed
   }, 400_000);
 
   it('is read only by the owner', async () => {
-    const { id } = await evaluatedPass('Ritenzione privata');
+    // The windows are declared from the start: a new project serves.
+    const { projectId: id } = await client.createProject({ commandId: newCommandId(), topic: 'Ritenzione privata', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+    await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
     expect((await readingOf(id)).retention.windows.map((entry) => entry.days).sort((a, b) => a - b)).toEqual([7, 30]);
     const other = await client.createAccount({ email: 'i07-other@example.test', password: 'a-long-i07-other-password', birthYear: 1991 });
     const login = await fetch(`${environment.baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: other.email, password: 'a-long-i07-other-password' }) });

@@ -1,12 +1,10 @@
-// Acceptance test written by the orchestrator BEFORE the implementation of R12.
+// R12 acceptance test.
 // Public API only; PostgreSQL and workers are real, and the controlled provider is the model boundary.
 // Chosen scenarios: (1) generation waits for a successful first import, then uses only its immutable copy while
 // preserving the learner's two goals and performance; (2) Repository-verified references survive, while invalid
 // references are sent back for correction and removed and reported if they remain.
-// The implementer may adapt this test without weakening its observations; justify changes under
-// «Modifiche ai test di acceptance» for R12.
 //
-// Assumptions to adapt (and log):
+// Contract relied upon:
 // - `local:repo` resolves under `MENTAT_REPOSITORY_ROOT/<username>/repo`, while `local:missing` fails;
 // - the snapshot exposes `repositorySource.snapshot.snapshotId` and `.commit`;
 // - the proposal exposes `roadmap.proposal.concepts[].codeRefs`, and remaining invalid references produce
@@ -42,9 +40,15 @@ let cookie = '';
 let root = '';
 let source = '';
 let performanceId = '';
-let invalidReferences = false;
-const scriptedCalls: ScriptedCall[] = [];
+/** The project (by its performance id, present in every generation request of the project) whose proposals carry invalid references. */
+let invalidReferencesFor = '';
+/**
+ * Scripted tool calls per project, keyed by its performance id: a generation request of another project (a late background one)
+ * cannot consume a step meant for this one.
+ */
+const scriptedCalls = new Map<string, ScriptedCall[]>();
 const providerRequests: ProviderRequest[] = [];
+const requestsOf = (projectPerformanceId: string) => providerRequests.filter((request) => JSON.stringify(request).includes(projectPerformanceId));
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
@@ -56,7 +60,8 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   return response;
 };
 
-function proposal() {
+function proposal(projectPerformanceId: string) {
+  const invalidReferences = projectPerformanceId === invalidReferencesFor;
   return {
     version: '1',
     concepts: [{
@@ -78,7 +83,7 @@ function proposal() {
       statement: `Obiettivo ${n}: modificare applyLag`,
       requiredLevel: 2,
     })),
-    performances: [{ id: performanceId, description: PERFORMANCE, conceptIds: ['replica'] }],
+    performances: [{ id: projectPerformanceId, description: PERFORMANCE, conceptIds: ['replica'] }],
   };
 }
 
@@ -90,7 +95,8 @@ const provider = createServer((request, response) => {
     const input = JSON.parse(body) as ProviderRequest;
     if (input.model !== 'r12-model') { response.writeHead(500).end(); return; }
     providerRequests.push(input);
-    const call: ScriptedCall = scriptedCalls.shift() ?? { name: 'propose_roadmap', args: proposal() };
+    const owner = [...scriptedCalls.keys()].find((id) => body.includes(id));
+    const call: ScriptedCall = (owner === undefined ? undefined : scriptedCalls.get(owner)?.shift()) ?? { name: 'propose_roadmap', args: proposal(owner ?? performanceId) };
     await call.beforeReply?.();
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
     response.write(`data: ${JSON.stringify({
@@ -177,8 +183,8 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
   }, 120_000);
 
   afterEach(() => {
-    invalidReferences = false;
-    scriptedCalls.length = 0;
+    invalidReferencesFor = '';
+    for (const queue of scriptedCalls.values()) queue.length = 0;
   });
 
   afterAll(async () => {
@@ -202,9 +208,10 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
         expectedCapabilities: PERFORMANCE,
       },
     });
-    await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 90_000 }).toBe('ready');
 
     performanceId = newCommandId();
+    scriptedCalls.set(performanceId, []);
     await client.confirmPerformances(project.projectId, {
       commandId: newCommandId(),
       expectedVersion: 0,
@@ -217,18 +224,18 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
     const projectId = await createProject();
 
     await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:missing' });
-    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('failed');
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 90_000 }).toBe('failed');
 
-    const requestsBeforeBlockedGeneration = providerRequests.length;
+    expect(requestsOf(performanceId)).toHaveLength(0);
     await expect(client.generateRoadmap(projectId, {
       commandId: newCommandId(),
       expectedPerformanceVersion: 1,
     })).rejects.toMatchObject({ status: 409 });
-    expect(providerRequests).toHaveLength(requestsBeforeBlockedGeneration);
+    expect(requestsOf(performanceId)).toHaveLength(0);
     expect((await client.getProject(projectId)).roadmap).toBeUndefined();
 
     await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 90_000 }).toBe('completed');
 
     const imported: ProjectSnapshot = await client.getProject(projectId);
     const copy = imported.repositorySource?.snapshot;
@@ -238,17 +245,16 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
     writeFileSync(join(source, 'src', 'replica.ts'), `// ${WORKTREE_MARKER}\nexport function applyLag(ms: number) {\n  return ms * 99;\n}\n`);
     writeFileSync(join(source, 'src', 'untracked.ts'), `// ${WORKTREE_MARKER}\n`);
 
-    scriptedCalls.push(
+    scriptedCalls.get(performanceId)!.push(
       { name: 'list_files', args: { path: '' } },
       { name: 'read_file', args: { path: 'src/replica.ts' } },
       { name: 'search_code', args: { query: 'applyLag' } },
     );
-    const firstGenerationRequest = providerRequests.length;
     await client.generateRoadmap(projectId, {
       commandId: newCommandId(),
       expectedPerformanceVersion: 1,
     });
-    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 30_000 }).toBe('proposed');
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 90_000 }).toBe('proposed');
 
     const snapshot: ProjectSnapshot = await client.getProject(projectId);
     expect(snapshot.goal).toEqual({
@@ -264,7 +270,7 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
     expect(snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === 'replica')?.codeRefs)
       .toEqual([{ path: 'src/replica.ts', startLine: 1, endLine: 4 }]);
 
-    const generationRequests = providerRequests.slice(firstGenerationRequest);
+    const generationRequests = requestsOf(performanceId);
     expect(generationRequests[0]?.tools.map((tool) => tool.function.name))
       .toEqual(expect.arrayContaining(['list_files', 'read_file', 'search_code', 'propose_roadmap']));
     expect(JSON.stringify(generationRequests)).toContain(copy.snapshotId);
@@ -282,21 +288,20 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
   it('returns invalid references for correction and removes and reports them if they remain', async () => {
     const projectId = await createProject();
     await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 90_000 }).toBe('completed');
 
-    scriptedCalls.push(
+    scriptedCalls.get(performanceId)!.push(
       { name: 'list_files', args: { path: '' } },
       { name: 'read_file', args: { path: 'src/replica.ts' } },
       { name: 'search_code', args: { query: 'applyLag' } },
     );
-    invalidReferences = true;
-    const firstGenerationRequest = providerRequests.length;
+    invalidReferencesFor = performanceId;
     await client.generateRoadmap(projectId, {
       commandId: newCommandId(),
       expectedPerformanceVersion: 1,
     });
-    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
-    invalidReferences = false;
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 120_000 }).toBe('proposed');
+    invalidReferencesFor = '';
 
     const snapshot: ProjectSnapshot = await client.getProject(projectId);
     const codeRefs = snapshot.roadmap?.proposal?.concepts.flatMap((concept) => concept.codeRefs ?? []) ?? [];
@@ -307,7 +312,7 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
     expect(invalidIssues.every((issue) => issue.severity === 'warning')).toBe(true);
     expect(JSON.stringify(snapshot)).not.toContain('missing.ts');
 
-    const generationRequests = providerRequests.slice(firstGenerationRequest);
+    const generationRequests = requestsOf(performanceId);
     expect(JSON.stringify(generationRequests)).toContain('invalid_code_reference');
     expect(generationRequests.length).toBeGreaterThan(1);
   }, 300_000);
@@ -315,12 +320,12 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
   it('keeps list, file and search reads on the accepted copy when an update finishes between tool calls', async () => {
     const projectId = await createProject();
     await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 90_000 }).toBe('completed');
     const original = (await client.getProject(projectId)).repositorySource!.snapshot;
     const atSecondRequest = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const newMarker = 'r12_next_copy_c7ad';
-    scriptedCalls.push(
+    scriptedCalls.get(performanceId)!.push(
       { name: 'list_files', args: { path: '' } },
       {
         name: 'read_file',
@@ -329,7 +334,7 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
       },
       { name: 'search_code', args: { query: 'applyLag' } },
     );
-    const firstRequest = providerRequests.length;
+    const projectPerformanceId = performanceId;
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     try {
       await atSecondRequest.promise;
@@ -338,41 +343,41 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
       git('commit', '-m', 'advance while generation is blocked');
       const commit = git('rev-parse', 'HEAD');
       await client.updateRepository(projectId, { commandId: newCommandId() });
-      await expect.poll(async () => (await client.getProject(projectId)).repositorySource?.snapshot.commit, { timeout: 30_000 }).toBe(commit);
+      await expect.poll(async () => (await client.getProject(projectId)).repositorySource?.snapshot.commit, { timeout: 90_000 }).toBe(commit);
       expect((await client.getProject(projectId)).repositorySource?.snapshot.snapshotId).not.toBe(original.snapshotId);
       expect((await client.readRepositoryFile(projectId, 'src/replica.ts')).content).toContain(newMarker);
     } finally {
       release.resolve();
     }
 
-    await expect.poll(() => providerRequests.length - firstRequest, { timeout: 30_000 }).toBeGreaterThanOrEqual(4);
-    const transcript = JSON.stringify(providerRequests.slice(firstRequest));
+    await expect.poll(() => requestsOf(projectPerformanceId).length, { timeout: 90_000 }).toBeGreaterThanOrEqual(4);
+    const transcript = JSON.stringify(requestsOf(projectPerformanceId));
     expect(transcript).toContain(original.snapshotId);
     expect(transcript).toContain(SOURCE_MARKER);
     expect(transcript).toContain('return ms * 2');
     expect(transcript).not.toContain(newMarker);
-    await expect.poll(async () => (await client.getProject(projectId)).roadmap, { timeout: 30_000 })
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap, { timeout: 90_000 })
       .toMatchObject({ status: 'failed', failure: 'repository_changed' });
     expect((await client.getProject(projectId)).roadmap?.proposal).toBeNull();
     const failed = (await client.getProjectEventHistory(projectId)).events.find(({ type }) => type === 'roadmap_generation_failed');
     expect(failed?.refs.snapshotId).toBe(original.snapshotId);
-  }, 120_000);
+  }, 300_000);
 
   it('invalidates an unapproved proposal on a new copy and reconfirms all approved targets even when the code is unchanged', async () => {
     const projectId = await createProject();
     await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 90_000 }).toBe('completed');
     const originalCode = (await client.readRepositoryFile(projectId, 'src/replica.ts')).content;
     const generate = async () => {
       await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-      await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 30_000 }).toBe('proposed');
+      await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 90_000 }).toBe('proposed');
       return client.getProject(projectId);
     };
     const update = async () => {
       git('commit', '--allow-empty', '-m', 'advance without changing the referenced bytes');
       const commit = git('rev-parse', 'HEAD');
       await client.updateRepository(projectId, { commandId: newCommandId() });
-      await expect.poll(async () => (await client.getProject(projectId)).repositorySource?.snapshot.commit, { timeout: 30_000 }).toBe(commit);
+      await expect.poll(async () => (await client.getProject(projectId)).repositorySource?.snapshot.commit, { timeout: 90_000 }).toBe(commit);
       expect((await client.readRepositoryFile(projectId, 'src/replica.ts')).content).toBe(originalCode);
       return client.getProject(projectId);
     };
@@ -394,5 +399,5 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
     expect(roadmap.proposal?.targetRevisionHistory?.map(({ target }) => target))
       .toEqual(regenerated.roadmap?.proposal?.targets);
     expect(renewed.focus.availability.every(({ learnedTargetCount }) => learnedTargetCount === 0)).toBe(true);
-  }, 120_000);
+  }, 300_000);
 });

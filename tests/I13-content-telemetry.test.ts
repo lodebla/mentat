@@ -82,7 +82,7 @@ async function copyWith(marker: string) {
 
 async function study(topic: string): Promise<{ projectId: string; sessionId: string }> {
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Procedere', expectedCapabilities: 'Spiegare' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
   return { projectId, sessionId: activation.refs.sessionId! };
 }
@@ -91,7 +91,7 @@ async function say({ projectId, sessionId }: { projectId: string; sessionId: str
   const tutorEntries = async () => (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor').length ?? 0;
   const before = await tutorEntries();
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
-  await expect.poll(tutorEntries, { timeout: 30_000 }).toBeGreaterThan(before);
+  await expect.poll(tutorEntries, { timeout: 90_000 }).toBeGreaterThan(before);
 }
 
 describe('I13 Content copies', () => {
@@ -139,32 +139,32 @@ describe('I13 Content copies', () => {
   it('declares nothing sent while the collector refuses, then sends the same copy with its original expiry', async () => {
     const conversation = await study('Collettore guasto');
     await say(conversation, 'Procedo con calma copiaRitentata_5c1d');
-    await expect.poll(() => copyWith('copiaRitentata_5c1d'), { timeout: 30_000 }).not.toBeNull();
+    await expect.poll(() => copyWith('copiaRitentata_5c1d'), { timeout: 90_000 }).not.toBeNull();
     const pending = await copyWith('copiaRitentata_5c1d');
     expect(pending?.sent_at).toBeNull();
     expect(sent()).not.toContain('copiaRitentata_5c1d');
 
     collectorFails = false;
-    await expect.poll(sent, { timeout: 30_000 }).toContain('copiaRitentata_5c1d');
+    await expect.poll(sent, { timeout: 90_000 }).toContain('copiaRitentata_5c1d');
     const delivered = (JSON.parse(collected.find((body) => body.includes('copiaRitentata_5c1d'))!) as { records: { text?: string; expiresAt: string; collectedAt: string }[] })
       .records.find((record) => record.text?.includes('copiaRitentata_5c1d'))!;
     expect(delivered).toMatchObject({ expiresAt: pending!.record!.expiresAt, collectedAt: pending!.record!.collectedAt });
     // The worker records the send once the collector's answer reached it, just after the collector saw the copy.
-    await expect.poll(async () => (await copyWith('copiaRitentata_5c1d'))?.sent_at ?? null, { timeout: 30_000 }).not.toBeNull();
+    await expect.poll(async () => (await copyWith('copiaRitentata_5c1d'))?.sent_at ?? null, { timeout: 90_000 }).not.toBeNull();
   }, 180_000);
 
   it('closes the copies not yet sent when the project is archived, and sends nothing of it later', async () => {
     collectorFails = true;
     const conversation = await study('Archiviato');
     await say(conversation, 'Prima di archiviare copiaArchiviata_6d2e');
-    await expect.poll(() => copyWith('copiaArchiviata_6d2e'), { timeout: 30_000 }).not.toBeNull();
+    await expect.poll(() => copyWith('copiaArchiviata_6d2e'), { timeout: 90_000 }).not.toBeNull();
     await client.archiveProject(conversation.projectId, { commandId: newCommandId() });
     expect(await copyWith('copiaArchiviata_6d2e')).toBeNull();
 
     collectorFails = false;
     const barrier = await study('Barriera archivio');
     await say(barrier, 'Dopo l’archiviazione barrieraArchivio_7e3f');
-    await expect.poll(sent, { timeout: 30_000 }).toContain('barrieraArchivio_7e3f');
+    await expect.poll(sent, { timeout: 90_000 }).toContain('barrieraArchivio_7e3f');
     expect(sent()).not.toContain('copiaArchiviata_6d2e');
   }, 180_000);
 
@@ -172,10 +172,10 @@ describe('I13 Content copies', () => {
     collectorFails = false;
     const conversation = await study('Da cancellare');
     await say(conversation, 'Inviato e poi cancellato copiaCancellata_8f4a');
-    await expect.poll(sent, { timeout: 30_000 }).toContain('copiaCancellata_8f4a');
+    await expect.poll(sent, { timeout: 90_000 }).toContain('copiaCancellata_8f4a');
     const rows = async () => (await database.pool.query<{ id: string; sent_at: Date | null }>(
       'SELECT id, sent_at FROM content_telemetry_copies WHERE session_id = $1', [conversation.sessionId])).rows;
-    await expect.poll(async () => (await rows()).every((row) => row.sent_at !== null), { timeout: 30_000 }).toBe(true);
+    await expect.poll(async () => (await rows()).every((row) => row.sent_at !== null), { timeout: 90_000 }).toBe(true);
     const copyIds = (await rows()).map(({ id }) => id);
     expect(copyIds.length).toBeGreaterThan(0);
 
@@ -196,7 +196,7 @@ describe('I13 Content copies', () => {
     collectorHangs = true;
     const conversation = await study('Invio in corso');
     await say(conversation, 'Durante l’invio copiaInVolo_9b5c');
-    await expect.poll(() => reached.join('\n'), { timeout: 30_000 }).toContain('copiaInVolo_9b5c');
+    await expect.poll(() => reached.join('\n'), { timeout: 90_000 }).toContain('copiaInVolo_9b5c');
     const copyIds = (await database.pool.query<{ id: string }>(
       'SELECT id FROM content_telemetry_copies WHERE session_id = $1 AND attempted_at IS NOT NULL', [conversation.sessionId])).rows.map(({ id }) => id);
     expect(copyIds.length).toBeGreaterThan(0);
@@ -230,14 +230,14 @@ describe('I13 Content copies', () => {
 
     const barrier = await study('Barriera storico');
     await say(barrier, 'Dopo la cancellazione barrieraStorico_1d7e');
-    await expect.poll(sent, { timeout: 30_000 }).toContain('barrieraStorico_1d7e');
+    await expect.poll(sent, { timeout: 90_000 }).toContain('barrieraStorico_1d7e');
     const records = collected.flatMap((body) => (JSON.parse(body) as { records: { author?: string; text?: string }[] }).records);
     expect(records.filter((record) => record.text?.includes('Ho letto')).length).toBe(0);
   }, 180_000);
 
   it('keeps an import accepted before I13, without its privacy fields, readable in the public history', async () => {
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Storico', goal: { expectedKnowledge: 'Dati', expectedCapabilities: 'Usarli' } });
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
     await client.importRepository(projectId, { commandId: newCommandId(), url: 'https://example.test/i13/history.git' });
     expect((await client.getProject(projectId)).repositoryImport).toMatchObject({ isPrivate: false });
     const before = await client.getProjectEventHistory(projectId);

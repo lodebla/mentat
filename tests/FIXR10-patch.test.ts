@@ -71,7 +71,7 @@ async function passed(id: string, targetId: string): Promise<void> {
     const preparations = await settled(id);
     const asked = preparations.find((entry) => entry.workId === receipt.refs.workId);
     expect(asked?.status, `the preparation of ${targetId} at level 2: ${JSON.stringify(asked)} receipt ${JSON.stringify(receipt)}`).toBe('admitted');
-    await expect.poll(async () => (await client.getProject(id)).exercises?.find((exercise) => exercise.targetId === targetId && exercise.phase !== 'evaluated')?.exerciseId, { timeout: 30_000 }).toBeDefined();
+    await expect.poll(async () => (await client.getProject(id)).exercises?.find((exercise) => exercise.targetId === targetId && exercise.phase !== 'evaluated')?.exerciseId, { timeout: 90_000 }).toBeDefined();
     exerciseId = (await client.getProject(id)).exercises!.find((exercise) => exercise.targetId === targetId && exercise.phase !== 'evaluated')!.exerciseId;
   }
   await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exerciseId!, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });

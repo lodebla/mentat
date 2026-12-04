@@ -3,7 +3,7 @@ import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
-import { newCommandId } from '../packages/sdk/src/index';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
@@ -107,6 +107,63 @@ async function createTelemetryCapture(): Promise<{ destination: string; requestC
       server.close((error) => error ? reject(error) : resolve());
     }),
   };
+}
+
+async function request(
+  baseUrl: string,
+  path: string,
+  cookie?: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (cookie) headers.set('cookie', cookie);
+  return fetch(`${baseUrl}${path}`, { ...init, headers });
+}
+
+async function readSseEvent(response: Response, controller: AbortController, eventName: string): Promise<string> {
+  if (!response.body) throw new Error('The SSE response has no body.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const marker = `event: ${eventName}`;
+  let transcript = '';
+  // A wall-clock watchdog bounds a real HTTP/SSE worker flow; fake timers cannot advance network delivery.
+  const timeout = setTimeout(() => controller.abort(), 60_000);
+  try {
+    while (!transcript.includes(marker)) {
+      const next = await reader.read();
+      if (next.done) break;
+      transcript += decoder.decode(next.value, { stream: true });
+    }
+    return transcript;
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+function expectNoTesterData(value: unknown): void {
+  const serialized = JSON.stringify(value).toLowerCase();
+  expect(serialized).not.toContain('elo');
+  expect(serialized).not.toContain('diagnostic');
+}
+
+/** The administrator of the shared instance (the first test creates it); bootstraps one when a test runs alone. */
+async function ensureAdministrator(baseUrl: string, email: string): Promise<string> {
+  if (adminCookie) return adminCookie;
+  const bootstrap = await fetch(`${baseUrl}/api/auth/bootstrap`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      code: await createBootstrapCode(environment),
+      email,
+      password: 'a-long-admin-password',
+      birthYear: 1990,
+    }),
+  });
+  expect(bootstrap.status, environment.logs).toBe(201);
+  adminCookie = bootstrap.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+  return adminCookie;
 }
 
 describe('account bootstrap and ownership', () => {
@@ -489,7 +546,7 @@ describe('account bootstrap and ownership', () => {
       authorized: { diagnostics: true, quality: true, content: true },
     });
     expect(telemetryCapture?.requestCount()).toBe(0);
-  });
+  }, 90_000);
 
   it('prepares test accounts idempotently through the self-hosted CLI without converting real accounts', async () => {
     const baseUrl = environment.baseUrl;
@@ -540,7 +597,7 @@ describe('account bootstrap and ownership', () => {
       authorized: { diagnostics: false, quality: false, content: false },
     });
     expect(telemetryCapture?.requestCount()).toBe(0);
-  });
+  }, 60_000);
 
 
   it('authenticates an unverified self-hosted account and limits repeated password attempts', async () => {
@@ -696,7 +753,7 @@ describe('account bootstrap and ownership', () => {
       body: JSON.stringify({ identifier: 'learner@example.test', password: newPassword }),
     });
     expect(resetLogin.status).toBe(200);
-  });
+  }, 60_000);
   it('lets a learner inspect and revoke browser sessions and change their password', async () => {
     const baseUrl = environment.baseUrl;
     if (!baseUrl) throw new Error('The test web server did not start.');
@@ -784,14 +841,18 @@ describe('account bootstrap and ownership', () => {
       headers: { cookie: first.cookie },
     });
     expect(revoked.status).toBe(200);
+    // A deadline, not a wait: the stream ends as soon as the revocation reaches it.
+    const watchdog = Promise.withResolvers<never>();
+    const watchdogTimer = setTimeout(() => watchdog.reject(new Error('Revoked event stream remained open.')), 20_000);
     try {
       await Promise.race([
         (async () => {
           while (!(await streamReader.read()).done) { /* drain events sent before revocation */ }
         })(),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Revoked event stream remained open.')), 3_000)),
+        watchdog.promise,
       ]);
     } finally {
+      clearTimeout(watchdogTimer);
       streamAbort.abort();
       await streamReader.cancel().catch(() => undefined);
     }
@@ -820,7 +881,7 @@ describe('account bootstrap and ownership', () => {
     expect(revokeAll.headers.get('set-cookie')).toContain('Max-Age=0');
     expect((await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: first.cookie } })).status).toBe(401);
     expect((await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: newLogin.cookie } })).status).toBe(401);
-  });
+  }, 60_000);
   it('shows administrative resets and temporary-password access, then requires a new password', async () => {
     const baseUrl = environment.baseUrl;
     if (!baseUrl) throw new Error('The test web server did not start.');
@@ -908,7 +969,7 @@ describe('account bootstrap and ownership', () => {
     expect(environment.logs).not.toContain('reset-owner@example.test');
     expect(environment.logs).not.toContain('a-reset-test-password');
     expect(environment.logs).not.toContain(temporaryPassword);
-  });
+  }, 60_000);
   it('deactivates accounts through the API and CLI without deleting learner projects', async () => {
     const baseUrl = environment.baseUrl;
     if (!baseUrl) throw new Error('The test web server did not start.');
@@ -1010,66 +1071,192 @@ describe('account bootstrap and ownership', () => {
     })).json()).toEqual([expect.objectContaining({ projectId })]);
     expect(environment.logs).not.toContain('deactivation-owner@example.test');
     expect(environment.logs).not.toContain('a-deactivation-test-password');
-  });
+  }, 60_000);
 
+  it('reports capabilities only to the instance administrator', async () => {
+    const baseUrl = environment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+    expect((await fetch(`${baseUrl}/api/admin/capabilities`)).status).toBe(401);
+    const administratorCookie = await ensureAdministrator(baseUrl, 'capabilities-admin@example.test');
 
-
-  it('allows self-hosted username aliases only when configured', async () => {
-    const usernameEnvironment = await createTestEnvironment({
-      allowUsernames: true,
-      startWeb: true,
-      startWorker: false,
+    const learner = await request(baseUrl, '/api/admin/accounts', administratorCookie, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'capabilities-learner@example.test', password: 'a-capabilities-learner-password', birthYear: 1990 }),
     });
-    try {
-      const baseUrl = usernameEnvironment.baseUrl;
-      if (!baseUrl) throw new Error('The test web server did not start.');
-      const bootstrap = await fetch(`${baseUrl}/api/auth/bootstrap`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          code: await createBootstrapCode(usernameEnvironment),
-          email: 'owner@example.test',
-          username: 'owner',
-          password: 'a-bootstrap-test-password',
-          birthYear: 1990,
-        }),
-      });
-      expect(bootstrap.status).toBe(201);
-      const ownerCookie = bootstrap.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    expect(learner.status, environment.logs).toBe(201);
+    const learnerLogin = await request(baseUrl, '/api/auth/login', undefined, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'capabilities-learner@example.test', password: 'a-capabilities-learner-password' }),
+    });
+    expect(learnerLogin.status).toBe(200);
+    const learnerCookie = learnerLogin.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    expect((await request(baseUrl, '/api/admin/capabilities', learnerCookie)).status).toBe(403);
 
-      const ownerLogin = await fetch(`${baseUrl}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ identifier: 'OWNER', password: 'a-bootstrap-test-password' }),
-      });
-      expect(ownerLogin.status).toBe(200);
-      expect(await ownerLogin.json()).toMatchObject({ username: 'owner' });
-
-      const learner = await fetch(`${baseUrl}/api/admin/accounts`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', cookie: ownerCookie },
-        body: JSON.stringify({
-          email: 'learner@example.test',
-          username: 'learner',
-          password: 'a-learner-test-password',
-          birthYear: 1990,
-        }),
-      });
-      expect(learner.status).toBe(201);
-      const learnerLogin = await fetch(`${baseUrl}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ identifier: 'learner', password: 'a-learner-test-password' }),
-      });
-      expect(learnerLogin.status).toBe(200);
-      expect(usernameEnvironment.logs).not.toContain('owner@example.test');
-      expect(usernameEnvironment.logs).not.toContain('learner@example.test');
-      expect(usernameEnvironment.logs).not.toContain('a-bootstrap-test-password');
-      expect(usernameEnvironment.logs).not.toContain('a-learner-test-password');
-    } finally {
-      await usernameEnvironment.close();
-    }
+    const client = new MentatClient({ baseUrl, fetch: (input, init = {}) => {
+      const headers = new Headers(init.headers);
+      headers.set('cookie', administratorCookie);
+      return fetch(input, { ...init, headers });
+    } });
+    expect(await client.getCapabilities()).toMatchObject({ email: { available: false, reason: expect.any(String) } });
   });
+
+  it('keeps the view disabled until the owner is enabled, and never lets an administrator read a learner view', async () => {
+    const baseUrl = environment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+    const administratorCookie = await ensureAdministrator(baseUrl, 'tester-view-admin@example.test');
+    const administratorSession = await request(baseUrl, '/api/auth/session', administratorCookie);
+    expect(administratorSession.status).toBe(200);
+    const admin = await administratorSession.json() as { accountId: string };
+
+    const created = await request(baseUrl, '/api/admin/accounts', administratorCookie, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'tester-view-learner@example.test', password: 'a-long-learner-password', birthYear: 1990 }),
+    });
+    expect(created.status, environment.logs).toBe(201);
+    const learner = await created.json() as { accountId: string; testerViewEnabled: boolean; isTest: boolean };
+    expect(learner).toMatchObject({ testerViewEnabled: false, isTest: false });
+    const accounts = await request(baseUrl, '/api/admin/accounts', administratorCookie);
+    expect((await accounts.json() as Array<{ accountId: string; testerViewEnabled: boolean; isTest: boolean }>).find(
+      (account) => account.accountId === learner.accountId,
+    )).toMatchObject({ testerViewEnabled: false, isTest: false });
+
+    const login = await request(baseUrl, '/api/auth/login', undefined, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'tester-view-learner@example.test', password: 'a-long-learner-password' }),
+    });
+    expect(login.status).toBe(200);
+    const learnerCookie = login.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+
+    const anonymousView = await request(baseUrl, '/api/account/tester-view');
+    expect(anonymousView.status).toBe(401);
+    const disabledView = await request(baseUrl, '/api/account/tester-view', learnerCookie);
+    expect(disabledView.status).toBe(403);
+    const disabledToggle = await request(baseUrl, '/api/account/tester-view', learnerCookie, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ active: true }),
+    });
+    expect(disabledToggle.status).toBe(403);
+
+    const enabled = await request(baseUrl, `/api/admin/accounts/${learner.accountId}`, administratorCookie, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ testerViewEnabled: true }),
+    });
+    expect(enabled.status, environment.logs).toBe(200);
+    expect(await enabled.json()).toMatchObject({
+      accountId: learner.accountId,
+      testerViewEnabled: true,
+      isTest: false,
+    });
+
+    const attemptedTestConversion = await request(baseUrl, `/api/admin/accounts/${learner.accountId}`, administratorCookie, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ testerViewEnabled: true, isTest: true }),
+    });
+    expect(attemptedTestConversion.status).toBe(400);
+    const ownerSession = await request(baseUrl, '/api/auth/session', learnerCookie);
+    expect(await ownerSession.json()).toMatchObject({ isTestAccount: false });
+
+    const initialState = await request(baseUrl, '/api/account/tester-view', learnerCookie);
+    expect(initialState.status).toBe(200);
+    expect(await initialState.json()).toEqual({ enabled: true, active: false });
+
+    const activated = await request(baseUrl, '/api/account/tester-view', learnerCookie, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ active: true }),
+    });
+    expect(activated.status).toBe(200);
+    expect(await activated.json()).toMatchObject({
+      enabled: true,
+      active: true,
+      panel: {
+        phase: 'projects',
+        screen: '/',
+        accountId: learner.accountId,
+        projects: [],
+      },
+    });
+    const ownerMismatch = await request(baseUrl, `/api/account/tester-view?accountId=${admin.accountId}`, learnerCookie);
+    expect(ownerMismatch.status).toBe(404);
+
+    const adminAttemptWhileActive = await request(
+      baseUrl,
+      `/api/account/tester-view?accountId=${learner.accountId}`,
+      administratorCookie,
+    );
+    expect(adminAttemptWhileActive.status).toBe(403);
+
+    const createProject = await request(baseUrl, '/api/projects', learnerCookie, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        commandId: newCommandId(),
+        topic: 'Tester API project',
+        goal: {
+          expectedKnowledge: 'How project creation is authorized.',
+          expectedCapabilities: 'Create a project through the public API.',
+        },
+      }),
+    });
+    expect(createProject.status).toBe(202);
+    const receipt = await createProject.json() as { projectId: string };
+    expectNoTesterData(receipt);
+
+    const streamController = new AbortController();
+    const stream = await request(
+      baseUrl,
+      `/api/projects/${receipt.projectId}/events?after=0`,
+      learnerCookie,
+      { signal: streamController.signal },
+    );
+    const streamContents = await readSseEvent(stream, streamController, 'project_created');
+    expectNoTesterData(streamContents);
+
+    const snapshotResponse = await request(baseUrl, `/api/projects/${receipt.projectId}`, learnerCookie);
+    expect(snapshotResponse.status).toBe(200);
+    const snapshot = await snapshotResponse.json();
+    expectNoTesterData(snapshot);
+
+    const activePanel = await request(baseUrl, '/api/account/tester-view', learnerCookie);
+    expect(activePanel.status).toBe(200);
+    expect(await activePanel.json()).toMatchObject({
+      active: true,
+      panel: {
+        accountId: learner.accountId,
+        projects: [{ projectId: receipt.projectId, status: 'ready', asOfSeq: 2 }],
+      },
+    });
+
+    const deactivated = await request(baseUrl, '/api/account/tester-view', learnerCookie, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ active: false }),
+    });
+    expect(deactivated.status).toBe(200);
+    expect(await deactivated.json()).toEqual({ enabled: true, active: false });
+    const disabledByAdmin = await request(baseUrl, `/api/admin/accounts/${learner.accountId}`, administratorCookie, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ testerViewEnabled: false }),
+    });
+    expect(disabledByAdmin.status).toBe(200);
+    expect(await disabledByAdmin.json()).toMatchObject({ testerViewEnabled: false });
+    const revokedViewRead = await request(baseUrl, '/api/account/tester-view', learnerCookie);
+    const revokedViewToggle = await request(baseUrl, '/api/account/tester-view', learnerCookie, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ active: true }),
+    });
+    expect([revokedViewRead.status, revokedViewToggle.status]).toEqual([403, 403]);
+  }, 120_000);
+
   it('registers managed learners only after one-time email verification and safely recovers passwords', async () => {
     const mail = await createSmtpCapture();
     const instant = new Date('2026-02-03T04:05:06.000Z');
@@ -1283,55 +1470,6 @@ describe('account bootstrap and ownership', () => {
     }
   }, 180_000);
 
-  it('requires email verification before a self-hosted bootstrap account can sign in when SMTP is configured', async () => {
-    const mail = await createSmtpCapture();
-    const smtpEnvironment = await createTestEnvironment({
-      startWeb: true,
-      startWorker: false,
-      smtp: { url: mail.url, from: 'no-reply@example.test', publicUrl: 'http://mentat.example.test' },
-    });
-    try {
-      const baseUrl = smtpEnvironment.baseUrl;
-      if (!baseUrl) throw new Error('The test web server did not start.');
-      const bootstrap = await fetch(`${baseUrl}/api/auth/bootstrap`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          code: await createBootstrapCode(smtpEnvironment),
-          email: 'owner@example.test',
-          password: 'a-bootstrap-test-password',
-          birthYear: 1990,
-        }),
-      });
-      expect(bootstrap.status).toBe(202);
-      expect(bootstrap.headers.get('set-cookie')).toBeNull();
-      const verificationToken = mail.messages[0]?.match(/[?&]token=([A-Za-z0-9_-]+)/)?.[1];
-      if (!verificationToken) throw new Error('The verification email did not contain its one-time token.');
-
-      const beforeVerification = await fetch(`${baseUrl}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ identifier: 'owner@example.test', password: 'a-bootstrap-test-password' }),
-      });
-      expect(beforeVerification.status).toBe(403);
-      const verified = await fetch(`${baseUrl}/api/auth/verify-email`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token: verificationToken }),
-      });
-      expect(verified.status, await verified.clone().text()).toBe(200);
-      const afterVerification = await fetch(`${baseUrl}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ identifier: 'owner@example.test', password: 'a-bootstrap-test-password' }),
-      });
-      expect(afterVerification.status).toBe(200);
-    } finally {
-      await smtpEnvironment.close();
-      await mail.close();
-    }
-  }, 90_000);
-
   it('refuses to start in managed mode without SMTP delivery', async () => {
     await expect(createTestEnvironment({
       startWeb: true,
@@ -1339,4 +1477,119 @@ describe('account bootstrap and ownership', () => {
       deploymentMode: 'managed',
     })).rejects.toThrow(/Managed deployment requires SMTP configuration/);
   }, 90_000);
+});
+
+// One self-hosted instance with SMTP and username aliases: the first test bootstraps and verifies its owner (with a
+// username), the second signs in with that username (an intended chain).
+describe('self-hosted instance with SMTP and username aliases', () => {
+  let mail: SmtpCapture;
+  let smtpEnvironment: TestEnvironment | undefined;
+
+  beforeAll(async () => {
+    mail = await createSmtpCapture();
+    try {
+      smtpEnvironment = await createTestEnvironment({
+        allowUsernames: true,
+        startWeb: true,
+        startWorker: false,
+        smtp: { url: mail.url, from: 'no-reply@example.test', publicUrl: 'http://mentat.example.test' },
+      });
+    } catch (error) {
+      await mail.close();
+      throw error;
+    }
+  }, 90_000);
+
+  afterAll(async () => {
+    await smtpEnvironment?.close();
+    await mail?.close();
+  }, 30_000);
+
+  it('requires email verification before a self-hosted bootstrap account can sign in when SMTP is configured', async () => {
+    if (!smtpEnvironment) throw new Error('The SMTP test environment did not start.');
+    const baseUrl = smtpEnvironment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+    const bootstrap = await fetch(`${baseUrl}/api/auth/bootstrap`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        code: await createBootstrapCode(smtpEnvironment),
+        email: 'owner@example.test',
+        username: 'owner',
+        password: 'a-bootstrap-test-password',
+        birthYear: 1990,
+      }),
+    });
+    expect(bootstrap.status, smtpEnvironment.logs).toBe(202);
+    expect(bootstrap.headers.get('set-cookie')).toBeNull();
+    expect(mail.messages).toHaveLength(1);
+    const verificationToken = mail.messages[0]?.match(/[?&]token=([A-Za-z0-9_-]+)/)?.[1];
+    if (!verificationToken) throw new Error('The verification email did not contain its one-time token.');
+
+    const beforeVerification = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'owner@example.test', password: 'a-bootstrap-test-password' }),
+    });
+    expect(beforeVerification.status).toBe(403);
+    const verified = await fetch(`${baseUrl}/api/auth/verify-email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: verificationToken }),
+    });
+    expect(verified.status, await verified.clone().text()).toBe(200);
+    const afterVerification = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'owner@example.test', password: 'a-bootstrap-test-password' }),
+    });
+    expect(afterVerification.status).toBe(200);
+  });
+
+  it('allows self-hosted username aliases only when configured', async () => {
+    if (!smtpEnvironment) throw new Error('The SMTP test environment did not start.');
+    const baseUrl = smtpEnvironment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+    // The owner bootstrapped with the username `owner` and verified its email in the previous test.
+    const ownerLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'OWNER', password: 'a-bootstrap-test-password' }),
+    });
+    expect(ownerLogin.status).toBe(200);
+    expect(await ownerLogin.json()).toMatchObject({ username: 'owner' });
+    const ownerCookie = ownerLogin.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+
+    const learner = await fetch(`${baseUrl}/api/admin/accounts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: ownerCookie },
+      body: JSON.stringify({
+        email: 'learner@example.test',
+        username: 'learner',
+        password: 'a-learner-test-password',
+        birthYear: 1990,
+      }),
+    });
+    expect(learner.status, smtpEnvironment.logs).toBe(201);
+    // With SMTP configured the learner verifies its email before signing in.
+    expect(mail.messages).toHaveLength(2);
+    const learnerToken = mail.messages[1]?.match(/[?&]token=([A-Za-z0-9_-]+)/)?.[1];
+    if (!learnerToken) throw new Error('The verification email did not contain its one-time token.');
+    const learnerVerification = await fetch(`${baseUrl}/api/auth/verify-email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: learnerToken }),
+    });
+    expect(learnerVerification.status, await learnerVerification.clone().text()).toBe(200);
+    const learnerLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'learner', password: 'a-learner-test-password' }),
+    });
+    expect(learnerLogin.status).toBe(200);
+    expect(smtpEnvironment.logs).not.toContain('owner@example.test');
+    expect(smtpEnvironment.logs).not.toContain('learner@example.test');
+    expect(smtpEnvironment.logs).not.toContain('a-bootstrap-test-password');
+    expect(smtpEnvironment.logs).not.toContain('a-learner-test-password');
+  });
 });

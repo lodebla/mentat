@@ -1,12 +1,10 @@
-// File: tests/G20-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di G20, solo dal ticket e dalle spec; l'implementer può adattarlo annotando le
-// modifiche in decisions/G20.md, senza indebolirlo.
+// G20: «Impara Mentat» follows the installed build at every start, through the public API.
 //
 // Reali (integration/mvp): «Impara Mentat» dalla build (G10, `MENTAT_BUILD_INFO_FILE` letto all'avvio, `local:` sotto
 // MENTAT_REPOSITORY_ROOT); «Aggiorna» e il suo stato `repositoryUpdate` (G17); confronto dei riferimenti e resoconto per copia
 // (G18, `getRepositoryImportReport(projectId, undefined, snapshotId).changeReport`); somministrazioni fissate alla copia (G19);
 // `environment.restart()` riavvia davvero web e worker, che rileggono il file di build.
-// API ipotizzate (adattare senza indebolire i comportamenti verificati):
+// API usate:
 // - snapshot `learnMentat: { follow: 'installed_version' | 'manual', installedVersion, installedCommit, studiedVersion, studiedCommit,
 //   notice: null
 //     | { kind: 'updated', text: 'Impara Mentat è passato alla versione X: N riferimenti cambiati', reportSnapshotId, changedReferences }
@@ -17,19 +15,20 @@
 //   (riallinea alla build installata e, se il progetto era manuale, riattiva il seguito); con un'importazione attiva sulla fonte
 //   → 409 { error: 'repository_import_in_progress' } (nessuna coda nascosta);
 // - un cambio manuale: `update_repository { commandId, reference }` (G17, riferimento) o `{ commandId, url, reference }` (nuovo: URL);
-// - `environment.restart({ learnRepositoryUrl })`: estensione dell'harness che riavvia con `MENTAT_LEARN_REPOSITORY_URL` (la
-//   sovrascrittura dell'amministratore); oggi l'ambiente dei processi è fissato alla creazione.
+// - `environment.restart({ learnRepositoryUrl })` riavvia con `MENTAT_LEARN_REPOSITORY_URL` (la sovrascrittura dell'amministratore;
+//   `null` la toglie).
+// I tre test condividono un ambiente: ciascuno parte dalla build 1.0.0 senza sovrascrittura, e i progetti dei test precedenti sono
+// archiviati, così che gli avvii successivi non li riallineino più.
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type Notice =
   | { kind: 'updated'; text: string; reportSnapshotId: string; changedReferences: number }
@@ -40,8 +39,8 @@ type ProviderInput = { model: string; tools?: { function: { name: string } }[]; 
 
 const JOB_WAIT = { timeout: 60_000 };
 const PREPARATION_WAIT = { timeout: 90_000 };
-/** Several dispatcher cycles (5 s each): long enough for a hidden retry to show itself. */
-const QUIET_MS = 15_000;
+/** The «Impara Mentat» projects of the running test, archived before the next test so that no later start aligns them again. */
+const testProjects: string[] = [];
 const PASSWORD = 'a-long-g20-password';
 const REPLICA_V1 = 'export function applyLag(ms: number) {\n  return ms * 2; // ritardoUno_g20\n}\n';
 const REPLICA_V2 = 'export function applyLag(ms: number) {\n  return ms * 3; // ritardoDue_g20\n}\n';
@@ -158,7 +157,7 @@ async function start(commit: string, version: string): Promise<void> {
 }
 
 /** A new installed build: the build file changes and web and worker really restart. */
-async function install(commit: string, version: string, options: { learnRepositoryUrl?: string } = {}): Promise<void> {
+async function install(commit: string, version: string, options: { learnRepositoryUrl?: string | null } = {}): Promise<void> {
   writeBuild(commit, version);
   await environment!.restart(options);
   connect();
@@ -167,8 +166,20 @@ async function install(commit: string, version: string, options: { learnReposito
 
 async function learnMentatProject(): Promise<string> {
   const { projectId } = await client.createLearnMentatProject({ commandId: newCommandId() });
+  testProjects.push(projectId);
   await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, JOB_WAIT).toBe('completed');
   return projectId;
+}
+
+/**
+ * Proof that the worker had its chance to act on its own. Whatever it does unasked is decided at its start (the alignment of
+ * «Impara Mentat»: candidates listed before the worker is ready, updates accepted right after, then a dispatch) or in its dispatch
+ * cycle (every 5 s, cycles never overlap: the re-delivery of accepted work), and the same cycle answers the listing of the local
+ * folders. Three listings in a row: the third is answered by a cycle that starts after a whole cycle that itself started after this
+ * call, so the absence checked next does not depend on a fixed wait.
+ */
+async function fullDispatchCycle(): Promise<void> {
+  for (let listing = 0; listing < 3; listing += 1) await client.listLocalRepositories();
 }
 
 const learnMentat = async (projectId: string) => (await client.getProject(projectId)).learnMentat as unknown as LearnMentat;
@@ -213,14 +224,21 @@ describe('G20 acceptance: «Impara Mentat» segue la versione installata a ogni 
     const address = provider.address();
     if (!address || typeof address === 'string') throw new Error('Missing controlled provider.');
     providerUrl = `http://127.0.0.1:${address.port}/v1`;
-  });
+    await start(commits.v100, '1.0.0');
+  }, 180_000);
 
-  afterEach(async () => {
-    await environment?.close();
-    environment = undefined;
-  }, 60_000);
+  // Every test starts from build 1.0.0 without the administrator's override, with the folder reachable and the projects of the
+  // previous tests archived (an archived project is never aligned at start).
+  let first = true;
+  beforeEach(async () => {
+    if (first) { first = false; return; }
+    if (existsSync(`${mentat}-offline`)) renameSync(`${mentat}-offline`, mentat);
+    for (const projectId of testProjects.splice(0)) await client.archiveProject(projectId, { commandId: newCommandId() });
+    await install(commits.v100, '1.0.0', { learnRepositoryUrl: null });
+  }, 120_000);
 
   afterAll(async () => {
+    await environment?.close();
     if (provider.listening) {
       const closed = once(provider, 'close');
       provider.closeAllConnections();
@@ -235,7 +253,6 @@ describe('G20 acceptance: «Impara Mentat» segue la versione installata a ogni 
   }, 60_000);
 
   it('segue upgrade e downgrade all’avvio con confronto, riconferma e prove fissate, senza interrompere lo studio', async () => {
-    await start(commits.v100, '1.0.0');
     const projectId = await learnMentatProject();
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Calcolare applyLag in Mentat' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
@@ -259,7 +276,7 @@ describe('G20 acceptance: «Impara Mentat» segue la versione installata a ogni 
     // Studying: an active session and an exercise administered on v1.0.0, still unanswered.
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: before.focus.activationVersion, nodeId: 'replica' });
     const sessionId = activation.refs.sessionId!;
-    const exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'replica-1', level: 2 })).refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'replica-1', level: 2 });
     const focusBefore = (await client.getProject(projectId)).focus;
 
     // Upgrade: v1.1.0 installed, the project follows it in the background.
@@ -294,7 +311,7 @@ describe('G20 acceptance: «Impara Mentat» segue la versione installata a ogni 
     // A restart with the same build changes nothing.
     const upgradeId = (await client.getProject(projectId)).repositoryUpdate!.updateId;
     await install(commits.v110, '1.1.0');
-    await delay(QUIET_MS);
+    await fullDispatchCycle();
     expect((await client.getProject(projectId)).repositoryUpdate!.updateId).toBe(upgradeId);
     expect(await studiedCommit(projectId)).toBe(commits.v110);
 
@@ -311,7 +328,6 @@ describe('G20 acceptance: «Impara Mentat» segue la versione installata a ogni 
   }, 900_000);
 
   it('un fallimento conserva la copia, lo dichiara e non riprova da solo; avvio successivo e «Riprova» riallineano; una fonte occupata non accoda nulla', async () => {
-    await start(commits.v100, '1.0.0');
     const projectId = await learnMentatProject();
 
     // The repository is unreachable when v1.1.0 is installed: the automatic update fails.
@@ -328,7 +344,7 @@ describe('G20 acceptance: «Impara Mentat» segue la versione installata a ogni 
 
     // Reachable again, but no automatic retry until the next start.
     renameSync(`${mentat}-offline`, mentat);
-    await delay(QUIET_MS);
+    await fullDispatchCycle();
     expect((await client.getProject(projectId)).repositoryUpdate!.updateId).toBe(failedId);
     expect(await studiedCommit(projectId)).toBe(commits.v100);
 
@@ -349,7 +365,7 @@ describe('G20 acceptance: «Impara Mentat» segue la versione installata a ogni 
     await install(commits.v120, '1.2.0');
     // The learner's «Aggiorna» runs («Già aggiornato» on the fixed commit); no concurrent or hidden automatic update follows it.
     await expect.poll(async () => (await client.getProject(projectId)).repositoryUpdate?.status ?? null, JOB_WAIT).toBe('up_to_date');
-    await delay(QUIET_MS);
+    await fullDispatchCycle();
     expect((await client.getProject(projectId)).repositoryUpdate!.updateId).toBe(manualId);
     expect(await studiedCommit(projectId)).toBe(commits.v110);
     expect(await learnMentat(projectId)).toMatchObject({ studiedVersion: '1.1.0', installedVersion: '1.2.0', notice: { kind: 'behind', text: 'Stai studiando la versione 1.1.0; è installata la 1.2.0', action: 'Riprova' } });
@@ -362,7 +378,6 @@ describe('G20 acceptance: «Impara Mentat» segue la versione installata a ogni 
   }, 900_000);
 
   it('un cambio manuale di riferimento o URL esce dal seguito e lo dichiara; la sovrascrittura dell’URL vale solo per chi segue; «Segui la versione installata» riallinea', async () => {
-    await start(commits.v100, '1.0.0');
     const following = await learnMentatProject();
     const byReference = await learnMentatProject();
     const byUrl = await learnMentatProject();
@@ -382,7 +397,7 @@ describe('G20 acceptance: «Impara Mentat» segue la versione installata a ogni 
     await install(commits.v110, '1.1.0', { learnRepositoryUrl: 'local:fork' });
     await expect.poll(() => studiedCommit(following), JOB_WAIT).toBe(commits.v110);
     expect((await client.getProject(following)).repositorySource).toMatchObject({ url: 'local:fork' });
-    await delay(QUIET_MS);
+    await fullDispatchCycle();
     expect((await client.getProject(byReference)).repositorySource).toMatchObject({ url: 'local:mentat', ref: 'refs/tags/v1.0.0' });
     expect(await studiedCommit(byReference)).toBe(commits.v100);
     expect((await client.getProject(byUrl)).repositorySource).toMatchObject({ url: 'local:fork', ref: 'refs/tags/v1.1.0-fork' });

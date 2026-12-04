@@ -1,6 +1,4 @@
-// Acceptance test scritto dall'orchestratore PRIMA dell'implementazione di T18.
 // Solo API pubblica (SDK, comandi HTTP, snapshot e cronologia eventi); il provider locale controlla le tool call del modello.
-// L'implementer può adattare il test senza indebolirne il comportamento, annotando le modifiche.
 //
 // `next_node` and `next_step_proposed` are asserted through the public contract.
 import { once } from 'node:events';
@@ -20,9 +18,14 @@ const SOLVER_MODEL = 't18-solver-model';
 let now = new Date('2026-02-02T08:00:00.000Z');
 let followingNodeLocked = false;
 const performanceId = crypto.randomUUID();
-const tutorScript: ScriptedCall[] = [];
-const tutorGates: Promise<void>[] = [];
-const tutorRequests: string[] = [];
+/**
+ * The Tutor's script, its gates and the requests it received, per project: each project carries a tag in its goal, which every Tutor
+ * request repeats in its context, so a late turn of another project consumes and counts nothing here.
+ */
+type Lane = { script: ScriptedCall[]; gates: Promise<void>[]; requests: string[] };
+const lanes = new Map<string, Lane>();
+const laneByProject = new Map<string, Lane>();
+const laneOf = (projectId: string): Lane => laneByProject.get(projectId)!;
 let environment: TestEnvironment;
 let server: Server | undefined;
 let client: MentatClient;
@@ -61,9 +64,10 @@ const provider = createServer((request, response) => {
       const concepts = followingNodeLocked ? roadmap.concepts.map((node) => node.id === 'node-b' ? { ...node, prerequisiteIds: ['node-a'] } : node) : roadmap.concepts;
       call = { name: 'propose_roadmap', args: { ...roadmap, concepts } };
     } else if (input.model === TUTOR_MODEL) {
-      tutorRequests.push(body);
-      call = tutorScript.shift();
-      await tutorGates.shift();
+      const lane = [...lanes].find(([tag]) => body.includes(tag))?.[1];
+      lane?.requests.push(body);
+      call = lane?.script.shift();
+      await lane?.gates.shift();
     } else if (input.model === SOLVER_MODEL) {
       call = { name: 'submit_solver_feedback', args: { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false } };
     } else if (input.model === EXERCISE_MODEL) {
@@ -182,13 +186,17 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
   }, 60_000);
 
   async function study(topic: string): Promise<{ projectId: string; sessionId: string }> {
+    const tag = `[t18-project-${lanes.size + 1}]`;
+    const lane: Lane = { script: [], gates: [], requests: [] };
+    lanes.set(tag, lane);
     const created = await client.createProject({
       commandId: newCommandId(),
       topic,
-      goal: { expectedKnowledge: 'Join SQL', expectedCapabilities: 'Scrivere query SQL' },
+      goal: { expectedKnowledge: `Join SQL ${tag}`, expectedCapabilities: 'Scrivere query SQL' },
     });
     const projectId = created.projectId;
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    laneByProject.set(projectId, lane);
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
     await client.confirmPerformances(projectId, {
       commandId: newCommandId(),
       expectedVersion: 0,
@@ -262,18 +270,19 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
 
   it('lascia aperta una domanda senza risposta quando il learner apre la scelta del nodo', async () => {
     const { projectId, sessionId } = await study('Domanda ancora aperta');
-    tutorScript.push({ name: 'ask', args: { conceptId: 'node-a', intent: 'Capire', presentation: { message: 'Che cosa conserva la join?' }, response: { kind: 'free_text' } } });
+    const { script, requests } = laneOf(projectId);
+    script.push({ name: 'ask', args: { conceptId: 'node-a', intent: 'Capire', presentation: { message: 'Che cosa conserva la join?' }, response: { kind: 'free_text' } } });
     await client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
-    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.at(-1)?.action, { timeout: 30_000 }).toBe('ask');
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.at(-1)?.action, { timeout: 60_000 }).toBe('ask');
     const before = await client.getProject(projectId);
     const ask = before.conversation!.entries.at(-1)!;
     expect(ask.open).toBeUndefined();
-    const calls = tutorRequests.length;
+    const calls = requests.length;
     await client.nextNode(projectId, { commandId: newCommandId(), expectedActivationVersion: 1 });
     const after = await client.getProject(projectId);
     expect(after.focus.activeSessionId).toBe(sessionId);
     expect(after.conversation!.entries).toEqual([{ ...ask, open: true }]);
-    expect(tutorRequests).toHaveLength(calls);
+    expect(requests).toHaveLength(calls);
   }, 180_000);
 
   it('rifiuta un `learner_request` inventato e, senza review in scadenza, propone il nodo raccomandato dal codice', async () => {
@@ -284,8 +293,8 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     expect(plan.projects.flatMap(({ items }) => items)).toHaveLength(0);
 
     const before: ProjectSnapshot = await client.getProject(projectId);
-    const firstTutorRequest = tutorRequests.length;
-    tutorScript.push(
+    const { script, requests } = laneOf(projectId);
+    script.push(
       { name: 'next', args: { reason: 'learner_request' } },
       { name: 'next', args: { reason: 'objective_met' } },
     );
@@ -296,13 +305,13 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
       text: 'Puoi spiegarmi meglio come funziona una join?',
     });
 
-    await expect.poll(() => tutorRequests.length - firstTutorRequest, { timeout: 60_000 }).toBe(2);
-    expect(tutorRequests[firstTutorRequest + 1]).toMatch(/non ha chiesto|next_without_request/i);
+    await expect.poll(() => requests.length, { timeout: 60_000 }).toBe(2);
+    expect(requests[1]).toMatch(/non ha chiesto|next_without_request/i);
     await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
     await expect.poll(async () => {
       const history = await client.getProjectEventHistory(projectId, undefined, 100);
       return history.events.filter((event) => event.type === 'next_step_proposed').length;
-    }, { timeout: 30_000 }).toBe(1);
+    }, { timeout: 60_000 }).toBe(1);
 
     const history = await client.getProjectEventHistory(projectId, undefined, 100);
     const proposals = history.events.filter((event) => event.type === 'next_step_proposed');
@@ -333,7 +342,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
 
   async function say(projectId: string, sessionId: string, text: string, action?: ScriptedCall) {
     const before = await client.getProject(projectId);
-    if (action) tutorScript.push(action);
+    if (action) laneOf(projectId).script.push(action);
     const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: before.focus.activationVersion, text });
     await expect.poll(async () => {
       const snapshot = await client.getProject(projectId);
@@ -347,19 +356,19 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     const { projectId, sessionId } = await study('Due turni in coda con proposta');
     const first = Promise.withResolvers<void>();
     const second = Promise.withResolvers<void>();
-    const seen = tutorRequests.length;
-    tutorGates.push(first.promise, second.promise);
-    tutorScript.push(
+    const { script, gates, requests } = laneOf(projectId);
+    gates.push(first.promise, second.promise);
+    script.push(
       { name: 'next', args: { reason: 'objective_met' } },
       { name: 'explain', args: { conceptId: 'node-a', intent: 'Riepilogare', presentation: { message: 'Le join collegano le tabelle.' } } },
     );
     const send = (text: string) => client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
     try {
       await send('Il passaggio è chiaro.');
-      await expect.poll(() => tutorRequests.length).toBe(seen + 1);
+      await expect.poll(() => requests.length).toBe(1);
       const queued = await send('Aggiungi un dettaglio, per favore.');
       first.resolve();
-      await expect.poll(() => tutorRequests.length).toBe(seen + 2);
+      await expect.poll(() => requests.length).toBe(2);
       const snapshot = (await client.getProject(projectId)).conversation;
       expect(snapshot).toMatchObject({ status: 'responding', nextStep: { reason: 'objective_met' } });
       expect(snapshot?.entries.find(({ entryId }) => entryId === queued.refs.entryId)?.delivery).toBe('delivered');
@@ -398,7 +407,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     await expect.poll(async () => {
       exerciseId = (await client.getProject(projectId)).exercises?.find((exercise) => exercise.sessionId === sessionId && exercise.phase === 'awaiting_answer')?.exerciseId ?? '';
       return exerciseId;
-    }, { timeout: 30_000 }).not.toBe('');
+    }, { timeout: 60_000 }).not.toBe('');
     const command = { commandId: newCommandId(), expectedActivationVersion: 1 };
     const blocked = await requestNextNode(projectId, command);
     expect(blocked.status).toBe(409);
@@ -420,7 +429,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     await expect.poll(async () => {
       exerciseId = (await client.getProject(source.projectId)).exercises?.find((exercise) => exercise.phase === 'awaiting_answer')?.exerciseId ?? '';
       return exerciseId;
-    }, { timeout: 30_000 }).not.toBe('');
+    }, { timeout: 60_000 }).not.toBe('');
     await client.submitExerciseAnswer(source.projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 'left', value: 'LEFT JOIN' }] } } });
     await client.closeExerciseDifficulty(source.projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await expect.poll(async () => (await client.getExercise(source.projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
@@ -468,22 +477,23 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     const plan = await reading!;
     expect(plan.projects).toMatchObject([{ projectId: source.projectId, status: 'proposed', items: [{ targetId: 'target-a', reason: 'due' }] }]);
     expect(await proposing!).toEqual({ reason: 'objective_met', proposal: { kind: 'review' } });
-    const priorCalls = tutorRequests.length;
+    const currentRequests = laneOf(current.projectId).requests;
+    const priorCalls = currentRequests.length;
     expect(await say(current.projectId, current.sessionId, 'Passiamo al prossimo nodo?')).toEqual({
       reason: 'learner_request', proposal: { kind: 'choose_node', nodes: [{ conceptId: 'node-b', access: 'recommendation' }] },
     });
-    expect(tutorRequests).toHaveLength(priorCalls);
+    expect(currentRequests).toHaveLength(priorCalls);
     expect(await client.getReviewPlan()).toEqual(plan);
     // The plan was already published, but changes after `next` refreshes it and before its project transaction starts.
     const raceDb = createDatabase(environment.databaseUrl);
     const projectGate = await raceDb.pool.connect();
     const providerGate = Promise.withResolvers<void>();
-    tutorGates.push(providerGate.promise);
+    laneOf(current.projectId).gates.push(providerGate.promise);
     let racing: Promise<NextStep | undefined> | undefined;
     try {
       racing = say(current.projectId, current.sessionId, 'Ho concluso questo passaggio.', { name: 'next', args: { reason: 'objective_met' } });
       void racing.catch(() => undefined);
-      await expect.poll(() => tutorRequests.length).toBe(priorCalls + 1);
+      await expect.poll(() => currentRequests.length).toBe(priorCalls + 1);
       await projectGate.query('BEGIN');
       // `FOR NO KEY UPDATE`: it stops the project transaction (`FOR UPDATE`) but not the plan, which since FINAL 6 takes its projects
       // `FOR KEY SHARE` first, both in the refresh of `next` and in the duration change below.

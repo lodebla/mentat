@@ -1,6 +1,6 @@
 // E19 API tests of the selection policy fed by the real signals of the trial: Postgres, web and worker are real; the model provider
 // is the controlled boundary. The Tutor is a script of tool calls; the exercise it proposes is chosen by the code, and the decision
-// the code stored with it is read from the public view of the exercise.
+// the code stored with it is read from the public view of the exercise and from the public history.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -146,6 +146,29 @@ async function selectionOf(id: string, exerciseId: string): Promise<ExerciseSele
 
 const itemOf = async (id: string, exerciseId: string): Promise<string> => (await client.getExercise(id, exerciseId)).item!.itemId;
 
+/** The selection decision a public event of the exercise carries (an object with `ruleApplied`, as the engine stores it). */
+async function historyDecisionOf(id: string, exerciseId: string): Promise<Record<string, unknown>> {
+  const find = (value: unknown): Record<string, unknown> | undefined => {
+    if (!value || typeof value !== 'object') return undefined;
+    if ('ruleApplied' in value) return value as Record<string, unknown>;
+    for (const child of Object.values(value)) {
+      const found = find(child);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const events = [];
+  for (let before: number | undefined; ;) {
+    const page = await client.getProjectEventHistory(id, before, 100);
+    events.push(...page.events);
+    if (page.nextBefore === null) break;
+    before = page.nextBefore;
+  }
+  const decision = events.filter((event) => event.refs.exerciseId === exerciseId).map((event) => find(event.data)).find((entry) => entry !== undefined);
+  expect(decision).toBeDefined();
+  return decision!;
+}
+
 /** The pool items of a band the generator made for the project, once admitted. */
 async function admittedItems(id: string, band: string): Promise<string[]> {
   const rows = await database.pool.query<{ item_id: string }>("SELECT final_item->>'itemId' AS item_id FROM exercise_preparations WHERE project_id=$1 AND difficulty_band=$2 AND status='admitted' ORDER BY work_id", [id, band]);
@@ -225,10 +248,17 @@ describe('E19 policy over the real signals of the trial', () => {
     const firstSelection = await selectionOf(id, first);
     expect(firstSelection).toMatchObject({ ruleApplied: 'initial_intermediate', requestedBand: 'intermediate', availability: 'requested_band', learnerRequest: { status: 'none' } });
     expect(firstSelection.policyVersion).toBeTruthy();
+    // The decision is public before the answer, with its policy version, signals and rule, and the outcome never rebuilds it.
+    const decided = await historyDecisionOf(id, first);
+    expect(decided).toMatchObject({ targetId: 't1', level: 1, learnerRequest: { status: 'none' } });
+    expect(decided.policyVersion).toBeTruthy();
+    expect(decided.ruleApplied).toBeTruthy();
     const items = [await itemOf(id, first)];
 
     // A pass declared «Facile» raises the band; the pool has no hard item, so the nearest band is declared and a new hard item is requested.
     await answer(id, first, { correct: true, difficulty: 'easy' });
+    expect(await selectionOf(id, first)).toEqual(firstSelection);
+    expect(await historyDecisionOf(id, first)).toEqual(decided);
     const second = (await propose(id, 'Avanti con la prossima.', 1))!;
     expect(await selectionOf(id, second)).toMatchObject({ ruleApplied: 'easy_pass_increases_band', requestedBand: 'hard', selectedBand: 'intermediate', availability: 'band_unavailable', notes: ['difficulty_band_unavailable'] });
     expect((await selectionOf(id, second)).recentEvidenceIds).toHaveLength(1);
@@ -384,7 +414,7 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(satisfied).toMatchObject({ requestedBand: 'hard', selectedBand: 'intermediate', availability: 'no_new_item', notes: ['no_new_item'] });
     expect(satisfied.candidateItemId).not.toBe(hardOne);
     expect(await exerciseCount(id)).toBe(exercises + 1);
-    await delay(1_000);
+    // The administration requests its preparation in its own commit: none was added with it.
     expect((await preparations(id, 'hard')).length).toBe(queued);
   }, 1_200_000);
 
@@ -442,47 +472,6 @@ describe('E19 policy over the real signals of the trial', () => {
     const unmeasured = await client.getTesterSelection(id, ordinary!);
     expect(unmeasured.steps.find((step) => step.kind === 'recall')).toMatchObject({ rule: 'recall_due', applied: false, text: expect.stringMatching(/richiamo non misurato/i) });
   }, 1_200_000);
-  it('erases from the other sessions the evidence and the quoted words of an erased session, in the stored decision, its view and the events', async () => {
-    const { id, sessionId: erased } = await newProject('Cancellazione mirata');
-    const first = (await propose(id, null, 1))!;
-    await answer(id, first, { correct: true, difficulty: 'easy' });
-    const evaluated = await client.getExercise(id, first);
-    if (evaluated.phase !== 'evaluated') throw new Error('The exercise was not evaluated.');
-    const evidenceId = evaluated.evidence.evidenceId;
-    await converse(id, 'Vorrei una sfida davvero più alta.', ask);
-    // A new session on the same node: it reads the facts and the words of the first.
-    const away = await focusOf(id);
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery' });
-    const back = await focusOf(id);
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins' });
-    const second = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote: 'sfida davvero più alta' }))!;
-    const before = await selectionOf(id, second);
-    expect(before.learnerRequest).toMatchObject({ status: 'verified', quote: 'sfida davvero più alta' });
-    expect(before.recentEvidenceIds).toContain(evidenceId);
-
-    expect(await environment.runCli(['erase', '--session', erased])).toBe('Session erased.');
-    const after = await selectionOf(id, second);
-    expect(JSON.stringify(after)).not.toContain(evidenceId);
-    expect(JSON.stringify(after)).not.toContain('sfida davvero');
-    const copies = await database.pool.query<{ count: string }>(
-      'SELECT count(*) FROM (SELECT data::text AS t FROM project_events WHERE project_id=$1 UNION ALL SELECT selection_decision::text FROM exercise_administrations WHERE project_id=$1) copies WHERE t LIKE $2 OR t LIKE $3',
-      [id, `%${evidenceId}%`, '%sfida davvero%'],
-    );
-    expect(Number(copies.rows[0]!.count)).toBe(0);
-  }, 900_000);
-
-  /** The learner quotes, in a second session, words written in the first one; returns the second exercise and the erased session. */
-  async function quoteAcrossSessions(topic: string, say: (id: string) => Promise<void>, quote: string): Promise<{ id: string; erased: string; second: string }> {
-    const { id, sessionId: erased } = await newProject(topic);
-    await say(id);
-    const away = await focusOf(id);
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery' });
-    const back = await focusOf(id);
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins' });
-    const second = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote }))!;
-    expect(await selectionOf(id, second)).toMatchObject({ learnerRequest: { status: 'verified', quote } });
-    return { id, erased, second };
-  }
   const copiesOf = async (id: string, needle: string): Promise<number> => Number((await database.pool.query<{ count: string }>(
     `SELECT count(*) FROM (
        SELECT data::text AS t FROM project_events WHERE project_id=$1
@@ -492,50 +481,100 @@ describe('E19 policy over the real signals of the trial', () => {
        UNION ALL SELECT administration_request::text FROM exercise_preparations WHERE project_id=$1
      ) copies WHERE t LIKE $2`, [id, `%${needle}%`])).rows[0]!.count);
 
-  it('erases a quote the verification accepted through its normalization (punctuation, spaces and case), not only a literal substring', async () => {
-    const { id, erased, second } = await quoteAcrossSessions('Cancellazione normalizzata', (project) => converse(project, 'Mi serve  PIÙ,   sfida davvero!', ask), 'più sfida davvero');
-    expect(await environment.runCli(['erase', '--session', erased])).toBe('Session erased.');
-    expect(JSON.stringify(await selectionOf(id, second))).not.toContain('sfida davvero');
-    expect(await copiesOf(id, 'sfida davvero')).toBe(0);
-  }, 900_000);
+  // One project, one erased session per case: each case quotes, in a later session, words written since the last exercise in a session
+  // that is then erased, and each uses words of its own so that the counts of one are not those of another.
+  it('erases from the surviving sessions the evidence and the quoted words of an erased session: literal or normalized quotes, a message a return turn delivered, a Tutor reply held past the erase', async () => {
+    const { id, sessionId: firstSession } = await newProject('Cancellazione delle citazioni');
 
-  it('erases the quote from the Tutor outputs kept by the attempts of the surviving sessions, and keeps measures, costs and identity of the call', async () => {
-    const { id, erased } = await quoteAcrossSessions('Cancellazione output', (project) => converse(project, 'Vorrei una sfida davvero più alta.', ask), 'sfida davvero più alta');
-    const kept = async () => (await database.pool.query<{ model_config_id: string; status: string; raw_output: { action: string; args: { learnerRequest?: { quote: string } } } | null; token_usage: unknown }>(
-      "SELECT model_config_id, status, raw_output, token_usage FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id=$1) AND raw_output->>'action'='exercise' AND raw_output->'args'->'learnerRequest' IS NOT NULL", [id])).rows;
-    const before = await kept();
-    expect(before.length).toBeGreaterThan(0);
-    expect(await environment.runCli(['erase', '--session', erased])).toBe('Session erased.');
+    // The evidence and the words of the first session, quoted in the second: gone from the stored decision, its view, the events and the
+    // Tutor outputs kept by the attempts of the surviving session, which keep measures, costs and identity of the call.
+    const first = (await propose(id, null, 1))!;
+    await answer(id, first, { correct: true, difficulty: 'easy' });
+    const evaluated = await client.getExercise(id, first);
+    if (evaluated.phase !== 'evaluated') throw new Error('The exercise was not evaluated.');
+    const evidenceId = evaluated.evidence.evidenceId;
+    await converse(id, 'Vorrei una sfida davvero più alta.', ask);
+    await newSession(id);
+    const literal = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote: 'sfida davvero più alta' }))!;
+    const before = await selectionOf(id, literal);
+    expect(before.learnerRequest).toMatchObject({ status: 'verified', quote: 'sfida davvero più alta' });
+    expect(before.recentEvidenceIds).toContain(evidenceId);
+    type KeptAttempt = { id: string; model_config_id: string; status: string; raw_output: { action: string; args: { learnerRequest?: { quote: string; kind?: string } } } | null; token_usage: unknown };
+    const kept = async (ids: readonly string[] | null) => (await database.pool.query<KeptAttempt>(
+      "SELECT id, model_config_id, status, raw_output, token_usage FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id=$1) AND raw_output->>'action'='exercise' AND raw_output->'args'->'learnerRequest' IS NOT NULL ORDER BY id", [id])).rows
+      .filter((row) => ids === null || ids.includes(row.id));
+    const measures = (rows: KeptAttempt[]) => rows.map((row) => ({ model: row.model_config_id, status: row.status, tokens: row.token_usage, action: row.raw_output?.action, kind: row.raw_output?.args.learnerRequest?.kind }));
+    const attemptsBefore = await kept(null);
+    expect(attemptsBefore.length).toBeGreaterThan(0);
+    expect(await environment.runCli(['erase', '--session', firstSession])).toBe('Session erased.');
+    const after = await selectionOf(id, literal);
+    expect(JSON.stringify(after)).not.toContain(evidenceId);
+    expect(JSON.stringify(after)).not.toContain('sfida davvero');
+    const copies = await database.pool.query<{ count: string }>(
+      'SELECT count(*) FROM (SELECT data::text AS t FROM project_events WHERE project_id=$1 UNION ALL SELECT selection_decision::text FROM exercise_administrations WHERE project_id=$1) copies WHERE t LIKE $2',
+      [id, `%${evidenceId}%`],
+    );
+    expect(Number(copies.rows[0]!.count)).toBe(0);
     expect(await copiesOf(id, 'sfida davvero')).toBe(0);
-    const after = await kept();
-    expect(after.map((row) => ({ model: row.model_config_id, status: row.status, tokens: row.token_usage, action: row.raw_output?.action, kind: (row.raw_output?.args.learnerRequest as { kind?: string } | undefined)?.kind })))
-      .toEqual(before.map((row) => ({ model: row.model_config_id, status: row.status, tokens: row.token_usage, action: row.raw_output?.action, kind: (row.raw_output?.args.learnerRequest as { kind?: string } | undefined)?.kind })));
-    expect(after.every((row) => row.raw_output?.args.learnerRequest?.quote === 'cancellato su richiesta')).toBe(true);
-  }, 900_000);
+    const attemptsAfter = await kept(attemptsBefore.map((row) => row.id));
+    expect(measures(attemptsAfter)).toEqual(measures(attemptsBefore));
+    expect(attemptsAfter.every((row) => row.raw_output?.args.learnerRequest?.quote === 'cancellato su richiesta')).toBe(true);
+    await answer(id, literal, { correct: true, difficulty: 'effortful' });
 
-  it('erases a quote of a message the exercise return turn delivered (collected before the exercises of the session cascade away)', async () => {
-    const { id, erased } = await (async () => {
-      const project = await newProject('Cancellazione messaggio accodato');
-      const first = (await propose(project.id, null, 1))!;
-      await answer(project.id, first, { correct: true, difficulty: 'easy' });
-      await converse(project.id, 'Alla fine vorrei una sfida davvero più alta.', ask);
-      // The state a message reaches when it waits through the evaluation: the turn that answers the outcome takes it over, and owns it. The
-      // exercises of the session cascade away together with that turn and its entries.
-      const owned = await database.pool.query(
-        "UPDATE tutor_entries SET turn_id = (SELECT id FROM tutor_turns WHERE exercise_id = $2 LIMIT 1) WHERE project_id = $1 AND author = 'learner' AND text LIKE 'Alla fine%'", [project.id, first]);
-      expect(owned.rowCount).toBe(1);
-      return { id: project.id, erased: project.sessionId };
-    })();
-    const away = await focusOf(id);
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery' });
-    const back = await focusOf(id);
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins' });
-    const second = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote: 'sfida davvero più alta' }))!;
-    expect(await selectionOf(id, second)).toMatchObject({ learnerRequest: { status: 'verified' } });
-    expect(await environment.runCli(['erase', '--session', erased])).toBe('Session erased.');
-    expect(JSON.stringify(await selectionOf(id, second))).not.toContain('sfida davvero');
-    expect(await copiesOf(id, 'sfida davvero')).toBe(0);
-  }, 900_000);
+    // A quote the verification accepted through its normalization (punctuation, spaces and case), not only a literal substring.
+    const normalizedSession = await newSession(id);
+    await converse(id, 'Mi serve  PIÙ,   prova tosta!', ask);
+    await newSession(id);
+    const normalized = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote: 'più prova tosta' }))!;
+    expect(await selectionOf(id, normalized)).toMatchObject({ learnerRequest: { status: 'verified', quote: 'più prova tosta' } });
+    expect(await environment.runCli(['erase', '--session', normalizedSession])).toBe('Session erased.');
+    expect(JSON.stringify(await selectionOf(id, normalized))).not.toContain('prova tosta');
+    expect(await copiesOf(id, 'prova tosta')).toBe(0);
+    await answer(id, normalized, { correct: true, difficulty: 'effortful' });
+
+    // A message the exercise return turn delivered: collected before the exercises of the session cascade away.
+    const returnSession = await newSession(id);
+    const returned = (await propose(id, null, 1))!;
+    await answer(id, returned, { correct: true, difficulty: 'easy' });
+    await converse(id, 'Alla fine vorrei un ripasso molto più duro.', ask);
+    // The state a message reaches when it waits through the evaluation: the turn that answers the outcome takes it over, and owns it. The
+    // exercises of the session cascade away together with that turn and its entries.
+    const owned = await database.pool.query(
+      "UPDATE tutor_entries SET turn_id = (SELECT id FROM tutor_turns WHERE exercise_id = $2 LIMIT 1) WHERE project_id = $1 AND author = 'learner' AND text LIKE 'Alla fine%'", [id, returned]);
+    expect(owned.rowCount).toBe(1);
+    await newSession(id);
+    const delivered = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote: 'ripasso molto più duro' }))!;
+    expect(await selectionOf(id, delivered)).toMatchObject({ learnerRequest: { status: 'verified' } });
+    expect(await environment.runCli(['erase', '--session', returnSession])).toBe('Session erased.');
+    expect(JSON.stringify(await selectionOf(id, delivered))).not.toContain('ripasso molto');
+    expect(await copiesOf(id, 'ripasso molto')).toBe(0);
+    await answer(id, delivered, { correct: true, difficulty: 'effortful' });
+
+    // A Tutor reply held past the erase: the erase superseded the turn the reply belongs to, the reply is discarded, and nothing of the
+    // erased words remains with it.
+    const heldSession = await newSession(id);
+    await converse(id, 'Vorrei una prova lunghissima adesso.', ask);
+    await newSession(id);
+    const known = await exerciseCount(id);
+    tutorScript.length = 0;
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' }, learnerRequest: { kind: 'more_challenge', quote: 'prova lunghissima' } } }, ask);
+    const hold = gate();
+    tutorGate = hold.promise;
+    tutorHeld = 0;
+    try {
+      const focus = await focusOf(id);
+      await client.startTutor(id, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion });
+      await eventually(async () => tutorHeld, (held) => held >= 1, 'The Tutor reply was not held.');
+      expect(await environment.runCli(['erase', '--session', heldSession])).toBe('Session erased.');
+    } finally {
+      tutorGate = null;
+      hold.open();
+    }
+    await eventually(async () => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM tutor_turns WHERE project_id=$1 AND status IN ('accepted','running')", [id])).rows[0]!.count), (open) => open === 0, 'The turn did not end.');
+    await eventually(async () => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM provider_attempts WHERE status='sending' AND tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id=$1)", [id])).rows[0]!.count), (sending) => sending === 0, 'The attempt did not end.');
+    expect(await copiesOf(id, 'prova lunghissima')).toBe(0);
+    expect(await exerciseCount(id)).toBe(known);
+  }, 1_200_000);
 
   /** Takes every admitted level 1 item of t1 out of the pool (a retirement is a fact the selection already honours). */
   async function retireLevelOneItems(id: string): Promise<void> {
@@ -611,7 +650,7 @@ describe('E19 policy over the real signals of the trial', () => {
     await holder.query('SELECT pg_advisory_lock($1)', [barrierKey]);
     let released = false;
     const release = async () => { if (!released) { released = true; await holder.query('SELECT pg_advisory_unlock($1)', [barrierKey]); } };
-    const blocked = async () => { await eventually(async () => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted AND objid=$1", [barrierKey])).rows[0]!.count), (count) => count >= 1, 'The probe did not reach its insert.'); };
+    const blocked = async () => { await eventually(async () => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted AND objid=$1 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())", [barrierKey])).rows[0]!.count), (count) => count >= 1, 'The probe did not reach its insert.'); };
     try {
       return await run(release, blocked);
     } finally {
@@ -622,10 +661,14 @@ describe('E19 policy over the real signals of the trial', () => {
     }
   }
 
-  it('saves the decision of a block under the lock of the project, so an erase that runs between its computation and its insert leaves no deleted id behind', async () => {
+  it('saves the decision of a block under the lock of the project, so an erase that runs between its computation and its insert leaves no deleted id behind; a block asked by a Tutor turn no longer current is not kept', async () => {
     const { id, first, second, evidenceIds } = await twoNonPassesThenRequestElsewhere('Blocco e cancellazione concorrente');
     expect(second).not.toBe(first);
     const accountId = (await database.pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1', [id])).rows[0]!.account_id;
+    // A turn that is no longer current asks for the block: the answer is the block, its decision is not kept.
+    const turnId = (await database.pool.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id=$1 AND status='completed' ORDER BY started_at LIMIT 1", [id])).rows[0]!.id;
+    expect(await probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', level: 1, sessionId: second, tutorTurnId: turnId, now: new Date() })).toMatchObject({ available: false, reason: 'persistent_error' });
+    expect(await blocksOf(id)).toEqual([]);
     const probe = () => probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', level: 1, sessionId: second, now: new Date() });
     await withInsertBarrier(async (release, blocked) => {
       const probing = probe();
@@ -633,7 +676,7 @@ describe('E19 policy over the real signals of the trial', () => {
       const erasing = environment.runCli(['erase', '--session', first]);
       // Either the erase is done (it did not wait for the probe) or it waits for the lock the probe holds.
       await eventually(async () => {
-        const waiting = await database.pool.query<{ count: string }>("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query ILIKE '%FOR UPDATE%'");
+        const waiting = await database.pool.query<{ count: string }>("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query ILIKE '%FOR UPDATE%'");
         const settled = await Promise.race([erasing.then(() => true), delay(0).then(() => false)]);
         return settled || Number(waiting.rows[0]!.count) >= 1;
       }, (ready) => ready, 'The erase neither finished nor waited for the lock.');
@@ -645,14 +688,6 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(rows).toHaveLength(1);
     for (const evidenceId of evidenceIds) expect(JSON.stringify(rows)).not.toContain(evidenceId);
     expect(await copiesOf(id, evidenceIds[0]!)).toBe(0);
-  }, 900_000);
-
-  it('does not keep the decision of a block asked by a Tutor turn that is no longer current', async () => {
-    const { id, second } = await twoNonPassesThenRequestElsewhere('Blocco di un turno concluso');
-    const accountId = (await database.pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1', [id])).rows[0]!.account_id;
-    const turnId = (await database.pool.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id=$1 AND status='completed' ORDER BY started_at LIMIT 1", [id])).rows[0]!.id;
-    expect(await probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', level: 1, sessionId: second, tutorTurnId: turnId, now: new Date() })).toMatchObject({ available: false, reason: 'persistent_error' });
-    expect(await blocksOf(id)).toEqual([]);
   }, 900_000);
 
   /** A request is verified against a message of the second session and its preparation is held; the second session is then erased. */
@@ -680,7 +715,7 @@ describe('E19 policy over the real signals of the trial', () => {
   const pendingPreparations = async (id: string) => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM exercise_preparations WHERE project_id=$1 AND status='pending'", [id])).rows[0]!.count);
   const queuedMessages = async (id: string) => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM tutor_entries WHERE project_id=$1 AND author='learner' AND delivery_status='queued'", [id])).rows[0]!.count);
 
-  it('does not carry the erased request into the continuation: the placeholder is no quote, even if a surviving message says the same words', async () => {
+  it('does not carry the erased request into the continuation: the placeholder is no quote, even if a surviving message says the same words; the preparation closes, the queue is freed and nothing is administered', async () => {
     const { id, release } = await requestLostWhilePreparing('Continuazione senza segnaposto', 'Scrivo cancellato su richiesta apposta.');
     try {
       expect(await copiesOf(id, 'qualcosa di più leggero')).toBe(0);
@@ -690,82 +725,17 @@ describe('E19 policy over the real signals of the trial', () => {
     } finally {
       release();
     }
-    await eventually(() => pendingPreparations(id), (pending) => pending === 0, 'The preparation did not settle.');
-    // No request, two non-passes: nothing is administered on the strength of the placeholder.
-    expect(await exerciseCount(id)).toBe(2);
-  }, 900_000);
-
-  it('closes the preparation and frees the queue when the request no longer verifies at the continuation, and administers nothing', async () => {
-    const { id, release } = await requestLostWhilePreparing('Citazione persa in attesa', null);
-    release();
+    // The request no longer verifies at the continuation: the work ends in a terminal state and the queued message is released.
     await eventually(() => pendingPreparations(id), (pending) => pending === 0, 'The preparation stayed pending: the work did not end in a terminal state.');
     await eventually(() => queuedMessages(id), (queued) => queued === 0, 'The queued message was not released.');
     await eventually(async () => (await client.getProject(id)).conversation?.status, (status) => status === 'idle', 'The conversation did not settle.');
+    // No request, two non-passes: nothing is administered on the strength of the placeholder.
     expect(await exerciseCount(id)).toBe(2);
     const failed = await database.pool.query<{ count: string }>("SELECT count(*) FROM work_items WHERE project_id=$1 AND status = 'failed'", [id]);
     expect(Number(failed.rows[0]!.count)).toBe(0);
   }, 900_000);
 
-  it('does not keep in the output of a Tutor reply held past an erase the quote the erase removed', async () => {
-    const { id, sessionId: first } = await newProject('Risposta tardiva');
-    await converse(id, 'Vorrei una sfida davvero più alta.', ask);
-    const second = await newSession(id);
-    expect(second).not.toBe(first);
-    const known = await exerciseCount(id);
-    tutorScript.length = 0;
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' }, learnerRequest: { kind: 'more_challenge', quote: 'sfida davvero più alta' } } }, ask);
-    const hold = gate();
-    tutorGate = hold.promise;
-    tutorHeld = 0;
-    try {
-      const focus = await focusOf(id);
-      await client.startTutor(id, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion });
-      await eventually(async () => tutorHeld, (held) => held >= 1, 'The Tutor reply was not held.');
-      expect(await environment.runCli(['erase', '--session', first])).toBe('Session erased.');
-    } finally {
-      tutorGate = null;
-      hold.open();
-    }
-    // The erase superseded the turn the reply belongs to: the reply is discarded, and nothing of the erased words may remain with it.
-    await eventually(async () => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM tutor_turns WHERE project_id=$1 AND status IN ('accepted','running')", [id])).rows[0]!.count), (open) => open === 0, 'The turn did not end.');
-    await eventually(async () => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM provider_attempts WHERE status='sending' AND tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id=$1)", [id])).rows[0]!.count), (sending) => sending === 0, 'The attempt did not end.');
-    expect(await copiesOf(id, 'sfida davvero')).toBe(0);
-    expect(await exerciseCount(id)).toBe(known);
-  }, 900_000);
-
-  it('I06: lists the choices and the refused ones with their reasons, equal to the single read, under the access rule of the tester view', async () => {
-    const { id } = await newProject('Motivi storici');
-    const first = (await propose(id, null, 1))!;
-    await answer(id, first, { correct: false, difficulty: 'very_hard' });
-    const second = (await propose(id, 'Un altro tentativo.', 1))!;
-    await answer(id, second, { correct: false, difficulty: 'very_hard' });
-    expect(await propose(id, 'Ci provo ancora.', 1)).toBeNull();
-    const path = (suffix: string) => `${environment.baseUrl}/api/projects/${id}/tester/${suffix}`;
-
-    // Nothing without a session, nothing with the view off, nothing for what does not exist.
-    expect((await fetch(path('selections'))).status).toBe(401);
-    expect((await fetch(path(`selections/${first}`))).status).toBe(401);
-    await client.setTesterView({ active: false }).catch(() => undefined);
-    expect((await authenticatedFetch(path('selections'))).status).toBe(403);
-    expect((await authenticatedFetch(path(`selections/${first}`))).status).toBe(403);
-    await enableTesterView();
-    expect((await authenticatedFetch(path(`selections/${crypto.randomUUID()}`))).status).toBe(404);
-    expect((await authenticatedFetch(`${environment.baseUrl}/api/projects/${crypto.randomUUID()}/tester/selections`)).status).toBe(404);
-
-    const view = await eventually(() => client.getTesterSelections(id), (read) => read.blocks.length >= 1, 'The block was not listed.');
-    expect(view.selections.map((choice) => choice.exerciseId)).toEqual([first, second]);
-    expect(view.selections[1]).toMatchObject({ ruleApplied: 'non_pass_keeps_band', learnerRequest: { status: 'none' } });
-    expect(await client.getTesterSelection(id, first)).toEqual(view.selections[0]);
-    const [block] = view.blocks;
-    expect(block).toMatchObject({ ruleApplied: 'persistent_error_blocked', blockedReason: 'persistent_error', learnerRequest: { status: 'none' } });
-    expect(block!.candidateItemId).toBeUndefined();
-    expect(block!.steps.find((step) => step.kind === 'persistent_error')).toMatchObject({ applied: true });
-    expect(block!.steps.map((step) => step.kind)).not.toContain('candidate');
-    expect(JSON.stringify(view)).not.toMatch(/\belo\b|rating/i);
-    for (const step of [...view.selections, ...view.blocks].flatMap((entry) => entry.steps)) expect(step.text.length).toBeGreaterThan(10);
-  }, 900_000);
-
-  it('stores the decision of every block (a persistent error, no new item) as a durable fact, without any administration', async () => {
+  it('stores the decision of every block (a persistent error, no new item) as a durable fact, without any administration; I06: the tester view lists the choices and the refused ones with their reasons, equal to the single read, under its access rule', async () => {
     const { id } = await newProject('Decisioni di blocco');
     const first = (await propose(id, null, 1))!;
     await answer(id, first, { correct: false, difficulty: 'very_hard' });
@@ -779,6 +749,28 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(persistent!.tutor_turn_id).not.toBeNull();
     expect((persistent!.decision.recentEvidenceIds as string[]).length).toBe(2);
     expect(JSON.stringify(persistent!.decision)).not.toMatch(/elo|rating/i);
+
+    // I06: nothing without a session, nothing with the view off, nothing for what does not exist.
+    const path = (suffix: string) => `${environment.baseUrl}/api/projects/${id}/tester/${suffix}`;
+    expect((await fetch(path('selections'))).status).toBe(401);
+    expect((await fetch(path(`selections/${first}`))).status).toBe(401);
+    await client.setTesterView({ active: false }).catch(() => undefined);
+    expect((await authenticatedFetch(path('selections'))).status).toBe(403);
+    expect((await authenticatedFetch(path(`selections/${first}`))).status).toBe(403);
+    await enableTesterView();
+    expect((await authenticatedFetch(path(`selections/${crypto.randomUUID()}`))).status).toBe(404);
+    expect((await authenticatedFetch(`${environment.baseUrl}/api/projects/${crypto.randomUUID()}/tester/selections`)).status).toBe(404);
+    const view = await eventually(() => client.getTesterSelections(id), (read) => read.blocks.length >= 1, 'The block was not listed.');
+    expect(view.selections.map((choice) => choice.exerciseId)).toEqual([first, second]);
+    expect(view.selections[1]).toMatchObject({ ruleApplied: 'non_pass_keeps_band', learnerRequest: { status: 'none' } });
+    expect(await client.getTesterSelection(id, first)).toEqual(view.selections[0]);
+    const [block] = view.blocks;
+    expect(block).toMatchObject({ ruleApplied: 'persistent_error_blocked', blockedReason: 'persistent_error', learnerRequest: { status: 'none' } });
+    expect(block!.candidateItemId).toBeUndefined();
+    expect(block!.steps.find((step) => step.kind === 'persistent_error')).toMatchObject({ applied: true });
+    expect(block!.steps.map((step) => step.kind)).not.toContain('candidate');
+    expect(JSON.stringify(view)).not.toMatch(/\belo\b|rating/i);
+    for (const step of [...view.selections, ...view.blocks].flatMap((entry) => entry.steps)) expect(step.text.length).toBeGreaterThan(10);
 
     // A satisfied target at the hard ceiling with nothing else eligible: «no new item», told apart from an unavailable verification.
     const { id: other } = await newProject('Nessun nuovo esercizio');
@@ -809,7 +801,7 @@ describe('E19 policy over the real signals of the trial', () => {
     const fallback = await selectionOf(id, second);
     expect(fallback).toMatchObject({ requestedBand: 'hard', selectedBand: 'intermediate', availability: 'band_unavailable' });
     expect(fallback.notes).toEqual(['difficulty_band_unavailable', 'verification_unavailable']);
-    await delay(1_000);
+    // The administration requests its preparation in its own commit: none was added with it.
     expect((await preparations(id, 'hard')).length).toBe(queued);
   }, 900_000);
 

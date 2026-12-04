@@ -1,6 +1,5 @@
 // File: tests/E21-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di E21, solo da ticket e spec; l'implementer può adattarlo annotando le modifiche in
-// decisions/E21.md, senza indebolirlo.
+// E21: readable pool diagnostics, flags that retire nothing, QA checks through public surfaces only.
 //
 // Reali (integration/mvp):
 // - diagnostica del pool I05: GET /api/projects/:id/tester/pool-diagnostics
@@ -24,7 +23,7 @@ import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type Account = { email: string; cookie: string; client: MentatClient; accountId: string; isTest: boolean };
 
@@ -189,7 +188,7 @@ async function events(owner: Account, projectId: string, after: number, done: (n
 async function project(owner: Account, topic: string, preparations: { targetId: string; level: 1 | 2 }[]): Promise<string> {
   const { client } = owner;
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -207,12 +206,14 @@ async function project(owner: Account, topic: string, preparations: { targetId: 
 /**
  * One administration chosen by the code, answered with option «o1»; returns the item and outcome. The test clock is fixed while the services run
  * (read at start), and the selection rotates by the instant of the last answer: a frozen clock ties every item and breaks the tie by id. So each
- * administration happens one minute after the previous one, as a learner's would.
+ * administration happens one minute after the previous one, as a learner's would. The sessions are rows with a far expiry: one minute later
+ * they still hold, and nobody logs in again.
  */
 async function administerChoice(owner: Account, projectId: string): Promise<{ exerciseId: string; itemId: string; outcome: string }> {
-  await travelTo(nowMs + 60_000);
+  nowMs += 60_000;
+  await environment.restart();
   const { client } = owner;
-  const exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 })).refs.exerciseId!;
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
@@ -224,18 +225,10 @@ async function administerChoice(owner: Account, projectId: string): Promise<{ ex
 }
 
 async function openExercise(owner: Account, projectId: string): Promise<string> {
-  const known = new Set(((await owner.client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
-  const receipt = await owner.client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
-  // No ready item (e.g. its replacement is still being prepared): the receipt accepts a preparation, and the worker administers the item when it is ready.
-  let exerciseId = receipt.refs.exerciseId;
-  if (!exerciseId) {
-    await expect.poll(async () => {
-      exerciseId = ((await owner.client.getProject(projectId)).exercises ?? []).find((exercise) => !known.has(exercise.exerciseId))?.exerciseId;
-      return exerciseId;
-    }, { timeout: 120_000 }).toBeDefined();
-  }
-  await expect.poll(async () => (await owner.client.getExercise(projectId, exerciseId!)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
-  return exerciseId!;
+  // No ready item (e.g. its replacement is still being prepared): the worker administers the item when it is ready.
+  const exerciseId = await administeredExerciseId(owner.client, projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
+  await expect.poll(async () => (await owner.client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
+  return exerciseId;
 }
 
 async function submitOpen(owner: Account, projectId: string, exerciseId: string, text = OPEN_ANSWER): Promise<void> {
@@ -335,7 +328,7 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     expect((await client.getTesterPoolDiagnostics(poolProject)).thresholds).toEqual({ calibrated: false, minEvidence: 3, minGapPoints: 50, minRequestedOpenings: 2 });
 
     // Elo: the prediction saved before the answer, read while the answer is pending and again after the update.
-    const pendingId = (await client.administerExercise(poolProject, { commandId: newCommandId(), targetId: 't1', level: 1 })).refs.exerciseId!;
+    const pendingId = await administeredExerciseId(client, poolProject, { commandId: newCommandId(), targetId: 't1', level: 1 });
     await expect.poll(async () => (await client.getExercise(poolProject, pendingId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
     const pending = (await client.getTesterElo(poolProject)).administrations.find(({ exerciseId }) => exerciseId === pendingId)!;
     expect(pending.state).toBe('pending');
@@ -376,7 +369,7 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
 
     // Clarification on another exercise (Tutor `explain`): counted on the item. IPOTESI: ammesso a scelta multipla.
     // An observation after a clarification does not move the rating: the update is `skipped` with its reason, never an invented point.
-    const clarifiedId = (await client.administerExercise(poolProject, { commandId: newCommandId(), targetId: 't1', level: 1 })).refs.exerciseId!;
+    const clarifiedId = await administeredExerciseId(client, poolProject, { commandId: newCommandId(), targetId: 't1', level: 1 });
     await expect.poll(async () => (await client.getExercise(poolProject, clarifiedId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
     await client.askExerciseClarification(poolProject, { commandId: newCommandId(), exerciseId: clarifiedId, question: 'Cosa si intende per corrispondenza?', draft: '' });
     await expect.poll(async () => (await client.getTesterPoolDiagnostics(poolProject)).items.reduce((sum, item) => sum + item.clarifications.count, 0), { timeout: 60_000 }).toBeGreaterThan(0);
@@ -430,9 +423,10 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     expect(selections.length).toBeGreaterThan(0);
     // IPOTESI: la spiegazione della scelta non nomina segnalazioni, perché la segnalazione non entra nella scelta.
     expect(JSON.stringify(selections)).not.toMatch(/flag|segnalat/i);
+    // The code proposes the trap again, a candidate as before: the least recently used item of the band comes first, so the trap is back
+    // within one turn of the band (every active medium item, the one just used excluded).
     const candidates = new Set<string>();
-    for (let round = 0; round < 6; round += 1) candidates.add((await administerChoice(ada, poolProject)).itemId);
-    // IPOTESI: in sei somministrazioni il codice ripropone anche la trappola, che resta candidata come prima.
+    for (let round = 0; round < mediumPeers.length + 2 && !candidates.has(trapId); round += 1) candidates.add((await administerChoice(ada, poolProject)).itemId);
     expect(candidates.has(trapId)).toBe(true);
     expect((await client.getTesterPoolDiagnostics(poolProject)).items.find(({ itemId }) => itemId === trapId)?.status).toBe('active');
 

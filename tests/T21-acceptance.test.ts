@@ -1,5 +1,4 @@
 // File: tests/T21-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di T21; l'implementer può adattarlo annotando le modifiche, senza indebolirlo.
 // Già coperto da V05 e non ripetuto: ask/explain/artifact fra le prove senza nuove prove né valutazioni, `exercise` e `next` del
 // Tutor respinti (V05-acceptance test 1), cambio nodo con «Passiamo al prossimo nodo» (V05-review-help).
 // Qui: silenzio e chiarimento isolato durante la prova, richiesta esplicita di studiare, ripresa dopo un riavvio con gli stessi ID,
@@ -11,12 +10,17 @@
 //   (nodeId = nodo della sessione di review, access 'learner_request');
 // - la review sospesa si riapre con start_review (reopenReview): stessi refs.sessionId e refs.reviewId, nessuna nuova somministrazione;
 // - askExerciseClarification su una prova di review funziona come in studio (E11/T11): un solo `explain`, fuori dalla conversazione.
+// Inoltre: una review riaperta da altrove riprende come ogni sessione (separatore, passo proposto
+// prima della pausa scartato, messaggi rimasti in coda letti da un solo turno ordinario, nessuna apertura del Tutor), e i fatti di una
+// review scritti prima di T21 (riaperta senza ripresa) restano leggibili nello snapshot, nella cronologia e nel replay SSE.
+// Un solo ambiente: i progetti di tutti i test si preparano insieme e un solo riavvio li porta a scadenza; ogni test usa il proprio.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ExerciseView, ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createDatabase } from '../packages/db/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ScriptedTool = { name: string; args: object };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -34,6 +38,9 @@ const TARGET_IDS = ['t1', 't2'];
 const performanceId = crypto.randomUUID();
 const tutorScript: ScriptedTool[] = [];
 const tutorToolCalls: string[] = [];
+const tutorInputs: string[] = [];
+// Open by default; a test closes it to keep a Tutor turn running.
+let tutorGate: Promise<void> = Promise.resolve();
 
 let now = new Date('2026-11-17T10:00:00.000Z');
 let environment: TestEnvironment | undefined;
@@ -66,11 +73,13 @@ const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
-  request.on('end', () => {
+  request.on('end', async () => {
     const input = JSON.parse(body) as ProviderInput;
     let name = input.tools[0]!.function.name;
     let output: unknown;
     if (input.model === 'tutor') {
+      tutorInputs.push(JSON.stringify(input.messages));
+      await tutorGate;
       const next = tutorScript.shift() ?? tutorExplain();
       name = next.name;
       output = next.args;
@@ -198,23 +207,38 @@ async function nextReview(projectId: string, sessionId: string): Promise<Exercis
   return exercise!;
 }
 
+/**
+ * Waits until `read` returns a value `accepted` takes, or throws after `timeout` ms. Used instead of `expect.poll` on every path the
+ * `beforeAll` reaches: vitest refuses `expect.poll` outside a test.
+ */
+async function until<T>(what: string, read: () => Promise<T>, accepted: (value: T) => boolean, timeout = 60_000): Promise<T> {
+  const deadline = Date.now() + timeout;
+  let last: T | undefined;
+  while (Date.now() < deadline) {
+    last = await read();
+    if (accepted(last)) return last;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`Timed out after ${timeout} ms waiting for ${what}; last value: ${JSON.stringify(last)}`);
+}
+
 async function submitAnswer(projectId: string, exerciseId: string, correct: boolean): Promise<void> {
   await client.submitExerciseAnswer(projectId, {
     commandId: newCommandId(), exerciseId,
     answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: correct ? 'LEFT JOIN' : 'INNER JOIN' }] } },
   });
-  await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('difficulty_pending');
+  await until('the exercise to ask its difficulty', async () => (await client.getExercise(projectId, exerciseId)).phase, (phase) => phase === 'difficulty_pending');
 }
 
 async function closeDifficulty(projectId: string, exerciseId: string): Promise<void> {
   await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
-  await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
+  await until('the exercise to be evaluated', async () => (await client.getExercise(projectId, exerciseId)).phase, (phase) => phase === 'evaluated');
 }
 
 async function answerExercise(projectId: string, exerciseId: string, correct: boolean): Promise<void> {
   await submitAnswer(projectId, exerciseId, correct);
   await closeDifficulty(projectId, exerciseId);
-  await expect.poll(async () => (await client.getProject(projectId)).conversation?.status ?? 'idle').toBe('idle');
+  await until('the conversation to be idle', async () => (await client.getProject(projectId)).conversation?.status ?? 'idle', (status) => status === 'idle');
 }
 
 async function tutorTurn(projectId: string, sessionId: string, text: string, script: readonly ScriptedTool[]): Promise<ProjectSnapshot> {
@@ -229,31 +253,29 @@ async function tutorTurn(projectId: string, sessionId: string, text: string, scr
   return client.getProject(projectId);
 }
 
-async function projectWithDueReviews(topic: string): Promise<string> {
+/** A project whose two targets are learned today, with one more ready item per target; `travel` then makes them due. */
+async function projectToReview(topic: string): Promise<string> {
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await until('the project to be ready', async () => (await client.getProject(projectId)).status, (status) => status === 'ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
+  await until('the roadmap to be proposed', async () => (await client.getProject(projectId)).roadmap?.status, (status) => status === 'proposed');
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version! });
-  await expect.poll(async () => {
+  await until('the pool preparations to settle', async () => {
     const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
     return preparations.length > 0 && preparations.every((entry) => entry.status !== 'pending');
-  }, { timeout: 120_000 }).toBe(true);
+  }, (settled) => settled, 120_000);
   // A second ready item per target, so that each review finds one besides the item the target was learned with.
   const preparations = await Promise.all(TARGET_IDS.map((targetId) => client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 })));
-  await expect.poll(async () => {
+  await until('the second items to be admitted', async () => {
     const snapshot = await client.getProject(projectId);
     return preparations.every(({ workId }) => snapshot.exercisePreparations?.some((entry) => entry.workId === workId && entry.status === 'admitted'));
-  }, { timeout: 120_000 }).toBe(true);
+  }, (admitted) => admitted, 120_000);
   for (const targetId of TARGET_IDS) {
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-    await expect.poll(async () => (await client.getExercise(projectId, receipt.refs.exerciseId!)).phase).toBe('awaiting_answer');
-    await answerExercise(projectId, receipt.refs.exerciseId!, true);
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
+    await until('the exercise to await its answer', async () => (await client.getExercise(projectId, exerciseId)).phase, (phase) => phase === 'awaiting_answer');
+    await answerExercise(projectId, exerciseId, true);
   }
-  await travel(10);
-  const due = planItems(await reviewPlan(), projectId).map(({ targetId }) => targetId);
-  for (const targetId of TARGET_IDS) expect(due).toContain(targetId);
   return projectId;
 }
 
@@ -267,6 +289,8 @@ async function travel(days: number): Promise<void> {
 }
 
 describe('T21 acceptance: durante la review il codice tiene prove, avanzamento e passaggi di sessione', () => {
+  const projects = { study: '', resume: '', queued: '' };
+
   beforeAll(async () => {
     server = provider;
     server.listen(0, '127.0.0.1');
@@ -274,14 +298,7 @@ describe('T21 acceptance: durante la review il codice tiene prove, avanzamento e
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Controlled provider did not bind.');
     providerUrl = `http://127.0.0.1:${address.port}/v1`;
-  });
 
-  beforeEach(async () => {
-    cookie = '';
-    generated = 0;
-    tutorScript.length = 0;
-    tutorToolCalls.length = 0;
-    now = new Date('2026-11-17T10:00:00.000Z');
     // The days travelled make recalls due; they are not a return after a pause (V07), so this instance's pause is beyond them.
     environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => new Date(now) }, limits: { significantPauseHours: 24 * 3650 } });
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
@@ -298,23 +315,37 @@ describe('T21 acceptance: durante la review il codice tiene prove, avanzamento e
     for (const disclosure of await client.getProviderDisclosures()) {
       await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
     }
-  }, 180_000);
 
-  afterEach(async () => {
-    await environment?.close();
-    environment = undefined;
-  }, 60_000);
+    [projects.study, projects.resume, projects.queued] = await Promise.all([
+      projectToReview('Prove e studio'), projectToReview('Ripresa della review'), projectToReview('Ripresa con messaggi in coda'),
+    ]);
+    await travel(10);
+    const plan = await reviewPlan();
+    for (const projectId of Object.values(projects)) {
+      const due = planItems(plan, projectId).map(({ targetId }) => targetId);
+      for (const targetId of TARGET_IDS) expect(due).toContain(targetId);
+    }
+  }, 600_000);
+
+  beforeEach(() => {
+    tutorScript.length = 0;
+    tutorToolCalls.length = 0;
+    tutorInputs.length = 0;
+    tutorGate = Promise.resolve();
+  });
 
   afterAll(async () => {
+    await environment?.close();
+    environment = undefined;
     if (server?.listening) {
       const closed = once(server, 'close');
       server.close();
       await closed;
     }
-  });
+  }, 60_000);
 
   it('durante la prova il Tutor tace e il chiarimento resta isolato; la richiesta di studiare passa allo studio senza completare le review residue', async () => {
-    const projectId = await projectWithDueReviews('Prove e studio');
+    const projectId = projects.study;
     const callsBeforeStart = tutorToolCalls.length;
     const { sessionId, reviewId } = await startReview(projectId);
     const planAtStart = await reviewPlan();
@@ -378,7 +409,7 @@ describe('T21 acceptance: durante la review il codice tiene prove, avanzamento e
   }, 600_000);
 
   it('lasciata per studiare con una difficoltà in sospeso, la review riprende dopo un riavvio con gli stessi ID e senza nuova somministrazione', async () => {
-    const projectId = await projectWithDueReviews('Ripresa della review');
+    const projectId = projects.resume;
     const { sessionId, reviewId } = await startReview(projectId);
     const first = await openReviewExercise(projectId, sessionId);
     await answerExercise(projectId, first.exerciseId, false);
@@ -422,5 +453,85 @@ describe('T21 acceptance: durante la review il codice tiene prove, avanzamento e
     const open = (await client.getProject(projectId)).review!;
     await client.nextReview(projectId, { commandId: newCommandId(), reviewId, expectedVersion: open.version });
     expect((await client.getProject(projectId)).review).toMatchObject({ reviewId, status: 'completed', endReason: 'plan_completed' });
+  }, 600_000);
+
+  it('reopened, the review shows its separator, reads the message left queued with one turn, drops the step proposed before the break and stays silent', async () => {
+    const projectId = projects.queued;
+    const database = createDatabase(environment!.databaseUrl);
+    const turnCount = 'SELECT count(*)::int AS count FROM tutor_turns WHERE session_id = $1';
+    try {
+      const { sessionId, reviewId } = await startReview(projectId);
+      const first = await openReviewExercise(projectId, sessionId);
+      await answerExercise(projectId, first.exerciseId, true);
+      const reviewNode = (await client.getProject(projectId)).focus.sessions.find((session) => session.sessionId === sessionId)!.nodeId;
+
+      // A Tutor turn held at the provider, a second message queued behind it, then the learner goes to study.
+      const gate = Promise.withResolvers<void>();
+      tutorGate = gate.promise;
+      tutorScript.push(tutorExplain('Risposta arrivata dopo la partenza del learner.'), tutorExplain('La LEFT JOIN tiene anche le righe senza corrispondenza.'));
+      const asking = await client.getProject(projectId);
+      await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: asking.focus.activationVersion, text: 'Perché proprio la LEFT JOIN?' });
+      await expect.poll(() => tutorInputs.length, { timeout: 60_000 }).toBe(1);
+      const queued = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: asking.focus.activationVersion, text: 'E se la tabella di destra è vuota?' });
+      expect((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)).toMatchObject({ delivery: 'queued' });
+      const leaving = await client.getProject(projectId);
+      const away = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: leaving.focus.activationVersion, nodeId: reviewNode, access: 'learner_request' });
+      gate.resolve();
+      await expect.poll(() => tutorToolCalls.length, { timeout: 60_000 }).toBe(1);
+
+      // Back to the review: the same session and review, its separator, the queued message read by one ordinary turn.
+      const beforeReturn = await client.getProject(projectId);
+      const reopened = await client.startReview(projectId, { commandId: newCommandId(), expectedPlanVersion: (await reviewPlan()).version });
+      expect(reopened.refs).toMatchObject({ sessionId, reviewId });
+      await waitForEvent(projectId, beforeReturn.asOfSeq, 'session_switched');
+      await expect.poll(async () => {
+        const conversation = (await client.getProject(projectId)).conversation;
+        return conversation?.sessionId === sessionId && conversation.status === 'idle' && conversation.entries.some((entry) => entry.text === 'La LEFT JOIN tiene anche le righe senza corrispondenza.');
+      }, { timeout: 60_000 }).toBe(true);
+      const resumed = (await client.getProject(projectId)).conversation!;
+      expect(resumed.resumptions).toHaveLength(1);
+      expect(resumed.entries.find((entry) => entry.entryId === queued.refs.entryId)).toMatchObject({ delivery: 'delivered' });
+      expect(resumed.entries.some((entry) => entry.text === 'Risposta arrivata dopo la partenza del learner.')).toBe(false);
+      expect(tutorToolCalls).toHaveLength(2);
+      expect(tutorInputs[1]).toContain('E se la tabella di destra è vuota?');
+      expect(exercisesInSession(await client.getProject(projectId), sessionId).map((entry) => entry.exerciseId)).toEqual([first.exerciseId]);
+
+      // The request to study proposes the choice; once the learner has gone and come back, that step is no longer proposed and no Tutor
+      // turn opens the review again.
+      const asked = await client.getProject(projectId);
+      const request = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: asked.focus.activationVersion, text: 'Voglio studiare questo nodo' });
+      await expect.poll(async () => {
+        const snapshot = await client.getProject(projectId);
+        return snapshot.asOfSeq > request.seq && snapshot.conversation?.status === 'idle' ? snapshot.conversation.nextStep?.proposal.kind ?? null : null;
+      }, { timeout: 60_000 }).toBe('choose_node');
+      expect(tutorToolCalls).toHaveLength(2);
+      const proposed = await client.getProject(projectId);
+      await client.nextNode(projectId, { commandId: newCommandId(), expectedActivationVersion: proposed.focus.activationVersion });
+      await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: proposed.focus.activationVersion, nodeId: reviewNode, sessionId: away.refs.sessionId! });
+      expect((await client.getProject(projectId)).focus.activeSessionId).toBe(away.refs.sessionId);
+      const turnsBeforeReturn = (await database.pool.query<{ count: number }>(turnCount, [sessionId])).rows[0]!.count;
+      await client.startReview(projectId, { commandId: newCommandId(), expectedPlanVersion: (await reviewPlan()).version });
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.sessionId ?? null).toBe(sessionId);
+      const back = await client.getProject(projectId);
+      expect(back.conversation).toMatchObject({ status: 'idle' });
+      expect(back.conversation?.nextStep).toBeUndefined();
+      expect(back.conversation?.resumptions).toHaveLength(2);
+      expect((await database.pool.query<{ count: number }>(turnCount, [sessionId])).rows[0]!.count).toBe(turnsBeforeReturn);
+      expect(back.review).toMatchObject({ reviewId, sessionId, status: 'started', endReason: null });
+      expect(back.review!.items.filter((item) => item.state === 'pending')).toHaveLength(1);
+
+      // A review reopened before T21 has no resumption: its conversation, the history and the SSE replay stay readable.
+      const removed = await database.pool.query('DELETE FROM tutor_resumptions WHERE session_id = $1', [sessionId]);
+      expect(removed.rowCount).toBe(2);
+      const legacy = await client.getProject(projectId);
+      expect(legacy.conversation).toMatchObject({ sessionId, status: 'idle' });
+      expect(legacy.conversation?.resumptions).toBeUndefined();
+      const events = await allEvents(projectId);
+      expect(events.filter((event) => event.type === 'session_switched' && event.refs.sessionId === sessionId)).toHaveLength(3);
+      expect(events.some((event) => event.type === 'next_step_proposed' && event.refs.sessionId === sessionId)).toBe(true);
+      expect(await waitForEvent(projectId, 0, 'next_step_proposed')).toContain(`"sessionId":"${sessionId}"`);
+    } finally {
+      await database.pool.end();
+    }
   }, 600_000);
 });

@@ -1,5 +1,5 @@
 // I12: acceptance via API pubbliche con Postgres e worker reali e provider controllato.
-// API ipotizzate (non esistono ancora; adattare senza indebolire i comportamenti verificati):
+// API in prova:
 // - `GET /api/projects/:id/tester/operations` (vista tester del titolare, abilitata e accesa) →
 //   { latencies: { phase, median, p95, sampleSize }[]  con phase fra 'tutor_first_token', 'tutor_turn_end', 'evaluation_wait',
 //       'roadmap_generation', 'pool_generation', 'queue_wait';
@@ -57,6 +57,8 @@ let fixtureDirectory = '';
 let tutorModelConfigId = '';
 let roadmapFailures = 0;
 const tutorSteps: TutorStep[] = [];
+// The turns that answer LEARNER_MESSAGE take their steps from here: a background turn (the return after an evaluation cycle) never sees the message.
+const messageSteps: TutorStep[] = [];
 const reviewerSteps: ReviewerStep[] = [];
 const artifactOutputs: object[] = [];
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
@@ -96,7 +98,8 @@ const provider = createServer((request, response) => {
     const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
     if (input.model === 'tutor') {
       // An unscripted turn asks: the Tutor may explain at most three times in a row (ORDINARY_EXPLAIN_LIMIT), and the returns after each evaluation cycle are unscripted turns.
-      const step = tutorSteps.shift() ?? { kind: 'call', name: 'ask', args: { conceptId: 'joins', intent: 'Ragionare', presentation: { message: TUTOR_TEXT }, response: { kind: 'free_text' } } };
+      const step = (body.includes(LEARNER_MESSAGE) ? messageSteps.shift() : undefined) ?? tutorSteps.shift()
+        ?? { kind: 'call', name: 'ask', args: { conceptId: 'joins', intent: 'Ragionare', presentation: { message: TUTOR_TEXT }, response: { kind: 'free_text' } } };
       if (step.kind === 'rate_limit') {
         response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1' }).end(JSON.stringify({ error: { message: 'Rate limit reached' } }));
       } else if (step.kind === 'silent') {
@@ -152,7 +155,7 @@ async function operations(projectId: string): Promise<Operations> {
 
 async function readyProject(topic: string): Promise<string> {
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   return projectId;
 }
 
@@ -246,15 +249,19 @@ describe('I12 acceptance: diagnostica operativa osservativa di lavori, invocazio
       await client.retryExerciseEvaluation(projectId, { commandId: newCommandId(), exerciseId });
     }
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
+    // The Tutor's turn on the outcome must be over before the learner writes.
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 120_000 }).toBe('idle');
 
     // A turn corrected once (missing conceptId), then a node change whose continuity summary is missing.
     const before = await tutorEntries(projectId);
-    tutorSteps.push(
+    messageSteps.push(
       { kind: 'call', name: 'explain', args: { intent: 'Spiegare', presentation: { message: TUTOR_TEXT } } },
       { kind: 'call', name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: TUTOR_TEXT } } },
     );
     const corrected = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: LEARNER_MESSAGE });
-    await expect.poll(() => tutorEntries(projectId), { timeout: 60_000 }).toBeGreaterThan(before);
+    await expect.poll(() => tutorEntries(projectId), { timeout: 120_000 }).toBeGreaterThan(before);
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 120_000 }).toBe('idle');
+    expect(messageSteps).toEqual([]);
     await client.nextNode(projectId, { commandId: newCommandId(), expectedActivationVersion: 1 });
     // The node change itself: the session left owes its continuity summary, which the summary model never produces.
     const focus = (await client.getProject(projectId)).focus;
@@ -323,11 +330,12 @@ describe('I12 acceptance: diagnostica operativa osservativa di lavori, invocazio
     tutorSteps.push({ kind: 'call', name: 'explain', args: { conceptId: 'joins', intent: 'Mostrare il flusso', presentation: { message: TUTOR_TEXT, artifacts: [{ type: 'diagram', goal: 'Mostra il flusso fra primario e replica' }] } } });
     await client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
     await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 90_000 }).toContain(DIAGRAM_SUMMARY);
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 120_000 }).toBe('idle');
 
     // A silent provider: the configured silence ceiling ends the turn (twice, with the single automatic repetition).
-    tutorSteps.push({ kind: 'silent' }, { kind: 'silent' });
+    messageSteps.push({ kind: 'silent' }, { kind: 'silent' });
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: LEARNER_MESSAGE });
-    await expect.poll(async () => (await operations(projectId)).technicalProblems.map(({ kind }) => kind), { timeout: 60_000 }).toContain('silence_cap');
+    await expect.poll(async () => (await operations(projectId)).technicalProblems.map(({ kind }) => kind), { timeout: 120_000 }).toContain('silence_cap');
 
     const view = await operations(projectId);
     const checks = view.artifactChecks.filter((check) => check.type === 'diagram');

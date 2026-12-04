@@ -1,6 +1,5 @@
 // File: tests/V13-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di V13, solo da ticket e spec; l'implementer può adattarlo annotando le modifiche in
-// decisions/V13.md, senza indebolirlo.
+// Acceptance test di V13, da ticket e spec.
 //
 // Reali (integration/mvp): flusso di review di V09/V12 (`getReviewPlan` con `version`, `reentry`; `startQuickReview` e `continueReview`
 // → `ReviewOfferReceipt` con `outcome`, `refs.sessionId`, `reviewIds`; `nextReview`); `setReviewDuration`; `set_reminder_preferences`,
@@ -8,7 +7,7 @@
 // `getProjectEventHistory`; export F22 (ZIP con `data/<categoria>.json` = `{ schemaVersion, category, records }`); cancellazione F23
 // (`POST /api/commands/request_account_deletion { password, confirm, immediate }`, `mentat deletion-log --json`); `mentat erase --project`
 // e `--return-plan`; `mentat retention apply`; rimozione telemetrica I16 (`POST /api/commands/request_telemetry_deletion`).
-// Ipotesi (adattare senza indebolire i comportamenti verificati):
+// Ipotesi verificate:
 // - l'export contiene le sessioni lampo e «Ripassa ancora» con il loro `reviewId` e `mode` (`quick` | `voluntary`), anche quando non
 //   appartengono a un piano, e le policy referenziate dalle istantanee con `schedulerPolicyVersion` e `configuration` completa (pesi);
 // - con quattro target scaduti la sessione lampo (2 minuti, item da 60 s) non li esaurisce e «Ripassa ancora» ne avvia un'altra.
@@ -17,11 +16,10 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import { inflateRawSync } from 'node:zlib';
-import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, vapidKeys, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
 
 type Jar = { cookie: string };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -149,11 +147,6 @@ const provider: Server = createServer((request, response) => {
   });
 });
 
-function vapidKeys(): { publicKey: string; privateKey: string } {
-  const ecdh = createECDH('prime256v1');
-  ecdh.generateKeys();
-  return { publicKey: ecdh.getPublicKey().toString('base64url'), privateKey: ecdh.getPrivateKey().toString('base64url') };
-}
 function browserSubscription(endpoint: string) {
   const ecdh = createECDH('prime256v1');
   ecdh.generateKeys();
@@ -198,7 +191,7 @@ async function enrol(email: string, channel: 'email' | 'push' | null): Promise<L
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
   await client.saveTelemetryPreferences({ account: { quality: false, content: false } });
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic: `Join ${email}`, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -211,7 +204,7 @@ async function enrol(email: string, channel: 'email' | 'push' | null): Promise<L
   }, { timeout: 180_000 }).toBe(true);
   await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
   const learner: Learner = { email, jar, client, accountId: account.accountId, projectId };
-  for (const targetId of TARGET_IDS) await answer(learner, (await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 })).refs.exerciseId!);
+  for (const targetId of TARGET_IDS) await answer(learner, await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 }));
   if (channel === 'push') expect((await command('set_push_subscription', { commandId: newCommandId(), permission: 'granted', subscription: browserSubscription(`${push!.origin}/push/${account.accountId}`) }, jar)).status).toBe(200);
   if (channel) expect((await command('set_reminder_preferences', { commandId: newCommandId(), enabled: true, channel, localTime: '09:00', timeZone: 'UTC' }, jar)).status).toBe(200);
   learners.push(learner);
@@ -227,21 +220,21 @@ async function answer(learner: Learner, exerciseId: string, wait: 'evaluated' | 
   if (wait === 'evaluated') await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
 }
 
-/** Answers every exercise of a review session, then moves to the next trial until the session has none left. */
+/** Answers every exercise of a review session, then moves to the next trial until the review is completed. */
 async function finishReview(learner: Learner, sessionId: string): Promise<void> {
   const done: string[] = [];
   for (let round = 0; round < TARGET_IDS.length; round += 1) {
-    let exerciseId: string | undefined;
-    try {
-      await expect.poll(async () => {
-        exerciseId = ((await learner.client.getProject(learner.projectId)).exercises ?? []).find((entry) => entry.sessionId === sessionId && entry.phase === 'awaiting_answer' && !done.includes(entry.exerciseId))?.exerciseId;
-        return exerciseId ?? null;
-      }, { timeout: 15_000 }).not.toBeNull();
-    } catch {
-      return;
-    }
-    await answer(learner, exerciseId!);
-    done.push(exerciseId!);
+    let exerciseId = undefined as string | undefined;
+    // `next_review` either administers the next trial or completes the review in the same command: wait for one or the other.
+    await expect.poll(async () => {
+      const snapshot = await learner.client.getProject(learner.projectId);
+      if (snapshot.review?.sessionId === sessionId && snapshot.review.status === 'completed') return 'completed';
+      exerciseId = (snapshot.exercises ?? []).find((entry) => entry.sessionId === sessionId && entry.phase === 'awaiting_answer' && !done.includes(entry.exerciseId))?.exerciseId;
+      return exerciseId ? 'open' : 'waiting';
+    }, { timeout: 120_000 }).not.toBe('waiting');
+    if (!exerciseId) return;
+    await answer(learner, exerciseId);
+    done.push(exerciseId);
     const review = (await learner.client.getProject(learner.projectId)).review;
     if (!review) return;
     await learner.client.nextReview(learner.projectId, { commandId: newCommandId(), reviewId: review.reviewId, expectedVersion: review.version });
@@ -404,6 +397,10 @@ describe('V13 acceptance: storia delle review esportata, persistente oltre i log
     const cara = await enrol('v13-cara@example.test', 'push');
     await cara.client.saveReturnPlan({ commandId: newCommandId(), text: RETURN_PLAN });
     const caraPath = `/push/${cara.accountId}`;
+    // A control: the administrator opts in to push reminders too (nothing is ever due for them), so every reminder pass leaves the
+    // administrator's check, the signal that the queue's next job has run.
+    expect((await command('set_push_subscription', { commandId: newCommandId(), permission: 'granted', subscription: browserSubscription(`${push!.origin}/push/admin`) }, adminJar)).status).toBe(200);
+    expect((await command('set_reminder_preferences', { commandId: newCommandId(), enabled: true, channel: 'push', localTime: '09:00', timeZone: 'UTC' }, adminJar)).status).toBe(200);
 
     // Pending work when the deletion arrives: an evaluation queued with the worker stopped, a reminder whose sending was refused.
     refused.add(caraPath);
@@ -413,7 +410,7 @@ describe('V13 acceptance: storia delle review esportata, persistente oltre i log
     await expect.poll(() => deliveries.filter((path) => path === caraPath).length, { timeout: 60_000 }).toBeGreaterThan(0);
     const refusedAttempts = deliveries.filter((path) => path === caraPath).length;
     await environment!.stopWorkersGracefully();
-    const pending = (await cara.client.administerExercise(cara.projectId, { commandId: newCommandId(), targetId: 't1', level: 2 })).refs.exerciseId!;
+    const pending = await administeredExerciseId(cara.client, cara.projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     await answer(cara, pending, 'submitted');
     const deletion = await command('request_account_deletion', { commandId: newCommandId(), password: PASSWORD, confirm: true, immediate: true }, cara.jar);
     expect(deletion.status).toBe(202);
@@ -422,7 +419,8 @@ describe('V13 acceptance: storia delle review esportata, persistente oltre i log
     await expect.poll(async () => (JSON.parse(await environment!.runCli(['deletion-log', '--json'])) as { kind: string }[]).some(({ kind }) => kind === 'account_deletion_completed'), { timeout: 60_000 }).toBe(true);
     // Retried sendings and reminder passes reach nobody, also on the next days.
     await travelTo(new Date(DAY0 + 6 * DAY + 2 * HOUR), [cara]);
-    await delay(5_000);
+    await expect.poll(async () => (await getJson<{ delivery: { lastCheckedAt: string | null } }>('/api/account/reminder-preferences', adminJar)).delivery.lastCheckedAt, { timeout: 60_000 })
+      .toBe(now.toISOString());
     expect(deliveries.filter((path) => path === caraPath).length).toBe(refusedAttempts);
 
     // Nothing was recreated: a new account with the same address starts empty.

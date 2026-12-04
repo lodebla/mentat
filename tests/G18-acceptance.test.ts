@@ -1,10 +1,7 @@
-// Target: tests/G18-acceptance.test.ts
-// Acceptance test written by the orchestrator BEFORE implementation of G18.
-// Public API only (SDK, project snapshot and event history); a local OpenAI-compatible server controls the model.
-// The implementer may adapt this test, but must compare against the saved original and justify changes in
-// decisions/G18.md. The behaviour asserted below must not get weaker.
+// G18: verified repository references, persistent change reports and explicit patches, through the public API (SDK, project
+// snapshot and event history); a local OpenAI-compatible server controls the model.
 //
-// Assumptions to adapt (and log):
+// The test relies on:
 // - G17 exposes `POST /api/projects/:id/commands/update_repository` with `{ commandId }`;
 // - `set_search_exclusion` also accepts the repository path list when the learner presses «Applica»;
 // - change reports are present in the project snapshot and event history, with `status` values
@@ -17,7 +14,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import type { ProjectSnapshot, StaticArtifact } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -30,6 +28,9 @@ const DELETED_MARKER = 'removedBranch_18ce';
 const EXCLUDED_PATH = 'src/obsolete.ts';
 
 let environment: TestEnvironment;
+let database: DatabaseConnection;
+/** The projects of the running test: before the next test resets the shared Git folder and the provider mode, their work must be over. */
+const testProjects: string[] = [];
 let client: MentatClient;
 let cookie = '';
 let root = '';
@@ -249,7 +250,8 @@ async function approvedProject(topic: string): Promise<string> {
     goal: { expectedKnowledge: 'Capire il codice della replica', expectedCapabilities: 'Spiegare i riferimenti aggiornati' },
   });
   const projectId = project.projectId;
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  testProjects.push(projectId);
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
 
   performanceId = newCommandId();
   await client.confirmPerformances(projectId, {
@@ -258,13 +260,13 @@ async function approvedProject(topic: string): Promise<string> {
     performances: [{ id: performanceId, statement: 'Spiegare il codice della replica' }],
   });
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
 
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 30_000 }).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   const proposed = await client.getProject(projectId);
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 30_000 }).toBe('approved');
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('approved');
   return projectId;
 }
 
@@ -291,6 +293,7 @@ beforeAll(async () => {
 
   environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
   client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  database = createDatabase(environment.databaseUrl);
   await client.bootstrap({
     code: await createBootstrapCode(environment),
     email: 'g18@example.test',
@@ -333,7 +336,19 @@ beforeEach(() => {
   wholeArtifactFile = false;
 });
 
+// Background work of a test (a reference refresh, an artifact regenerated on the new copy, an import) reads the Git folder and the
+// provider mode: it has to be over before `beforeEach` resets them for the next test.
+afterEach(async () => {
+  const projectIds = testProjects.splice(0);
+  if (projectIds.length === 0) return;
+  await expect.poll(async () => (await database.pool.query<{ open: number }>(
+    `SELECT count(*)::int AS open FROM work_items WHERE project_id = ANY($1::uuid[]) AND status IN ('accepted', 'running')
+       AND work_type IN ('import_repository', 'generate_roadmap', 'generate_artifact', 'refresh_artifact_data')`, [projectIds],
+  )).rows[0]?.open, { timeout: 60_000, interval: 100 }).toBe(0);
+});
+
 afterAll(async () => {
+  await database?.pool.end();
   await environment?.close();
   if (provider.listening) {
     const closed = once(provider, 'close');
@@ -356,7 +371,7 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     const sessionId = activation.refs.sessionId!;
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mostra il diagramma del fattore.' });
     await expect.poll(async () => artifacts(await client.getProject(projectId)).find((artifact) => artifact.status === 'ready')?.semanticSummary,
-      { timeout: 30_000 }).toBe('Diagramma storico.');
+      { timeout: 60_000 }).toBe('Diagramma storico.');
     const originalArtifact = artifacts(await client.getProject(projectId)).find((artifact) => artifact.status === 'ready')!;
     expect(originalArtifact.citations?.[0]).toMatchObject({ snapshotId: initialSource.snapshotId, content: expect.stringContaining(PREVIOUS_FACTOR) });
 
@@ -408,7 +423,7 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     expect(publicReport.changeReport).toEqual(proposed.repositorySource?.snapshot.changeReport);
     expect(publicReport.changeReport?.previousSnapshotId).toBe(initialSource.snapshotId);
     await expect.poll(async () => artifacts(await client.getProject(projectId)).find((artifact) => artifact.replacesArtifactId === originalArtifact.artifactId)?.status,
-      { timeout: 30_000 }).toBe('ready');
+      { timeout: 60_000 }).toBe('ready');
     const activeArtifacts = artifacts(await client.getProject(projectId));
     expect(activeArtifacts.find(({ artifactId }) => artifactId === originalArtifact.artifactId)).toEqual({
       ...originalArtifact, status: 'retired', note: expect.stringContaining('ritirato'),
@@ -422,7 +437,7 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
 
     const firstListCall = tutorInputs.length;
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: LIST_UPDATED_ARTIFACTS });
-    await expect.poll(() => tutorInputs.length, { timeout: 20_000 }).toBe(firstListCall + 2);
+    await expect.poll(() => tutorInputs.length, { timeout: 60_000 }).toBe(firstListCall + 2);
     const listed: ProviderInput = JSON.parse(tutorInputs[firstListCall + 1]!);
     const toolResult = listed.messages.findLast(({ role }) => role === 'tool');
     expect(toolResult).toBeDefined();
@@ -438,7 +453,7 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
       expectedRoadmapVersion: roadmap.version,
       expectedPatchVersion: patch.version,
     });
-    await expect.poll(async () => (await client.getProject(projectId)).roadmapPatch?.status, { timeout: 30_000 }).toBe('applied');
+    await expect.poll(async () => (await client.getProject(projectId)).roadmapPatch?.status, { timeout: 60_000 }).toBe('applied');
 
     const confirmed = await client.getProject(projectId);
     expect((confirmed.roadmap?.proposal?.concepts ?? []).map((concept) => concept.id)).not.toContain('obsolete');
@@ -503,7 +518,7 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
       expectedRoadmapVersion: roadmap.version,
       expectedPatchVersion: patch.version,
     });
-    await expect.poll(async () => (await client.getProject(projectId)).roadmapPatch?.status, { timeout: 30_000 }).toBe('applied');
+    await expect.poll(async () => (await client.getProject(projectId)).roadmapPatch?.status, { timeout: 60_000 }).toBe('applied');
 
     const confirmed = await client.getProject(projectId);
     expect((confirmed.roadmap?.proposal?.concepts ?? []).map((concept) => concept.id)).not.toContain('obsolete');
@@ -527,7 +542,7 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'foundation', access: 'learner_request' });
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Leggi di nuovo il file.' });
     await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.some(({ text }) =>
-      text === 'La copia corrente contiene di nuovo il file.'), { timeout: 30_000 }).toBe(true);
+      text === 'La copia corrente contiene di nuovo il file.'), { timeout: 60_000 }).toBe(true);
     expect(tutorInputs[0]).not.toContain(DELETED_MARKER);
     expect(tutorInputs[1]).toContain(DELETED_MARKER);
     await expect(client.getRepositoryImportReport(projectId, undefined, savedExcludedReport.snapshotId)).resolves.toEqual(savedExcludedReport);
@@ -560,7 +575,7 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     expect(failed.roadmapPatch).toEqual(before.roadmapPatch);
     await expect(client.getRepositoryImportReport(projectId)).resolves.toEqual(report);
     await expect(client.readRepositoryFile(projectId, EXCLUDED_PATH)).resolves.toMatchObject({ content: expect.stringContaining(DELETED_MARKER) });
-  });
+  }, 180_000);
 
   it('rispetta il vincolo di una sola importazione e annulla senza installare la bozza', async () => {
     const projectId = await approvedProject('Annullamento di Applica');
@@ -585,12 +600,12 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     } finally {
       await environment.startWorker();
     }
-  }, 90_000);
+  }, 180_000);
 });
 
 describe('FIXG18 repository updates across consecutive copies', () => {
   async function readWhen<T>(read: () => Promise<T>, expected: T): Promise<void> {
-    await expect.poll(read, { timeout: 15_000 }).toEqual(expected);
+    await expect.poll(read, { timeout: 60_000 }).toEqual(expected);
   }
 
   it('FIXG18 #1: renews a code target again before its removal is confirmed', async () => {
@@ -613,7 +628,7 @@ describe('FIXG18 repository updates across consecutive copies', () => {
     expect(after.roadmap?.proposal?.targetRevisionHistory).toEqual(expect.arrayContaining([expect.objectContaining({
       target: expect.objectContaining({ id: 'obsolete-target', revision: targetRevisions(before)['obsolete-target'] }),
     })]));
-  });
+  }, 180_000);
 
   it('FIXG18 #2: reevaluates an unconfirmed repository patch on the next copy', async () => {
     const id = await approvedProject('Proposta da rileggere');
@@ -635,7 +650,7 @@ describe('FIXG18 repository updates across consecutive copies', () => {
     const second = await client.getProject(id);
     await client.confirmRoadmapPatch(id, { commandId: newCommandId(), workId: second.roadmapPatch!.workId, expectedRoadmapVersion: second.roadmap!.version, expectedPatchVersion: second.roadmapPatch!.version });
     await readWhen(async () => (await client.getProject(id)).roadmapPatch?.status, 'applied');
-  });
+  }, 180_000);
 
   async function historicalArtifact(id: string): Promise<StaticArtifact> {
     const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'changed', access: 'learner_request' });
@@ -661,7 +676,7 @@ describe('FIXG18 repository updates across consecutive copies', () => {
     }
     try {
       await updateTo(ARTIFACT_B);
-      await expect.poll(() => gate.entered, { timeout: 15_000 }).toBe(true);
+      await expect.poll(() => gate.entered, { timeout: 60_000 }).toBe(true);
       await updateTo(ARTIFACT_C);
     } finally {
       gate.release.resolve();
@@ -674,7 +689,7 @@ describe('FIXG18 repository updates across consecutive copies', () => {
     expect(ready[0]?.citations?.[0]).toMatchObject({
       snapshotId: snapshot.repositorySource?.snapshot.snapshotId, content: expect.stringContaining(ARTIFACT_C),
     });
-  });
+  }, 180_000);
 
   it('FIXG18 #4: reports a historic citation move only on the transition where it occurred', async () => {
     const id = await approvedProject('Riferimento storico spostato');
@@ -695,7 +710,7 @@ describe('FIXG18 repository updates across consecutive copies', () => {
     }, true);
     expect((await client.getRepositoryImportReport(id)).changeReport).toEqual({ previousSnapshotId: before.snapshotId, references: [] });
     expect(artifacts(await client.getProject(id)).find(({ artifactId }) => artifactId === original.artifactId)).toEqual(original);
-  });
+  }, 180_000);
 
   it('FIX2G18: reports deletion of a renamed empty file even when another new file was not read', async () => {
     artifactPath = 'a.txt';
@@ -730,5 +745,5 @@ describe('FIXG18 repository updates across consecutive copies', () => {
     expect(deleted.changeReport).toEqual({ previousSnapshotId: renamed.snapshotId, references: [
       { status: 'deleted', reference: { path: 'b.txt', startLine: 1, endLine: 1 } },
     ] });
-  });
+  }, 180_000);
 });

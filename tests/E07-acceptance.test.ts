@@ -1,15 +1,13 @@
-// Acceptance tests written by the orchestrator BEFORE the implementation of E07.
+// E07: a partially answered completion is corrected by code and feeds memory.
 // Public API only (commands, exercise view, project snapshot, event history) with a controlled provider.
-// The implementer may change them, but every change is compared against the saved original and must be justified.
-//
-// Built on the public administration API delivered by E05 (`administerExercise`, `submitExerciseAnswer`,
-// `closeExerciseDifficulty`, `getExercise`). Fixture shapes follow E01/E05; adapt names if they differ, keep the behaviour.
+// The generator answers every draft with the fixed id of `itemToPrepare`: one admission per item, whatever the preparation (explicit
+// or a background refill of the pool) that completes first; the others fail as duplicates.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -20,6 +18,9 @@ const providerCalls: string[] = [];
 const tutorInputs: string[] = [];
 let endpointCredentialId = '';
 const performanceId = crypto.randomUUID();
+// The pool is refilled in background after administrations and evaluations: only these preparation roles may run meanwhile.
+const backgroundPreparation: Record<string, true> = { submit_exercise_draft: true, submit_solver_feedback: true, submit_exercise_decision: true };
+const foregroundCalls = (from: number) => providerCalls.slice(from).filter((name) => !backgroundPreparation[name]);
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -69,7 +70,7 @@ const optionsItem = {
   ],
 };
 
-async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < deadline) {
@@ -134,8 +135,8 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    const prepared = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.level === 2 && entry.status !== 'pending') ?? false, 'Completion item was not prepared.');
-    expect(prepared.exercisePreparations?.find((entry) => entry.level === 2)).toMatchObject({ status: 'admitted' });
+    await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercisePreparations?.length ?? 0) > 0 && snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'Preparations did not settle.');
+    expect((await client.getProject(projectId)).exercisePreparations).toContainEqual(expect.objectContaining({ itemId: recallItem.itemId, status: 'admitted' }));
   }, 180_000);
 
   afterAll(async () => {
@@ -144,8 +145,7 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
   }, 60_000);
 
   it('refuses an empty or foreign answer, accepts a partial one and measures a recall failure without any reviewer', async () => {
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    const exerciseId = receipt.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     const before = await client.getExercise(projectId, exerciseId);
     expect(before.phase).toBe('awaiting_answer');
     // The accepted answers are not revealed before the evaluation.
@@ -177,10 +177,8 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
       ] },
     });
     expect(evaluated.evidence).not.toHaveProperty('misconceptions');
-    // The code corrected it: no model was called between the answer and the outcome. Since E06 the pool is refilled
-    // in background after administrations and evaluations, so only those preparation roles may run meanwhile.
-    const backgroundPreparation: Record<string, true> = { submit_exercise_draft: true, submit_solver_feedback: true, submit_exercise_decision: true };
-    expect(providerCalls.slice(callsBeforeAnswer).filter((name) => !backgroundPreparation[name])).toEqual([]);
+    // The code corrected it: no model was called between the answer and the outcome.
+    expect(foregroundCalls(callsBeforeAnswer)).toEqual([]);
     // After the outcome the learner sees the solution of each space next to what they wrote.
     const visible = JSON.stringify(evaluated);
     expect(visible).toContain('LEFT JOIN');
@@ -200,8 +198,7 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     itemToPrepare = { ...recallItem, itemId: 'e07-completion-second' };
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.filter((entry) => entry.status === 'admitted').length === 2, 'Second completion was not prepared.');
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    const exerciseId = receipt.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId,
       answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }, { spaceId: 's2', value: 'INNER JOIN' }] } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'very_hard' });
@@ -219,8 +216,7 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     itemToPrepare = matchingDraft;
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.filter((entry) => entry.status === 'admitted').length === 3, 'Matching not prepared.');
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    const exerciseId = receipt.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     const shown = await client.getExercise(projectId, exerciseId);
     expect(shown.item?.leftItems?.map(({ id }) => id).sort()).toEqual(['l1', 'l2', 'l3']);
     expect(shown.item?.rightOptions?.map(({ id }) => id).sort()).toEqual(['r1', 'r2', 'r3', 'r4']);
@@ -238,7 +234,7 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'cannot_say' });
     const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Matching not evaluated.');
     if (evaluated.phase !== 'evaluated') throw new Error('Expected evaluation');
-    expect(providerCalls.slice(calls)).toEqual([]);
+    expect(foregroundCalls(calls)).toEqual([]);
     expect(evaluated.item).toEqual(shown.item);
     expect(evaluated.evidence).toMatchObject({ outcome: 'fail', recallOutcome: 'not_measured', fsrsRating: null,
       closedScorerVersion: 'closed-scorer-v1', reviewerVersion: null,
@@ -260,8 +256,7 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     itemToPrepare = optionsItem;
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.filter((entry) => entry.status === 'admitted').length === 4, 'Options not prepared.');
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    const exerciseId = receipt.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     const shown = await client.getExercise(projectId, exerciseId);
     expect(shown.item?.spaces?.map(({ id }) => id)).toEqual(['s1', 's2']);
     expect(shown.item?.spaces?.map(({ options }) => options?.length)).toEqual([3, 3]);
@@ -276,7 +271,7 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Options not evaluated.');
     if (evaluated.phase !== 'evaluated') throw new Error('Expected evaluation');
-    expect(providerCalls.slice(calls)).toEqual([]);
+    expect(foregroundCalls(calls)).toEqual([]);
     expect(evaluated.item).toEqual(shown.item);
     expect(evaluated.evidence).toMatchObject({ outcome: 'partial', recallOutcome: 'not_measured',
       criteria: [{ id: 's1', met: true }, { id: 's2', met: false }],
@@ -284,8 +279,7 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
   }, 120_000);
 
   it('records a wrong recall completion as failure rather than not measured', async () => {
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    const exerciseId = receipt.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     const calls = providerCalls.length;
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId,
       answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LETF JOIN' }, { spaceId: 's2', value: 'CROSS JOIN' }] } } });
@@ -294,7 +288,7 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     if (evaluated.phase !== 'evaluated') throw new Error('Expected evaluation');
     expect(evaluated.evidence).toMatchObject({ outcome: 'fail', recallOutcome: 'failure', fsrsRating: 1,
       criteria: [{ id: 's1', met: false }, { id: 's2', met: false }] });
-    expect(providerCalls.slice(calls)).toEqual([]);
+    expect(foregroundCalls(calls)).toEqual([]);
     expect(evaluated.memory).toMatchObject({ status: 'scheduled', card: { reps: 3 } });
   }, 120_000);
 });

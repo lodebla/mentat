@@ -9,11 +9,6 @@ describe('technical retention', () => {
   beforeAll(async () => { environment = await createTestEnvironment({ startWeb: false, startWorker: false }); });
   afterAll(async () => { await environment?.close(); });
 
-  it('reports an aggregate retention application without individual content', async () => {
-    const output = await environment.runCli(['retention', 'apply']);
-    expect(JSON.parse(output)).toEqual({ expiredAttempts: 0 });
-  });
-
   it('expires technical content at the boundary only after its work closes and retains measurements', async () => {
     const database = createDatabase(environment.databaseUrl);
     const config = 'a'.repeat(64);

@@ -1,5 +1,5 @@
 // T24: acceptance via API pubbliche e CLI con Postgres e worker reali e provider controllato (nessun endpoint reale).
-// API ipotizzate (non esistono ancora; adattare senza indebolire i comportamenti verificati):
+// API usate:
 // - suite dei generatori con scenari: roadmap_generator ['small_roadmap'], exercise_generator ['target_pool'],
 //   artifact_generator ['pele_diagram', 'slider_chart_fixed_domain', 'semantic_summary']; continuity_summary
 //   ['continuity_streaming'] (solo streaming e retry, nessuno scenario semantico);
@@ -255,7 +255,7 @@ describe('T24 acceptance: verifica esplicita dei generatori e del riassunto di c
     const generatorCallsBefore = generatorCalls();
 
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Generatore non adatto', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');

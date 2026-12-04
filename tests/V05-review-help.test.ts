@@ -7,11 +7,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ExerciseView, ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { isProjectSnapshotEventType, projectEventFromRow, type ProjectEventRow } from '../apps/web/src/lib/project-events';
 
 type ScriptedTool = { name: string; args: object };
-type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
+type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content?: string | { text?: string }[] | null }[] };
 
 // basics (z1) is a prerequisite of joins (a1); other (o1) stands apart. Target names order the queue: a1, o1, z1.
 const CONCEPTS = [
@@ -27,8 +27,10 @@ const TARGETS = [
 const LEARNER_WORDS = 'parola-unica-v05-fra-le-prove';
 const TUTOR_WORDS = 'spiegazione-unica-v05-fra-le-prove';
 const performanceId = crypto.randomUUID();
-const tutorScript: ScriptedTool[] = [];
-const tutorCalls: { name: string; context: Record<string, unknown> }[] = [];
+// The scripted steps of a Tutor turn, each for the requests that carry the learner message `when`: a background turn (the return turn
+// after an evaluation) never consumes them. Every Tutor call is recorded with the text of its messages, to tell the turns apart.
+const tutorScript: (ScriptedTool & { when: string })[] = [];
+const tutorCalls: { name: string; context: Record<string, unknown>; transcript: string }[] = [];
 // While set, the Tutor's replies wait for it: a turn stays running as long as the test needs (FIXV05).
 let tutorGate: Promise<void> | null = null;
 let tutorRequests = 0;
@@ -55,8 +57,19 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
 
 const explain = (conceptId: string, message: string): ScriptedTool => ({ name: 'explain', args: { conceptId, intent: 'Ripassare senza valutare', presentation: { message } } });
 
-function text(content: string | { text?: string }[]): string {
-  return typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
+function text(content: string | { text?: string }[] | null | undefined): string {
+  return typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? '').join('');
+}
+
+/**
+ * The learner message a Tutor turn answers: the last conversation entry of its context when the learner wrote it. A return turn after an
+ * evaluation carries `evento` and answers no message, so it never takes a step scripted for a message (nor does a turn whose last entry
+ * is the Tutor's).
+ */
+function turnMessage(context: Record<string, unknown>): string {
+  if ('evento' in context) return '';
+  const last = (context.conversation as { entries?: { author?: string; text?: string }[] } | undefined)?.entries?.at(-1);
+  return last?.author === 'learner' ? last.text ?? '' : '';
 }
 
 const provider = createServer((request, response) => {
@@ -75,13 +88,15 @@ const provider = createServer((request, response) => {
       ? JSON.parse(last) as { itemId?: string; targetId?: string; targetRevision?: string; level?: number; draft?: object } : {};
     let output: unknown;
     if (input.model === 'tutor') {
-      const next = tutorScript.shift() ?? explain('joins', 'Una join collega due tabelle.');
+      // The context of the turn is the first user message: structured data between the untrusted-data markers.
+      const first = text(input.messages.find((message) => message.role === 'user')?.content);
+      const context = JSON.parse(first.slice(first.indexOf('{'), first.lastIndexOf('}') + 1)) as Record<string, unknown>;
+      const transcript = turnMessage(context);
+      const index = transcript ? tutorScript.findIndex((step) => transcript.includes(step.when)) : -1;
+      const next = index >= 0 ? tutorScript.splice(index, 1)[0]! : explain('joins', 'Una join collega due tabelle.');
       name = next.name;
       output = next.args;
-      // The context of the turn is the first user message: structured data between the untrusted-data markers.
-      const first = text(input.messages.find((message) => message.role === 'user')?.content ?? '');
-      const json = first.slice(first.indexOf('{'), first.lastIndexOf('}') + 1);
-      tutorCalls.push({ name, context: JSON.parse(json) as Record<string, unknown> });
+      tutorCalls.push({ name, context, transcript });
     } else if (name === 'propose_roadmap') {
       output = { version: '1', concepts: CONCEPTS, targets: TARGETS, performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: CONCEPTS.map(({ id }) => id) }] };
     } else if (name === 'submit_exercise_draft') {
@@ -160,7 +175,7 @@ async function startReview(): Promise<{ sessionId: string; reviewId: string }> {
 async function talk(sessionId: string, words: string, script: readonly ScriptedTool[]): Promise<ProjectSnapshot> {
   const before = await client.getProject(projectId);
   const known = new Set((before.conversation?.entries ?? []).map((entry) => entry.entryId));
-  tutorScript.push(...script);
+  tutorScript.push(...script.map((step) => ({ ...step, when: words })));
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: before.focus.activationVersion, text: words });
   await expect.poll(async () => {
     const conversation = (await client.getProject(projectId)).conversation;
@@ -239,7 +254,7 @@ describe('V05: help and conversation between review trials', () => {
   // expect.poll works only inside a test: the shared project is prepared by the first one, which the others build on.
   it('prepares a project whose three targets are learned and due ten days later', async () => {
     projectId = (await client.createProject({ commandId: newCommandId(), topic: 'Aiuto fra le prove', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } })).projectId;
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -256,9 +271,9 @@ describe('V05: help and conversation between review trials', () => {
     }, { timeout: 120_000 }).toBe(true);
     // Every target learned with one pass at its required level: basics, joins and other are learned.
     for (const { id } of TARGETS) {
-      const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: id, level: 2 });
-      await expect.poll(async () => (await client.getExercise(projectId, receipt.refs.exerciseId!)).phase).toBe('awaiting_answer');
-      await answer(await client.getExercise(projectId, receipt.refs.exerciseId!), true);
+      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: id, level: 2 });
+      await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
+      await answer(await client.getExercise(projectId, exerciseId), true);
     }
     await travel(10);
   }, 600_000);
@@ -284,10 +299,11 @@ describe('V05: help and conversation between review trials', () => {
       explain('basics', 'Le basi: una tabella ha righe e colonne.'),
     ]);
     // The unrelated node is refused before any effect; the learned prerequisite to review is explained.
-    expect(tutorCalls.slice(calls).map(({ name }) => name)).toEqual(['explain', 'explain']);
+    const turnCalls = tutorCalls.slice(calls).filter(({ transcript }) => transcript.includes('Ripassiamo le basi che servono qui.'));
+    expect(turnCalls.map(({ name }) => name)).toEqual(['explain', 'explain']);
     const added = (after.conversation?.entries ?? []).filter((entry) => entry.author === 'tutor');
     expect(added.map((entry) => [entry.action, entry.text])).toEqual([['explain', 'Le basi: una tabella ha righe e colonne.']]);
-    const context = tutorCalls[calls]!.context as { review?: { items?: { targetId: string; state: string }[] }; prerequisiti_da_ripassare?: unknown };
+    const context = turnCalls[0]!.context as { review?: { items?: { targetId: string; state: string }[] }; prerequisiti_da_ripassare?: unknown };
     expect(context.review?.items?.map(({ targetId, state }) => [targetId, state])).toEqual([['a1', 'verified']]);
     expect(context.prerequisiti_da_ripassare).toEqual([
       { conceptId: 'basics', targets: [expect.objectContaining({ targetId: 'z1', targetRevision: '1', reason: 'due' })] },
@@ -322,7 +338,7 @@ describe('V05: help and conversation between review trials', () => {
       const snapshot = await client.getProject(projectId);
       return snapshot.asOfSeq > receipt.seq && snapshot.conversation?.status === 'idle' ? snapshot.conversation.nextStep?.reason ?? null : null;
     }, { timeout: 60_000 }).toBe('learner_request');
-    expect(tutorCalls).toHaveLength(calls);
+    expect(tutorCalls.slice(calls).filter(({ transcript }) => transcript.includes('Passiamo al prossimo nodo'))).toEqual([]);
     const proposed = await client.getProject(projectId);
     await client.nextNode(projectId, { commandId: newCommandId(), expectedActivationVersion: proposed.focus.activationVersion });
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: proposed.focus.activationVersion, nodeId: 'other', access: 'learner_request' });
@@ -396,7 +412,7 @@ describe('V05: help and conversation between review trials', () => {
     const known = new Set((before.conversation?.entries ?? []).map((entry) => entry.entryId));
     const calls = tutorCalls.length;
     // a1 belongs to joins, another node: the intent names it, but only a review turn may address it.
-    tutorScript.push(explain('joins', 'Le join, fuori da questo nodo.'), explain('other', 'Restiamo su questo nodo.'));
+    tutorScript.push(...[explain('joins', 'Le join, fuori da questo nodo.'), explain('other', 'Restiamo su questo nodo.')].map((step) => ({ ...step, when: 'Spiegami di nuovo questo' })));
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: study.sessionId, expectedActivationVersion: before.focus.activationVersion,
       text: 'Spiegami di nuovo questo', explainAgain: { label: 'Spiegami di nuovo questo', targetId: 'a1', targetRevision: '1', level: 2 } });
     await expect.poll(async () => {
@@ -404,7 +420,7 @@ describe('V05: help and conversation between review trials', () => {
       return conversation?.status === 'idle' && conversation.entries.some((entry) => entry.author === 'tutor' && !known.has(entry.entryId));
     }, { timeout: 60_000 }).toBe(true);
     tutorScript.length = 0;
-    expect(tutorCalls.slice(calls).map(({ name }) => name)).toEqual(['explain', 'explain']);
+    expect(tutorCalls.slice(calls).filter(({ transcript }) => transcript.includes('Spiegami di nuovo questo')).map(({ name }) => name)).toEqual(['explain', 'explain']);
     const added = ((await client.getProject(projectId)).conversation?.entries ?? []).filter((entry) => entry.author === 'tutor' && !known.has(entry.entryId));
     expect(added.map((entry) => entry.text)).toEqual(['Restiamo su questo nodo.']);
   }, 300_000);
@@ -470,7 +486,7 @@ describe('V05: help and conversation between review trials', () => {
     const calls = tutorCalls.length;
     const tutorEntries = "SELECT id FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' ORDER BY id";
     const entriesBefore = (await database.pool.query(tutorEntries, [sessionId])).rows;
-    tutorScript.push(explain(started.review!.items[0]!.conceptId, 'Una spiegazione arrivata tardi.'));
+    tutorScript.push({ ...explain(started.review!.items[0]!.conceptId, 'Una spiegazione arrivata tardi.'), when: 'Spiegami di nuovo questo' });
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: started.focus.activationVersion,
       text: 'Spiegami di nuovo questo', explainAgain: started.review!.explainAgain! });
     await expect.poll(() => tutorRequests, { timeout: 60_000 }).toBeGreaterThan(requests);
@@ -482,7 +498,7 @@ describe('V05: help and conversation between review trials', () => {
     tutorGate = null;
     gate.resolve();
     // The provider answered and the turn is over: it published nothing while the trial is open.
-    await expect.poll(() => tutorCalls.length, { timeout: 60_000 }).toBeGreaterThan(calls);
+    await expect.poll(() => tutorCalls.slice(calls).filter(({ transcript }) => transcript.includes('Spiegami di nuovo questo')).length, { timeout: 60_000 }).toBeGreaterThan(0);
     await expect.poll(async () => {
       const status = (await database.pool.query<{ status: string }>('SELECT status FROM tutor_turns WHERE id = $1', [turn[0]!.id])).rows[0]?.status;
       return status !== 'accepted' && status !== 'running';

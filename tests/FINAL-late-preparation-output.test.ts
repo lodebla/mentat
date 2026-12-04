@@ -1,6 +1,6 @@
 // FINAL (revisione, voce Spec 4): una preparazione in volo, col generatore che ha ricevuto l'allegato e non ha ancora risposto,
 // non contiene testo da riconoscere. La cancellazione dell'allegato la porta via comunque, così la risposta tardiva del provider
-// non scrive il passaggio dell'allegato cancellato nei log tecnici. Harness ripreso da tests/FIX3G16-erasure.test.ts.
+// non scrive il passaggio dell'allegato cancellato nei log tecnici. Harness ripreso da tests/G16-erasure.test.ts.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -19,9 +19,9 @@ let environment: TestEnvironment;
 let database: DatabaseConnection;
 let client: MentatClient;
 let cookie = '';
-/** Generator requests that carry attachments wait here until the test releases them. */
+/** Generator requests that carry attachments wait here until the test releases them, with the preparation they belong to. */
 let holdAttachmentDrafts = false;
-const held: { release(): void; delivered: Promise<void> }[] = [];
+const held: { itemId: string | undefined; release(): void; delivered: Promise<void> }[] = [];
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -82,7 +82,7 @@ const provider = createServer((request, response) => {
     if (holdAttachmentDrafts && offered.includes('submit_exercise_draft') && (data.attachments?.length ?? 0) > 0) {
       const { promise: delivered, resolve } = Promise.withResolvers<void>();
       response.once('close', () => resolve());
-      held.push({ release: answer, delivered });
+      held.push({ itemId: data.itemId, release: answer, delivered });
       return;
     }
     answer();
@@ -117,10 +117,10 @@ afterAll(async () => {
 
 it('erasing an attachment takes away the preparation still waiting for the provider, so its late answer writes nothing', async () => {
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Risposta tardiva', goal: { expectedKnowledge: 'Replica', expectedCapabilities: 'Leggere gli appunti' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Leggere gli appunti' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 40_000 }).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 90_000 }).toBe('proposed');
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
   await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.length ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
   await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.every((entry) => entry.status !== 'pending'), { timeout: 240_000 }).toBe(true);
@@ -136,15 +136,17 @@ it('erasing an attachment takes away the preparation still waiting for the provi
   holdAttachmentDrafts = true;
   const prepared = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
   const workId = prepared.refs.workId!;
-  await expect.poll(() => held.length, { timeout: 60_000 }).toBe(1);
+  // Our generator request reached the provider (a pool preparation that also carries the attachment would be held as well, never released early).
+  await expect.poll(() => held.some(({ itemId }) => itemId === workId), { timeout: 60_000 }).toBe(true);
   // The generator holds the attachment and has written nothing yet: no text of the preparation names it.
   const sending = await database.pool.query("SELECT 1 FROM provider_attempts WHERE exercise_preparation_work_id = $1 AND status = 'sending'", [workId]);
   expect(sending.rowCount).toBe(1);
   // A preparation still open whose model calls all started before the attachment was sent never read it: the erasure leaves it
-  // (review FINAL P3). The test clock is fixed, so one of the pool's preparations is made such a one.
+  // (review FINAL P3). The test clock is fixed, so one of the pool's preparations is made such a one: one with no request in flight.
   const unread = (await database.pool.query<{ work_id: string }>(
     `SELECT p.work_id FROM exercise_preparations p
      WHERE p.project_id = $1 AND p.work_id <> $2 AND EXISTS (SELECT 1 FROM provider_attempts a WHERE a.exercise_preparation_work_id = p.work_id)
+       AND NOT EXISTS (SELECT 1 FROM provider_attempts a WHERE a.exercise_preparation_work_id = p.work_id AND a.status = 'sending')
      ORDER BY p.work_id LIMIT 1`,
     [projectId, workId],
   )).rows[0]!.work_id;
@@ -156,10 +158,11 @@ it('erasing an attachment takes away the preparation still waiting for the provi
   expect((await database.pool.query('SELECT 1 FROM exercise_preparations WHERE work_id = $1', [unread])).rowCount).toBe(1);
   expect((await database.pool.query('SELECT 1 FROM exercise_preparations WHERE work_id = $1', [workId])).rowCount).toBe(0);
 
-  const late = held.shift()!;
-  late.release();
-  await late.delivered;
-  // The worker has the late answer; give it the time of a commit before looking for what it could have written.
+  const late = held.splice(0);
+  for (const entry of late) entry.release();
+  await Promise.all(late.map(({ delivered }) => delivered));
+  // The worker has the late answer. Every write it could make targets erased rows, so nothing observable marks its end: give it the
+  // time of a commit before looking for what it could have written.
   await delay(2_000);
   const copies = await database.pool.query(
     `SELECT 'attempt' AS place FROM provider_attempts WHERE strpos(concat_ws(' ', raw_output::text, partial_text), $1) > 0

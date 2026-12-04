@@ -8,11 +8,12 @@ import { processProviderVerification, type ProviderVerificationWorkerInput } fro
 
 // T24 review: a technical check begun before T24 never verifies a role; roadmap and exercise scenarios that refuse structured
 // outputs; an unavailable isolated check is no failure of the exercise generator; a two-request run interrupted by a restart or by
-// the worker's shutdown is repeated.
+// the worker's shutdown is repeated. FIXT23: the role suites (Tutor, Reviewer, solver) on a busy provider and across a worker
+// restart: the interrupted or refused execution is unevaluable and repeated, attempt numbers go on, the suite ends with a classification.
 
 type Fetch = NonNullable<ProviderVerificationWorkerInput['fetch']>;
 type Answer = { readonly name: string; readonly args: unknown };
-type Attempt = { attemptNumber: number; class: string };
+type Attempt = { attemptNumber: number; class: string; unavailability?: string | null };
 type Scenario = { scenarioId: string; eliminatory: boolean; passedRuns: number; failedRuns: number; unevaluableRuns: number };
 type Verification = { status: string; classification: string | null; blockedReason: string | null; attempts: Attempt[]; scenarios: Scenario[] };
 type Role = 'roadmap_generator' | 'exercise_generator';
@@ -116,31 +117,60 @@ async function verification(role: Role, model: string): Promise<string> {
 const snapshot = async (verificationId: string) => await client().getModelVerification(verificationId) as unknown as Verification;
 const configurationOf = async (role: Role) => (await client().listModelConfigurations()).find((entry) => entry.role === role)!;
 
-describe('T24 review: generator suites', () => {
-  beforeAll(async () => {
-    environment = await createTestEnvironment({ startWeb: true, startWorker: false });
-    baseUrl = environment.baseUrl ?? '';
-    database = createDatabase(environment.databaseUrl);
-    vault = new CredentialVault(database.pool, environment.masterKeyFile, () => environment.clock.now());
-    const response = await fetch(`${baseUrl}/api/auth/bootstrap`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: await createBootstrapCode(environment), email: 't24-review@example.test', password: 't24-review-password', birthYear: 1995 }),
-    });
-    if (response.status !== 201) throw new Error(`Admin bootstrap failed: ${response.status} ${await response.text()}`);
-    adminCookie = response.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
-    adminId = (await client().getSession()).accountId;
-    await vault.store({
-      ownerKind: 'account', kind: 'provider_oauth', accountId: adminId, provider: 'openai',
-      oauthCredential: { type: 'oauth', access: 'expired', refresh: 'refresh', expires: environment.clock.now().getTime() - 1, clientId: 'controlled-test-client', scopes: ['chatgpt.tokens.use.direct'] },
-    });
-  }, 90_000);
+/** The solver's answer to every scenario of its suite (FIXT23). */
+const solverStream: Fetch = async () => {
+  const args = JSON.stringify({ answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false });
+  const call = { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'submit_solver_feedback' };
+  const events = [
+    { type: 'response.created', response: { id: 'resp-1' } },
+    { type: 'response.output_item.added', output_index: 0, item: { type: 'reasoning', id: 'rs_1', summary: [] } },
+    { type: 'response.reasoning_summary_text.delta', output_index: 0, delta: 'Confronto le join.' },
+    { type: 'response.output_item.done', output_index: 0, item: { type: 'reasoning', id: 'rs_1', summary: [{ type: 'summary_text', text: 'Confronto le join.' }] } },
+    { type: 'response.output_item.added', output_index: 1, item: { ...call, arguments: '' } },
+    { type: 'response.function_call_arguments.delta', output_index: 1, delta: args },
+    { type: 'response.output_item.done', output_index: 1, item: { ...call, arguments: args } },
+    { type: 'response.completed', response: { id: 'resp-1', status: 'completed', output: [], usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110 } } },
+  ];
+  return new Response(`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')}data: [DONE]\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+};
 
-  afterAll(async () => {
-    await database?.pool.end();
-    await environment?.close();
+async function solverVerification(reasoningEffort: 'medium' | 'high'): Promise<string> {
+  const config = await client().configureModel({
+    role: 'solver', provider: 'openai', api: 'openai-responses', accessMode: 'subscription',
+    model: 'gpt-6.1-sol', endpointCredentialId: null, apiKeyCredentialId: null, parameters: { reasoningEffort },
   });
+  return (await client().verifyModel({ role: 'solver', modelConfigId: config.modelConfigId, approved: true })).verificationId;
+}
 
+async function storeCredential(): Promise<void> {
+  await vault.store({
+    ownerKind: 'account', kind: 'provider_oauth', accountId: adminId, provider: 'openai',
+    oauthCredential: { type: 'oauth', access: 'expired', refresh: 'refresh', expires: environment.clock.now().getTime() - 1, clientId: 'controlled-test-client', scopes: ['chatgpt.tokens.use.direct'] },
+  });
+}
+
+beforeAll(async () => {
+  environment = await createTestEnvironment({ startWeb: true, startWorker: false });
+  baseUrl = environment.baseUrl ?? '';
+  database = createDatabase(environment.databaseUrl);
+  vault = new CredentialVault(database.pool, environment.masterKeyFile, () => environment.clock.now());
+  const response = await fetch(`${baseUrl}/api/auth/bootstrap`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: await createBootstrapCode(environment), email: 't24-review@example.test', password: 't24-review-password', birthYear: 1995 }),
+  });
+  if (response.status !== 201) throw new Error(`Admin bootstrap failed: ${response.status} ${await response.text()}`);
+  adminCookie = response.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+  adminId = (await client().getSession()).accountId;
+  await storeCredential();
+}, 90_000);
+
+afterAll(async () => {
+  await database?.pool.end();
+  await environment?.close();
+});
+
+describe('T24 review: generator suites', () => {
   it('finishes a technical check begun before T24 without verifying the role: the configuration is to be verified again', async () => {
     const verificationId = await verification('roadmap_generator', 'gpt-6.1-pre-t24');
     await processProviderVerification(work(provider(() => busy()).fetchProvider), verificationId);
@@ -247,4 +277,73 @@ describe('T24 review: generator suites', () => {
     expect(after.sent.calls).toBe(6);
     expect(await snapshot(drained)).toMatchObject({ classification: 'suitable', scenarios: [expect.objectContaining({ passedRuns: 3, unevaluableRuns: 1 })] });
   }, 90_000);
+});
+
+describe('FIXT23: role suites on a busy provider and across a restart', () => {
+  it('requeues a busy provider with its Retry-After and repeats the refused execution as unevaluable', async () => {
+    await storeCredential();
+    const verificationId = await solverVerification('medium');
+    let calls = 0;
+    const busyFirst: Fetch = async (request, init) => {
+      calls += 1;
+      if (calls === 1) return new Response(JSON.stringify({ error: { message: 'Rate limit reached' } }), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '45' } });
+      return solverStream(request, init);
+    };
+    await processProviderVerification(work(busyFirst), verificationId);
+    expect(calls).toBe(1);
+    const queued = await client().getModelVerification(verificationId) as unknown as { status: string; attempts: Attempt[]; scenarios: Scenario[] };
+    expect(queued.status).toBe('queued');
+    expect(queued.attempts).toEqual([expect.objectContaining({ attemptNumber: 1, class: 'rejected', unavailability: 'provider_busy' })]);
+    expect(queued.scenarios[0]).toMatchObject({ passedRuns: 0, failedRuns: 0, unevaluableRuns: 1 });
+    const stored = await database.pool.query<{ available_at: Date }>('SELECT available_at FROM model_verifications WHERE id = $1', [verificationId]);
+    expect(stored.rows[0]!.available_at.getTime() - environment.clock.now().getTime()).toBeGreaterThanOrEqual(45_000);
+
+    // Too early: nothing is sent.
+    await processProviderVerification(work(busyFirst), verificationId);
+    expect(calls).toBe(1);
+
+    await database.pool.query('UPDATE model_verifications SET available_at = $2, queued_at = NULL WHERE id = $1', [verificationId, environment.clock.now()]);
+    await processProviderVerification(work(busyFirst), verificationId);
+    const finished = await client().getModelVerification(verificationId) as unknown as { status: string; classification: string; attempts: Attempt[]; scenarios: Scenario[] };
+    expect(finished).toMatchObject({ status: 'limited', classification: 'limited' });
+    expect(finished.attempts.map((attempt) => attempt.attemptNumber)).toEqual(Array.from({ length: 16 }, (_, index) => index + 1));
+    expect(finished.scenarios[0]).toMatchObject({ unevaluableRuns: 1 });
+    expect(finished.scenarios.every((scenario) => scenario.passedRuns + scenario.failedRuns === 3)).toBe(true);
+  }, 60_000);
+
+  it('resumes a suite interrupted by a worker restart with a new run in place of the interrupted one', async () => {
+    await storeCredential();
+    const verificationId = await solverVerification('high');
+    let calls = 0;
+    const second = Promise.withResolvers<void>();
+    const hangsOnSecond: Fetch = async (request, init) => {
+      calls += 1;
+      if (calls !== 2) return solverStream(request, init);
+      second.resolve();
+      // The worker dies while the provider is still answering: the stream never ends.
+      return new Response(new ReadableStream({ start() {} }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+    void processProviderVerification(work(hangsOnSecond), verificationId).catch(() => undefined);
+    await second.promise;
+
+    // What the worker does at start-up after a crash.
+    await recoverRunningModelVerifications(database.pool, environment.clock.now());
+    const recovered = await client().getModelVerification(verificationId) as unknown as { status: string; attempts: Attempt[]; scenarios: Scenario[] };
+    expect(recovered.status).toBe('queued');
+    expect(recovered.attempts.map((attempt) => attempt.class)).toEqual(['received', 'uncertain']);
+    expect(recovered.scenarios[0]).toMatchObject({ unevaluableRuns: 1 });
+    expect(recovered.scenarios[0]!.passedRuns + recovered.scenarios[0]!.failedRuns).toBe(1);
+
+    let resumedCalls = 0;
+    await processProviderVerification(work(async (request, init) => {
+      resumedCalls += 1;
+      return solverStream(request, init);
+    }), verificationId);
+    const finished = await client().getModelVerification(verificationId) as unknown as { status: string; attempts: Attempt[]; scenarios: Scenario[] };
+    expect(finished.status).toBe('limited');
+    expect(resumedCalls).toBe(14);
+    expect(finished.attempts.map((attempt) => attempt.attemptNumber)).toEqual(Array.from({ length: 16 }, (_, index) => index + 1));
+    expect(finished.scenarios[0]).toMatchObject({ unevaluableRuns: 1 });
+    expect(finished.scenarios.every((scenario) => scenario.passedRuns + scenario.failedRuns === 3)).toBe(true);
+  }, 60_000);
 });

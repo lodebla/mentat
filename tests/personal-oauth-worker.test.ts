@@ -1,6 +1,5 @@
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import { getModelVerification, listProviderAttempts } from '../packages/db/src/provider-verifications';
 import { CredentialVault } from '../packages/secrets/src/vault';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -191,8 +190,7 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
     });
     await environment.startWorker();
     const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL status', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
-    const readyDeadline = Date.now() + 30_000;
-    while ((await client.getProject(project.projectId)).status !== 'ready' && Date.now() < readyDeadline) await delay(100);
+    await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 60_000 }).toBe('ready');
     await environment.killWorkers();
     await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: randomUUID(), statement: 'Query' }] });
     await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
@@ -225,7 +223,7 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
     const secondAccountAuthorizations = authorizations.slice(firstSecondAccountRequest);
     expect(secondAccountAuthorizations.length).toBeGreaterThan(0);
     expect(secondAccountAuthorizations.every((authorization) => authorization === 'Bearer fresh-second')).toBe(true);
-  }, 60_000);
+  }, 120_000);
   it('does not reuse a disconnected personal token after the reviewer is busy', async () => {
     await database.pool.query('UPDATE accounts SET is_admin = false WHERE id = $1', [secondAdminId]);
     await database.pool.query('UPDATE accounts SET is_admin = true WHERE id = $1', [firstAdminId]);
@@ -248,11 +246,7 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
       goal: { expectedKnowledge: 'Understand retry.', expectedCapabilities: 'Disconnect safely.' },
     });
     // The independently running worker completes project creation asynchronously.
-    for (let i = 0; i < 150; i += 1) {
-      if ((await client.getProject(project.projectId)).status === 'ready') break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    expect((await client.getProject(project.projectId)).status).toBe('ready');
+    await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 60_000 }).toBe('ready');
     await environment.killWorkers();
     const exerciseId = randomUUID();
     const item = {

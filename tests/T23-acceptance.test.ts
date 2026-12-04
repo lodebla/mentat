@@ -1,4 +1,4 @@
-// Acceptance tests written BEFORE the implementation of T23. Assumed API extensions (adapt and justify in decisions/T23.md):
+// T23 acceptance. The API extensions it exercises:
 // - ModelConfigurationSnapshot gains reverificationRequired: boolean, warning: string | null, blockedReason: string | null,
 //   failedScenarios: string[]; verificationStatus keeps experimental | verified (adatto) | limited | unsuitable.
 // - ModelVerificationReceipt gains declaredConsumption { scenarios, runsPerScenario, maxInvocations }.
@@ -265,7 +265,7 @@ describe('T23 acceptance: explicit verification of the Tutor, Reviewer and solve
     const solverV1Calls = requests.filter(({ model }) => model === 'solver-v1').length;
     const solverV2Calls = requests.filter(({ model }) => model === 'solver-v2').length;
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Join SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');

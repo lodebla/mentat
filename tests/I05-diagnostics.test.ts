@@ -1,6 +1,7 @@
-// I05: the statistical signals, the clarifications, the failed replacements and the targets under review of the pool diagnostics. The evidences of the signals are the real
-// one of an administered exercise and copies of it written by SQL (an item needs several evidences, and administering the same item many times is not what is tested here).
-// Harness copied from tests/I05-acceptance.test.ts.
+// I05: the statistical signals, the clarifications, the failed replacements and the targets under review of the pool diagnostics, an opening on the
+// learner's request counted for the items of the errors that preceded it, and the three public thresholds only. The evidences of the signals are
+// the real one of an administered exercise and copies of it written by SQL (an item needs several evidences, and administering the same item
+// many times is not what is tested here). The second node depends on the first, so that it can be opened on request.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -15,7 +16,8 @@ let server: Server;
 let client: MentatClient;
 let cookie = '';
 const performanceId = crypto.randomUUID();
-const tutorScript: object[] = [];
+/** The Tutor actions scripted for a project, keyed by a sentinel in its goal: the Tutor's context carries the goal, so no turn of another project takes them. */
+const tutorScripts = new Map<string, object[]>();
 let generatorCalls = 0;
 
 let database: DatabaseConnection;
@@ -49,9 +51,11 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
   throw new Error(`${message} Last value: ${JSON.stringify(last)}`);
 }
 
-// A project with two independent nodes, a ready pool item on «joins», an active session on «joins» and one administered exercise.
+// A project with «subquery» depending on «joins», a ready pool item on «joins», an active session on «joins» and one administered exercise.
 async function administered(topic: string): Promise<{ id: string; sessionId: string; exerciseId: string }> {
-  const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join e subquery', expectedCapabilities: 'Scrivere query' } });
+  const key = crypto.randomUUID();
+  tutorScripts.set(key, [{ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
+  const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: `Join e subquery ${key}`, expectedCapabilities: 'Scrivere query' } });
   const id = project.projectId;
   await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
   await client.confirmPerformances(id, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
@@ -61,13 +65,12 @@ async function administered(topic: string): Promise<{ id: string; sessionId: str
   await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.');
   const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
   const sessionId = activation.refs.sessionId!;
-  tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
   await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
   const view = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises?.length ?? 0) > 0, 'Exercise missing.');
   return { id, sessionId, exerciseId: view.exercises![0]!.exerciseId };
 }
 
-describe('I05: the pool diagnostics — signals with their sizes, clarifications, failed replacements, targets under review', () => {
+describe('I05: the pool diagnostics — signals with their sizes, clarifications, failed replacements, targets under review, openings on request', () => {
   beforeAll(async () => {
     server = createServer((request, response) => {
       let body = '';
@@ -81,7 +84,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
         let output: unknown;
         if (name === 'propose_roadmap') output = {
           version: '1',
-          concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }, { id: 'subquery', title: 'Subquery', estimatedMinutes: 30, prerequisiteIds: [] }],
+          concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }, { id: 'subquery', title: 'Subquery', estimatedMinutes: 30, prerequisiteIds: ['joins'] }],
           targets: [
             { id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 },
             { id: 't2', conceptId: 'subquery', revision: '1', statement: 'Spiegare una subquery', requiredLevel: 2 },
@@ -89,7 +92,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subquery'] }],
         };
         else if (input.model === 'tutor') {
-          const next = tutorScript.shift() ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
+          const next = [...tutorScripts].find(([key]) => body.includes(key))?.[1].shift() ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
           name = (next as { name: string }).name;
           output = (next as { args: object }).args;
         }
@@ -108,7 +111,9 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Provider not listening');
 
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+    // The configuration carries more than the three thresholds: the diagnostics must still answer with exactly the three, which the SDK
+    // (whose contract admits no other field) checks on every read of this file.
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, limits: { poolSignals: { minEvidence: 3, minGapPoints: 50, minRequestedOpenings: 2, note: 'campo non pubblico' } } });
     database = createDatabase(environment.databaseUrl);
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'i05d@example.test', password: 'a-long-i05-password', birthYear: 1990 });
@@ -119,8 +124,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
       await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
     for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
-    // The manual retirement is a tester action (E14): the owner turns the tester view on, as in E14-acceptance.
-    // I05 change (decisions/I05.md): the account is the one bootstrapped above; the original looked for «e18@example.test», copied from the E18 harness.
+    // The manual retirement is a tester action (E14): the owner turns the tester view on.
     const self = (await client.listAccounts()).find((account) => account.email === 'i05d@example.test')!;
     await client.updateAccount(self.accountId, { testerViewEnabled: true });
     await client.setTesterView({ active: true });
@@ -186,7 +190,8 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
       `INSERT INTO learning_concessions (project_id, fact_type, fact_key, fact) VALUES ($1, 'RelaxedUnlock', $2, $3::jsonb)`,
       [projectId, key, JSON.stringify({ type: 'RelaxedUnlock', id: key, requestId: key, conceptId: 'subquery', prerequisiteId: 'joins', reason, targetCount: targets.length, attemptedTargetCount: targets.length, learnedTargetCount: 0, requiredLearnedTargetCount: 1, grantedAt: grantedAt.toISOString(), roadmapVersion: '1', scope: { prerequisiteTargetRevisions: targets }, support: { attemptedEvidenceIds: [], learnedTargetEvidenceIds: [], pretestOrientationId: null, pretestEvidenceIds: [] }, ruleVersion: 'test' })]);
   }
-  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000);
+  /** The moments of the seeded history, on the clock of the services: all after the real pass, `hours` before the sixth hour after it. */
+  const hoursBeforeEnd = (hours: number) => new Date(environment.clock.now().getTime() + (6 - hours) * 3_600_000);
 
   it('compares an active item only with the other active items of its key, on valid evidences, always with the sizes; nothing is retired or changed', async () => {
     const real = await evaluatedPass('Segnalazioni statistiche');
@@ -199,15 +204,15 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     // First item: one real pass and three fails, answered after the two openings. Second: four passes and one contested fail, which does not count. Third: one fail, and the
     // two openings on request that followed it, on the target of its key.
     const t1 = [{ targetId: key.targetId, revision: key.targetRevision }];
-    await evaluatedCopy(real, third.itemId, 'fail', hoursAgo(5));
-    await openingOnRequest(id, t1, hoursAgo(4));
-    await openingOnRequest(id, t1, hoursAgo(4));
-    for (let i = 0; i < 3; i += 1) await evaluatedCopy(real, real.itemId, 'fail', hoursAgo(3));
+    await evaluatedCopy(real, third.itemId, 'fail', hoursBeforeEnd(5));
+    await openingOnRequest(id, t1, hoursBeforeEnd(4));
+    await openingOnRequest(id, t1, hoursBeforeEnd(4));
+    for (let i = 0; i < 3; i += 1) await evaluatedCopy(real, real.itemId, 'fail', hoursBeforeEnd(3));
     for (let i = 0; i < 4; i += 1) await evaluatedCopy(real, second.itemId, 'pass');
     await contestedFact(id, await evaluatedCopy(real, second.itemId, 'fail'));
     // An opening nobody asked for (the learner was stuck) is not a request, and a request on another target follows none of these errors.
-    await openingOnRequest(id, t1, hoursAgo(2), 'stuck');
-    await openingOnRequest(id, [{ targetId: 't2', revision: '1' }], hoursAgo(1));
+    await openingOnRequest(id, t1, hoursBeforeEnd(2), 'stuck');
+    await openingOnRequest(id, [{ targetId: 't2', revision: '1' }], hoursBeforeEnd(1));
 
     // What a reading must leave as it was, read from the rows: the events, the preparations with their items, the retirements.
     const stored = async () => JSON.stringify([
@@ -230,6 +235,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
       evidences: 1, passes: 0, passRate: 0, passRateGap: { status: 'insufficient_evidence' }, requestedOpenings: { count: 2, status: 'flagged' }, flagged: true,
     });
     expect(read.items.find((item) => item.itemId === second.itemId)?.activeEvidenceIds).toHaveLength(4);
+    // The three public thresholds only, though the configuration carries another field.
     expect(read.thresholds).toEqual({ calibrated: false, minEvidence: 3, minGapPoints: 50, minRequestedOpenings: 2 });
 
     // A signal retires nothing and changes no selection: reading it leaves the items active, the preparations and the history as they were.
@@ -252,27 +258,46 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     expect(after.items.find((item) => item.itemId === real.itemId)?.signal).toMatchObject({ evidences: 4, passes: 1, peers: { evidences: 0, passes: 0, passRate: null }, passRateGap: { status: 'no_peer_evidence' }, flagged: false });
   }, 900_000);
 
-  it('shows the questions asked about an item with their count and texts, and only in the owner\'s tester view', async () => {
-    const real = await evaluatedPass('Chiarimenti per item');
-    const { id, exerciseId } = real;
-    const asked = ['Che cosa intende per «conserva»?', 'La seconda opzione parla di una tabella: quale?'];
-    for (const [index, question] of asked.entries()) {
-      await database.pool.query(`INSERT INTO exercise_clarifications (id, exercise_id, account_id, project_id, round, question, status, explanation, asked_at, explained_at)
-        SELECT $1, $2, account_id, project_id, $3::int, $4, 'explained', 'Spiegazione.', now() + $3::int * interval '1 second', now() + $3::int * interval '1 second' FROM exercise_administrations WHERE id = $2`, [crypto.randomUUID(), exerciseId, index + 1, question]);
-    }
-    const read = await diagnostics(id);
-    const item = read.items.find((entry) => entry.itemId === real.itemId)!;
-    expect(item.clarifications.count).toBe(2);
-    expect(item.clarifications.entries.map((entry) => entry.question)).toEqual(asked);
-    expect(read.items.filter((entry) => entry.itemId !== real.itemId).every((entry) => entry.clarifications.count === 0)).toBe(true);
+  describe('on one evaluated pass the next two tests only add rows to', () => {
+    let shared: { id: string; exerciseId: string; itemId: string };
+    beforeAll(async () => {
+      shared = await evaluatedPass('Chiarimenti e target da rivedere');
+    }, 400_000);
 
-    // Not without the tester view, and not for another account's project.
-    await client.setTesterView({ active: false });
-    await expect(client.getTesterPoolDiagnostics(id)).rejects.toMatchObject({ status: 403 });
-    await client.setTesterView({ active: true });
-    expect((await client.getTesterPoolDiagnostics(id)).items.length).toBeGreaterThan(0);
-    await expect(client.getTesterPoolDiagnostics(crypto.randomUUID())).rejects.toMatchObject({ status: 404 });
-  }, 900_000);
+    it('shows the questions asked about an item with their count and texts, and only in the owner\'s tester view', async () => {
+      const { id, exerciseId, itemId } = shared;
+      const asked = ['Che cosa intende per «conserva»?', 'La seconda opzione parla di una tabella: quale?'];
+      for (const [index, question] of asked.entries()) {
+        await database.pool.query(`INSERT INTO exercise_clarifications (id, exercise_id, account_id, project_id, round, question, status, explanation, asked_at, explained_at)
+          SELECT $1, $2, account_id, project_id, $3::int, $4, 'explained', 'Spiegazione.', now() + $3::int * interval '1 second', now() + $3::int * interval '1 second' FROM exercise_administrations WHERE id = $2`, [crypto.randomUUID(), exerciseId, index + 1, question]);
+      }
+      const read = await diagnostics(id);
+      const item = read.items.find((entry) => entry.itemId === itemId)!;
+      expect(item.clarifications.count).toBe(2);
+      expect(item.clarifications.entries.map((entry) => entry.question)).toEqual(asked);
+      expect(read.items.filter((entry) => entry.itemId !== itemId).every((entry) => entry.clarifications.count === 0)).toBe(true);
+
+      // Not without the tester view, and not for another account's project.
+      await client.setTesterView({ active: false });
+      try {
+        await expect(client.getTesterPoolDiagnostics(id)).rejects.toMatchObject({ status: 403 });
+      } finally {
+        await client.setTesterView({ active: true });
+      }
+      expect((await client.getTesterPoolDiagnostics(id)).items.length).toBeGreaterThan(0);
+      await expect(client.getTesterPoolDiagnostics(crypto.randomUUID())).rejects.toMatchObject({ status: 404 });
+    }, 120_000);
+
+    it('shows a target under review with the reasons of its chain', async () => {
+      const { id } = shared;
+      const chain = [
+        { itemId: 'prima', reason: 'Ambigua', retiredAt: '2026-01-02T03:04:05.000Z' },
+        { itemId: 'seconda', reason: null, retiredAt: '2026-01-03T03:04:05.000Z' },
+      ];
+      await database.pool.query(`INSERT INTO target_reviews (project_id, target_id, target_revision, level, chain, event_id, marked_at) VALUES ($1, 't2', '1', 1, $2::jsonb, $3, '2026-01-03T03:04:05.000Z')`, [id, JSON.stringify(chain), crypto.randomUUID()]);
+      expect((await diagnostics(id)).targetReviews).toEqual([{ targetId: 't2', targetRevision: '1', level: 1, threshold: 2, chain, markedAt: '2026-01-03T03:04:05.000Z' }]);
+    }, 120_000);
+  });
 
   it('shows a failed replacement with its reason until the explicit retry, which opening the view never starts; a retired item names its replacement and the other way round', async () => {
     const real = await evaluatedPass('Sostituzione non riuscita');
@@ -285,8 +310,10 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
       const failure = failed.failedReplacements.find((entry) => entry.replacesItemId === itemId)!;
       expect(failed.items.find((entry) => entry.itemId === itemId)).toMatchObject({ status: 'retired', retirement: { reason: 'manual', note: 'Distrattori troppo deboli' }, activeEvidenceIds: [real.evidenceId] });
 
-      // Opening the view again starts no generation: there is no automatic retry.
+      // Opening the view again starts no generation: there is no automatic retry. The count is taken once no preparation of this
+      // environment is still running (the projects of the other tests prepare in background too).
       reviewerHolds = false;
+      await eventually(async () => (await database.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM exercise_preparations WHERE status = 'pending'")).rows[0]!.n, (n) => n === 0, 'Preparations still running.');
       const calls = generatorCalls;
       await diagnostics(id);
       await diagnostics(id);
@@ -303,14 +330,41 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     } finally { reviewerHolds = false; }
   }, 900_000);
 
-  it('shows a target under review with the reasons of its chain', async () => {
-    const real = await evaluatedPass('Target da rivedere');
-    const { id } = real;
-    const chain = [
-      { itemId: 'prima', reason: 'Ambigua', retiredAt: '2026-01-02T03:04:05.000Z' },
-      { itemId: 'seconda', reason: null, retiredAt: '2026-01-03T03:04:05.000Z' },
-    ];
-    await database.pool.query(`INSERT INTO target_reviews (project_id, target_id, target_revision, level, chain, event_id, marked_at) VALUES ($1, 't2', '1', 1, $2::jsonb, $3, '2026-01-03T03:04:05.000Z')`, [id, JSON.stringify(chain), crypto.randomUUID()]);
-    expect((await diagnostics(id)).targetReviews).toEqual([{ targetId: 't2', targetRevision: '1', level: 1, threshold: 2, chain, markedAt: '2026-01-03T03:04:05.000Z' }]);
-  }, 900_000);
+  it('counts an opening on request for the items of the errors that preceded it, though the grant cites a first attempt that was a pass', async () => {
+    const first = await evaluatedPass('Aperture dopo un errore');
+    const { id } = first;
+    // A second administration of the same target, at the same level, answered wrongly (the selection takes another item of the pool): the learner then asks to open the node that depends on it.
+    await eventually(
+      async () => (await database.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM tutor_turns WHERE project_id = $1 AND status IN ('accepted', 'running')", [id])).rows[0]!.n,
+      (open) => open === 0, 'The tutor turn did not finish.');
+    await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const second = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises ?? []).some((entry) => entry.exerciseId !== first.exerciseId), 'The second exercise was not administered.');
+    const secondId = second.exercises!.find((entry) => entry.exerciseId !== first.exerciseId)!.exerciseId;
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: secondId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } } });
+    await eventually(() => client.getExercise(id, secondId), (view) => view.phase === 'difficulty_pending', 'Difficulty phase missing.');
+    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: secondId, choice: 'easy' });
+    const evaluated = await eventually(() => client.getExercise(id, secondId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
+    if (evaluated.phase !== 'evaluated') throw new Error('not evaluated');
+    expect(evaluated.evidence.outcome).toBe('fail');
+    const failedItemId = evaluated.item!.itemId;
+    expect(failedItemId).not.toBe(first.itemId);
+
+    const before = await client.getProject(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: before.focus.activationVersion, nodeId: 'subquery', access: 'learner_request' });
+    const grants = await eventually(
+      async () => (await database.pool.query<{ fact: { reason: string; support: { attemptedEvidenceIds: string[] } } }>("SELECT fact FROM learning_concessions WHERE project_id = $1 AND fact_type = 'RelaxedUnlock'", [id])).rows,
+      (rows) => rows.length > 0, 'The opening was not recorded.');
+    // The producer's premise: the grant cites the first valid attempt of the target, the pass, and not the error.
+    expect(grants.map((row) => row.fact.reason)).toEqual(['learner_request']);
+    expect(grants[0]!.fact.support.attemptedEvidenceIds).toEqual([first.evidenceId]);
+
+    const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/tester/pool-diagnostics`);
+    expect(response.status).toBe(200);
+    const read = await response.json() as { thresholds: object; items: { itemId: string; signal?: { requestedOpenings: { count: number; status: string } } }[] };
+    // The raw answer carries the three public thresholds only, though the configuration carries another field.
+    expect(read.thresholds).toEqual({ calibrated: false, minEvidence: 3, minGapPoints: 50, minRequestedOpenings: 2 });
+    expect(read.items.find((item) => item.itemId === failedItemId)?.signal?.requestedOpenings).toEqual({ count: 1, status: 'below_threshold' });
+    // The item that was passed is not the one the learner failed: the opening followed no error on it.
+    expect(read.items.find((item) => item.itemId === first.itemId)?.signal?.requestedOpenings).toEqual({ count: 0, status: 'below_threshold' });
+  }, 600_000);
 });

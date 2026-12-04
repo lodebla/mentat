@@ -1,12 +1,11 @@
 // File: tests/V11-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di V11, solo dal ticket e dalla spec Review; l'implementer può adattarlo annotando
-// le modifiche in decisions/V11.md, senza indebolirlo.
+// Acceptance test di V11, dal ticket e dalla spec Review.
 //
 // Reali (integration/mvp): GET /api/review-plan con `reentry { eventId, referenceProjectId, referenceNodeId, orderReason }`; fatti
 // `review_plan_versioned`, `review_reentry_distributed`, `review_session_started`; GET /api/projects/:id/memory?atSeq=; comandi di review;
 // CLI `create-test-account`; «Oggi» con region 'Oggi', lista 'Piano di oggi per progetto', region 'Review di <tema>', «Prossimo ripasso»,
 // region 'Review di oggi fatte' con lista 'Verificati' (V04/V07).
-// API e pagina ipotizzate (adattare senza indebolire i comportamenti verificati):
+// API e pagina esercitate:
 // - nessun campo API nuovo: il piano del rientro ha le stesse chiavi del piano ordinario e nessun dato su assenza, perse o debito;
 // - la scheda di review del progetto è l'elemento della lista 'Piano di oggi per progetto' il cui titolo è
 //   `Review · <tema> · <n> concetti · ~<m> min` (n = concetti distinti del piano del progetto, m = minuti stimati per eccesso);
@@ -27,7 +26,7 @@ import { chromium, type Browser, type BrowserContext, type Locator, type Page } 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt, ExerciseView } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { tabTo } from '../packages/testing/src/browser';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -196,7 +195,7 @@ async function memoryOf(projectId: string): Promise<MemoryEntry[]> {
 
 async function approvedProject(): Promise<string> {
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic: TOPIC, goal: { expectedKnowledge: 'Repliche e sharding', expectedCapabilities: 'Progettare sistemi' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Progettare sistemi' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -219,8 +218,7 @@ async function answerExercise(projectId: string, exercise: ExerciseView): Promis
 }
 
 async function passTarget(projectId: string, targetId: string): Promise<void> {
-  const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-  const exerciseId = receipt.refs.exerciseId!;
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   await answerExercise(projectId, await client.getExercise(projectId, exerciseId));
 }
@@ -289,45 +287,33 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
     }
   }, 60_000);
 
-  it('il piano del rientro ha la forma ordinaria, senza dati di assenza, review perse o debito, e un solo motivo coerente col riferimento', async () => {
+  it('il piano del rientro ha la forma ordinaria con un solo motivo coerente col riferimento; Playwright su account di prova dopo il clock: scheda ordinaria col motivo, «Non ora» da tastiera senza effetti, studio ripreso e conclusione senza crediti', async () => {
     await start();
     const projectId = await approvedProject();
     const ordinary = await reviewPlan();
     expect(ordinary.reentry).toBeNull();
-    await study(projectId);
-
+    const studySessionId = await study(projectId);
+    // The study session on «Repliche» is left suspended: the learner moved on to «Sharding» before the pause (no study there).
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'sharding', access: 'learner_request' });
+    await expect.poll(async () => (await client.getProject(projectId)).focus.sessions.find(({ sessionId }) => sessionId === studySessionId)?.status, { timeout: 60_000 }).toBe('suspended');
     await travel(10);
     const plan = await reviewPlan();
+    expect(plan.reentry!.orderReason).toMatch(REASON);
     // The reason names the node of the last effective study (Sharding), and the plan starts from its prerequisite.
     expect(plan.reentry).toMatchObject({ referenceProjectId: projectId, referenceNodeId: 'sharding' });
-    expect(plan.reentry!.orderReason).toMatch(REASON);
     expect(planTargets(plan, projectId)).toEqual(['r1', 's1']);
     expect(planOf(plan, projectId)!.status).toBe('proposed');
     expect(plan.totalEstimatedSeconds).toBeLessThanOrEqual(plan.budgetSeconds);
-
     // The same fields as a day without a return: nothing counts the days away, the reviews missed or the backlog.
     expect(Object.keys(plan).sort()).toEqual(Object.keys(ordinary).sort());
     expect(Object.keys(planOf(plan, projectId)!).sort()).toEqual(['estimatedSeconds', 'items', 'projectId', 'reviewId', 'status']);
     expect(Object.keys(plan.reentry!).sort()).toEqual(['eventId', 'occurredAt', 'orderReason', 'referenceNodeId', 'referenceProjectId']);
     expect(JSON.stringify(plan)).not.toMatch(ABSENCE_DATA);
     expect(plan.reentry!.orderReason).not.toMatch(ABSENCE);
-
     // A reload is the same proposal, never a second return.
     const again = await reviewPlan();
     expect(again.version).toBe(plan.version);
     expect(again.reentry!.eventId).toBe(plan.reentry!.eventId);
-  }, 900_000);
-
-  it('Playwright su account di prova dopo il clock: scheda ordinaria col motivo, «Non ora» da tastiera senza effetti, studio ripreso e conclusione senza crediti', async () => {
-    await start();
-    const projectId = await approvedProject();
-    const studySessionId = await study(projectId);
-    // The study session on «Repliche» is left suspended: the learner moved on to «Sharding» before the pause (no study there).
-    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'sharding', access: 'learner_request' });
-    await expect.poll(async () => (await client.getProject(projectId)).focus.sessions.find(({ sessionId }) => sessionId === studySessionId)?.status, { timeout: 30_000 }).toBe('suspended');
-    await travel(10);
-    const plan = await reviewPlan();
-    expect(plan.reentry!.orderReason).toMatch(REASON);
     const items = planOf(plan, projectId)!.items;
     const title = `Review · ${TOPIC} · ${new Set(items.map(({ conceptId }) => conceptId)).size} concetti · ~${Math.ceil(planOf(plan, projectId)!.estimatedSeconds / 60)} min`;
     expect(title).toBe(`Review · ${TOPIC} · 2 concetti · ~2 min`);

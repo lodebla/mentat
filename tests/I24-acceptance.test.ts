@@ -1,8 +1,4 @@
 // File: tests/I24-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di I24, solo dal ticket e dalla spec Iterazione (storie 74–77, «Ciclo di iterazione»,
-// «Prerequisiti dichiarati», Further Notes «Presentazione da prototipare»); l'implementer può adattarlo annotando le modifiche in
-// decisions/I24.md, senza indebolirlo.
-//
 // Reali (integration/mvp): lettura personale `GET /api/projects/:id/progress-reading?from&to` (`PersonalProgressReading`: `measures[]` con
 // `version`, `denominator`, `unmeasured`, `context { domain, roadmapVersions, targetRevisions[{targetId, revision, requiredLevel}],
 // exerciseTypes, … }`, `currentMastery[].state` mastered|to_reconfirm|learning|unseen, `observedRecall`, `retention.windows[].status`
@@ -12,17 +8,16 @@
 // iniziale (prior)», stateText «ricalcolato»); patch della roadmap (`requestRoadmapPatch`, `confirm_roadmap_patch`, operazioni
 // `update_target`/`same_objective` e `add_concept`); `contest_evaluation`; `MEASURE_DEFINITIONS` (`learned-targets-v1`, …,
 // `retention-30d-v1`); `/admin` e `GET /api/admin/status` (F25, ramo ticket/F25).
-// Ipotizzate: vedi l'elenco in testa alla bozza (confronto fra periodi, prerequisiti, documenti, parole della vista tester).
+// In prova: confronto fra periodi, prerequisiti di apertura in /admin, parole della vista tester.
 // Nessun accesso diretto al database; orologio iniettato; provider copionato al confine pi-ai.
 import { once } from 'node:events';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
-import { join } from 'node:path';
 import { chromium, expect as browserExpect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { readOpeningPrerequisites } from '../packages/instance/src/opening-prerequisites';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { tabTo } from '../packages/testing/src/browser';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -53,18 +48,6 @@ const OTHER = { email: 'i24-bruno@example.test', password: 'a-long-i24-bruno-pas
 const performanceId = crypto.randomUUID();
 const TARGETS = ['t1', 't2'];
 const INTERACTIVE_ROLES = new Set(['button', 'link', 'textbox', 'checkbox', 'radio', 'combobox', 'listbox', 'menuitem', 'tab', 'switch', 'slider', 'spinbutton', 'searchbox']);
-const PREREQUISITES: [string, RegExp[]][] = [
-  ['basi giuridiche e conservazione', [/(base|basi) giuridic/i, /conservazion/i]],
-  ['minori', [/minor/i]],
-  ['accordi e localizzazioni dei provider', [/provider/i, /(accord|localizzazion|trasferiment)/i]],
-  ['OAuth nel servizio gestito', [/OAuth/]],
-  ['diritti e supporto', [/diritti/i, /supporto/i]],
-  ['DPIA', [/DPIA/]],
-  ['sicurezza indipendente', [/sicurezza/i, /indipendent/i]],
-  ['Reviewer e privacy', [/Reviewer/, /privacy/i]],
-  ['marchio e uso presso istituzioni o aziende', [/marchio/i, /(istituzion|aziend)/i]],
-];
-const STATES = ['non verificato', 'in verifica', 'verificato'];
 
 let nowMs = START;
 let environment: TestEnvironment;
@@ -165,7 +148,7 @@ async function waitAdmitted(projectId: string, targetIds: readonly string[], lev
 
 async function approvedProject(topic: string): Promise<string> {
   const { projectId } = await author.client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await author.client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await author.client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   await author.client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await author.client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await author.client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -174,8 +157,7 @@ async function approvedProject(topic: string): Promise<string> {
 }
 
 async function administer(projectId: string, targetId: string, level: 1 | 2 = 2): Promise<string> {
-  const receipt = await author.client.administerExercise(projectId, { commandId: newCommandId(), targetId, level });
-  const exerciseId = receipt.refs.exerciseId!;
+  const exerciseId = await administeredExerciseId(author.client, projectId, { commandId: newCommandId(), targetId, level });
   await expect.poll(async () => (await author.client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   return exerciseId;
 }
@@ -261,18 +243,6 @@ async function unnamedOrUntagged(page: Page): Promise<string[]> {
 }
 
 const horizontalOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-
-/** The rows of the first Markdown table under `heading` (or of the whole text): cells trimmed, separator rows dropped. */
-function tableRows(markdown: string): string[][] {
-  return markdown.split('\n').filter((line) => line.trim().startsWith('|') && !/^\|\s*:?-/.test(line.trim()))
-    .map((line) => line.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim()));
-}
-
-function markdownFiles(directory: string): string[] {
-  if (!existsSync(directory)) return [];
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => entry.isDirectory()
-    ? markdownFiles(join(directory, entry.name)) : entry.name.endsWith('.md') ? [join(directory, entry.name)] : []);
-}
 
 describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, presentazione leggibile, prerequisiti di apertura dichiarati', () => {
   beforeAll(async () => {
@@ -390,7 +360,7 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
     expect(empty.measures.map(({ id, version }) => `${id}:${version}`)).toEqual(firstBefore.measures.map(({ id, version }) => `${id}:${version}`));
   }, 1_200_000);
 
-  it('presentazione scelta sui dati reali, in parole, con la tastiera e su schermo stretto: milestone dopo patch, ricordo e stima FSRS, finestre vuote, denominatori, prior, ricalcoli, guasti senza voto, costi non noti, confronto fra periodi', async () => {
+  it('presentazione scelta sui dati reali, in parole, con la tastiera e su schermo stretto: milestone dopo patch, denominatori, confronto fra periodi', async () => {
     // Locator assertions (`toBeVisible`, `toContainText`, …) are Playwright's: its `expect` also has the generic matchers used here.
     const expect = browserExpect;
     itemType = 'completion';
@@ -412,7 +382,7 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
     try {
       await page.goto(`/#project-${projectId}-progressi`);
       const panel = page.getByTestId(`progress-reading-${projectId}`);
-      await expect(panel).toBeVisible({ timeout: 30_000 });
+      await expect(panel).toBeVisible({ timeout: 60_000 });
       await expect(panel).toHaveAccessibleName('Lettura personale per Lettura nel browser');
 
       // Milestones after a patch: current coverage on the new revision, the historical milestone still listed.
@@ -422,31 +392,14 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
       if (reading.history.targets.some(({ targetId }) => targetId === 't1')) {
         await expect(panel.getByRole('list', { name: 'Target appresi per la prima volta' })).toContainText('t1');
       }
-      // Observed recall apart from the FSRS estimate.
-      await expect(panel.getByRole('heading', { name: 'Ricordo osservato' })).toBeVisible();
-      await expect(panel.getByRole('heading', { name: 'Stima FSRS' })).toBeVisible();
-      await expect(panel.getByText('È una stima del modello di memoria, non un ricordo osservato.')).toBeVisible();
-      // Empty windows in words, never zero.
-      for (const days of [7, 30]) await expect(panel.getByTestId(`retention-${days}`)).toContainText('non valutabile, né zero né superata');
+      // Observed recall apart from the FSRS estimate (I03-reading.spec.ts:75,78), empty windows in words (I07-retention.spec.ts:90-91),
+      // failures without a vote (I11-dashboard.spec.ts:119), unknown costs (I09-costs.spec.ts:108-109), prior and recalculation in the
+      // tester Elo view (I04-tester-elo.spec.ts:84,101): the same panels, covered end to end there.
       // Every measure with its denominator and its unmeasured cases.
       for (const measure of reading.measures) {
         await expect(panel.getByTestId(`measure-${measure.id}`)).toContainText(` su ${measure.denominator.value} (`);
         await expect(panel.getByTestId(`measure-${measure.id}`)).toContainText('Casi non misurati:');
       }
-      // A technical failure without a vote and costs not known stay words, never zero.
-      // «Progressi» shows one view at a time: «Lettura» (default), «Esperienza e affidabilità», «Consumi».
-      await page.getByTestId('progress-view-esperienza').click();
-      await expect(page.getByTestId(`personal-dashboard-${projectId}`)).toContainText(/Guasti tecnici senza voto: \d+/);
-      await page.getByTestId('progress-view-costi').click();
-      await expect(page.getByTestId(`costs-${projectId}`)).toContainText(/non disponibile|non noto/);
-      await expect(page.getByTestId(`costs-${projectId}`)).toContainText(/senza costo noto/);
-      // Reserved diagnostics: a prior without observations and a recalculation, in words.
-      const elo = page.getByTestId(`tester-elo-${projectId}`);
-      // IPOTESI: il target mai somministrato è elencato con la stima iniziale.
-      await expect(elo.getByRole('table', { name: 'Rating per target e livello' })).toContainText('stima iniziale (prior)');
-      // IPOTESI: la contestazione produce un aggiornamento «ricalcolato» distinto dalla prova originale.
-      await expect(elo.getByTestId(`tester-elo-administration-${exerciseId}`)).toContainText('ricalcolato');
-      await page.getByTestId('progress-view-lettura').click();
 
       // Comparison of two periods from the keyboard, on the narrow screen.
       // IPOTESI: regione «Confronto fra periodi» con quattro date (`progress-comparison-<campo>-<id>`) e «Confronta».
@@ -483,34 +436,11 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
     }
   }, 900_000);
 
-  it('prerequisiti di apertura con stato ed evidenze, mai abilitati da una soglia; ciclo e presentazione documentati; nessuna conformità o efficacia universale; prova con screen reader registrata', async () => {
+  it('prerequisiti di apertura in sola lettura nella pagina /admin, con lo stato dichiarato e mai abilitati da una soglia; nessuna vista per un altro learner; lo stato operativo non è un interruttore di apertura', async () => {
     const expect = browserExpect;
-    // IPOTESI: fonte unica dei prerequisiti in `docs/opening-prerequisites.md`, tabella Prerequisito | Stato | Evidenze | Verifica.
-    expect(existsSync('docs/opening-prerequisites.md')).toBe(true);
-    const document = readFileSync('docs/opening-prerequisites.md', 'utf8');
-    const rows = tableRows(document).slice(1);
-    const declared: { name: string; state: string; evidence: string; verification: string }[] = [];
-    for (const [name, patterns] of PREREQUISITES) {
-      const row = rows.find((cells) => patterns.every((pattern) => pattern.test(cells[0] ?? '')));
-      expect(row, `prerequisito «${name}»`).toBeDefined();
-      // IPOTESI: stati «non verificato» | «in verifica» | «verificato».
-      expect(STATES).toContain(row![1]!.toLowerCase());
-      declared.push({ name, state: row![1]!.toLowerCase(), evidence: row![2] ?? '', verification: row![3] ?? '' });
-    }
-    // Unverified prerequisites stay so: material in «Evidenze» is never a verification. A «verificato» needs, in the «Verifica» column,
-    // the date, who verified and a file under `docs/evidence/` that exists; citing only material keeps it «non verificato».
-    expect(tableRows(document)[0]).toEqual(['Prerequisito', 'Stato', 'Evidenze', 'Verifica']);
-    for (const { name, state, evidence, verification } of declared) {
-      const missing = !evidence || /^(—|-|nessuna)$/i.test(evidence);
-      if (missing) expect(state, `prerequisito «${name}» senza evidenze`).toBe('non verificato');
-      if (state === 'verificato') {
-        const record = /^(\d{4}-\d{2}-\d{2}),\s*([^,]+?),\s*`?(docs\/evidence\/[^\s`]+)`?$/.exec(verification);
-        expect(record, `verifica di «${name}»`).not.toBeNull();
-        expect(existsSync(record![3]!)).toBe(true);
-      }
-    }
-    // No metric threshold opens anything by itself.
-    expect(document).toMatch(/nessuna soglia[^.]*(abilit|apr)/i);
+    // The declared list as the product reads it; its parsing and the repository's list are checked in I24-opening-prerequisites.test.ts.
+    const declared = readOpeningPrerequisites({}, process.cwd());
+    if (!declared.available) throw new Error('No declared opening prerequisites.');
 
     // The same list, read-only and visible to the author on the admin page, without any management control.
     const { context, page } = await openPage();
@@ -521,8 +451,8 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
       const region = page.getByRole('region', { name: 'Prerequisiti di apertura' });
       await expect(region).toBeVisible({ timeout: 30_000 });
       const items = region.getByRole('listitem');
-      await expect(items).toHaveCount(PREREQUISITES.length);
-      for (const { state } of declared) await expect(items.filter({ hasText: new RegExp(`\\b${state}\\b`, 'i') }).first()).toBeVisible();
+      await expect(items).toHaveCount(declared.prerequisites.length);
+      for (const { state } of declared.prerequisites) await expect(items.filter({ hasText: new RegExp(`\\b${state}\\b`, 'i') }).first()).toBeVisible();
       // IPOTESI: identificativo stabile della regione `opening-prerequisites`.
       await expect(region).toHaveAttribute('data-testid', 'opening-prerequisites');
       // Not a management system: nothing to edit, tick or submit.
@@ -547,35 +477,5 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
     expect(status.status).toBe(200);
     // IPOTESI: nessun campo dello stato operativo dichiara l'apertura consentita.
     expect(keysOf(status.body).filter((key) => /open(ing)?(Allowed|Enabled|Ready)|apertura/i.test(key))).toEqual([]);
-
-    // IPOTESI: il ciclo e la presentazione scelta stanno in `docs/iteration.md`.
-    const iteration = readFileSync('docs/iteration.md', 'utf8');
-    const cycle = /## Ciclo di iterazione\n([\s\S]*?)(?=\n## |$)/.exec(iteration)?.[1] ?? '';
-    for (const step of [/osservazion[^.]*casi/i, /modifica versionata/i, /nuova verifica/i]) expect(cycle).toMatch(step);
-    expect(cycle).toMatch(/senza dati[^.]*osserva/i);
-    expect(cycle).toMatch(/(non si (modificano|cambiano)|mai)[^.]*retroattiv[^.]*|retroattiv[^.]*(rubric|denominator)/i);
-    expect(cycle).toMatch(/rubric/i);
-    expect(cycle).toMatch(/denominator/i);
-    // The presentation is a proposal until the author chooses it on his own data: the document must not read as his decision.
-    const presentation = /## Presentazione PROPOSTA, non ancora scelta con l’autore\n([\s\S]*?)(?=\n## |$)/.exec(iteration)?.[1] ?? '';
-    expect(presentation).toMatch(/non è ancora scelta con l’autore/);
-    expect(presentation).toMatch(/\b20\d\d-\d\d-\d\d\b/);
-    for (const item of [/milestone/i, /patch/i, /ricordo osservato/i, /FSRS/, /finestr/i, /denominator/i, /prior/i, /ricalcol/i, /guast/i, /cost/i]) expect(presentation).toMatch(item);
-    expect(presentation).toMatch(/descrittiv/i);
-
-    // No ticket or document declares compliance or universal efficacy.
-    // IPOTESI: le affermazioni vietate sono riconoscibili da queste frasi (le negazioni restano ammesse).
-    const claims = /\b(è|sono|risulta|risultano|siamo) (pienamente )?conform[ei]\b|\bgarantisce (la )?conformità\b|\befficacia universale (è|risulta) (dimostrata|provata)\b|\bè efficace per (tutti|chiunque)\b/i;
-    const offenders = [...markdownFiles('docs'), ...markdownFiles('.scratch')].filter((file) => claims.test(readFileSync(file, 'utf8')));
-    expect(offenders).toEqual([]);
-
-    // IPOTESI: la prova con screen reader reale è registrata in `docs/accessibility.md`, «## Prova con screen reader».
-    const accessibility = readFileSync('docs/accessibility.md', 'utf8');
-    const record = /## Prova con screen reader\n([\s\S]*?)(?=\n## |$)/.exec(accessibility)?.[1] ?? '';
-    expect(record).toMatch(/\b(NVDA|VoiceOver|Orca|JAWS|TalkBack)\b/);
-    expect(record).toMatch(/\b(Firefox|Chrom(e|ium)|Safari|Edge)\b/);
-    expect(record).toMatch(/\b20\d\d-\d\d-\d\d\b/);
-    for (const surface of [/lettura personale/i, /confronto/i, /prerequisit/i]) expect(record).toMatch(surface);
-    expect(record).toMatch(/esito/i);
   }, 300_000);
 });

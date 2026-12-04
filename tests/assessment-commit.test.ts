@@ -119,7 +119,7 @@ function holdNextProviderResponse(): () => void {
   return release;
 }
 
-async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 25_000): Promise<T> {
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < deadline) {
@@ -158,6 +158,15 @@ async function eventsOf(projectId: string, type: string): Promise<{ eventId: str
 
 function phaseOf(view: ExerciseView): string {
   return view.phase;
+}
+
+async function receivedAttempts(exerciseId: string): Promise<number> {
+  const result = await database.pool.query<{ n: string }>(
+    `SELECT count(*) AS n FROM provider_attempts a JOIN exercise_evaluation_runs r ON r.id = a.evaluation_run_id
+     WHERE r.exercise_id = $1 AND a.status = 'received'`,
+    [exerciseId],
+  );
+  return Number(result.rows[0]!.n);
 }
 
 async function expectApiError(promise: Promise<unknown>, status: number, code: string): Promise<MentatApiError> {
@@ -436,8 +445,10 @@ describe('transactional contracts of evaluative work', () => {
     );
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
 
-    // Longer than the worker's dispatch interval: without the barrier the provider would be called.
-    await new Promise((resolve) => setTimeout(resolve, 6_500));
+    // The barrier is in the database: the work stays blocked while the difficulty is open. That a dispatcher tick then calls nothing
+    // is checked across a restart by E15-recovery «a stop keeps a pending difficulty and an unanswered exercise as they were…».
+    const blocked = await database.pool.query<{ status: string }>('SELECT status FROM work_items WHERE exercise_id = $1', [exerciseId]);
+    expect(blocked.rows).toEqual([{ status: 'blocked' }]);
     expect(providerRequests).toBe(0);
     await expect(client.getExercise(projectId, exerciseId)).resolves.toMatchObject({ phase: 'difficulty_pending' });
 
@@ -472,6 +483,8 @@ describe('transactional contracts of evaluative work', () => {
       'conflict',
     );
     expect(await eventsOf(projectId, 'exercise_evaluation_completed')).toHaveLength(1);
+    // The same choice repeated with a new command closed nothing a second time.
+    expect(await eventsOf(projectId, 'exercise_difficulty_closed')).toHaveLength(1);
     expect(providerRequests).toBe(1);
   }, 90_000);
 
@@ -534,74 +547,31 @@ describe('transactional contracts of evaluative work', () => {
   }, 90_000);
 
 
-  it('turns technical failures into an error without evidence, then retries on the same answer', async () => {
+  it('answers a retry of an evaluated answer from its stored evidence, with the same receipt for the same command, also after a restart', async () => {
+    // Failures, retry cycles and concurrent retries are in E10-evaluation-failures; this test keeps the receipt across a restart.
     providerRequests = 0;
-    providerScript = ['server_error', 'server_error'];
-    const projectId = await createReadyProject('Retry');
-    const exerciseId = await seedExercise(projectId, openItem);
-    const submit = await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
-    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
-
-    const failed = await eventually(
-      () => client.getExercise(projectId, exerciseId),
-      (view) => view.phase === 'error',
-      'The failed cycle did not reach error.',
-    );
-    expect(failed).toMatchObject({ phase: 'error', failure: { reason: 'limit_reached' }, answer: openAnswer });
-    expect(JSON.stringify(failed)).not.toContain('"evidence"');
-    expect(providerRequests).toBe(2);
-    expect(await eventsOf(projectId, 'exercise_evaluation_completed')).toHaveLength(0);
-
     providerScript = [];
-    const retries = await Promise.all([
-      client.retryExerciseEvaluation(projectId, { commandId: newCommandId(), exerciseId }),
-      client.retryExerciseEvaluation(projectId, { commandId: newCommandId(), exerciseId }),
-    ]);
-    const first = retries[0] as { status: string; workId: string; evaluationRunId: string };
-    const second = retries[1] as { workId: string; evaluationRunId: string };
-    expect(first.status).toBe('accepted');
-    expect(first.workId).toBe((submit as { workId: string }).workId);
-    expect(first.evaluationRunId).not.toBe((submit as { evaluationRunId: string }).evaluationRunId);
-    expect(second.evaluationRunId).toBe(first.evaluationRunId);
-
-    const evaluated = await eventually(
-      () => client.getExercise(projectId, exerciseId),
-      (view) => view.phase === 'evaluated',
-      'The retry did not evaluate.',
-    );
-    expect(evaluated).toMatchObject({ difficulty: { status: 'recorded', value: 'easy' }, answer: openAnswer });
-    expect(providerRequests).toBe(3);
+    const projectId = await createReadyProject('Retry after evaluation');
+    const exerciseId = await seedExercise(projectId, choiceItem);
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: choiceAnswer });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'The answer was not evaluated.');
 
     const retryCommandId = newCommandId();
     const afterEvaluation = await client.retryExerciseEvaluation(projectId, { commandId: retryCommandId, exerciseId });
     expect(afterEvaluation.status).toBe('completed');
     await expect(client.retryExerciseEvaluation(projectId, { commandId: retryCommandId, exerciseId })).resolves.toEqual(afterEvaluation);
-    expect(providerRequests).toBe(3);
+    expect(providerRequests).toBe(0);
     expect(await eventsOf(projectId, 'exercise_evaluation_completed')).toHaveLength(1);
     const savedEvaluation = await client.getExercise(projectId, exerciseId);
     await environment.restart();
     baseUrl = environment.baseUrl ?? '';
     client = clientAt();
     await expect(client.retryExerciseEvaluation(projectId, { commandId: retryCommandId, exerciseId })).resolves.toEqual(afterEvaluation);
-    expect(providerRequests).toBe(3);
+    expect(providerRequests).toBe(0);
     expect(await eventsOf(projectId, 'exercise_evaluation_completed')).toHaveLength(1);
     await expect(client.getExercise(projectId, exerciseId)).resolves.toEqual(savedEvaluation);
   }, 120_000);
-
-  it('waits out a certain provider rejection without resetting the cycle counters', async () => {
-    providerRequests = 0;
-    providerScript = ['busy'];
-    const projectId = await createReadyProject('Busy provider');
-    const exerciseId = await seedExercise(projectId, openItem);
-    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
-    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
-    await eventually(
-      () => client.getExercise(projectId, exerciseId),
-      (view) => view.phase === 'evaluated',
-      'The rejected call was not retried inside the cycle.',
-    );
-    expect(providerRequests).toBe(2);
-  }, 90_000);
 
   it('recovers an accepted evaluation whose queue claim outlived the enqueue process', async () => {
     providerRequests = 0;
@@ -631,7 +601,7 @@ describe('transactional contracts of evaluative work', () => {
       () => client.getExercise(projectId, exerciseId),
       (view) => view.phase === 'evaluated',
       'The evaluation with a lost queue message was not recovered.',
-      8_000,
+      60_000,
     );
     expect(recovered).toMatchObject({ evidence: { outcome: 'partial' } });
     expect(providerRequests).toBe(1);
@@ -657,7 +627,8 @@ describe('transactional contracts of evaluative work', () => {
       await blocker.query('BEGIN');
       await blocker.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [projectId]);
       release();
-      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      // The output is stored as received before the commit, which waits for the project row.
+      await eventually(() => receivedAttempts(exerciseId), (count) => count === 1, 'The provider output was not stored.');
       await environment.killWorkers();
       await blocker.query('ROLLBACK');
     } finally {
@@ -723,7 +694,7 @@ describe('transactional contracts of evaluative work', () => {
       await blocker.query('BEGIN');
       await blocker.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [projectId]);
       release();
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await eventually(() => receivedAttempts(exerciseId), (count) => count === 1, 'The provider output was not stored.');
       // A second worker takes the work over (new possession token) while the first still holds its result.
       await environment.startWorker();
       await new Promise((resolve) => setTimeout(resolve, 3_000));

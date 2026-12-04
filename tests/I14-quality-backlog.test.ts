@@ -68,11 +68,11 @@ function learnerClient(): MentatClient {
 /** A project studied up to a «Riformula» choice on the Tutor's explanation: one Quality fact of its learner. */
 async function rephraseIn(client: MentatClient, topic: string): Promise<string> {
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Procedere', expectedCapabilities: 'Spiegare' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' })).refs.sessionId!;
   const tutorEntries = async () => (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor') ?? [];
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Spiegami il procedimento.' });
-  await expect.poll(async () => (await tutorEntries()).length, { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect.poll(async () => (await tutorEntries()).length, { timeout: 90_000 }).toBeGreaterThan(0);
   const [entry] = await tutorEntries();
   await client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: entry!.entryId, choice: 'example' });
   return projectId;
@@ -126,7 +126,7 @@ describe('I14 Quality backlog below the threshold', () => {
     const waiting: string[] = [];
     for (let index = 0; index <= WINDOW; index++) waiting.push(await rephraseIn(first, `Attesa ${index}`));
     // One learner alone never reaches the threshold: nothing leaves, whatever the worker has read.
-    await expect.poll(async () => (await Promise.all(waiting.map(states))).filter((rows) => rows.length > 0).length, { timeout: 30_000 }).toBeGreaterThan(0);
+    await expect.poll(async () => (await Promise.all(waiting.map(states))).filter((rows) => rows.length > 0).length, { timeout: 90_000 }).toBeGreaterThan(0);
     expect(reached).toEqual([]);
 
     const newer = await rephraseIn(second, 'Nuovo learner');

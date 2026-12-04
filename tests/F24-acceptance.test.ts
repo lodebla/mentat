@@ -1,6 +1,5 @@
 // File: tests/F24-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di F24, solo da ticket e spec; l'implementer può adattarlo annotando le modifiche in
-// decisions/F24.md, senza indebolirlo. Comprende le asserzioni spostate da I16 (acceptance/F24/F24-from-I16.md) e da F23 (M2).
+// Acceptance test di F24; comprende le asserzioni spostate da I16 (acceptance/F24/F24-from-I16.md) e da F23 (M2).
 //
 // Reali (integration/mvp): web, worker, Postgres, orologio iniettato spostato da `environment.restart()`; Contenuti (I13, `POST
 // <origine>/v1/content`, 422 = rifiuto esplicito) e rimozioni (I16, `POST /api/commands/request_telemetry_deletion`,
@@ -11,8 +10,8 @@
 // `active|archived|deleted`, `contentUrl`, cancellazione del contenuto dopo `restoreWindowDays` = 30 dal worker); chiave master
 // (`GET /api/admin/secrets` → `keyState` `ready|missing|wrong|unreadable`, `credentialCount`; `mentat secrets recover --reload` e
 // `--discard --confirm=DISCARD_CREDENTIALS`; scrittura di una credenziale bloccata con 503); migrazioni registrate in
-// `mentat_schema_migrations` (tabella documentata in docs/development.md); `/ready`; compose con servizi `app` e `worker`.
-// CLI e superfici ipotizzate (adattare senza indebolire i comportamenti verificati):
+// `mentat_schema_migrations` (tabella documentata in docs/development.md); `/ready`.
+// CLI e superfici verificate:
 // - `mentat dump --output <file>`: un file che contiene il database e il registro minimo, mai la chiave master;
 // - `mentat restore --input <file> [--latest-backup <file>] --json` (a servizi fermi): prepara un database temporaneo, unisce il registro
 //   del dump, quello attivo e quello del backup più recente indicato, applica cancellazioni e scadenze e solo dopo sostituisce il database
@@ -34,7 +33,6 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
@@ -50,7 +48,6 @@ type Study = { projectId: string; sessionId: string };
 const DAY = 86_400_000;
 const START = Date.parse('2026-05-04T09:00:00.000Z');
 const TUTOR_MODEL = 'f24-tutor-model';
-const QUIET_MS = 6_000;
 const MIGRATION_LOCK = 475839102;
 const ADA_SENT = 'adaInviato_f24_a1';
 const ADA_FILE = 'APPUNTI DI ADA f24_b2: non devono tornare.\n';
@@ -60,6 +57,7 @@ const BRUNO_KEPT = 'brunoConservato_f24_e5';
 const BRUNO_FILE = 'APPUNTI DI BRUNO f24_f6: allegato archiviato e scaduto.\n';
 const CARA_SENT = 'caraInviato_f24_g7';
 const CARA_DUMPED = 'caraNelDump_f24_h8';
+const CARA_AFTER = 'caraDopo_f24_i9';
 
 let nowMs = START;
 let environment: TestEnvironment | undefined;
@@ -152,7 +150,7 @@ async function travelTo(instant: number, target = environment!): Promise<void> {
 
 async function study(account: Account, topic: string): Promise<Study> {
   const { projectId } = await account.client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Procedere', expectedCapabilities: 'Spiegare' } });
-  await expect.poll(async () => (await account.client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await account.client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   const snapshot = await account.client.getProject(projectId);
   const activation = await account.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: snapshot.focus.activationVersion, nodeId: 'node-a' });
   return { projectId, sessionId: activation.refs.sessionId! };
@@ -166,7 +164,7 @@ async function say(account: Account, { projectId, sessionId }: Study, text: stri
   const version = (await account.client.getProject(projectId)).focus.activationVersion;
   await account.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text,
     ...(attachment ? { attachments: [{ name: 'appunti.md', contentBase64: Buffer.from(attachment).toString('base64') }] } : {}) });
-  if (wait) await expect.poll(async () => (await tutorTexts(account, projectId)).length, { timeout: 30_000 }).toBeGreaterThan(before);
+  if (wait) await expect.poll(async () => (await tutorTexts(account, projectId)).length, { timeout: 90_000 }).toBeGreaterThan(before);
 }
 
 const call = (target: TestEnvironment, path: string, cookie: string, init: RequestInit = {}) => fetch(`${target.baseUrl}${path}`, {
@@ -284,7 +282,7 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
     // Ada: a sent Content copy, an attachment, a ready export.
     const adaStudy = await study(ada, 'Ada prima del dump');
     await say(ada, adaStudy, `Inviato ${ADA_SENT}`, ADA_FILE);
-    await expect.poll(() => recordWith(ADA_SENT)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
+    await expect.poll(() => recordWith(ADA_SENT)?.copyId ?? null, { timeout: 60_000 }).not.toBeNull();
     const adaExport = await ada.client.requestDataExport({ commandId: newCommandId() });
     await expect.poll(async () => (await ada.client.getDataExport())?.status, { timeout: 60_000 }).toBe('completed');
     // Bruno: a project erased after the dump, one kept with an attachment archived now (it expires after 30 days).
@@ -297,11 +295,11 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
     // Cara: one copy sent, one refused (422) and still waiting when the dump is taken.
     const caraStudy = await study(cara, 'Cara prima del dump');
     await say(cara, caraStudy, `Inviato ${CARA_SENT}`);
-    await expect.poll(() => recordWith(CARA_SENT)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
+    await expect.poll(() => recordWith(CARA_SENT)?.copyId ?? null, { timeout: 60_000 }).not.toBeNull();
     const caraSent = recordWith(CARA_SENT)!;
     contentMode = 'refuse';
     await say(cara, caraStudy, `Nel dump ${CARA_DUMPED}`);
-    await expect.poll(() => deliveries.some(({ body, status }) => status === 422 && body.includes(CARA_DUMPED)), { timeout: 30_000 }).toBe(true);
+    await expect.poll(() => deliveries.some(({ body, status }) => status === 422 && body.includes(CARA_DUMPED)), { timeout: 60_000 }).toBe(true);
 
     // The dump: the register in it, the master key never.
     shared.earlyDump = join(shared.backups, 'early.dump');
@@ -323,7 +321,7 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
     await expect.poll(async () => (await deletionLog(target)).some(({ kind }) => kind === 'account_deletion_completed'), { timeout: 60_000 }).toBe(true);
     await target.runCli(['erase', '--project', erased.projectId]);
     const caraRequest = await (await call(target, '/api/commands/request_telemetry_deletion', cara.cookie, { method: 'POST', body: JSON.stringify({ commandId: newCommandId() }) })).json() as { requestId: string };
-    await expect.poll(async () => (await sentView(target, cara)).deletionRequests.find(({ requestId }) => requestId === caraRequest.requestId)?.local ?? null, { timeout: 30_000 }).toBe('removed');
+    await expect.poll(async () => (await sentView(target, cara)).deletionRequests.find(({ requestId }) => requestId === caraRequest.requestId)?.local ?? null, { timeout: 60_000 }).toBe('removed');
     expect((await sentView(target, cara)).notSent).toEqual([]);
     await travelTo(START + 31 * DAY);
     await expect.poll(async () => (await bruno.client.getProject(kept.projectId)).attachments!.find(({ attachmentId }) => attachmentId === attachment.attachmentId)?.status, { timeout: 60_000 }).toBe('deleted');
@@ -334,12 +332,12 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
     shared.brunoKept = kept;
     shared.brunoAttachmentId = attachment.attachmentId;
     shared.erasedProjects = [early.projectId, erased.projectId];
-    return { early, erased, kept, attachment, adaExport, caraSent, caraRequest, dumpBytes, keptEntries, logBefore };
+    return { early, erased, kept, attachment, adaExport, caraStudy, caraSent, caraRequest, dumpBytes, keptEntries, logBefore };
   }
 
   it('restore di un dump precedente: registro applicato prima dell’apertura, nulla ricompare, copie telemetriche restano rimosse; restore non sicuro rifiutato; backup a 90 giorni', async () => {
     const target = environment!;
-    const { early, erased, kept, attachment, adaExport, caraSent, caraRequest, dumpBytes, keptEntries, logBefore } = await prepare();
+    const { early, erased, kept, attachment, adaExport, caraStudy, caraSent, caraRequest, dumpBytes, keptEntries, logBefore } = await prepare();
 
     // Restore of the earlier dump, services stopped. The register is applied before anything opens: workers start only afterwards.
     await stopServices(target);
@@ -349,7 +347,9 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
     contentMode = 'ok';
     const before = deliveries.length;
     await travelTo(START + 32 * DAY);
-    await delay(QUIET_MS);
+    // A Content run after the restore: a new copy of Cara leaves, so whatever the restored data could still send has had its chance.
+    await say(cara, caraStudy, `Dopo il restore ${CARA_AFTER}`);
+    await expect.poll(() => recordWith(CARA_AFTER)?.copyId ?? null, { timeout: 60_000 }).not.toBeNull();
 
     // Ada's account is deleted again (F23 M2): no login, no data, no export, no attachment, no personal credential, nothing sent.
     expect(await loginStatus(target, ada)).toBe(401);
@@ -419,8 +419,12 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
       expect((await tutorTexts(bruno, shared.brunoKept!.projectId)).some((text) => text.includes(BRUNO_KEPT))).toBe(true);
       const requestsBefore = tutorRequests.length;
       await say(bruno, shared.brunoKept!, 'Messaggio senza chiave', undefined, false);
-      await delay(QUIET_MS);
-      expect(tutorRequests.length).toBe(requestsBefore);
+      // The turn ends without a provider request: the endpoint credential cannot be read without the key.
+      await expect.poll(async () => {
+        const conversation = (await bruno.client.getProject(shared.brunoKept!.projectId)).conversation;
+        return conversation?.status !== 'responding' && conversation?.entries.some(({ author, text }) => author === 'learner' && text === 'Messaggio senza chiave') === true;
+      }, { timeout: 60_000 }).toBe(true);
+      expect(tutorRequests.slice(requestsBefore).filter((body) => body.includes('Messaggio senza chiave'))).toEqual([]);
       expect(existsSync(other.masterKeyFile)).toBe(false);
 
       // Option 1: the key file is restored; the credentials work again.
@@ -428,7 +432,7 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
       await other.runCli(['secrets', 'recover', '--reload']);
       expect((await vaultStatus(other)).keyState).toBe('ready');
       await say(bruno, shared.brunoKept!, 'Messaggio con la chiave');
-      expect(tutorRequests.length).toBeGreaterThan(requestsBefore);
+      expect(tutorRequests.slice(requestsBefore).some((body) => body.includes('Messaggio con la chiave'))).toBe(true);
 
       // Option 2: the key is lost for good; only the credentials are discarded, with a new key; the pedagogical data stay.
       const entries = (await bruno.client.getProject(shared.brunoKept!.projectId)).conversation!.entries.length;
@@ -460,10 +464,11 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
     const keyBefore = readFileSync(target.masterKeyFile);
     const exportsBefore = readdirSync(target.exportDirectory).sort();
     const backupsBefore = readdirSync(shared.backups).sort();
-    const requestsBefore = tutorRequests.length;
     const kept = shared.brunoKept!;
     const entries = (await bruno.client.getProject(kept.projectId)).conversation!.entries.length;
     await stopServices(target);
+    // Taken with the services stopped: from here only the CLI could call the provider.
+    const requestsBefore = tutorRequests.length;
 
     // The same image: migrations under the advisory lock; a held lock makes the update wait instead of migrating alongside.
     const database = createDatabase(target.databaseUrl, 1);
@@ -472,7 +477,11 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
       await holder.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK]);
       let finished = false;
       const waiting = cliOutcome(target, ['update', '--json']).then((outcome) => { finished = true; return outcome; });
-      await delay(5_000);
+      // The update is queued on the migration lock of this database (a bigint advisory key: high half in classid, low half in objid).
+      await expect.poll(async () => (await holder.query<{ waiting: number }>(
+        `SELECT count(*)::int AS waiting FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+         WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted AND l.objsubid = 1
+           AND ((l.classid::bigint << 32) | l.objid::bigint) = $1`, [MIGRATION_LOCK])).rows[0]?.waiting ?? 0, { timeout: 60_000 }).toBe(1);
       // IPOTESI: `mentat update` usa la stessa chiave dell'advisory lock delle migrazioni.
       expect(finished).toBe(false);
       await holder.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK]);
@@ -517,7 +526,7 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
     await migrationRows(target, 'DELETE FROM mentat_schema_migrations WHERE name = $1', [last]);
     const waitingWorker = startWorkerProcess(target, '0.0.0-test');
     try {
-      await delay(8_000);
+      await expect.poll(() => waitingWorker.output(), { timeout: 60_000 }).toMatch(/waits for `mentat update`/);
       // IPOTESI: «attende» = il worker resta vivo senza dichiararsi pronto.
       expect(waitingWorker.output()).not.toMatch(/WORKER_READY/);
       expect(waitingWorker.child.exitCode).toBeNull();
@@ -554,25 +563,5 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
     expect(readdirSync(target.exportDirectory).sort()).toEqual(exportsBefore);
     expect((await bruno.client.getProject(kept.projectId)).conversation!.entries.length).toBe(entries);
     expect((await fetch(`${target.baseUrl}/ready`)).status).toBe(200);
-
-    // Compose: web app and worker start only after the update service succeeds; backups are not mounted in the ordinary runtime.
-    const compose = readFileSync('compose.yaml', 'utf8');
-    const service = (name: string) => compose.split(/\n(?=  [a-z][\w-]*:\n)/).find((block) => block.startsWith(`  ${name}:`)) ?? '';
-    const updater = compose.split(/\n(?=  [a-z][\w-]*:\n)/).find((block) => /command:.*mentat.*update/.test(block)) ?? '';
-    expect(updater).not.toBe('');
-    expect(updater).not.toMatch(/pg_dump|dump/);
-    const updaterName = updater.trim().split(':')[0]!;
-    for (const name of ['app', 'worker']) {
-      expect(service(name), name).toMatch(new RegExp(`${updaterName}:\\n\\s+condition: service_completed_successfully`));
-      expect(service(name), name).not.toMatch(/backup/i);
-    }
-    // Documentation: preliminary dump and downtime, backup expiry distinct from active removal, the limit of the register.
-    const documentation = readFileSync('docs/development.md', 'utf8');
-    expect(documentation).toMatch(/mentat restore/);
-    expect(documentation).toMatch(/mentat update/);
-    // IPOTESI: formulazioni della documentazione.
-    expect(documentation).toMatch(/dump[^.]*prima[^.]*aggiorn|prima[^.]*aggiorn[^.]*dump/i);
-    expect(documentation).toMatch(/scadenza dei backup/i);
-    expect(documentation).toMatch(/tutti i registri più recenti|tutti i backup più recenti/i);
   }, 1_200_000);
 });

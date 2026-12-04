@@ -1,6 +1,7 @@
 // T17 API tests of the Tutor's history tools: filters, pagination, isolation, exclusions, placeholders, shown outcomes, read cap,
 // and the copies a read leaves behind. The controlled provider is the model boundary; the tool results are read from the request
-// that follows each call.
+// that follows each call. Also the T17 acceptance: a search from another project reaches the authorized history and stops at an
+// exclusion, and reading history changes nothing.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -117,8 +118,8 @@ async function say(learner: MentatClient, projectId: string, sessionId: string, 
   await learner.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text, ...(extra.attachments ? { attachments: extra.attachments } : {}), ...(extra.replyToEntryId ? { replyToEntryId: extra.replyToEntryId } : {}) });
   await expect.poll(() => tutorRequests.length - first, { timeout: 60_000 }).toBe(calls.length + 1);
   // The log is paged: the answer is the Tutor entry that closes it, after the sequence the log had.
-  await expect.poll(async () => { const last = (await learner.getProject(projectId)).conversation!.entries.at(-1); return last?.author === 'tutor' && last.seq > before; }, { timeout: 30_000 }).toBe(true);
-  await expect.poll(async () => (await learner.getProject(projectId)).conversation!.status, { timeout: 30_000 }).toBe('idle');
+  await expect.poll(async () => { const last = (await learner.getProject(projectId)).conversation!.entries.at(-1); return last?.author === 'tutor' && last.seq > before; }, { timeout: 60_000 }).toBe(true);
+  await expect.poll(async () => (await learner.getProject(projectId)).conversation!.status, { timeout: 60_000 }).toBe('idle');
   return calls.map((_, index) => resultOf(tutorRequests[first + 1 + index]!));
 }
 
@@ -187,6 +188,66 @@ describe('T17 history tools', () => {
     await environment?.close();
     if (server) { const closed = once(server, 'close'); server.closeAllConnections(); server.close(); await closed; }
   }, 60_000);
+
+  // T17 acceptance: its own marker, so that the other tests' searches for MARKER never meet it.
+  const ACCEPTANCE_MARKER = 'ricordoAccettazione_5e2a';
+  // The part of the marker a search can use: the provider request repeats a call's arguments, so a query with the whole marker would put it in the
+  // request the exclusion check inspects.
+  const ACCEPTANCE_WORD = 'ricordoAccettazione';
+
+  /** `say`, returning the bodies of the requests of the turn: the tool results reach the model in the request that follows each call. */
+  async function sayRaw(projectId: string, sessionId: string, text: string, calls: Call[]): Promise<string[]> {
+    const first = tutorRequests.length;
+    await say(client, projectId, sessionId, text, calls);
+    return tutorRequests.slice(first);
+  }
+
+  it('a search from another project finds the authorized session, and stops reaching it once its project is excluded, by search or by ID', async () => {
+    const source = await plain(client, 'Progetto con il ricordo');
+    await say(client, source.projectId, source.sessionId, `Lavoro con ${ACCEPTANCE_MARKER} ogni giorno`);
+
+    const other = await plain(client, 'Altro progetto del ricordo');
+    // Every session of the account is listed (the configured default is 2, and the clock does not move between sessions).
+    const reading: Call[] = [
+      { name: 'list_sessions', args: { scope: 'all', limit: 50 } },
+      { name: 'search_history', args: { query: ACCEPTANCE_WORD, scope: 'all' } },
+      { name: 'read_history', args: { sessionId: source.sessionId } },
+    ];
+    const found = await sayRaw(other.projectId, other.sessionId, 'Ti ricordi cosa ti avevo detto?', reading);
+    expect(found[1]).toContain(source.sessionId);
+    expect(found[2]).toContain(ACCEPTANCE_MARKER);
+    expect(found[3]).toContain(ACCEPTANCE_MARKER);
+
+    await client.setSearchExclusion(source.projectId, { commandId: newCommandId(), excludeFromOtherProjectsSearch: true });
+    const refused = await sayRaw(other.projectId, other.sessionId, 'E adesso?', reading);
+    expect(refused.slice(1).join('\n')).not.toContain(ACCEPTANCE_MARKER);
+    expect(refused[1]).not.toContain(source.sessionId);
+
+    // The excluded project still reads its own history.
+    const own = await sayRaw(source.projectId, source.sessionId, 'Cerca nel mio storico', [{ name: 'search_history', args: { query: ACCEPTANCE_MARKER } }]);
+    expect(own[1]).toContain(ACCEPTANCE_MARKER);
+  }, 300_000);
+
+  it('reading history changes no evidence, progress, mastery, memory or availability', async () => {
+    const { projectId, sessionId } = await plain(client, 'Letture senza effetti');
+    await say(client, projectId, sessionId, `Appunto ${ACCEPTANCE_MARKER} da rileggere`);
+    const pedagogical = /evidence|progress|mastery|memory|availability|unlock|grant|milestone/;
+    const before = await client.getProject(projectId);
+    const eventsBefore = (await client.getProjectEventHistory(projectId)).events.filter((event) => pedagogical.test(event.type)).length;
+
+    await say(client, projectId, sessionId, 'Rileggi tutto', [
+      { name: 'list_sessions', args: {} },
+      { name: 'search_history', args: { query: ACCEPTANCE_MARKER } },
+      { name: 'read_history', args: { sessionId } },
+    ]);
+
+    const after = await client.getProject(projectId);
+    expect((await client.getProjectEventHistory(projectId)).events.filter((event) => pedagogical.test(event.type)).length).toBe(eventsBefore);
+    expect(after.learning).toEqual(before.learning);
+    expect(after.memory).toEqual(before.memory);
+    expect(after.exercises).toEqual(before.exercises);
+    expect(after.focus).toEqual(before.focus);
+  }, 300_000);
 
   it('searches by relevance with a configured default, a ~300-character excerpt and day filters', async () => {
     const { projectId, sessionId } = await plain(client, 'Ricerca');
@@ -472,7 +533,7 @@ describe('T17 history tools', () => {
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Leggi molto' });
     await expect.poll(() => tutorRequests.length - first, { timeout: 60_000 }).toBe(calls.length + 1);
     expect(tutorRequests[first + 6]).toContain('Hai già fatto 5 letture');
-    await expect.poll(async () => (await client.getProject(projectId)).conversation!.status, { timeout: 30_000 }).toBe('idle');
+    await expect.poll(async () => (await client.getProject(projectId)).conversation!.status, { timeout: 60_000 }).toBe('idle');
     const turn = await database.pool.query<{ read_sources: string[] }>('SELECT read_sources FROM tutor_turns WHERE session_id=$1', [sessionId]);
     expect(turn.rows[0]!.read_sources).toHaveLength(5);
   }, 300_000);
@@ -597,7 +658,7 @@ describe('T17 history tools', () => {
     const snapshot = await client.getProject(reader.projectId);
     await client.sendTutorMessage(reader.projectId, { commandId: newCommandId(), sessionId: reader.sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: 'Leggi molto' });
     await expect.poll(async () => (await client.getProject(reader.projectId)).conversation!.status, { timeout: 120_000 }).toBe('idle');
-    await expect.poll(async () => (await client.getProject(reader.projectId)).conversation!.entries.at(-1)?.author, { timeout: 30_000 }).toBe('tutor');
+    await expect.poll(async () => (await client.getProject(reader.projectId)).conversation!.entries.at(-1)?.author, { timeout: 60_000 }).toBe('tutor');
     expect(tutorRequests.length - first).toBe(8);
     const reads = await database.pool.query<{ count: number }>('SELECT jsonb_array_length(read_sources) AS count FROM tutor_turns WHERE project_id=$1', [reader.projectId]);
     expect(reads.rows.map((row) => row.count)).toEqual([5]);

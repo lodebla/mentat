@@ -18,7 +18,7 @@ Le preferenze F vengono rilette in background prima di **ogni tentativo**, insie
 
 ## Prove e loro limite
 
-`I02-acceptance` usa provider e collettore HTTP locali. `I02-diagnostics-transport` verifica la capacità incluso il lotto in volo, il timeout, la revoca e il retry a cavallo dei 90 giorni. `I02-diagnostics-api` confronta sei coppie di turni equivalenti, alternando ordine acceso/spento dopo warm-up; misura POST, conferma SSE e snapshot. Rumore dichiarato in anticipo: **1000 ms** sulla media, per contesa CPU/Postgres dello slot Boat condiviso, non uno SLO di produzione. Verifica inoltre il blocco degli invii durante un turno sospeso al provider, il collettore interrotto e la cancellazione mirata di sessione/progetto.
+`I02-acceptance` usa provider e collettore HTTP locali: nessun invio prima della scelta, solo dati tecnici dopo, il turno del learner che si completa mentre il collettore non risponde, il blocco degli invii durante un turno sospeso al provider, il collettore interrotto e la cancellazione mirata di sessione/progetto. `I02-diagnostics-transport` verifica la capacità incluso il lotto in volo, il timeout, la revoca e il retry a cavallo dei 90 giorni. Nessun test misura la latenza: il confronto di medie fra turni con telemetria accesa e spenta dipendeva dal carico della macchina che lo eseguiva ed è stato tolto.
 
 I test attestano solo il trasporto controllato e l'assenza di dati vietati. Non attestano credenziali, disponibilità, compatibilità specifica o cancellazione effettiva di un servizio remoto reale. Qualità e Contenuti sono fuori da questo exporter.
 

@@ -1,12 +1,9 @@
 // File: tests/I17-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di I17, solo dal ticket e dalla spec Iterazione; l'implementer può adattarlo
-// annotando le modifiche in decisions/I17.md, senza indebolirlo.
-//
 // Reali (integration/mvp): CLI `mentat reference-cases add-prepared | label | publish` (I15), verifica del Reviewer approvata
 // (`verifyModel({ role: 'reviewer', approved: true })`, `mentat models verify`) che fissa l'ultimo set pubblicato e registra un esito per
 // caso (`referenceResults.cases[].status`: evaluated | invalid_verdict | unevaluable | unavailable | not_run); un 400 del provider rende il
 // caso `unevaluable`, una quota esaurita lascia `not_run` i casi restanti; vista tester abilitata e accesa.
-// API ipotizzate (adattare senza indebolire i comportamenti verificati):
+// API in prova:
 // - engine: `reviewerCalibration(pairs: { human, reviewer }[], requirements)` con esiti `fail = 0`, `partial = 0.5`, `pass = 1`, QWK pesato
 //   quadratico sulle tre classi ordinate e indulgenza media = media(Reviewer − umano); qui ricalcolati in modo indipendente dal test;
 // - `config/limits.json`: `reviewerCalibrationMinimumCases` (qui 6); requisito di variabilità: almeno due esiti umani distinti;
@@ -28,7 +25,6 @@
 import { once } from 'node:events';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { REVIEWER_SCENARIOS } from '../packages/llm/src/role-verification';
@@ -57,7 +53,6 @@ const CATEGORIES = ['concise_correct', 'paraphrase', 'fluent_wrong', 'conceptual
 const MINIMUM_CASES = 6;
 const LABELER = 'esperta-dominio';
 const SCORE: Record<Outcome, number> = { fail: 0, partial: 0.5, pass: 1 };
-const QUIET_MS = 8_000;
 
 let environment: TestEnvironment;
 let cookie = '';
@@ -270,7 +265,8 @@ describe('I17 acceptance: accordo e indulgenza del Reviewer sul set controllato,
       const page = await context.newPage();
       await page.goto('/');
       const panel = page.getByTestId('tester-reviewer-calibration');
-      await expect.poll(() => panel.textContent(), { timeout: 30_000 }).toMatch(/Reviewer sperimentale/);
+      await expect.poll(() => panel.textContent(), { timeout: 60_000 }).toMatch(/Reviewer sperimentale/);
+      await expect.poll(() => panel.textContent(), { timeout: 60_000 }).toMatch(/3 valutabili/);
       const text = (await panel.textContent())!;
       expect(text).toMatch(/non valutabile/);
       expect(text).toMatch(/10 casi/);
@@ -314,7 +310,8 @@ describe('I17 acceptance: accordo e indulgenza del Reviewer sul set controllato,
     cookie = '';
     client = connect();
     await client.login({ identifier: 'i17-admin@example.test', password: 'a-long-i17-admin-password' });
-    await delay(QUIET_MS);
+    // Nothing started by itself, at the change or at the restart: a run started later would also show in the history read below,
+    // which lists exactly the approved launches.
     expect(reviewerModels.length).toBe(reviewerRequestsBefore);
     expect((await calibration()).results.length).toBe(afterModel.results.length);
     // Only an approved launch starts it; the reading is not a launcher.

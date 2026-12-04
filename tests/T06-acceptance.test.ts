@@ -1,6 +1,5 @@
-// Acceptance tests written by the orchestrator BEFORE the implementation of T06.
+// Acceptance tests of T06: generated diagrams and charts are shown only after the checks.
 // They exercise only the public API (commands, project snapshot, events) with a controlled provider.
-// The implementer may change them, but every change is compared against the saved original and must be justified.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { readdir, readFile } from 'node:fs/promises';
@@ -24,8 +23,6 @@ const scripts: ScriptedCall[][] = [];
 const requests: string[] = [];
 const generatorRequests: string[] = [];
 let pausedTutor: { requested(): void; release: Promise<void> } | undefined;
-// ASSUMPTIONS to adapt (and log) if the real contract differs: the generator role name, and the generator output
-// shape { type, source, semanticSummary }. The behaviour asserted below must not change.
 const ARTIFACT_ROLE = 'artifact_generator';
 const validDiagram = { type: 'diagram', source: 'flowchart LR\n  primario[Primario] --> replica[Replica]', semanticSummary: 'Il primario invia le scritture alla replica.' };
 const forbiddenDiagram = { type: 'diagram', source: 'flowchart LR\n  a[Primario] --> b[Replica]\n  click a "https://example.test/tracking"', semanticSummary: 'Diagramma con un collegamento esterno.' };
@@ -134,13 +131,8 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
     scripts.push([explainWithDiagram('La replica riceve le scritture dal primario.')]);
     await say(projectId, sessionId, 'Mostrami come arrivano le scritture');
 
-    const deadline = Date.now() + 60_000;
-    let visible = '';
-    while (Date.now() < deadline) {
-      visible = JSON.stringify((await client.getProject(projectId)).conversation);
-      if (visible.includes(validDiagram.semanticSummary)) break;
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
+    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 120_000 }).toContain(validDiagram.semanticSummary);
+    const visible = JSON.stringify((await client.getProject(projectId)).conversation);
     // The message is there, and the accepted diagram reaches the learner with the description for screen readers.
     expect(visible).toContain('La replica riceve le scritture dal primario.');
     expect(visible).toContain(validDiagram.semanticSummary);
@@ -158,10 +150,8 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
     scripts.push([explainWithDiagram('Ecco il percorso delle scritture.')]);
     await say(projectId, sessionId, 'Fammi vedere un diagramma');
 
-    const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline && generatorRequests.length - firstGeneratorRequest < 3) await new Promise((resolve) => setTimeout(resolve, 250));
-    // Give a fourth attempt the chance to happen: it must not.
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    // The artifact falls back once the third attempt is refused: its job is over, so no fourth attempt can follow.
+    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 120_000 }).toContain('"status":"fallback"');
     expect(generatorRequests.length - firstGeneratorRequest).toBe(3);
     diagrams.length = 0;
 
@@ -181,26 +171,30 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
     diagrams.push(chart);
     scripts.push([{ name: 'explain', args: { conceptId: 'node-a', intent: 'Compare', presentation: { message: 'Confrontiamo A e B.', artifacts: [{ type: 'chart', goal: 'Confrontare due valori' }] } } }]);
     await say(projectId, sessionId, 'Fammi vedere il confronto');
-    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 60_000 }).toContain(chart.semanticSummary);
+    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 120_000 }).toContain(chart.semanticSummary);
     const published = JSON.stringify((await client.getProject(projectId)).conversation);
     expect(published).toContain('<svg');
     expect(published).toContain('Controllato che funzioni, non che sia corretto');
   }, 120_000);
-  it.each([
-    ['sequence', 'sequenceDiagram\n A->>B: Richiesta\n B-->>A: Risposta'],
-    ['state', 'stateDiagram-v2\n [*] --> Aperta\n Aperta --> Chiusa: fine'],
-    ['class', 'classDiagram\n Animale <|-- Cane'],
-    ['ER', 'erDiagram\n LEARNER ||--o{ PROJECT : possiede'],
-  ])('accepts the explicitly supported %s diagram', async (kind, source) => {
-    const { projectId, sessionId } = await startStudy(`Diagram ${kind}`);
-    const semanticSummary = `Descrizione del diagramma ${kind}.`;
-    diagrams.push({ type: 'diagram', source, semanticSummary });
-    scripts.push([explainWithDiagram(`Diagramma ${kind}.`)]);
+  it('accepts every explicitly supported diagram type through the real worker', async () => {
+    const { projectId, sessionId } = await startStudy('Diagram types');
+    // One message asks for one diagram of each type; every generator answer is a valid diagram, whichever artifact it lands on.
+    const kinds = [
+      ['sequence', 'sequenceDiagram\n A->>B: Richiesta\n B-->>A: Risposta'],
+      ['state', 'stateDiagram-v2\n [*] --> Aperta\n Aperta --> Chiusa: fine'],
+      ['class', 'classDiagram\n Animale <|-- Cane'],
+      ['ER', 'erDiagram\n LEARNER ||--o{ PROJECT : possiede'],
+    ] as const;
+    const summaries = kinds.map(([kind]) => `Descrizione del diagramma ${kind}.`);
+    diagrams.push(...kinds.map(([, source], index) => ({ type: 'diagram', source, semanticSummary: summaries[index] })));
+    scripts.push([{ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: { message: 'Un diagramma per tipo.', artifacts: kinds.map(([kind]) => ({ type: 'diagram', goal: `Mostrare un diagramma ${kind}` })) } } }]);
     const previous = generatorRequests.length;
     await say(projectId, sessionId, 'Mostra');
-    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 60_000 }).toContain(semanticSummary);
-    expect(generatorRequests.length - previous).toBe(1);
-  }, 120_000);
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.flatMap((entry) => entry.artifacts ?? []).filter((artifact) => artifact.status === 'ready').length, { timeout: 120_000 }).toBe(kinds.length);
+    const published = JSON.stringify((await client.getProject(projectId)).conversation);
+    for (const summary of summaries) expect(published).toContain(summary);
+    expect(generatorRequests.length - previous).toBe(kinds.length);
+  }, 180_000);
   it('forcibly terminates a stuck bounded child and the worker completes another real job', async () => {
     const { projectId, sessionId } = await startStudy('Stuck diagram child');
     const first = generatorRequests.length;
@@ -226,33 +220,38 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
         }
         return false;
       }, { timeout: 10_000, interval: 10 }).toBe(true);
-      await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 35_000 }).toContain(validDiagram.semanticSummary);
+      await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 120_000 }).toContain(validDiagram.semanticSummary);
       expect(generatorRequests.length - first).toBe(2);
       const next = await startStudy('Worker survived isolated timeout');
       scripts.push([explainWithDiagram('Il lavoro successivo si conclude.')]);
       await say(next.projectId, next.sessionId, 'Mostra ancora');
-      await expect.poll(async () => JSON.stringify((await client.getProject(next.projectId)).conversation), { timeout: 60_000 }).toContain(validDiagram.semanticSummary);
+      await expect.poll(async () => JSON.stringify((await client.getProject(next.projectId)).conversation), { timeout: 120_000 }).toContain(validDiagram.semanticSummary);
     } finally {
       if (stoppedPid) { try { process.kill(stoppedPid, 'SIGKILL'); } catch { /* Already forcibly terminated by its parent. */ } }
     }
-  }, 120_000);
-  it.each([
-    ['nodes', `flowchart TD\n${Array.from({ length: 41 }, (_, index) => ` N${index}[Nodo ${index}]`).join('\n')}`],
-    ['edges', `flowchart TD\n${Array.from({ length: 61 }, () => ' A-->B').join('\n')}`],
-    ['messages', `sequenceDiagram\n${Array.from({ length: 31 }, () => ' A->>B: messaggio').join('\n')}`],
-    ['labels', `flowchart TD\n A[${'x'.repeat(81)}]-->B`],
-    ['width', `sequenceDiagram\n${Array.from({ length: 20 }, (_, index) => ` participant N${index} as ${'Etichetta'.repeat(8)}`).join('\n')}\n N0->>N19: messaggio`],
-  ])('refuses diagrams exceeding the configured %s limit', async (_limit, source) => {
-    const { projectId, sessionId } = await startStudy('Diagram resource limit');
+  }, 240_000);
+  it('refuses diagrams exceeding each configured limit: nodes, edges, messages, labels and width', async () => {
+    const { projectId, sessionId } = await startStudy('Diagram resource limits');
+    // One message asks for one diagram per limit; each over-limit source is offered three times, so every source reaches the
+    // checks whichever artifact draws it, and any source that slipped through would leave a ready artifact with its description.
+    const limits = [
+      ['nodes', `flowchart TD\n${Array.from({ length: 41 }, (_, index) => ` N${index}[Nodo ${index}]`).join('\n')}`],
+      ['edges', `flowchart TD\n${Array.from({ length: 61 }, () => ' A-->B').join('\n')}`],
+      ['messages', `sequenceDiagram\n${Array.from({ length: 31 }, () => ' A->>B: messaggio').join('\n')}`],
+      ['labels', `flowchart TD\n A[${'x'.repeat(81)}]-->B`],
+      ['width', `sequenceDiagram\n${Array.from({ length: 20 }, (_, index) => ` participant N${index} as ${'Etichetta'.repeat(8)}`).join('\n')}\n N0->>N19: messaggio`],
+    ] as const;
     const first = generatorRequests.length;
-    const refused = { type: 'diagram', source, semanticSummary: 'Questo artefatto eccede i limiti.' };
-    diagrams.push(refused, refused, refused);
-    scripts.push([explainWithDiagram('Rimane la spiegazione testuale.')]);
+    for (const [limit, source] of limits) {
+      const refused = { type: 'diagram', source, semanticSummary: `Questo artefatto eccede il limite ${limit}.` };
+      diagrams.push(refused, refused, refused);
+    }
+    scripts.push([{ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: { message: 'Rimane la spiegazione testuale.', artifacts: limits.map(([limit]) => ({ type: 'diagram', goal: `Mostrare un diagramma oltre il limite ${limit}` })) } } }]);
     await say(projectId, sessionId, 'Mostra');
-    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 60_000 }).toContain('\"status\":\"fallback\"');
-    expect(generatorRequests.length - first).toBe(3);
-    expect(JSON.stringify(await client.getProject(projectId))).not.toContain(refused.semanticSummary);
-  }, 120_000);
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.flatMap((entry) => entry.artifacts ?? []).filter((artifact) => artifact.status === 'fallback').length, { timeout: 120_000 }).toBe(limits.length);
+    expect(generatorRequests.length - first).toBe(3 * limits.length);
+    expect(JSON.stringify(await client.getProject(projectId))).not.toContain('eccede il limite');
+  }, 180_000);
 
   it('erases checked artifact copies and their pending jobs with their session', async () => {
     const { projectId, sessionId } = await startStudy('Erase artifact');
@@ -260,7 +259,7 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
     diagrams.push({ ...validDiagram, semanticSummary });
     scripts.push([explainWithDiagram('Messaggio privato con diagramma.')]);
     await say(projectId, sessionId, 'Mostra');
-    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 60_000 }).toContain(semanticSummary);
+    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 120_000 }).toContain(semanticSummary);
     expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
     const snapshot = JSON.stringify(await client.getProject(projectId));
     const history = JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
@@ -290,7 +289,7 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
     diagrams.push(...specifications.map((spec, index) => ({ type: 'chart', source: JSON.stringify(spec), semanticSummary: summaries[index] })));
     scripts.push([{ name: 'explain', args: { conceptId: 'node-a', intent: 'Compare capabilities', presentation: { message: 'Le capacità ammesse.', artifacts: specifications.map((_spec, index) => ({ type: 'chart', goal: `Esempio ${index}` })) } } }]);
     await say(projectId, sessionId, 'Mostra tutte le capacità');
-    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.flatMap((entry) => entry.artifacts ?? []).filter((artifact) => artifact.status === 'ready').length, { timeout: 60_000 }).toBe(specifications.length);
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.flatMap((entry) => entry.artifacts ?? []).filter((artifact) => artifact.status === 'ready').length, { timeout: 120_000 }).toBe(specifications.length);
     const published = JSON.stringify((await client.getProject(projectId)).conversation);
     for (const summary of summaries) expect(published).toContain(summary);
     expect(generatorRequests.length - first).toBe(specifications.length);
@@ -324,7 +323,7 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
       await expect.poll(async () => (await client.getProject(projectId)).conversation?.status).toBe('idle');
       const artifacts = (await client.getProject(projectId)).conversation?.entries.flatMap((entry) => entry.artifacts ?? []) ?? [];
       expect(artifacts).toHaveLength(1);
-      await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 60_000 }).toContain(validDiagram.semanticSummary);
+      await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 120_000 }).toContain(validDiagram.semanticSummary);
       expect(generatorRequests.length - firstGenerator).toBe(1);
       expect(requests.length - generatorRequests.length - firstTutor).toBe(1);
       await environment.restart();

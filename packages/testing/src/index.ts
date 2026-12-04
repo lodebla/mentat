@@ -11,7 +11,9 @@ import { fixedClock, type Clock } from '@mentat/engine';
 import type { TestEgressBoundary } from './egress-origin';
 
 export { createTestHttpsOrigin, type TestEgressBoundary, type TestHttpsOrigin } from './egress-origin';
+export { administeredExerciseId } from './exercises';
 export { answerReturnPlanForNewAccounts } from './return-plan';
+export { vapidKeys } from './vapid';
 
 const repositoryRoot = process.cwd();
 const tsxCli = resolve(repositoryRoot, 'node_modules/tsx/dist/cli.mjs');
@@ -245,6 +247,12 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
     cleaning ??= (async () => {
       try {
         await stopProcesses(children);
+        // A pool the test has just ended is still saying goodbye: dropping the database under those sessions makes the server
+        // terminate them, and a closing client reports that as an uncaught error in the test's process. They leave within moments.
+        for (const deadline = Date.now() + 2_000; Date.now() < deadline; await delay(10)) {
+          const sessions = await adminPool.query<{ open: number }>('SELECT count(*)::int AS open FROM pg_stat_activity WHERE datname = $1', [databaseName]);
+          if (sessions.rows[0]!.open === 0) break;
+        }
         await adminPool.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
       } finally {
         try {

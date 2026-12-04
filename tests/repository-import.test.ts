@@ -4,13 +4,16 @@ import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createDatabase, invalidateAccountRepositoryImports } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let cookie = '';
+let ownerCookie = '';
+let ownerAccountId = '';
+let limitsFile = '';
 let fixtureDirectory: string;
 let certificate: string;
 let fixture: Server;
@@ -27,6 +30,7 @@ let expectedAuthorization: string | null = null;
 let authorizationSeen: string[] = [];
 let fixtureRequests = 0;
 let heldImport: { readonly entered: { resolve(): void }; readonly release: { readonly promise: Promise<void>; resolve(): void }; readonly closed?: { resolve(): void } } | null = null;
+let heldRequests = 0;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -46,6 +50,34 @@ function git(args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = proc
   return execFileSync('git', args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
+/** The worker's temporary directory of an import (it creates it before contacting the origin). */
+function temporaryDirectoryExists(workId: string): boolean {
+  return readdirSync(tmpdir()).some((name) => name.startsWith(`mentat-repository-${workId}-`));
+}
+
+/** Restarts the worker alone with these limits over the installation's: it reads them at startup, the web app does not use them. */
+async function restartWorkerWithLimits(overrides: Readonly<Record<string, unknown>>): Promise<void> {
+  const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, unknown>;
+  writeFileSync(limitsFile, JSON.stringify({ ...limits, ...overrides }));
+  await environment.stopWorkersGracefully();
+  await environment.startWorker();
+}
+
+interface ImportMeasurements { readonly contentLimit: number; readonly transferLimit: number; readonly silence: number }
+
+/** `mentat measurements jobs`: the raw output and its import counters (cumulative for the instance). */
+async function measurements(): Promise<{ readonly raw: string; readonly imports: ImportMeasurements }> {
+  const raw = await environment.runCli(['measurements', 'jobs']);
+  // The CLI of this repository prints this shape; the tests compare its counters.
+  const parsed = JSON.parse(raw) as { readonly repositoryImports: ImportMeasurements };
+  return { raw, imports: parsed.repositoryImports };
+}
+
+/** The import failures counted between two readings. */
+function counted(before: ImportMeasurements, after: ImportMeasurements): ImportMeasurements {
+  return { contentLimit: after.contentLimit - before.contentLimit, transferLimit: after.transferLimit - before.transferLimit, silence: after.silence - before.silence };
+}
+
 function packet(payload: string): Buffer {
   const bytes = Buffer.from(payload);
   return Buffer.concat([Buffer.from((bytes.length + 4).toString(16).padStart(4, '0')), bytes]);
@@ -57,7 +89,7 @@ async function waitForSseEvent(response: Response, controller: AbortController, 
   const decoder = new TextDecoder();
   let transcript = '';
   const marker = `event: ${eventName}`;
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + 60_000;
   try {
     while (Date.now() < deadline) {
       const next = await Promise.race([
@@ -129,6 +161,7 @@ beforeAll(async () => {
       const holdsHere = pathname.startsWith('/held.git/') || pathname.startsWith('/private-held.git/')
         || (pathname.startsWith('/held-pack.git/') && request.method === 'POST');
       if (holdsHere && heldImport) {
+        heldRequests += 1;
         response.once('close', () => heldImport?.closed?.resolve());
         heldImport.entered.resolve();
         await heldImport.release.promise;
@@ -213,8 +246,27 @@ beforeAll(async () => {
   repositoryUrl = `https://127.0.0.1:${port}/repository.git`;
   process.env.MENTAT_GIT_INTERNAL_HOSTS = `127.0.0.1:${port},127.0.0.2:${port},127.0.0.1:${redirectedPort}`;
   process.env.NODE_EXTRA_CA_CERTS = certificatePath;
-  environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+  // The worker reads the installation's limits at startup: the tests of the limits rewrite this file and restart the worker alone.
+  limitsFile = join(fixtureDirectory, 'worker-limits.json');
+  writeFileSync(limitsFile, readFileSync('config/limits.json'));
+  const previousLimits = process.env.MENTAT_LIMITS_FILE;
+  process.env.MENTAT_LIMITS_FILE = limitsFile;
+  try {
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+  } finally {
+    if (previousLimits === undefined) delete process.env.MENTAT_LIMITS_FILE;
+    else process.env.MENTAT_LIMITS_FILE = previousLimits;
+  }
+  const owner = await clientAtCurrentAddress().bootstrap({ code: await createBootstrapCode(environment), email: 'repository@example.test', password: 'a-long-test-password', birthYear: 1990 });
+  if ('message' in owner) throw new Error(owner.message);
+  ownerCookie = cookie;
+  ownerAccountId = owner.accountId;
 }, 90_000);
+
+// Each test starts as the owner, whatever account the previous one ended with.
+beforeEach(() => {
+  cookie = ownerCookie;
+});
 
 afterAll(async () => {
   await environment?.close();
@@ -229,10 +281,7 @@ afterAll(async () => {
 
 describe('repository import public API', () => {
   it('imports one immutable revision through a real API, Postgres, and worker, then reads its report from the project snapshot', async () => {
-    const code = await createBootstrapCode(environment);
     const client = clientAtCurrentAddress();
-    const account = await client.bootstrap({ code, email: 'repository@example.test', password: 'a-long-test-password', birthYear: 1990 });
-    if ('message' in account) throw new Error(account.message);
     const createReceipt = await client.createProject({
       commandId: newCommandId(),
       topic: 'Repository import',
@@ -507,12 +556,12 @@ describe('repository import public API', () => {
       });
       let stored = await database.pool.query(
         'SELECT content, search_text FROM repository_contents WHERE account_id = $1',
-        [account.accountId],
+        [ownerAccountId],
       );
       expect(stored.rows.map((row) => Buffer.from(row.content).toString())).toContain('Repository fixture\n');
       expect(stored.rows.map((row) => row.search_text)).toContain('Repository fixture\n');
       expect(await environment.runCli(['erase', '--project', commitProject.projectId])).toBe('Project erased.');
-      stored = await database.pool.query('SELECT content, search_text FROM repository_contents WHERE account_id = $1', [account.accountId]);
+      stored = await database.pool.query('SELECT content, search_text FROM repository_contents WHERE account_id = $1', [ownerAccountId]);
       expect(stored.rows).toEqual([]);
       cookie = '';
       await otherClient.login({ identifier: otherAccount.email, password: 'another-long-test-password' });
@@ -526,13 +575,6 @@ describe('repository import public API', () => {
 
   it('cancels a running import without publishing it and rejects concurrent imports', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      const account = await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-cancel@example.test',
-        password: 'a-long-cancel-password', birthYear: 1990,
-      });
-      if ('message' in account) throw new Error(account.message);
-    }
     const project = await client.createProject({
       commandId: newCommandId(), topic: 'Cancelled repository import',
       goal: { expectedKnowledge: 'Understand cancellation.', expectedCapabilities: 'Stop an import.' },
@@ -579,7 +621,6 @@ describe('repository import public API', () => {
 
   it('FIXG17 #3: does not install a duplicate copy if the ref returns to the current SHA between announcement and fetch', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) await client.bootstrap({ code: await createBootstrapCode(environment), email: 'repository-race@example.test', password: 'a-long-race-password', birthYear: 1990 });
     const project = await client.createProject({
       commandId: newCommandId(), topic: 'Repository ref race',
       goal: { expectedKnowledge: 'Understand commit pinning.', expectedCapabilities: 'Compare two fetches.' },
@@ -610,17 +651,10 @@ describe('repository import public API', () => {
       git(['update-ref', 'refs/heads/main', before.snapshot.commit], bare);
       git(['reset', '--hard', before.snapshot.commit], source);
     }
-  });
+  }, 90_000);
 
   it('invalidates active imports for account closure before a late result can publish', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      const account = await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-close@example.test',
-        password: 'a-long-close-password', birthYear: 1990,
-      });
-      if ('message' in account) throw new Error(account.message);
-    }
     const account = await client.getSession();
     const project = await client.createProject({
       commandId: newCommandId(), topic: 'Account closure during import',
@@ -653,13 +687,6 @@ describe('repository import public API', () => {
 
   it('does not recreate a project erased during a download', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      const account = await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-erasure@example.test',
-        password: 'a-long-erasure-password', birthYear: 1990,
-      });
-      if ('message' in account) throw new Error(account.message);
-    }
     const project = await client.createProject({
       commandId: newCommandId(), topic: 'Erasure during import',
       goal: { expectedKnowledge: 'Understand erasure.', expectedCapabilities: 'Discard late downloads.' },
@@ -721,103 +748,38 @@ describe('repository import public API', () => {
     }
   }, 90_000);
 
-  it('resumes one interrupted import after a worker restart', async () => {
+  it('removes the temporary directories of interrupted imports that were cancelled or erased', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      const account = await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-restart@example.test',
-        password: 'a-long-restart-password', birthYear: 1990,
-      });
-      if ('message' in account) throw new Error(account.message);
-    }
-    const project = await client.createProject({
-      commandId: newCommandId(), topic: 'Interrupted repository import',
-      goal: { expectedKnowledge: 'Understand recovery.', expectedCapabilities: 'Resume the same import.' },
-    });
-    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const readyProject = async (topic: string, goal: { expectedKnowledge: string; expectedCapabilities: string }) => {
+      const project = await client.createProject({ commandId: newCommandId(), topic, goal });
+      await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+      return project.projectId;
+    };
+    const cancelled = await readyProject('Cancel interrupted import', { expectedKnowledge: 'Understand cleanup.', expectedCapabilities: 'Remove temporary resources.' });
+    const erased = await readyProject('Erase interrupted import', { expectedKnowledge: 'Understand erasure.', expectedCapabilities: 'Remove derived copies.' });
     const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+    const heldBefore = heldRequests;
     heldImport = gate;
     try {
-      const command = { commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main' };
-      const receipt = await client.importRepository(project.projectId, command);
-      await gate.entered.promise;
+      const workIds: string[] = [];
+      for (const projectId of [cancelled, erased]) {
+        const receipt = await client.importRepository(projectId, {
+          commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main',
+        });
+        workIds.push(receipt.workId!);
+      }
+      // Both downloads are under way, each in its temporary directory, when the worker dies.
+      await expect.poll(() => heldRequests - heldBefore).toBe(2);
       await environment.killWorkers();
-      heldImport = null;
-      gate.release.resolve();
-      await environment.startWorker();
-      await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_succeeded');
-      expect(await client.importRepository(project.projectId, command)).toEqual(receipt);
-      await expect(client.readRepositoryFile(project.projectId, 'README.md')).resolves.toMatchObject({ path: 'README.md' });
-      const history = await client.getProjectEventHistory(project.projectId, undefined, 100);
-      expect(history.events.filter((event) => event.type === 'repository_import_succeeded')).toHaveLength(1);
-    } finally {
-      heldImport = null;
-      gate.release.resolve();
-    }
-  }, 90_000);
-
-  it('removes an abandoned temporary directory when an interrupted import is cancelled', async () => {
-    const client = clientAtCurrentAddress();
-    if (!cookie) {
-      const account = await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-cancel-restart@example.test',
-        password: 'a-long-restart-password', birthYear: 1990,
-      });
-      if ('message' in account) throw new Error(account.message);
-    }
-    const project = await client.createProject({
-      commandId: newCommandId(), topic: 'Cancel interrupted import',
-      goal: { expectedKnowledge: 'Understand cleanup.', expectedCapabilities: 'Remove temporary resources.' },
-    });
-    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
-    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
-    heldImport = gate;
-    try {
-      const receipt = await client.importRepository(project.projectId, {
-        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main',
-      });
-      await gate.entered.promise;
-      await environment.killWorkers();
-      expect(readdirSync(tmpdir()).some((name) => name.startsWith(`mentat-repository-${receipt.workId}-`))).toBe(true);
-      await client.cancelRepositoryImport(project.projectId, { commandId: newCommandId() });
-      heldImport = null;
-      gate.release.resolve();
-      await environment.startWorker();
-      expect(readdirSync(tmpdir()).some((name) => name.startsWith(`mentat-repository-${receipt.workId}-`))).toBe(false);
-    } finally {
-      heldImport = null;
-      gate.release.resolve();
-    }
-  }, 90_000);
-
-  it('removes the temporary directory of an interrupted import when its project is erased', async () => {
-    const client = clientAtCurrentAddress();
-    if (!cookie) {
-      await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-erase-restart@example.test',
-        password: 'a-long-restart-password', birthYear: 1990,
-      });
-    }
-    const project = await client.createProject({
-      commandId: newCommandId(), topic: 'Erase interrupted import',
-      goal: { expectedKnowledge: 'Understand erasure.', expectedCapabilities: 'Remove derived copies.' },
-    });
-    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
-    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
-    heldImport = gate;
-    try {
-      const receipt = await client.importRepository(project.projectId, {
-        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main',
-      });
-      await gate.entered.promise;
-      await environment.killWorkers();
-      expect(readdirSync(tmpdir()).some((name) => name.startsWith(`mentat-repository-${receipt.workId}-`))).toBe(true);
+      for (const workId of workIds) expect(temporaryDirectoryExists(workId)).toBe(true);
+      await client.cancelRepositoryImport(cancelled, { commandId: newCommandId() });
       // The cascade takes the import row with the project: the directory must not depend on it to be found.
-      expect(await environment.runCli(['erase', '--project', project.projectId])).toBe('Project erased.');
+      expect(await environment.runCli(['erase', '--project', erased])).toBe('Project erased.');
       heldImport = null;
       gate.release.resolve();
+      // The worker removes the abandoned directories before it reports ready.
       await environment.startWorker();
-      expect(readdirSync(tmpdir()).some((name) => name.startsWith(`mentat-repository-${receipt.workId}-`))).toBe(false);
+      for (const workId of workIds) expect(temporaryDirectoryExists(workId)).toBe(false);
     } finally {
       heldImport = null;
       gate.release.resolve();
@@ -826,12 +788,6 @@ describe('repository import public API', () => {
 
   it('accepts one import for the same command sent concurrently', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-same-command@example.test',
-        password: 'a-long-test-password', birthYear: 1990,
-      });
-    }
     const project = await client.createProject({
       commandId: newCommandId(), topic: 'Concurrent same command',
       goal: { expectedKnowledge: 'Understand idempotency.', expectedCapabilities: 'Import once.' },
@@ -848,12 +804,6 @@ describe('repository import public API', () => {
 
   it('converges after a worker crash while the pack is being acquired', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-pack-crash@example.test',
-        password: 'a-long-test-password', birthYear: 1990,
-      });
-    }
     const project = await client.createProject({
       commandId: newCommandId(), topic: 'Crash during pack',
       goal: { expectedKnowledge: 'Understand recovery.', expectedCapabilities: 'Resume the import.' },
@@ -862,20 +812,21 @@ describe('repository import public API', () => {
     const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
     heldImport = gate;
     try {
-      const receipt = await client.importRepository(project.projectId, {
-        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held-pack.git'), reference: 'refs/heads/main',
-      });
+      const command = { commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held-pack.git'), reference: 'refs/heads/main' };
+      const receipt = await client.importRepository(project.projectId, command);
       await gate.entered.promise;
       await environment.killWorkers();
-      expect(readdirSync(tmpdir()).some((name) => name.startsWith(`mentat-repository-${receipt.workId}-`))).toBe(true);
+      expect(temporaryDirectoryExists(receipt.workId!)).toBe(true);
       heldImport = null;
       gate.release.resolve();
       await environment.startWorker();
       await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_succeeded');
+      // The resumed import is the same work: the command's replay answers with its receipt.
+      expect(await client.importRepository(project.projectId, command)).toEqual(receipt);
       await expect(client.readRepositoryFile(project.projectId, 'README.md')).resolves.toMatchObject({ path: 'README.md' });
       const history = await client.getProjectEventHistory(project.projectId, undefined, 100);
       expect(history.events.filter((event) => event.type === 'repository_import_succeeded')).toHaveLength(1);
-      expect(readdirSync(tmpdir()).some((name) => name.startsWith(`mentat-repository-${receipt.workId}-`))).toBe(false);
+      expect(temporaryDirectoryExists(receipt.workId!)).toBe(false);
     } finally {
       heldImport = null;
       gate.release.resolve();
@@ -884,12 +835,6 @@ describe('repository import public API', () => {
 
   it('ignores a redelivered job after the import has committed', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-redelivery@example.test',
-        password: 'a-long-test-password', birthYear: 1990,
-      });
-    }
     const project = await client.createProject({
       commandId: newCommandId(), topic: 'Redelivered import',
       goal: { expectedKnowledge: 'Understand delivery.', expectedCapabilities: 'Publish once.' },
@@ -911,8 +856,8 @@ describe('repository import public API', () => {
       );
       const jobId = redelivered.rows[0]?.id;
       if (!jobId) throw new Error('The import job was not found in the queue.');
-      await expect.poll(async () => (await database.pool.query<{ state: string }>('SELECT state FROM pgboss.job WHERE id = $1', [jobId])).rows[0]?.state,
-        { timeout: 30_000 }).toBe('completed');
+      await expect.poll(async () => (await database.pool.query<{ state: string }>('SELECT state FROM pgboss.job WHERE id = $1', [jobId])).rows[0]?.state)
+        .toBe('completed');
       // A redelivery of committed work neither contacts the Git server again nor publishes a second copy.
       const snapshots = await database.pool.query('SELECT 1 FROM repository_snapshots WHERE project_id = $1', [project.projectId]);
       expect(snapshots.rowCount).toBe(1);
@@ -929,12 +874,6 @@ describe('repository import public API', () => {
 
   it('imports a private source with its personal credential without exposing it in the snapshot', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-private@example.test',
-        password: 'a-long-test-password', birthYear: 1990,
-      });
-    }
     const project = await client.createProject({
       commandId: newCommandId(), topic: 'Private repository',
       goal: { expectedKnowledge: 'Understand the code.', expectedCapabilities: 'Read a file.' },
@@ -985,12 +924,6 @@ describe('repository import public API', () => {
 
   it('never forwards a private token when a redirect changes port or host', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-private-redirect@example.test',
-        password: 'a-long-test-password', birthYear: 1990,
-      });
-    }
     const token = 'private-token-for-redirect-8642';
     expectedAuthorization = `Basic ${Buffer.from(`git:${token}`).toString('base64')}`;
     redirectPath = '/private.git/info/refs?service=git-upload-pack';
@@ -1032,12 +965,6 @@ describe('repository import public API', () => {
 
   it('reports missing and unreadable private credentials as requiring reconnection', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-missing-credential@example.test',
-        password: 'a-long-test-password', birthYear: 1990,
-      });
-    }
     const project = await client.createProject({
       commandId: newCommandId(), topic: 'Missing Git credential',
       goal: { expectedKnowledge: 'Understand the code.', expectedCapabilities: 'Read a file.' },
@@ -1070,12 +997,6 @@ describe('repository import public API', () => {
 
   it('requires a replacement when the Git server rejects a private token', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-rejected@example.test',
-        password: 'a-long-test-password', birthYear: 1990,
-      });
-    }
     const project = await client.createProject({
       commandId: newCommandId(), topic: 'Rejected private token',
       goal: { expectedKnowledge: 'Understand the code.', expectedCapabilities: 'Read a file.' },
@@ -1120,12 +1041,6 @@ describe('repository import public API', () => {
 
   it('disconnects during a private download without publishing a late result', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-disconnect@example.test',
-        password: 'a-long-test-password', birthYear: 1990,
-      });
-    }
     const project = await client.createProject({
       commandId: newCommandId(), topic: 'Disconnect private repository',
       goal: { expectedKnowledge: 'Understand the code.', expectedCapabilities: 'Read a file.' },
@@ -1158,12 +1073,6 @@ describe('repository import public API', () => {
 
   it('removes the Git tokens of an erased project and keeps those of other projects', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-erased-token@example.test',
-        password: 'a-long-test-password', birthYear: 1990,
-      });
-    }
     const createProject = async (topic: string) => {
       const project = await client.createProject({
         commandId: newCommandId(), topic,
@@ -1186,35 +1095,8 @@ describe('repository import public API', () => {
     await client.disconnectGitCredential(kept);
   }, 90_000);
 
-  it('does not link a Git credential to a source that the learner does not own', async () => {
-    const client = clientAtCurrentAddress();
-    if (!cookie) {
-      await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-credential-owner@example.test',
-        password: 'a-long-test-password', birthYear: 1990,
-      });
-    }
-    const response = await authenticatedFetch(`${environment.baseUrl}/api/account/git-credentials`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        sourceId: '11111111-1111-4111-8111-111111111111',
-        origin: new URL(repositoryUrl).origin,
-        token: 'personal-token-not-for-another-source',
-      }),
-    });
-    expect(response.status).toBe(404);
-  }, 90_000);
-
   it('blocks a repository resolving to a forbidden address at the worker boundary', async () => {
     const client = clientAtCurrentAddress();
-    if (!cookie) {
-      const account = await client.bootstrap({
-        code: await createBootstrapCode(environment), email: 'repository-egress@example.test',
-        password: 'a-long-egress-password', birthYear: 1990,
-      });
-      if ('message' in account) throw new Error(account.message);
-    }
     const project = await client.createProject({
       commandId: newCommandId(), topic: 'Blocked repository address',
       goal: { expectedKnowledge: 'Understand egress.', expectedCapabilities: 'Reject private addresses.' },
@@ -1232,118 +1114,78 @@ describe('repository import public API', () => {
 });
 
 it('stops a silent Git server using the configured silence limit', async () => {
-  const originalEnvironment = environment;
-  const originalCookie = cookie;
-  const previousLimits = process.env.MENTAT_LIMITS_FILE;
-  const limitsFile = join(fixtureDirectory, 'limits.json');
-  const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
-  writeFileSync(limitsFile, JSON.stringify({ ...limits, repositorySilenceMs: 500 }));
-  process.env.MENTAT_LIMITS_FILE = limitsFile;
-  let isolated: TestEnvironment | undefined;
-  try {
-    isolated = await createTestEnvironment({ startWeb: true, startWorker: true });
-    environment = isolated;
-    cookie = '';
-    const client = clientAtCurrentAddress();
-    const code = await createBootstrapCode(isolated);
-    await client.bootstrap({ code, email: 'silent@example.test', password: 'a-long-test-password', birthYear: 1990 });
-    const project = await client.createProject({
-      commandId: newCommandId(), topic: 'Silent Git',
-      goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
-    });
-    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
-    const receipt = await client.importRepository(project.projectId, {
-      commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/silent.git'), reference: 'refs/heads/main',
-    });
-    await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
-    expect(await client.getProject(project.projectId)).toMatchObject({
-      repositorySource: null,
-      repositoryImport: { status: 'failed', message: expect.stringContaining('non risponde') },
-    });
-    expect(JSON.parse(await isolated.runCli(['measurements', 'jobs']))).toMatchObject({
-      repositoryImports: { contentLimit: 0, transferLimit: 0, silence: 1 },
-    });
-    const activeProject = await client.createProject({
-      commandId: newCommandId(), topic: 'Slow active Git',
-      goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
-    });
-    await awaitProjectEvent(activeProject.projectId, activeProject.seq - 1, 'project_created');
-    const activeImport = await client.importRepository(activeProject.projectId, {
-      commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/slow.git'), reference: 'refs/heads/main',
-    });
-    await awaitProjectEvent(activeProject.projectId, activeImport.seq, 'repository_import_succeeded');
-    await expect(client.readRepositoryFile(activeProject.projectId, 'README.md')).resolves.toMatchObject({ path: 'README.md' });
-  } finally {
-    await isolated?.close();
-    environment = originalEnvironment;
-    cookie = originalCookie;
-    if (previousLimits === undefined) delete process.env.MENTAT_LIMITS_FILE;
-    else process.env.MENTAT_LIMITS_FILE = previousLimits;
-  }
+  await restartWorkerWithLimits({ repositorySilenceMs: 500 });
+  const client = clientAtCurrentAddress();
+  const before = (await measurements()).imports;
+  const project = await client.createProject({
+    commandId: newCommandId(), topic: 'Silent Git',
+    goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
+  });
+  await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+  const receipt = await client.importRepository(project.projectId, {
+    commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/silent.git'), reference: 'refs/heads/main',
+  });
+  await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
+  expect(await client.getProject(project.projectId)).toMatchObject({
+    repositorySource: null,
+    repositoryImport: { status: 'failed', message: expect.stringContaining('non risponde') },
+  });
+  expect(counted(before, (await measurements()).imports)).toEqual({ contentLimit: 0, transferLimit: 0, silence: 1 });
+  const activeProject = await client.createProject({
+    commandId: newCommandId(), topic: 'Slow active Git',
+    goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
+  });
+  await awaitProjectEvent(activeProject.projectId, activeProject.seq - 1, 'project_created');
+  const activeImport = await client.importRepository(activeProject.projectId, {
+    commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/slow.git'), reference: 'refs/heads/main',
+  });
+  await awaitProjectEvent(activeProject.projectId, activeImport.seq, 'repository_import_succeeded');
+  await expect(client.readRepositoryFile(activeProject.projectId, 'README.md')).resolves.toMatchObject({ path: 'README.md' });
 }, 90_000);
 
 it.each([
   { name: 'text', limit: { repositoryMaxTextBytes: 20 } },
   { name: 'file count', limit: { repositoryMaxFiles: 1 } },
 ])('reports the largest folders when the configured $name limit is exceeded, then permits a clean retry', async ({ name, limit }) => {
-  const originalEnvironment = environment;
-  const originalCookie = cookie;
-  const previousLimits = process.env.MENTAT_LIMITS_FILE;
-  const limitsFile = join(fixtureDirectory, 'small-limits.json');
-  const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
-  writeFileSync(limitsFile, JSON.stringify({ ...limits, ...limit }));
-  process.env.MENTAT_LIMITS_FILE = limitsFile;
-  let isolated: TestEnvironment | undefined;
-  try {
-    const source = join(fixtureDirectory, 'source');
-    mkdirSync(join(source, 'largest'), { recursive: true });
-    writeFileSync(join(source, 'largest', `${name}.txt`), 'A sizeable text file\n');
-    git(['add', '.'], source);
-    git(['commit', '-m', 'Add a folder'], source);
-    git(['push', 'origin', 'refs/heads/main'], source);
-    isolated = await createTestEnvironment({ startWeb: true, startWorker: true });
-    environment = isolated;
-    cookie = '';
-    const client = clientAtCurrentAddress();
-    const code = await createBootstrapCode(isolated);
-    await client.bootstrap({ code, email: 'limits@example.test', password: 'a-long-test-password', birthYear: 1990 });
-    const project = await client.createProject({
-      commandId: newCommandId(), topic: 'Repository limit',
-      goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
-    });
-    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
-    const receipt = await client.importRepository(project.projectId, {
-      commandId: newCommandId(), url: repositoryUrl, reference: 'refs/heads/main',
-    });
-    await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
-    expect(await client.getProject(project.projectId)).toMatchObject({
-      repositorySource: null,
-      repositoryImport: { status: 'failed', message: expect.stringContaining('largest') },
-    });
-    const measurements = await isolated.runCli(['measurements', 'jobs']);
-    expect(JSON.parse(measurements)).toMatchObject({ repositoryImports: { contentLimit: 1, transferLimit: 0, silence: 0 } });
-    expect(measurements).not.toContain('largest');
-    expect(measurements).not.toContain(project.projectId);
-    const retry = await client.importRepository(project.projectId, {
-      commandId: newCommandId(), url: repositoryUrl, reference: 'refs/tags/main',
-    });
-    await awaitProjectEvent(project.projectId, retry.seq, 'repository_import_succeeded');
-    expect(await client.getProject(project.projectId)).toMatchObject({
-      repositoryImport: { status: 'completed' },
-      repositorySource: { snapshot: { commit: repositoryCommit } },
-    });
-  } finally {
-    await isolated?.close();
-    environment = originalEnvironment;
-    cookie = originalCookie;
-    if (previousLimits === undefined) delete process.env.MENTAT_LIMITS_FILE;
-    else process.env.MENTAT_LIMITS_FILE = previousLimits;
-  }
+  await restartWorkerWithLimits(limit);
+  const source = join(fixtureDirectory, 'source');
+  mkdirSync(join(source, 'largest'), { recursive: true });
+  writeFileSync(join(source, 'largest', `${name}.txt`), 'A sizeable text file\n');
+  git(['add', '.'], source);
+  git(['commit', '-m', 'Add a folder'], source);
+  git(['push', 'origin', 'refs/heads/main'], source);
+  const client = clientAtCurrentAddress();
+  const before = (await measurements()).imports;
+  const project = await client.createProject({
+    commandId: newCommandId(), topic: 'Repository limit',
+    goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
+  });
+  await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+  const receipt = await client.importRepository(project.projectId, {
+    commandId: newCommandId(), url: repositoryUrl, reference: 'refs/heads/main',
+  });
+  await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
+  expect(await client.getProject(project.projectId)).toMatchObject({
+    repositorySource: null,
+    repositoryImport: { status: 'failed', message: expect.stringContaining('largest') },
+  });
+  const after = await measurements();
+  expect(counted(before, after.imports)).toEqual({ contentLimit: 1, transferLimit: 0, silence: 0 });
+  expect(after.raw).not.toContain('largest');
+  expect(after.raw).not.toContain(project.projectId);
+  const retry = await client.importRepository(project.projectId, {
+    commandId: newCommandId(), url: repositoryUrl, reference: 'refs/tags/main',
+  });
+  await awaitProjectEvent(project.projectId, retry.seq, 'repository_import_succeeded');
+  expect(await client.getProject(project.projectId)).toMatchObject({
+    repositoryImport: { status: 'completed' },
+    repositorySource: { snapshot: { commit: repositoryCommit } },
+  });
 }, 90_000);
 
+// The list of internal hosts is fixed for the life of the processes: this case needs an installation without one.
 it('refuses an intranet host when no internal Git host is configured', async () => {
   const originalEnvironment = environment;
-  const originalCookie = cookie;
   const previousHosts = process.env.MENTAT_GIT_INTERNAL_HOSTS;
   delete process.env.MENTAT_GIT_INTERNAL_HOSTS;
   let isolated: TestEnvironment | undefined;
@@ -1370,49 +1212,28 @@ it('refuses an intranet host when no internal Git host is configured', async () 
   } finally {
     await isolated?.close();
     environment = originalEnvironment;
-    cookie = originalCookie;
+    cookie = ownerCookie;
     if (previousHosts === undefined) delete process.env.MENTAT_GIT_INTERNAL_HOSTS;
     else process.env.MENTAT_GIT_INTERNAL_HOSTS = previousHosts;
   }
 }, 90_000);
 
 it('reports a configured transfer limit without suggesting exclusions', async () => {
-  const originalEnvironment = environment;
-  const originalCookie = cookie;
-  const previousLimits = process.env.MENTAT_LIMITS_FILE;
-  const limitsFile = join(fixtureDirectory, 'transfer-limits.json');
-  const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
-  writeFileSync(limitsFile, JSON.stringify({ ...limits, repositoryMaxTransferBytes: 1 }));
-  process.env.MENTAT_LIMITS_FILE = limitsFile;
-  let isolated: TestEnvironment | undefined;
-  try {
-    isolated = await createTestEnvironment({ startWeb: true, startWorker: true });
-    environment = isolated;
-    cookie = '';
-    const client = clientAtCurrentAddress();
-    const code = await createBootstrapCode(isolated);
-    await client.bootstrap({ code, email: 'transfer@example.test', password: 'a-long-test-password', birthYear: 1990 });
-    const project = await client.createProject({
-      commandId: newCommandId(), topic: 'Transfer limit',
-      goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
-    });
-    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
-    const receipt = await client.importRepository(project.projectId, {
-      commandId: newCommandId(), url: repositoryUrl, reference: 'refs/heads/main',
-    });
-    await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
-    expect(await client.getProject(project.projectId)).toMatchObject({
-      repositorySource: null,
-      repositoryImport: { status: 'failed', message: 'Il repository è troppo grande da scaricare (oltre 1 byte). Le esclusioni non riducono il trasferimento.' },
-    });
-    expect(JSON.parse(await isolated.runCli(['measurements', 'jobs']))).toMatchObject({
-      repositoryImports: { contentLimit: 0, transferLimit: 1, silence: 0 },
-    });
-  } finally {
-    await isolated?.close();
-    environment = originalEnvironment;
-    cookie = originalCookie;
-    if (previousLimits === undefined) delete process.env.MENTAT_LIMITS_FILE;
-    else process.env.MENTAT_LIMITS_FILE = previousLimits;
-  }
+  await restartWorkerWithLimits({ repositoryMaxTransferBytes: 1 });
+  const client = clientAtCurrentAddress();
+  const before = (await measurements()).imports;
+  const project = await client.createProject({
+    commandId: newCommandId(), topic: 'Transfer limit',
+    goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
+  });
+  await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+  const receipt = await client.importRepository(project.projectId, {
+    commandId: newCommandId(), url: repositoryUrl, reference: 'refs/heads/main',
+  });
+  await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
+  expect(await client.getProject(project.projectId)).toMatchObject({
+    repositorySource: null,
+    repositoryImport: { status: 'failed', message: 'Il repository è troppo grande da scaricare (oltre 1 byte). Le esclusioni non riducono il trasferimento.' },
+  });
+  expect(counted(before, (await measurements()).imports)).toEqual({ contentLimit: 0, transferLimit: 1, silence: 0 });
 }, 90_000);

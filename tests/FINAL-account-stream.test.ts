@@ -29,7 +29,7 @@ function connect(account: Account): void {
 
 async function createProject(account: Account, topic: string): Promise<string> {
   const { projectId } = await account.client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Sapere', expectedCapabilities: 'Fare' } });
-  await expect.poll(async () => (await account.client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await account.client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
   return projectId;
 }
 
@@ -62,7 +62,8 @@ async function openAccountStream(account: Account, query: string, lastEventId?: 
 }
 
 function facts(transcript: string): { id: string | null; type: string; projectId: string; seq: number }[] {
-  return transcript.split('\n\n').flatMap((frame) => {
+  // Only complete frames (each ends with a blank line): the last piece may still be arriving.
+  return transcript.split('\n\n').slice(0, -1).flatMap((frame) => {
     const lines = frame.split('\n');
     const type = lines.find((line) => line.startsWith('event: '))?.slice(7);
     const data = lines.find((line) => line.startsWith('data: '))?.slice(6);
@@ -93,27 +94,33 @@ describe('account stream', () => {
     const stream = await openAccountStream(alice, `project=${first}:0&project=${second}:0&project=${foreign}:0&protocol=1`);
     try {
       expect(stream.status).toBe(200);
-      await expect.poll(() => [...new Set(facts(stream.text()).map((fact) => fact.projectId))].sort(), { timeout: 15_000 }).toEqual([first, second].sort());
+      await expect.poll(() => [...new Set(facts(stream.text()).map((fact) => fact.projectId))].sort(), { timeout: 60_000 }).toEqual([first, second].sort());
       const archive = await withCookie(alice)(`${environment.baseUrl}/api/projects/${second}/commands/archive`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId() }),
       });
       expect(archive.status).toBe(200);
-      await expect.poll(() => facts(stream.text()).some((fact) => fact.projectId === second && fact.type === 'project_archived'), { timeout: 15_000 }).toBe(true);
-      const firstSeq = (await alice.client.getProject(first)).asOfSeq;
-      const last = facts(stream.text()).at(-1)!;
-      expect(last.id).toBe(`${first}=${firstSeq};${second}=${last.seq}`);
+      await expect.poll(() => facts(stream.text()).some((fact) => fact.projectId === second && fact.type === 'project_archived'), { timeout: 60_000 }).toBe(true);
+      // The id of the latest fact carries the cursor of every followed project: the newest seq of each, which for the first is
+      // its current one. Polled, since the live worker may still append a fact to either project.
+      await expect.poll(async () => {
+        const received = facts(stream.text());
+        const newest = (projectId: string): number => Math.max(...received.filter((fact) => fact.projectId === projectId).map((fact) => fact.seq));
+        const firstSeq = (await alice.client.getProject(first)).asOfSeq;
+        const expected = newest(first) === firstSeq ? `${first}=${firstSeq};${second}=${newest(second)}` : `${first} stream cursor ${newest(first)} behind ${firstSeq}`;
+        return [received.at(-1)?.id, expected];
+      }, { timeout: 60_000 }).toSatisfy(([id, expected]) => id === expected);
       expect(stream.text()).not.toContain(foreign);
     } finally {
       stream.close();
     }
-  });
+  }, 240_000);
 
   it('ends only the project whose cursor is unknown and resumes from the last event id', async () => {
     const steady = await createProject(alice, 'Progetto stabile');
     const lost = await createProject(alice, 'Progetto da riallineare');
     const stream = await openAccountStream(alice, `project=${lost}:999&project=${steady}:0&protocol=1`);
     try {
-      await expect.poll(() => facts(stream.text()).some((fact) => fact.projectId === steady), { timeout: 15_000 }).toBe(true);
+      await expect.poll(() => facts(stream.text()).some((fact) => fact.projectId === steady), { timeout: 60_000 }).toBe(true);
       expect(stream.text()).toContain(`event: project_resync\ndata: ${JSON.stringify({ projectId: lost, resync: { v: 1, reason: 'cursor_unknown' } })}`);
       expect(facts(stream.text()).some((fact) => fact.projectId === lost)).toBe(false);
     } finally {
@@ -129,11 +136,17 @@ describe('account stream', () => {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId() }),
       });
       expect(archive.status).toBe(200);
-      await expect.poll(() => facts(resumed.text()).map((fact) => `${fact.projectId}:${fact.seq}`), { timeout: 15_000 }).toEqual([`${lost}:${lostSeq + 1}`]);
+      // The archive arrives; nothing at or before the cursors sent is repeated, and the lost project resumes right after its cursor.
+      await expect.poll(() => facts(resumed.text()).some((fact) => fact.projectId === lost && fact.type === 'project_archived'), { timeout: 60_000 }).toBe(true);
+      const received = facts(resumed.text());
+      const cursors = new Map([[lost, lostSeq], [steady, steadySeq]]);
+      for (const fact of received) expect(fact.seq, `${fact.projectId}:${fact.seq}`).toBeGreaterThan(cursors.get(fact.projectId)!);
+      expect(new Set(received.map((fact) => `${fact.projectId}:${fact.seq}`)).size).toBe(received.length);
+      expect(received.find((fact) => fact.projectId === lost)?.seq).toBe(lostSeq + 1);
     } finally {
       resumed.close();
     }
-  });
+  }, 240_000);
 
   it('refuses a malformed cursor and a stream without projects', async () => {
     expect((await openAccountStream(alice, 'project=nope&protocol=1')).status).toBe(400);

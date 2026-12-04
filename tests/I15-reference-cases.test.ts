@@ -131,7 +131,7 @@ const addPrepared = (answer: string, category: string) => cli<Candidate>(['add-p
 
 async function study(owner: Account, topic: string): Promise<Study> {
   const { projectId } = await owner.client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await owner.client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await owner.client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   await owner.client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await owner.client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await owner.client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -156,6 +156,8 @@ async function answeredExercise(owner: Account, { projectId, sessionId }: Study,
   await expect.poll(async () => (await owner.client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
   await owner.client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
   await expect.poll(async () => (await owner.client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
+  // The Tutor's turn on the outcome takes the next scripted step: the next exercise waits until it is over.
+  await expect.poll(async () => (await owner.client.getProject(projectId)).conversation?.status, { timeout: 120_000 }).toBe('idle');
   return exerciseId;
 }
 

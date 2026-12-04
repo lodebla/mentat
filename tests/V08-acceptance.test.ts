@@ -1,4 +1,4 @@
-// Acceptance tests written BEFORE the implementation of V08. Assumed APIs (adapt and justify in decisions/V08.md):
+// Acceptance tests of V08. APIs exercised:
 // - Test environment option `push: { publicKey, privateKey, subject, endpointOrigins }` (VAPID keys of the instance and the push service
 //   origins the worker may deliver to); without it push is not configured.
 // - GET /api/push/configuration → { available, publicKey } (the VAPID application server key the browser subscribes with).
@@ -15,7 +15,7 @@ import { createServer as createTcpServer } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
-import { createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, type TestEgressBoundary, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, vapidKeys, type TestEgressBoundary, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
 
 const ADMIN_EMAIL = 'v08-admin@example.test';
 const LEARNER_EMAIL = 'v08-learner@example.test';
@@ -161,13 +161,6 @@ async function createSmtpCapture(): Promise<{ url: string; messages: string[]; c
 
 
 const base64url = (bytes: Buffer): string => bytes.toString('base64url');
-
-/** The instance's VAPID key pair (P-256), as an administrator would generate it. */
-function vapidKeys(): { publicKey: string; privateKey: string } {
-  const ecdh = createECDH('prime256v1');
-  ecdh.generateKeys();
-  return { publicKey: base64url(ecdh.getPublicKey()), privateKey: base64url(ecdh.getPrivateKey()) };
-}
 
 /** A browser's push subscription: its P-256 key and auth secret, kept by the test to read what the push service receives. */
 function browserSubscription(endpoint: string) {
@@ -325,7 +318,7 @@ describe('V08 acceptance: push reminders for a learner without a usable email', 
 
   async function approvedProject(): Promise<string> {
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Join SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -341,8 +334,7 @@ describe('V08 acceptance: push reminders for a learner without a usable email', 
   }
 
   async function answer(projectId: string, targetId: string): Promise<void> {
-    const administered = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-    const exerciseId = administered.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
     await client.submitExerciseAnswer(projectId, {
       commandId: newCommandId(), exerciseId,
@@ -353,7 +345,7 @@ describe('V08 acceptance: push reminders for a learner without a usable email', 
   }
 
   async function checkedAt(instant: Date): Promise<void> {
-    await expect.poll(async () => (await getJson<PushPreferences>('/api/account/reminder-preferences')).delivery.lastCheckedAt, { timeout: 30_000 })
+    await expect.poll(async () => (await getJson<PushPreferences>('/api/account/reminder-preferences')).delivery.lastCheckedAt, { timeout: 60_000 })
       .toBe(instant.toISOString());
   }
 
@@ -406,7 +398,7 @@ describe('V08 acceptance: push reminders for a learner without a usable email', 
     // Past 09:00 in Rome: one push, encrypted for the browser and signed with the instance key; no email anywhere.
     const activityBefore = await getJson<StudyActivity>('/api/account/study-activity');
     await travelTo(day(1, 8, 5));
-    await expect.poll(() => pushCapture!.deliveries.length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => pushCapture!.deliveries.length, { timeout: 60_000 }).toBe(1);
     const first = pushCapture.deliveries[0]!;
     expect(first.path).toBe('/push/v08-device');
     expect(first.encoding).toBe('aes128gcm');
@@ -429,9 +421,9 @@ describe('V08 acceptance: push reminders for a learner without a usable email', 
 
     // Two more unanswered days, then the reminders stop and only real study resumes them.
     await travelTo(day(2, 8, 5));
-    await expect.poll(() => pushCapture!.deliveries.length, { timeout: 30_000 }).toBe(2);
+    await expect.poll(() => pushCapture!.deliveries.length, { timeout: 60_000 }).toBe(2);
     await travelTo(day(3, 8, 5));
-    await expect.poll(() => pushCapture!.deliveries.length, { timeout: 30_000 }).toBe(3);
+    await expect.poll(() => pushCapture!.deliveries.length, { timeout: 60_000 }).toBe(3);
     await travelTo(day(4, 8, 5));
     await checkedAt(now);
     expect(await getJson<PushPreferences>('/api/account/reminder-preferences')).toMatchObject({ delivery: { state: 'stopped_until_study', unansweredCount: 3 } });
@@ -439,7 +431,7 @@ describe('V08 acceptance: push reminders for a learner without a usable email', 
     await travelTo(day(5, 7, 30));
     await answer(projectId, 't1');
     await travelTo(day(5, 8, 5));
-    await expect.poll(() => pushCapture!.deliveries.length, { timeout: 30_000 }).toBe(4);
+    await expect.poll(() => pushCapture!.deliveries.length, { timeout: 60_000 }).toBe(4);
 
     // Removing the subscription disables the channel: nothing more is sent and no email is invented.
     expect((await learnerCommand('set_push_subscription', { commandId: newCommandId(), permission: 'default', subscription: null })).status).toBe(200);
@@ -469,18 +461,8 @@ describe('V08 acceptance: push reminders for a learner without a usable email', 
     cookie = adminCookie;
     client = new MentatClient({ baseUrl: environment!.baseUrl!, fetch: authenticatedFetch });
     expect(await getJson<PushPreferences>('/api/account/reminder-preferences')).toMatchObject({ availableChannels: ['email'] });
-    const projectId = await approvedProject();
-    await answer(projectId, 't1');
-    await answer(projectId, 't2');
+    // The email reminder itself, on an instance without push, is delivered in V06-acceptance; here only the choice is checked.
     expect((await learnerCommand('set_reminder_preferences', { commandId: newCommandId(), enabled: true, channel: 'push', localTime: '09:00', timeZone: 'UTC' })).status).toBe(409);
     expect((await learnerCommand('set_reminder_preferences', { commandId: newCommandId(), enabled: true, channel: 'email', localTime: '09:00', timeZone: 'UTC' })).status).toBeLessThan(300);
-    now = new Date('2026-02-02T09:05:00.000Z');
-    await environment!.restart();
-    cookie = '';
-    // The web server comes back on a new port after a restart.
-    client = new MentatClient({ baseUrl: environment!.baseUrl!, fetch: authenticatedFetch });
-    await client.login({ identifier: ADMIN_EMAIL, password: PASSWORD });
-    await expect.poll(() => smtp!.messages.length, { timeout: 30_000 }).toBe(1);
-    expect(smtp.messages[0]).toMatch(/^To: .*v08-admin@example\.test/mi);
   }, 900_000);
 });

@@ -1,14 +1,12 @@
-// Acceptance tests written by the orchestrator BEFORE the implementation of E11.
-// The implementer may change it, but every change is compared against the saved original and must be justified.
-// Built on the public exercise API delivered by E05/E09 (administer, submit, difficulty, getExercise, retryExerciseEvaluation).
-// Assumptions to adapt (and log): «Non lo so» is `answer: { kind: 'dont_know' }` on submitExerciseAnswer, and «La domanda
-// non è chiara» is `client.askExerciseClarification(projectId, { commandId, exerciseId, question, draft })`.
+// E11: «Non lo so» and clarifications are explicit and keep the same administration.
+// «Non lo so» is `answer: { kind: 'dont_know' }` on submitExerciseAnswer, and «La domanda non è chiara» is
+// `client.askExerciseClarification(projectId, { commandId, exerciseId, question, draft })`.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import type { ReviewerVerdict } from '../packages/engine/src/index';
 
 let environment: TestEnvironment;
@@ -47,7 +45,7 @@ const clarificationInputs: string[] = [];
 type ReviewerStep = 'invalid_quote' | 'server_error' | 'unauthorized' | 'wrong_tool' | 'two_tools';
 const reviewerSteps: ReviewerStep[] = [];
 
-async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < deadline) {
@@ -124,8 +122,8 @@ describe('E11 acceptance: «Non lo so» and clarifications are explicit and keep
     expect(proposed.roadmap?.status).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    const prepared = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.level === 2 && entry.status !== 'pending') ?? false, 'Open item was not prepared.');
-    expect(prepared.exercisePreparations?.find((entry) => entry.level === 2)).toMatchObject({ status: 'admitted' });
+    await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercisePreparations?.length ?? 0) > 0 && snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'Preparations did not settle.');
+    expect((await client.getProject(projectId)).exercisePreparations).toContainEqual(expect.objectContaining({ itemId: openItem.itemId, status: 'admitted' }));
   }, 180_000);
 
   afterAll(async () => {
@@ -137,8 +135,7 @@ describe('E11 acceptance: «Non lo so» and clarifications are explicit and keep
     itemToPrepare = { ...openItem, itemId };
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.itemId === itemId && entry.status === 'admitted') ?? false, 'Item was not prepared.');
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    return receipt.refs.exerciseId!;
+    return administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
   }
 
   it('«Non lo so» fails in code without the reviewer, skips the difficulty question and is never called wrong', async () => {

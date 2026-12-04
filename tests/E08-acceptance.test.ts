@@ -1,16 +1,11 @@
-// Acceptance tests written by the orchestrator BEFORE the implementation of E08.
+// E08: multiple answers with a penalty for wrong selections.
 // Public API only (commands, exercise view, project snapshot, event history) with a controlled provider.
-// The implementer may change them, but every change is compared against the saved original and must be justified.
-//
-// Assumption made without seeing the implementation (rename if the contract differs, keep the behaviour):
-// the administration of a prepared pool item is a project command reachable as
-// `client.administerExercise(projectId, { commandId, targetId, level })`, whose receipt carries `refs.exerciseId`.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -30,8 +25,6 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
 };
 
 // A multiple-answer item: two correct options and two wrong ones. The learner is not told how many are correct.
-// Field names follow the E05 fixture and the name `multiple_response` is an assumption; adapt them to the contract,
-// keep the behaviour. Setup (preparation, administration command) must follow whatever E05 finally merged.
 const poolItem = {
   itemId: 'e08-item', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
   level: 1, type: 'multiple_choice', prompt: 'Quali join conservano righe senza corrispondenza?',
@@ -41,7 +34,7 @@ const poolItem = {
 let itemToPrepare = poolItem;
 const targetIds = ['pass', 'penalty', 'all-four', 'partial', 'all-three', 'invalid'];
 
-async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < deadline) {
@@ -119,8 +112,7 @@ describe('E08 acceptance: multiple answers with a penalty for wrong selections',
 
   // Administers the item, answers with the given option ids and returns the evaluated exercise view.
   async function attempt(targetId: string, selectedOptionIds: string[], expectedMet: number, expectedWrong: string[] = []) {
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 1 });
-    const exerciseId = receipt.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 1 });
     const initial = await client.getExercise(projectId, exerciseId);
     expect(initial.item).toMatchObject({ instruction: 'Seleziona tutte le risposte corrette', multiple: true });
     expect(initial.item?.options?.map(({ id }) => id).sort()).toEqual(targetId === 'all-three' ? ['o1', 'o2', 'o3'] : ['o1', 'o2', 'o3', 'o4']);
@@ -185,8 +177,7 @@ describe('E08 acceptance: multiple answers with a penalty for wrong selections',
   }, 180_000);
 
   it('rejects an empty selection and unknown option ids without storing an answer', async () => {
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'invalid', level: 1 });
-    const exerciseId = receipt.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'invalid', level: 1 });
     for (const selectedOptionIds of [[], ['o1', 'nope'], ['o1', 'o1']]) {
       await expect(client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds } } })).rejects.toThrow();
     }

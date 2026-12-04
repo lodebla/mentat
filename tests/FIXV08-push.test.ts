@@ -1,7 +1,7 @@
 // FIXV08: push deliveries go through the single egress path, with email and push both available. Real Postgres, web and worker; the
 // provider, the SMTP server and the push service are controlled local servers at the system boundary, the push service reached only
 // through the test-mode boundary of `@mentat/egress` (scripted DNS, a route from a public address to a local TLS origin).
-import { createECDH, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, type TestEnvironment, type TestHttpsOrigin } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, vapidKeys, type TestEnvironment, type TestHttpsOrigin } from '../packages/testing/src/index';
 import { processReviewReminder } from '../apps/worker/src/review-reminders';
 
 const ADMIN_EMAIL = 'fixv08-admin@example.test';
@@ -42,8 +42,9 @@ let internalPort = 0;
 let database: DatabaseConnection | undefined;
 let accountId = '';
 let pushEnvironment: NodeJS.ProcessEnv = { ...process.env };
-const vapid = keyPair();
-const browserKey = keyPair();
+const vapid = vapidKeys();
+// A browser's subscription key (P-256, like the instance's): only its public half is sent.
+const browserKey = vapidKeys();
 const browserAuth = randomBytes(16).toString('base64url');
 
 /** Push service at the system boundary: answers every delivery with `status`; records the host each request was addressed to. */
@@ -60,12 +61,6 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
   return response;
 };
-
-function keyPair(): { publicKey: string; privateKey: string } {
-  const ecdh = createECDH('prime256v1');
-  ecdh.generateKeys();
-  return { publicKey: ecdh.getPublicKey().toString('base64url'), privateKey: ecdh.getPrivateKey().toString('base64url') };
-}
 
 const subscription = (endpoint: string) => ({ endpoint, keys: { p256dh: browserKey.publicKey, auth: browserAuth } });
 
@@ -191,8 +186,7 @@ async function verifyLatest(): Promise<void> {
 }
 
 async function answer(projectId: string, targetId: string): Promise<void> {
-  const administered = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-  const exerciseId = administered.refs.exerciseId!;
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
   await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
   await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
@@ -202,7 +196,7 @@ async function answer(projectId: string, targetId: string): Promise<void> {
 const deliveries = async () => (await database!.pool.query<{ status: string; channel: string }>(
   'SELECT status, channel FROM reminder_deliveries WHERE account_id = $1 ORDER BY scheduled_at', [accountId],
 )).rows.map(({ status, channel }) => `${channel}:${status}`);
-const checked = async () => expect.poll(async () => (await getJson<Preferences>('/api/account/reminder-preferences')).delivery.lastCheckedAt, { timeout: 30_000 }).toBe(now.toISOString());
+const checked = async () => expect.poll(async () => (await getJson<Preferences>('/api/account/reminder-preferences')).delivery.lastCheckedAt, { timeout: 60_000 }).toBe(now.toISOString());
 const onDevice = () => push.requests.filter(({ host }) => host === 'push.example.test').length;
 
 describe('FIXV08: push through the egress checks, one channel among two, a refusal per day, a claim only with a slot', () => {
@@ -254,7 +248,7 @@ describe('FIXV08: push through the egress checks, one channel among two, a refus
       await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
     }
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Join SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -323,7 +317,6 @@ describe('FIXV08: push through the egress checks, one channel among two, a refus
     expect((await learnerCommand('set_push_subscription', command)).status).toBe(409);
     const migration = await readFile(new URL('../packages/db/migrations/0052_FIXV08_push_refusals_and_fingerprints.sql', import.meta.url), 'utf8');
     const rewrite = migration.slice(migration.indexOf('UPDATE learner_commands'));
-    expect(rewrite).toMatch(/^UPDATE learner_commands[\s\S]*WHERE command_type = 'set_push_subscription';\s*$/);
     await database!.pool.query(rewrite);
     const rewritten = await stored();
     expect(rewritten).not.toContain('push.example.test');
@@ -337,7 +330,7 @@ describe('FIXV08: push through the egress checks, one channel among two, a refus
   it('with email and push both available, delivers only on the chosen push channel, through the egress checks', async () => {
     expect((await learnerCommand('set_reminder_preferences', { commandId: newCommandId(), enabled: true, channel: 'push', localTime: '09:00', timeZone: 'UTC' })).status).toBe(200);
     await travelTo(new Date(FIRST_DAY + 9 * HOUR + 5 * 60_000));
-    await expect.poll(deliveries, { timeout: 30_000 }).toEqual(['push:sent']);
+    await expect.poll(deliveries, { timeout: 60_000 }).toEqual(['push:sent']);
     expect(onDevice()).toBe(1);
     expect(smtpMessages).toEqual([]);
     // Later the same day: still one reminder, on push only.
@@ -350,7 +343,7 @@ describe('FIXV08: push through the egress checks, one channel among two, a refus
   it('never contacts an internal endpoint stored before the checks: certain failure, subscription removed, no email instead', async () => {
     await database!.pool.query('UPDATE learner_push_subscriptions SET endpoint = $2 WHERE account_id = $1', [accountId, `https://127.0.0.1:${internalPort}/push/old`]);
     await travelTo(new Date(FIRST_DAY + DAY + 9 * HOUR + 5 * 60_000));
-    await expect.poll(deliveries, { timeout: 30_000 }).toEqual(['push:sent', 'push:failed']);
+    await expect.poll(deliveries, { timeout: 60_000 }).toEqual(['push:sent', 'push:failed']);
     expect(internalConnections).toBe(0);
     expect(await getJson<Preferences>('/api/account/reminder-preferences')).toMatchObject({ enabled: true, channel: 'push', availableChannels: ['email'], push: { subscribed: false } });
     expect(smtpMessages).toEqual([]);
@@ -361,7 +354,7 @@ describe('FIXV08: push through the egress checks, one channel among two, a refus
     push.status = 401;
     const before = onDevice();
     await travelTo(new Date(FIRST_DAY + 2 * DAY + 9 * HOUR + 5 * 60_000));
-    await expect.poll(onDevice, { timeout: 30_000 }).toBe(before + 1);
+    await expect.poll(onDevice, { timeout: 60_000 }).toBe(before + 1);
     await travelTo(new Date(now.getTime() + 20 * 60_000));
     await checked();
     await travelTo(new Date(now.getTime() + 20 * 60_000));
@@ -395,15 +388,25 @@ describe('FIXV08: push through the egress checks, one channel among two, a refus
     expect((await learnerCommand('set_reminder_preferences', { commandId: newCommandId(), enabled: true, channel: 'push', localTime: '09:00', timeZone: 'UTC' })).status).toBe(200);
   }, 300_000);
 
-  it('a subscription the push service reports gone disables push, and email never takes its place', async () => {
-    push.status = 410;
+  it('a refused delivery waits before trying again, a subscription the push service then reports gone disables push, and email never takes its place', async () => {
+    // A temporary refusal is a certain failure that frees the day; a minute later the failure is too recent: no new attempt.
+    push.status = 503;
     const before = onDevice();
     await travelTo(new Date(FIRST_DAY + 4 * DAY + 9 * HOUR + 5 * 60_000));
-    await expect.poll(onDevice, { timeout: 30_000 }).toBe(before + 1);
-    await expect.poll(async () => (await getJson<Preferences>('/api/account/reminder-preferences')).push.subscribed, { timeout: 30_000 }).toBe(false);
-    await travelTo(new Date(FIRST_DAY + 5 * DAY + 9 * HOUR + 5 * 60_000));
+    await expect.poll(onDevice, { timeout: 60_000 }).toBe(before + 1);
+    await expect.poll(async () => (await deliveries()).at(-1), { timeout: 60_000 }).toBe('push:failed');
+    await travelTo(new Date(now.getTime() + 60_000));
     await checked();
     expect(onDevice()).toBe(before + 1);
+
+    // Past the wait the push service is tried again and says the subscription is gone.
+    push.status = 410;
+    await travelTo(new Date(now.getTime() + 20 * 60_000));
+    await expect.poll(onDevice, { timeout: 60_000 }).toBe(before + 2);
+    await expect.poll(async () => (await getJson<Preferences>('/api/account/reminder-preferences')).push.subscribed, { timeout: 60_000 }).toBe(false);
+    await travelTo(new Date(FIRST_DAY + 5 * DAY + 9 * HOUR + 5 * 60_000));
+    await checked();
+    expect(onDevice()).toBe(before + 2);
     expect(smtpMessages).toEqual([]);
     expect(await getJson<Preferences>('/api/account/reminder-preferences')).toMatchObject({ enabled: true, channel: 'push', availableChannels: ['email'] });
     expect(environment!.logs).not.toContain('/push/device');

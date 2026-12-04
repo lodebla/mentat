@@ -19,10 +19,12 @@ let cookie = '';
 let release: (() => void) | undefined;
 let reached: (() => void) | undefined;
 let hold = false;
+const HELD_MESSAGE = 'Primo messaggio in attesa';
 const collected: string[] = [];
 
 const provider = createServer((request, response) => {
-  request.resume();
+  let body = '';
+  request.on('data', (part: Buffer) => { body += part.toString(); });
   request.on('end', () => {
     const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: finish }], ...(finish ? { usage: { prompt_tokens: 40, completion_tokens: 9, total_tokens: 49 } } : {}) })}\n\n`;
     const send = () => {
@@ -31,7 +33,8 @@ const provider = createServer((request, response) => {
       response.write(chunk({}, 'tool_calls'));
       response.end('data: [DONE]\n\n');
     };
-    if (hold) { release = send; reached?.(); } else send();
+    // Only the first turn of the queued-message test is held: turns of other tests' projects are answered at once.
+    if (hold && body.includes(HELD_MESSAGE)) { hold = false; release = send; reached?.(); } else send();
   });
 });
 const collector = createServer((request, response) => {
@@ -53,7 +56,7 @@ const megabyteFile = (name: string, fill: string) => file(name, Buffer.alloc(1_0
 
 async function study(topic: string): Promise<{ projectId: string; sessionId: string }> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Allegati', expectedCapabilities: 'Inviare file' } });
-  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 60_000 }).toBe('ready');
   const activation = await client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
   return { projectId: project.projectId, sessionId: activation.refs.sessionId! };
 }
@@ -132,6 +135,7 @@ describe('G13 text attachments through send_tutor_message', () => {
       await connection.query('RESET enable_seqscan');
       connection.release();
     }
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
   }, 150_000);
 
   it('enforces 1 MB per file and ten files per message, refusing the whole message with file and reason', async () => {
@@ -144,12 +148,38 @@ describe('G13 text attachments through send_tutor_message', () => {
       .toMatchObject({ file: 'f11.txt', reason: 'too_many_files' });
     expect(await refusal(client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), attachments: [file('latin1.csv', Buffer.from([0x63, 0xe0, 0x0a]))] })))
       .toMatchObject({ file: 'latin1.csv', reason: 'not_utf8' });
+    // A NUL byte is valid UTF-8 but not text: the whole message is refused too, naming that file.
+    await expect(client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), attachments: [file('valido.md', '# ok'), file('binario.txt', Buffer.from([0x61, 0x00, 0x62]))] }))
+      .rejects.toThrow(/binario\.txt/);
     const refused = await client.getProject(projectId);
     expect(refused.attachments ?? []).toEqual([]);
     expect(refused.hadAttachments).toBeUndefined();
     expect(refused.conversation?.entries.filter((entry) => entry.author === 'learner')).toEqual([]);
+    // A refused message does not record, even in the history, that the project ever had attachments.
+    expect(JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100))).not.toMatch(/valido\.md|binario\.txt|latin1\.csv|grande\.txt|attachment/i);
     await client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), text: 'Al limite', attachments: [...eleven.slice(0, 9), megabyteFile('esatto.txt', 'b')] });
     expect((await client.getProject(projectId)).attachments).toHaveLength(10);
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
+  }, 150_000);
+
+  it('accepts a message with its text files as immutable sources, once, giving files with the same name distinct paths', async () => {
+    const { projectId, sessionId } = await study('Allegati con lo stesso nome');
+    const command = {
+      commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Ecco i miei appunti',
+      attachments: [file('note.txt', 'prima nota àè'), file('note.txt', 'seconda nota'), file('replica.ts', '// il mio replica.ts')],
+    };
+    await client.sendTutorMessage(projectId, command);
+    await client.sendTutorMessage(projectId, command);
+    const snapshot = await client.getProject(projectId);
+    const attachments = snapshot.attachments ?? [];
+    expect(attachments).toHaveLength(3);
+    expect(new Set(attachments.map((entry) => entry.attachmentId)).size).toBe(3);
+    expect(new Set(attachments.map((entry) => entry.logicalPath)).size).toBe(3);
+    expect(attachments.every((entry) => entry.status === 'active')).toBe(true);
+    // The message itself was accepted once.
+    expect((snapshot.conversation?.entries ?? []).filter((entry) => entry.text === 'Ecco i miei appunti')).toHaveLength(1);
+    // Its Tutor turn ends here, not during a later test.
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
   }, 150_000);
 
   it('keeps the 20 MB active project limit atomic under concurrent sends and repeated commandIds', async () => {
@@ -180,6 +210,7 @@ describe('G13 text attachments through send_tutor_message', () => {
     expect(learner).not.toContain(winner === 'Sinistra' ? 'Destra' : 'Sinistra');
     expect(await refusal(client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Ancora', attachments: [file('uno-in-più.txt', 'x')] })))
       .toMatchObject({ file: 'uno-in-più.txt', reason: 'project_limit', message: expect.stringContaining('20 MB') });
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
   }, 240_000);
 
   it('accepts attachments with a message queued behind a running turn, in the same transaction', async () => {
@@ -188,7 +219,7 @@ describe('G13 text attachments through send_tutor_message', () => {
     reached = resolve;
     hold = true;
     try {
-      await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Primo messaggio' });
+      await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: HELD_MESSAGE });
       await providerReached;
       const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'In coda con allegato', attachments: [file('coda.md', '# in coda')] });
       expect(receipt.status).toBe('completed');
@@ -201,14 +232,16 @@ describe('G13 text attachments through send_tutor_message', () => {
       release?.();
       release = undefined;
     }
+    // Both turns (the released one and the queued message's) end here, not during a later test.
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
   }, 150_000);
 
   it('never puts attachment names or contents into the telemetry copy', async () => {
     const { projectId, sessionId } = await study('Telemetria senza allegati');
     const before = collected.length;
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Messaggio con allegato', attachments: [file(NAME_MARKER, `segreto ${CONTENT_MARKER}`)] });
-    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.some((entry) => entry.author === 'tutor'), { timeout: 30_000 }).toBe(true);
-    await expect.poll(() => collected.length, { timeout: 30_000 }).toBeGreaterThan(before);
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.some((entry) => entry.author === 'tutor'), { timeout: 60_000 }).toBe(true);
+    await expect.poll(() => collected.length, { timeout: 90_000 }).toBeGreaterThan(before);
     const exported = collected.join('\n');
     for (const forbidden of [NAME_MARKER, CONTENT_MARKER, 'allegati/']) expect(exported).not.toContain(forbidden);
   }, 150_000);
@@ -227,7 +260,7 @@ describe('G13 text attachments through send_tutor_message', () => {
     for (const disclosure of await second.getProviderDisclosures()) await second.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
     const mine = await study('Comando condiviso, primo account');
     const project = await second.createProject({ commandId: newCommandId(), topic: 'Comando condiviso, secondo account', goal: { expectedKnowledge: 'Allegati', expectedCapabilities: 'Inviare file' } });
-    await expect.poll(async () => (await second.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await second.getProject(project.projectId)).status, { timeout: 60_000 }).toBe('ready');
     const activation = await second.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
     const commandId = newCommandId();
     const first = await client.sendTutorMessage(mine.projectId, { commandId, sessionId: mine.sessionId, expectedActivationVersion: 1, text: 'Dal primo', attachments: [file('uno.txt', 'contenuto del primo')] });
@@ -242,19 +275,22 @@ describe('G13 text attachments through send_tutor_message', () => {
     expect((await second.sendTutorMessage(project.projectId, { commandId, sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Dal secondo', attachments: [file('due.txt', 'contenuto del secondo')] })).refs.entryId).toBe(other.refs.entryId);
     expect((await client.getProject(mine.projectId)).attachments).toHaveLength(1);
     expect((await second.getProject(project.projectId)).attachments).toHaveLength(1);
+    // Both Tutor turns end here: a later test changes the concept the provider asks about.
+    await expect.poll(async () => (await client.getProject(mine.projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
+    await expect.poll(async () => (await second.getProject(project.projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
   }, 150_000);
 
   it('erases every public copy of the attachment metadata: later snapshots in the history leave nothing of the erased file', async () => {
     const { projectId, sessionId } = await study('Metadati negli snapshot');
     const bytes = 'contenuto-di-diagnosi-riservata_c7a2';
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Allegato riservato', attachments: [file('diagnosi-riservata.txt', bytes)] });
-    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 30_000 }).toBe('idle');
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
     const erased = (await client.getProject(projectId)).attachments![0]!;
     // A file of another session of the project must survive the erasure.
     const other = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });
     askedConcept = 'node-b';
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: other.refs.sessionId!, expectedActivationVersion: 2, text: 'Un altro file', attachments: [file('altro-file.txt', 'nessun segreto')] });
-    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 30_000 }).toBe('idle');
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
     askedConcept = 'node-a';
     const keep = (await client.getProject(projectId)).attachments!.find((entry) => entry.name === 'altro-file.txt')!;
     // A later project fact snapshots the whole attachment list.
@@ -283,7 +319,7 @@ describe('G13 text attachments through send_tutor_message', () => {
     const marker = `cancellami_${kind}_31b9`;
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Da cancellare', attachments: [file('via.txt', marker)] });
     const [attachment] = (await client.getProject(projectId)).attachments ?? [];
-    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 30_000 }).toBe('idle');
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
     await environment.runCli(['erase', `--${kind}`, kind === 'session' ? sessionId : projectId]);
     const remaining = await database.pool.query("SELECT 1 FROM project_attachments WHERE id=$1 UNION ALL SELECT 1 FROM repository_contents WHERE search_text LIKE '%' || $2 || '%'", [attachment!.attachmentId, marker]);
     expect(remaining.rowCount).toBe(0);

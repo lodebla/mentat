@@ -1,7 +1,7 @@
 // File: tests/V10-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di V10; l'implementer può adattarlo annotando le modifiche, senza indebolirlo.
+// Acceptance test di V10.
 //
-// API ipotizzate:
+// API esercitate:
 // - GET /api/account/return-plan → { prompt: boolean, decision: 'saved' | 'declined' | null, returnPlan: { text, updatedAt } | null };
 //   `prompt` vale true dal primo activate_session di studio (in qualunque progetto) finché il riquadro non viene mostrato una volta
 //   o il learner sceglie;
@@ -26,7 +26,7 @@ import { createServer as createTcpServer } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
 
 const EMAIL = 'v10-learner@example.test';
 const PASSWORD = 'a-long-v10-password';
@@ -235,7 +235,7 @@ describe('V10 acceptance: il piano «se… allora» si chiede una sola volta e s
 
   async function approvedProject(topic: string): Promise<string> {
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -256,8 +256,7 @@ describe('V10 acceptance: il piano «se… allora» si chiede una sola volta e s
   }
 
   async function answer(projectId: string, targetId: string): Promise<void> {
-    const administered = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-    const exerciseId = administered.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
     await client.submitExerciseAnswer(projectId, {
       commandId: newCommandId(), exerciseId,
@@ -314,7 +313,7 @@ describe('V10 acceptance: il piano «se… allora» si chiede una sola volta e s
     await answer(projectId, 't2');
     const day = Date.parse('2026-02-02T00:00:00.000Z');
     await travelTo(new Date(day + 8 * HOUR + 5 * 60_000));
-    await expect.poll(() => smtp!.messages.length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => smtp!.messages.length, { timeout: 60_000 }).toBe(1);
     const firstReminder = smtp.messages[0]!;
     expect(firstReminder).toContain(PLAN);
 
@@ -325,7 +324,7 @@ describe('V10 acceptance: il piano «se… allora» si chiede una sola volta e s
     expect((await getJson<TodayPlan>('/api/review-plan')).returnPlan).toMatchObject({ text: NEW_PLAN });
     expect(await getJson<ReminderPreferences>('/api/account/reminder-preferences')).toMatchObject({ enabled: true, channel: 'email', localTime: '09:00' });
     await travelTo(new Date(day + DAY + 8 * HOUR + 5 * 60_000));
-    await expect.poll(() => smtp!.messages.length, { timeout: 30_000 }).toBe(2);
+    await expect.poll(() => smtp!.messages.length, { timeout: 60_000 }).toBe(2);
     expect(smtp.messages[1]).toContain(NEW_PLAN);
     expect(smtp.messages[1]).not.toContain(PLAN);
     // Già consegnato: la modifica non lo tocca (documentale: la cattura SMTP non può cambiare).

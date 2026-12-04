@@ -1,11 +1,5 @@
-// Acceptance tests written by the orchestrator BEFORE the implementation of I05.
-// The implementer may change it, but every change is compared against the saved original and must be justified
-// under «Modifiche ai test di acceptance» in decisions/I05.md. The behaviour asserted below must not change;
-// fixtures, names and output shapes may be adapted (the orchestrator could not run this file).
-// Harness copied from tests/E18-acceptance.test.ts (tester view on, contest_evaluation, retire_exercise_item).
-// Unknown at writing time, to be adapted: the tester diagnostics read (here `GET /api/projects/:id/tester/pool-diagnostics`)
-// and its shape (here `thresholds` with `calibrated: false` and the initial values, and `items[]` with itemId, status,
-// retirement reason, replacesItemId and activeEvidenceIds).
+// I05 acceptance: the tester diagnostics of the pool (`GET /api/projects/:id/tester/pool-diagnostics`): uncalibrated thresholds, the lineage of a
+// contested item and its residual evidence, the manual retirement (a tester action, with the view on), and no generation started by reading.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -18,7 +12,8 @@ let server: Server;
 let client: MentatClient;
 let cookie = '';
 const performanceId = crypto.randomUUID();
-const tutorScript: object[] = [];
+/** The Tutor actions scripted for a project, keyed by a sentinel in its goal: the Tutor's context carries the goal, so no turn of another project takes them. */
+const tutorScripts = new Map<string, object[]>();
 let generatorCalls = 0;
 
 type Diagnostics = {
@@ -55,7 +50,9 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
 
 // A project with two independent nodes, a ready pool item on «joins», an active session on «joins» and one administered exercise.
 async function administered(topic: string): Promise<{ id: string; sessionId: string; exerciseId: string }> {
-  const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join e subquery', expectedCapabilities: 'Scrivere query' } });
+  const key = crypto.randomUUID();
+  tutorScripts.set(key, [{ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
+  const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: `Join e subquery ${key}`, expectedCapabilities: 'Scrivere query' } });
   const id = project.projectId;
   await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
   await client.confirmPerformances(id, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
@@ -65,7 +62,6 @@ async function administered(topic: string): Promise<{ id: string; sessionId: str
   await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.');
   const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
   const sessionId = activation.refs.sessionId!;
-  tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
   await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
   const view = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises?.length ?? 0) > 0, 'Exercise missing.');
   return { id, sessionId, exerciseId: view.exercises![0]!.exerciseId };
@@ -104,7 +100,7 @@ describe('I05 acceptance: the tester reads pool diagnostics and retires an item 
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subquery'] }],
         };
         else if (input.model === 'tutor') {
-          const next = tutorScript.shift() ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
+          const next = [...tutorScripts].find(([key]) => body.includes(key))?.[1].shift() ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
           name = (next as { name: string }).name;
           output = (next as { args: object }).args;
         }
@@ -132,7 +128,7 @@ describe('I05 acceptance: the tester reads pool diagnostics and retires an item 
       await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
     for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
-    // The manual retirement is a tester action (E14): the owner turns the tester view on, as in E14-acceptance.
+    // The manual retirement is a tester action (E14): the owner turns the tester view on, as in E14-retirement.
     // I05 change (decisions/I05.md): the account is the one bootstrapped above; the original looked for «e18@example.test», copied from the E18 harness.
     const self = (await client.listAccounts()).find((account) => account.email === 'i05@example.test')!;
     await client.updateAccount(self.accountId, { testerViewEnabled: true });
@@ -177,6 +173,8 @@ describe('I05 acceptance: the tester reads pool diagnostics and retires an item 
     const { id, exerciseId, itemId: first } = await evaluatedPass('Diagnostica del pool');
     expect((await contest(id, { commandId: newCommandId(), exerciseId, reason: 'Ambigua' })).status).toBeLessThan(300);
     const second = await replacementOf(id, first);
+    // Whatever the worker still had to prepare for the pool is done before the count is taken: only a generation the reading started could move it.
+    const settled = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercisePreparations ?? []).every((entry) => entry.status !== 'pending'), 'The pool did not settle.');
     const calls = generatorCalls;
 
     const read = await diagnostics(id);
@@ -188,6 +186,7 @@ describe('I05 acceptance: the tester reads pool diagnostics and retires an item 
     // Opening the view starts no generation on its own.
     await delay(3_000);
     expect(generatorCalls).toBe(calls);
+    expect((await client.getProject(id)).exercisePreparations).toHaveLength(settled.exercisePreparations!.length);
   }, 900_000);
 
   it('retires manually only with a non-empty note, once per commandId, without a contest; another account cannot read the diagnostics', async () => {

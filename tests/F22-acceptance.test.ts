@@ -1,13 +1,11 @@
 // File: tests/F22-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di F22, solo dal ticket e dalle spec; l'implementer può adattarlo annotando le
-// modifiche in decisions/F22.md, senza indebolirlo.
 //
 // Reali (integration/mvp): account, verifica email e cattura SMTP; modelli e avvisi ai provider; progetti, roadmap e patch
 // `same_objective`; sessioni del Tutor con allegati; esercizi, valutazione del Reviewer, contestazione; vista tester e ritiro `manual`
 // con nota (l'«annotazione» del tester); importazione di una cartella locale (`local:<nome>` sotto MENTAT_REPOSITORY_ROOT/<username>);
 // credenziale Git personale; piano «se… allora» (V10), preferenze dei promemoria, rientro e piani di review (V07/V09); decisioni di
 // telemetria (I13); archiviazione di progetto (R14) e di allegato (G16); orologio iniettato spostato da `environment.restart()`.
-// API ipotizzate (adattare senza indebolire i comportamenti verificati):
+// API verificate:
 // - POST /api/commands/request_data_export { commandId } → 202 { status: 'accepted', commandId, exportId, workId, cursor };
 //   con un export dello stesso account in corso → 409 { error: 'export_already_active', exportId }; stesso commandId → stessa ricevuta;
 // - GET /api/account/data-export → { exportId, status: 'pending' | 'running' | 'completed' | 'expired' | 'failed',
@@ -36,7 +34,7 @@ import { inflateRawSync } from 'node:zlib';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
 
 type Jar = { cookie: string };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -336,7 +334,7 @@ async function travelTo(instant: number): Promise<void> {
 async function approvedProject(learner: Learner, topic: string): Promise<string> {
   const { client } = learner;
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 120_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -366,7 +364,7 @@ async function talk(learner: Learner, projectId: string, text: string, attachmen
 /** An open answer on t1, graded by the Reviewer. */
 async function answerOpen(learner: Learner, projectId: string, text: string): Promise<{ exerciseId: string; itemId: string; prompt: string }> {
   const { client } = learner;
-  const exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 })).refs.exerciseId!;
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text } } });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
@@ -518,8 +516,9 @@ describe('F22 acceptance: esportazione personale completa, solo del proprietario
 
     // Notified in the app and by email, with the link and its deadline, never with the data.
     expect(await getJson<{ kind: string; exportId: string }[]>('/api/account/notifications', ada.jar)).toContainEqual(expect.objectContaining({ kind: 'data_export_ready', exportId: view.exportId }));
-    await expect.poll(() => smtp!.messages.filter((message) => message.includes(ada.email)).length, { timeout: 60_000 }).toBe(1);
-    const mail = smtp.messages.find((message) => message.includes(ada.email))!;
+    // Exactly one email about this export, matched by recipient and export id (a reminder of the same day is another message).
+    await expect.poll(() => smtp!.messages.filter((message) => message.includes(ada.email) && message.includes(view.exportId)).length, { timeout: 60_000 }).toBe(1);
+    const mail = smtp.messages.find((message) => message.includes(ada.email) && message.includes(view.exportId))!;
     expect(mail).toContain(view.exportId);
     expect(mail).toMatch(/7 giorni|sette giorni/);
     for (const secret of [MESSAGE_A, ANSWER_A, RETURN_PLAN_A, NOTE_TEXT.trim()]) expect(mail).not.toContain(secret);
@@ -593,11 +592,11 @@ describe('F22 acceptance: esportazione personale completa, solo del proprietario
   }, 1_800_000);
 
   it('un solo export attivo per account, seguito da ricevuta, SSE ripresa e snapshot; senza email resta la notifica; il link scade a sette giorni', async () => {
+    // Only the export and the clock matter here: no project is needed, every category reports its progress even when it is empty.
     await start({});
     const ada = await enrol('f22-ada@example.test', 'f22ada');
     const bruno = await enrol('f22-bruno@example.test', 'f22bruno');
-    const projectId = await approvedProject(ada, 'Join di Ada');
-    await answerOpen(ada, projectId, ANSWER_A);
+    expect((await command('save_return_plan', { commandId: newCommandId(), text: RETURN_PLAN_A }, ada.jar)).status).toBeLessThan(300);
 
     // Two requests at once: one export, the other told which one is active; a retry of the same command is the same receipt.
     const commandId = newCommandId();

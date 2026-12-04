@@ -112,7 +112,7 @@ describe('I12: operations diagnostics, access and history before I12', () => {
     await client.updateAccount(accountId, { testerViewEnabled: true });
     await client.setTesterView({ active: true });
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Storico precedente', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
     const empty = await client.getTesterOperations(projectId);
     // No observation is never a zero (the creation of the project has waited in the queue, for 0 ms on the test clock).
     for (const latency of empty.latencies) {

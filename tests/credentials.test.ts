@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { createDatabase } from '../packages/db/src/index';
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -125,29 +124,22 @@ async function waitForRotation(
 ): Promise<Record<string, unknown>> {
   let status = objectPayload(initialStatus);
   // A zero pending count does not mean the worker has retired the old keys.
-  for (let attempt = 0; attempt < 40 && status.rotationInProgress === true; attempt += 1) {
-    await delay(250);
-    status = objectPayload((await callApi(baseUrl, cookie, '/api/admin/secrets')).payload);
-  }
+  await expect.poll(async () => {
+    if (status.rotationInProgress === true) status = objectPayload((await callApi(baseUrl, cookie, '/api/admin/secrets')).payload);
+    return status.rotationInProgress;
+  }, { timeout: 60_000, interval: 250 }).not.toBe(true);
   return status;
 }
 
 describe('credential ownership, encryption and recovery', () => {
+  const adminEmail = `credentials-admin-${randomUUID()}@example.test`;
+  const adminPassword = 'credentials-admin-password';
+  let adminCookie = '';
+
   beforeAll(async () => {
     environment = await createTestEnvironment({ startWeb: true, startWorker: true });
-  }, 90_000);
-
-  afterAll(async () => {
-    await environment?.close();
-  }, 30_000);
-
-  it('keeps secrets private through API, CLI, rotation, key recovery and database dumps', async () => {
     const baseUrl = environment.baseUrl;
     if (!baseUrl) throw new Error('The test web server did not start.');
-    const masterKeyBackup = `${environment.masterKeyFile}.backup`;
-
-    const adminEmail = `credentials-admin-${randomUUID()}@example.test`;
-    const adminPassword = 'credentials-admin-password';
     const bootstrap = await fetch(`${baseUrl}/api/auth/bootstrap`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -159,7 +151,29 @@ describe('credential ownership, encryption and recovery', () => {
       }),
     });
     expect(bootstrap.status, environment.logs).toBe(201);
-    const adminCookie = cookieFrom(bootstrap);
+    adminCookie = cookieFrom(bootstrap);
+  }, 120_000);
+
+  afterAll(async () => {
+    await environment?.close();
+  }, 30_000);
+
+  // First, while the vault holds no credential yet.
+  it('waits for an empty-vault rotation to retire its old key', async () => {
+    const baseUrl = environment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+    expect(objectPayload((await callApi(baseUrl, adminCookie, '/api/admin/secrets')).payload)).toMatchObject({ credentialCount: 0 });
+    const rotation = await callApi(baseUrl, adminCookie, '/api/admin/secrets/rotate', { method: 'POST' });
+    expect(rotation.response.status).toBe(202);
+    expect(rotation.payload).toMatchObject({ rotationPending: 0, rotationInProgress: true });
+    expect(await waitForRotation(baseUrl, adminCookie, rotation.payload))
+      .toMatchObject({ keyState: 'ready', credentialCount: 0, rotationPending: 0, rotationInProgress: false });
+  }, 90_000);
+
+  it('keeps secrets private through API, CLI, rotation, key recovery and database dumps', async () => {
+    const baseUrl = environment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+    const masterKeyBackup = `${environment.masterKeyFile}.backup`;
 
     for (const [email, password] of [
       ['credential-owner@example.test', 'credential-owner-password'],
@@ -268,13 +282,7 @@ describe('credential ownership, encryption and recovery', () => {
       await expect(cancelChatGPTOAuthLogin(ownerAccountId, ownerOAuthStart.loginId, oauthVault)).resolves.toBe(true);
       const finalCallbackUrl = 'http://127.0.0.1:1455/auth/callback?code=controlled-code&state=controlled-state';
       submitChatGPTOAuthCallback(otherAccountId, otherOAuthStart.loginId, finalCallbackUrl);
-      for (
-        let attempt = 0;
-        attempt < 40 && getChatGPTOAuthLogin(otherAccountId, otherOAuthStart.loginId).status !== 'connected';
-        attempt += 1
-      ) {
-        await delay(10);
-      }
+      await expect.poll(() => getChatGPTOAuthLogin(otherAccountId, otherOAuthStart.loginId).status, { timeout: 30_000, interval: 10 }).toBe('connected');
       expect(receivedCallbackUrl).toBe(finalCallbackUrl);
       expect(getChatGPTOAuthLogin(otherAccountId, otherOAuthStart.loginId)).toMatchObject({ status: 'connected' });
       const linkedOAuthMetadata = await oauthVault.listPersonalCredentials(otherAccountId);
@@ -560,36 +568,5 @@ describe('credential ownership, encryption and recovery', () => {
       expect(environment.logs).not.toContain(secret);
     }
     rmSync(masterKeyBackup, { force: true });
-  }, 120_000);
-});
-
-describe('empty vault rotation completion', () => {
-  let rotationEnvironment: TestEnvironment;
-  beforeAll(async () => {
-    rotationEnvironment = await createTestEnvironment({ startWeb: true, startWorker: true });
-  }, 90_000);
-  afterAll(async () => {
-    await rotationEnvironment?.close();
-  }, 30_000);
-
-  it('waits for an empty-vault rotation to retire its old key', async () => {
-    const baseUrl = rotationEnvironment.baseUrl;
-    if (!baseUrl) throw new Error('The rotation test web server did not start.');
-    const bootstrap = await callApi(baseUrl, '', '/api/auth/bootstrap', {
-      method: 'POST',
-      body: {
-        code: await createBootstrapCode(rotationEnvironment),
-        email: 'empty-vault@example.test',
-        password: 'empty-vault-admin-password',
-        birthYear: 1990,
-      },
-    });
-    expect(bootstrap.response.status).toBe(201);
-    const cookie = cookieFrom(bootstrap.response);
-    const rotation = await callApi(baseUrl, cookie, '/api/admin/secrets/rotate', { method: 'POST' });
-    expect(rotation.response.status).toBe(202);
-    expect(rotation.payload).toMatchObject({ rotationPending: 0, rotationInProgress: true });
-    expect(await waitForRotation(baseUrl, cookie, rotation.payload))
-      .toMatchObject({ keyState: 'ready', credentialCount: 0, rotationPending: 0, rotationInProgress: false });
-  });
+  }, 240_000);
 });

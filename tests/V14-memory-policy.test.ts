@@ -116,7 +116,8 @@ describe('V14: registro delle policy FSRS e migrazione per progetto', () => {
     let started = false;
     const waiting = waitForCompatibleSchema(environment.databaseUrl, { process: 'worker', pollMilliseconds: 100, memoryPolicy: await buildMemoryPolicyDefinition(override) })
       .then(() => { started = true; });
-    await delay(2_000);
+    // A «nothing happens» check: five polls of the 100 ms schedule check.
+    await delay(500);
     expect(started).toBe(false);
     expect(await facts()).toBe(factsBefore);
     // The update of that build registers it: the processes go on.

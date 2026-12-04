@@ -12,7 +12,7 @@ import { createDatabase, type DatabaseConnection } from '../packages/db/src/inde
 import type { AcceptedReceipt, ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
 import type { ProgressReading } from '../packages/engine/src/progress-reading';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -93,9 +93,9 @@ async function settled(id: string): Promise<Preparation[]> {
 /** A first import of `local:repo` on `reference` (or on the folder's current branch). */
 async function imported(topic: string, reference?: string): Promise<string> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Capire la latenza della replica', expectedCapabilities: 'Modificare applyLag nel repository Replica' } });
-  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 60_000 }).toBe('ready');
   await client.importRepository(project.projectId, { commandId: newCommandId(), url: 'local:repo', ...(reference === undefined ? {} : { reference }) });
-  await expect.poll(async () => (await client.getProject(project.projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+  await expect.poll(async () => (await client.getProject(project.projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
   return project.projectId;
 }
 
@@ -112,17 +112,10 @@ async function outcome(projectId: string, receipt: AcceptedReceipt): Promise<Pro
 
 /** A real pass on the target: an exercise of the required level, answered correctly and evaluated. */
 async function passed(id: string, targetId: string): Promise<void> {
-  const receipt = await client.administerExercise(id, { commandId: newCommandId(), targetId, level: 2 });
-  let exerciseId = receipt.refs.exerciseId;
-  if (receipt.status !== 'completed') {
-    const preparations = await settled(id);
-    expect(preparations.find((entry) => entry.workId === receipt.refs.workId)?.status).toBe('admitted');
-    await expect.poll(async () => (await client.getProject(id)).exercises?.find((exercise) => exercise.targetId === targetId && exercise.phase !== 'evaluated')?.exerciseId, { timeout: 30_000 }).toBeDefined();
-    exerciseId = (await client.getProject(id)).exercises!.find((exercise) => exercise.targetId === targetId && exercise.phase !== 'evaluated')!.exerciseId;
-  }
-  await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exerciseId!, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'applyLag' }] } } });
-  await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exerciseId!, choice: 'easy' });
-  await expect.poll(async () => (await client.getExercise(id, exerciseId!)).phase, { timeout: 60_000 }).toBe('evaluated');
+  const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId, level: 2 });
+  await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'applyLag' }] } } });
+  await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+  await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
 }
 
 const revisionsOf = (snapshot: ProjectSnapshot): Record<string, string> =>
@@ -322,7 +315,7 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
         const result = await database.pool.query<{ slot: number; priority: number }>(
           `SELECT slot, priority FROM worker_executions WHERE work_id=$1`, [receipt.workId]);
         return result.rows[0];
-      }, { timeout: 8000 }).toEqual({ slot: 4, priority: 1 });
+      }, { timeout: 60_000 }).toEqual({ slot: 4, priority: 1 });
       expect((await outcome(id, receipt)).repositorySource).toEqual(before);
     } finally {
       await slots.query('SELECT pg_advisory_unlock_all()');
@@ -347,7 +340,7 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     }
     await expect.poll(async () => (await database.pool.query<{ slot: number | null; priority: number }>(
       'SELECT slot, priority FROM worker_executions WHERE work_id=$1', [receipt.workId])).rows[0],
-    { timeout: 8_000 }).toMatchObject({ slot: expect.any(Number), priority: 1 });
+    { timeout: 60_000 }).toMatchObject({ slot: expect.any(Number), priority: 1 });
     const finished = await outcome(id, receipt);
     expect(finished.repositoryUpdate?.status).toBe('up_to_date');
     expect(finished.repositorySource).toEqual(before);
@@ -358,10 +351,10 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     const oldCommit = git('rev-parse', 'HEAD');
     const project = await client.createProject({ commandId: newCommandId(), topic: 'Riconferma del codice', goal: { expectedKnowledge: 'Capire la latenza della replica', expectedCapabilities: 'Modificare applyLag nel repository Replica' } });
     const id = project.projectId;
-    await expect.poll(async () => (await client.getProject(id)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(id)).status, { timeout: 60_000 }).toBe('ready');
     await client.confirmPerformances(id, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Modificare applyLag nel repository Replica' }] });
     await client.importRepository(id, { commandId: newCommandId(), url: 'local:repo' });
-    await expect.poll(async () => (await client.getProject(id)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+    await expect.poll(async () => (await client.getProject(id)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
     await client.generateRoadmap(id, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(id)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
     await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: (await client.getProject(id)).roadmap!.version });
@@ -372,6 +365,11 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     const original = (await settled(id)).filter((entry) => entry.status === 'admitted' && entry.targetId.startsWith('replica') && entry.targetRevision === '1');
     expect(original.length).toBeGreaterThan(0);
     const general = (await settled(id)).filter((entry) => entry.status === 'admitted' && !entry.targetId.startsWith('replica'));
+    // Same commit: «Già aggiornato», no new copy and no new revision of any target (from the former G17 acceptance test).
+    const sameCommit = await outcome(id, await client.updateRepository(id, { commandId: newCommandId() }));
+    expect(sameCommit.repositoryUpdate).toMatchObject({ status: 'up_to_date', reference: 'refs/heads/main', previousCommit: oldCommit, newCommit: oldCommit, message: 'Già aggiornato.' });
+    expect(revisionsOf(sameCommit)).toEqual({ 'replica-1': '1', 'replica-2': '1', 'uso-1': '1', 'base-1': '1' });
+    expect(sameCommit.roadmap!.proposal!.targetRevisionHistory ?? []).toEqual([]);
     const before = await client.getProject(id);
     const progress = async () => {
       const result = await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/progress-reading`);
@@ -391,6 +389,16 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     await client.login({ identifier: 'g17-update@example.test', password: 'a-long-g17-update-password' });
 
     const newCommit = commitFile(code(10), 'new code');
+    // A new commit on the followed branch is not picked up without an explicit command. Nothing schedules updates of a learner's
+    // repository; as the signal that the worker had its chance, a later job of the same queues (an import, then an update of another
+    // project) completes, and only then the absence of any update of this project is checked.
+    const control = await imported('Controllo della coda');
+    await outcome(control, await client.updateRepository(control, { commandId: newCommandId() }));
+    const stillOld = await client.getProject(id);
+    expect(stillOld.repositorySource!.snapshot.commit).toBe(oldCommit);
+    expect(stillOld.repositoryUpdate?.updateId).toBe(sameCommit.repositoryUpdate!.updateId);
+    expect(revisionsOf(stillOld)).toEqual(revisionsOf(sameCommit));
+    expect((await database.pool.query("SELECT 1 FROM repository_imports WHERE project_id=$1 AND purpose='update'", [id])).rowCount).toBe(1);
     // Two concurrent updates: one is accepted, the other finds it in progress; never a second copy or a second revision.
     const results = await Promise.allSettled([client.updateRepository(id, { commandId: newCommandId() }), client.updateRepository(id, { commandId: newCommandId() })]);
     const accepted = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);

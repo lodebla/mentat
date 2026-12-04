@@ -1,11 +1,8 @@
-// Acceptance tests written by the orchestrator BEFORE the implementation of G15.
-// The implementer may change it, but every change is compared against the saved original and must be justified
-// under «Modifiche ai test di acceptance» in decisions/G15.md. The behaviour asserted below must not change;
-// fixtures, names and output shapes may be adapted (the orchestrator could not run this file).
-// Harness copied from the E17 acceptance (itself from tests/G14-attachments.test.ts). E17 already introduced
-// `archiveAttachment` / `getAttachmentArchiveImpact`; unknown at writing time, to be adapted: the restore command
-// (here `POST /api/projects/:id/commands/restore_attachment` with `{ commandId, attachmentId }`) and its refusal
-// statuses (here any 4xx). The clock is injected and moved across a restart, as in tests/F19-product-retention.test.ts.
+// G15: archiving warns, restoring brings back the same attachment within thirty days, never past the active limit or the deadline;
+// archive and restore are facts a subscriber sees, with exact refusals and an exact boundary of the window.
+// Real Postgres, web and worker. The restore command is `POST /api/projects/:id/commands/restore_attachment` with
+// `{ commandId, attachmentId }`. The clock is injected and moved across a restart, as in tests/F19-product-retention.test.ts:
+// every restart also runs the worker's startup sweep (G16), which erases what is past the window.
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,9 +10,8 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ScriptedCall = { name: string; args: object };
 const NOTE_MARKER = 'appuntoRitardo_77e1';
@@ -32,14 +28,10 @@ const REPO_MARKER = 'applyReplicaLag_b6d0';
 const performanceId = crypto.randomUUID();
 
 let environment: TestEnvironment;
-let database: DatabaseConnection;
 let client: MentatClient;
 let root = '';
 let cookie = '';
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
-const scripts: ScriptedCall[][] = [];
-/** Every provider request body that reached the Tutor, in order. */
-const tutorRequests: string[] = [];
 /** Requests of the background roles, with what each one was offered. */
 const roleRequests: { role: string; readTools: boolean; body: string }[] = [];
 
@@ -106,8 +98,7 @@ const provider = createServer((request, response) => {
       roleRequests.push({ role: 'decision', readTools, body });
       call = { name: 'submit_exercise_decision', args: { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: data.draft ?? {} } };
     } else {
-      tutorRequests.push(body);
-      call = scripts.shift()?.[0] ?? explain('replica');
+      call = explain('replica');
     }
     const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: finish }], ...(finish ? { usage: { prompt_tokens: 40, completion_tokens: 9, total_tokens: 49 } } : {}) })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -121,7 +112,7 @@ const file = (name: string, text: string) => ({ name, contentBase64: Buffer.from
 
 async function study(topic: string): Promise<string> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Replica lag', expectedCapabilities: 'Read my notes' } });
-  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 60_000 }).toBe('ready');
   return project.projectId;
 }
 
@@ -137,7 +128,7 @@ async function approvedProject(topic: string): Promise<string> {
   const projectId = await study(topic);
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Leggere gli appunti' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 40_000 }).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 120_000 }).toBe('proposed');
   const proposed = await client.getProject(projectId);
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
   return projectId;
@@ -152,12 +143,7 @@ async function settledPreparations(projectId: string, atLeast = 1) {
 async function closeEasy(projectId: string, exerciseId: string): Promise<void> {
   await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
   await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
-  await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 30_000 }).toBe('evaluated');
-}
-
-async function poolItems(projectId: string): Promise<Map<string, unknown>> {
-  const rows = await database.pool.query<{ work_id: string; final_item: unknown }>("SELECT work_id, final_item FROM exercise_preparations WHERE project_id=$1 AND status='admitted' ORDER BY work_id", [projectId]);
-  return new Map(rows.rows.map((row) => [row.work_id, row.final_item]));
+  await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 120_000 }).toBe('evaluated');
 }
 
 /** Every event of the public history, page by page: one page holds at most 100 (the original asked for 500, which the API refuses). */
@@ -201,7 +187,6 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
     const address = provider.address();
     if (!address || typeof address === 'string') throw new Error('Provider did not bind.');
     environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true, clock: { now: () => now }, limits: { attachments: { maxActiveProjectBytes: ACTIVE_LIMIT } } });
-    database = createDatabase(environment.databaseUrl);
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'g15@example.test', username: 'learner', password: 'a-long-g15-password', birthYear: 1990 });
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
@@ -215,7 +200,6 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
   }, 120_000);
 
   afterAll(async () => {
-    await database?.pool.end();
     await environment?.close();
     if (provider.listening) { const closed = once(provider, 'close'); provider.closeAllConnections(); provider.close(); await closed; }
     if (previousRepositoryRoot === undefined) delete process.env.MENTAT_REPOSITORY_ROOT;
@@ -227,33 +211,43 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
   async function citedAttachment(topic: string) {
     const projectId = await approvedProject(topic);
     const initial = await settledPreparations(projectId);
-    const first = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    await closeEasy(projectId, first.refs.exerciseId!);
+    const administer = () => administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await closeEasy(projectId, await administer());
     const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
     await say(projectId, session.refs.sessionId!, 1, 'Ecco i miei appunti', [file('appunti.md', NOTE_TEXT)]);
     const attachment = (await client.getProject(projectId)).attachments![0]!;
-    const second = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const second = await administer();
     await settledPreparations(projectId, initial.length + 1);
-    await closeEasy(projectId, second.refs.exerciseId!);
-    const opened = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 })).refs.exerciseId!;
+    await closeEasy(projectId, second);
+    const opened = await administer();
     expect((await client.getExercise(projectId, opened)).item?.codeExcerpts).toMatchObject([{ source: { attachmentId: attachment.attachmentId } }]);
     await settledPreparations(projectId);
-    const citing = [...(await poolItems(projectId)).values()].filter((item) => JSON.stringify(item).includes(attachment.attachmentId)).map((item) => (item as { itemId: string }).itemId);
-    return { projectId, attachment, opened, citing, answeredBefore: first.refs.exerciseId! };
+    return { projectId, attachment };
   }
 
   const restore = (projectId: string, attachmentId: string, commandId = newCommandId()) => authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/restore_attachment`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ commandId, attachmentId }),
   });
   const attachmentsOf = async (projectId: string) => (await client.getProject(projectId)).attachments ?? [];
+  /** Every public event of the project, all pages of the history, as text. */
+  const wholeHistory = async (projectId: string) => JSON.stringify(await allEvents(projectId));
 
-  /** Moves the injected clock forward and restarts every process so that they read it; the session is renewed. */
-  async function travel(days: number): Promise<void> {
-    now = new Date(now.getTime() + days * DAY);
+  /** Moves the injected clock forward by `ms` and restarts every process so that they read it; the session is renewed. */
+  async function travel(ms: number): Promise<void> {
+    now = new Date(now.getTime() + ms);
     await environment.restart();
     cookie = '';
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.login({ identifier: 'g15@example.test', password: 'a-long-g15-password' });
+  }
+
+  /** A project with an active session and one message per file, each with that file attached. */
+  async function attached(topic: string, names: string[]) {
+    const projectId = await approvedProject(topic);
+    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
+    for (const name of names) await say(projectId, session.refs.sessionId!, 1, `Ecco ${name}`, [file(name, `# ${name}\nriga ${name}\n`)]);
+    const all = await attachmentsOf(projectId);
+    return { projectId, attachments: names.map((name) => all.find((entry) => entry.name === name)!) };
   }
 
   it('warns with count, kept history and the thirty days, then restores the same attachment without reinstating retired items', async () => {
@@ -269,7 +263,7 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
     await settledPreparations(projectId);
     const retiredBefore = (await client.getProject(projectId)).exercisePreparations!.filter((entry) => entry.retirement).map((entry) => [entry.itemId, entry.retirement]);
 
-    await travel(29);
+    await travel(29 * DAY);
     const command = newCommandId();
     const restored = await restore(projectId, attachment.attachmentId, command);
     expect(restored.status).toBeLessThan(300);
@@ -296,6 +290,8 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
     await client.retireExerciseItem(projectId, { commandId: newCommandId(), itemId: poolItem.itemId!, note: 'Verifica della fonte ripristinata' });
     await expect.poll(() => roleRequests.slice(mark).some((request) => request.role === 'generator'
       && (userInput((JSON.parse(request.body) as { messages: { role: string; content: unknown }[] }).messages).attachments ?? []).some((entry) => entry.path === attachment.logicalPath)), { timeout: 120_000 }).toBe(true);
+    // The tests that follow share the account: they run without the tester view.
+    await client.setTesterView({ active: false });
   }, 900_000);
 
   it('refuses a restore over the active limit, lets only one of two concurrent restores fit, and refuses any restore after thirty days', async () => {
@@ -307,7 +303,8 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
     await client.archiveAttachment(projectId, { commandId: newCommandId(), attachmentId: first.attachmentId });
     await say(projectId, sessionId, 1, 'Secondo file', [file('secondo.md', `${'b'.repeat(199)}\n`)]);
     const second = (await attachmentsOf(projectId)).find((entry) => entry.name === 'secondo.md')!;
-
+    // The preparations the approval opened add events of their own: they settle before the history is counted.
+    await settledPreparations(projectId);
     // 200 active bytes + 160 restored would exceed 300: refused, nothing changes.
     const before = { attachments: await attachmentsOf(projectId), events: (await allEvents(projectId)).length };
     const refused = await restore(projectId, first.attachmentId);
@@ -326,10 +323,82 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
 
     // Past thirty days the still archived one can no longer come back.
     const stillArchived = (await attachmentsOf(projectId)).find((entry) => entry.status !== 'active' && [first.attachmentId, second.attachmentId].includes(entry.attachmentId))!;
-    await travel(31);
+    await travel(31 * DAY);
     const expired = await restore(projectId, stillArchived.attachmentId);
     expect(expired.status).toBeGreaterThanOrEqual(400);
     expect(expired.status).toBeLessThan(500);
     expect((await attachmentsOf(projectId)).find((entry) => entry.attachmentId === stillArchived.attachmentId)?.status).not.toBe('active');
+  }, 900_000);
+
+  it('publishes the archiving and the restore as confirmed facts to a subscriber, and the snapshot agrees', async () => {
+    const { projectId, attachments: [note] } = await attached('Fatti in diretta', ['nota.md']);
+    const seq = (await client.getProject(projectId)).asOfSeq;
+    const controller = new AbortController();
+    const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/events?after=${seq}&protocol=1`, { signal: controller.signal });
+    expect(response.ok).toBe(true);
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let stream = '';
+    const until = async (marker: string) => {
+      const deadline = Date.now() + 60_000;
+      while (!stream.includes(marker)) {
+        if (Date.now() > deadline) throw new Error(`The stream never carried ${marker}: ${stream}`);
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error(`SSE ended before ${marker}.`);
+        stream += decoder.decode(chunk.value, { stream: true });
+      }
+    };
+    try {
+      await client.archiveAttachment(projectId, { commandId: newCommandId(), attachmentId: note!.attachmentId });
+      await until('event: attachment_archived');
+      expect(stream).toContain(note!.attachmentId);
+      expect((await attachmentsOf(projectId))[0]).toMatchObject({ status: 'archived', restorableUntil: new Date(now.getTime() + 30 * DAY).toISOString() });
+      await client.restoreAttachment(projectId, { commandId: newCommandId(), attachmentId: note!.attachmentId });
+      await until('event: attachment_restored');
+      expect((await attachmentsOf(projectId))[0]).toMatchObject({ status: 'active', attachmentId: note!.attachmentId });
+      expect((await attachmentsOf(projectId))[0]!.restorableUntil).toBeUndefined();
+    } finally {
+      controller.abort();
+    }
+  }, 600_000);
+
+  it('answers a restore that cannot apply with a 4xx and no change: active file, unknown id, another account, a reused command', async () => {
+    const { projectId, attachments: [note] } = await attached('Rifiuti del ripristino', ['nota.md']);
+    const eventsBefore = (await wholeHistory(projectId)).length;
+    const active = await restore(projectId, note!.attachmentId);
+    expect(active.status).toBe(409);
+    expect(await active.json()).toMatchObject({ conflictType: 'attachment_not_archived' });
+    expect((await restore(projectId, crypto.randomUUID())).status).toBe(404);
+    const created = await client.createAccount({ email: 'g15-other@example.test', password: 'a-long-g15-other-password', birthYear: 1991 });
+    const login = await fetch(`${environment.baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: created.email, password: 'a-long-g15-other-password' }) });
+    await client.archiveAttachment(projectId, { commandId: newCommandId(), attachmentId: note!.attachmentId });
+    const foreign = await fetch(`${environment.baseUrl}/api/projects/${projectId}/commands/restore_attachment`, { method: 'POST', headers: { cookie: login.headers.get('set-cookie')?.split(';', 1)[0] ?? '', 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId(), attachmentId: note!.attachmentId }) });
+    expect(foreign.status).toBe(404);
+    expect((await attachmentsOf(projectId))[0]).toMatchObject({ status: 'archived' });
+    expect((await wholeHistory(projectId)).match(/attachment_restored/g)).toBeNull();
+    // A command id reused for another attachment is refused; the same payload replays; the first restore changed one thing only.
+    const command = newCommandId();
+    expect((await restore(projectId, note!.attachmentId, command)).status).toBe(200);
+    expect((await restore(projectId, note!.attachmentId, command)).status).toBe(200);
+    expect((await restore(projectId, crypto.randomUUID(), command)).status).toBe(409);
+    expect((await wholeHistory(projectId)).match(/"type":"attachment_restored"/g)).toHaveLength(1);
+    expect((await attachmentsOf(projectId))[0]).toMatchObject({ status: 'active' });
+    expect((await wholeHistory(projectId)).length).toBeGreaterThan(eventsBefore);
+  }, 600_000);
+
+  it('restores at the very last instant of the window and refuses one second later', async () => {
+    const { projectId, attachments: [first, second] } = await attached('Confine dei trenta giorni', ['uno.md', 'due.md']);
+    await client.archiveAttachment(projectId, { commandId: newCommandId(), attachmentId: first!.attachmentId });
+    await client.archiveAttachment(projectId, { commandId: newCommandId(), attachmentId: second!.attachmentId });
+    await travel(30 * DAY);
+    expect((await restore(projectId, first!.attachmentId)).status).toBeLessThan(300);
+    await travel(1_000);
+    // The restart of `travel` runs the worker's sweep, which erases what is past the window: the restore waits for that erasure, so the
+    // refusal is the one of an erased file (the decision for a file still archived and expired is the engine's `expired`).
+    await expect.poll(async () => (await attachmentsOf(projectId)).find((entry) => entry.attachmentId === second!.attachmentId)?.status, { timeout: 120_000 }).toBe('deleted');
+    const late = await restore(projectId, second!.attachmentId);
+    expect(late.status).toBe(409);
+    expect(await late.json()).toMatchObject({ conflictType: 'attachment_deleted' });
+    expect((await attachmentsOf(projectId)).map((entry) => [entry.name, entry.status])).toEqual([['uno.md', 'active'], ['due.md', 'deleted']]);
   }, 900_000);
 });

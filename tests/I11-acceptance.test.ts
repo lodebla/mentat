@@ -1,5 +1,5 @@
 // I11: acceptance via API pubbliche con Postgres e worker reali, provider controllato e orologio iniettato.
-// API ipotizzate (non esistono ancora; adattare senza indebolire i comportamenti verificati):
+// API in prova:
 // - `GET /api/account/dashboard[?projectId=<id>]` (sessione del titolare; un progetto altrui → 403/404) →
 //   { experience: { perceivedDifficulty: { easy, effortful, very_hard, sampleSize }, interruptions, continueRequests,
 //                   feedback: { rephrase, reports } },
@@ -57,6 +57,9 @@ let cookie = '';
 let reviewerMode: ReviewerMode = 'pass';
 let generatorBroken = false;
 const tutorSteps: TutorStep[] = [];
+// Steps of the turns that answer a given learner message (the key, unique per message): a background turn never sees that message.
+const messageSteps = new Map<string, TutorStep>();
+let messageCount = 0;
 const held: ServerResponse[] = [];
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
@@ -93,7 +96,10 @@ const provider = createServer((request, response) => {
     const content = input.messages.findLast((entry) => entry.role === 'user')?.content ?? '';
     const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
     if (input.model === 'tutor') {
-      const step = tutorSteps.shift() ?? { kind: 'call', name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
+      const key = [...messageSteps.keys()].find((message) => body.includes(message));
+      const keyed = key === undefined ? undefined : messageSteps.get(key);
+      if (key !== undefined) messageSteps.delete(key);
+      const step = keyed ?? tutorSteps.shift() ?? { kind: 'call', name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
       if (step.kind === 'hold') {
         // The turn stays open until the learner stops it.
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -145,7 +151,7 @@ async function dashboard(query = '', fetcher: typeof fetch = authenticatedFetch)
 
 async function approvedSession(topic: string): Promise<{ projectId: string; sessionId: string }> {
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -161,12 +167,22 @@ async function approvedSession(topic: string): Promise<{ projectId: string; sess
 /** Asks the Tutor for one more exercise and returns its id once it is shown. */
 async function newExercise(projectId: string, sessionId: string, first = false): Promise<string> {
   const known = ((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId);
-  tutorSteps.push(exerciseCall);
-  if (first) await client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
-  else await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Un’altra prova.' });
+  if (first) {
+    tutorSteps.push(exerciseCall);
+    await client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
+  } else {
+    const text = `Un’altra prova (${messageCount += 1}).`;
+    messageSteps.set(text, exerciseCall);
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
+  }
   const fresh = async () => ((await client.getProject(projectId)).exercises ?? []).find(({ exerciseId }) => !known.includes(exerciseId))?.exerciseId;
   await expect.poll(fresh, { timeout: 60_000 }).toBeTruthy();
   return (await fresh())!;
+}
+
+/** Waits until the Tutor's turn on the outcome (or on the failure) of an evaluation is over. */
+async function tutorIdle(projectId: string): Promise<void> {
+  await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 120_000 }).toBe('idle');
 }
 
 async function answer(projectId: string, exerciseId: string, choice: 'easy' | 'effortful' | 'very_hard', expected: 'evaluated' | 'error'): Promise<void> {
@@ -174,26 +190,30 @@ async function answer(projectId: string, exerciseId: string, choice: 'easy' | 'e
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
   await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe(expected);
+  await tutorIdle(projectId);
 }
 
+/** The replay of the project stream, read until the last persisted fact (at most 30 s). */
 async function sseText(projectId: string): Promise<string> {
+  const last = Math.max(...(await client.getProjectEventHistory(projectId, undefined, 100)).events.map(({ seq }) => seq));
   const controller = new AbortController();
   const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/events?after=0&protocol=1`, { signal: controller.signal });
   expect(response.status).toBe(200);
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
   let text = '';
-  const stop = setTimeout(() => controller.abort(), 3_000);
+  const stop = setTimeout(() => controller.abort(), 30_000);
   try {
-    for (;;) {
+    while (!text.includes(`id: ${last}\n`)) {
       const { done, value } = await reader.read();
       if (done) break;
       text += decoder.decode(value, { stream: true });
     }
   } catch {
-    // The replay is read for a fixed time, then the request is aborted.
+    // The ceiling aborted the request: the assertions on the text say what is missing.
   } finally {
     clearTimeout(stop);
+    controller.abort();
   }
   return text;
 }
@@ -243,11 +263,14 @@ describe('I11 acceptance: Esperienza, Affidabilità e attese nella dashboard per
     reviewerMode = 'pass';
 
     // A validated diagram, then «Riformula».
-    tutorSteps.push({ kind: 'call', name: 'explain', args: { conceptId: 'joins', intent: 'Mostrare il flusso', presentation: { message: 'Ecco il flusso.', artifacts: [{ type: 'diagram', goal: 'Mostra il flusso fra primario e replica' }] } } });
-    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mostrami il flusso.' });
+    const flowMessage = 'Mostrami il flusso.';
+    messageSteps.set(flowMessage, { kind: 'call', name: 'explain', args: { conceptId: 'joins', intent: 'Mostrare il flusso', presentation: { message: 'Ecco il flusso.', artifacts: [{ type: 'diagram', goal: 'Mostra il flusso fra primario e replica' }] } } });
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: flowMessage });
     await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 90_000 }).toContain(DIAGRAM_SUMMARY);
+    await tutorIdle(projectId);
     const tutorEntry = (await client.getProject(projectId)).conversation!.entries.findLast((entry) => entry.author === 'tutor')!;
     await client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: tutorEntry.entryId, choice: 'shorter' });
+    await tutorIdle(projectId);
 
     // Contest the pass; its replacement cannot be generated, so the content stays suspended.
     generatorBroken = true;
@@ -256,9 +279,11 @@ describe('I11 acceptance: Esperienza, Affidabilità e attese nella dashboard per
 
     // Interrupting and asking to proceed are signals, never penalties.
     const measuresBefore = await measuresOf(projectId);
-    tutorSteps.push({ kind: 'hold' });
-    const heldTurn = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Raccontami di più.' });
-    await expect.poll(() => held.length, { timeout: 30_000 }).toBe(1);
+    await tutorIdle(projectId);
+    const holdMessage = 'Raccontami di più.';
+    messageSteps.set(holdMessage, { kind: 'hold' });
+    const heldTurn = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: holdMessage });
+    await expect.poll(() => held.length, { timeout: 60_000 }).toBe(1);
     const stopped = await client.stopTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, turnId: heldTurn.refs.turnId! });
     for (const response of held.splice(0)) response.destroy();
     expect(stopped.result).toBe('risposta interrotta: fermata da te');

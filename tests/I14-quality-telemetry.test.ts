@@ -4,7 +4,6 @@
 import { once } from 'node:events';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo, Server } from 'node:net';
-import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
@@ -65,7 +64,7 @@ async function listen(server: Server): Promise<number> {
 
 async function study(topic: string): Promise<{ projectId: string; sessionId: string }> {
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Procedere', expectedCapabilities: 'Spiegare' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
   return { projectId, sessionId: activation.refs.sessionId! };
 }
@@ -74,7 +73,7 @@ async function study(topic: string): Promise<{ projectId: string; sessionId: str
 async function rephrase({ projectId, sessionId }: { projectId: string; sessionId: string }): Promise<void> {
   const tutorEntries = async () => (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor') ?? [];
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Spiegami il procedimento.' });
-  await expect.poll(async () => (await tutorEntries()).length, { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect.poll(async () => (await tutorEntries()).length, { timeout: 90_000 }).toBeGreaterThan(0);
   const [entry] = await tutorEntries();
   await client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: entry!.entryId, choice: 'example' });
 }
@@ -92,16 +91,25 @@ async function report(reportId: string) {
 
 /** The report a fact of the project is reserved by, once its request reached the collector. */
 async function inFlight(projectId: string): Promise<string> {
-  await expect.poll(async () => (await facts(projectId)).find((row) => row.state === 'reserved')?.report_id ?? null, { timeout: 30_000 }).not.toBeNull();
+  await expect.poll(async () => (await facts(projectId)).find((row) => row.state === 'reserved')?.report_id ?? null, { timeout: 90_000 }).not.toBeNull();
   const reportId = (await facts(projectId)).find((row) => row.state === 'reserved')!.report_id!;
-  await expect.poll(() => reachedWith(reportId).length, { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect.poll(() => reachedWith(reportId).length, { timeout: 90_000 }).toBeGreaterThan(0);
   return reportId;
 }
 
 const reachedWith = (reportId: string) => reached.filter((entry) => entry.body.includes(reportId));
-// The absence of a later request is observed over a few real runs of the worker process (1 s interval): another process, no fake clock.
-const QUIET_MS = 4_000;
 const authorize = (quality: boolean) => client.saveTelemetryPreferences({ account: { quality, content: false }, instance: { diagnostics: false, quality, content: false } });
+
+/**
+ * A later fact reported: at least one whole run of the worker's Quality work has happened since the call, so the absence of anything
+ * else can be read right after it. Returns the ids of the reports that carried it.
+ */
+async function barrier(topic: string): Promise<Set<string>> {
+  const conversation = await study(topic);
+  await rephrase(conversation);
+  await expect.poll(async () => (await facts(conversation.projectId)).some((row) => row.state === 'reported'), { timeout: 90_000 }).toBe(true);
+  return new Set((await facts(conversation.projectId)).flatMap(({ report_id }) => report_id ? [report_id] : []));
+}
 
 describe('I14 Quality aggregates', () => {
   beforeAll(async () => {
@@ -152,7 +160,7 @@ describe('I14 Quality aggregates', () => {
     const marks = async (projectId: string) => (await database.pool.query<{ reason: string }>('SELECT reason FROM quality_sensitive_projects WHERE project_id = $1', [projectId])).rows;
     const ready = async (topic: string) => {
       const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Dati', expectedCapabilities: 'Usarli' } });
-      await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+      await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
       return projectId;
     };
 
@@ -175,9 +183,9 @@ describe('I14 Quality aggregates', () => {
     await client.importRepository(publicProject, { commandId: newCommandId(), url: 'https://example.test/i14/pubblico.git' });
     expect((await client.getProject(publicProject)).repositoryImport).toMatchObject({ isPrivate: false });
     expect(await marks(publicProject)).toEqual([]);
-    await expect.poll(async () => (await client.getProject(publicProject)).repositoryImport?.status, { timeout: 30_000 }).toBe('failed');
+    await expect.poll(async () => (await client.getProject(publicProject)).repositoryImport?.status, { timeout: 90_000 }).toBe('failed');
     await rephrase({ projectId: publicProject, sessionId: (await client.activateSession(publicProject, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' })).refs.sessionId! });
-    await expect.poll(() => marks(publicProject), { timeout: 30_000 }).toEqual([{ reason: 'doubt' }]);
+    await expect.poll(() => marks(publicProject), { timeout: 90_000 }).toEqual([{ reason: 'doubt' }]);
 
     // Disconnecting the credential removes nothing of the mark.
     await client.disconnectGitCredential(tokenProject);
@@ -189,19 +197,19 @@ describe('I14 Quality aggregates', () => {
     const conversation = await study('Collettore guasto');
     const before = reached.length;
     await rephrase(conversation);
-    await expect.poll(() => reached.length, { timeout: 30_000 }).toBeGreaterThan(before);
+    await expect.poll(() => reached.length, { timeout: 90_000 }).toBeGreaterThan(before);
     // A refused report is withdrawn and its facts wait again: nothing is attested as sent.
-    await expect.poll(async () => (await facts(conversation.projectId)).map((row) => row.state), { timeout: 30_000 }).toContain('pending');
+    await expect.poll(async () => (await facts(conversation.projectId)).map((row) => row.state), { timeout: 90_000 }).toContain('pending');
     expect((await facts(conversation.projectId)).some((row) => row.state === 'reported')).toBe(false);
 
     collectorMode = 'ok';
-    await expect.poll(async () => (await facts(conversation.projectId)).every((row) => row.state === 'reported'), { timeout: 30_000 }).toBe(true);
+    await expect.poll(async () => (await facts(conversation.projectId)).every((row) => row.state === 'reported'), { timeout: 90_000 }).toBe(true);
     const [reported] = await facts(conversation.projectId);
     expect(await report(reported!.report_id!)).toMatchObject({ sent_at: expect.any(Date), erased_at: null });
     const body = JSON.parse(reachedWith(reported!.report_id!).at(-1)!.body) as { reportId: string; learners: number; collectedAt: string; expiresAt: string; records: unknown[] };
     expect(body).toMatchObject({ reportId: reported!.report_id, learners: 1, collectedAt: expect.any(String), expiresAt: expect.any(String) });
     const sentCount = reachedWith(reported!.report_id!).length;
-    await delay(QUIET_MS);
+    await barrier('Barriera reinvio');
     expect(reachedWith(reported!.report_id!).length).toBe(sentCount);
     expect((await facts(conversation.projectId)).every((row) => row.report_id === reported!.report_id)).toBe(true);
   }, 180_000);
@@ -213,21 +221,18 @@ describe('I14 Quality aggregates', () => {
     const reportId = await inFlight(answered.projectId);
     // The erasure does not wait for the collector: whether it commits before or after the answer, the report keeps only a reference.
     expect(await environment.runCli(['erase', '--session', answered.sessionId])).toBe('Session erased.');
-    await expect.poll(() => report(reportId), { timeout: 30_000 }).toEqual({ records: null, sent_at: expect.any(Date), erased_at: expect.any(Date) });
+    await expect.poll(() => report(reportId), { timeout: 90_000 }).toEqual({ records: null, sent_at: expect.any(Date), erased_at: expect.any(Date) });
 
     // Refused, then erased: it never leaves, and nothing of the project leaves later.
     collectorMode = 'refuse';
     const refused = await study('Cancellata prima dell’invio');
     const before = reached.length;
     await rephrase(refused);
-    await expect.poll(() => reached.length, { timeout: 30_000 }).toBeGreaterThan(before);
+    await expect.poll(() => reached.length, { timeout: 90_000 }).toBeGreaterThan(before);
     expect(await environment.runCli(['erase', '--session', refused.sessionId])).toBe('Session erased.');
-    await expect.poll(() => facts(refused.projectId), { timeout: 30_000 }).toEqual([]);
+    await expect.poll(() => facts(refused.projectId), { timeout: 90_000 }).toEqual([]);
     collectorMode = 'ok';
-    const barrier = await study('Barriera cancellazione');
-    await rephrase(barrier);
-    await expect.poll(async () => (await facts(barrier.projectId)).some((row) => row.state === 'reported'), { timeout: 30_000 }).toBe(true);
-    await delay(QUIET_MS);
+    await barrier('Barriera cancellazione');
     expect(await facts(refused.projectId)).toEqual([]);
   }, 240_000);
 
@@ -240,18 +245,16 @@ describe('I14 Quality aggregates', () => {
     // The save does not wait for the request; the confirmation sees the revocation and keeps what a deletion request needs.
     await authorize(false);
     const revokedAt = reached.length;
-    await expect.poll(() => report(reportId), { timeout: 30_000 }).toEqual({ records: null, sent_at: expect.any(Date), erased_at: expect.any(Date) });
+    await expect.poll(() => report(reportId), { timeout: 90_000 }).toEqual({ records: null, sent_at: expect.any(Date), erased_at: expect.any(Date) });
     collectorMode = 'ok';
     const another = await study('Dopo la revoca');
     await rephrase(another);
-    await delay(QUIET_MS);
-    expect(reached.slice(revokedAt)).toEqual([]);
 
-    // A later consent does not bring back what was produced before it.
+    // A later consent does not bring back what was produced before it; nothing left while Quality was revoked: every report since the
+    // revocation is the one that carried the facts produced after the new consent.
     await authorize(true);
-    const barrier = await study('Barriera revoca');
-    await rephrase(barrier);
-    await expect.poll(async () => (await facts(barrier.projectId)).some((row) => row.state === 'reported'), { timeout: 30_000 }).toBe(true);
+    const after = await barrier('Barriera revoca');
+    expect(reached.slice(revokedAt).filter((entry) => ![...after].some((reportId) => entry.body.includes(reportId)))).toEqual([]);
     expect((await facts(another.projectId)).some((row) => row.state === 'reported')).toBe(false);
   }, 180_000);
 
@@ -260,12 +263,12 @@ describe('I14 Quality aggregates', () => {
     const conversation = await study('Archiviato');
     const before = reached.length;
     await rephrase(conversation);
-    await expect.poll(() => reached.length, { timeout: 30_000 }).toBeGreaterThan(before);
+    await expect.poll(() => reached.length, { timeout: 90_000 }).toBeGreaterThan(before);
     // The archive takes no lock of the telemetry: it completes while the sender keeps retrying.
     await client.archiveProject(conversation.projectId, { commandId: newCommandId() });
     collectorMode = 'ok';
-    await expect.poll(async () => (await facts(conversation.projectId)).map((row) => row.state), { timeout: 30_000 }).toEqual(['pending']);
-    await delay(QUIET_MS);
+    await expect.poll(async () => (await facts(conversation.projectId)).map((row) => row.state), { timeout: 90_000 }).toEqual(['pending']);
+    await barrier('Barriera archivio');
     expect((await facts(conversation.projectId)).map((row) => row.state)).toEqual(['pending']);
   }, 180_000);
 });

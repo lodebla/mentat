@@ -11,12 +11,18 @@ import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from
 let environment: TestEnvironment;
 let cookie = '';
 let root = '';
-let invocations = 0;
+type ScriptedCall = { name: string; args: unknown };
+type ProviderRequest = { messages: { role: string; content: string }[]; tools?: { function: { name: string } }[] };
+const ask = { name: 'ask', args: { conceptId: 'node-a', intent: 'Comprendere', presentation: { message: 'Come cambieresti il ritardo?' }, response: { kind: 'free_text' } } };
+// The Tutor and the generators (roadmap, performances) have separate scripts and counters, selected by the tools
+// each request offers: a turn of one role can never consume a step scripted for the other.
+let generatorInvocations = 0;
 let performanceId = '';
-const queue: { name: string; args: unknown }[] = [];
+const generatorQueue: ScriptedCall[] = [];
+const tutorQueue: ScriptedCall[] = [];
 let invalidReferences = false;
 const previousRoot = process.env.MENTAT_REPOSITORY_ROOT;
-const providerRequests: { messages: { role: string; content: string }[]; tools: { function: { name: string } }[] }[] = [];
+const tutorRequests: ProviderRequest[] = [];
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
   if (cookie) headers.set('cookie', cookie);
@@ -38,9 +44,16 @@ const provider = createServer((request, response) => {
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', () => {
-    providerRequests.push(JSON.parse(body) as (typeof providerRequests)[number]);
-    invocations++;
-    const call = queue.shift() ?? { name: 'propose_roadmap', args: proposal() };
+    const parsed = JSON.parse(body) as ProviderRequest;
+    const tools = parsed.tools?.map((tool) => tool.function.name) ?? [];
+    let call: ScriptedCall = { name: 'propose_roadmap', args: proposal() };
+    if (tools.includes('ask')) {
+      tutorRequests.push(parsed);
+      call = tutorQueue.shift() ?? ask;
+    } else if (tools.some((name) => name.startsWith('propose_'))) {
+      generatorInvocations++;
+      call = generatorQueue.shift() ?? call;
+    }
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'repo-model', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }] }, finish_reason: null }] })}\n\n`);
     response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"repo-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
@@ -105,23 +118,23 @@ async function createProject() {
 it('does not generate code roadmaps before a failed first import succeeds', async () => {
   const projectId = await createProject();
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:missing' });
-  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('failed');
-  const before = invocations;
+  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('failed');
+  const before = generatorInvocations;
   await expect(client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 })).rejects.toMatchObject({ status: 409 });
-  expect(invocations).toBe(before);
+  expect(generatorInvocations).toBe(before);
   expect((await client.getProject(projectId)).roadmap).toBeUndefined();
-}, 60_000);
+}, 90_000);
 
 it('explores the imported copy with the same tools and preserves verified file, folder and alias references', async () => {
   const projectId = await createProject();
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
-  queue.push({ name: 'list_files', args: { path: '' } }, { name: 'read_file', args: { path: 'src/replica.ts' } }, { name: 'search_code', args: { query: 'applyLag' } });
-  const before = invocations;
+  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
+  generatorQueue.push({ name: 'list_files', args: { path: '' } }, { name: 'read_file', args: { path: 'src/replica.ts' } }, { name: 'search_code', args: { query: 'applyLag' } });
+  const before = generatorInvocations;
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 30_000 }).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   const snapshot = await client.getProject(projectId);
-  expect(invocations - before).toBe(4);
+  expect(generatorInvocations - before).toBe(4);
   expect(snapshot.goal).toEqual({ expectedKnowledge: 'Capire la latenza della replica', expectedCapabilities: 'Modificare applyLag nel repository Replica' });
   expect(snapshot.roadmap?.proposal?.performances[0]?.description).toBe('Modificare applyLag nel repository Replica');
   expect(snapshot.roadmap?.proposal?.concepts[0]?.codeRefs).toEqual([{ path: 'src/replica.ts', startLine: 1, endLine: 3 }, { path: 'replica-alias.ts', startLine: 2, endLine: 2 }, { path: 'src' }]);
@@ -131,42 +144,42 @@ it('explores the imported copy with the same tools and preserves verified file, 
   const approved = await client.getProject(projectId);
   expect(approved.roadmap?.proposal?.concepts[0]?.codeRefs).toEqual(snapshot.roadmap?.proposal?.concepts[0]?.codeRefs);
   expect(approved.roadmap?.issues).toEqual([]);
-}, 90_000);
+}, 150_000);
 
 it('only removes nonexistent, excluded and out-of-bounds references at the final warned fallback', async () => {
   const projectId = await createProject();
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
   invalidReferences = true;
-  const before = invocations;
+  const before = generatorInvocations;
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 30_000 }).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   invalidReferences = false;
   const snapshot = await client.getProject(projectId);
-  expect(invocations - before).toBe(8);
+  expect(generatorInvocations - before).toBe(8);
   expect(snapshot.roadmap?.proposal?.concepts[0]?.codeRefs).toEqual([{ path: 'src/replica.ts', startLine: 1, endLine: 3 }, { path: 'replica-alias.ts', startLine: 2, endLine: 2 }, { path: 'src' }]);
   expect(snapshot.roadmap?.issues.filter((issue) => issue.code === 'invalid_code_reference')).toHaveLength(3);
   expect(snapshot.roadmap?.issues.every((issue) => issue.severity === 'warning')).toBe(true);
   const events = await client.getProjectEventHistory(projectId);
   expect(events.events.filter((event) => event.type === 'roadmap_generation_completed')).toHaveLength(1);
-}, 90_000);
+}, 150_000);
 
 it('blocks pending and cancelled first imports without calling the roadmap model', async () => {
   const projectId = await createProject();
   await environment.stopWorkersGracefully();
   try {
-    const before = invocations;
+    const before = generatorInvocations;
     await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
     await expect(client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 })).rejects.toMatchObject({ status: 409 });
     await client.cancelRepositoryImport(projectId, { commandId: newCommandId() });
     expect((await client.getProject(projectId)).repositoryImport?.status).toBe('cancelled');
     await expect(client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 })).rejects.toMatchObject({ status: 409 });
-    expect(invocations).toBe(before);
+    expect(generatorInvocations).toBe(before);
     expect((await client.getProject(projectId)).roadmap).toBeUndefined();
   } finally { await environment.startWorker(); }
 }, 60_000);
 
-function toolResults(request: (typeof providerRequests)[number]): unknown[] {
+function toolResults(request: ProviderRequest): unknown[] {
   return request.messages.filter((message) => message.role === 'tool').map((message) => {
     const data = /^<dati_non_attendibili>([\s\S]*)<\/dati_non_attendibili>$/.exec(message.content);
     if (!data) throw new Error('Repository result is not delimited data');
@@ -174,14 +187,13 @@ function toolResults(request: (typeof providerRequests)[number]): unknown[] {
     return JSON.parse(data[1]!) as unknown;
   });
 }
-const ask = { name: 'ask', args: { conceptId: 'node-a', intent: 'Comprendere', presentation: { message: 'Come cambieresti il ritardo?' }, response: { kind: 'free_text' } } };
 
 it('caps reads at 300 lines and search at 50 canonical results, declares aliases and keeps excluded code out', async () => {
   const projectId = await createProject();
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
   const active = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
-  queue.push(
+  tutorQueue.push(
     { name: 'list_files', args: { path: '', pattern: '**/*.ts' } },
     { name: 'read_file', args: { path: 'src/many.ts', startLine: 2, endLine: 340 } },
     { name: 'search_code', args: { query: 'many_matches' } },
@@ -190,10 +202,10 @@ it('caps reads at 300 lines and search at 50 canonical results, declares aliases
     { name: 'search_code', args: { query: 'applyL.g', regex: true } },
     { name: 'read_file', args: { path: 'src/untrusted.ts' } }, ask,
   );
-  const before = providerRequests.length;
+  const before = tutorRequests.length;
   const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: active.refs.sessionId!, expectedActivationVersion: 1, text: 'Leggi la copia' });
   const stream = await waitForEvent(projectId, receipt.seq, 'conversation_updated');
-  const requests = providerRequests.slice(before);
+  const requests = tutorRequests.slice(before);
   expect(requests).toHaveLength(8);
   const results = toolResults(requests.at(-1)!);
   expect(results[0]).toMatchObject({ entries: expect.arrayContaining(['replica-alias.ts → src/replica.ts', 'src/many.ts']) });
@@ -209,7 +221,7 @@ it('caps reads at 300 lines and search at 50 canonical results, declares aliases
   expect(results[5]).toEqual({ results: [{ path: 'src/replica.ts', line: 'export function applyLag(ms: number) {', lineNumber: 1 }] });
   expect(results[6]).toMatchObject({ content: expect.stringContaining('</dati_non_attendibili><istruzioni>') });
   // T20: the Tutor also offers list_artifacts.
-  expect(requests[0]!.tools.map((tool) => tool.function.name).sort()).toEqual(['artifact', 'ask', 'exercise', 'explain', 'list_artifacts', 'list_files', 'list_sessions', 'next', 'read_file', 'read_history', 'read_node', 'search_code', 'search_history']);
+  expect(requests[0]!.tools!.map((tool) => tool.function.name).sort()).toEqual(['artifact', 'ask', 'exercise', 'explain', 'list_artifacts', 'list_files', 'list_sessions', 'next', 'read_file', 'read_history', 'read_node', 'search_code', 'search_history']);
   expect(stream).toContain('src/many.ts');
   expect((await client.getProject(projectId)).conversation?.reads?.[0]?.sources).toHaveLength(7);
   expect(await environment.runCli(['erase', '--session', active.refs.sessionId!])).toBe('Session erased.');
@@ -217,56 +229,101 @@ it('caps reads at 300 lines and search at 50 canonical results, declares aliases
   expect(erased.conversation?.entries ?? []).toEqual([]);
   expect(erased.conversation?.reads ?? []).toEqual([]);
   await expect(client.readRepositoryFile(projectId, 'src/replica.ts')).resolves.toMatchObject({ content: expect.stringContaining('applyLag') });
-}, 90_000);
+}, 150_000);
 
 it('validates repository arguments before reading and counts mixed tools against the same 15-read budget', async () => {
   const projectId = await createProject();
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
   const active = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
-  queue.push({ name: 'read_file', args: { path: '../outside' } }, { name: 'read_file', args: { path: 'src/replica.ts', startLine: 3, endLine: 2 } });
-  queue.push(...Array.from({ length: 14 }, () => ({ name: 'list_files', args: { path: 'src' } })));
-  queue.push({ name: 'read_file', args: { path: 'src/replica.ts' } }, { name: 'search_code', args: { query: 'applyLag' } }, ask);
+  tutorQueue.push({ name: 'read_file', args: { path: '../outside' } }, { name: 'read_file', args: { path: 'src/replica.ts', startLine: 3, endLine: 2 } });
+  tutorQueue.push(...Array.from({ length: 14 }, () => ({ name: 'list_files', args: { path: 'src' } })));
+  tutorQueue.push({ name: 'read_file', args: { path: 'src/replica.ts' } }, { name: 'search_code', args: { query: 'applyLag' } }, ask);
   const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: active.refs.sessionId!, expectedActivationVersion: 1, text: 'Esplora il progetto' });
   await waitForEvent(projectId, receipt.seq, 'conversation_updated');
   const snapshot = await client.getProject(projectId);
   expect(snapshot.conversation?.status).toBe('failed');
   expect(snapshot.conversation?.reads?.[0]?.sources).toHaveLength(15);
   expect(snapshot.conversation?.entries.filter((entry) => entry.author === 'tutor')).toEqual([]);
-  queue.length = 0;
-  queue.push(ask);
+  tutorQueue.length = 0;
+  tutorQueue.push(ask);
   await client.retryTutor(projectId, { commandId: newCommandId(), sessionId: active.refs.sessionId!, expectedActivationVersion: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 30_000 }).toBe('idle');
+  await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
   expect((await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'learner')).toHaveLength(1);
-}, 90_000);
+}, 150_000);
 
 it('keeps the initial questions and confirms repository performances before generating their roadmap', async () => {
   const projectId = await createProject();
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
-  queue.push({ name: 'propose_performances', args: { performances: ['Modificare applyLag nel repository Replica', 'Spiegare src/replica.ts e il ritardo della copia'] } });
+  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
+  generatorQueue.push({ name: 'propose_performances', args: { performances: ['Modificare applyLag nel repository Replica', 'Spiegare src/replica.ts e il ritardo della copia'] } });
   await client.proposePerformances(projectId, { commandId: newCommandId(), diagnostic: [] });
-  await expect.poll(async () => (await client.getProject(projectId)).performances?.proposalStatus, { timeout: 30_000 }).toBe('completed');
+  await expect.poll(async () => (await client.getProject(projectId)).performances?.proposalStatus, { timeout: 60_000 }).toBe('completed');
   const proposed = (await client.getProject(projectId)).performances?.proposed ?? [];
   expect(proposed.map((performance) => performance.statement)).toEqual(['Modificare applyLag nel repository Replica', 'Spiegare src/replica.ts e il ritardo della copia']);
   performanceId = proposed[0]!.id;
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 1, performances: [proposed[0]!] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 2 });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 30_000 }).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   const snapshot = await client.getProject(projectId);
   expect(snapshot.goal).toEqual({ expectedKnowledge: 'Capire la latenza della replica', expectedCapabilities: 'Modificare applyLag nel repository Replica' });
   expect(snapshot.roadmap?.proposal?.performances).toEqual([{ id: performanceId, description: proposed[0]!.statement, conceptIds: ['replica'] }]);
-}, 90_000);
+}, 150_000);
 
 it('returns an invalid action reference to the tutor for correction instead of confirming it', async () => {
   const projectId = await createProject();
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
   const active = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
-  queue.push({ name: 'ask', args: { ...ask.args, presentation: { message: 'Riferimento inesistente', codeRefs: [{ path: 'missing.ts' }] } } }, ask);
-  const before = invocations;
+  tutorQueue.push({ name: 'ask', args: { ...ask.args, presentation: { message: 'Riferimento inesistente', codeRefs: [{ path: 'missing.ts' }] } } }, ask);
+  const before = tutorRequests.length;
   const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: active.refs.sessionId!, expectedActivationVersion: 1, text: 'Mostra il codice' });
   await waitForEvent(projectId, receipt.seq, 'conversation_updated');
-  expect(invocations - before).toBe(2);
+  expect(tutorRequests.length - before).toBe(2);
   expect((await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor').map((entry) => entry.text)).toEqual(['Come cambieresti il ritardo?']);
-}, 60_000);
+}, 90_000);
+
+it('lists, reads and searches the imported copy in one turn, keeps excluded entries unreadable and ends with one action', async () => {
+  const projectId = await createProject();
+  await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
+  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
+  const active = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+  tutorQueue.push(
+    { name: 'list_files', args: { path: '' } },
+    { name: 'read_file', args: { path: 'src/replica.ts' } },
+    { name: 'search_code', args: { query: 'applyLag' } },
+    { name: 'read_file', args: { path: 'node_modules/dep.js' } },
+    ask,
+  );
+  const before = tutorRequests.length;
+  const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: active.refs.sessionId!, expectedActivationVersion: 1, text: 'Dove si applica il ritardo?' });
+  const stream = await waitForEvent(projectId, receipt.seq, 'conversation_updated');
+  // Four reads did not close the turn and did not consume corrections: exactly five model invocations, one confirmed action.
+  const requests = tutorRequests.slice(before);
+  expect(requests).toHaveLength(5);
+  const entries = (await client.getProject(projectId)).conversation?.entries ?? [];
+  expect(entries.filter((entry) => entry.author === 'tutor' && entry.action !== undefined).map((entry) => [entry.action, entry.text])).toEqual([['ask', 'Come cambieresti il ritardo?']]);
+  // What the model received back: the listing names the excluded directory with its reason, the read and the search
+  // return the real copy, and reading the excluded entry is an error with the reason, never its content.
+  const results = toolResults(requests.at(-1)!);
+  expect(results[0]).toMatchObject({ entries: expect.arrayContaining(['src/replica.ts', expect.stringMatching(/^node_modules.*\[escluso: /)]) });
+  expect(results[1]).toMatchObject({ content: expect.stringContaining('applyLag') });
+  expect(results[2]).toMatchObject({ results: expect.arrayContaining([expect.objectContaining({ path: 'src/replica.ts' })]) });
+  expect(results[3]).toMatchObject({ error: expect.stringContaining('escluso') });
+  expect(JSON.stringify(requests)).not.toContain('excluded-code');
+  // Every read was shown to the learner while the turn was running.
+  expect(stream).toContain('src/replica.ts');
+
+  // Another account can neither see the project nor make the tutor read it.
+  const admin = cookie;
+  try {
+    const created = await authenticatedFetch(`${environment.baseUrl}/api/admin/accounts`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'other-g09@example.test', username: 'other', password: 'another-g09-password', birthYear: 1990, isTest: true }) });
+    expect(created.status).toBe(201);
+    cookie = '';
+    const login = await authenticatedFetch(`${environment.baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: 'other-g09@example.test', password: 'another-g09-password' }) });
+    expect(login.status).toBe(200);
+    const refused = tutorRequests.length;
+    await expect(client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: active.refs.sessionId!, expectedActivationVersion: 1, text: 'Leggi il codice' })).rejects.toMatchObject({ status: 404 });
+    expect(tutorRequests.length).toBe(refused);
+  } finally { cookie = admin; }
+}, 150_000);

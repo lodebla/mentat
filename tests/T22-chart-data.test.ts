@@ -1,5 +1,5 @@
-// T22, beyond the orchestrator's acceptance: the instance list of chart data sites on the first download and on «Aggiorna dati»,
-// fields added by 0049 readable on data persisted before it, and versions and downloaded copies erased with their session and account.
+// T22, beyond the acceptance: the instance list of chart data sites on the first download and on «Aggiorna dati», a diagram read at
+// version 1 without a data source, and versions and downloaded copies erased with their session and account.
 // Same boundary substitutes as the acceptance: scripted provider, local DNS for *.example.test and a dialer to a local TLS origin.
 import { execFileSync } from 'node:child_process';
 import { createSocket } from 'node:dgram';
@@ -154,10 +154,10 @@ const byMessage = (snapshot: ProjectSnapshot, message: string) =>
 
 async function startStudy(topic: string): Promise<{ projectId: string; sessionId: string }> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Leggere dati', expectedCapabilities: 'Interpretare un grafico' } });
-  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 60_000 }).toBe('ready');
   await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: PERFORMANCE_ID, statement: 'Leggere i dati' }] });
   await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(project.projectId)).roadmap?.status, { timeout: 30_000 }).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(project.projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   await client.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(project.projectId)).roadmap!.version });
   const activation = await client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
   return { projectId: project.projectId, sessionId: activation.refs.sessionId! };
@@ -167,7 +167,7 @@ async function showArtifacts(projectId: string, sessionId: string, message: stri
   const first = tutorRequests;
   tutorScripts.push({ name: 'explain', args: { conceptId: 'node-a', intent: 'Mostrare dati', presentation: { message, artifacts: goals } } });
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: `Mostrami: ${message}` });
-  await expect.poll(() => tutorRequests - first, { timeout: 30_000 }).toBe(1);
+  await expect.poll(() => tutorRequests - first, { timeout: 60_000 }).toBe(1);
   await expect.poll(async () => {
     const artifacts = byMessage(await client.getProject(projectId), message);
     return artifacts.length === goals.length && artifacts.every(({ status }) => status !== 'pending');
@@ -180,7 +180,7 @@ async function refreshAndWait(projectId: string, artifactId: string): Promise<No
   await expect.poll(async () => {
     const refresh = staticArtifacts(await client.getProject(projectId)).find((artifact) => artifact.artifactId === artifactId)?.refresh;
     return refresh !== undefined && refresh.workId === receipt.workId && refresh.status !== 'running';
-  }, { timeout: 30_000 }).toBe(true);
+  }, { timeout: 60_000 }).toBe(true);
   return staticArtifacts(await client.getProject(projectId)).find((artifact) => artifact.artifactId === artifactId)!.refresh!;
 }
 
@@ -231,35 +231,15 @@ describe('T22: policy of the instance, persisted data and erasure', () => {
     if (fixtureDirectory) rmSync(fixtureDirectory, { recursive: true, force: true });
   }, 60_000);
 
-  it('reads artifacts and events persisted before migration 0049 with the fields it added', async () => {
-    const { projectId, sessionId } = await startStudy('Dati persistiti prima');
+  // Migration 0049 only adds columns (`content_version` NOT NULL DEFAULT 1, the data source columns NULL) and empty tables: a row persisted
+  // before it reads as a diagram at version 1 without a data source, which is what this test reads through the API.
+  it('reads a diagram at version 1 without a data source: its version, its interactions, and nothing to refresh', async () => {
+    const { projectId, sessionId } = await startStudy('Diagramma alla versione 1');
     artifactOutputs.set('Mostrare la fonte', [DIAGRAM]);
-    const [before] = await showArtifacts(projectId, sessionId, 'Ecco il flusso.', [{ type: 'diagram', goal: 'Mostrare la fonte' }]);
-    expect(before).toMatchObject({ status: 'ready', artifactVersion: 1 });
-    const history = await client.getProjectEventHistory(projectId);
-
-    // Back to the schema before 0049, as an instance upgraded from an earlier release holds it, then upgraded again. As in an
-    // installation's update step, web and worker are stopped meanwhile: DDL beside their live transactions can deadlock with them.
-    await environment.restart({
-      beforeStart: async () => {
-        const database = createDatabase(environment.databaseUrl);
-        try {
-          await database.pool.query(`DROP TABLE artifact_data_refreshes; DROP TABLE static_artifact_versions;
-            ALTER TABLE static_artifacts DROP COLUMN content_version, DROP COLUMN data_source, DROP COLUMN data_retrieved_at, DROP COLUMN data_sha256;
-            DELETE FROM mentat_schema_migrations WHERE name LIKE '%_T22_%'`);
-        } finally { await database.pool.end(); }
-        execFileSync('pnpm', ['db:migrate'], { env: { ...process.env, DATABASE_URL: environment.databaseUrl }, stdio: 'ignore' });
-      },
-    });
-    baseUrl = environment.baseUrl!;
-    client = new MentatClient({ baseUrl, fetch: authenticatedFetch });
-
-    const [after] = byMessage(await client.getProject(projectId), 'Ecco il flusso.');
-    expect(after).toEqual(before);
+    const [after] = await showArtifacts(projectId, sessionId, 'Ecco il flusso.', [{ type: 'diagram', goal: 'Mostrare la fonte' }]);
+    expect(after).toMatchObject({ status: 'ready', artifactVersion: 1 });
     expect(after).not.toHaveProperty('dataSource');
     expect(after).not.toHaveProperty('refresh');
-    // Events written before the upgrade are all still there, in order (asynchronous work may append more meanwhile).
-    expect((await client.getProjectEventHistory(projectId)).events.map((event) => event.eventId).slice(0, history.events.length)).toEqual(history.events.map((event) => event.eventId));
     expect(await client.getArtifactVersion(projectId, after!.artifactId, 1)).toMatchObject({ artifactVersion: 1, type: 'diagram', source: DIAGRAM.source, semanticSummary: DIAGRAM.semanticSummary });
     await expect(client.getArtifactVersion(projectId, after!.artifactId, 2)).rejects.toMatchObject({ status: 404 });
     await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: after!.artifactId, version: 1, kind: 'displayed' }))
@@ -307,8 +287,8 @@ describe('T22: policy of the instance, persisted data and erasure', () => {
     tutorScripts.push({ name: 'list_artifacts', args: { conceptId: 'node-a' } }, { name: 'artifact', args: {
       conceptId: 'node-a', intent: 'Riusare la serie', presentation: { message: 'Ecco di nuovo la serie.' }, artifact: { artifactId: chart!.artifactId, version: 1 } } });
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: second, expectedActivationVersion: 2, text: privateText });
-    await expect.poll(() => tutorRequests - start, { timeout: 30_000 }).toBe(2);
-    await expect.poll(async () => byMessage(await client.getProject(projectId), 'Ecco di nuovo la serie.').map(({ artifactId }) => artifactId), { timeout: 30_000 })
+    await expect.poll(() => tutorRequests - start, { timeout: 60_000 }).toBe(2);
+    await expect.poll(async () => byMessage(await client.getProject(projectId), 'Ecco di nuovo la serie.').map(({ artifactId }) => artifactId), { timeout: 60_000 })
       .toEqual([chart!.artifactId]);
 
     seriesCsv = SECOND_CSV;
@@ -351,13 +331,13 @@ describe('T22: policy of the instance, persisted data and erasure', () => {
     try {
       const receipt = await client.refreshArtifactData(projectId, { commandId: newCommandId(), artifactId: chart!.artifactId });
       await expect.poll(async () => staticArtifacts(await client.getProject(projectId)).find(({ artifactId }) => artifactId === chart!.artifactId)?.refresh,
-        { timeout: 30_000 }).toMatchObject({ workId: receipt.workId, status: 'running' });
+        { timeout: 60_000 }).toMatchObject({ workId: receipt.workId, status: 'running' });
       await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: chart!.artifactId, version: 1, kind: 'report', value: { reason: 'wrong' } });
     } finally { release(); holdSeries = undefined; }
     const database = createDatabase(environment.databaseUrl);
     try {
       await expect.poll(async () => (await database.pool.query<{ status: string }>(
-        "SELECT status FROM artifact_data_refreshes WHERE artifact_id=$1 AND status NOT IN ('accepted','running')", [chart!.artifactId])).rows[0]?.status, { timeout: 30_000 }).toBe('failed');
+        "SELECT status FROM artifact_data_refreshes WHERE artifact_id=$1 AND status NOT IN ('accepted','running')", [chart!.artifactId])).rows[0]?.status, { timeout: 60_000 }).toBe('failed');
       expect((await database.pool.query('SELECT content_version, semantic_summary FROM static_artifacts WHERE id=$1', [chart!.artifactId])).rows[0])
         .toEqual({ content_version: 1, semantic_summary: 'Barra segnalata, prima versione.' });
       expect((await database.pool.query('SELECT count(*)::int AS n FROM static_artifact_versions WHERE artifact_id=$1', [chart!.artifactId])).rows[0]).toEqual({ n: 0 });

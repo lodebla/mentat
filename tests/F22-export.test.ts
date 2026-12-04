@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { createDatabase, eraseExpiredAttachments } from '../packages/db/src/index';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -27,8 +27,17 @@ const DAY = 86_400_000;
 
 let environment: TestEnvironment | undefined;
 let pool: ReturnType<typeof createDatabase>['pool'] | undefined;
+let admin: MentatClient;
 
-afterEach(async () => {
+// One stack for both tests: each uses its own accounts, and the clock never moves.
+beforeAll(async () => {
+  environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true, clock: { now: () => NOW } });
+  pool = createDatabase(environment.databaseUrl).pool;
+  admin = new MentatClient({ baseUrl: environment.baseUrl!, fetch: fetchWith({ cookie: '' }) });
+  await admin.bootstrap({ code: await createBootstrapCode(environment), email: 'f22-int-admin@example.test', password: PASSWORD, birthYear: 1980 });
+}, 120_000);
+
+afterAll(async () => {
   await pool?.end();
   pool = undefined;
   await environment?.close();
@@ -65,7 +74,7 @@ function zipEntries(archive: Buffer): Map<string, string> {
   return entries;
 }
 
-async function learner(admin: MentatClient, username: string): Promise<{ jar: Jar; accountId: string }> {
+async function learner(username: string): Promise<{ jar: Jar; accountId: string }> {
   const account = await admin.createAccount({ email: `${username}@example.test`, username, password: PASSWORD, birthYear: 1995 });
   const jar: Jar = { cookie: '' };
   await new MentatClient({ baseUrl: environment!.baseUrl!, fetch: fetchWith(jar) }).login({ identifier: username, password: PASSWORD });
@@ -85,20 +94,10 @@ async function home(jar: Jar): Promise<string> {
   return (await fetchWith(jar)(`${environment!.baseUrl}/`)).text();
 }
 
-/** Web and worker on a fixed clock, a database connection for the boundary rows, and the bootstrapped administrator. */
-async function start(): Promise<MentatClient> {
-  environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true, clock: { now: () => NOW } });
-  pool = createDatabase(environment.databaseUrl).pool;
-  const admin = new MentatClient({ baseUrl: environment.baseUrl!, fetch: fetchWith({ cookie: '' }) });
-  await admin.bootstrap({ code: await createBootstrapCode(environment), email: 'f22-int-admin@example.test', password: PASSWORD, birthYear: 1980 });
-  return admin;
-}
-
 describe('F22 export: the archive on the disk, telemetry copies left out, withdrawn by an erasure', () => {
   it('writes the archive to the export directory without telemetry copies or pseudonyms, and erases the file when an erasure withdraws it', async () => {
-    const admin = await start();
-    const ada = await learner(admin, 'f22intada');
-    const bruno = await learner(admin, 'f22intbruno');
+    const ada = await learner('f22intada');
+    const bruno = await learner('f22intbruno');
     expect((await post(ada.jar, '/api/commands/save_return_plan', { commandId: newCommandId(), text: PLAN_A })).status).toBe(200);
     expect((await post(bruno.jar, '/api/commands/save_return_plan', { commandId: newCommandId(), text: PLAN_B })).status).toBe(200);
 
@@ -167,8 +166,7 @@ describe('F22 export: the archive on the disk, telemetry copies left out, withdr
   }, 600_000);
 
   it('withdraws a ready export when the archived attachment it holds is erased at the end of its restore window, and erases the file', async () => {
-    const admin = await start();
-    const ada = await learner(admin, 'f22intada');
+    const ada = await learner('f22intcarla');
     // An attachment archived 29 days ago, at the database boundary as G13/G16 store it: still restorable, so still in the export.
     const projectId = randomUUID();
     const attachmentId = randomUUID();

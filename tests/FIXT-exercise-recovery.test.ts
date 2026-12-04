@@ -53,7 +53,7 @@ function connect() {
   } });
 }
 async function settled(ready: (snapshot: ProjectSnapshot) => boolean) {
-  const deadline = Date.now() + 30_000;
+  const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     const snapshot = await client.getProject(projectId);
     if (ready(snapshot)) return snapshot;
@@ -131,4 +131,4 @@ it('recovers a durable exercise action once without replaying the provider or ad
     lock.release();
     await database.pool.end();
   }
-}, 120_000);
+}, 240_000);

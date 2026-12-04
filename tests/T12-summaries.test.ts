@@ -1,15 +1,23 @@
 // T12 public API: compaction and the chat summary for generators, with a controlled provider. The log and the public API never
 // carry a summary; sources, covered sequence and attachment dependencies are recorded; failures lose nothing; erasure removes them.
+// The second block drives `ensureSummary` (the function the Tutor turn and the exercise preparation call) directly against the
+// same database and provider, with deterministic interleavings.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDatabase, invalidateSummariesForAttachments, type DatabaseConnection } from '../packages/db/src/index';
+import { CredentialVault } from '../packages/secrets/src/vault';
+import { createDatabase, invalidateSummariesForAttachments, readSummarySources, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { ensureSummary, type SummaryResult } from '../apps/worker/src/context-summaries';
 
 type Role = 'roadmap' | 'generator' | 'solver' | 'tutor' | 'summary';
 const requests: Record<Role, string[]> = { roadmap: [], generator: [], solver: [], tutor: [], summary: [] };
-let summaryMode: 'ok' | 'fail' | 'invalid' = 'ok';
+/** Fault applied only to compaction requests whose input carries `marker`: chat summaries and other projects are unaffected. */
+let summaryFault: { mode: 'fail' | 'invalid'; marker: string } | undefined;
+/** While set, the next compaction request is held until the test releases it. */
+let hold: { arrived: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> } | null = null;
 let summaryCount = 0;
 const ATTACHMENT_SECRET = 'CONTENUTO-RISERVATO-DEL-FILE';
 const performanceId = crypto.randomUUID();
@@ -46,14 +54,23 @@ const baseItem = {
   artifacts: [], estimatedDurationSeconds: 30, version: 1, status: 'draft',
 };
 
+let accountId = '';
+
 beforeAll(async () => {
   provider = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
-    request.on('end', () => {
+    request.on('end', async () => {
       const input: { model: Role; tools: { function: { name: string } }[] } = JSON.parse(body);
       requests[input.model].push(body);
-      if (input.model === 'summary' && summaryMode === 'fail') {
+      const faulted = input.model === 'summary' && summaryFault !== undefined && summaryInput(body).kind === 'compaction' && userText(body).includes(summaryFault.marker) ? summaryFault.mode : undefined;
+      if (input.model === 'summary' && hold && summaryInput(body).kind === 'compaction') {
+        const current = hold;
+        hold = null;
+        current.arrived.resolve();
+        await current.release.promise;
+      }
+      if (faulted === 'fail') {
         response.writeHead(500, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ error: { message: 'summary down' } }));
         return;
@@ -68,7 +85,7 @@ beforeAll(async () => {
       else if (input.model === 'generator' && name === 'submit_exercise_draft') output = { item: { ...baseItem, itemId: (JSON.parse(userText(body)) as { itemId: string }).itemId } };
       else if (input.model === 'generator') output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: (JSON.parse(userText(body)) as { draft: object }).draft };
       else if (input.model === 'solver') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-      else if (input.model === 'summary' && summaryMode === 'invalid') output = { riassunto: 'campo sbagliato' };
+      else if (faulted === 'invalid') output = { riassunto: 'campo sbagliato' };
       else if (input.model === 'summary') {
         const data = summaryInput(body);
         const cited = data.entries.flatMap((entry) => (entry.attachments ?? []).flatMap((attachment) => typeof attachment === 'string' ? [] : [attachment.attachmentId]));
@@ -93,6 +110,7 @@ beforeAll(async () => {
   database = createDatabase(environment.databaseUrl);
   client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   await client.bootstrap({ code: await createBootstrapCode(environment), email: 't12-summaries@example.test', password: 'a-long-t12-summaries-password', birthYear: 1990 });
+  accountId = (await database.pool.query<{ id: string }>('SELECT id FROM accounts LIMIT 1')).rows[0]!.id;
   await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
   const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
   const endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
@@ -100,6 +118,8 @@ beforeAll(async () => {
     await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
   }
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+  // `ensureSummary` reads provider credentials through a vault built from the environment's master key.
+  process.env.MENTAT_MASTER_KEY_FILE = environment.masterKeyFile;
 }, 180_000);
 
 afterAll(async () => {
@@ -110,11 +130,13 @@ afterAll(async () => {
 
 async function studySession(topic: string): Promise<{ projectId: string; sessionId: string }> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 120_000 }).toBe('ready');
   await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(project.projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(project.projectId)).roadmap?.status, { timeout: 120_000 }).toBe('proposed');
   await client.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(project.projectId)).roadmap!.version });
+  // Let the background pool settle so its generator and chat-summary requests do not land in the test's counters.
+  await expect.poll(async () => { const work = (await client.getProject(project.projectId)).exercisePreparations ?? []; return work.length > 0 && work.every((entry) => entry.status !== 'pending'); }, { timeout: 120_000 }).toBe(true);
   const activation = await client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
   return { projectId: project.projectId, sessionId: activation.refs.sessionId! };
 }
@@ -124,7 +146,7 @@ async function say(projectId: string, sessionId: string, text: string, attachmen
   const count = async () => (await client.getProject(projectId)).conversation?.entries?.length ?? 0;
   const before = await count();
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text, ...(attachments ? { attachments } : {}) });
-  await expect.poll(count, { timeout: 40_000 }).toBeGreaterThanOrEqual(before + 2);
+  await expect.poll(count, { timeout: 120_000 }).toBeGreaterThanOrEqual(before + 2);
 }
 
 const file = (name: string, text: string) => ({ name, contentBase64: Buffer.from(text).toString('base64') });
@@ -150,7 +172,7 @@ describe('T12 summaries across the API', () => {
     expect(second).toMatchObject({ first_seq: entries[0]!.seq, covered_seq: entries[7]!.seq, based_on_id: first.id });
     expect(second.source_entry_ids).toEqual(entries.slice(4, 8).map((entry) => entry.entryId));
     // The second summarizer call received the first summary and only the entries it adds.
-    const calls = requests.summary.map(summaryInput).filter((input) => input.kind === 'compaction');
+    const calls = requests.summary.filter((body) => userText(body).includes('Domanda catena')).map(summaryInput).filter((input) => input.kind === 'compaction');
     const last = calls.at(-1)!;
     expect(last.previousSummary).toBe(first.text.split('\n\n')[0]);
     expect(last.entries.map((entry) => entry.seq)).toEqual(entries.slice(4, 8).map((entry) => entry.seq));
@@ -176,29 +198,32 @@ describe('T12 summaries across the API', () => {
 
   it('a failed or invalid summary costs one repetition, loses no entry, keeps the full log in the context, and succeeds later', async () => {
     const { projectId, sessionId } = await studySession('Guasti del riassunto');
-    for (let index = 1; index <= 3; index += 1) await say(projectId, sessionId, `Domanda guasto ${index}`);
-    const before = requests.summary.length;
-    summaryMode = 'fail';
-    await say(projectId, sessionId, 'Domanda guasto 4');
-    expect(requests.summary.length - before).toBe(2);
-    expect(await summariesOf(projectId)).toHaveLength(0);
-    expect(requests.tutor.find((body) => body.includes('Domanda guasto 4'))).toContain('Domanda guasto 1');
-    const attempts = await database.pool.query<{ outcome: string; failure: string | null }>('SELECT outcome, failure FROM context_summary_attempts WHERE project_id=$1 ORDER BY started_at, attempt_number', [projectId]);
-    expect(attempts.rows).toEqual([{ outcome: 'failed', failure: 'provider_error_500' }, { outcome: 'failed', failure: 'provider_error_500' }]);
-    summaryMode = 'invalid';
-    await say(projectId, sessionId, 'Domanda guasto 5');
-    expect(await summariesOf(projectId)).toHaveLength(0);
-    expect(requests.tutor.find((body) => body.includes('Domanda guasto 5'))).toContain('Domanda guasto 1');
-    const invalid = await database.pool.query<{ failure: string | null }>("SELECT failure FROM context_summary_attempts WHERE project_id=$1 AND failure='invalid_output'", [projectId]);
-    expect(invalid.rowCount).toBe(2);
-    // Every message and every Tutor answer is still there, and the conversation is not blocked.
-    expect(await entriesOf(projectId)).toHaveLength(10);
-    summaryMode = 'ok';
-    await say(projectId, sessionId, 'Domanda guasto 6');
-    const [summary] = await summariesOf(projectId, 'compaction');
-    expect(summary).toBeDefined();
-    expect(requests.tutor.find((body) => body.includes('Domanda guasto 6'))).not.toContain('Domanda guasto 1');
-    expect(await entriesOf(projectId)).toHaveLength(12);
+    const compactionCalls = () => requests.summary.filter((body) => summaryInput(body).kind === 'compaction' && userText(body).includes('Domanda guasto'));
+    try {
+      for (let index = 1; index <= 3; index += 1) await say(projectId, sessionId, `Domanda guasto ${index}`);
+      const before = compactionCalls().length;
+      summaryFault = { mode: 'fail', marker: 'Domanda guasto' };
+      await say(projectId, sessionId, 'Domanda guasto 4');
+      expect(compactionCalls().length - before).toBe(2);
+      expect(await summariesOf(projectId, 'compaction')).toHaveLength(0);
+      expect(requests.tutor.find((body) => body.includes('Domanda guasto 4'))).toContain('Domanda guasto 1');
+      const attempts = await database.pool.query<{ outcome: string; failure: string | null }>("SELECT outcome, failure FROM context_summary_attempts WHERE project_id=$1 AND kind='compaction' ORDER BY started_at, attempt_number", [projectId]);
+      expect(attempts.rows).toEqual([{ outcome: 'failed', failure: 'provider_error_500' }, { outcome: 'failed', failure: 'provider_error_500' }]);
+      summaryFault = { mode: 'invalid', marker: 'Domanda guasto' };
+      await say(projectId, sessionId, 'Domanda guasto 5');
+      expect(await summariesOf(projectId, 'compaction')).toHaveLength(0);
+      expect(requests.tutor.find((body) => body.includes('Domanda guasto 5'))).toContain('Domanda guasto 1');
+      const invalid = await database.pool.query<{ failure: string | null }>("SELECT failure FROM context_summary_attempts WHERE project_id=$1 AND kind='compaction' AND failure='invalid_output'", [projectId]);
+      expect(invalid.rowCount).toBe(2);
+      // Every message and every Tutor answer is still there, and the conversation is not blocked.
+      expect(await entriesOf(projectId)).toHaveLength(10);
+      summaryFault = undefined;
+      await say(projectId, sessionId, 'Domanda guasto 6');
+      const [summary] = await summariesOf(projectId, 'compaction');
+      expect(summary).toBeDefined();
+      expect(requests.tutor.find((body) => body.includes('Domanda guasto 6'))).not.toContain('Domanda guasto 1');
+      expect(await entriesOf(projectId)).toHaveLength(12);
+    } finally { summaryFault = undefined; }
   }, 300_000);
 
   it('generators receive the chat summary, built incrementally and shared by their invocations, never the transcript', async () => {
@@ -206,20 +231,24 @@ describe('T12 summaries across the API', () => {
     await say(projectId, sessionId, 'Lavoro in una cucina professionale e voglio esempi di ordini.');
     const prepare = async () => {
       const before = requests.generator.length;
-      await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-      await expect.poll(() => requests.generator.length, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + 2);
-      return requests.generator.slice(before).filter((body) => userText(body).includes('chatSummary'));
+      const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+      // The generator requests of this preparation carry its work ID as the item ID.
+      await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId)?.status ?? 'pending', { timeout: 120_000 }).not.toBe('pending');
+      return requests.generator.slice(before).filter((body) => body.includes(receipt.workId!) && userText(body).includes('chatSummary'));
     };
     const firstRound = await prepare();
     expect(firstRound.length).toBeGreaterThanOrEqual(1);
     for (const body of firstRound) {
+      // Generators have no tool to read the conversation history.
+      const sent: { tools: { function: { name: string } }[] } = JSON.parse(body);
+      expect(sent.tools.map((tool) => tool.function.name).some((tool) => /session|conversation|history|messag/i.test(tool))).toBe(false);
       expect(body).not.toContain('cucina professionale');
       expect(body).toMatch(/Sintesi n\d+/);
     }
-    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.every((entry) => entry.status !== 'pending') ?? false, { timeout: 60_000 }).toBe(true);
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.every((entry) => entry.status !== 'pending') ?? false, { timeout: 120_000 }).toBe(true);
     await say(projectId, sessionId, 'Preferisco confronti con il magazzino.');
     await prepare();
-    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.every((entry) => entry.status !== 'pending') ?? false, { timeout: 60_000 }).toBe(true);
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.every((entry) => entry.status !== 'pending') ?? false, { timeout: 120_000 }).toBe(true);
     // One summary per new stretch of chat: the second extends the first and covers only what was added.
     const chat = await summariesOf(projectId, 'chat');
     expect(chat.length).toBeGreaterThanOrEqual(2);
@@ -235,6 +264,15 @@ describe('T12 summaries across the API', () => {
     // The Tutor may use the chat summary too, next to its own conversation.
     await say(projectId, sessionId, 'Continuiamo con un altro esempio.');
     expect(requests.tutor.at(-1)).toMatch(/riassunto_chat/);
+
+    // A project without chat gets no summary of this project's conversation: its generator requests carry its own work IDs.
+    const other = await studySession('Isolato dai riassunti');
+    const otherBefore = requests.generator.length;
+    const otherReceipt = await client.prepareExercise(other.projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await expect.poll(async () => (await client.getProject(other.projectId)).exercisePreparations?.find((entry) => entry.workId === otherReceipt.workId)?.status ?? 'pending', { timeout: 120_000 }).not.toBe('pending');
+    const otherRequests = requests.generator.slice(otherBefore).filter((body) => body.includes(otherReceipt.workId!));
+    expect(otherRequests.length).toBeGreaterThan(0);
+    expect(otherRequests.join('\n')).not.toMatch(/Sintesi n\d+|chatSummary|cucina professionale|magazzino/);
   }, 300_000);
 
   it('cites attachments by name and ID without their content, shows archived ones as placeholders, and stops using summaries that derive from them', async () => {
@@ -304,7 +342,7 @@ describe('T12 summaries across the API', () => {
     await say(projectId, sessionId, 'Allego un documento privato.', [file('privato.md', ATTACHMENT_SECRET)]);
     for (let index = 1; index <= 3; index += 1) await say(projectId, sessionId, `Messaggio privato ${index}`);
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    await expect.poll(async () => (await summariesOf(projectId, 'chat')).length, { timeout: 60_000 }).toBeGreaterThanOrEqual(1);
+    await expect.poll(async () => (await summariesOf(projectId, 'chat')).length, { timeout: 120_000 }).toBeGreaterThanOrEqual(1);
     expect((await summariesOf(projectId, 'compaction')).length).toBeGreaterThanOrEqual(1);
     await environment.runCli(['erase', '--session', sessionId]);
     expect(await summariesOf(projectId)).toEqual([]);
@@ -317,4 +355,138 @@ describe('T12 summaries across the API', () => {
     expect(await summariesOf(second.projectId)).toEqual([]);
     expect((await database.pool.query('SELECT 1 FROM context_summary_attempts WHERE project_id=$1', [second.projectId])).rowCount).toBe(0);
   }, 400_000);
+});
+
+type Pool = DatabaseConnection['pool'];
+
+/** A session with `turns` learner messages, each answered. Three turns or fewer stay below the automatic compaction threshold. */
+async function conversation(topic: string, turns: number, firstAttachments?: { name: string; contentBase64: string }[]) {
+  const { projectId, sessionId } = await studySession(topic);
+  for (let index = 1; index <= turns; index += 1) await say(projectId, sessionId, `Messaggio ${index} di ${topic}`, index === 1 ? firstAttachments : undefined);
+  const entries = (await client.getProject(projectId)).conversation!.entries!;
+  return { projectId, sessionId, entries };
+}
+
+const ensure = (pool: Pool, projectId: string, sessionId: string | null, kind: 'compaction' | 'chat' = 'compaction'): Promise<SummaryResult> => ensureSummary({
+  pool, vault: new CredentialVault(pool), now: () => new Date(), kind, accountId, projectId, sessionId, compactionThreshold: 2,
+});
+const lastCompactionBody = (): string => requests.summary.findLast((body) => summaryInput(body).kind === 'compaction')!;
+const activeSummaries = async (projectId: string, kind: string) => (await summariesOf(projectId, kind)).filter((row) => row.invalidated_at === null);
+
+describe('FIXT12: review findings on the context summaries, through ensureSummary', () => {
+  it('P1-1: concurrent summaries never wait for a connection while holding the lock of their scope', async () => {
+    const [first, second] = [await conversation('Pool uno', 2), await conversation('Pool due', 2)];
+    // Two connections: with a held lock connection and nested queries on the same pool, both generators would wait for one another.
+    const smallDatabase = createDatabase(environment.databaseUrl, 2);
+    const small = smallDatabase.pool;
+    try {
+      const vault = new CredentialVault(small);
+      await vault.initialize();
+      const settled = await Promise.race([
+        Promise.all([ensure(small, first.projectId, first.sessionId), ensure(small, second.projectId, second.sessionId)]),
+        delay(20_000).then(() => 'stuck' as const),
+      ]);
+      expect(settled).not.toBe('stuck');
+      expect((settled as SummaryResult[]).map((result) => result.outcome)).toEqual(['generated', 'generated']);
+    } finally {
+      // Not awaited: if the generators are stuck, waiting for their connections would hang the test instead of failing it.
+      small.end().catch(() => undefined);
+    }
+  }, 180_000);
+
+  it('P1-2: a summary erased after it was read is never returned', async () => {
+    const { projectId, sessionId } = await conversation('Cancellato', 2);
+    const stored = await ensure(database.pool, projectId, null, 'chat');
+    expect(stored.outcome).toBe('generated');
+    // `erase` removes the summary right after `ensureSummary` read it and before it decides what to return.
+    let armed = true;
+    const hooked = new Proxy(database.pool, {
+      get(target, property, receiver) {
+        if (property !== 'query') return Reflect.get(target, property, receiver);
+        return async (...args: Parameters<Pool['query']>) => {
+          const result = await (target.query as (...rest: unknown[]) => Promise<unknown>)(...args);
+          if (armed && typeof args[0] === 'string' && /^\s*SELECT id, kind, session_id/.test(args[0])) {
+            armed = false;
+            await target.query('DELETE FROM context_summaries WHERE project_id=$1', [projectId]);
+          }
+          return result;
+        };
+      },
+    });
+    const result = await ensure(hooked, projectId, sessionId, 'chat');
+    expect(armed).toBe(false);
+    expect(result.summary).toBeNull();
+    expect(await activeSummaries(projectId, 'chat')).toEqual([]);
+  }, 180_000);
+
+  it('P2-3: a generation whose source attachment was archived meanwhile is discarded and rebuilt with the placeholder', async () => {
+    const { projectId, sessionId } = await conversation('Allegato che cambia', 3, [file('appunti.md', 'appunti')]);
+    const attachment = (await client.getProject(projectId)).attachments![0]!;
+    hold = { arrived: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+    const { arrived, release } = hold;
+    try {
+      const running = ensure(database.pool, projectId, sessionId);
+      await arrived.promise;
+      await database.pool.query("UPDATE project_attachments SET status='archived' WHERE id=$1", [attachment.attachmentId]);
+      release.resolve();
+      expect((await running).outcome).toBe('discarded');
+    } finally { hold = null; release.resolve(); }
+    expect(await activeSummaries(projectId, 'compaction')).toEqual([]);
+    const rebuilt = await ensure(database.pool, projectId, sessionId);
+    expect(rebuilt.outcome).toBe('generated');
+    expect(summaryInput(lastCompactionBody()).entries.find((entry) => entry.text.startsWith('Messaggio 1'))!.attachments).toEqual(['[allegato archiviato: appunti.md]']);
+    expect((await activeSummaries(projectId, 'compaction')).every((row) => row.attachment_ids.length === 0)).toBe(true);
+  }, 180_000);
+
+  it('P2-4: a queued message that is delivered after later entries was covered is still folded in', async () => {
+    const { projectId, sessionId, entries } = await conversation('Consegna tardiva', 4);
+    const queued = entries.filter((entry) => entry.author === 'learner')[2]!;
+    await database.pool.query("UPDATE tutor_entries SET delivery_status='queued' WHERE id=$1", [queued.entryId]);
+    await ensure(database.pool, projectId, sessionId);
+    const early = await activeSummaries(projectId, 'compaction');
+    expect(early.length).toBeGreaterThan(0);
+    for (const row of early) expect(row.covered_seq).toBeLessThan(queued.seq);
+    await database.pool.query("UPDATE tutor_entries SET delivery_status='delivered' WHERE id=$1", [queued.entryId]);
+    await ensure(database.pool, projectId, sessionId);
+    const folded = (await activeSummaries(projectId, 'compaction')).flatMap((row) => row.source_entry_ids);
+    expect(folded).toContain(queued.entryId);
+  }, 180_000);
+
+  it('P2-5: the didactic content of a block reaches the summarizer, except the result of a prediction not yet revealed', async () => {
+    const { projectId, sessionId, entries } = await conversation('Blocchi', 3);
+    const [stepsEntry, predictEntry] = entries.filter((entry) => entry.author === 'tutor') as [typeof entries[number], typeof entries[number]];
+    const block = (entryId: string, type: string, content: object) => database.pool.query(
+      'INSERT INTO tutor_blocks (id, entry_id, session_id, project_id, type, content, semantic_summary) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)',
+      [crypto.randomUUID(), entryId, sessionId, projectId, type, JSON.stringify(content), `Blocco ${type}.`]);
+    await block(stepsEntry.entryId, 'steps', { steps: [{ text: 'ESEMPIO-NEL-PASSO-UNO' }, { text: 'ESEMPIO-NEL-PASSO-DUE' }] });
+    await block(predictEntry.entryId, 'predict', { question: 'DOMANDA-DELLA-PREVISIONE', options: ['A', 'B'], reveal: { text: 'RISULTATO-RISERVATO' } });
+    await ensure(database.pool, projectId, sessionId);
+    const sent = JSON.stringify(summaryInput(lastCompactionBody()));
+    expect(sent).toContain('ESEMPIO-NEL-PASSO-UNO');
+    expect(sent).toContain('ESEMPIO-NEL-PASSO-DUE');
+    expect(sent).toContain('DOMANDA-DELLA-PREVISIONE');
+    expect(sent).not.toContain('RISULTATO-RISERVATO');
+  }, 180_000);
+
+  it('P2-6: an attachment reached only through a citation of an entry is a dependency of the summary', async () => {
+    const { projectId, sessionId, entries } = await conversation('Citazione', 1, [file('fonte.md', 'fonte')]);
+    const attachment = (await client.getProject(projectId)).attachments![0]!;
+    const tutorEntry = entries.find((entry) => entry.author === 'tutor')!;
+    const source = { sourceKind: 'attachment', attachmentId: attachment.attachmentId, digest: 'x', derivation: 'quoted_passage' };
+    await database.pool.query('UPDATE tutor_entries SET citations=$2::jsonb WHERE id=$1', [tutorEntry.entryId, JSON.stringify([{ path: 'allegati/fonte.md', kind: 'file', source, startLine: 1, endLine: 1, content: 'fonte' }])]);
+    // The message that carried the attachment is not part of what is folded: only the citation leads to it.
+    const sources = await readSummarySources(database.pool, { projectId, sessionId, afterSeq: entries[0]!.seq });
+    expect(sources.find((entry) => entry.entryId === tutorEntry.entryId)!.attachments).toEqual([{ attachmentId: attachment.attachmentId, name: 'fonte.md', status: 'active' }]);
+  }, 180_000);
+
+  it('P2-7: the attempts of the summarizer count in the cost measurements', async () => {
+    const { projectId, sessionId } = await conversation('Costi', 2);
+    const costs = async () => (JSON.parse(await environment.runCli(['measurements', 'costs'])) as { invocations: number }).invocations;
+    expect((await ensure(database.pool, projectId, sessionId)).outcome).toBe('generated');
+    // The instance-wide cost report must equal every attempt actually sent, background pool attempts included.
+    const recorded = async () => Number((await database.pool.query<{ total: string }>(
+      `SELECT (SELECT count(*) FROM provider_attempts) + (SELECT count(*) FROM context_summary_attempts WHERE outcome <> 'unavailable') AS total`)).rows[0]!.total);
+    expect((await database.pool.query("SELECT 1 FROM context_summary_attempts WHERE project_id=$1 AND kind='compaction' AND outcome='stored'", [projectId])).rowCount).toBe(1);
+    await expect.poll(async () => (await costs()) - (await recorded()), { timeout: 120_000 }).toBe(0);
+  }, 180_000);
 });

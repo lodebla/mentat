@@ -1,7 +1,4 @@
 // File: tests/G21-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di G21, solo da ticket e spec; l'implementer può adattarlo annotando le modifiche in
-// decisions/G21.md, senza indebolirlo.
-//
 // Reali (integration/mvp): importazione (`importRepository { url, private? }`, `local:<cartella>` sotto `MENTAT_REPOSITORY_ROOT/<username>`,
 // host interni da `MENTAT_GIT_INTERNAL_HOSTS`, token con `saveGitCredential { sourceId, origin, token }`), `repositoryImport.isPrivate`
 // e `contentNotice`, `repositorySource.credential` { kind, lastFour, linkedAt }, `readRepositoryFile`, `GET …/attachments/:id/content`,
@@ -21,7 +18,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
@@ -170,7 +166,7 @@ async function travelTo(instant: number): Promise<void> {
 
 async function readyProject(account: Account, topic: string): Promise<string> {
   const { projectId } = await account.client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Procedere', expectedCapabilities: 'Spiegare' } });
-  await expect.poll(async () => (await account.client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await account.client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
   return projectId;
 }
 
@@ -193,28 +189,30 @@ async function say(account: Account, { projectId, sessionId }: Study, text: stri
   const version = (await account.client.getProject(projectId)).focus.activationVersion;
   await account.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text,
     ...(attachments ? { attachments: attachments.map(({ name, bytes }) => ({ name, contentBase64: bytes.toString('base64') })) } : {}) });
-  await expect.poll(tutorEntries, { timeout: 30_000 }).toBeGreaterThan(before);
+  await expect.poll(tutorEntries, { timeout: 60_000 }).toBeGreaterThan(before);
 }
 
 const get = (account: Account | null, path: string) => fetch(`${environment.baseUrl}${path}`, { headers: account ? { cookie: account.cookie } : {} });
 
-/** All events of the project stream from `after` until it goes quiet. */
-async function streamText(account: Account, projectId: string, after: number, quietMs = 3_000): Promise<string> {
+/** The events of the project stream from `after` through the fact `untilSeq` (or until the stream ends, as a resync ends it). */
+async function streamText(account: Account, projectId: string, after: number, untilSeq: number): Promise<string> {
   const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 60_000);
+  const last = new RegExp(`(^|\\n)id: ${untilSeq}\\n`);
   let text = '';
-  let timer = setTimeout(() => controller.abort(), quietMs);
   try {
     const response = await fetch(`${environment.baseUrl}/api/projects/${projectId}/events?after=${after}&protocol=1`, { headers: { cookie: account.cookie }, signal: controller.signal });
     const decoder = new TextDecoder();
     for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
       text += decoder.decode(chunk, { stream: true });
-      clearTimeout(timer);
-      timer = setTimeout(() => controller.abort(), quietMs);
+      if (last.test(text)) break;
     }
   } catch (error) {
-    if (!controller.signal.aborted) throw error;
+    if (controller.signal.aborted) throw new Error(`The stream never carried fact ${untilSeq}: ${text.slice(-500)}`);
+    throw error;
   } finally {
-    clearTimeout(timer);
+    clearTimeout(deadline);
+    controller.abort();
   }
   return text;
 }
@@ -346,7 +344,7 @@ describe('G21 acceptance: fonti dell’account esportate senza dump, cancellate 
     expect(snapshot.repositorySource?.credential).toEqual({ kind: 'git_token', lastFour: '7c4e', linkedAt: expect.any(String) });
     await admin.client.updateAccount(ada.accountId, { testerViewEnabled: true });
     await ada.client.setTesterView({ active: true });
-    const surfaces = [JSON.stringify(snapshot), await streamText(ada, remote.projectId, 0), JSON.stringify(await ada.client.getTesterOperations(remote.projectId)),
+    const surfaces = [JSON.stringify(snapshot), await streamText(ada, remote.projectId, 0, (await ada.client.getProject(remote.projectId)).asOfSeq), JSON.stringify(await ada.client.getTesterOperations(remote.projectId)),
       JSON.stringify(await ada.client.listProjects())].join('\n');
     expect(surfaces).not.toContain(TOKEN);
     expect(surfaces).not.toContain(PRIVATE_CODE);
@@ -358,7 +356,7 @@ describe('G21 acceptance: fonti dell’account esportate senza dump, cancellate 
   it('fonti locali e intranet private anche senza token: stesso avviso, fuori dal livello Contenuti; allegati mai inviati; pubblico senza codice; log senza codice né token anche dopo errori', async () => {
     const plain = await project(ada, 'Progetto senza fonti');
     await say(ada, plain, `Messaggio ${TEXT.plain}`);
-    await expect.poll(sentContent, { timeout: 30_000 }).toContain(TEXT.plain);
+    await expect.poll(sentContent, { timeout: 120_000 }).toContain(TEXT.plain);
 
     // Classification at acceptance, from the public API: local folder and internal host are private without any token.
     const tokenProject = await project(ada, 'Token', `https://${PUBLIC_HOST}/team/privato.git`, { private: true, token: TOKEN });
@@ -394,10 +392,11 @@ describe('G21 acceptance: fonti dell’account esportate senza dump, cancellate 
     expect((await ada.client.getProject(attached.projectId)).hadAttachments).toBe(true);
     // The name of the erased attachment is still a known identifier of the project: it is taken out of the texts that leave.
     await say(ada, attached, `Dopo ${TEXT.afterDeletion} rileggo appunti.md`);
-    // A barrier: a later message of the plain project is sent, so the earlier batches had their chance.
+    // A barrier: a later message of the plain project is sent, so the earlier batches had their chance; the texts that must leave, said
+    // after the private ones, are there too before the absences are checked.
     await say(ada, plain, 'Barriera barriera_g21_z9');
-    await expect.poll(sentContent, { timeout: 30_000 }).toContain('barriera_g21_z9');
-    await delay(3_000);
+    await expect.poll(sentContent, { timeout: 120_000 }).toContain('barriera_g21_z9');
+    for (const present of [TEXT.attached, TEXT.afterDeletion]) await expect.poll(sentContent, { timeout: 120_000 }).toContain(present);
     const sent = sentContent();
     for (const absent of [TEXT.private, TEXT.local, TEXT.internal, PRIVATE_CODE, LOCAL_CODE, INTERNAL_CODE, SHARED_ATTACHMENT.trim(), 'appunti.md', TOKEN, INTERNAL_HOST, 'local:appunti']) {
       expect(sent, absent).not.toContain(absent);

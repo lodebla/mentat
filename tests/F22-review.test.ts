@@ -20,6 +20,9 @@ import { createTestEnvironment, type TestEnvironment } from '../packages/testing
 
 const NOW = new Date('2026-03-02T10:00:00.000Z');
 const at = (seconds: number) => new Date(NOW.getTime() + seconds * 1000);
+// The lease of the M1 tests: short enough to outlast it a few times, long enough that a busy machine still renews it (every third).
+const LEASE_SECONDS = 2;
+const LEASE_MS = LEASE_SECONDS * 1000;
 
 let environment: TestEnvironment | undefined;
 let database: DatabaseConnection;
@@ -98,8 +101,8 @@ describe('F22 review fixes', () => {
       const requested = requestDataExport(database.pool, { accountId, commandId: newCommandId(), now: NOW, emailAvailable: false });
       // The request waits for the erasure's lock: it cannot create an export the withdrawal did not see.
       await expect.poll(async () => (await database.pool.query<{ waiting: number }>(
-        "SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
-      )).rows[0]!.waiting, { timeout: 10_000 }).toBe(1);
+        "SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+      )).rows[0]!.waiting, { timeout: 30_000 }).toBe(1);
       await erasure.query('COMMIT');
       expect((await requested).kind).toBe('completed');
     } finally {
@@ -150,10 +153,11 @@ describe('F22 review fixes', () => {
     const exportId = await request(accountId);
     const slot = Promise.withResolvers<void>();
     const busySlot = { run: async (_work: unknown, operation: (slot: number) => Promise<void>) => { await slot.promise; await operation(1); } };
-    const running = runDataExports(database, busySlot, () => NOW, 7, { leaseSeconds: 1, categories: [] });
-    // Three leases long: another worker finds nothing to take.
-    for (let check = 0; check < 6; check += 1) {
-      await delay(500);
+    const running = runDataExports(database, busySlot, () => NOW, 7, { leaseSeconds: LEASE_SECONDS, categories: [] });
+    // Claimed by the build first (two first claims at once would race for it), then over two leases long: nobody else takes it.
+    await expect.poll(async () => (await stateOf(exportId)).status, { timeout: 30_000 }).toBe('running');
+    for (let check = 0; check < 9; check += 1) {
+      await delay(LEASE_MS / 4);
       expect(await claimDataExport(database.pool, NOW)).toBeNull();
     }
     slot.resolve();
@@ -166,17 +170,19 @@ describe('F22 review fixes', () => {
     const exportId = await request(accountId);
     const long: DataExportCategory = {
       id: 'long', producer: 'test', file: 'data/long.json', schemaVersion: '1', description: 'A category longer than the lease.', fields: [],
+      // Fast records for over two leases, whatever the pace of the machine.
       async *records() {
-        for (let index = 0; index < 600; index += 1) {
+        const until = Date.now() + 2.25 * LEASE_MS;
+        for (let index = 0; Date.now() < until; index += 1) {
           await delay(3);
           yield { index };
         }
       },
     };
     let finished = false;
-    const running = runDataExports(database, freeSlot, () => NOW, 7, { leaseSeconds: 1, categories: [long] }).finally(() => { finished = true; });
+    const running = runDataExports(database, freeSlot, () => NOW, 7, { leaseSeconds: LEASE_SECONDS, categories: [long] }).finally(() => { finished = true; });
     // The other worker starts trying once the build has claimed the export (two first claims at once would race for it).
-    await expect.poll(async () => (await stateOf(exportId)).status, { timeout: 10_000 }).toBe('running');
+    await expect.poll(async () => (await stateOf(exportId)).status, { timeout: 30_000 }).toBe('running');
     const taken: string[] = [];
     while (!finished) {
       const other = await claimDataExport(database.pool, NOW);
@@ -195,16 +201,18 @@ describe('F22 review fixes', () => {
     const exportId = await request(accountId);
     const slow: DataExportCategory = {
       id: 'slow', producer: 'test', file: 'data/slow.json', schemaVersion: '1', description: 'Records slower than the lease per hundred.', fields: [],
+      // Far fewer than a hundred records per lease, for over two leases.
       async *records() {
-        for (let index = 0; index < 120; index += 1) {
-          await delay(25);
+        const until = Date.now() + 2.25 * LEASE_MS;
+        for (let index = 0; Date.now() < until; index += 1) {
+          await delay(LEASE_MS / 40);
           yield { index };
         }
       },
     };
     let finished = false;
-    const running = runDataExports(database, freeSlot, () => NOW, 7, { leaseSeconds: 1, categories: [slow] }).finally(() => { finished = true; });
-    await expect.poll(async () => (await stateOf(exportId)).status, { timeout: 10_000 }).toBe('running');
+    const running = runDataExports(database, freeSlot, () => NOW, 7, { leaseSeconds: LEASE_SECONDS, categories: [slow] }).finally(() => { finished = true; });
+    await expect.poll(async () => (await stateOf(exportId)).status, { timeout: 30_000 }).toBe('running');
     const taken: string[] = [];
     while (!finished) {
       const other = await claimDataExport(database.pool, NOW);

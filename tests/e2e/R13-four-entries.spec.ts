@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
 import { openTab } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { administeredExerciseId } from '../../packages/testing/src/exercises';
 test.describe.configure({ mode: 'serial' });
 
 let provider: Server;
@@ -187,7 +188,8 @@ let exerciseId = '';
 test('una prova resta aperta sul nodo di partenza', async () => {
   const { workId } = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: `${start}-target`, level: 1 });
   await expect.poll(async () => (await snapshot()).exercisePreparations?.find((entry) => entry.workId === workId)?.status, { timeout: 30_000 }).toBe('admitted');
-  exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: `${start}-target`, level: 1 })).refs.exerciseId!;
+  // With no item ready the receipt only accepts a preparation: wait for the exercise the worker administers.
+  exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: `${start}-target`, level: 1 }, 30_000);
   expect((await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
 });
 
@@ -233,7 +235,7 @@ test('dopo «Torna all’esercizio» la richiesta di aprire lo studio cade: un c
   const screen = screenOf(page);
   const { workId } = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: `${start}-target`, level: 1 });
   await expect.poll(async () => (await snapshot()).exercisePreparations?.find((entry) => entry.workId === workId)?.status, { timeout: 30_000 }).toBe('admitted');
-  const openId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: `${start}-target`, level: 1 })).refs.exerciseId!;
+  const openId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: `${start}-target`, level: 1 }, 30_000);
   const version = (await snapshot()).focus.activationVersion;
 
   await nodeList(page).getByRole('button', { name: `${titles[other]}: disponibile` }).click();

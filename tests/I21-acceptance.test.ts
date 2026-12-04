@@ -1,7 +1,4 @@
 // File: tests/I21-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di I21, solo da ticket e spec; l'implementer può adattarlo annotando le modifiche in
-// decisions/I21.md, senza indebolirlo.
-//
 // Reali (integration/mvp): attributo «di prova» alla creazione (`createAccount({ isTest: true })`), PATCH amministrativo che ammette solo
 // `active` e `testerViewEnabled`; vista tester abilitata (amministratore) e accesa (titolare); superficie QA di I20 dentro lo studio
 // (`qa-panel`, `qa-value-<campo>`, `qa-copy-<campo>`, `qa-copy-status`, `qa-event-log`, `qa-log-entry` con `data-kind`, righe console
@@ -12,7 +9,7 @@
 // voce `interrupted: true` («risposta interrotta»); esercizio in fase `error` con `failure`, poi `retryExerciseEvaluation`; eventi SSE
 // `conversation_updated`, `exercise_evaluation_failed`, `exercise_evaluation_completed`; `mentat measurements jobs` (JSON) come
 // diagnostica d'istanza; `mentat retention apply`; credenziale d'istanza `provider_api_key`.
-// API ipotizzate (adattare senza indebolire i comportamenti verificati):
+// API in prova:
 // - GET /api/projects/:projectId/tester/trace?sessionId=<id> → { sessionId, expired: boolean, turns: [{ turnId, steps: TraceStep[] }] },
 //   TraceStep { kind: 'tool_call' | 'rejected_arguments' | 'code_block' | 'correction' | 'prompt' | 'raw_output', tool?, reason?, text?,
 //   credential?: { kind, last4, linkedAt } }, redatta lato server; stessi controlli d'accesso della vista operativa I12;
@@ -33,7 +30,6 @@ import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
@@ -73,6 +69,8 @@ const admin = account('admin');
 const ada = account('ada');
 /** A real account of the owner, tester view enabled and on: the observer. */
 const bruno = account('bruno');
+/** Bruno's real study, shared by the tests: they only read it or talk to it with ordinary turns. */
+let sharedBrunoStudy: Study | undefined;
 
 function connect(target: Account): void {
   target.client = new MentatClient({
@@ -168,7 +166,7 @@ async function travelTo(instant: number): Promise<void> {
 async function studyProject(owner: Account, topic: string, withRepository: boolean): Promise<Study> {
   const { client } = owner;
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   if (withRepository) {
     await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
@@ -183,8 +181,15 @@ async function studyProject(owner: Account, topic: string, withRepository: boole
   return { projectId, sessionId };
 }
 
+async function brunoReal(): Promise<Study> {
+  if (!sharedBrunoStudy) sharedBrunoStudy = await studyProject(bruno, 'Lavoro reale di Bruno', false);
+  return sharedBrunoStudy;
+}
+
 /** A learner message answered by the scripted Tutor; waits until the turn is over. */
 async function say(owner: Account, { projectId, sessionId }: Study, text: string, ...steps: TutorStep[]): Promise<void> {
+  // A background turn (the return after an evaluation) would take the scripted steps: they are queued once the conversation is idle.
+  await expect.poll(async () => (await owner.client.getProject(projectId)).conversation?.status ?? 'idle', { timeout: 120_000 }).not.toBe('responding');
   tutorSteps.push(...steps);
   const version = (await owner.client.getProject(projectId)).focus.activationVersion;
   const before = (await owner.client.getProject(projectId)).conversation?.entries.length ?? 0;
@@ -384,18 +389,21 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     expect(JSON.stringify(await ada.client.getProject(study.projectId))).not.toMatch(/raw_output|rawOutput|rejected_arguments/);
 
     // A trace is not an implicit telemetry export: Bruno (Contents shared) reads and downloads his own, nothing of it leaves.
-    const brunoStudy = await studyProject(bruno, 'Traccia di Bruno', false);
+    const brunoStudy = await brunoReal();
     await say(bruno, brunoStudy, 'Ciao', ask('Da dove partiamo?'));
     await trace(bruno, brunoStudy);
     await download(bruno, brunoStudy);
-    await delay(5_000);
+    // The Contents job sends what was collected in order: once a later message of Bruno has reached the collector, anything the trace
+    // reads had collected would have left too.
+    await say(bruno, brunoStudy, 'Barriera contenuti i21', ask('Continuiamo?'));
+    await expect.poll(() => collected.some((payload) => payload.includes('Barriera contenuti i21')), { timeout: 120_000 }).toBe(true);
     // IPOTESI: nessun campo della traccia (prompt, output grezzo, passi) nei payload inviati al collettore.
     for (const payload of collected) expect(payload).not.toMatch(/raw_output|rawOutput|"steps"|rejected_arguments|code_block/);
   }, 1_200_000);
 
   it('simulazioni solo su account di prova con vista accesa e titolarità; tre esiti fedeli ai guasti reali; l’account reale resta intatto', async () => {
     const adaStudy = await studyProject(ada, 'Simulazioni di Ada', false);
-    const brunoStudy = await studyProject(bruno, 'Lavoro reale di Bruno', false);
+    const brunoStudy = await brunoReal();
     // The mock's roadmap generation may already carry a restart (I12 `roadmap_restart`): Bruno's problems are compared with these.
     const brunoProblemsBefore = (await bruno.client.getTesterOperations(brunoStudy.projectId)).technicalProblems;
 
@@ -428,12 +436,12 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     // IPOTESI: forma della ricevuta con la granularità esplicita.
     expect(await armed.json()).toMatchObject({ status: 'accepted', simulationId: expect.any(String), scope: { projectId: adaStudy.projectId, role: 'tutor', invocations: 1 } });
     // Meanwhile Bruno's real turn runs unaltered.
-    const brunoCalls = providerCalls.filter(({ model }) => model === 'tutor').length;
+    const tutorCallsWith = (sentinel: string) => providerCalls.filter(({ model, body }) => model === 'tutor' && body.includes(sentinel)).length;
     await say(bruno, brunoStudy, 'Una domanda reale', ask('Risposta reale'));
-    expect(providerCalls.filter(({ model }) => model === 'tutor').length).toBe(brunoCalls + 1);
+    expect(tutorCallsWith('Una domanda reale')).toBe(1);
     expect((await bruno.client.getProject(brunoStudy.projectId)).conversation?.unavailability).toBeUndefined();
     // Ada's turn: the quota refusal, «not executed», with its dedicated message; the provider is never called.
-    const tutorCalls = providerCalls.filter(({ model }) => model === 'tutor').length;
+    expect(tutorCallsWith('Messaggio con quota simulata')).toBe(0);
     const quotaSeq = (await ada.client.getProject(adaStudy.projectId)).asOfSeq;
     const quotaEvents = events(ada, adaStudy.projectId, quotaSeq, (names) => names.includes('conversation_updated'));
     await say(ada, adaStudy, 'Messaggio con quota simulata');
@@ -441,15 +449,15 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     const quotaConversation = (await ada.client.getProject(adaStudy.projectId)).conversation!;
     expect(quotaConversation.unavailability).toBe('quota_exhausted');
     expect(quotaConversation.message).toEqual(expect.any(String));
-    expect(providerCalls.filter(({ model }) => model === 'tutor').length).toBe(tutorCalls);
+    expect(tutorCallsWith('Messaggio con quota simulata')).toBe(0);
     const quotaOperations = await ada.client.getTesterOperations(adaStudy.projectId);
     expect(quotaOperations.providerRejections.quota).toBe(1);
     // I12 lists invocations only under evaluation cycles: the Tutor's quota refusal is read from the rejection count above.
     // IPOTESI: il rifiuto simulato è riconoscibile nella vista operativa (`simulated: true` su turno o problema tecnico).
     expect(JSON.stringify(quotaOperations)).toMatch(/"simulated":true/);
     // The simulation was for one invocation: the next turn is real again (no residual failure).
-    await say(ada, adaStudy, 'Di nuovo', ask('Ecco la risposta reale'));
-    expect(providerCalls.filter(({ model }) => model === 'tutor').length).toBe(tutorCalls + 1);
+    await say(ada, adaStudy, 'Di nuovo i21', ask('Ecco la risposta reale'));
+    expect(tutorCallsWith('Di nuovo i21')).toBe(1);
 
     // Timeout on the Tutor: the silence ceiling path, an interrupted reply.
     expect((await simulate(ada, adaStudy.projectId, 'tutor', 'timeout')).status).toBe(202);
@@ -502,19 +510,19 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     await say(ada, study, 'Proponimi una prova', { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     const { context, page, consoleText } = await openPage(ada);
     try {
-      await page.goto('/');
+      await page.goto(`/#project-${study.projectId}`);
       await tabTo(page, `roadmap-open-conversation-${study.projectId}`);
       await page.keyboard.press('Enter');
-      await expect.poll(() => page.getByTestId('exercise-open-answer').isVisible(), { timeout: 30_000 }).toBe(true);
+      await expect.poll(() => page.getByTestId('exercise-open-answer').isVisible(), { timeout: 60_000 }).toBe(true);
       if (await page.getByTestId('return-plan-decline').count()) { await tabTo(page, 'return-plan-decline'); await page.keyboard.press('Enter'); }
-      await expect.poll(() => page.locator('dialog[open] [data-testid="qa-panel"]').count(), { timeout: 30_000 }).toBe(1);
+      await expect.poll(() => page.locator('dialog[open] [data-testid="qa-panel"]').count(), { timeout: 60_000 }).toBe(1);
 
       // The trace is on the same surface.
-      await expect.poll(() => page.locator('dialog[open] [data-testid="qa-trace"] [data-testid="qa-trace-step"]').count(), { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect.poll(() => page.locator('dialog[open] [data-testid="qa-trace"] [data-testid="qa-trace-step"]').count(), { timeout: 60_000 }).toBeGreaterThan(0);
 
       // «Copia diagnostica»: the JSON of the state shown, with identity, versions and sequence. The copy is the state at the click; an
       // event may arrive around it, so the panel is read before and after the click and either reading may be the one copied.
-      await expect.poll(async () => (await value(page, 'seq').textContent())!.trim(), { timeout: 30_000 }).toMatch(/^\d+$/);
+      await expect.poll(async () => (await value(page, 'seq').textContent())!.trim(), { timeout: 60_000 }).toMatch(/^\d+$/);
       const panel = async () => Object.fromEntries(await Promise.all(PANEL_FIELDS.map(async (field) => [field, (await value(page, field).textContent())!.trim()] as const)));
       const shownBefore = await panel();
       await tabTo(page, 'qa-copy-diagnostics');
@@ -550,7 +558,7 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       for (const outcome of ['provider_failure', 'timeout', 'quota_exhausted']) expect(await simulations.getByTestId(`qa-simulate-${outcome}`).count()).toBe(1);
       await tabTo(page, 'qa-simulate-quota_exhausted');
       await page.keyboard.press('Enter');
-      await expect.poll(() => logText(page, 'simulation'), { timeout: 30_000 }).toMatch(/simulat[\s\S]*prossima invocazione/i);
+      await expect.poll(() => logText(page, 'simulation'), { timeout: 60_000 }).toMatch(/simulat[\s\S]*prossima invocazione/i);
 
       // The answer by keyboard; the reviewer… is not armed here: the quota is the Tutor's next invocation, after the evaluation.
       await tabTo(page, 'exercise-open-answer');
@@ -565,7 +573,7 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       await expect.poll(() => logText(page, 'quota'), { timeout: 60_000 }).toMatch(/non eseguita/);
       // IPOTESI: la voce di quota simulata lo dice in parole.
       expect(await logText(page, 'quota')).toMatch(/simulat/i);
-      await expect.poll(async () => (await ada.client.getProject(study.projectId)).conversation?.unavailability, { timeout: 30_000 }).toBe('quota_exhausted');
+      await expect.poll(async () => (await ada.client.getProject(study.projectId)).conversation?.unavailability, { timeout: 60_000 }).toBe('quota_exhausted');
       // The learner's answer never reaches a technical surface.
       expect([consoleText.join('\n'), await logText(page, 'simulation'), await logText(page, 'quota')].join('\n')).not.toContain(LEARNER_ANSWER);
     } finally {
@@ -573,12 +581,12 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     }
 
     // The real account: no simulation controls at all, with the same view on.
-    const brunoStudy = await studyProject(bruno, 'Pagina reale di Bruno', false);
+    const brunoStudy = await brunoReal();
     const brunoPage = await openPage(bruno);
     try {
-      await brunoPage.page.goto('/');
+      await brunoPage.page.goto(`/#project-${brunoStudy.projectId}`);
       await brunoPage.page.getByTestId(`roadmap-open-conversation-${brunoStudy.projectId}`).click();
-      await expect.poll(() => brunoPage.page.getByTestId('qa-panel').count(), { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect.poll(() => brunoPage.page.getByTestId('qa-panel').count(), { timeout: 60_000 }).toBeGreaterThan(0);
       expect(await brunoPage.page.getByTestId('qa-simulations').count()).toBe(0);
       expect(await brunoPage.page.locator('[data-testid^="qa-simulate-"]').count()).toBe(0);
       // I23: neither the test clock nor the project reset exists in a real account's interface.

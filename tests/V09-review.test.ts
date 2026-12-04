@@ -1,12 +1,11 @@
-// V09 review: a broken evaluation outside a return keeps its target planned; a return's broken sample comes back after the next day;
-// a stop between the graded sample and its fact is completed by the next read of the plan. API, real worker, injected clock.
+// V09 review: a broken evaluation outside a return keeps its target planned. API, real worker, injected clock. (A return's broken
+// sample, and a stop before the distribution fact, are in V09-acceptance.)
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt, ExerciseView } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
-import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type Roadmap = { concepts: { id: string; title: string; prerequisiteIds: string[] }[]; targets: { id: string; conceptId: string }[] };
@@ -19,7 +18,6 @@ type ReviewPlan = {
 };
 type HistoryEvent = { type: string; seq: number; data: Record<string, unknown> };
 type MemoryEntry = { targetId: string; targetRevision: string; memory: { status: string; dueAt?: string | null } };
-type Distribution = { eventId: string; reentryEventId: string; horizonDays: number; days: { planDay: string; targetIds: string[]; estimatedSeconds: number }[]; deferredTargetIds: string[] };
 type Answer = 'right' | 'wrong' | 'half';
 
 const EMAIL = 'v09@example.test';
@@ -29,16 +27,10 @@ const START = Date.parse('2026-11-17T10:00:00.000Z');
 const ITEM_SECONDS = 45;
 const performanceId = crypto.randomUUID();
 
-// Ordinary order f1, o1, p1, r1: the Reviewer-graded sample comes last.
-const ROADMAP_OUTCOMES: Roadmap = {
-  concepts: [
-    { id: 'fails', title: 'Fallimenti', prerequisiteIds: [] }, { id: 'others', title: 'Altro', prerequisiteIds: [] },
-    { id: 'partials', title: 'Parziali', prerequisiteIds: [] }, { id: 'reviewed', title: 'Revisionati', prerequisiteIds: [] },
-  ],
-  targets: [
-    { id: 'f1', conceptId: 'fails' }, { id: 'f2', conceptId: 'fails' }, { id: 'o1', conceptId: 'others' },
-    { id: 'p1', conceptId: 'partials' }, { id: 'p2', conceptId: 'partials' }, { id: 'r1', conceptId: 'reviewed' }, { id: 'r2', conceptId: 'reviewed' },
-  ],
+// One Reviewer-graded target.
+const ROADMAP_REVIEWED: Roadmap = {
+  concepts: [{ id: 'reviewed', title: 'Revisionati', prerequisiteIds: [] }],
+  targets: [{ id: 'r1', conceptId: 'reviewed' }],
 };
 
 let nowMs = START;
@@ -48,9 +40,9 @@ let providerUrl = '';
 let client: MentatClient;
 let cookie = '';
 let generated = 0;
-let roadmap: Roadmap = ROADMAP_OUTCOMES;
-let database: DatabaseConnection | undefined;
-let reviewerFails = false;
+let roadmap: Roadmap = ROADMAP_REVIEWED;
+/** Items whose Reviewer request fails: matched by the item id the prompt carries, so no other request is touched. */
+const brokenItems = new Set<string>();
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -115,7 +107,7 @@ const providerServer = createServer((request, response) => {
       stream(response, input.model, 'submit_exercise_draft', { item: itemFor(preparation.itemId ?? `v09-item-${++generated}`, preparation.targetId ?? 'z1', preparation.targetRevision ?? '1') });
     } else if (input.model === 'solver') {
       stream(response, input.model, 'submit_solver_feedback', { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false });
-    } else if (input.model === 'reviewer' && reviewerFails) {
+    } else if (input.model === 'reviewer' && [...brokenItems].some((itemId) => body.includes(`(${itemId})`))) {
       response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'provider failed' } }));
     } else if (input.model === 'reviewer') {
       stream(response, input.model, name, { criteria: [{ id: 'c1', met: true, quote: 'chiave del cliente' }, { id: 'c2', met: true, quote: 'una sola' }], misconceptions: [], flags: [] });
@@ -130,7 +122,7 @@ const providerServer = createServer((request, response) => {
 async function start(options: Partial<TestEnvironmentOptions> = {}): Promise<void> {
   cookie = '';
   generated = 0;
-  reviewerFails = false;
+  brokenItems.clear();
   nowMs = START;
   environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => new Date(nowMs) }, ...options });
   client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
@@ -171,7 +163,6 @@ async function historyOf(projectId: string): Promise<HistoryEvent[]> {
   }
 }
 
-const distributions = (events: readonly HistoryEvent[]) => events.filter(({ type }) => type === 'review_reentry_distributed').map(({ data }) => data as unknown as Distribution);
 
 async function memoryOf(projectId: string): Promise<{ memory: MemoryEntry[] }> {
   const lastSeq = Math.max(0, ...(await historyOf(projectId)).map(({ seq }) => seq));
@@ -186,7 +177,7 @@ const entryOf = (memory: { memory: MemoryEntry[] }, targetId: string) => memory.
 async function approvedProject(topic: string, structure: Roadmap): Promise<string> {
   roadmap = structure;
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -223,29 +214,13 @@ async function answerExercise(projectId: string, exercise: ExerciseView, answer:
 }
 
 async function passTarget(projectId: string, targetId: string): Promise<void> {
-  const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-  const exerciseId = receipt.refs.exerciseId!;
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
   const evaluated = await answerExercise(projectId, await client.getExercise(projectId, exerciseId), 'right');
   expect(evaluated).toMatchObject({ evidence: { outcome: 'pass' } });
 }
 
-async function openSessionExercise(projectId: string, sessionId: string, known: readonly string[]): Promise<ExerciseView> {
-  let exercise: ExerciseView | undefined;
-  await expect.poll(async () => {
-    exercise = ((await client.getProject(projectId)).exercises ?? [])
-      .find((entry) => entry.sessionId === sessionId && entry.phase === 'awaiting_answer' && !known.includes(entry.exerciseId));
-    return exercise?.phase ?? null;
-  }, { timeout: 60_000 }).toBe('awaiting_answer');
-  return exercise!;
-}
-
-async function nextTrial(projectId: string): Promise<void> {
-  const review = (await client.getProject(projectId)).review!;
-  await client.nextReview(projectId, { commandId: newCommandId(), reviewId: review.reviewId, expectedVersion: review.version });
-}
-
-describe('V09 review: broken evaluations, and a stop before the distribution fact', () => {
+describe('V09 review: a broken evaluation outside a return', () => {
   beforeAll(async () => {
     provider = providerServer;
     provider.listen(0, '127.0.0.1');
@@ -256,8 +231,6 @@ describe('V09 review: broken evaluations, and a stop before the distribution fac
   });
 
   afterEach(async () => {
-    await database?.pool.end();
-    database = undefined;
     await environment?.close();
     environment = undefined;
   }, 60_000);
@@ -273,16 +246,17 @@ describe('V09 review: broken evaluations, and a stop before the distribution fac
   it('a broken evaluation outside a return never takes its target out of the plan: unchanged from before V09', async () => {
     // No return here: the pause is beyond what these ten days measure.
     await start({ limits: { significantPauseHours: 24 * 3650 } });
-    const projectId = await approvedProject('Errori fuori dal rientro', ROADMAP_OUTCOMES);
+    const projectId = await approvedProject('Errori fuori dal rientro', ROADMAP_REVIEWED);
     await client.setReviewDuration({ commandId: newCommandId(), minutes: 10 });
-    for (const { id } of ROADMAP_OUTCOMES.targets) await passTarget(projectId, id);
+    await passTarget(projectId, 'r1');
 
     // A study exercise on r1 whose Reviewer breaks; the learner never asks again.
-    reviewerFails = true;
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'r1', level: 2 });
-    await expect.poll(async () => (await client.getExercise(projectId, receipt.refs.exerciseId!)).phase).toBe('awaiting_answer');
-    await answerExercise(projectId, await client.getExercise(projectId, receipt.refs.exerciseId!), 'right', 'error');
-    reviewerFails = false;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'r1', level: 2 });
+    await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
+    const exercise = await client.getExercise(projectId, exerciseId);
+    brokenItems.add(exercise.item!.itemId);
+    await answerExercise(projectId, exercise, 'right', 'error');
+    brokenItems.clear();
     const memory = await memoryOf(projectId);
 
     await travel(10);
@@ -290,43 +264,5 @@ describe('V09 review: broken evaluations, and a stop before the distribution fac
     expect(plan.reentry).toBeNull();
     expect(planTargets(plan, projectId)).toContain('r1');
     expect(entryOf(await memoryOf(projectId), 'r1')).toEqual(entryOf(memory, 'r1'));
-  }, 900_000);
-
-  it('a return’s broken sample stays out of the next day’s plan and is due again after it; a stop before the fact is completed by the next read', async () => {
-    await start();
-    database = createDatabase(environment!.databaseUrl);
-    const projectId = await approvedProject('Campione in errore', ROADMAP_OUTCOMES);
-    await client.setReviewDuration({ commandId: newCommandId(), minutes: 10 });
-    for (const { id } of ROADMAP_OUTCOMES.targets) await passTarget(projectId, id);
-
-    await travel(10);
-    const plan = await reviewPlan();
-    expect(planTargets(plan, projectId)).toEqual(['f1', 'o1', 'p1', 'r1']);
-    const sessionId = (await client.startReview(projectId, { commandId: newCommandId(), expectedPlanVersion: plan.version })).refs.sessionId!;
-    const seen: string[] = [];
-    for (let index = 0; index < 4; index += 1) {
-      const exercise = await openSessionExercise(projectId, sessionId, seen);
-      seen.push(exercise.exerciseId);
-      reviewerFails = exercise.targetId === 'r1';
-      await answerExercise(projectId, exercise, 'right', reviewerFails ? 'error' : 'evaluated');
-      if (index < 3) await nextTrial(projectId);
-    }
-    reviewerFails = false;
-    await expect.poll(async () => distributions(await historyOf(projectId)).at(-1)?.days.flatMap(({ targetIds }) => targetIds).sort() ?? [], { timeout: 60_000 })
-      .toEqual(['f2', 'p2']);
-    const distribution = distributions(await historyOf(projectId)).at(-1)!;
-
-    // A stop after the evaluation's commit and before its fact: the distribution is stored with the grade, the next read publishes it.
-    await database.pool.query("DELETE FROM project_events WHERE project_id = $1 AND event_type = 'review_reentry_distributed'", [projectId]);
-    await database.pool.query('UPDATE review_reentry_distributions SET facts_published_at = NULL');
-    expect(distributions(await historyOf(projectId))).toEqual([]);
-    await reviewPlan();
-    expect(distributions(await historyOf(projectId)).at(-1)).toEqual(distribution);
-
-    // r1 keeps its recoverable answer through the next day, then is due again like any target.
-    await travel(1);
-    expect(planTargets(await reviewPlan(), projectId)).not.toContain('r1');
-    await travel(1);
-    expect(planTargets(await reviewPlan(), projectId)).toContain('r1');
   }, 900_000);
 });

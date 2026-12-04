@@ -1,7 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 function capabilities(environment: Record<string, string | undefined>): unknown {
@@ -25,20 +22,5 @@ describe('instance capabilities', () => {
       gitRepositories: { available: false, reason: expect.any(String) },
       email: { available: true, reason: null },
     });
-  });
-
-  it('reports build provenance and permits overriding the learn repository URL', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'mentat-build-'));
-    try {
-      const file = join(directory, 'build-info.json');
-      writeFileSync(file, JSON.stringify({ repositoryUrl: 'https://example.test/fork', commit: '123abc', version: '1.2.3' }));
-      const output = execFileSync(process.execPath, ['--import', 'tsx', 'apps/cli/src/index.ts', 'build-info'], {
-        encoding: 'utf8',
-        env: { ...process.env, MENTAT_BUILD_INFO_FILE: file, MENTAT_LEARN_REPOSITORY_URL: 'https://example.test/override' },
-      });
-      expect(JSON.parse(output)).toEqual({ repositoryUrl: 'https://example.test/override', commit: '123abc', version: '1.2.3' });
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
   });
 });

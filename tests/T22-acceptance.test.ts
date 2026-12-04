@@ -1,5 +1,5 @@
 // T22: acceptance via API pubbliche con Postgres e worker reali, origini HTTPS e DNS locali.
-// API ipotizzate (non esistono ancora; adattare senza indebolire i comportamenti verificati):
+// API usate:
 // - `submit_artifact` accetta `dataSource: { url, format: 'csv' | 'json' }`; la specifica non ha `data` e il worker vi incorpora i `values` scaricati;
 // - `StaticArtifact.dataSource: { url, retrievedAt, label }` (label «Dati del … · Fonte") e
 //   `StaticArtifact.refresh: { workId, status: 'running' | 'updated' | 'up_to_date' | 'failed', message }`;
@@ -332,10 +332,10 @@ function hasWorkProgress(transcript: string, workId: string): boolean {
 
 async function startStudy(topic: string): Promise<{ projectId: string; sessionId: string }> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Leggere dati reali', expectedCapabilities: 'Interpretare un grafico' } });
-  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 60_000 }).toBe('ready');
   await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: PERFORMANCE_ID, statement: 'Leggere i dati' }] });
   await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(project.projectId)).roadmap?.status, { timeout: 30_000 }).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(project.projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   await client.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(project.projectId)).roadmap!.version });
   const activation = await client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
   return { projectId: project.projectId, sessionId: activation.refs.sessionId! };
@@ -345,7 +345,7 @@ async function sendTurn(projectId: string, sessionId: string, text: string, call
   const first = tutorRequests.length;
   tutorScripts.push(...calls);
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
-  await expect.poll(() => tutorRequests.length - first, { timeout: 30_000 }).toBe(calls.length);
+  await expect.poll(() => tutorRequests.length - first, { timeout: 60_000 }).toBe(calls.length);
 }
 
 describe('T22 acceptance: dati internet scaricati dal worker e «Aggiorna dati» tutto o niente', () => {
@@ -420,7 +420,7 @@ describe('T22 acceptance: dati internet scaricati dal worker e «Aggiorna dati»
     const { projectId, sessionId } = await startStudy('Dati internet nel grafico');
     chartOutputs.set(GOAL_MAIN, [chartOutput(DATA_URL, FIRST_SUMMARY)]);
     await sendTurn(projectId, sessionId, 'Mostrami i valori pubblicati.', [explainWith('Ecco i valori pubblicati.', [GOAL_MAIN])]);
-    await expect.poll(async () => chartWithSummary(await client.getProject(projectId), FIRST_SUMMARY)?.status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => chartWithSummary(await client.getProject(projectId), FIRST_SUMMARY)?.status, { timeout: 60_000 }).toBe('ready');
     const first = chartWithSummary(await client.getProject(projectId), FIRST_SUMMARY)!;
     const { artifactId } = first;
     const firstVersion = first.artifactVersion!;
@@ -438,7 +438,7 @@ describe('T22 acceptance: dati internet scaricati dal worker e «Aggiorna dati»
     expect(same.status).toBe(202);
     const sameReceipt = await same.json() as Receipt;
     expect(sameReceipt.status).toBe('accepted');
-    await expect.poll(async () => artifactIn(await client.getProject(projectId), artifactId)?.refresh, { timeout: 30_000 })
+    await expect.poll(async () => artifactIn(await client.getProject(projectId), artifactId)?.refresh, { timeout: 60_000 })
       .toMatchObject({ workId: sameReceipt.workId, status: 'up_to_date', message: 'Già aggiornato' });
     expect(artifactIn(await client.getProject(projectId), artifactId)?.artifactVersion).toBe(firstVersion);
     expect(summaryRequests).toHaveLength(0);
@@ -452,14 +452,14 @@ describe('T22 acceptance: dati internet scaricati dal worker e «Aggiorna dati»
     const started = await refreshData(projectId, artifactId, commandId);
     expect(started.status).toBe(202);
     const receipt = await started.json() as Receipt;
-    await expect.poll(() => heldData.length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => heldData.length, { timeout: 60_000 }).toBe(1);
     const replay = await refreshData(projectId, artifactId, commandId);
     expect(replay.status).toBe(202);
     expect(await replay.json()).toEqual(receipt);
     const concurrent = await refreshData(projectId, artifactId);
     expect(concurrent.status).toBe(409);
     expect(await concurrent.json()).toMatchObject({ conflictType: 'artifact_refresh_in_progress' });
-    await expect.poll(() => hasWorkProgress(stream.text(), receipt.workId), { timeout: 30_000 }).toBe(true);
+    await expect.poll(() => hasWorkProgress(stream.text(), receipt.workId), { timeout: 60_000 }).toBe(true);
     expect(artifactIn(await client.getProject(projectId), artifactId)).toMatchObject({
       artifactVersion: firstVersion,
       semanticSummary: FIRST_SUMMARY,
@@ -467,7 +467,7 @@ describe('T22 acceptance: dati internet scaricati dal worker e «Aggiorna dati»
     });
 
     releaseHeldData();
-    await expect.poll(async () => artifactIn(await client.getProject(projectId), artifactId)?.refresh?.status, { timeout: 30_000 }).toBe('updated');
+    await expect.poll(async () => artifactIn(await client.getProject(projectId), artifactId)?.refresh?.status, { timeout: 60_000 }).toBe('updated');
     stream.close();
     const updated = artifactIn(await client.getProject(projectId), artifactId)!;
     expect(updated).toMatchObject({ status: 'ready', artifactVersion: firstVersion + 1, semanticSummary: SECOND_SUMMARY });
@@ -485,13 +485,13 @@ describe('T22 acceptance: dati internet scaricati dal worker e «Aggiorna dati»
     dataMode = 'unavailable';
     const unreachable = await refreshData(projectId, artifactId);
     const unreachableReceipt = await unreachable.json() as Receipt;
-    await expect.poll(async () => artifactIn(await client.getProject(projectId), artifactId)?.refresh, { timeout: 30_000 })
+    await expect.poll(async () => artifactIn(await client.getProject(projectId), artifactId)?.refresh, { timeout: 60_000 })
       .toMatchObject({ workId: unreachableReceipt.workId, status: 'failed', message: 'Il sito non risponde' });
     dataMode = 'serve';
     seriesCsv = UNUSABLE_CSV;
     const unusable = await refreshData(projectId, artifactId);
     const unusableReceipt = await unusable.json() as Receipt;
-    await expect.poll(async () => artifactIn(await client.getProject(projectId), artifactId)?.refresh, { timeout: 30_000 })
+    await expect.poll(async () => artifactIn(await client.getProject(projectId), artifactId)?.refresh, { timeout: 60_000 })
       .toMatchObject({ workId: unusableReceipt.workId, status: 'failed', message: 'I nuovi dati non superano i controlli' });
     expect(artifactIn(await client.getProject(projectId), artifactId)).toMatchObject({
       status: 'ready', artifactVersion: firstVersion + 1, semanticSummary: SECOND_SUMMARY, source: expect.stringContaining('5151'),

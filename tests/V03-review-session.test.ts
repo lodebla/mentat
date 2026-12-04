@@ -1,6 +1,6 @@
 // V03: the learner's daily review plan and the review session it starts, through the public API with a controlled provider and clock.
-// Harness from tests/V02-acceptance.test.ts (L2 recall completion checks, R10 patch flow) with the injected clock of
-// tests/V03-acceptance.test.ts. Past plan days are read from the database: no public read of an earlier day exists.
+// Harness from tests/V02-acceptance.test.ts (L2 recall completion checks, R10 patch flow) with an injected clock.
+// Past plan days are read from the database: no public read of an earlier day exists.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -183,7 +183,7 @@ describe('V03: one daily review plan for the learner and the review session it s
   async function check(projectId: string, sessionId: string, targetId: string): Promise<string> {
     const known = new Set(((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
     await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-    const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId), 'The check was not administered.');
+    const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId && entry.phase === 'awaiting_answer'), 'The check was not administered.', 120_000);
     const exerciseId = shown.exercises!.find((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId)!.exerciseId;
     await answer(projectId, exerciseId, true);
     return exerciseId;

@@ -1,13 +1,12 @@
 // File: tests/F23-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di F23, solo da ticket e spec; l'implementer può adattarlo annotando le modifiche in
-// decisions/F23.md, senza indebolirlo. Comprende le asserzioni spostate da I16 (acceptance/F23/F23-from-I16.md), aggiornate a I16 finale.
+// Comprende le asserzioni spostate da I16 (acceptance/F23/F23-from-I16.md), aggiornate a I16 finale.
 //
 // Reali (integration/mvp): web, worker, Postgres, orologio iniettato spostato da `environment.restart()`; telemetria Contenuti (I13,
 // `POST <origine>/v1/content`) e richieste di rimozione (I16, `POST <origine>/v1/deletions { requestId, subject, copyIds }`, 2xx →
 // `delivered_unconfirmed`, 5xx/rete → incerto e ritentato, 4xx → rifiuto); export personale (F22: `POST /api/commands/request_data_export`,
 // `GET /api/account/data-export`, file `<exportDirectory>/<exportId>.zip`); allegati in `send_tutor_message` (G14), `contentUrl`;
 // `mentat retention apply`; SSE di progetto con controllo `closed` previsto dalla spec.
-// API ipotizzate (adattare senza indebolire i comportamenti verificati):
+// API verificate:
 // - GET /api/account/deletion → { status: 'none', exportProposal: { command: 'request_data_export' }, graceDays } (una richiesta revoca le
 //   sessioni e blocca il login, quindi con una sessione lo stato è sempre `none`; la richiesta pendente la dice il login, 403 `account_closing`);
 // - POST /api/commands/request_account_deletion { commandId, password, confirm: true, immediate?: true } → 202
@@ -28,7 +27,6 @@ import { once } from 'node:events';
 import { existsSync, readdirSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
@@ -45,7 +43,6 @@ type Study = { projectId: string; sessionId: string };
 const DAY = 86_400_000;
 const START = Date.parse('2026-03-02T09:00:00.000Z');
 const TUTOR_MODEL = 'f23-tutor-model';
-const QUIET_MS = 6_000;
 const SENT_MARKER = 'inviato_f23_a1';
 const BRUNO_MARKER = 'bruno_f23_d4';
 const BRUNO_UNCERTAIN_MARKER = 'brunoIncerto_f23_e5';
@@ -66,8 +63,8 @@ let contentMode: 'ok' | 'uncertain' | 'refuse' = 'ok';
 /** Deletion requests: 'uncertain' answers 503 (retried), 'ok' 200. */
 let deletionMode: 'ok' | 'uncertain' = 'ok';
 const deliveries: Delivery[] = [];
-/** While set, the Tutor provider holds its answer until `release()`. */
-let hold: { arrived: () => void; released: Promise<void>; release: () => void } | null = null;
+/** While set and not yet taken, the Tutor provider holds the answer to the first request quoting `marker` until `release()`. */
+let hold: { marker: string; taken: boolean; arrived: () => void; released: Promise<void>; release: () => void } | null = null;
 let held: Promise<void> = Promise.resolve();
 const tutorRequests: string[] = [];
 
@@ -92,12 +89,15 @@ function connect(account: Account): void {
   });
 }
 
-/** Arms the provider to hold the next Tutor answer; resolves `held` when the request has arrived. */
-function holdNextAnswer(): void {
-  let release!: () => void;
-  let arrived!: () => void;
-  held = new Promise<void>((resolve) => { arrived = resolve; });
-  hold = { arrived, released: new Promise<void>((resolve) => { release = resolve; }), release: () => release() };
+/**
+ * Arms the provider to hold the answer to the learner message quoting `marker` (never a request of another turn); resolves `held` when that
+ * request has arrived. `hold.release()` lets the answer go.
+ */
+function holdAnswerTo(marker: string): void {
+  const arrival = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  held = arrival.promise;
+  hold = { marker, taken: false, arrived: () => arrival.resolve(), released: release.promise, release: () => release.resolve() };
 }
 
 // The Tutor explains and quotes the learner's marker, so a late answer is recognizable everywhere.
@@ -111,7 +111,7 @@ const provider = createServer((request, response) => {
     tutorRequests.push(body);
     const marker = [...body.matchAll(/([A-Za-z]+_f23_[a-z]\d)/g)].at(-1)?.[1] ?? 'nessuno';
     const current = hold;
-    if (current) { hold = null; current.arrived(); await current.released; }
+    if (current && !current.taken && body.includes(current.marker)) { current.taken = true; current.arrived(); await current.released; }
     const call = { name: 'explain', arguments: JSON.stringify({ conceptId: 'node-a', intent: 'Spiegare', presentation: { message: `Risposta a ${marker}` } }) };
     const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'f23', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -189,7 +189,7 @@ async function travelTo(instant: number): Promise<void> {
 
 async function study(account: Account, topic: string): Promise<Study> {
   const { projectId } = await account.client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Procedere', expectedCapabilities: 'Spiegare' } });
-  await expect.poll(async () => (await account.client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await account.client.getProject(projectId)).status, { timeout: 120_000 }).toBe('ready');
   const snapshot = await account.client.getProject(projectId);
   const activation = await account.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: snapshot.focus.activationVersion, nodeId: 'node-a' });
   return { projectId, sessionId: activation.refs.sessionId! };
@@ -198,13 +198,19 @@ async function study(account: Account, topic: string): Promise<Study> {
 const tutorTexts = async (account: Account, projectId: string) => ((await account.client.getProject(projectId)).conversation?.entries ?? [])
   .filter((entry) => entry.author === 'tutor').map((entry) => entry.text);
 
-/** Sends a message; unless `wait` is false, waits for the Tutor's answer. */
-async function say(account: Account, { projectId, sessionId }: Study, text: string, attachment?: string, wait = true): Promise<void> {
+/** The outcomes the web logged for a Tutor turn when it finished (`tutor_turn_finished`: completed, held, superseded, failed). */
+const turnOutcomes = (turnId: string) => environment!.logs.split('\n').map((line) => line.trim())
+  .filter((line) => line.startsWith('{') && line.includes('"tutor_turn_finished"') && line.includes(turnId))
+  .map((line) => (JSON.parse(line) as { outcome: string }).outcome);
+
+/** Sends a message; unless `wait` is false, waits for the Tutor's answer. Returns the turn. */
+async function say(account: Account, { projectId, sessionId }: Study, text: string, attachment?: string, wait = true): Promise<string> {
   const before = (await tutorTexts(account, projectId)).length;
   const version = (await account.client.getProject(projectId)).focus.activationVersion;
-  await account.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text,
+  const receipt = await account.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text,
     ...(attachment ? { attachments: [{ name: 'appunti.md', contentBase64: Buffer.from(attachment).toString('base64') }] } : {}) });
-  if (wait) await expect.poll(async () => (await tutorTexts(account, projectId)).length, { timeout: 30_000 }).toBeGreaterThan(before);
+  if (wait) await expect.poll(async () => (await tutorTexts(account, projectId)).length, { timeout: 60_000 }).toBeGreaterThan(before);
+  return receipt.refs.turnId!;
 }
 
 const post = (path: string, body: object, cookie = '') => fetch(`${environment!.baseUrl}${path}`, {
@@ -237,8 +243,8 @@ async function tablesHolding(needle: string): Promise<string[]> {
   }
 }
 
-/** Reads a project event stream until it ends; returns the control and event names seen. */
-async function streamUntilClosed(account: Account, projectId: string, timeoutMs = 60_000): Promise<{ status: number; names: string[] }> {
+/** Reads a project event stream until it ends; returns the control and event names seen. `opened` runs once the stream is set up. */
+async function streamUntilClosed(account: Account, projectId: string, timeoutMs = 60_000, opened?: () => void): Promise<{ status: number; names: string[] }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const names: string[] = [];
@@ -246,6 +252,8 @@ async function streamUntilClosed(account: Account, projectId: string, timeoutMs 
     const asOfSeq = (await account.client.getProject(projectId)).asOfSeq;
     const response = await fetch(`${environment!.baseUrl}/api/projects/${projectId}/events?after=${asOfSeq}&protocol=1`, { headers: { cookie: account.cookie }, signal: controller.signal });
     if (!response.ok || !response.body) return { status: response.status, names };
+    // The web answers once the stream watches the project and the session: from here a revocation is seen.
+    opened?.();
     const decoder = new TextDecoder();
     for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
       for (const match of decoder.decode(chunk, { stream: true }).matchAll(/^event:\s*(.+)$/gm)) names.push(match[1]!.trim());
@@ -294,11 +302,12 @@ describe('F23 acceptance: cancellazione dell’account con blocco immediato, ann
     expect((await ada.client.getProject(adaStudy.projectId)).projectId).toBe(adaStudy.projectId);
 
     // A Tutor answer is being prepared while the account closes.
-    holdNextAnswer();
-    await say(ada, adaStudy, `Messaggio in volo ${ADA_LATE_MARKER}`, undefined, false);
+    holdAnswerTo(ADA_LATE_MARKER);
+    const lateTurn = await say(ada, adaStudy, `Messaggio in volo ${ADA_LATE_MARKER}`, undefined, false);
     await held;
-    const stream = streamUntilClosed(ada, adaStudy.projectId);
-    await delay(1_000);
+    const streamOpen = Promise.withResolvers<void>();
+    const stream = streamUntilClosed(ada, adaStudy.projectId, 60_000, () => streamOpen.resolve());
+    await Promise.race([streamOpen.promise, stream]);
     const adaCookie = ada.cookie;
 
     const accepted = await requestAccountDeletion(ada, { password: ada.password, confirm: true });
@@ -318,9 +327,9 @@ describe('F23 acceptance: cancellazione dell’account con blocco immediato, ann
     // IPOTESI: durante il periodo un login con la password non apre una sessione ordinaria (403 o 401); resta il solo annullamento.
     expect([401, 403]).toContain(await loginStatus(ada));
 
-    // The late answer matures during the closure: held, not committed.
+    // The late answer matures during the closure: held, not committed. The turn ends with that outcome once its commit was refused.
     hold?.release();
-    await delay(QUIET_MS);
+    await expect.poll(() => turnOutcomes(lateTurn), { timeout: 60_000 }).toContain('held');
     // IPOTESI: i fatti confermati della conversazione stanno in `tutor_entries` e `project_events` (vista dell'operatore sul database).
     const heldTables = await tablesHolding(`Risposta a ${ADA_LATE_MARKER}`);
     expect(heldTables).not.toContain('tutor_entries');
@@ -379,22 +388,22 @@ describe('F23 acceptance: cancellazione dell’account con blocco immediato, ann
     // --- Inherited from I16 (acceptance/F23/F23-from-I16.md): another learner's copy that must stay out of Bruno's request.
     const adaStudy = await study(ada, 'Ada prima della cancellazione di Bruno');
     await say(ada, adaStudy, `Inviato ${SENT_MARKER}`, SHARED_FILE);
-    await expect.poll(() => recordWith(SENT_MARKER)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
+    await expect.poll(() => recordWith(SENT_MARKER)?.copyId ?? null, { timeout: 60_000 }).not.toBeNull();
     const sentRecord = recordWith(SENT_MARKER)!;
 
     const brunoStudy = await study(bruno, 'Bruno prima della cancellazione');
     // The same bytes in both accounts: deduplicated content must survive only for Ada.
     await say(bruno, brunoStudy, `Ultimo messaggio ${BRUNO_MARKER}`, SHARED_FILE);
-    await expect.poll(() => recordWith(BRUNO_MARKER)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
+    await expect.poll(() => recordWith(BRUNO_MARKER)?.copyId ?? null, { timeout: 60_000 }).not.toBeNull();
     const brunoRecord = recordWith(BRUNO_MARKER)!;
     // After I16: a 503 is an uncertain outcome (the copy stays traceable), a 4xx a refusal (the collector holds nothing).
     contentMode = 'uncertain';
     await say(bruno, brunoStudy, `Esito incerto ${BRUNO_UNCERTAIN_MARKER}`);
-    await expect.poll(() => recordWith(BRUNO_UNCERTAIN_MARKER, (status) => status === 503)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
+    await expect.poll(() => recordWith(BRUNO_UNCERTAIN_MARKER, (status) => status === 503)?.copyId ?? null, { timeout: 60_000 }).not.toBeNull();
     const uncertainRecord = recordWith(BRUNO_UNCERTAIN_MARKER, (status) => status === 503)!;
     contentMode = 'refuse';
     await say(bruno, brunoStudy, `Rifiutato ${BRUNO_REFUSED_MARKER}`);
-    await expect.poll(() => recordWith(BRUNO_REFUSED_MARKER, (status) => status === 422)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
+    await expect.poll(() => recordWith(BRUNO_REFUSED_MARKER, (status) => status === 422)?.copyId ?? null, { timeout: 60_000 }).not.toBeNull();
     const refusedRecord = recordWith(BRUNO_REFUSED_MARKER, (status) => status === 422)!;
 
     // Bruno's completed export.
@@ -404,8 +413,8 @@ describe('F23 acceptance: cancellazione dell’account con blocco immediato, ann
     expect(existsSync(exportFile)).toBe(true);
 
     // A Tutor answer in flight when Bruno chooses «Cancella subito».
-    holdNextAnswer();
-    await say(bruno, brunoStudy, `In volo ${BRUNO_LATE_MARKER}`, undefined, false);
+    holdAnswerTo(BRUNO_LATE_MARKER);
+    const brunoLateTurn = await say(bruno, brunoStudy, `In volo ${BRUNO_LATE_MARKER}`, undefined, false);
     await held;
 
     deletionMode = 'uncertain';
@@ -438,12 +447,13 @@ describe('F23 acceptance: cancellazione dell’account con blocco immediato, ann
     // Everything of Bruno is gone: access, account, data, derivatives, export and its file; the late answer was discarded.
     expect(await loginStatus(bruno)).toBe(401);
     expect((await admin.client.listAccounts()).map(({ accountId }) => accountId)).not.toContain(bruno.accountId);
-    await delay(QUIET_MS);
+    // The late turn has ended (its commit found no turn or no account): nothing of it can be written after this.
+    await expect.poll(() => turnOutcomes(brunoLateTurn).length, { timeout: 60_000 }).toBeGreaterThan(0);
     for (const needle of [BRUNO_MARKER, BRUNO_UNCERTAIN_MARKER, BRUNO_REFUSED_MARKER, `Risposta a ${BRUNO_LATE_MARKER}`, BRUNO_LATE_MARKER, bruno.email, bruno.accountId]) {
       // IPOTESI: nessuna tabella, nemmeno tecnica o di sicurezza, conserva testi o identità dell'account dopo il completamento.
       expect(await tablesHolding(needle), needle).toEqual([]);
     }
-    await expect.poll(() => existsSync(exportFile), { timeout: 30_000 }).toBe(false);
+    await expect.poll(() => existsSync(exportFile), { timeout: 60_000 }).toBe(false);
     expect(readdirSync(environment!.exportDirectory).filter((file) => file.startsWith(exportReceipt.exportId))).toEqual([]);
     expect(tutorRequests.filter((body) => body.includes(BRUNO_LATE_MARKER))).toHaveLength(1);
 

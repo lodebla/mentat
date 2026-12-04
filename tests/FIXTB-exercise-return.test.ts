@@ -40,11 +40,22 @@ function itemFor(level: number, itemId: string): object {
 const openAnswer = 'Le righe di sinistra restano e i NULL riempiono la destra.';
 const partialVerdict = { criteria: [{ id: 'c1', met: true, quote: 'Le righe di sinistra restano' }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
 
-const tutorScript: { name: string; args: object }[] = [];
+type TutorAction = { name: string; args: object };
+/**
+ * Each test's project carries a tag in its goal, which every Tutor request repeats in its context: scripted answers, provider faults,
+ * the gate and the counted requests belong to the project of the request, so a late turn of another test's project consumes nothing.
+ */
+const tutorScripts = new Map<string, TutorAction[]>();
+/** One entry per Tutor invocation of the tagged project, consumed in order: an HTTP status the provider fails with. */
+const tutorFaults = new Map<string, number[]>();
 const tutorRequests: string[] = [];
+const requestsOf = (tag: string) => tutorRequests.filter((body) => body.includes(tag));
+const tagOf = (body: string) => [...tutorScripts.keys()].find((tag) => body.includes(tag));
 const reviewerInputs: string[] = [];
 const draftRequests: string[] = [];
 let tutorGate: PromiseWithResolvers<void> | undefined;
+/** The project whose Tutor requests the gate holds. */
+let gatedTag = '';
 let generatorGate: PromiseWithResolvers<void> | undefined;
 let generatorMode: 'valid' | 'invalid' = 'valid';
 let reviewerFailures = 0;
@@ -53,10 +64,8 @@ const exerciseAction = (level: 1 | 2 | 3, message: string) => ({ name: 'exercise
 const explainAction = (message: string) => ({ name: 'explain', args: { conceptId: 'joins', intent: 'Commentare', presentation: { message } } });
 
 const file = (name: string, content: string) => ({ name, contentBase64: Buffer.from(content).toString('base64') });
-/** One entry per Tutor invocation, consumed in order: an HTTP status the provider fails with. */
-const tutorFaults: number[] = [];
 
-async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 60_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < deadline) {
@@ -95,13 +104,14 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
         };
         else if (input.model === 'tutor') {
           tutorRequests.push(body);
-          const fault = tutorFaults.shift();
+          const tag = tagOf(body);
+          const fault = tag === undefined ? undefined : tutorFaults.get(tag)?.shift();
           if (fault) {
             response.writeHead(fault, { 'content-type': 'application/json' });
             response.end(JSON.stringify({ error: { message: 'controlled failure' } }));
             return;
           }
-          const next = tutorScript.shift() ?? explainAction('Commento del Tutor.');
+          const next = (tag === undefined ? undefined : tutorScripts.get(tag)?.shift()) ?? explainAction('Commento del Tutor.');
           name = next.name;
           output = next.args;
         } else if (name === 'submit_exercise_draft') {
@@ -120,7 +130,7 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
           }
           output = verdict;
         } else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: (JSON.parse(text) as { draft: object }).draft };
-        if (input.model === 'tutor' && tutorGate) await tutorGate.promise;
+        if (input.model === 'tutor' && tutorGate && body.includes(gatedTag)) await tutorGate.promise;
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
         response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
         response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
@@ -150,15 +160,20 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     if (server) { const closed = once(server, 'close'); server.close(); await closed; }
   }, 60_000);
 
-  async function tutorStudy(topic: string): Promise<{ id: string; sessionId: string; activationVersion: number }> {
+  let studies = 0;
+  async function tutorStudy(topic: string): Promise<{ id: string; sessionId: string; activationVersion: number; tag: string; script: TutorAction[]; faults: number[] }> {
     generatorMode = 'valid';
     tutorGate?.resolve();
     generatorGate?.resolve();
     tutorGate = undefined;
     generatorGate = undefined;
-    tutorScript.length = 0;
     reviewerFailures = 0;
-    const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
+    const tag = `[fixtb-return-project-${++studies}]`;
+    const script: TutorAction[] = [];
+    const faults: number[] = [];
+    tutorScripts.set(tag, script);
+    tutorFaults.set(tag, faults);
+    const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: `Join ${tag}`, expectedCapabilities: 'Query' } });
     const id = project.projectId;
     await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project missing.');
     await client.confirmPerformances(id, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
@@ -168,7 +183,7 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.', 90_000);
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const focus = (await client.getProject(id)).focus;
-    return { id, sessionId: focus.activeSessionId!, activationVersion: focus.activationVersion };
+    return { id, sessionId: focus.activeSessionId!, activationVersion: focus.activationVersion, tag, script, faults };
   }
 
   const conversationText = async (id: string) => JSON.stringify((await client.getProject(id)).conversation);
@@ -177,13 +192,13 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
   const openAnswerFor = { kind: 'answer', response: { type: 'open_short', text: openAnswer } } as const;
 
   it('erases with the session the attachment of a message that the return turn took over', async () => {
-    const { id, sessionId, activationVersion } = await tutorStudy('Allegati al ritorno');
+    const { id, sessionId, activationVersion, tag, script } = await tutorStudy('Allegati al ritorno');
     const marker = 'allegato_di_ritorno_9c41';
-    const before = tutorRequests.length;
-    tutorScript.push(exerciseAction(1, 'Una prova a risposta chiusa.'));
+    script.push(exerciseAction(1, 'Una prova a risposta chiusa.'));
     tutorGate = Promise.withResolvers<void>();
+    gatedTag = tag;
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(1);
     // Written while the exercise is being introduced: held until the outcome, then owned by the return turn.
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Appunti durante la prova', attachments: [file('ritorno.txt', marker)] });
     tutorGate.resolve();
@@ -192,9 +207,9 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     const exercise = administered.exercises![0]!;
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: closedAnswer });
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
-    expect(tutorRequests.at(-1)).toContain('Appunti durante la prova');
-    await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 40_000 }).toBe('idle');
+    await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(2);
+    expect(requestsOf(tag).at(-1)).toContain('Appunti durante la prova');
+    await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 60_000 }).toBe('idle');
     const attachment = (await client.getProject(id)).attachments?.find((entry) => entry.name === 'ritorno.txt');
     expect(attachment).toBeDefined();
 
@@ -208,41 +223,41 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
   }, 240_000);
 
   it('commits a retried evaluation while the Tutor still answers the failure, then comments the outcome once that turn is over', async () => {
-    const { id, sessionId, activationVersion } = await tutorStudy('Ritorno con turno attivo');
-    const before = tutorRequests.length;
-    tutorScript.push(exerciseAction(2, 'Proviamo con una domanda aperta.'), explainAction('La valutazione non è riuscita: nessun voto.'), explainAction('Hai colto la conservazione delle righe.'));
+    const { id, sessionId, activationVersion, tag, script } = await tutorStudy('Ritorno con turno attivo');
+    script.push(exerciseAction(2, 'Proviamo con una domanda aperta.'), explainAction('La valutazione non è riuscita: nessun voto.'), explainAction('Hai colto la conservazione delle righe.'));
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Open exercise missing.');
     const exercise = administered.exercises![0]!;
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(1);
 
     reviewerFailures = 2;
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: openAnswerFor });
     // The Tutor is held while it writes the message about the failure.
     tutorGate = Promise.withResolvers<void>();
+    gatedTag = tag;
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
-    await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'error', 'Technical failure missing.');
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
+    await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'error', 'Technical failure missing.', 60_000);
+    await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(2);
 
     // The learner retries at once and the evaluation ends before the Tutor has finished: it must still be committed.
     verdict = partialVerdict;
     await client.retryExerciseEvaluation(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId });
-    const evaluated = await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'evaluated', 'The retried evaluation was not committed.', 40_000);
+    const evaluated = await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'evaluated', 'The retried evaluation was not committed.', 60_000);
     expect(evaluated).toMatchObject({ evidence: { outcome: 'partial' } });
     tutorGate.resolve();
     tutorGate = undefined;
     // The outcome is commented by one Tutor turn that starts after the one that was answering.
-    await expect.poll(() => tutorRequests.length - before, { timeout: 40_000 }).toBe(3);
-    expect(userPart(tutorRequests.at(-1)!)).toMatch(/tipo\W+esito_esercizio/);
-    await eventually(() => conversationText(id), (text) => text.includes('Hai colto la conservazione delle righe.'), 'Outcome comment missing.');
-    await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 40_000 }).toBe('idle');
-    await delay(1_500);
-    expect(tutorRequests.length - before).toBe(3);
+    await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(3);
+    expect(userPart(requestsOf(tag).at(-1)!)).toMatch(/tipo\W+esito_esercizio/);
+    await eventually(() => conversationText(id), (text) => text.includes('Hai colto la conservazione delle righe.'), 'Outcome comment missing.', 60_000);
+    await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 60_000 }).toBe('idle');
+    // A return turn is stored with the end of the turn it waited for: once the conversation is idle, no further turn is pending.
+    expect(requestsOf(tag)).toHaveLength(3);
   }, 240_000);
 
   it.each(['valid', 'invalid'] as const)('keeps no learner command as the cause of a preparation started by a return turn (generation %s)', async (mode) => {
-    const { id, sessionId, activationVersion } = await tutorStudy(`Causazione ${mode}`);
-    tutorScript.push(exerciseAction(1, 'Una prova a risposta chiusa.'), exerciseAction(3, 'Ora una prova più impegnativa.'), explainAction('Proseguiamo.'), explainAction('Ancora un passo.'));
+    const { id, sessionId, activationVersion, script } = await tutorStudy(`Causazione ${mode}`);
+    script.push(exerciseAction(1, 'Una prova a risposta chiusa.'), exerciseAction(3, 'Ora una prova più impegnativa.'), explainAction('Proseguiamo.'), explainAction('Ancora un passo.'));
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Closed exercise missing.');
     const exercise = administered.exercises![0]!;
@@ -262,27 +277,26 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
   }, 240_000);
 
   it.each(['failure', 'outcome'] as const)('keeps the %s fact when the failed return turn is retried explicitly', async (kind) => {
-    const { id, sessionId, activationVersion } = await tutorStudy(`Riprova del ritorno ${kind}`);
-    const before = tutorRequests.length;
-    tutorScript.push(exerciseAction(kind === 'failure' ? 2 : 1, 'Ecco la prova.'), explainAction('Eccomi, dopo il guasto.'));
+    const { id, sessionId, activationVersion, tag, script, faults } = await tutorStudy(`Riprova del ritorno ${kind}`);
+    script.push(exerciseAction(kind === 'failure' ? 2 : 1, 'Ecco la prova.'), explainAction('Eccomi, dopo il guasto.'));
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.');
     const exercise = administered.exercises![0]!;
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(1);
 
     // The Tutor's comment on the return fails (credential rejected): the learner presses «Riprova».
-    tutorFaults.push(401);
+    faults.push(401);
     if (kind === 'failure') reviewerFailures = 2;
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: kind === 'failure' ? openAnswerFor : closedAnswer });
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
-    await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 40_000 }).toBe('failed');
-    expect(tutorRequests.length - before).toBe(2);
+    await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 60_000 }).toBe('failed');
+    expect(requestsOf(tag)).toHaveLength(2);
 
     await client.retryTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(3);
-    const retried = userPart(tutorRequests.at(-1)!);
+    await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(3);
+    const retried = userPart(requestsOf(tag).at(-1)!);
     expect(retried).toMatch(kind === 'failure' ? /tipo\W+valutazione_non_riuscita/ : /tipo\W+esito_esercizio/);
     if (kind === 'failure') expect(retried).not.toContain(openAnswer);
-    await eventually(() => conversationText(id), (text) => text.includes('Eccomi, dopo il guasto.'), 'Retried comment missing.');
+    await eventually(() => conversationText(id), (text) => text.includes('Eccomi, dopo il guasto.'), 'Retried comment missing.', 60_000);
   }, 240_000);
 });

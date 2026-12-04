@@ -68,7 +68,7 @@ async function waitForEvent(projectId: string, after: number, name: string): Pro
 
 async function createReadyProject(topic: string): Promise<string> {
   const creation = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Replicas', expectedCapabilities: 'Reason about lag' } });
-  await expect.poll(async () => (await client.getProject(creation.projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(creation.projectId)).status, { timeout: 120_000 }).toBe('ready');
   return creation.projectId;
 }
 
@@ -120,7 +120,7 @@ describe('T03: read budget, technical timings, isolation', () => {
   it('allows fifteen reads in a project with an imported repository and rejects the sixteenth', async () => {
     const projectId = await createReadyProject('Repository reads');
     await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 120_000 }).toBe('completed');
     const sessionId = await activate(projectId);
     const firstRequest = requests.length;
     for (let i = 0; i < 16; i++) scripts.push([read]);
@@ -138,7 +138,7 @@ describe('T03: read budget, technical timings, isolation', () => {
   it('keeps the ordinary limit of five reads when the repository import did not produce a snapshot', async () => {
     const projectId = await createReadyProject('Failed repository');
     await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:missing' });
-    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('failed');
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 120_000 }).toBe('failed');
     const sessionId = await activate(projectId);
     const firstRequest = requests.length;
     for (let i = 0; i < 6; i++) scripts.push([read]);
@@ -148,6 +148,8 @@ describe('T03: read budget, technical timings, isolation', () => {
     expect((await client.getProject(projectId)).conversation?.reads).toEqual([expect.objectContaining({ sources: Array.from({ length: 5 }, () => 'node-a') })]);
     expect(requests.slice(firstRequest)).toHaveLength(7);
     expect(requests[firstRequest + 6]).toContain('5 letture');
+    // The sixth read is refused but the correction that follows is still accepted.
+    expect((await client.getProject(projectId)).conversation?.entries.at(-1)).toEqual(expect.objectContaining({ author: 'tutor', action: 'ask' }));
   }, 120_000);
 
   it('logs first-token and end-of-turn timings without learner text', async () => {
@@ -159,7 +161,7 @@ describe('T03: read budget, technical timings, isolation', () => {
     await waitForEvent(projectId, receipt.seq, 'conversation_updated');
     const finished = async () => environment.logs.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('{') && line.includes(receipt.refs.turnId!))
       .map((line) => JSON.parse(line) as Record<string, unknown>);
-    await expect.poll(finished, { timeout: 10_000 }).toEqual([expect.objectContaining({ event: 'tutor_turn_finished', outcome: 'completed', modelConfigId: expect.any(String), firstTokenMs: expect.any(Number), turnMs: expect.any(Number) })]);
+    await expect.poll(finished, { timeout: 60_000 }).toEqual([expect.objectContaining({ event: 'tutor_turn_finished', outcome: 'completed', modelConfigId: expect.any(String), firstTokenMs: expect.any(Number), turnMs: expect.any(Number) })]);
     const [entry] = await finished();
     expect(entry!.turnMs as number).toBeGreaterThanOrEqual(entry!.firstTokenMs as number);
     expect(environment.logs).not.toContain(secret);
@@ -174,10 +176,11 @@ describe('T03: read budget, technical timings, isolation', () => {
     scripts.push([], [ask, { name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: { message: 'Non deve comparire.' } } }], [{ name: 'exercise', args: { conceptId: 'node-a' } }]);
     const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Prova' });
     await waitForEvent(projectId, receipt.seq, 'conversation_updated');
-    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 10_000 }).toBe('failed');
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('failed');
     const after = await client.getProject(projectId);
     expect(after.conversation?.entries.map((entry) => [entry.author, entry.text])).toEqual([['learner', 'Prova']]);
     expect(JSON.stringify(after)).not.toContain('Non deve comparire.');
+    expect(JSON.stringify(after.conversation)).toContain('Il Tutor non è riuscito a rispondere');
     // Apart from the conversation and the snapshot cursor, the project is unchanged.
     expect(after).toEqual({ ...before, conversation: after.conversation, asOfSeq: after.asOfSeq });
     const history = await client.getProjectEventHistory(projectId, undefined, 100);

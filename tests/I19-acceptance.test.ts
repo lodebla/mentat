@@ -1,11 +1,8 @@
 // File: tests/I19-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di I19, solo dal ticket e dalla spec Iterazione; l'implementer può adattarlo
-// annotando le modifiche in decisions/I19.md, senza indebolirlo.
-//
 // Reali (integration/mvp): vista tester abilitata dall'amministratore e accesa dal titolare (`updateAccount`, `setTesterView`);
 // GET /api/projects/:id/tester/elo (`administrations[].itemDifficulty.estimate`); GET /api/projects/:id/memory?atSeq= (istantanee);
 // GET /api/review-plan, `set_review_duration`; patch della roadmap con `same_objective` (nuova revisione del target).
-// API ipotizzate (adattare senza indebolire i comportamenti verificati):
+// API in prova:
 // - GET /api/projects/:id/tester/memory (solo titolare, vista abilitata e accesa) →
 //   { labels: { fsrsStatus, fsrsDueAt, plannedFor, exerciseEloDifficulty, memoryFsrsDifficulty, perceivedDifficulty },
 //     targets: [{ targetId, targetRevision,
@@ -32,7 +29,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createDatabase } from '../packages/db/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type HistoryEvent = { type: string; seq: number; data: Record<string, unknown> };
@@ -196,7 +193,7 @@ const viewTarget = (view: TesterMemory, targetId: string) => view.targets.find((
 
 async function approvedProject(): Promise<string> {
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic: TOPIC, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -215,8 +212,7 @@ async function waitAdmitted(projectId: string, targetIds: readonly string[]): Pr
 }
 
 async function administer(projectId: string, targetId: string): Promise<string> {
-  const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-  const exerciseId = receipt.refs.exerciseId!;
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   return exerciseId;
 }
@@ -403,7 +399,7 @@ describe('I19 acceptance: memoria e piano distinti nella vista tester, tre diffi
       const separator = cookie.indexOf('=');
       await context.addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: environment!.baseUrl! }]);
       const page = await context.newPage();
-      await page.goto('/');
+      await page.goto(`/#project-${projectId}`);
       const panel = page.getByTestId(`tester-memory-${projectId}`);
       await panel.waitFor({ timeout: 60_000 });
       // As the operations panel (I12, F3): the view reads the whole history only when the tester asks for it.

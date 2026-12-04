@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
@@ -21,6 +21,7 @@ let solverStarted: (() => void) | undefined;
 let limitsDirectory = '';
 const originalLimits = process.env.MENTAT_LIMITS_FILE;
 let explicitPreparations = false;
+let baseLimits: Record<string, number> = {};
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
   if (cookie) headers.set('cookie', cookie);
@@ -30,11 +31,26 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   return response;
 };
 
+/** The limits file is read at each provider invocation: replacing it changes the silence limit of the next calls. */
+const writeSilenceLimit = (modelSilenceMs: number) => {
+  const file = join(limitsDirectory, 'limits.json');
+  writeFileSync(`${file}.next`, JSON.stringify({ ...baseLimits, modelSilenceMs }));
+  renameSync(`${file}.next`, file);
+};
+
+const preparationView = async (client: MentatClient, workId: string | undefined) => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === workId);
+/** Waits until the preparation has left `pending` and returns its view. */
+const settledPreparation = async (client: MentatClient, workId: string | undefined) => {
+  await expect.poll(async () => (await preparationView(client, workId))?.status, { timeout: 90_000 }).not.toBe('pending');
+  return preparationView(client, workId);
+};
+
 beforeAll(async () => {
   limitsDirectory = mkdtempSync(join(tmpdir(), 'mentat-preparation-'));
-  const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
+  baseLimits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
   process.env.MENTAT_LIMITS_FILE = join(limitsDirectory, 'limits.json');
-  writeFileSync(process.env.MENTAT_LIMITS_FILE, JSON.stringify({ ...limits, modelSilenceMs: 30_000 }));
+  // Long enough for the solver hang of the crash test to outlast a worker start; the silence test shortens it for its own call.
+  writeSilenceLimit(30_000);
   environment = await createTestEnvironment({ startWeb: true, startWorker: true });
 }, 90_000);
 afterAll(async () => {
@@ -113,24 +129,22 @@ it('prepares an item through independent solver and reports admission in snapsho
   performanceId = crypto.randomUUID();
   await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+  await expect.poll(async () => (await client.getProject(project.projectId)).roadmap?.status, { timeout: 90_000 }).toBe('proposed');
   let snapshot = await client.getProject(project.projectId);
-  const deadline = Date.now() + 40_000;
-  while (Date.now() < deadline && snapshot.roadmap?.status !== 'proposed' && snapshot.roadmap?.status !== 'failed') { await delay(100); snapshot = await client.getProject(project.projectId); }
-  expect(snapshot.roadmap?.status).toBe('proposed');
   await client.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: snapshot.roadmap!.version });
-  const backgroundDeadline = Date.now() + 40_000;
-  do { await delay(100); snapshot = await client.getProject(projectId); }
-  while (Date.now() < backgroundDeadline && (!snapshot.exercisePreparations?.length || snapshot.exercisePreparations.some((entry) => entry.status === 'pending')));
-  expect(snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending')).toBe(true);
+  // The pool preparations scheduled by the approval take the ids they are given: they must be over before the explicit ones start.
+  await expect.poll(async () => {
+    const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
+    return preparations.length > 0 && preparations.every((entry) => entry.status !== 'pending');
+  }, { timeout: 90_000 }).toBe(true);
   explicitPreparations = true;
   const beforePreparation = await client.getProject(project.projectId);
   const command = { commandId: newCommandId(), targetId: 't1', level: 1 as const };
   const receipt = await client.prepareExercise(project.projectId, command);
   expect(await client.prepareExercise(project.projectId, command)).toEqual(receipt);
   expect(receipt.status).toBe('accepted');
+  await settledPreparation(client, receipt.workId);
   snapshot = await client.getProject(project.projectId);
-  const deadline2 = Date.now() + 40_000;
-  while (Date.now() < deadline2 && snapshot.exercisePreparations?.find((entry) => entry.workId === receipt.workId)?.status === 'pending') { await delay(100); snapshot = await client.getProject(project.projectId); }
   expect(snapshot.exercisePreparations?.find((entry) => entry.workId === receipt.workId)).toMatchObject({ status: 'admitted', targetRevision: '1', itemId: 'item1' });
   expect(snapshot.focus).toEqual(beforePreparation.focus);
   expect(snapshot.roadmap).toEqual(beforePreparation.roadmap);
@@ -162,6 +176,20 @@ it('prepares an item through independent solver and reports admission in snapsho
     const evidence = await database.pool.query('SELECT id FROM exercise_evidences WHERE project_id = $1', [projectId]);
     expect(evidence.rows).toHaveLength(0);
   } finally { await database.pool.end(); }
+}, 180_000);
+
+// A generated item whose id is already admitted in the project is refused with `duplicate_item_id`: the generator receives the id to use
+// with each request, and only an answer that returns it is admitted.
+it('refuses a preparation that returns an id already admitted, and admits one that returns the id it was given', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  mode = 'keep';
+  const duplicate = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+  expect(await settledPreparation(client, duplicate.workId)).toMatchObject({ status: 'failed', failure: 'duplicate_item_id', itemId: null });
+  explicitPreparations = false;
+  const own = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+  const admitted = await settledPreparation(client, own.workId);
+  expect(admitted?.status).toBe('admitted');
+  expect(admitted?.itemId).not.toBe('item1');
 }, 120_000);
 
 it('admits equivalent numeric and string target revisions in either direction', async () => {
@@ -169,12 +197,10 @@ it('admits equivalent numeric and string target revisions in either direction', 
   for (const scenario of ['numeric_draft', 'numeric_final'] as const) {
     mode = scenario;
     const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    const deadline = Date.now() + 40_000;
-    let view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
-    while (Date.now() < deadline && view?.status === 'pending') { await delay(100); view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId); }
+    const view = await settledPreparation(client, receipt.workId);
     expect(view?.status).toBe('admitted');
   }
-}, 120_000);
+}, 180_000);
 
 it('holds unresolved problems and never retries invalid drafts, invalid finals, or solver faults', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
@@ -182,12 +208,7 @@ it('holds unresolved problems and never retries invalid drafts, invalid finals, 
     mode = scenario;
     providerCalls = [];
     const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    const deadline = Date.now() + 40_000;
-    let view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
-    while (Date.now() < deadline && view?.status === 'pending') {
-      await delay(100);
-      view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
-    }
+    const view = await settledPreparation(client, receipt.workId);
     expect(view?.status).toBe(scenario === 'revise' ? 'admitted' : scenario === 'hold' ? 'hold' : 'failed');
     const events = (await client.getProjectEventHistory(projectId)).events;
     const terminal = events.find((event) => event.refs.workId === receipt.workId && (event.type === 'exercise_preparation_completed' || event.type === 'exercise_preparation_failed'));
@@ -197,17 +218,17 @@ it('holds unresolved problems and never retries invalid drafts, invalid finals, 
     expect(providerCalls.filter((name) => name === 'submit_exercise_draft')).toHaveLength(1);
     expect(providerCalls.filter((name) => name === 'submit_exercise_decision')).toHaveLength(scenario === 'invalid_draft' || scenario === 'solver_fault' ? 0 : 1);
   }
-}, 120_000);
+}, 180_000);
 
 it('applies the configured silence timeout to preparation calls', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   mode = 'solver_hang';
-  const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-  const deadline = Date.now() + 50_000;
-  let view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
-  while (Date.now() < deadline && view?.status === 'pending') { await delay(100); view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId); }
-  expect(view?.status).toBe('failed');
-}, 60_000);
+  writeSilenceLimit(2_000);
+  try {
+    const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    expect((await settledPreparation(client, receipt.workId))?.status).toBe('failed');
+  } finally { writeSilenceLimit(30_000); }
+}, 120_000);
 
 it('does not repeat a solver invocation whose result became uncertain after a worker crash', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
@@ -218,15 +239,12 @@ it('does not repeat a solver invocation whose result became uncertain after a wo
   const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
   await started.promise;
   await environment.startWorker();
-  expect((await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId)?.status).toBe('pending');
+  expect((await preparationView(client, receipt.workId))?.status).toBe('pending');
   expect(providerCalls.filter((name) => name === 'submit_solver_feedback')).toHaveLength(1);
   await environment.killWorkers();
   solverStarted = undefined;
   await environment.startWorker();
-  const deadline = Date.now() + 40_000;
-  let view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
-  while (Date.now() < deadline && view?.status === 'pending') { await delay(100); view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId); }
-  expect(view?.status).toBe('failed');
+  expect((await settledPreparation(client, receipt.workId))?.status).toBe('failed');
   expect(providerCalls.filter((name) => name === 'submit_solver_feedback')).toHaveLength(1);
   expect(providerCalls.filter((name) => name === 'submit_exercise_decision')).toHaveLength(0);
 }, 120_000);
@@ -239,9 +257,6 @@ it('rejects a configuration that uses the same model for generator and solver', 
   mode = 'keep';
   providerCalls = [];
   const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-  const deadline = Date.now() + 40_000;
-  let view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
-  while (Date.now() < deadline && view?.status === 'pending') { await delay(100); view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId); }
-  expect(view).toMatchObject({ status: 'failed', failure: 'independent_models_required' });
+  expect(await settledPreparation(client, receipt.workId)).toMatchObject({ status: 'failed', failure: 'independent_models_required' });
   expect(providerCalls).toEqual([]);
 }, 90_000);

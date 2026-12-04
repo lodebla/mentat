@@ -1,9 +1,7 @@
 // File: tests/V05-acceptance.test.ts
-// Acceptance test scritto dall’orchestratore PRIMA dell’implementazione di V05.
-// Verifica due scenari learner-facing via API pubblica: la conversazione fra prove non
+// Acceptance test di V05: due scenari learner-facing via API pubblica: la conversazione fra prove non
 // crea prove o risultati; dopo due non-pass, l’offerta apre una spiegazione non valutata
 // prima che il codice presenti la prova prevista.
-// L’implementer può adattare il test senza indebolire il comportamento, annotando le modifiche.
 //
 // Ipotesi adattate al contratto effettivo (V03/V04/E20; modifiche in decisions/V05.md):
 // - il piano è esposto da GET /api/review-plan, con projects[].items[] e sessions[], come in V03/V04;
@@ -21,14 +19,28 @@ import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ExerciseView, ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ScriptedTool = { name: string; args: object };
 type ProviderInput = {
   model: string;
   tools: { function: { name: string } }[];
-  messages: { role: string; content: string | { text?: string }[] }[];
+  messages: { role: string; content?: string | { text?: string }[] | null }[];
 };
+
+/**
+ * The learner message a Tutor turn answers: the last conversation entry of the turn's context (the first user message, JSON between the
+ * untrusted-data markers) when the learner wrote it. A return turn after an evaluation carries `evento` and answers no message, so it
+ * never takes a step scripted for a message. Assistant messages carrying only tool calls have no content.
+ */
+function turnMessage(input: ProviderInput): string {
+  const first = input.messages.find((message) => message.role === 'user')?.content;
+  const raw = typeof first === 'string' ? first : (first ?? []).map((part) => part.text ?? '').join('');
+  const context = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)) as Record<string, unknown>;
+  if ('evento' in context) return '';
+  const last = (context.conversation as { entries?: { author?: string; text?: string }[] } | undefined)?.entries?.at(-1);
+  return last?.author === 'learner' ? last.text ?? '' : '';
+}
 type PreparationRequest = {
   itemId?: string;
   targetId?: string;
@@ -58,7 +70,9 @@ type ReviewPlan = {
 
 const TARGET_IDS = ['t1', 't2'];
 const performanceId = crypto.randomUUID();
-const tutorScript: ScriptedTool[] = [];
+// The scripted steps of a Tutor turn, each for the request that carries the learner message `when`: a background turn (the return turn
+// after an evaluation) never consumes them and answers with the default explain. Only scripted steps are recorded in `tutorToolCalls`.
+const tutorScript: (ScriptedTool & { when: string })[] = [];
 const tutorToolCalls: string[] = [];
 
 let now = new Date('2026-11-17T10:00:00.000Z');
@@ -124,10 +138,12 @@ const provider = createServer((request, response) => {
     let output: unknown;
 
     if (input.model === 'tutor') {
-      const next = tutorScript.shift() ?? tutorExplain();
+      const transcript = turnMessage(input);
+      const index = transcript ? tutorScript.findIndex((step) => transcript.includes(step.when)) : -1;
+      const next = index >= 0 ? tutorScript.splice(index, 1)[0]! : tutorExplain();
       name = next.name;
       output = next.args;
-      tutorToolCalls.push(name);
+      if (index >= 0) tutorToolCalls.push(name);
     } else if (name === 'propose_roadmap') {
       output = {
         version: '1',
@@ -407,7 +423,7 @@ async function tutorTurn(
       .filter((entry) => entry.author === 'tutor')
       .map((entry) => entry.entryId),
   );
-  tutorScript.push(...script);
+  tutorScript.push(...script.map((step) => ({ ...step, when: text })));
 
   const receipt = await client.sendTutorMessage(projectId, {
     commandId: newCommandId(),
@@ -455,13 +471,11 @@ async function prepareRecallItems(projectId: string, targetIds: readonly string[
 
 async function seedSuccessfulRecall(projectId: string, targetIds: readonly string[]): Promise<void> {
   for (const targetId of targetIds) {
-    const receipt = await client.administerExercise(projectId, {
+    const exerciseId = await administeredExerciseId(client, projectId, {
       commandId: newCommandId(),
       targetId,
       level: 2,
     });
-    const exerciseId = receipt.refs.exerciseId;
-    if (!exerciseId) throw new Error(`No exercise was administered for ${targetId}.`);
 
     await expect.poll(async () =>
       (await client.getExercise(projectId, exerciseId)).phase,
@@ -479,7 +493,7 @@ async function approvedProject(topic: string, targetIds: readonly string[]): Pro
   });
   const projectId = created.projectId;
 
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
   await client.confirmPerformances(projectId, {
     commandId: newCommandId(),
     expectedVersion: 0,

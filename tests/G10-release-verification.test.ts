@@ -3,7 +3,7 @@
 // prove the path and the shape of the outcome, which is why a controlled run never counts as a verified release.
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -52,8 +52,8 @@ function setBuild(commit: string): void {
   writeFileSync(buildFile, JSON.stringify({ repositoryUrl: 'local:mentat', commit, version: '1.2.3' }));
 }
 
-async function verify(args: { commit?: string; model?: 'real' | 'controlled'; email?: string; password?: string; baseUrl?: string } = {}): Promise<{ result: Outcome; failed: boolean }> {
-  const output = join(root, `result-${newCommandId()}.json`);
+async function verify(args: { commit?: string; model?: 'real' | 'controlled'; email?: string; password?: string; baseUrl?: string; output?: string } = {}): Promise<{ result: Outcome; failed: boolean }> {
+  const output = args.output ?? join(root, `result-${newCommandId()}.json`);
   const command = ['verify-release', '--base-url', args.baseUrl ?? environment.baseUrl!, '--email', args.email ?? 'qa@example.test', '--commit', args.commit ?? releaseCommit,
     '--model', args.model ?? 'controlled', '--password-stdin', '--output', output, '--generation-timeout-seconds', '120', '--import-timeout-seconds', '60'];
   let failed = false;
@@ -132,12 +132,6 @@ describe('G10: release verification «Mentat spiega Mentat»', () => {
     for (const evidence of ['releaseVerified', 'modelClass', 'release-model', result.model?.modelConfigId ?? '']) expect(published).not.toContain(evidence);
   }, 240_000);
 
-  it('counts a valid roadmap of a real model as the release verification only when the operator declares the model real', async () => {
-    const { result, failed } = await verify({ model: 'real' });
-    expect(failed).toBe(false);
-    expect(result).toMatchObject({ modelClass: 'real', outcome: 'valid_roadmap', releaseVerified: true });
-  }, 240_000);
-
   it('reports an explicit negative outcome for a roadmap without code references or an invalid roadmap, with only stage and code', async () => {
     mode = 'unreferenced';
     const unreferenced = await verify();
@@ -177,17 +171,13 @@ describe('G10: release verification «Mentat spiega Mentat»', () => {
     const wrong = await verify({ password: 'a-wrong-release-password' });
     expect(wrong.failed).toBe(true);
     expect(wrong.result).toMatchObject({ outcome: 'failed', failure: { stage: 'account' } });
-    const unreachable = await verify({ baseUrl: 'http://127.0.0.1:1' });
-    expect(unreachable.result).toMatchObject({ outcome: 'failed', failure: { stage: 'account', code: 'request_failed' } });
+    // An unreachable instance fails at the account stage, and the result replaces an earlier success in the same file.
+    const output = join(root, 'unreachable.json');
+    writeFileSync(output, JSON.stringify({ outcome: 'valid_roadmap', release: { commit: missingCommit } }));
+    const unreachable = await verify({ baseUrl: 'http://127.0.0.1:1', output });
+    expect(unreachable.result).toMatchObject({ outcome: 'failed', release: { commit: releaseCommit }, failure: { stage: 'account', code: 'request_failed' } });
   }, 120_000);
 
-  it('replaces an earlier result file with an interrupted marker before running', async () => {
-    const output = join(root, 'interrupted.json');
-    writeFileSync(output, JSON.stringify({ outcome: 'valid_roadmap', release: { commit: missingCommit } }));
-    await environment.runCli(['verify-release', '--base-url', 'http://127.0.0.1:1', '--email', 'qa@example.test', '--commit', releaseCommit, '--model', 'controlled', '--password-stdin', '--output', output], testerPassword).catch(() => undefined);
-    expect(existsSync(output)).toBe(true);
-    expect(JSON.parse(readFileSync(output, 'utf8'))).toMatchObject({ outcome: 'failed', release: { commit: releaseCommit } });
-  }, 60_000);
   it('replaces an earlier success with the interrupted marker before it waits for the password', async () => {
     const output = join(root, 'waiting.json');
     writeFileSync(output, JSON.stringify({ outcome: 'valid_roadmap', release: { commit: missingCommit } }));
@@ -196,14 +186,14 @@ describe('G10: release verification «Mentat spiega Mentat»', () => {
       'verify-release', '--base-url', environment.baseUrl!, '--email', 'qa@example.test', '--commit', releaseCommit, '--model', 'controlled', '--password-stdin', '--output', output],
     { stdio: ['pipe', 'ignore', 'ignore'] });
     try {
-      await expect.poll(() => JSON.parse(readFileSync(output, 'utf8')), { timeout: 30_000 })
+      await expect.poll(() => JSON.parse(readFileSync(output, 'utf8')), { timeout: 90_000 })
         .toMatchObject({ outcome: 'failed', releaseVerified: false, failure: { stage: 'run', code: 'interrupted' }, release: { commit: releaseCommit } });
     } finally {
       const exited = once(child, 'exit');
       child.kill('SIGKILL');
       await exited;
     }
-  }, 60_000);
+  }, 150_000);
 
   it('names the model that generated the roadmap, not the one that was active when the verification started', async () => {
     // A relay holds the creation of the project, so the generator can be changed after the command has read its configuration.
@@ -243,7 +233,8 @@ describe('G10: release verification «Mentat spiega Mentat»', () => {
       release.resolve();
       const { result, failed } = await running;
       expect(failed).toBe(false);
-      expect(result).toMatchObject({ outcome: 'valid_roadmap', model: { role: 'roadmap_generator', model: 'release-model-b' } });
+      // A valid roadmap of a model the operator declares real is the release verification.
+      expect(result).toMatchObject({ modelClass: 'real', outcome: 'valid_roadmap', releaseVerified: true, model: { role: 'roadmap_generator', model: 'release-model-b' } });
     } finally {
       release.resolve();
       relay.closeAllConnections();

@@ -1,16 +1,12 @@
-// Acceptance tests written by the orchestrator BEFORE the implementation of E05.
+// E05: a prepared item is administered, answered once and applied once.
 // Public API only (commands, exercise view, project snapshot, event history) with a controlled provider.
-// The implementer may change them, but every change is compared against the saved original and must be justified.
-//
-// Assumption made without seeing the implementation (rename if the contract differs, keep the behaviour):
-// the administration of a prepared pool item is a project command reachable as
-// `client.administerExercise(projectId, { commandId, targetId, level })`, whose receipt carries `refs.exerciseId`.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { CommandReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -45,7 +41,7 @@ const recallItem = {
 };
 let itemToPrepare: typeof poolItem | typeof recallItem = poolItem;
 
-async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < deadline) {
@@ -127,10 +123,13 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
 
   it('administers the prepared pool item without revealing the solution and refuses an empty answer', async () => {
     const command = { commandId: newCommandId(), targetId: 't1', level: 1 as const };
-    const receipt = await client.administerExercise(projectId, command);
+    let receipt: CommandReceipt | undefined;
+    const exerciseId = await administeredExerciseId({
+      administerExercise: async (id: string, request: typeof command) => (receipt = await client.administerExercise(id, request)),
+      getProject: (id: string) => client.getProject(id),
+    }, projectId, command);
     // Same commandId, same administration.
     expect(await client.administerExercise(projectId, command)).toEqual(receipt);
-    const exerciseId = receipt.refs.exerciseId!;
 
     const view = await client.getExercise(projectId, exerciseId);
     expect(view.phase).toBe('awaiting_answer');
@@ -152,8 +151,7 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
   }, 90_000);
 
   it('applies a valid evaluation exactly once and publishes evidence, progress and memory together', async () => {
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    const exerciseId = receipt.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     const callsBefore = providerCalls.length;
 
     const answer = { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } as const;
@@ -192,9 +190,11 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
     expect(snapshot).toContain('dueAt');
     expect(snapshot).toContain('recallOutcome');
     expect(snapshot.toLowerCase()).not.toContain('elo');
-    const settled = JSON.stringify(await client.getProject(projectId));
+    // The memory and progress of the outcome do not change afterwards (the pool may still be refilled in the background).
+    const consequences = async () => { const view = await client.getProject(projectId); return JSON.stringify({ memory: view.memory ?? null, learning: view.learning ?? null }); };
+    const settled = await consequences();
     await delay(1500);
-    expect(JSON.stringify(await client.getProject(projectId))).toEqual(settled);
+    expect(await consequences()).toEqual(settled);
 
     // The pedagogical fact is in the project history exactly once.
     if (evaluated.phase !== 'evaluated') throw new Error('Exercise is not evaluated.');
@@ -232,8 +232,7 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.itemId === 'e05-erasure-recall' && entry.status === 'admitted') ?? false, 'Erasure item was not prepared.');
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const sessionId = (await client.getProject(projectId)).focus.activeSessionId!;
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    const exerciseId = receipt.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId,
       answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });

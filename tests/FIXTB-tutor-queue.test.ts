@@ -15,8 +15,13 @@ let client: MentatClient;
 let baseUrl = '';
 let cookie = '';
 let endpointCredentialId = '';
-const plans: Plan[] = [];
-const byModel: Record<string, number> = {};
+/**
+ * Each test's project carries a tag in its goal, which every Tutor request repeats in its context: plans and counted calls belong to
+ * the project of the request, so a late turn of another test's project consumes nothing.
+ */
+const plans = new Map<string, Plan[]>();
+const calls: { tag: string | undefined; model: string }[] = [];
+const callsOf = (tag: string, model: string) => calls.filter((call) => call.tag === tag && call.model === model).length;
 
 const provider = createServer((request, response) => {
   let body = '';
@@ -25,8 +30,9 @@ const provider = createServer((request, response) => {
   request.on('end', () => {
     const payload = JSON.parse(body) as { model: string; tools?: { function: { name: string } }[] };
     if (!(payload.tools ?? []).some((tool) => tool.function.name === 'ask')) { response.writeHead(500); response.end(); return; }
-    byModel[payload.model] = (byModel[payload.model] ?? 0) + 1;
-    const plan = plans.shift();
+    const tag = [...plans.keys()].find((key) => body.includes(key));
+    calls.push({ tag, model: payload.model });
+    const plan = tag === undefined ? undefined : plans.get(tag)?.shift();
     const chunk = (delta: object, finish: string | null = null, usage?: object) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: payload.model, choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`;
     const complete = (arguments_: string, headStart = 0) => {
       response.write(chunk({ tool_calls: [{ index: 0, function: { arguments: arguments_.slice(headStart) } }] }));
@@ -76,7 +82,7 @@ async function waitForEvent(projectId: string, after: number, name: string): Pro
 /** Opens the event stream after `after` and returns the first `turn_snapshot` frame that names `turnId`. */
 async function snapshotOf(projectId: string, after: number, turnId: string): Promise<{ turnId: string; text: string }> {
   const controller = new AbortController();
-  const response = await fetch(`${baseUrl}/api/projects/${projectId}/events?after=${after}&protocol=1`, { headers: { cookie }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]) });
+  const response = await fetch(`${baseUrl}/api/projects/${projectId}/events?after=${after}&protocol=1`, { headers: { cookie }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]) });
   if (!response.body) throw new Error('Event stream has no body.');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -95,11 +101,15 @@ async function snapshotOf(projectId: string, after: number, turnId: string): Pro
   }
 }
 
-async function startStudy(topic: string): Promise<{ projectId: string; sessionId: string }> {
-  const creation = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
+let studies = 0;
+async function startStudy(topic: string): Promise<{ projectId: string; sessionId: string; tag: string; plan: Plan[] }> {
+  const tag = `[fixtb-queue-project-${++studies}]`;
+  const plan: Plan[] = [];
+  plans.set(tag, plan);
+  const creation = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: `Understand replicas ${tag}`, expectedCapabilities: 'Reason about lag' } });
   await waitForEvent(creation.projectId, creation.seq, 'project_created');
   const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
-  return { projectId: creation.projectId, sessionId: activation.refs.sessionId! };
+  return { projectId: creation.projectId, sessionId: activation.refs.sessionId!, tag, plan };
 }
 
 const tutorConfiguration = (model: string) => ({ role: 'tutor' as const, provider: 'openai-compatible' as const, api: 'openai-completions' as const, accessMode: 'local' as const, model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
@@ -132,12 +142,12 @@ describe('FIXTB: the turn created by the queue drain and the Tutor provider auth
   }, 60_000);
 
   it('streams the turn that the queue creates after a completed turn, and resumes its persisted prefix after reconnecting', async () => {
-    const { projectId, sessionId } = await startStudy('Successor after completion');
+    const { projectId, sessionId, plan } = await startStudy('Successor after completion');
     const firstArrived = Promise.withResolvers<void>();
     const firstRelease = Promise.withResolvers<void>();
     const secondSent = Promise.withResolvers<void>();
     const secondRelease = Promise.withResolvers<void>();
-    plans.push({ hold: { arrived: firstArrived.resolve, release: firstRelease.promise } }, { stream: { prefix: 'Che cosa succede', sent: secondSent.resolve, release: secondRelease.promise } });
+    plan.push({ hold: { arrived: firstArrived.resolve, release: firstRelease.promise } }, { stream: { prefix: 'Che cosa succede', sent: secondSent.resolve, release: secondRelease.promise } });
     try {
       const first = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Prima domanda' });
       await firstArrived.promise;
@@ -156,16 +166,16 @@ describe('FIXTB: the turn created by the queue drain and the Tutor provider auth
       firstRelease.resolve();
       secondRelease.resolve();
     }
-    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 40_000 }).toBe('idle');
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
   }, 120_000);
 
   it('streams the turn that the queue creates when the learner stops the previous one', async () => {
-    const { projectId, sessionId } = await startStudy('Successor after stop');
+    const { projectId, sessionId, plan } = await startStudy('Successor after stop');
     const firstSent = Promise.withResolvers<void>();
     const firstRelease = Promise.withResolvers<void>();
     const secondSent = Promise.withResolvers<void>();
     const secondRelease = Promise.withResolvers<void>();
-    plans.push({ stream: { prefix: 'Che cosa', sent: firstSent.resolve, release: firstRelease.promise } }, { stream: { prefix: 'Che cosa succede', sent: secondSent.resolve, release: secondRelease.promise } });
+    plan.push({ stream: { prefix: 'Che cosa', sent: firstSent.resolve, release: firstRelease.promise } }, { stream: { prefix: 'Che cosa succede', sent: secondSent.resolve, release: secondRelease.promise } });
     try {
       const first = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Prima domanda' });
       await firstSent.promise;
@@ -181,15 +191,14 @@ describe('FIXTB: the turn created by the queue drain and the Tutor provider auth
       firstRelease.resolve();
       secondRelease.resolve();
     }
-    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 40_000 }).toBe('idle');
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
   }, 120_000);
 
   it('keeps the Tutor configuration whose disclosure was accepted stable until the model has answered', async () => {
-    const { projectId, sessionId } = await startStudy('Tutor authorization lock');
-    const before = { a: byModel['tutor-a'] ?? 0, b: byModel['tutor-b'] ?? 0 };
+    const { projectId, sessionId, tag, plan } = await startStudy('Tutor authorization lock');
     const arrived = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    plans.push({ hold: { arrived: arrived.resolve, release: release.promise } });
+    plan.push({ hold: { arrived: arrived.resolve, release: release.promise } });
     let switched: Promise<unknown> = Promise.resolve();
     try {
       await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Spiegami il ritardo' });
@@ -203,11 +212,11 @@ describe('FIXTB: the turn created by the queue drain and the Tutor provider auth
       release.resolve();
     }
     try {
-      await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 40_000 }).toBe('idle');
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
       await switched;
       // The turn of an accepted disclosure A is answered by A and never sent to B.
-      expect((byModel['tutor-b'] ?? 0) - before.b).toBe(0);
-      expect((byModel['tutor-a'] ?? 0) - before.a).toBe(1);
+      expect(callsOf(tag, 'tutor-b')).toBe(0);
+      expect(callsOf(tag, 'tutor-a')).toBe(1);
       expect((await client.getProject(projectId)).conversation?.entries.some((entry) => entry.author === 'tutor')).toBe(true);
     } finally {
       await switched.catch(() => undefined);

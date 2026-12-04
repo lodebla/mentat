@@ -1,16 +1,8 @@
 import { spawn } from 'node:child_process';
-import { createECDH } from 'node:crypto';
 import { once } from 'node:events';
 import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { answerReturnPlanForNewAccounts, createBootstrapCode, createTestEnvironment, createTestWebBuild, type TestEnvironmentOptions } from './index.js';
-
-/** The instance's VAPID key pair (P-256), as an administrator would generate it. */
-function vapidKeys(): { publicKey: string; privateKey: string } {
-  const ecdh = createECDH('prime256v1');
-  ecdh.generateKeys();
-  return { publicKey: ecdh.getPublicKey().toString('base64url'), privateKey: ecdh.getPrivateKey().toString('base64url') };
-}
+import { answerReturnPlanForNewAccounts, createBootstrapCode, createTestEnvironment, createTestWebBuild, vapidKeys, type TestEnvironmentOptions } from './index.js';
 
 /** Specs that need an optional service of the instance configured; every other spec runs without them. */
 const specEnvironments: Readonly<Record<string, TestEnvironmentOptions>> = {
@@ -28,14 +20,19 @@ const testFiles = (await readdir(testDirectory, { withFileTypes: true }))
   .sort();
 
 if (testFiles.length === 0) throw new Error('No Playwright spec files were found.');
-const requestedFiles = process.argv.slice(2);
-const selectedFiles = requestedFiles.length === 0 ? testFiles : requestedFiles.map((requested) => {
+// `--shard=<i>/<n>` keeps every n-th file from the i-th: CI spreads the suite over n jobs.
+const shardArgument = process.argv.slice(2).find((argument) => argument.startsWith('--shard='));
+const [shardIndex = 1, shardCount = 1] = (shardArgument?.slice('--shard='.length).split('/') ?? []).map(Number);
+if (!Number.isInteger(shardIndex) || !Number.isInteger(shardCount) || shardIndex < 1 || shardIndex > shardCount) throw new Error(`Invalid shard: ${shardArgument}`);
+const requestedFiles = process.argv.slice(2).filter((argument) => argument !== shardArgument);
+const selectedFiles = (requestedFiles.length === 0 ? testFiles : requestedFiles.map((requested) => {
   const match = testFiles.find((file) => file === requested || file === join('tests/e2e', requested));
   if (!match) throw new Error(`Unknown Playwright spec file: ${requested}`);
   return match;
-});
-const build = await createTestWebBuild();
-process.env.MENTAT_TEST_WEB_BUILD_DIR = build.distDirectory;
+})).filter((_, index) => index % shardCount === shardIndex - 1);
+// A build the caller already made (see docs/development.md) is used as it is and left in place.
+const build = process.env.MENTAT_TEST_WEB_BUILD_DIR ? null : await createTestWebBuild();
+if (build) process.env.MENTAT_TEST_WEB_BUILD_DIR = build.distDirectory;
 
 const failedFiles: string[] = [];
 
@@ -72,8 +69,10 @@ try {
     }
   }
 } finally {
-  delete process.env.MENTAT_TEST_WEB_BUILD_DIR;
-  await build.close();
+  if (build) {
+    delete process.env.MENTAT_TEST_WEB_BUILD_DIR;
+    await build.close();
+  }
 }
 
 if (failedFiles.length > 0) throw new Error(`Playwright failed in: ${failedFiles.join(', ')}`);

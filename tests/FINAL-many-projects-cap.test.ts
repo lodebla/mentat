@@ -1,11 +1,12 @@
-// FINAL (revisione, P3 molti progetti): l'URL di `/api/events` e `Last-Event-ID` portano un cursore per progetto. Con 200 progetti
-// la pagina ne segue al più `maxFollowedProjects` (i più recenti), così URL e intestazione restano sotto i 4 KB; il server rifiuta un
-// flusso oltre il tetto. Degrado dichiarato: i progetti esclusi si aggiornano al ricaricamento della pagina.
+// FINAL (revisione, P3 molti progetti): l'URL di `/api/events` e `Last-Event-ID` portano un cursore per progetto. Con più progetti
+// del tetto la pagina ne segue al più `maxFollowedProjects` (i più recenti), così URL e intestazione restano sotto i 4 KB; il server
+// rifiuta un flusso oltre il tetto. Degrado dichiarato: i progetti esclusi si aggiornano al ricaricamento della pagina.
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { MentatClient, maxFollowedProjects, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
-const projectCount = 200;
+// Enough projects past the cap for several of the earliest to leave the stream.
+const projectCount = maxFollowedProjects + 10;
 let environment: TestEnvironment;
 let cookie = '';
 let client: MentatClient;
@@ -38,7 +39,7 @@ beforeAll(async () => {
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: `Progetto ${index}`, goal: { expectedKnowledge: 'Sapere', expectedCapabilities: 'Fare' } });
     projectIds.push(projectId);
   }
-}, 600_000);
+}, 180_000);
 
 afterAll(async () => {
   await environment?.close();
@@ -54,7 +55,7 @@ async function openStream(url: string, lastEventId?: string): Promise<number> {
   }
 }
 
-it('follows at most the newest projects on one stream whose URL and Last-Event-ID stay small, with 200 projects', async () => {
+it('follows at most the newest projects on one stream whose URL and Last-Event-ID stay small, with more projects than the cap', async () => {
   const globals = globalThis as unknown as { EventSource?: unknown };
   const previous = globals.EventSource;
   globals.EventSource = RecordingEventSource;

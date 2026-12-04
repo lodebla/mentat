@@ -1,25 +1,40 @@
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
-import { setTimeout as delay } from 'node:timers/promises';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { applyTechnicalRetention, createDatabase } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
+// R04 (proposal and learner selection of the performances) and R06 (search exclusion preference) share one environment. Tests that do
+// not use the provider run first: the proposal test, last, counts the instance-wide provider invocations.
 let environment: TestEnvironment;
 let server: Server;
-let cookie = '';
 let providerAddress = '';
 let providerFailed = false;
 let requestBody = '';
-const authenticatedFetch: typeof fetch = async (input, init = {}) => {
-  const headers = new Headers(init.headers);
-  if (cookie) headers.set('cookie', cookie);
-  const response = await fetch(input, { ...init, headers });
-  const setCookie = response.headers.get('set-cookie');
-  if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
-  return response;
-};
+
+interface Session { readonly fetch: typeof fetch; readonly client: MentatClient }
+
+/** A client with its own cookie jar (one signed-in account). */
+function session(): Session {
+  let cookie = '';
+  const authenticatedFetch: typeof fetch = async (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    if (cookie) headers.set('cookie', cookie);
+    const response = await fetch(input, { ...init, headers });
+    const setCookie = response.headers.get('set-cookie');
+    if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
+    return response;
+  };
+  return { fetch: authenticatedFetch, client: new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch }) };
+}
+let owner: Session;
+
+/** Project creation runs in a separate worker process. */
+async function waitReady(client: MentatClient, projectId: string): Promise<void> {
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000, interval: 100 }).toBe('ready');
+}
+
 beforeAll(async () => {
   server = createServer((request, response) => {
     request.on('data', (chunk: Buffer) => { requestBody += chunk.toString('utf8'); });
@@ -39,29 +54,110 @@ beforeAll(async () => {
   if (!address || typeof address === 'string') throw new Error('Provider not listening');
   providerAddress = `http://127.0.0.1:${address.port}/v1`;
   environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+  owner = session();
+  await owner.client.bootstrap({ code: await createBootstrapCode(environment), email: 'proposal@example.test', password: 'a-long-test-password', birthYear: 1990 });
 }, 90_000);
 afterAll(async () => { await environment?.close(); if (server) await new Promise<void>((resolve) => server.close(() => resolve())); }, 30_000);
 
+it('persists a learner selection independently of the proposal size and replays the command', async () => {
+  const baseUrl = environment.baseUrl!;
+  const { client, fetch: authenticatedFetch } = owner;
+  const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL', goal: { expectedKnowledge: 'Joins', expectedCapabilities: 'Query data' } });
+  await waitReady(client, project.projectId);
+  const command = { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: crypto.randomUUID(), statement: 'Scrivere una query' }] };
+  const send = () => authenticatedFetch(`${baseUrl}/api/projects/${project.projectId}/commands/confirm_performances`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(command) });
+  const response = await send();
+  expect(response.status).toBe(200);
+  const receipt = await response.json();
+  expect(await (await send()).json()).toEqual(receipt);
+  const snapshot = await client.getProject(project.projectId);
+  expect(snapshot).toMatchObject({ performances: { version: 1, confirmed: command.performances } });
+  const stale = await authenticatedFetch(`${baseUrl}/api/projects/${project.projectId}/commands/confirm_performances`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...command, commandId: newCommandId() }) });
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({ error: 'stale', currentVersion: 1 });
+  const changed = Array.from({ length: 6 }, (_, index) => ({ id: crypto.randomUUID(), statement: `Obiettivo ${index + 1}` }));
+  await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 1, performances: changed });
+  expect(await client.getProject(project.projectId)).toMatchObject({ performances: { version: 2, confirmed: changed } });
+  const facts = await client.getProjectEventHistory(project.projectId, undefined, 100);
+  expect(facts.events.filter(({ type }) => type === 'performances_confirmed')).toHaveLength(2);
+  const candidates = ['Analizzare una query', 'Ottimizzare una query'].map((statement) => ({
+    commandId: newCommandId(), expectedVersion: 2, performances: [{ id: crypto.randomUUID(), statement }],
+  }));
+  const outcomes = await Promise.all(candidates.map((candidate) => client.confirmPerformances(project.projectId, candidate).then(
+    (value) => ({ value, error: null }),
+    (error: unknown) => ({ value: null, error }),
+  )));
+  expect(outcomes.filter(({ value }) => value !== null)).toHaveLength(1);
+  expect(outcomes.filter(({ error }) => error !== null)[0]?.error).toMatchObject({ code: 'stale', status: 409 });
+  const winner = outcomes.findIndex(({ value }) => value !== null);
+  expect(await client.getProject(project.projectId)).toMatchObject({ performances: { version: 3, confirmed: candidates[winner]?.performances } });
+}, 120_000);
+
+describe('R06 search exclusion preference', () => {
+  it('persists search exclusion as an idempotent public project fact', async () => {
+    const { client, fetch: authenticatedFetch } = owner;
+    const created = await client.createProject({ commandId: newCommandId(), topic: 'SQL', goal: { expectedKnowledge: 'SQL', expectedCapabilities: 'Query' } });
+    await waitReady(client, created.projectId);
+    const command = { commandId: newCommandId(), excludeFromOtherProjectsSearch: true };
+    const first = await client.setSearchExclusion(created.projectId, command);
+    expect(await client.setSearchExclusion(created.projectId, command)).toEqual(first);
+    const reused = await authenticatedFetch(`${environment.baseUrl}/api/projects/${created.projectId}/commands/set_search_exclusion`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...command, excludeFromOtherProjectsSearch: false }) });
+    expect(reused.status).toBe(409);
+    expect(await client.getProject(created.projectId)).toMatchObject({ excludeFromOtherProjectsSearch: true });
+    const history = await client.getProjectEventHistory(created.projectId);
+    expect(history.events.filter((event) => event.type === 'project_search_exclusion_changed')).toMatchObject([{ data: { excludeFromOtherProjectsSearch: true } }]);
+  }, 120_000);
+
+  it('keeps the preference in the later project-created event', async () => {
+    // Earlier tests left no pending work (their projects are ready); the workers are down only while this test's project is pending.
+    const { client } = owner;
+    await environment.killWorkers();
+    let projectId = '';
+    try {
+      ({ projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Altro', goal: { expectedKnowledge: 'Dati', expectedCapabilities: 'Usarli' } }));
+      await client.setSearchExclusion(projectId, { commandId: newCommandId(), excludeFromOtherProjectsSearch: true });
+    } finally {
+      await environment.startWorker();
+    }
+    await waitReady(client, projectId);
+    const history = await client.getProjectEventHistory(projectId);
+    expect(history.events.filter((event) => event.type === 'project_created')).toMatchObject([{ data: { excludeFromOtherProjectsSearch: true } }]);
+  }, 120_000);
+
+  it('does not let another account change or read the preference of a project', async () => {
+    const { client } = owner;
+    const created = await client.createProject({ commandId: newCommandId(), topic: 'Privato', goal: { expectedKnowledge: 'Dati', expectedCapabilities: 'Usarli' } });
+    await waitReady(client, created.projectId);
+    await client.createAccount({ email: 'r06-other@example.test', password: 'another-long-password', birthYear: 1990 });
+    const other = session().client;
+    await other.login({ identifier: 'r06-other@example.test', password: 'another-long-password' });
+    await expect(other.setSearchExclusion(created.projectId, { commandId: newCommandId(), excludeFromOtherProjectsSearch: true })).rejects.toMatchObject({ status: 404 });
+    await expect(other.getProject(created.projectId)).rejects.toMatchObject({ status: 404 });
+    await expect(other.getProjectEventHistory(created.projectId)).rejects.toMatchObject({ status: 404 });
+    expect(await client.getProject(created.projectId)).toMatchObject({ excludeFromOtherProjectsSearch: false });
+    const history = await client.getProjectEventHistory(created.projectId);
+    expect(history.events.filter((event) => event.type === 'project_search_exclusion_changed')).toEqual([]);
+  }, 120_000);
+});
+
 it('produces a concrete proposal from the two initial answers via the provider', async () => {
   const baseUrl = environment.baseUrl!;
-  const client = new MentatClient({ baseUrl, fetch: authenticatedFetch });
-  await client.bootstrap({ code: await createBootstrapCode(environment), email: 'proposal@example.test', password: 'a-long-test-password', birthYear: 1990 });
+  const { client, fetch: authenticatedFetch } = owner;
   await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${providerAddress}\n`);
   const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
   const endpoint = credentials.find(({ kind }) => kind === 'provider_endpoint')!;
   await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
   const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL', goal: { expectedKnowledge: 'Joins', expectedCapabilities: 'Query data' } });
   // The project and proposal are processed by real independent worker processes.
-  while ((await client.getProject(project.projectId)).status !== 'ready') await delay(100);
+  await waitReady(client, project.projectId);
   const diagnostic = [{ question: 'Quale esperienza hai con SQL?', answer: 'Conosco SELECT.' }];
   const start = await authenticatedFetch(`${baseUrl}/api/projects/${project.projectId}/commands/propose_performances`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId(), diagnostic }) });
   expect(start.status).toBe(202);
-  const deadline = Date.now() + 30_000;
+  await expect.poll(async () => {
+    const performances = (await client.getProject(project.projectId)).performances;
+    return Boolean(performances?.proposed?.length) || performances?.proposalStatus === 'failed';
+  }, { timeout: 90_000, interval: 200 }).toBe(true);
   let snapshot = await client.getProject(project.projectId);
-  while (Date.now() < deadline && !snapshot.performances?.proposed?.length && snapshot.performances?.proposalStatus !== 'failed') {
-    await delay(200);
-    snapshot = await client.getProject(project.projectId);
-  }
   expect(snapshot, `${JSON.stringify(snapshot)}\n${environment.logs.split('\n').filter((line) => !line.includes(' GET /api/projects/')).join('\n')}`).toMatchObject({ performances: { proposed: [{ statement: 'Spiegare una join' }, { statement: 'Scrivere una query con join' }] } });
   expect(requestBody).toContain('Conosco SELECT.');
   expect(snapshot.performances).toMatchObject({ diagnostic, estimatedStartingPoint: 'Conosce SELECT' });
@@ -76,8 +172,8 @@ it('produces a concrete proposal from the two initial answers via the provider',
   await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: confirmed });
   providerFailed = true;
   await client.proposePerformances(project.projectId, { commandId: newCommandId(), diagnostic: [] });
-  const failureDeadline = Date.now() + 30_000;
-  do { await delay(200); snapshot = await client.getProject(project.projectId); } while (snapshot.performances?.proposalStatus !== 'failed' && Date.now() < failureDeadline);
+  await expect.poll(async () => (await client.getProject(project.projectId)).performances?.proposalStatus, { timeout: 90_000, interval: 200 }).toBe('failed');
+  snapshot = await client.getProject(project.projectId);
   expect(snapshot.performances).toMatchObject({ proposalStatus: 'failed', confirmed });
   const failedCosts = JSON.parse(await environment.runCli(['measurements', 'costs'])) as { byProvenance: { unknown: { invocations: number; usd: number | null } } };
   expect(failedCosts.byProvenance.unknown.invocations).toBeGreaterThan(0);
@@ -97,4 +193,4 @@ it('produces a concrete proposal from the two initial answers via the provider',
     expect(await environment.runCli(['measurements', 'costs'])).toBe(measurements);
     expect((await client.getProject(project.projectId)).performances?.confirmed).toEqual(confirmed);
   } finally { await database.pool.end(); }
-}, 90_000);
+}, 240_000);

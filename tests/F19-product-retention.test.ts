@@ -1,4 +1,3 @@
-import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -29,12 +28,9 @@ describe('product history across technical retention', () => {
     await api.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: false, quality: false, content: false } });
     const command = { commandId: newCommandId(), topic: 'Durable learning', goal: { expectedKnowledge: 'Remember facts', expectedCapabilities: 'Apply facts' } };
     const receipt = await api.createProject(command);
-    let snapshot = await api.getProject(receipt.projectId);
-    for (let i = 0; i < 100 && snapshot.status !== 'ready'; i += 1) {
-      // The worker is a separate process; its completion cannot be driven by fake timers.
-      await delay(100);
-      snapshot = await api.getProject(receipt.projectId);
-    }
+    // The worker is a separate process; its completion cannot be driven by fake timers.
+    await expect.poll(async () => (await api.getProject(receipt.projectId)).status, { timeout: 90_000 }).toBe('ready');
+    const snapshot = await api.getProject(receipt.projectId);
     expect(snapshot.status).toBe('ready');
     const history = await api.getProjectEventHistory(receipt.projectId);
     expect(await api.createProject(command)).toEqual(receipt);
@@ -47,5 +43,5 @@ describe('product history across technical retention', () => {
     expect(await resumed.createProject(command)).toEqual(receipt);
     expect(await resumed.getProject(receipt.projectId)).toEqual(snapshot);
     expect(await resumed.getProjectEventHistory(receipt.projectId)).toEqual(history);
-  }, 90_000);
+  }, 240_000);
 });

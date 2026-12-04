@@ -1,11 +1,8 @@
 // File: tests/I18-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di I18, solo dal ticket e dalla spec Iterazione; l'implementer può adattarlo
-// annotando le modifiche in decisions/I18.md, senza indebolirlo.
-//
 // Reali (integration/mvp): GET /api/projects/:id/progress-reading?from=&to= (I03: `measures`, `observedRecall`, `retention`, `fsrs`);
 // GET /api/review-plan, `review_plan_versioned` (piano storico per giorno), `set_review_duration`, rientro V07 e distribuzione V09;
 // «Oggi» e la lettura personale nella pagina iniziale (region 'Lettura personale per <tema>', lista 'Misure').
-// API ipotizzate (adattare senza indebolire i comportamenti verificati):
+// API in prova:
 // - la lettura personale aggiunge `reviews`:
 //   { adherence: Measure  (id 'review_adherence': review completate / review proposte nei piani storici dei giorni del periodo),
 //     coverage: Measure & { needTargetIds, verifiedTargetIds, notVerifiedTargetIds }  (id 'review_coverage': target scaduti per FSRS
@@ -23,7 +20,7 @@ import { chromium, type Browser } from '@playwright/test';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt, ExerciseView } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type ReviewPlan = { version: number; planDay: string; timeZone: string; projects: { projectId: string; items: { targetId: string }[] }[]; reentry: { eventId: string } | null };
@@ -197,7 +194,7 @@ async function memoryOf(projectId: string): Promise<MemoryEntry[]> {
 
 async function approvedProject(): Promise<string> {
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic: TOPIC, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -219,8 +216,7 @@ async function answerExercise(projectId: string, exercise: ExerciseView): Promis
 }
 
 async function passTarget(projectId: string, targetId: string): Promise<void> {
-  const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-  const exerciseId = receipt.refs.exerciseId!;
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   await answerExercise(projectId, await client.getExercise(projectId, exerciseId));
 }

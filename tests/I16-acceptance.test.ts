@@ -1,11 +1,10 @@
 // File: tests/I16-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di I16, solo dal ticket e dalle spec; l'implementer può adattarlo annotando le
-// modifiche in decisions/I16.md, senza indebolirlo.
-//
 // Reali (integration/mvp): web, worker e Postgres; lavori periodici Contenuti (I13, `POST <origine>/v1/content`, record con `copyId`,
 // `subject` pseudonimo, `collectedAt`, `expiresAt`) e Qualità (I14, `POST <origine>/v1/quality`, report con `reportId`); consenso
 // d'istanza e dell'account; `mentat erase --session|--project`; orologio iniettato spostato da `environment.restart()`.
-// API ipotizzate (adattare senza indebolire i comportamenti verificati):
+// Un solo ambiente per tutto il file: ogni prova ha i propri account, filtra le consegne del collettore per pseudonimo, marcatore o
+// richiesta, e l'orologio va solo avanti (le prove che lo spostano sono in fondo e contano dall'istante in cui iniziano).
+// API in prova:
 // - GET /api/telemetry/sent → { subject, sent: SentEntry[], notSent: NotSentEntry[], deletionRequests: DeletionRequest[], cursor }
 //   SentEntry { level: 'content' | 'quality', copyId | reportId, destination, period: { from, to }, collectedAt, sentAt, expiresAt,
 //               status: 'sent' | 'deletion_requested' } (un report Qualità d'istanza resta sempre `sent`: non viene cancellato)
@@ -21,33 +20,36 @@
 // - richiesta di cancellazione al collettore: `POST <origine>/v1/deletions` { requestId, subject, copyIds } (mai `reportId`), solo
 //   identificativi pseudonimi; una risposta 2xx dà `delivered_unconfirmed`, mai una conferma;
 // - pagina «Dati inviati» su `/telemetry/sent`, sezioni intitolate «Inviati» e «Preparati o mai inviati»;
-// - adattamenti di I16 (decisions/I16.md, «Modifiche ai test di acceptance»): un messaggio e la risposta del Tutor sono due copie, quindi le
-//   liste si confrontano con tutte le copie di Ada accettate o rifiutate dal collettore; le parti di F22/F23/F24 del terzo test sono in
-//   `/workspace/mentat-shared/acceptance/F22|F23|F24/*-from-I16.md`; la vista porta anche `totals`. Revisione: il collettore rifiuta con
-//   422 (solo un 4xx è un rifiuto; un 5xx è un esito incerto); la richiesta non nomina i report Qualità d'istanza, che restano inviati e
-//   scadono a 90 giorni, come dice la pagina.
+// - un messaggio e la risposta del Tutor sono due copie, quindi le liste si confrontano con tutte le copie di Ada accettate o rifiutate
+//   dal collettore; le parti di F22/F23/F24 del terzo test sono in `/workspace/mentat-shared/acceptance/F22|F23|F24/*-from-I16.md`; la
+//   vista porta anche `totals`. Il collettore rifiuta con 422 (solo un 4xx è un rifiuto; un 5xx è un esito incerto); la richiesta non
+//   nomina i report Qualità d'istanza, che restano inviati e scadono a 90 giorni, come dice la pagina.
+// La rimozione per pseudonimo che chiama la cancellazione di un account (F23) è riprodotta in una transazione, come la farà F23
+// (`lockAccountContents`, `requestAccountTelemetryDeletion`, poi la riga dell'account); le tabelle della telemetria sono lette per
+// osservare ciò che sopravvive all'account e scritte solo per seminare richieste verso un collettore dismesso.
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { createDatabase } from '../packages/db/src/index';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase, lockAccountContents, requestAccountTelemetryDeletion, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type Account = { email: string; password: string; cookie: string; client: MentatClient; accountId: string };
+type Study = { projectId: string; sessionId: string };
 type ContentRecord = { copyId: string; subject: string; category: string; collectedAt: string; expiresAt: string } & Record<string, unknown>;
 type SentEntry = { level: 'content' | 'quality'; copyId?: string; reportId?: string; destination: string; period: { from: string; to: string }; collectedAt: string; sentAt: string; expiresAt: string; status: string };
 type NotSentEntry = { level: 'content' | 'quality'; copyId: string; collectedAt: string; expiresAt: string; status: 'prepared' | 'never_sent' | 'uncertain' };
 type DeletionRequest = { requestId: string; commandId: string | null; origin: string; requestedAt: string; copyIds: string[]; local: string; remote: string };
 type SentView = { subject: string; sent: SentEntry[]; notSent: NotSentEntry[]; deletionRequests: DeletionRequest[]; cursor: string };
+/** `status` 0: no answer was given. */
 type Delivery = { path: string; body: string; status: number };
 
 const DAY = 86_400_000;
 const START = Date.parse('2026-03-02T09:00:00.000Z');
 const TUTOR_MODEL = 'i16-tutor-model';
-const QUIET_MS = 4_000;
 const SENT_MARKER = 'inviato_i16_a1';
 const REFUSED_MARKER = 'rifiutato_i16_b2';
 const REVOKED_MARKER = 'dopoRevoca_i16_c3';
@@ -57,29 +59,42 @@ const ERASED_SESSION_MARKER = 'sessioneCancellata_i16_f6';
 const KEPT_SESSION_MARKER = 'sessioneRestante_i16_a7';
 const LATE_MARKER = 'tardivo_i16_b8';
 const DUMPED_MARKER = 'nelDump_i16_c9';
+// Shorter than 32 characters: a longer token mixing letters and digits is minimized as a secret before it leaves.
+const SENT_BEFORE_REQUEST_MARKER = 'primaRichiesta_i16_d0';
 
 let nowMs = START;
-let environment: TestEnvironment | undefined;
+let environment: TestEnvironment;
+let database: DatabaseConnection;
 let collectorOrigin = '';
-let providerUrl = '';
-/** 'ok' answers 200; 'refuse' answers 422, an explicit refusal, to content and quality (deletions are always accepted). */
+/** Content and quality: 'ok' answers 200; 'refuse' 422, an explicit refusal; 'unavailable' 503 (a gateway: not a refusal); 'hang' never answers (the sender gives up at 2 s). */
 const REFUSAL = 422;
-let collectorMode: 'ok' | 'refuse' = 'ok';
+let collectorMode: 'ok' | 'refuse' | 'unavailable' | 'hang' = 'ok';
+/** Deletion requests are refused (503) while true; otherwise they are always accepted. */
+let refuseDeletions = false;
 const deliveries: Delivery[] = [];
-const admin: Account = { email: 'i16-admin@example.test', password: 'a-long-i16-admin-password', cookie: '', client: undefined as unknown as MentatClient, accountId: '' };
-const ada: Account = { email: 'i16-ada@example.test', password: 'a-long-i16-ada-password', cookie: '', client: undefined as unknown as MentatClient, accountId: '' };
-const bruno: Account = { email: 'i16-bruno@example.test', password: 'a-long-i16-bruno-password', cookie: '', client: undefined as unknown as MentatClient, accountId: '' };
-const accounts = [admin, ada, bruno];
+const account = (email: string, password: string): Account => ({ email, password, cookie: '', client: undefined as unknown as MentatClient, accountId: '' });
+const admin = account('i16-admin@example.test', 'a-long-i16-admin-password');
+const ada = account('i16-ada@example.test', 'a-long-i16-ada-password');
+const bruno = account('i16-bruno@example.test', 'a-long-i16-bruno-password');
+/** Ada's targeted erasure and expiry, and her request before a dump: learners of their own, so each view starts empty. */
+const elena = account('i16-elena@example.test', 'a-long-i16-elena-password');
+const fede = account('i16-fede@example.test', 'a-long-i16-fede-password');
+/** The account deleted as F23 will do it. */
+const departing = account('i16d-bruno@example.test', 'a-long-i16d-bruno-password');
+const carla = account('i16d-carla@example.test', 'a-long-i16d-carla-password');
+/** Dana shares only Quality. */
+const dana = account('i16d-dana@example.test', 'a-long-i16d-dana-password');
+const learners = [ada, bruno, elena, fede, departing, carla, dana];
 
-function connect(account: Account): void {
-  account.client = new MentatClient({
-    baseUrl: environment!.baseUrl!,
+function connect(target: Account): void {
+  target.client = new MentatClient({
+    baseUrl: environment.baseUrl!,
     fetch: async (input, init = {}) => {
       const headers = new Headers(init.headers);
-      if (account.cookie) headers.set('cookie', account.cookie);
+      if (target.cookie) headers.set('cookie', target.cookie);
       const response = await fetch(input, { ...init, headers });
       const setCookie = response.headers.get('set-cookie');
-      if (setCookie) account.cookie = setCookie.split(';', 1)[0] ?? '';
+      if (setCookie) target.cookie = setCookie.split(';', 1)[0] ?? '';
       return response;
     },
   });
@@ -111,7 +126,14 @@ const collector = createServer((request, response) => {
   request.on('end', () => {
     const body = Buffer.concat(parts).toString('utf8');
     const path = request.url ?? '';
-    const status = path.endsWith('/deletions') || collectorMode === 'ok' ? 200 : REFUSAL;
+    const deletion = path.endsWith('/v1/deletions');
+    if (!deletion && collectorMode === 'hang') {
+      deliveries.push({ path, body, status: 0 });
+      return;
+    }
+    const status = deletion
+      ? (refuseDeletions ? 503 : 200)
+      : collectorMode === 'refuse' ? REFUSAL : collectorMode === 'unavailable' ? 503 : 200;
     deliveries.push({ path, body, status });
     response.writeHead(status, { 'content-type': 'application/json' }).end('{}');
   });
@@ -123,89 +145,89 @@ async function listen(server: Server): Promise<number> {
   return (server.address() as AddressInfo).port;
 }
 
-/** Content records the collector accepted (2xx): the only ones actually sent. */
-function acceptedContent(): ContentRecord[] {
-  return deliveries.filter(({ path, status }) => path.endsWith('/v1/content') && status < 300)
-    .flatMap(({ body }) => (JSON.parse(body) as { records: ContentRecord[] }).records);
-}
-/** Content records the collector refused (422): handed to it and not taken. */
-const refusedRecords = (): ContentRecord[] => deliveries.filter(({ path, status }) => path.endsWith('/v1/content') && status >= 300)
+const contentRecords = (answered: (status: number) => boolean): ContentRecord[] => deliveries
+  .filter(({ path, status }) => path.endsWith('/v1/content') && answered(status))
   .flatMap(({ body }) => (JSON.parse(body) as { records: ContentRecord[] }).records);
+/** Content records the collector accepted (2xx): the only ones actually sent. */
+const acceptedContent = () => contentRecords((status) => status === 200);
+/** Content records the collector refused (422): handed to it and not taken. */
+const refusedRecords = () => contentRecords((status) => status === REFUSAL);
 const acceptedQuality = () => deliveries.filter(({ path, status }) => path.endsWith('/v1/quality') && status < 300).map(({ body }) => JSON.parse(body) as { reportId: string; collectedAt: string; expiresAt: string });
 const deletionRequests = () => deliveries.filter(({ path }) => path.endsWith('/v1/deletions')).map(({ body }) => ({ raw: body, ...(JSON.parse(body) as { requestId: string; subject: string; copyIds: string[] }) }));
+const deletionsOf = (requestId: string) => deletionRequests().filter((request) => request.requestId === requestId);
 const recordWith = (marker: string) => acceptedContent().find((record) => JSON.stringify(record).includes(marker));
+/** Content records handed without a 2xx (refused, 503 or no answer). */
+const unansweredWith = (marker: string) => contentRecords((status) => status !== 200).find((record) => JSON.stringify(record).includes(marker));
 
-async function start(): Promise<void> {
-  nowMs = START;
-  collectorMode = 'ok';
-  deliveries.length = 0;
-  environment = await createTestEnvironment({
-    startWeb: true, startWorker: true, clock: { now: () => new Date(nowMs) }, telemetryDestination: collectorOrigin,
-    limits: { contentTelemetryIntervalSeconds: 1, qualityTelemetryIntervalSeconds: 1, qualityMinimumLearners: 1 },
-  });
-  connect(admin);
-  await admin.client.bootstrap({ code: await createBootstrapCode(environment), email: admin.email, password: admin.password, birthYear: 1985 });
-  await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${providerUrl}\n`);
-  const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
-  await admin.client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: TUTOR_MODEL,
-    endpointCredentialId: credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId, apiKeyCredentialId: null, parameters: {} });
-  // The administrator authorizes both levels for the instance, not for their own account.
-  await admin.client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: false, quality: true, content: true } });
-  for (const learner of [ada, bruno]) {
-    learner.accountId = (await admin.client.createAccount({ email: learner.email, password: learner.password, birthYear: 1994 })).accountId;
-    learner.cookie = '';
-    connect(learner);
-    await learner.client.login({ identifier: learner.email, password: learner.password });
-    for (const disclosure of await learner.client.getProviderDisclosures()) await learner.client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
-    await learner.client.saveTelemetryPreferences({ account: { quality: true, content: true } });
-  }
-}
-
-async function travelTo(instant: number): Promise<void> {
+/** Restarts web and worker at another instant of the injected clock and logs the given accounts in again. */
+async function travelTo(instant: number, again: readonly Account[]): Promise<void> {
   nowMs = instant;
-  await environment!.restart();
-  for (const account of accounts) {
-    account.cookie = '';
-    connect(account);
-    await account.client.login({ identifier: account.email, password: account.password });
+  await environment.restart();
+  for (const each of [admin, ...again]) {
+    each.cookie = '';
+    connect(each);
+    await each.client.login({ identifier: each.email, password: each.password });
   }
 }
 
-async function study(account: Account, topic: string): Promise<{ projectId: string; sessionId: string }> {
-  const { projectId } = await account.client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Procedere', expectedCapabilities: 'Spiegare' } });
-  await expect.poll(async () => (await account.client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
-  const snapshot = await account.client.getProject(projectId);
-  const activation = await account.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: snapshot.focus.activationVersion, nodeId: 'node-a' });
+async function study(owner: Account, topic: string): Promise<Study> {
+  const { projectId } = await owner.client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Procedere', expectedCapabilities: 'Spiegare' } });
+  await expect.poll(async () => (await owner.client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
+  const snapshot = await owner.client.getProject(projectId);
+  const activation = await owner.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: snapshot.focus.activationVersion, nodeId: 'node-a' });
   return { projectId, sessionId: activation.refs.sessionId! };
 }
 
-async function say(account: Account, { projectId, sessionId }: { projectId: string; sessionId: string }, text: string): Promise<string> {
-  const tutorEntries = async () => (await account.client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor') ?? [];
+/** Sends a message and waits for the Tutor's reply; returns the reply's entry. */
+async function say(owner: Account, { projectId, sessionId }: Study, text: string): Promise<string> {
+  const tutorEntries = async () => (await owner.client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor') ?? [];
   const before = (await tutorEntries()).length;
-  const version = (await account.client.getProject(projectId)).focus.activationVersion;
-  await account.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text });
-  await expect.poll(async () => (await tutorEntries()).length, { timeout: 30_000 }).toBeGreaterThan(before);
+  const version = (await owner.client.getProject(projectId)).focus.activationVersion;
+  await owner.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text });
+  await expect.poll(async () => (await tutorEntries()).length, { timeout: 90_000 }).toBeGreaterThan(before);
   return (await tutorEntries()).at(-1)!.entryId;
 }
 
-async function sentView(account: Account): Promise<SentView> {
-  const response = await fetch(`${environment!.baseUrl}/api/telemetry/sent`, { headers: { cookie: account.cookie } });
+/** A conversation whose message the collector accepted. */
+async function talk(owner: Account, topic: string, text: string): Promise<Study> {
+  const conversation = await study(owner, topic);
+  await say(owner, conversation, text);
+  await expect.poll(() => recordWith(text)?.copyId ?? null, { timeout: 90_000 }).not.toBeNull();
+  return conversation;
+}
+
+/** Waits until every Content copy of the account or of the session (the message and the Tutor's reply) was accepted by the collector. */
+async function everyCopySent(column: 'account_id' | 'session_id', id: string): Promise<void> {
+  await expect.poll(async () => {
+    const { waiting, total } = (await database.pool.query<{ waiting: number; total: number }>(
+      `SELECT count(*) FILTER (WHERE sent_at IS NULL)::int AS waiting, count(*)::int AS total FROM content_telemetry_copies WHERE ${column} = $1`, [id])).rows[0]!;
+    return total > 0 && waiting === 0;
+  }, { timeout: 90_000 }).toBe(true);
+}
+
+/** Another learner's message accepted: a whole Content run happened since the call, so nothing else sent meanwhile can be read at once. */
+async function contentBarrier(topic: string, marker: string): Promise<void> {
+  await talk(bruno, topic, `Barriera ${marker}`);
+}
+
+async function sentView(owner: Account): Promise<SentView> {
+  const response = await fetch(`${environment.baseUrl}/api/telemetry/sent`, { headers: { cookie: owner.cookie } });
   expect(response.status).toBe(200);
   return await response.json() as SentView;
 }
 
-function requestDeletion(account: Account, commandId: string): Promise<Response> {
-  return fetch(`${environment!.baseUrl}/api/commands/request_telemetry_deletion`, {
-    method: 'POST', headers: { cookie: account.cookie, 'content-type': 'application/json' }, body: JSON.stringify({ commandId }),
+function requestDeletion(owner: Account, commandId: string): Promise<Response> {
+  return fetch(`${environment.baseUrl}/api/commands/request_telemetry_deletion`, {
+    method: 'POST', headers: { cookie: owner.cookie, 'content-type': 'application/json' }, body: JSON.stringify({ commandId }),
   });
 }
 
-async function readEvents(account: Account, lastEventId: string, done: (events: { type: string; data: Record<string, unknown> }[]) => boolean, timeoutMs = 60_000) {
+async function readEvents(owner: Account, lastEventId: string, done: (events: { type: string; data: Record<string, unknown> }[]) => boolean, timeoutMs = 60_000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const events: { type: string; data: Record<string, unknown> }[] = [];
   try {
-    const response = await fetch(`${environment!.baseUrl}/api/telemetry/sent/events`, { headers: { accept: 'text/event-stream', cookie: account.cookie, 'last-event-id': lastEventId }, signal: controller.signal });
+    const response = await fetch(`${environment.baseUrl}/api/telemetry/sent/events`, { headers: { accept: 'text/event-stream', cookie: owner.cookie, 'last-event-id': lastEventId }, signal: controller.signal });
     expect(response.status).toBe(200);
     const decoder = new TextDecoder();
     let buffer = '';
@@ -230,20 +252,37 @@ async function readEvents(account: Account, lastEventId: string, done: (events: 
   return events;
 }
 
-const directIdentities = (account: Account) => [account.email, account.accountId, account.password];
+const directIdentities = (owner: Account) => [owner.email, owner.accountId, owner.password];
 
 describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie telemetriche senza fingere la cancellazione remota', () => {
   beforeAll(async () => {
-    providerUrl = `http://127.0.0.1:${await listen(provider)}/v1`;
+    const providerUrl = `http://127.0.0.1:${await listen(provider)}/v1`;
     collectorOrigin = `http://127.0.0.1:${await listen(collector)}`;
-  });
-
-  afterEach(async () => {
-    await environment?.close();
-    environment = undefined;
-  }, 60_000);
+    environment = await createTestEnvironment({
+      startWeb: true, startWorker: true, clock: { now: () => new Date(nowMs) }, telemetryDestination: collectorOrigin,
+      limits: { contentTelemetryIntervalSeconds: 1, qualityTelemetryIntervalSeconds: 1, qualityMinimumLearners: 1 },
+    });
+    database = createDatabase(environment.databaseUrl, 2);
+    connect(admin);
+    await admin.client.bootstrap({ code: await createBootstrapCode(environment), email: admin.email, password: admin.password, birthYear: 1985 });
+    await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${providerUrl}\n`);
+    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+    await admin.client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: TUTOR_MODEL,
+      endpointCredentialId: credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId, apiKeyCredentialId: null, parameters: {} });
+    // The administrator authorizes both levels for the instance, not for their own account.
+    await admin.client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: false, quality: true, content: true } });
+    for (const learner of learners) {
+      learner.accountId = (await admin.client.createAccount({ email: learner.email, password: learner.password, birthYear: 1994 })).accountId;
+      connect(learner);
+      await learner.client.login({ identifier: learner.email, password: learner.password });
+      for (const disclosure of await learner.client.getProviderDisclosures()) await learner.client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+      await learner.client.saveTelemetryPreferences({ account: { quality: true, content: learner !== dana } });
+    }
+  }, 300_000);
 
   afterAll(async () => {
+    await database?.pool.end();
+    await environment?.close();
     for (const server of [provider, collector]) {
       if (!server.listening) continue;
       const closed = once(server, 'close');
@@ -254,7 +293,7 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
   }, 60_000);
 
   it('distingue inviati da preparati, la revoca ferma i nuovi invii e la richiesta di cancellazione è registrata una volta e resta non confermata', async () => {
-    await start();
+    collectorMode = 'ok';
     const adaStudy = await study(ada, 'Repliche di Ada');
     const brunoStudy = await study(bruno, 'Repliche di Bruno');
 
@@ -262,9 +301,9 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
     const entryId = await say(ada, adaStudy, `Procedo così ${SENT_MARKER}`);
     await ada.client.rephraseTutorEntry(adaStudy.projectId, { commandId: newCommandId(), sessionId: adaStudy.sessionId, expectedActivationVersion: (await ada.client.getProject(adaStudy.projectId)).focus.activationVersion, entryId, choice: 'example' });
     await say(bruno, brunoStudy, `Procedo anch'io ${BRUNO_MARKER}`);
-    await expect.poll(() => recordWith(SENT_MARKER)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
-    await expect.poll(() => recordWith(BRUNO_MARKER)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
-    await expect.poll(() => acceptedQuality().length, { timeout: 30_000 }).toBeGreaterThan(0);
+    await expect.poll(() => recordWith(SENT_MARKER)?.copyId ?? null, { timeout: 90_000 }).not.toBeNull();
+    await expect.poll(() => recordWith(BRUNO_MARKER)?.copyId ?? null, { timeout: 90_000 }).not.toBeNull();
+    await expect.poll(() => acceptedQuality().length, { timeout: 90_000 }).toBeGreaterThan(0);
     const sentRecord = recordWith(SENT_MARKER)!;
     const brunoRecord = recordWith(BRUNO_MARKER)!;
     const report = acceptedQuality()[0]!;
@@ -273,14 +312,14 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
     // as not sent exactly the copies of Ada the collector refused and never accepted, the one with the marker among them.
     collectorMode = 'refuse';
     await say(ada, adaStudy, `Questo non parte ${REFUSED_MARKER}`);
-    await expect.poll(() => deliveries.some(({ body, status }) => status === REFUSAL && body.includes(REFUSED_MARKER)), { timeout: 30_000 }).toBe(true);
+    await expect.poll(() => deliveries.some(({ body, status }) => status === REFUSAL && body.includes(REFUSED_MARKER)), { timeout: 90_000 }).toBe(true);
     const refusedRecord = refusedRecords().find((record) => JSON.stringify(record).includes(REFUSED_MARKER))!;
     const refusedOfAda = () => [...new Set(refusedRecords().filter(({ subject }) => subject === sentRecord.subject).map(({ copyId }) => copyId))]
       .filter((copyId) => !acceptedContent().some((record) => record.copyId === copyId)).sort();
     await expect.poll(async () => {
       const listed = (await sentView(ada)).notSent.map(({ copyId }) => copyId).sort();
       return listed.length > 0 && listed.join() === refusedOfAda().join();
-    }, { timeout: 30_000 }).toBe(true);
+    }, { timeout: 90_000 }).toBe(true);
     const adaSent = acceptedContent().filter(({ subject }) => subject === sentRecord.subject).map(({ copyId }) => copyId).sort();
 
     const view = await sentView(ada);
@@ -304,13 +343,13 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
     // The personal page says it in words.
     const browser = await chromium.launch();
     try {
-      const context = await browser.newContext({ baseURL: environment!.baseUrl! });
-      await context.addCookies([{ name: ada.cookie.split('=')[0]!, value: ada.cookie.slice(ada.cookie.indexOf('=') + 1), url: environment!.baseUrl! }]);
+      const context = await browser.newContext({ baseURL: environment.baseUrl! });
+      await context.addCookies([{ name: ada.cookie.split('=')[0]!, value: ada.cookie.slice(ada.cookie.indexOf('=') + 1), url: environment.baseUrl! }]);
       const page = await context.newPage();
       await page.goto('/telemetry/sent');
       const sentSection = page.getByRole('region', { name: 'Inviati', exact: true });
       const notSentSection = page.getByRole('region', { name: 'Preparati o mai inviati', exact: true });
-      await expect.poll(() => sentSection.textContent(), { timeout: 30_000 }).toContain(sentRecord.copyId);
+      await expect.poll(() => sentSection.textContent(), { timeout: 60_000 }).toContain(sentRecord.copyId);
       expect(await sentSection.textContent()).toMatch(/Contenuti[\s\S]*Qualità|Qualità[\s\S]*Contenuti/);
       expect(await sentSection.textContent()).toContain(collectorOrigin);
       expect(await sentSection.textContent()).toMatch(/scade/i);
@@ -328,12 +367,13 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
     await expect.poll(async () => {
       const { notSent } = await sentView(ada);
       return notSent.length > 0 && notSent.every(({ status }) => status === 'never_sent');
-    }, { timeout: 30_000 }).toBe(true);
+    }, { timeout: 90_000 }).toBe(true);
     collectorMode = 'ok';
     await say(ada, adaStudy, `Dopo la revoca ${REVOKED_MARKER}`);
     await say(bruno, brunoStudy, `Continuo ${BRUNO_LATER_MARKER}`);
-    await expect.poll(() => recordWith(BRUNO_LATER_MARKER)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
-    await delay(QUIET_MS);
+    await expect.poll(() => recordWith(BRUNO_LATER_MARKER)?.copyId ?? null, { timeout: 90_000 }).not.toBeNull();
+    // Every copy of Bruno sent, his reply after Ada's last message included: the runs since the revocation are over.
+    await everyCopySent('account_id', bruno.accountId);
     expect(acceptedContent().filter(({ subject }) => subject === sentRecord.subject).map(({ copyId }) => copyId).sort()).toEqual(adaSent);
     expect(adaSent).toContain(sentRecord.copyId);
     expect(JSON.stringify(acceptedContent())).not.toContain(REFUSED_MARKER);
@@ -353,12 +393,7 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
     const receipt = await first.json() as { status: string; requestId: string; cursor: string };
     expect(await second.json()).toEqual(receipt);
     expect(receipt).toMatchObject({ status: 'accepted', requestId: expect.any(String) });
-    const database = createDatabase(environment!.databaseUrl, 1);
-    try {
-      expect((await database.pool.query('SELECT 1 FROM deletion_events WHERE object_id = $1', [receipt.requestId])).rowCount).toBe(1);
-    } finally {
-      await database.pool.end();
-    }
+    expect((await database.pool.query('SELECT 1 FROM deletion_events WHERE object_id = $1', [receipt.requestId])).rowCount).toBe(1);
 
     // SSE from the receipt: the local removal, then the remote request delivered but not confirmed.
     const events = await readEvents(ada, receipt.cursor, (received) => received.some(({ data }) => data.requestId === receipt.requestId && data.remote === 'delivered_unconfirmed'));
@@ -385,88 +420,227 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
     expect((await sentView(bruno)).deletionRequests).toEqual([]);
   }, 600_000);
 
+  it('removes the copies of a deleted account and asks the collector by pseudonym only, also after the account is gone', async () => {
+    collectorMode = 'ok';
+    await talk(departing, 'Ultimo progetto di Bruno', 'Ultimo messaggio bruno_i16d_a1');
+    await talk(carla, 'Progetto di Carla', 'Messaggio di carla_i16d_b2');
+    // Every copy of the exchange is sent before the deletion: the request must name them all.
+    await everyCopySent('account_id', departing.accountId);
+    const departingSubject = recordWith('bruno_i16d_a1')!.subject;
+    const carlaSubject = recordWith('carla_i16d_b2')!.subject;
+    const departingCopies = acceptedContent().filter(({ subject }) => subject === departingSubject).map(({ copyId }) => copyId).sort();
+
+    // The deletion of the account, as F23 will do it: the telemetry removal in its transaction, then the account row.
+    const client = await database.pool.connect();
+    let requestId = '';
+    try {
+      await client.query('BEGIN');
+      await lockAccountContents(client, departing.accountId);
+      requestId = await requestAccountTelemetryDeletion(client, { accountId: departing.accountId, now: new Date(nowMs) });
+      await client.query('DELETE FROM accounts WHERE id = $1', [departing.accountId]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    await expect.poll(() => deletionsOf(requestId).length, { timeout: 90_000 }).toBe(1);
+    const [remote] = deletionsOf(requestId);
+    expect(remote).toMatchObject({ requestId, subject: departingSubject });
+    expect([...remote!.copyIds].sort()).toEqual(departingCopies);
+    expect(remote).not.toHaveProperty('reportIds');
+    for (const absent of [departing.email, departing.accountId, departing.password, 'i16d-bruno', carlaSubject, carla.accountId]) expect(remote!.raw).not.toContain(absent);
+
+    // The request outlives the account, in Fondamenta's register too, and is never confirmed.
+    await expect.poll(async () => (await database.pool.query<{ remote: string }>('SELECT remote FROM telemetry_deletion_requests WHERE id = $1', [requestId])).rows[0]?.remote, { timeout: 90_000 }).toBe('delivered_unconfirmed');
+    expect((await database.pool.query('SELECT account_id, origin, local FROM telemetry_deletion_requests WHERE id = $1', [requestId])).rows).toEqual([{ account_id: null, origin: 'account_deletion', local: 'removed' }]);
+    expect((await database.pool.query("SELECT 1 FROM deletion_events WHERE object_type = 'telemetry_request' AND object_id = $1", [requestId])).rowCount).toBe(1);
+    expect((await database.pool.query('SELECT 1 FROM content_telemetry_copies WHERE account_id = $1', [departing.accountId])).rowCount).toBe(0);
+
+    // Carla's copies are untouched and keep leaving.
+    const carlaView = await carla.client.getTelemetrySent();
+    expect(carlaView.deletionRequests).toEqual([]);
+    expect(carlaView.sent.filter(({ level }) => level === 'content').every(({ status }) => status === 'sent')).toBe(true);
+    expect(carlaView.sent.length).toBeGreaterThan(0);
+  }, 600_000);
+
+  it('keeps reachable a copy handed without a 2xx or a refusal (503, no answer): «esito incerto», named by a later erasure', async () => {
+    const conversation = await study(carla, 'Collettore dietro un gateway');
+    collectorMode = 'unavailable';
+    await say(carla, conversation, 'Durante il guasto gateway_i16d_c3');
+    await expect.poll(() => unansweredWith('gateway_i16d_c3')?.copyId ?? null, { timeout: 90_000 }).not.toBeNull();
+    collectorMode = 'hang';
+    await say(carla, conversation, 'Senza risposta silenzio_i16d_d4');
+    await expect.poll(() => unansweredWith('silenzio_i16d_d4')?.copyId ?? null, { timeout: 90_000 }).not.toBeNull();
+    const gateway = unansweredWith('gateway_i16d_c3')!.copyId;
+    const silent = unansweredWith('silenzio_i16d_d4')!.copyId;
+    // The collector may hold them: never «prepared» or «never sent».
+    await expect.poll(async () => (await carla.client.getTelemetrySent()).notSent.filter(({ copyId }) => [gateway, silent].includes(copyId)).map(({ status }) => status), { timeout: 90_000 }).toEqual(['uncertain', 'uncertain']);
+
+    // The erasure of the session names both in its remote request, before they are ever accepted.
+    collectorMode = 'unavailable';
+    const before = deletionRequests().length;
+    expect(await environment.runCli(['erase', '--session', conversation.sessionId])).toBe('Session erased.');
+    await expect.poll(() => deletionRequests().length, { timeout: 90_000 }).toBeGreaterThan(before);
+    const named = deletionRequests().slice(before).flatMap(({ copyIds }) => copyIds);
+    expect(named).toEqual(expect.arrayContaining([gateway, silent]));
+    collectorMode = 'ok';
+  }, 600_000);
+
+  it('for a learner sharing only Quality, a request stops her waiting facts, sends no pseudonym and leaves the instance reports sent', async () => {
+    collectorMode = 'ok';
+    const conversation = await study(dana, 'Solo Qualità');
+    const entryId = await say(dana, conversation, 'Una domanda di Dana');
+    await dana.client.rephraseTutorEntry(conversation.projectId, { commandId: newCommandId(), sessionId: conversation.sessionId, expectedActivationVersion: (await dana.client.getProject(conversation.projectId)).focus.activationVersion, entryId, choice: 'example' });
+    await expect.poll(async () => (await dana.client.getTelemetrySent()).sent.filter(({ level }) => level === 'quality').length, { timeout: 90_000 }).toBeGreaterThan(0);
+    const reports = (await dana.client.getTelemetrySent()).sent.filter(({ level }) => level === 'quality').map(({ reportId }) => reportId!);
+
+    const before = deletionRequests().length;
+    const receipt = await dana.client.requestTelemetryDeletion({ commandId: newCommandId() });
+    // `not_needed` is final: the worker delivers only requests whose remote part is pending.
+    await expect.poll(async () => (await dana.client.getTelemetrySent()).deletionRequests.find(({ requestId }) => requestId === receipt.requestId)?.remote, { timeout: 90_000 }).toBe('not_needed');
+    expect(deletionRequests().slice(before).filter(({ raw }) => reports.some((reportId) => raw.includes(reportId)))).toEqual([]);
+    expect(deletionsOf(receipt.requestId)).toEqual([]);
+    const view = await dana.client.getTelemetrySent();
+    expect(view.subject).toBeNull();
+    expect((await database.pool.query('SELECT 1 FROM content_telemetry_subjects WHERE account_id = $1', [dana.accountId])).rowCount).toBe(0);
+    for (const reportId of reports) expect(view.sent.find((entry) => entry.reportId === reportId)).toMatchObject({ status: 'sent' });
+    expect((await database.pool.query('SELECT count(*)::int AS kept FROM quality_reports WHERE id = ANY($1::uuid[]) AND records IS NOT NULL', [reports])).rows[0]).toEqual({ kept: reports.length });
+    // Her facts still waiting never leave.
+    expect((await database.pool.query("SELECT 1 FROM quality_telemetry_sources WHERE account_id = $1 AND state IN ('pending', 'reserved')", [dana.accountId])).rowCount).toBe(0);
+  }, 600_000);
+
+  it('delivers a new request while many older ones wait for a dismissed collector', async () => {
+    collectorMode = 'ok';
+    // Twenty requests of deleted accounts towards a collector that no longer answers, older than any other.
+    for (let index = 0; index < 20; index += 1) {
+      const requestId = randomUUID();
+      await database.pool.query(
+        `INSERT INTO telemetry_deletion_requests (id, account_id, origin, requested_at, subject, local, remote) VALUES ($1, NULL, 'account_deletion', $2, $3, 'removed', 'pending')`,
+        [requestId, new Date(nowMs - DAY), randomUUID()]);
+      await database.pool.query(
+        `INSERT INTO telemetry_deletion_items (request_id, object_id, destination, expires_at) VALUES ($1, $2, 'http://127.0.0.1:9', $3)`,
+        [requestId, randomUUID(), new Date(nowMs + 80 * DAY)]);
+    }
+    const conversation = await talk(carla, 'Dopo la dismissione', 'Messaggio da cancellare dismesso_i16d_e5');
+    await everyCopySent('session_id', conversation.sessionId);
+    const earlier = (await carla.client.getTelemetrySent()).deletionRequests.map(({ requestId }) => requestId);
+    expect(await environment.runCli(['erase', '--session', conversation.sessionId])).toBe('Session erased.');
+    const created = async () => (await carla.client.getTelemetrySent()).deletionRequests.find(({ requestId }) => !earlier.includes(requestId))?.requestId ?? null;
+    await expect.poll(created, { timeout: 90_000 }).not.toBeNull();
+    const requestId = (await created())!;
+    await expect.poll(() => deletionsOf(requestId).length, { timeout: 90_000 }).toBeGreaterThan(0);
+    await expect.poll(async () => (await carla.client.getTelemetrySent()).deletionRequests.find((request) => request.requestId === requestId)?.remote, { timeout: 90_000 }).toBe('delivered_unconfirmed');
+  }, 600_000);
+
+  // The clock only moves forward from here: each test counts from the instant it starts.
+  it('without a collector that accepts it, the remote deletion stays pending, never confirmed, then undeliverable once what it names expired', async () => {
+    refuseDeletions = true;
+    try {
+      const receipt = await carla.client.requestTelemetryDeletion({ commandId: newCommandId() });
+      await expect.poll(async () => (await carla.client.getTelemetrySent()).deletionRequests.find(({ requestId }) => requestId === receipt.requestId)?.local, { timeout: 90_000 }).toBe('removed');
+      await expect.poll(() => deletionsOf(receipt.requestId).length, { timeout: 90_000 }).toBeGreaterThan(1);
+      const pending = (await carla.client.getTelemetrySent()).deletionRequests.find(({ requestId }) => requestId === receipt.requestId)!;
+      expect(pending).toMatchObject({ origin: 'learner', local: 'removed', remote: 'pending' });
+      expect(pending.copyIds.length).toBeGreaterThan(0);
+      expect((await database.pool.query("SELECT 1 FROM deletion_events WHERE object_type = 'telemetry_request' AND object_id = $1", [receipt.requestId])).rowCount).toBe(1);
+
+      // The copies it names (collected at START, before any move of the clock) expire at the collector 90 days after their collection:
+      // past them, nothing is left to deliver.
+      await travelTo(START + 90 * DAY + 60_000, [carla, bruno, elena, fede]);
+      await expect.poll(async () => (await carla.client.getTelemetrySent()).deletionRequests.find(({ requestId }) => requestId === receipt.requestId)?.remote, { timeout: 90_000 }).toBe('undeliverable');
+    } finally {
+      refuseDeletions = false;
+    }
+  }, 600_000);
+
+  // The export (F22), the dump and restore (F24) and the account deletion (F23) of the draft moved to their acceptance
+  // (`acceptance/F22|F23|F24/*-from-I16.md`); here the parts that run today: the waiting copy removed by the request never leaves.
+  it('la richiesta di cancellazione rimuove anche la copia in attesa, che non parte più, e nulla di ciò che è stato inviato riparte', async () => {
+    collectorMode = 'ok';
+    const base = nowMs;
+    const fedeStudy = await study(fede, 'Ada prima del dump');
+    await say(fede, fedeStudy, `Inviato ${SENT_BEFORE_REQUEST_MARKER}`);
+    await expect.poll(() => recordWith(SENT_BEFORE_REQUEST_MARKER)?.copyId ?? null, { timeout: 90_000 }).not.toBeNull();
+    const sentRecord = recordWith(SENT_BEFORE_REQUEST_MARKER)!;
+
+    // A copy waits, refused; then she asks for the removal of everything.
+    collectorMode = 'refuse';
+    await say(fede, fedeStudy, `Nel dump ${DUMPED_MARKER}`);
+    await expect.poll(() => deliveries.some(({ body, status }) => status === REFUSAL && body.includes(DUMPED_MARKER)), { timeout: 90_000 }).toBe(true);
+    const receipt = await (await requestDeletion(fede, newCommandId())).json() as { requestId: string };
+    await expect.poll(async () => (await sentView(fede)).deletionRequests.find(({ requestId }) => requestId === receipt.requestId)?.local ?? null, { timeout: 90_000 }).toBe('removed');
+    expect((await sentView(fede)).notSent).toEqual([]);
+
+    // The collector accepts again, days later: the waiting copy never leaves and nothing is re-sent.
+    collectorMode = 'ok';
+    const before = deliveries.length;
+    await travelTo(base + DAY, [bruno, elena, fede]);
+    await contentBarrier('Barriera dopo la richiesta', 'dopoRichiesta_i16_e1');
+    const after = deliveries.slice(before);
+    expect(after.filter(({ path }) => path.endsWith('/v1/content') || path.endsWith('/v1/quality')).filter(({ body }) => body.includes(DUMPED_MARKER) || body.includes(sentRecord.copyId))).toEqual([]);
+    const later = await sentView(fede);
+    expect(later.notSent).toEqual([]);
+    expect(later.deletionRequests.find(({ requestId }) => requestId === receipt.requestId)).toMatchObject({ local: 'removed' });
+    expect(later.deletionRequests.find(({ requestId }) => requestId === receipt.requestId)?.remote).not.toBe('confirmed');
+    expect(later.sent.find(({ copyId }) => copyId === sentRecord.copyId)?.status).toBe('deletion_requested');
+    expect(JSON.stringify((await fede.client.getProject(fedeStudy.projectId)).conversation?.entries)).toContain(DUMPED_MARKER);
+  }, 1_200_000);
+
   it('la cancellazione mirata chiede la rimozione delle sole copie riconducibili; i 90 giorni contano dalla raccolta, non dall’invio, e la scadenza lascia gli originali', async () => {
-    await start();
-    const { projectId } = await study(ada, 'Sessioni di Ada');
-    const erasedSession = (await ada.client.getProject(projectId)).focus.activeSessionId!;
-    await say(ada, { projectId, sessionId: erasedSession }, `Nella prima sessione ${ERASED_SESSION_MARKER}`);
-    await expect.poll(() => recordWith(ERASED_SESSION_MARKER)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
-    const kept = await study(ada, 'Altro progetto di Ada');
-    await say(ada, kept, `Nell'altro progetto ${KEPT_SESSION_MARKER}`);
-    await expect.poll(() => recordWith(KEPT_SESSION_MARKER)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
+    collectorMode = 'ok';
+    const base = nowMs;
+    const { projectId } = await study(elena, 'Sessioni di Ada');
+    const erasedSession = (await elena.client.getProject(projectId)).focus.activeSessionId!;
+    await say(elena, { projectId, sessionId: erasedSession }, `Nella prima sessione ${ERASED_SESSION_MARKER}`);
+    await expect.poll(() => recordWith(ERASED_SESSION_MARKER)?.copyId ?? null, { timeout: 90_000 }).not.toBeNull();
+    const kept = await study(elena, 'Altro progetto di Ada');
+    await say(elena, kept, `Nell'altro progetto ${KEPT_SESSION_MARKER}`);
+    await expect.poll(() => recordWith(KEPT_SESSION_MARKER)?.copyId ?? null, { timeout: 90_000 }).not.toBeNull();
     const erasedCopy = recordWith(ERASED_SESSION_MARKER)!;
     const keptCopy = recordWith(KEPT_SESSION_MARKER)!;
 
     // Targeted erasure by the operator: the CLI prints no content; the request reaches the collector by pseudonym.
-    const output = await environment!.runCli(['erase', '--session', erasedSession]);
+    const output = await environment.runCli(['erase', '--session', erasedSession]);
     expect(output).not.toContain(ERASED_SESSION_MARKER);
-    await expect.poll(() => deletionRequests().length, { timeout: 30_000 }).toBe(1);
-    const remote = deletionRequests()[0]!;
+    const requestsOfElena = () => deletionRequests().filter(({ subject }) => subject === erasedCopy.subject);
+    await expect.poll(() => requestsOfElena().length, { timeout: 90_000 }).toBe(1);
+    const remote = requestsOfElena()[0]!;
     // The erased session's copies the collector accepted (the message and the Tutor's reply share the pseudonym of the conversation).
     const erasedConversation = acceptedContent().filter(({ conversation }) => conversation === erasedCopy.conversation).map(({ copyId }) => copyId).sort();
     expect(remote).toMatchObject({ subject: erasedCopy.subject });
     expect([...remote.copyIds].sort()).toEqual(erasedConversation);
     expect(remote.copyIds).toContain(erasedCopy.copyId);
-    for (const absent of [...directIdentities(ada), erasedSession, projectId, keptCopy.copyId]) expect(remote.raw).not.toContain(absent);
-    await expect.poll(async () => (await sentView(ada)).deletionRequests.map(({ origin, remote: state }) => `${origin}:${state}`), { timeout: 30_000 }).toEqual(['targeted_erasure:delivered_unconfirmed']);
-    const afterErase = await sentView(ada);
+    for (const absent of [...directIdentities(elena), erasedSession, projectId, keptCopy.copyId]) expect(remote.raw).not.toContain(absent);
+    await expect.poll(async () => (await sentView(elena)).deletionRequests.map(({ origin, remote: state }) => `${origin}:${state}`), { timeout: 90_000 }).toEqual(['targeted_erasure:delivered_unconfirmed']);
+    const afterErase = await sentView(elena);
     expect(afterErase.sent.find(({ copyId }) => copyId === erasedCopy.copyId)?.status).toBe('deletion_requested');
     expect(afterErase.sent.find(({ copyId }) => copyId === keptCopy.copyId)?.status).toBe('sent');
 
     // A copy collected while the collector refuses is sent days later with its original expiry.
     collectorMode = 'refuse';
-    await say(ada, kept, `Raccolto ora, inviato dopo ${LATE_MARKER}`);
-    await expect.poll(() => deliveries.some(({ body, status }) => status === REFUSAL && body.includes(LATE_MARKER)), { timeout: 30_000 }).toBe(true);
+    await say(elena, kept, `Raccolto ora, inviato dopo ${LATE_MARKER}`);
+    await expect.poll(() => deliveries.some(({ body, status }) => status === REFUSAL && body.includes(LATE_MARKER)), { timeout: 90_000 }).toBe(true);
     const collectedAt = new Date(nowMs).toISOString();
     // The collector accepts again only once the clock moved: a periodic run before the move would send it at the old instant.
-    await travelTo(START + 2 * DAY);
+    await travelTo(base + 2 * DAY, [bruno, elena]);
     collectorMode = 'ok';
-    await expect.poll(() => recordWith(LATE_MARKER)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
+    await expect.poll(() => recordWith(LATE_MARKER)?.copyId ?? null, { timeout: 90_000 }).not.toBeNull();
     const late = recordWith(LATE_MARKER)!;
-    expect(late).toMatchObject({ collectedAt, expiresAt: new Date(START + 90 * DAY).toISOString() });
-    expect((await sentView(ada)).sent.find(({ copyId }) => copyId === late.copyId)).toMatchObject({ collectedAt, expiresAt: late.expiresAt, sentAt: new Date(START + 2 * DAY).toISOString() });
+    expect(late).toMatchObject({ collectedAt, expiresAt: new Date(base + 90 * DAY).toISOString() });
+    expect((await sentView(elena)).sent.find(({ copyId }) => copyId === late.copyId)).toMatchObject({ collectedAt, expiresAt: late.expiresAt, sentAt: new Date(base + 2 * DAY).toISOString() });
     expect(acceptedContent().filter(({ copyId }) => copyId === late.copyId)).toHaveLength(1);
 
     // After 90 days from collection the copies are gone from «Dati inviati» and are never sent again; the originals stay.
     const sentBefore = deliveries.length;
-    await travelTo(START + 90 * DAY + 60_000);
-    await expect.poll(async () => (await sentView(ada)).sent.map(({ copyId }) => copyId).filter((copyId) => [keptCopy.copyId, late.copyId].includes(copyId!)), { timeout: 60_000 }).toEqual([]);
-    await delay(QUIET_MS);
+    await travelTo(base + 90 * DAY + 60_000, [bruno, elena]);
+    await expect.poll(async () => (await sentView(elena)).sent.map(({ copyId }) => copyId).filter((copyId) => [keptCopy.copyId, late.copyId].includes(copyId!)), { timeout: 90_000 }).toEqual([]);
+    await contentBarrier('Barriera dopo la scadenza', 'dopoScadenza_i16_f2');
     expect(deliveries.slice(sentBefore).filter(({ body }) => body.includes(keptCopy.copyId) || body.includes(late.copyId) || body.includes(LATE_MARKER))).toEqual([]);
-    const conversation = JSON.stringify((await ada.client.getProject(kept.projectId)).conversation?.entries);
+    const conversation = JSON.stringify((await elena.client.getProject(kept.projectId)).conversation?.entries);
     expect(conversation).toContain(KEPT_SESSION_MARKER);
     expect(conversation).toContain(LATE_MARKER);
   }, 900_000);
-
-  // The export (F22), the dump and restore (F24) and the account deletion (F23) of the draft moved to their acceptance
-  // (`acceptance/F22|F23|F24/*-from-I16.md`); here the parts that run today: the waiting copy removed by the request never leaves.
-  it('la richiesta di cancellazione rimuove anche la copia in attesa, che non parte più, e nulla di ciò che è stato inviato riparte', async () => {
-    await start();
-    const adaStudy = await study(ada, 'Ada prima del dump');
-    await say(ada, adaStudy, `Inviato ${SENT_MARKER}`);
-    await expect.poll(() => recordWith(SENT_MARKER)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
-    const sentRecord = recordWith(SENT_MARKER)!;
-
-    // A copy waits, refused; then Ada asks for the removal of everything.
-    collectorMode = 'refuse';
-    await say(ada, adaStudy, `Nel dump ${DUMPED_MARKER}`);
-    await expect.poll(() => deliveries.some(({ body, status }) => status === REFUSAL && body.includes(DUMPED_MARKER)), { timeout: 30_000 }).toBe(true);
-    const receipt = await (await requestDeletion(ada, newCommandId())).json() as { requestId: string };
-    await expect.poll(async () => (await sentView(ada)).deletionRequests.find(({ requestId }) => requestId === receipt.requestId)?.local ?? null, { timeout: 30_000 }).toBe('removed');
-    expect((await sentView(ada)).notSent).toEqual([]);
-
-    // The collector accepts again, days later: the waiting copy never leaves and nothing is re-sent.
-    collectorMode = 'ok';
-    const before = deliveries.length;
-    await travelTo(START + DAY);
-    await delay(QUIET_MS);
-    const after = deliveries.slice(before);
-    expect(after.filter(({ path }) => path.endsWith('/v1/content') || path.endsWith('/v1/quality')).filter(({ body }) => body.includes(DUMPED_MARKER) || body.includes(sentRecord.copyId))).toEqual([]);
-    const later = await sentView(ada);
-    expect(later.notSent).toEqual([]);
-    expect(later.deletionRequests.find(({ requestId }) => requestId === receipt.requestId)).toMatchObject({ local: 'removed' });
-    expect(later.deletionRequests.find(({ requestId }) => requestId === receipt.requestId)?.remote).not.toBe('confirmed');
-    expect(later.sent.find(({ copyId }) => copyId === sentRecord.copyId)?.status).toBe('deletion_requested');
-    expect(JSON.stringify((await ada.client.getProject(adaStudy.projectId)).conversation?.entries)).toContain(DUMPED_MARKER);
-  }, 1_200_000);
 });

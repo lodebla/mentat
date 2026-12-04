@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -64,7 +64,7 @@ const clarificationRequests: string[] = [];
 const clarificationTools: string[][] = [];
 let defaultExplains = 0;
 
-async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < deadline) {
@@ -159,7 +159,7 @@ describe('T11: an isolated explain round per press, blind to reserved data, repe
   it('refuses every other action with the reason, accepts one explain per round, and lets a failed round be asked again', async () => {
     withReserved = false;
     const { id } = await study('Giri isolati');
-    const exerciseId = (await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 2 })).refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1', level: 2 });
     const draft = 'Una bozza che non deve cambiare';
     const ordinaryBefore = tutorRequests.length;
     const reason = 'Durante un chiarimento è ammesso soltanto un `explain`';
@@ -204,7 +204,7 @@ describe('T11: an isolated explain round per press, blind to reserved data, repe
     withReserved = true;
     try {
       const { id } = await study('Item chiuso');
-      const exerciseId = (await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 })).refs.exerciseId!;
+      const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1', level: 1 });
       const question = 'Che differenza c’è fra LEFT e INNER?';
       clarificationScript.length = 0;
       await client.askExerciseClarification(id, { commandId: newCommandId(), exerciseId, question, draft: JSON.stringify({ selected: ['o2'] }) });
@@ -229,7 +229,7 @@ describe('T11: an isolated explain round per press, blind to reserved data, repe
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Open exercise missing.');
     const exercise = administered.exercises![0]!;
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(1);
     const entries = JSON.stringify((await client.getProject(id)).conversation?.entries);
 
     const draft = 'Le righe di sinistra...';
@@ -258,7 +258,7 @@ describe('T11: an isolated explain round per press, blind to reserved data, repe
     expect(evaluated.evidence).toMatchObject({ outcome: 'pass', afterClarification: true });
     expect(evaluated.clarifications).toHaveLength(4);
     expect(await exerciseEvaluations(id, exercise.exerciseId)).toHaveLength(1);
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
+    await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(2);
     expect(userPart(tutorRequests.at(-1)!)).toMatch(/dopoChiarimento\W+true/);
     // Same single administration, and the item neither retired nor replaced by the clarifications.
     const project = await client.getProject(id);

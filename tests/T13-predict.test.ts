@@ -1,4 +1,4 @@
-// Public-API tests for T13 (complements tests/T13-acceptance.test.ts): the result of a prediction and its visuals stay
+// Public-API tests for T13: the result of a prediction and its visuals stay
 // out of the snapshot and of the event history until the first choice, the checked visuals (or their fallback note) then
 // appear with the explanation, the choice is final and versioned, the Tutor receives it as context only, and erasure reaches it.
 // Provider and generator are scripted at the system boundary.
@@ -245,6 +245,30 @@ describe('T13: the result of a prediction, its visuals and the locked choice', (
     try {
       expect((await database.pool.query('SELECT count(*)::int AS n FROM artifact_events WHERE artifact_id=$1', [block.artifactId])).rows[0]).toEqual({ n: 1 });
     } finally { await database.pool.end(); }
+  }, 120_000);
+
+  it('locks the first of concurrent different choices, whichever arrives first, and never overwrites it', async () => {
+    const { projectId, sessionId } = await startStudy('Predict concurrent choices');
+    scripts.push([predictAction('Prima prova a prevedere.', { text: REVEAL })]);
+    await say(projectId, sessionId, 'Mettimi alla prova sul ritardo');
+    const block = await blockOf(projectId, 'Prima prova a prevedere.');
+    expect(JSON.stringify(await client.getProject(projectId))).not.toContain(REVEAL);
+
+    const commandId = newCommandId();
+    const results = await Promise.allSettled([
+      client.recordArtifactInteraction(projectId, { commandId, artifactId: block.artifactId, choice: 2 }),
+      client.recordArtifactInteraction(projectId, { commandId, artifactId: block.artifactId, choice: 2 }),
+      client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 3 }),
+    ]);
+    // Either choice may win the race; every accepted request reports that same winner.
+    const accepted = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value.choice] : []));
+    expect(accepted.length).toBeGreaterThanOrEqual(1);
+    const chosen = accepted[0];
+    expect([2, 3]).toContain(chosen);
+    expect(accepted.every((choice) => choice === chosen)).toBe(true);
+    expect(await blockOf(projectId, 'Prima prova a prevedere.')).toMatchObject({ choice: chosen, version: 1, reveal: { text: REVEAL } });
+    await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 1 })).rejects.toMatchObject({ status: 409 });
+    expect(await blockOf(projectId, 'Prima prova a prevedere.')).toMatchObject({ choice: chosen, version: 1 });
   }, 120_000);
 
   it('erases the choice, the result and the visuals with the session and with the project', async () => {

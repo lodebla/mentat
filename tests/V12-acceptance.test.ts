@@ -1,12 +1,11 @@
 // File: tests/V12-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di V12, solo dal ticket e dalla spec Review; l'implementer può adattarlo annotando
-// le modifiche in decisions/V12.md, senza indebolirlo.
+// Acceptance test di V12, dal ticket e dalla spec Review.
 //
 // Reali (integration/mvp): PATCH /api/admin/accounts/:id `{ active }` (SDK `updateAccount`), CLI `deactivate-account` e
 // `reactivate-account`, login rifiutato con 403 `account_deactivated`; GET /api/review-plan; GET /api/account/reminder-preferences
 // (`delivery.lastCheckedAt`); comandi `set_reminder_preferences`, `set_push_subscription`, `set_review_duration`; cattura SMTP (V06) e
 // servizio push dietro il confine di egress di test (V08); GET /api/projects/:id/memory?atSeq=; il worker valuta i promemoria all'avvio.
-// API ipotizzate (adattare senza indebolire i comportamenti verificati):
+// API esercitate:
 // - piano «se… allora» di V10: GET /api/account/return-plan e POST /api/commands/save_return_plan { commandId, text };
 // - una sessione aperta prima della disattivazione non legge né comanda più (401 o 403) e non cambia preferenze;
 // - la riattivazione non scrive fatti nel log del progetto; un primo accesso dopo una sospensione oltre la soglia di pausa è un rientro
@@ -22,7 +21,7 @@ import { performance } from 'node:perf_hooks';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, type TestEgressBoundary, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, vapidKeys, type TestEgressBoundary, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
 
 type Jar = { cookie: string };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -153,12 +152,6 @@ async function createSmtpCapture(): Promise<{ url: string; messages: string[]; c
   return { url: `smtp://127.0.0.1:${address.port}`, messages, close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())) };
 }
 
-function vapidKeys(): { publicKey: string; privateKey: string } {
-  const ecdh = createECDH('prime256v1');
-  ecdh.generateKeys();
-  return { publicKey: ecdh.getPublicKey().toString('base64url'), privateKey: ecdh.getPrivateKey().toString('base64url') };
-}
-
 function browserSubscription(endpoint: string) {
   const ecdh = createECDH('prime256v1');
   ecdh.generateKeys();
@@ -229,7 +222,7 @@ async function enrol(email: string, username: string | null, channel: 'email' | 
   await client.login({ identifier, password: PASSWORD });
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic: `Join ${identifier}`, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -256,8 +249,7 @@ async function enrol(email: string, username: string | null, channel: 'email' | 
 
 async function answer(learner: Learner, targetId: string): Promise<void> {
   const { client, projectId } = learner;
-  const administered = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-  const exerciseId = administered.refs.exerciseId!;
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');

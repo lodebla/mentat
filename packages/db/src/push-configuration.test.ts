@@ -6,7 +6,8 @@ import { pushConfiguration, pushConfigurationProblem } from './push-configuratio
 function keyPair(): { publicKey: string; privateKey: string } {
   const ecdh = createECDH('prime256v1');
   ecdh.generateKeys();
-  return { publicKey: ecdh.getPublicKey().toString('base64url'), privateKey: ecdh.getPrivateKey().toString('base64url') };
+  // 32 bytes, as the instance requires: Node drops the leading zeros of the private scalar (31 bytes once in 256).
+  return { publicKey: ecdh.getPublicKey().toString('base64url'), privateKey: Buffer.concat([Buffer.alloc(32), ecdh.getPrivateKey()]).subarray(-32).toString('base64url') };
 }
 
 const keys = keyPair();

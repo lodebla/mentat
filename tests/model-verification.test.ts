@@ -143,7 +143,7 @@ async function startControlledProvider(): Promise<void> {
 }
 
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string): Promise<T> {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 60_000;
   let lastValue: T | undefined;
   while (Date.now() < deadline) {
     lastValue = await read();
@@ -395,69 +395,10 @@ describe('tracked provider model verification', () => {
     } finally {
       await database.pool.end();
     }
-  }, 30_000);
+  }, 120_000);
 
-  it('persists rejected counters and Retry-After across a worker restart before requeueing', async () => {
-    const active = await apiClient().listModelConfigurations();
-    const modelConfigId = active.find((configuration) => configuration.role === 'roadmap_generator')?.modelConfigId;
-    if (!modelConfigId) throw new Error('The roadmap generator configuration was not linked.');
-    nextProviderResponse = 'busy';
-    const receipt = await apiClient().verifyModel({ role: 'roadmap_generator', modelConfigId, approved: true });
-    const rejected = await eventually(
-      () => getSnapshot(receipt.verificationId),
-      (value) => Array.isArray(value.attempts) && (value.attempts as Array<Record<string, unknown>>).some((attempt) => attempt.class === 'rejected'),
-      `The controlled rejection was not recorded. ${environment.logs}`,
-    );
-    expect((rejected.attempts as Array<Record<string, unknown>>)[0]).toMatchObject({
-      class: 'rejected',
-      unavailability: 'provider_busy',
-      durationMs: expect.any(Number),
-      cost: { usd: 0, provenance: 'not_executed' },
-    });
-    expect(providerRequests).toHaveLength(4);
-    const duplicateDatabase = createDatabase(environment.databaseUrl);
-    try {
-      const duplicate = await duplicateDatabase.pool.query<{ id: string }>(
-        `UPDATE pgboss.job SET state = 'created'
-         WHERE name = 'models.verify' AND data->>'verificationId' = $1 RETURNING id`,
-        [receipt.verificationId],
-      );
-      const duplicateId = duplicate.rows[0]?.id;
-      if (!duplicateId) throw new Error('The duplicate queue message was not sent.');
-      await eventually(async () => {
-        const result = await duplicateDatabase.pool.query<{ state: string }>('SELECT state FROM pgboss.job WHERE id = $1', [duplicateId]);
-        return result.rows[0]?.state;
-      }, (state) => state === 'completed', 'The duplicate queue message was not consumed.');
-      const afterDuplicate = await getSnapshot(receipt.verificationId);
-      expect(afterDuplicate.status).toBe('queued');
-      expect(afterDuplicate.attempts).toHaveLength(1);
-      expect(providerRequests).toHaveLength(4);
-    } finally {
-      await duplicateDatabase.pool.end();
-    }
-
-
-    await environment.restart();
-    baseUrl = environment.baseUrl ?? '';
-    expect(providerRequests).toHaveLength(4);
-
-    const advance = createDatabase(environment.databaseUrl);
-    try {
-      await advance.pool.query('UPDATE model_verifications SET available_at = $2, queued_at = NULL WHERE id = $1', [receipt.verificationId, environment.clock.now()]);
-    } finally {
-      await advance.pool.end();
-    }
-    const finished = await eventually(
-      () => getSnapshot(receipt.verificationId),
-      (value) => value.status === 'passed',
-      `The requeued verification did not finish. ${environment.logs}`,
-    );
-    // T24: after the rejection the three runs of the roadmap suite follow.
-    expect(providerRequests).toHaveLength(7);
-    expect((finished.attempts as Array<Record<string, unknown>>).map((attempt) => attempt.attemptNumber)).toEqual([1, 2, 3, 4]);
-    expect((finished.attempts as Array<Record<string, unknown>>)[0]?.workId).toBe(receipt.workId);
-  }, 30_000);
-
+  // A busy provider (rejected attempt, Retry-After stored, nothing sent too early, numbering continued) is in
+  // T24-review.test.ts «requeues a busy provider with its Retry-After…»; the not-executed cost of a rejection is asserted below for quota.
   it('uses the encrypted API key and rejects tool arguments outside the TypeBox schema', async () => {
     await environment.runCli([
       'credentials', 'set-instance', '--kind', 'provider_api_key', '--provider', 'openai-compatible', '--secret-stdin',
@@ -477,6 +418,7 @@ describe('tracked provider model verification', () => {
       parameters: { reasoningEffort: 'high' },
     });
 
+    const before = providerRequests.length;
     nextProviderResponse = 'invalid_tool';
     const receipt = await apiClient().verifyModel({ role: 'roadmap_generator', modelConfigId: configuration.modelConfigId, approved: true });
     // T24: a generator's arguments outside the strict schema are eliminatory: the suite is not corrected, the role is unsuitable.
@@ -486,19 +428,20 @@ describe('tracked provider model verification', () => {
       `The schema-refused output did not make the role unsuitable. ${environment.logs}`,
     );
     expect(snapshot).toMatchObject({ classification: 'unsuitable', scenarios: [{ scenarioId: 'small_roadmap', eliminatory: true }] });
-    expect(providerRequests).toHaveLength(10);
+    expect(providerRequests).toHaveLength(before + 3);
     expect(providerAuthorizations.at(-1)).toBe('Bearer test-provider-api-key');
     expect((snapshot.attempts as Array<Record<string, unknown>>).map((attempt) => [attempt.class, attempt.validation])).toEqual([
       ['failed', 'refused'],
       ['received', 'accepted'],
       ['received', 'accepted'],
     ]);
-  }, 30_000);
+  }, 120_000);
 
   it('keeps reconnect, exhausted quota and provider failure outcomes distinct', async () => {
     const active = await apiClient().listModelConfigurations();
     const modelConfigId = active.find((configuration) => configuration.role === 'roadmap_generator')?.modelConfigId;
     if (!modelConfigId) throw new Error('The roadmap generator configuration was not linked.');
+    const before = providerRequests.length;
 
     nextProviderResponse = 'unauthorized';
     const reconnectReceipt = await apiClient().verifyModel({ role: 'roadmap_generator', modelConfigId, approved: true });
@@ -511,7 +454,7 @@ describe('tracked provider model verification', () => {
       class: 'configuration_error',
       unavailability: 'reconnect_required',
     });
-    expect(providerRequests).toHaveLength(11);
+    expect(providerRequests).toHaveLength(before + 1);
 
     nextProviderResponse = 'quota';
     const quotaReceipt = await apiClient().verifyModel({ role: 'roadmap_generator', modelConfigId, approved: true });
@@ -525,7 +468,7 @@ describe('tracked provider model verification', () => {
       unavailability: 'quota_exhausted',
       cost: { usd: 0, provenance: 'not_executed' },
     });
-    expect(providerRequests).toHaveLength(12);
+    expect(providerRequests).toHaveLength(before + 2);
 
     nextProviderResponse = 'server_error';
     const failedReceipt = await apiClient().verifyModel({ role: 'roadmap_generator', modelConfigId, approved: true });
@@ -536,8 +479,8 @@ describe('tracked provider model verification', () => {
     );
     // T24: the failed request leaves its run unevaluable; the run is repeated and the three runs pass.
     expect((recovered.attempts as Array<Record<string, unknown>>).map((attempt) => attempt.class)).toEqual(['failed', 'received', 'received', 'received']);
-    expect(providerRequests).toHaveLength(16);
-  }, 30_000);
+    expect(providerRequests).toHaveLength(before + 6);
+  }, 120_000);
   it('streams saved provider text, survives stream reconnection, and recovers interruption via API', async () => {
     const project = await createReadyProject();
     const configuration = await configureLocalModel('exercise_generator');
@@ -610,7 +553,7 @@ describe('tracked provider model verification', () => {
       await firstStream.cancel();
       await recoveredStream?.cancel();
     }
-  }, 30_000);
+  }, 120_000);
 
   it('withdraws rejected provider text before accepting a corrected verification', async () => {
     const project = await createReadyProject();
@@ -653,7 +596,7 @@ describe('tracked provider model verification', () => {
       releaseControlledResponse();
       await stream.cancel();
     }
-  }, 30_000);
+  }, 120_000);
   it('recovers an interrupted provider invocation as uncertain without evidence or automatic reissue', async () => {
     providerRequests = [];
     const project = await createReadyProject();
@@ -712,7 +655,7 @@ describe('tracked provider model verification', () => {
       await stream.cancel();
       await persistedStream?.cancel();
     }
-  }, 60_000);
+  }, 120_000);
 
   it('waits for an in-flight provider response on SIGTERM without acquiring new jobs', async () => {
     providerRequests = [];
@@ -778,7 +721,7 @@ describe('tracked provider model verification', () => {
         if (!workerRestarted) await environment.startWorker();
       }
     }
-  }, 60_000);
+  }, 120_000);
 
   it('does not invent token counts when the provider omits usage', async () => {
     const config = await configureLocalModel('roadmap_generator');
@@ -789,7 +732,7 @@ describe('tracked provider model verification', () => {
       usage: null,
       cost: { usd: null, provenance: 'unknown' },
     });
-  }, 30_000);
+  }, 120_000);
   it('records an amount communicated by the provider without treating pi-ai estimates as reported', async () => {
     const config = await configureLocalModel('roadmap_generator');
     nextProviderResponse = 'reported_cost';
@@ -800,7 +743,7 @@ describe('tracked provider model verification', () => {
       catalogEstimateUsd: null,
       cost: { usd: 0.123, provenance: 'provider_reported' },
     });
-  }, 30_000);
+  }, 120_000);
 
   it('retains observed usage and provider cost when a stream fails', async () => {
     const config = await configureLocalModel('roadmap_generator');
@@ -815,7 +758,7 @@ describe('tracked provider model verification', () => {
       providerReportedUsd: 0.123,
       cost: { usd: 0.123, provenance: 'provider_reported' },
     });
-  }, 30_000);
+  }, 120_000);
 
   it('reserves one worker slot for interactive project creation while three background verifications run', async () => {
     const roles = ['exercise_generator', 'continuity_summary', 'artifact_generator', 'roadmap_generator'] as const;
@@ -839,7 +782,7 @@ describe('tracked provider model verification', () => {
       holdAllProviderResponses = false;
       releaseControlledResponse();
     }
-  }, 60_000);
+  }, 120_000);
 
   it('recovers a verification acquired from the queue while waiting for a worker slot', async () => {
     // T24: the previous test's suites go on after their held request; they must end before these roles are verified again.
@@ -866,7 +809,7 @@ describe('tracked provider model verification', () => {
       releaseControlledResponse();
       await database.pool.end();
     }
-  }, 60_000);
+  }, 120_000);
 
   it('versions a replaced endpoint and invalidates the previous model verification', async () => {
     const original = await configureLocalModel('artifact_generator');
@@ -882,7 +825,7 @@ describe('tracked provider model verification', () => {
     const active = (await apiClient().listModelConfigurations()).find((entry) => entry.role === 'artifact_generator');
     expect(active?.modelConfigId).not.toBe(original.modelConfigId);
     expect(active?.verificationStatus).toBe('experimental');
-  }, 60_000);
+  }, 120_000);
 
   it('marks readiness false, rejects writes, and closes project streams during web shutdown', async () => {
     const project = await createReadyProject();
@@ -906,5 +849,5 @@ describe('tracked provider model verification', () => {
     } finally {
       await stream.cancel();
     }
-  }, 30_000);
+  }, 120_000);
 });

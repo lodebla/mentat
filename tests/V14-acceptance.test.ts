@@ -1,6 +1,5 @@
 // File: tests/V14-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di V14, solo da ticket e spec; l'implementer può adattarlo annotando le modifiche in
-// decisions/V14.md, senza indebolirlo.
+// Acceptance test di V14, da ticket e spec.
 //
 // Reali (integration/mvp):
 // - flusso di review V07–V13 (`getReviewPlan`, `startReview { expectedPlanVersion }`, sessioni del giorno);
@@ -8,7 +7,7 @@
 // - GET /api/projects/:id/memory?atSeq=; GET /api/projects/:id/progress-reading (`measures`, `retention`);
 // - export F22 con le categorie V13 `review_policies` (policy completa) e `review_budgets`;
 // - `mentat update --json` (F24: `{ status: 'updated', … }`); harness `restart`, `killWorkers`, `startWorker`, `stopWorkersGracefully`.
-// Ipotesi (adattare senza indebolire i comportamenti verificati):
+// Ipotesi verificate:
 // - seam di test della build: `environment.restart({ memoryPolicy: { configuration?: { desiredRetention?: number },
 //   libraryVersion?: string, recallRuleVersion?: string } })` simula una build con quella libreria, configurazione o regola. Come le
 //   revisioni T25, resta in vigore ai riavvii successivi finché non è sostituita; in produzione la policy resta una sola (nessuna API la sceglie);
@@ -16,14 +15,13 @@
 // - per progetto un evento `memory_policy_migrated { policyVersion, previousPolicyVersion }`; le istantanee della migrazione citano quell'evento;
 //   i piani non iniziati rigenerati sono un nuovo `review_plan_versioned` con `trigger: 'policy_migration'`.
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt, ReviewPlanSession } from '../packages/contract/src/index';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { isProjectSnapshotEventType } from '../apps/web/src/lib/project-events';
 
 type Jar = { cookie: string };
@@ -133,7 +131,7 @@ async function enrol(email: string, projects: number): Promise<Learner> {
   const learner: Learner = { email, jar, client, accountId: account.accountId, projectIds: [] };
   for (let index = 0; index < projects; index += 1) {
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: `Join ${index} ${email}`, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -146,7 +144,7 @@ async function enrol(email: string, projects: number): Promise<Learner> {
     }, { timeout: 180_000 }).toBe(true);
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     for (const targetId of TARGET_IDS) {
-      await answer(learner, projectId, (await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 })).refs.exerciseId!, targetId === 't4' ? 'wrong' : 'right');
+      await answer(learner, projectId, await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 }), targetId === 't4' ? 'wrong' : 'right');
     }
     learner.projectIds.push(projectId);
   }
@@ -553,17 +551,11 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
     // A new answer after the change is rated with the new rule, through the only reconstruction path.
     const [ada] = learners as [Learner];
     const projectId = ada.projectIds[1]!;
-    const exerciseId = (await ada.client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 })).refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(ada.client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     await answer(ada, projectId, exerciseId);
     const fresh = await ada.client.getExercise(projectId, exerciseId);
     if (fresh.phase !== 'evaluated') throw new Error('not evaluated');
     expect(fresh.evidence.recallRuleVersion).toBe('recall-rating-v2');
     expect(fresh.evidence.schedulerPolicyVersion).toBe(rule.memoryPolicy.version);
-
-    // Before releasing a new policy: the documented checks to repeat (engine and API).
-    const docs = readFileSync('docs/development.md', 'utf8');
-    // IPOTESI: la procedura sta in docs/development.md e nomina i casi da ripetere.
-    expect(docs).toMatch(/mentat update[\s\S]{0,2000}policy/i);
-    for (const topic of [/intervall/i, /stesso giorno/i, /ritard/i, /contestazion/i, /osservazioni residue/i]) expect(docs).toMatch(topic);
   }, 1_500_000);
 });

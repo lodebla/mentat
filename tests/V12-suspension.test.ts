@@ -9,7 +9,7 @@ import {
   checkReminder, claimReminder, createDatabase, ensureReviewPlan, ensureReviewPlanInTransaction, publishReviewPlanFacts, setReminderPreferences, type DatabaseConnection,
 } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type Jar = { cookie: string };
@@ -117,11 +117,14 @@ async function againstPendingDeactivation<T>(body: () => Promise<T>): Promise<T>
   try {
     await holder.query('BEGIN');
     await holder.query('UPDATE accounts SET deactivated_at = $2 WHERE id = $1', [accountId, at(31, 9)]);
+    const holderPid = (await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
     let settled = false;
     const running = body().finally(() => { settled = true; });
-    // The body is blocked on the account row: it waits on a row lock, and neither finishes nor writes while the deactivation is open.
-    await expect.poll(async () => (await database!.pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rowCount)
-      .toBeGreaterThan(0);
+    // The body is blocked on the account row: it waits on the lock of this transaction, and neither finishes nor writes while the
+    // deactivation is open.
+    await expect.poll(async () => (await database!.pool.query(
+      'SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))', [holderPid],
+    )).rowCount).toBeGreaterThan(0);
     expect(settled).toBe(false);
     await holder.query('COMMIT');
     return await running;
@@ -160,7 +163,7 @@ describe('V12: a check right before the effect stops the work prepared before a 
     await client.login({ identifier: EMAIL, password: PASSWORD });
     for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
     projectId = (await client.createProject({ commandId: newCommandId(), topic: 'Join', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } })).projectId;
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -173,7 +176,7 @@ describe('V12: a check right before the effect stops the work prepared before a 
     }, { timeout: 120_000 }).toBe(true);
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     for (const targetId of TARGET_IDS) {
-      const exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 })).refs.exerciseId!;
+      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
       await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');

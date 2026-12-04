@@ -1,5 +1,5 @@
-// Public-API tests for T08 (complements tests/T08-acceptance.test.ts): sample size, control limits, both fallback phases,
-// ArtifactEvents of the control values, Tutor context and erasure. Provider and generator are scripted at the system boundary.
+// Public-API tests for T08: sample size, control limits, both fallback phases, ArtifactEvents of the control values,
+// Tutor context and erasure. Provider and generator are scripted at the system boundary.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -228,6 +228,7 @@ describe('T08: interactive chart controls, sample, fallbacks and saved values', 
   it('rejects a slider without effect, a non finite state and an empty state, and publishes the fixed chart of the same goal with its note', async () => {
     const { projectId, sessionId } = await startStudy('Chart broken states');
     const measuredBefore = measurements().length;
+    const generatorBefore = generatorRequests.length;
     diagrams.push(
       chart([{ name: 'carico', value: 2, bind: slider }], 'datum.x * 2'),
       // Only the minimum of the slider divides by zero: the initial state alone would pass.
@@ -246,6 +247,9 @@ describe('T08: interactive chart controls, sample, fallbacks and saved values', 
       [1, 'interactive_chart', 'refused', 'control_without_effect'], [2, 'interactive_chart', 'refused', 'non_finite_data'],
       [3, 'interactive_chart', 'refused', 'no_visible_marks'], [4, 'chart', 'accepted', 'accepted'],
     ]);
+    // The fixed chart is requested for the same goal as the interactive attempts.
+    expect(generatorRequests.length - generatorBefore).toBeGreaterThanOrEqual(4);
+    expect(generatorRequests.slice(generatorBefore + 3).join('')).toContain('Mostrare come il ritardo cresce con il carico');
     // The fixed chart carries no controls to record.
     await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: artifact.artifactId, values: { carico: 2 } })).rejects.toMatchObject({ status: 400 });
   }, 240_000);

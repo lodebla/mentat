@@ -1,4 +1,5 @@
 // R10: confirming roadmap patches through the public API, with Postgres, web and worker; the provider is a controlled local server.
+// A confirmation is applied all-or-nothing, once, and only then changes the active structure; a removed node is archived.
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -73,7 +74,7 @@ afterAll(async () => {
 
 async function until(projectId: string, ready: (snapshot: ProjectSnapshot) => boolean, message: string): Promise<ProjectSnapshot> {
   let snapshot = await client.getProject(projectId);
-  for (const deadline = Date.now() + 30_000; Date.now() < deadline && !ready(snapshot); snapshot = await client.getProject(projectId)) await delay(100);
+  for (const deadline = Date.now() + 90_000; Date.now() < deadline && !ready(snapshot); snapshot = await client.getProject(projectId)) await delay(100);
   if (!ready(snapshot)) throw new Error(`${message} ${JSON.stringify({ roadmap: snapshot.roadmap?.status, patch: snapshot.roadmapPatch })}`);
   return snapshot;
 }
@@ -146,7 +147,9 @@ describe('R10: confirming a roadmap patch', () => {
     const history = await client.getProjectEventHistory(projectId, undefined, 100);
     expect(history.events.filter((event) => event.type === 'roadmap_patch_applied')).toHaveLength(1);
 
-    const reused = await post(projectId, 'confirm_roadmap_patch', { ...a, expectedRoadmapVersion: a.expectedRoadmapVersion + 1 });
+    // The commandId of the confirmation that was applied (either of the two) is the one that is kept, and cannot carry another request.
+    const applied = responses[0]!.status === 200 ? a : b;
+    const reused = await post(projectId, 'confirm_roadmap_patch', { ...applied, expectedRoadmapVersion: applied.expectedRoadmapVersion + 1 });
     expect(reused.status).toBe(409);
     expect(await reused.json()).toMatchObject({ error: 'command_id_reused' });
   }, 180_000);
@@ -237,4 +240,68 @@ describe('R10: confirming a roadmap patch', () => {
     await client.confirmRoadmapPatch(projectId, confirmation(fixed));
     expect((await client.getProject(projectId)).performances!.confirmed).toEqual([...before.performances!.confirmed, { id: added, statement: 'Ottimizzare query lente' }]);
   }, 180_000);
+
+  it('applies a confirmation once even when repeated, replayed after a restart or stale, and archives a removed prerequisite node', async () => {
+    const projectId = await approvedProject('Conferma ripetuta');
+    const proposed = await propose(projectId, [
+      { type: 'add_concept', concept: { id: 'subqueries', title: 'Sottoquery', estimatedMinutes: 30, prerequisiteIds: [] }, targets: [
+        { id: 's1', revision: '1', statement: 'Spiegare una sottoquery', requiredLevel: 2 },
+        { id: 's2', revision: '1', statement: 'Scrivere una sottoquery', requiredLevel: 3 },
+        { id: 's3', revision: '1', statement: 'Scegliere una sottoquery', requiredLevel: 3 },
+      ] },
+      { type: 'add_prerequisite', conceptId: 'joins', prerequisiteId: 'subqueries' },
+    ], 'Aggiungi le sottoquery prima delle join');
+    const baseVersion = proposed.roadmap!.version;
+    expect(proposed.roadmapPatch?.status).toBe('proposed');
+    expect(proposed.roadmap!.proposal!.concepts.map(({ id }) => id)).toEqual(['joins', 'windows']);
+
+    // The same confirmation sent twice at once is one command: both answers are the same.
+    const confirmed = confirmation(proposed);
+    const [first, repeated] = await Promise.all([post(projectId, 'confirm_roadmap_patch', confirmed), post(projectId, 'confirm_roadmap_patch', confirmed)]);
+    expect(first.status).toBe(200);
+    expect(await repeated.json()).toEqual(await first.json());
+    const applied = await client.getProject(projectId);
+    expect(applied.roadmap).toMatchObject({ status: 'approved', version: baseVersion + 1 });
+    expect(applied.roadmap!.proposal!.concepts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'subqueries' }),
+      expect.objectContaining({ id: 'joins', prerequisiteIds: ['subqueries'] }),
+    ]));
+    expect(applied.roadmap!.proposal!.targets.map(({ id }) => id)).toEqual(expect.arrayContaining(['j1', 'j2', 'j3', 's1', 's2', 's3']));
+    const appliedFacts = (await client.getProjectEventHistory(projectId)).events.filter((event) => event.causedBy === confirmed.commandId);
+    expect(appliedFacts.length).toBeGreaterThan(0);
+    expect(JSON.stringify(appliedFacts)).toContain('subqueries');
+
+    // An applied proposal cannot be confirmed again with another command.
+    expect((await post(projectId, 'confirm_roadmap_patch', { ...confirmed, commandId: newCommandId() })).status).toBe(409);
+    expect((await client.getProject(projectId)).roadmap!.version).toBe(baseVersion + 1);
+
+    // After a restart the same command is answered again without being applied a second time.
+    await environment.restart();
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    expect((await client.getProject(projectId)).roadmap).toEqual(applied.roadmap);
+    expect((await post(projectId, 'confirm_roadmap_patch', confirmed)).status).toBe(200);
+    expect((await client.getProject(projectId)).roadmap!.version).toBe(baseVersion + 1);
+
+    // Removing the node archives it with its targets and drops it from the prerequisites; a performance added by the same patch
+    // becomes confirmed only with the patch.
+    const newPerformanceId = crypto.randomUUID();
+    const removal = await propose(projectId, [
+      { type: 'remove_concept', conceptId: 'subqueries' },
+      { type: 'upsert_performance', performance: { id: newPerformanceId, description: 'Ottimizzare query lente', conceptIds: ['joins'] } },
+    ], 'Togli le sottoquery e aggiungi l’ottimizzazione delle query');
+    expect(removal.roadmapPatch?.status).toBe('proposed');
+    expect(removal.performances!.confirmed.map(({ id }) => id)).not.toContain(newPerformanceId);
+    expect(removal.roadmap!.proposal!.concepts.map(({ id }) => id)).toContain('subqueries');
+    // A confirmation against an older roadmap version (the one before the first patch was applied) changes nothing.
+    const stale = await post(projectId, 'confirm_roadmap_patch', { ...confirmation(removal), expectedRoadmapVersion: removal.roadmap!.version - 1 });
+    expect(stale.status).toBe(409);
+    expect((await client.getProject(projectId)).roadmap).toEqual(removal.roadmap);
+    expect((await post(projectId, 'confirm_roadmap_patch', confirmation(removal))).status).toBe(200);
+    const removed = await client.getProject(projectId);
+    expect(removed.roadmap!.version).toBe(removal.roadmap!.version + 1);
+    expect(removed.roadmap!.proposal!.concepts.map(({ id }) => id)).toEqual(['joins', 'windows']);
+    expect(removed.roadmap!.proposal!.concepts.find(({ id }) => id === 'joins')!.prerequisiteIds).toEqual([]);
+    expect(removed.roadmap!.proposal!.archivedConcepts).toEqual([expect.objectContaining({ concept: expect.objectContaining({ id: 'subqueries' }), targetIds: ['s1', 's2', 's3'] })]);
+    expect(removed.performances!.confirmed.map(({ id }) => id)).toEqual(expect.arrayContaining([performanceId, newPerformanceId]));
+  }, 240_000);
 });

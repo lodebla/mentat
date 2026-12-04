@@ -48,10 +48,10 @@ async function conversation(projectId: string) {
 
 async function studying(topic: string): Promise<{ projectId: string; sessionId: string }> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 60_000 }).toBe('ready');
   await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(project.projectId)).roadmap?.status, { timeout: 30_000 }).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(project.projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   await client.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(project.projectId)).roadmap!.version });
   const activation = await client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
   return { projectId: project.projectId, sessionId: activation.refs.sessionId! };
@@ -61,8 +61,8 @@ async function say(projectId: string, sessionId: string, text: string, call: Cal
   tutorScript.push(call);
   const before = (await conversation(projectId)).entries.length;
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
-  await expect.poll(async () => (await conversation(projectId)).entries.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(before + 2);
-  await expect.poll(async () => (await conversation(projectId)).status, { timeout: 30_000 }).not.toBe('responding');
+  await expect.poll(async () => (await conversation(projectId)).entries.length, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + 2);
+  await expect.poll(async () => (await conversation(projectId)).status, { timeout: 60_000 }).not.toBe('responding');
 }
 
 describe('FIXEA «Spiegami di nuovo questo» queued behind an active turn', () => {
@@ -102,34 +102,30 @@ describe('FIXEA «Spiegami di nuovo questo» queued behind an active turn', () =
     // Explanation-only turn: an `ask` is refused and the Tutor corrects itself with an explain, which is not the fourth ordinary one.
     tutorScript.push(explain('Terza spiegazione ordinaria.'), ask('Una domanda?'), explain('Ecco di nuovo la spiegazione.'));
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Tre' });
-    await expect.poll(() => tutorBodies.length, { timeout: 30_000 }).toBe(heldBefore + 1);
+    await expect.poll(() => tutorBodies.length, { timeout: 60_000 }).toBe(heldBefore + 1);
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: `${offer.label}: Spiegare una join`, explainAgain: offer });
     expect((await conversation(projectId)).entries.at(-1)).toMatchObject({ author: 'learner', delivery: 'queued' });
     return { projectId, sessionId, heldBefore, release: () => { tutorGate = null; release.resolve(); } };
   }
 
-  it('answers a request queued during the third ordinary explain as an explanation-only turn, exempt from the limit', async () => {
-    const { projectId, heldBefore, release } = await queuedBehindThirdExplain('Coda');
-    release();
-    await expect.poll(async () => (await conversation(projectId)).entries.filter((entry) => entry.author === 'tutor').length, { timeout: 30_000 }).toBe(4);
-    await expect.poll(async () => (await conversation(projectId)).status, { timeout: 30_000 }).not.toBe('responding');
-    expect((await conversation(projectId)).entries.filter((entry) => entry.author === 'tutor').map((entry) => [entry.action, entry.text])).toEqual([
-      ['explain', 'Prima spiegazione ordinaria.'], ['explain', 'Seconda spiegazione ordinaria.'], ['explain', 'Terza spiegazione ordinaria.'], ['explain', 'Ecco di nuovo la spiegazione.'],
-    ]);
-    expect(tutorBodies.length - heldBefore).toBe(3);
-  }, 180_000);
-
-  it('is the intent of no turn while it is queued, and of the turn that takes it over until that one answers', async () => {
-    const { projectId, sessionId, release } = await queuedBehindThirdExplain('Intento');
+  it('answers a request queued during the third ordinary explain as an explanation-only turn, exempt from the limit; it is the intent of no turn while queued, and spent once the turn that takes it over answers', async () => {
+    const { projectId, sessionId, heldBefore, release } = await queuedBehindThirdExplain('Coda');
     const database = createDatabase(environment.databaseUrl);
     try {
       // The turn it waits for is active: it is not that turn's intent.
       expect(await readExplainAgainIntent(database.pool, sessionId)).toBeNull();
       release();
-      await expect.poll(async () => (await conversation(projectId)).entries.filter((entry) => entry.author === 'tutor').length, { timeout: 30_000 }).toBe(4);
-      await expect.poll(async () => (await conversation(projectId)).status, { timeout: 30_000 }).not.toBe('responding');
+      await expect.poll(async () => (await conversation(projectId)).entries.filter((entry) => entry.author === 'tutor').length, { timeout: 60_000 }).toBe(4);
+      await expect.poll(async () => (await conversation(projectId)).status, { timeout: 60_000 }).not.toBe('responding');
+      expect((await conversation(projectId)).entries.filter((entry) => entry.author === 'tutor').map((entry) => [entry.action, entry.text])).toEqual([
+        ['explain', 'Prima spiegazione ordinaria.'], ['explain', 'Seconda spiegazione ordinaria.'], ['explain', 'Terza spiegazione ordinaria.'], ['explain', 'Ecco di nuovo la spiegazione.'],
+      ]);
+      expect(tutorBodies.length - heldBefore).toBe(3);
       // Answered by the turn that took it over: the intent is spent.
       expect(await readExplainAgainIntent(database.pool, sessionId)).toBeNull();
-    } finally { await database.pool.end(); }
+    } finally {
+      release();
+      await database.pool.end();
+    }
   }, 180_000);
 });

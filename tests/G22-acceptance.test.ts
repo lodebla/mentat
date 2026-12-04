@@ -1,7 +1,4 @@
 // File: tests/G22-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di G22, solo dal ticket e dalla spec Repository (storie 56, 103, 104); l'implementer
-// può adattarlo annotando le modifiche in decisions/G22.md, senza indebolirlo.
-//
 // Reali (integration/mvp): importazione (`importRepository { url, reference?, private? }`, `local:<cartella>` sotto
 // `MENTAT_REPOSITORY_ROOT/<username>`, `listLocalRepositories`), «Annulla» (`cancelRepositoryImport`, `repository-import-cancel-<id>`,
 // «Annullata dal learner.»), «Aggiorna» G17 (`repository-update-<id>`, `repository-update-run-<id>`, stato «main: da <a> a <b>»),
@@ -16,7 +13,7 @@
 // vista tester (`updateAccount({ testerViewEnabled })`, `setTesterView`), pannello QA I20/I21 (`qa-panel`, `qa-value-workId`,
 // `qa-simulations`), `simulateProviderOutcome` → 403 `simulation_not_allowed` fuori da un account di prova; confine di rete di test G21
 // (`createTestHttpsOrigin`, opzione `egress`), limiti per ambiente (`limits`).
-// Ipotesi (adattare senza indebolire i comportamenti verificati):
+// Ipotesi:
 // - la matrice di sicurezza è `docs/security-matrix.md`: una riga di tabella per controllo, con almeno una prova citata come
 //   `tests/<file>.test.ts › <titolo esatto del test>`;
 // - la prova con screen reader reale è registrata in `docs/accessibility.md`, sezione «## Prova con screen reader», con lettore, browser,
@@ -202,7 +199,7 @@ async function login(account: Account): Promise<void> {
 
 async function readyProject(account: Account, topic: string): Promise<string> {
   const { projectId } = await account.client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Procedere', expectedCapabilities: 'Spiegare' } });
-  await expect.poll(async () => (await account.client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await account.client.getProject(projectId)).status).toBe('ready');
   return projectId;
 }
 
@@ -231,6 +228,15 @@ async function rejectedImport(account: Account, projectId: string, input: { url:
 
 async function statusOf(promise: Promise<unknown>): Promise<number> {
   try { await promise; return 200; } catch (error) { if (error instanceof MentatApiError) return error.status; throw error; }
+}
+
+/** The import jobs the worker still runs or has yet to run (`mentat measurements jobs`): with none left, no late result can publish. */
+async function importJobsInFlight(): Promise<number> {
+  const output = await environment.runCli(['measurements', 'jobs']);
+  // The CLI of this repository prints this shape.
+  const measured = JSON.parse(output) as { readonly byType: Readonly<Record<string, { readonly running: number; readonly waiting: number }>> };
+  const imports = measured.byType.import_repository;
+  return (imports?.running ?? 0) + (imports?.waiting ?? 0);
 }
 
 async function openPage(account: Account, options: { narrow?: boolean } = {}): Promise<{ context: BrowserContext; page: Page }> {
@@ -401,8 +407,8 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       await ui(slowSection.getByRole('status').filter({ hasText: 'Annullata dal learner.' })).toBeVisible({ timeout: 15_000 });
       releaseSlow();
       await importStatus(ada, slowId, 'cancelled');
-      // A cancelled import never publishes, even once the origin answers.
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      // A cancelled import never publishes, even once the origin answers: checked when the worker has ended the job.
+      await expect.poll(importJobsInFlight).toBe(0);
       expect((await ada.client.getProject(slowId)).repositorySource).toBeNull();
 
       // Report filter: reason chosen and loaded from the keyboard; the list names each path with its reason in words.
@@ -547,15 +553,13 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
     expect((await bruno.client.getProject(probe)).repositoryImport ?? null).toBeNull();
     expect(hits.some((hit) => hit.path.includes(TOKEN) || hit.authorization?.includes(Buffer.from(`utente:${TOKEN}`).toString('base64')))).toBe(false);
 
-    // DNS: a name resolving to a private address (not an allowed internal host) and a metadata address are blocked at the worker.
+    // DNS: a name resolving to a private address (not an allowed internal host) is blocked at the worker (a literal metadata address
+    // is `repository-import.test.ts` › «blocks a repository resolving to a forbidden address at the worker boundary»).
     // IPOTESI: un nome che il DNS risolve a un indirizzo privato, non ammesso come host interno, finisce `address_blocked`.
-    for (const url of [`https://${PRIVATE_DNS_HOST}/team/codice.git`, 'https://169.254.169.254/team/codice.git']) {
-      const projectId = await readyProject(bruno, `Bloccato ${url}`);
-      await bruno.client.importRepository(projectId, { commandId: newCommandId(), url, reference: 'refs/heads/main' });
-      await importStatus(bruno, projectId, 'failed');
-      expect((await bruno.client.getProject(projectId)).repositoryImport).toMatchObject({ errorCode: 'address_blocked' });
-      expect((await bruno.client.getProject(projectId)).repositorySource).toBeNull();
-    }
+    await bruno.client.importRepository(probe, { commandId: newCommandId(), url: `https://${PRIVATE_DNS_HOST}/team/codice.git`, reference: 'refs/heads/main' });
+    await importStatus(bruno, probe, 'failed');
+    expect((await bruno.client.getProject(probe)).repositoryImport).toMatchObject({ errorCode: 'address_blocked' });
+    expect((await bruno.client.getProject(probe)).repositorySource).toBeNull();
     expect(hits.some((hit) => hit.host === PRIVATE_DNS_HOST)).toBe(false);
 
     // Redirect to another host: the learner is asked, the token never follows.
@@ -583,13 +587,13 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       expect(await rejectedImport(ada, local, { url })).toBe('Percorso locale non consentito.');
     }
     expect((await ada.client.listLocalRepositories()).repositories).not.toContain('segreto');
+    // A failed import leaves the project free for the next one: both folders are tried on the same project.
     for (const url of ['local:segreto', 'local:ponte']) {
-      const projectId = await readyProject(ada, `Locale ${url}`);
-      await ada.client.importRepository(projectId, { commandId: newCommandId(), url });
-      await importStatus(ada, projectId, 'failed');
+      await ada.client.importRepository(local, { commandId: newCommandId(), url });
+      await expect.poll(async () => (await ada.client.getProject(local)).repositoryImport).toMatchObject({ url, status: 'failed' });
       // IPOTESI: anche una cartella che è un symlink verso un altro utente è un percorso locale non valido.
-      expect((await ada.client.getProject(projectId)).repositoryImport).toMatchObject({ errorCode: 'local_repository_invalid' });
-      expect(JSON.stringify(await ada.client.getProject(projectId))).not.toContain(BRUNO_CODE);
+      expect((await ada.client.getProject(local)).repositoryImport).toMatchObject({ errorCode: 'local_repository_invalid' });
+      expect(JSON.stringify(await ada.client.getProject(local))).not.toContain(BRUNO_CODE);
     }
 
     // Symlinks, anomalous paths, encodings, LFS and per-file limits, from a real working tree.
@@ -630,7 +634,7 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
     } finally {
       releaseSlow();
     }
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    await expect.poll(importJobsInFlight).toBe(0);
     expect((await bruno.client.getProject(cancelled)).repositoryImport?.status).toBe('cancelled');
     expect((await bruno.client.getProject(cancelled)).repositorySource).toBeNull();
   }, 600_000);
@@ -671,7 +675,7 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
 
     // Simulation panel: integrated in the existing repository screen for the test account with the tester view on; absent otherwise.
     // Carla, a test account with only this project: the dashboard opens one event stream per project, and with Ada's projects of the
-    // earlier tests (8) an HTTP/1.1 page reaches the browser's six connections and its other requests wait (deferred finding, decisions/G22.md).
+    // earlier tests an HTTP/1.1 page reaches the browser's six connections and its other requests wait (deferred finding, decisions/G22.md).
     await admin.client.updateAccount(carla.accountId, { testerViewEnabled: true });
     await carla.client.setTesterView({ active: true });
     const projectId = await readyProject(carla, 'Pannello integrato');

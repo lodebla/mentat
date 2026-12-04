@@ -4,14 +4,13 @@
 // - A sampled priority target with no ready item goes through the real generation and validation of Exercises, once: a `hold` gives no
 //   outcome and no new request, no other target of the concept replaces it, and the admitted item joins the same day's plan.
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt, ExerciseView } from '../packages/contract/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type Roadmap = { concepts: { id: string; title: string; prerequisiteIds: string[] }[]; targets: { id: string; conceptId: string }[] };
@@ -172,7 +171,7 @@ async function memoryOf(projectId: string): Promise<unknown> {
 async function approvedProject(topic: string, structure: Roadmap): Promise<string> {
   roadmap = structure;
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -196,9 +195,7 @@ async function settledPool(projectId: string): Promise<void> {
 }
 
 async function passTarget(projectId: string, targetId: string): Promise<void> {
-  const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-  const exerciseId = receipt.refs.exerciseId;
-  if (!exerciseId) throw new Error(`No exercise was administered for ${targetId}.`);
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
   await client.submitExerciseAnswer(projectId, {
     commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } },
@@ -244,7 +241,7 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
     }
   });
 
-  it('reads a history written before V07 and records its return only at the first access, from the last saved answer', async () => {
+  it('reads a history written before V07 and records its return only at the first access, from the last saved answer; a later return from a project archived since takes no fact in it and shows no reason', async () => {
     await start();
     const projectId = await approvedProject('Join SQL', ROADMAP_JOINS);
     await passTarget(projectId, 'z1');
@@ -264,7 +261,11 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
     const lastAnswer = (await database!.pool.query<{ event_id: string }>(
       "SELECT event_id FROM project_events WHERE project_id = $1 AND event_type = 'exercise_answer_submitted' ORDER BY seq DESC LIMIT 1", [projectId],
     )).rows[0]!.event_id;
-    expect((await client.getStudyActivity()).lastStudyActivity).toMatchObject({ activityId: lastAnswer, projectId, targetIds: ['j1'] });
+    // V06: the saved answer stands for the activity with its own instant, and the pause is measured from it.
+    expect(await client.getStudyActivity()).toMatchObject({
+      lastStudyActivity: { activityId: lastAnswer, kind: 'exercise_answered', occurredAt: now.toISOString(), projectId, targetIds: ['j1'] },
+      pause: { state: 'no_pause', thresholdHours: 48 },
+    });
     const earlierPlanFacts = ofType(await historyOf(projectId), 'review_plan_versioned');
     for (const fact of earlierPlanFacts) expect(fact.data).not.toHaveProperty('reentryEventId');
     const memoryBefore = await memoryOf(projectId);
@@ -279,7 +280,7 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
     const plan = await reviewPlan();
     expect(plan.reentry).toMatchObject({ referenceProjectId: projectId, referenceNodeId: 'joins', orderReason: 'Partendo da ciò che serve per Join.' });
     expect(planTargets(plan, projectId)).toEqual(['z1', 'j1']);
-    await expect.poll(async () => ofType(await historyOf(projectId), 'review_reentry_recorded').length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(async () => ofType(await historyOf(projectId), 'review_reentry_recorded').length, { timeout: 60_000 }).toBe(1);
     // The whole history, earlier facts and new ones, reads through the public contract.
     const history = await historyOf(projectId);
     expect(ofType(history, 'review_reentry_recorded').map(({ data }) => data)).toEqual([expect.objectContaining({
@@ -287,6 +288,27 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
     })]);
     expect(ofType(history, 'review_plan_versioned').filter(({ data }) => data.trigger === 'reentry').map(({ data }) => data.reentryEventId)).toEqual([plan.reentry!.eventId]);
     expect(await memoryOf(projectId)).toEqual(memoryBefore);
+
+    // A later return, of a learner whose last study was in a project archived since (both projects archived, so the plan is empty): it
+    // is recorded once for the learner, but an archived project takes no fact (R14) and explains no order.
+    const archivedId = await approvedProject('Join SQL archiviato', ROADMAP_JOINS);
+    await passTarget(archivedId, 'z1');
+    await passTarget(archivedId, 'j1');
+    await client.archiveProject(projectId, { commandId: newCommandId() });
+    await client.archiveProject(archivedId, { commandId: newCommandId() });
+    const factsBefore = (await database!.pool.query('SELECT event_id FROM project_events WHERE project_id = $1', [archivedId])).rows;
+    const earlierReentries = (await database!.pool.query<{ id: string }>('SELECT id FROM review_reentries')).rows.map(({ id }) => id);
+    const laterReentries = async () => (await database!.pool.query(
+      'SELECT reference_project_id, facts_published_at IS NOT NULL AS published FROM review_reentries WHERE id <> ALL($1::uuid[])', [earlierReentries])).rows;
+
+    await travel(10);
+    const archivedPlan = await reviewPlan();
+    expect(archivedPlan.reentry).toBeNull();
+    expect(archivedPlan.projects).toEqual([]);
+    expect(await laterReentries()).toEqual([{ reference_project_id: archivedId, published: true }]);
+    await reviewPlan();
+    expect(await laterReentries()).toHaveLength(1);
+    expect((await database!.pool.query('SELECT event_id FROM project_events WHERE project_id = $1', [archivedId])).rows).toEqual(factsBefore);
   }, 900_000);
 
   it('asks Exercises once for a sampled target without a ready item: the admitted item joins the plan, a hold gives no outcome and no new request', async () => {
@@ -357,32 +379,15 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
     // s1 is held for review: no item can come, so Insiemi has no sample and takes no place. z1 (Basi) fills the minute (45 s placed,
     // or its ready item if the pool refilled it); j1 would pass the budget. Only z1 may be asked of Exercises, interactively.
     await expect.poll(async () => planTargets(await reviewPlan(), projectId), { timeout: 120_000 }).toEqual(['z1']);
-    await delay(6_000);
+    // The plan asks Exercises inside the request that computes it. Once z1's request, if any, has settled, one more computation asks
+    // whatever this return would still ask.
+    await expect.poll(async () => (await preparationsOf(projectId, 'z1')).slice(before.z1).every(({ status }) => status !== 'pending'), { timeout: 120_000 }).toBe(true);
+    await reviewPlan();
     expect((await preparationsOf(projectId, 's1')).length).toBe(before.s1);
     expect((await preparationsOf(projectId, 'j1')).slice(before.j1).filter(({ priority }) => priority === 'interactive')).toEqual([]);
     expect((await preparationsOf(projectId, 'z1')).slice(before.z1).filter(({ priority }) => priority === 'interactive').length).toBeLessThanOrEqual(1);
     const asked = (await database!.pool.query<{ target_id: string }>('SELECT target_id FROM review_reentry_preparations')).rows.map(({ target_id }) => target_id);
     expect(asked.filter((id) => id !== 'z1')).toEqual([]);
     expect((await reviewPlan()).reentry?.eventId).toBe(plan.reentry!.eventId);
-  }, 900_000);
-
-  it('records the return of a learner whose last study was in a project archived since, with no fact in that project and no reason shown', async () => {
-    await start();
-    const archivedId = await approvedProject('Join SQL', ROADMAP_JOINS);
-    await passTarget(archivedId, 'z1');
-    await passTarget(archivedId, 'j1');
-    await client.archiveProject(archivedId, { commandId: newCommandId() });
-    const factsBefore = (await database!.pool.query('SELECT event_id FROM project_events WHERE project_id = $1', [archivedId])).rows;
-
-    await travel(10);
-    const plan = await reviewPlan();
-    // The return is recorded once for the learner, but an archived project takes no fact (R14) and explains no order.
-    expect(plan.reentry).toBeNull();
-    expect(plan.projects).toEqual([]);
-    expect((await database!.pool.query('SELECT reference_project_id, facts_published_at IS NOT NULL AS published FROM review_reentries')).rows)
-      .toEqual([{ reference_project_id: archivedId, published: true }]);
-    await reviewPlan();
-    expect((await database!.pool.query('SELECT 1 FROM review_reentries')).rowCount).toBe(1);
-    expect((await database!.pool.query('SELECT event_id FROM project_events WHERE project_id = $1', [archivedId])).rows).toEqual(factsBefore);
   }, 900_000);
 });

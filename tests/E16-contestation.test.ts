@@ -1,9 +1,11 @@
 // E16 in depth, from the outside (POST, snapshot, history) and with Postgres, web and worker: a late contestation recalculates Elo and
-// memory in the commit of its event, leaves every original fact as it was, and revokes nothing. The Reviewer is a controlled provider.
+// memory in the commit of its event, leaves every original fact as it was, and revokes nothing; a contested attempt supports no new
+// access (FIXE16). The Reviewer is a controlled provider.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ProjectSnapshot } from '../packages/contract/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -15,6 +17,10 @@ let client: MentatClient;
 let cookie = '';
 const performanceId = crypto.randomUUID();
 const tutorScript: object[] = [];
+/** FIXE16: the project whose confirmed performance carries this statement gets a roadmap with a prerequisite chain and completion items. */
+const chainStatement = 'Scrivere query con accesso contestato';
+const chainTargets = ['p1', 'p2', 'p3', 'o1'];
+let generated = 0;
 
 /** What the Reviewer answers: both criteria met (quoting the open answer), none met, or a reply that is not a verdict (a technical failure). */
 let verdictMode: 'pass' | 'fail' | 'broken' = 'pass';
@@ -40,6 +46,15 @@ const openItem = (itemId: string) => ({
   evaluation: { criteria: [{ id: 'c1', text: 'Parla della chiave del cliente', measurement: 'recall' }, { id: 'c2', text: 'Dice che il cliente è uno solo', measurement: 'recall' }] },
   estimatedDurationSeconds: 60, version: 1, status: 'draft',
 });
+const chainItem = (targetId: string, level: number, sequence: number) => level === 1
+  ? { itemId: `fixe16-${targetId}-l1-${sequence}`, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
+      level: 1, type: 'multiple_choice', prompt: `Quale join conserva le righe di sinistra? (${sequence})`,
+      options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }],
+      estimatedDurationSeconds: 45, version: 1, status: 'draft' }
+  : { itemId: `fixe16-${targetId}-l2-${sequence}`, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate',
+      level: 2, type: 'completion', prompt: `Quale join conserva le righe di sinistra? (${sequence})`,
+      ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }],
+      estimatedDurationSeconds: 45, version: 1, status: 'draft' };
 
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -109,9 +124,23 @@ describe('E16: contesting a grade in depth', () => {
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
         const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-          ? JSON.parse(text) as { itemId?: string; level?: number; draft?: object } : {} as { itemId?: string; level?: number; draft?: object };
+          ? JSON.parse(text) as { itemId?: string; level?: number; targetId?: string; targetRevision?: string; difficultyBand?: string; draft?: object }
+          : {} as { itemId?: string; level?: number; targetId?: string; targetRevision?: string; difficultyBand?: string; draft?: object };
         let output: unknown;
-        if (name === 'propose_roadmap') output = {
+        if (name === 'propose_roadmap' && text.includes(chainStatement)) output = {
+          version: '1', concepts: [
+            { id: 'basics', title: 'Basi delle join', estimatedMinutes: 30, prerequisiteIds: [] },
+            { id: 'outer', title: 'Join esterne', estimatedMinutes: 30, prerequisiteIds: ['basics'] },
+          ],
+          targets: [
+            { id: 'p1', conceptId: 'basics', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 },
+            { id: 'p2', conceptId: 'basics', revision: '1', statement: 'Scegliere le colonne di unione', requiredLevel: 2 },
+            { id: 'p3', conceptId: 'basics', revision: '1', statement: 'Leggere il risultato di una join', requiredLevel: 2 },
+            { id: 'o1', conceptId: 'outer', revision: '1', statement: 'Usare una LEFT JOIN', requiredLevel: 2 },
+          ],
+          performances: [{ id: performanceId, description: chainStatement, conceptIds: ['basics', 'outer'] }],
+        };
+        else if (name === 'propose_roadmap') output = {
           version: '1',
           concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }, { id: 'subquery', title: 'Subquery', estimatedMinutes: 30, prerequisiteIds: [] }],
           targets: [
@@ -121,9 +150,13 @@ describe('E16: contesting a grade in depth', () => {
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subquery'] }],
         };
         else if (input.model === 'tutor') {
-          const next = tutorScript.shift() ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
+          // The return turn after an evaluation (its context carries the `evento`) never takes a scripted step meant for the next action.
+          const next = (text.includes('"evento":') ? undefined : tutorScript.shift()) ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
           name = (next as { name: string }).name;
           output = (next as { args: object }).args;
+        }
+        else if (name === 'submit_exercise_draft' && preparation.targetId && chainTargets.includes(preparation.targetId)) {
+          output = { item: { ...chainItem(preparation.targetId, preparation.level ?? 2, ++generated), targetRevision: preparation.targetRevision ?? '1', ...(preparation.difficultyBand ? { difficultyBand: preparation.difficultyBand } : {}) } };
         }
         else if (name === 'submit_exercise_draft') output = { item: preparation.level === 2 ? openItem(preparation.itemId!) : closedItem(preparation.itemId!) };
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
@@ -166,10 +199,13 @@ describe('E16: contesting a grade in depth', () => {
 
   const contest = (id: string, body: object) => authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/commands/contest_evaluation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
+  /** Answers, waits for the evaluation and for the Tutor's return turn, so that the next turn of the session starts from an idle conversation. */
   async function evaluate(id: string, exerciseId: string) {
+    const entries = (await client.getProject(id)).conversation?.entries.length ?? 0;
     await answeredWithDifficulty(id, exerciseId, openAnswer);
     const view = await eventually(() => client.getExercise(id, exerciseId), (exercise) => exercise.phase === 'evaluated', 'Evaluation did not complete.');
     if (view.phase !== 'evaluated') throw new Error('not evaluated');
+    await eventually(() => client.getProject(id), ({ conversation }) => (conversation?.entries.length ?? 0) > entries && conversation?.status === 'idle', 'The return turn did not end.');
     return view;
   }
 
@@ -191,13 +227,22 @@ describe('E16: contesting a grade in depth', () => {
     const evaluated = await evaluate(id, exerciseId);
     const evidenceId = evaluated.evidence.evidenceId;
     const before = { facts: await factsOf(exerciseId), learning: await learningOf(id), focus: (await client.getProject(id)).focus };
+    const sessionsOf = (focus: ProjectSnapshot['focus']) => focus.sessions.map((session) => ({ ...session, activities: session.activities.length }));
     expect(before.learning.concessions.targetLearned.map((fact) => fact.targetId)).toContain('t1');
     expect(before.learning.projections.targets.find((target) => target.targetId === 't1')).toMatchObject({ needsVerification: false, support: { qualifyingEvidenceIds: [evidenceId] } });
 
-    // Two concurrent commands with different ids: the evidence is excluded once, with one event and one replacement.
-    const responses = await Promise.all([contest(id, { commandId: newCommandId(), exerciseId, reason: 'Ho risposto bene ma il voto non lo dice' }), contest(id, { commandId: newCommandId(), exerciseId, reason: 'Ho risposto bene ma il voto non lo dice' })]);
-    for (const response of responses) expect(response.status).toBeLessThan(300);
-    await eventually(() => client.getProject(id), (project) => (project.exercisePreparations ?? []).some((entry) => entry.replacesItemId === evaluated.item!.itemId), 'No replacement was queued.');
+    // Concurrent commands: the same command twice (one answer for both) and another id; the evidence is excluded once, with one event and one replacement.
+    const command = { commandId: newCommandId(), exerciseId, reason: 'Ho risposto bene ma il voto non lo dice' };
+    const [first, repeated, other] = await Promise.all([contest(id, command), contest(id, command), contest(id, { ...command, commandId: newCommandId() })]);
+    for (const response of [first, other]) expect(response.status).toBeLessThan(300);
+    expect(await repeated.json()).toEqual(await first.json());
+    const itemId = evaluated.item!.itemId;
+    const replaced = await eventually(() => client.getProject(id), (project) => (project.exercisePreparations ?? []).some((entry) => entry.replacesItemId === itemId), 'No replacement was queued.');
+    expect((replaced.exercisePreparations ?? []).filter((entry) => entry.replacesItemId === itemId && !entry.retryOfWorkId)).toHaveLength(1);
+    expect(replaced.exercisePreparations?.find((entry) => entry.itemId === itemId)?.retirement).toMatchObject({ reason: 'contested' });
+    // The exercise shows the outcome as contested without rewriting the original answer and verdict.
+    const contestedView = await eventually(() => client.getExercise(id, exerciseId), (exercise) => JSON.stringify(exercise).includes('Contestato: non conta nelle stime'), 'The outcome is not shown as contested.');
+    expect(contestedView).toMatchObject({ phase: 'evaluated', evidence: { evidenceId, outcome: 'pass' }, answer: openAnswer });
 
     expect(await factsOf(exerciseId)).toEqual(before.facts);
     const contestations = await rows<{ event_id: string; reason: string | null; cause_note: string | null; reference_status: string; case_record: unknown }>('SELECT * FROM evidence_contestations WHERE evidence_id = $1', [evidenceId]);
@@ -215,6 +260,7 @@ describe('E16: contesting a grade in depth', () => {
     expect(after.projections.targets.find((target) => target.targetId === 't1')).toMatchObject({ needsVerification: true, support: { evidenceIds: [evidenceId], qualifyingEvidenceIds: [] } });
     const focus = (await client.getProject(id)).focus;
     expect(focus.access).toEqual(before.focus.access);
+    expect(sessionsOf(focus)).toEqual(sessionsOf(before.focus));
     // Availability and progress are as they were; the only change is that the target now appears among those to be reconfirmed.
     const withoutReconfirm = (availability: typeof focus.availability) => availability.map((node) => ({ ...node, reconfirmTargetIds: [] }));
     expect(withoutReconfirm(focus.availability)).toEqual(withoutReconfirm(before.focus.availability));
@@ -231,7 +277,9 @@ describe('E16: contesting a grade in depth', () => {
     expect(snapshots[1]).toMatchObject({ event_id: contestations[0]!.event_id, target_id: 't1', target_revision: '1' });
     expect(snapshots[1]!.memory).not.toEqual(snapshots[0]!.memory);
     expect(snapshots[1]!.policy).toEqual(snapshots[0]!.policy);
-    expect((await allEventsOf(id)).filter((event) => /contest/.test(event.type) && JSON.stringify(event).includes(evidenceId))).toHaveLength(1);
+    const events = await allEventsOf(id);
+    expect(events.filter((event) => /contest/.test(event.type) && JSON.stringify(event).includes(evidenceId))).toHaveLength(1);
+    expect(events.filter((event) => event.type === 'exercise_item_retired' && JSON.stringify(event.data).includes(itemId))).toHaveLength(1);
   }, 400_000);
 
   it('a late contestation recalculates over the later evidence only, which stays active and keeps the target supported', async () => {
@@ -267,6 +315,9 @@ describe('E16: contesting a grade in depth', () => {
     verdictMode = 'broken';
     try {
       const { id, exerciseId } = await administered('Contestazione e errore', 2);
+      // Before an answer there is no outcome to contest.
+      expect((await contest(id, { commandId: newCommandId(), exerciseId })).status).toBeGreaterThanOrEqual(400);
+      expect((await allEventsOf(id)).filter((event) => /contest/.test(event.type))).toHaveLength(0);
       await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: openAnswer });
       await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'difficulty_pending', 'Difficulty phase missing.');
       await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
@@ -289,5 +340,52 @@ describe('E16: contesting a grade in depth', () => {
     } finally {
       verdictMode = 'pass';
     }
+  }, 600_000);
+
+  // FIXE16: the project of this test has its own roadmap (basics → outer) and completion items, selected by `chainStatement`.
+  async function check(projectId: string, sessionId: string, targetId: string, right: boolean): Promise<string> {
+    const known = new Set(((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+    const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId), 'The check was not administered.');
+    const exerciseId = shown.exercises!.find((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId)!.exerciseId;
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: right ? 'LEFT JOIN' : 'INNER JOIN' }] } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: right ? 'easy' : 'effortful' });
+    await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'The check was not evaluated.');
+    return exerciseId;
+  }
+
+  it('a contested attempt does not complete the prerequisite for a recommendation or a new access; an active attempt does, and the history stays', async () => {
+    const project = await client.createProject({ commandId: newCommandId(), topic: 'Tentativo contestato', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+    const projectId = project.projectId;
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
+    await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: chainStatement }] });
+    await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    const proposed = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap was not proposed.');
+    await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'skip' });
+
+    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'basics' })).refs.sessionId!;
+    await check(projectId, sessionId, 'p1', true);
+    const contestedId = await check(projectId, sessionId, 'p2', false);
+    const contested = await contest(projectId, { commandId: newCommandId(), exerciseId: contestedId, reason: 'Domanda ambigua' });
+    expect(contested.status).toBeLessThan(300);
+    await eventually(() => client.getExercise(projectId, contestedId), (view) => JSON.stringify(view).includes('Contestato'), 'The contestation was not recorded.');
+    await check(projectId, sessionId, 'p3', true);
+
+    const blocked = await client.getProject(projectId);
+    const outer = (snapshot: typeof blocked) => snapshot.focus.availability.find(({ conceptId }) => conceptId === 'outer')!;
+    // p2 has no active attempt (its only answer is contested): no recommendation. TargetAttempted history is covered in the engine test.
+    expect(outer(blocked).availability).toBe('locked');
+    const refused = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: blocked.focus.activationVersion, nodeId: 'outer' }).then(() => null, (error: unknown) => error);
+    expect(refused).not.toBeNull();
+    const afterRefusal = await client.getProject(projectId);
+    expect(afterRefusal.focus.access).toEqual(blocked.focus.access);
+
+    // An active attempt on p2 completes the first pass: the recommendation and the access follow.
+    await check(projectId, sessionId, 'p2', false);
+    const opened = await eventually(() => client.getProject(projectId), (snapshot) => outer(snapshot).availability === 'available_relaxed', 'The active attempt did not complete the first pass.');
+    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: opened.focus.activationVersion, nodeId: 'outer' });
+    expect(activation.refs.sessionId).toBeTruthy();
   }, 600_000);
 });

@@ -43,11 +43,13 @@ it('a plan waits for the project an evaluation commit holds before taking the pl
   try {
     await commit.query('BEGIN');
     await commit.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [projectId]);
+    const holderPid = (await commit.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
     let settled = false;
     const plan = ensureReviewPlan(database.pool, { accountId, now: new Date('2026-03-02T08:00:00.000Z'), settings }).finally(() => { settled = true; });
+    // The plan waits on the lock this transaction holds (not on any other lock in the database).
     await expect.poll(async () => (await database.pool.query(
-      "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-    )).rowCount, { timeout: 15_000 }).toBeGreaterThan(0);
+      'SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))', [holderPid],
+    )).rowCount, { timeout: 60_000 }).toBeGreaterThan(0);
     expect(settled).toBe(false);
     // What `distributeReentryResiduals` asks while the grade holds the project: free, because the plan has not taken it.
     await commit.query("SET LOCAL lock_timeout = '5s'");

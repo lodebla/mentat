@@ -1,6 +1,7 @@
 // E15: resumption, concurrency and stops without double effects, checked from the outside (POST, snapshot, history) with Postgres and
 // real web and worker processes. A controlled provider holds the Reviewer on demand, so that a stop, a second worker or a revision
-// change happens while an evaluation is really in flight; there is no seam in the worker.
+// change happens while an evaluation is really in flight; there is no seam in the worker. Also the recovery of an evaluation whose
+// worker died, and a revision changed through the public patch commands while a `pass` is in flight.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -15,16 +16,21 @@ let database: DatabaseConnection;
 let client: MentatClient;
 let cookie = '';
 const performanceId = crypto.randomUUID();
-const tutorScript: object[] = [];
+/** Scripted Tutor actions, each taken by the first Tutor request that carries its sentinel (the learner message of one project). */
+const tutorSteps: { sentinel: string; step: object }[] = [];
 
 interface Gate { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> }
 const newGate = (): Gate => ({ entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() });
 /** One entry per Reviewer call, in order: the call waits until the gate is released (no entry: it answers at once). */
 let verdictGates: Gate[] = [];
 const verdictRequests: string[] = [];
-/** Every call of the preparation roles (draft, solver, decision), and the decision calls held for one preparation. */
+/** When set, the Reviewer finds both criteria met, quoting the learner's open answer. */
+let verdictPass = false;
+let nextPatch: unknown = null;
+/** Every call of the preparation roles (draft, solver, decision). */
 const generatorCalls: { name: string; text: string }[] = [];
-let decisionHold: { gates: Gate[] } | null = null;
+/** Holds the decision call of one preparation: the work id is known once the preparation command has answered. */
+let decisionHold: { workId: Promise<string>; gate: Gate } | null = null;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -71,8 +77,9 @@ async function administered(topic: string, level: 1 | 2): Promise<{ id: string; 
   await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.');
   const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
   const sessionId = activation.refs.sessionId!;
-  tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
-  await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
+  const text = `Proponimi una prova (${id}).`;
+  tutorSteps.push({ sentinel: text, step: { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level, intent: 'Verificare', presentation: { message: 'Una prova.' } } } });
+  await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
   const view = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises?.length ?? 0) > 0, 'Exercise missing.');
   return { id, sessionId, exerciseId: view.exercises![0]!.exerciseId };
 }
@@ -107,6 +114,10 @@ const restarted = async () => {
   client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
 };
 
+const workStatus = async (exerciseId: string) => (await database.pool.query<{ status: string }>(`SELECT status FROM work_items WHERE exercise_id = $1`, [exerciseId])).rows.map((row) => row.status).join();
+const attemptStatuses = async (exerciseId: string) => (await database.pool.query<{ status: string }>(
+  `SELECT a.status FROM provider_attempts a JOIN exercise_evaluation_runs r ON r.id = a.evaluation_run_id WHERE r.exercise_id = $1 ORDER BY a.attempt_number`, [exerciseId])).rows.map((row) => row.status);
+
 describe('E15: resumption, concurrency and stops without double effects', () => {
   beforeAll(async () => {
     server = createServer((request, response) => {
@@ -118,7 +129,7 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
         const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-          ? JSON.parse(text) as { itemId?: string; level?: number; draft?: object } : {} as { itemId?: string; level?: number; draft?: object };
+          ? JSON.parse(text) as { itemId?: string; level?: number; draft?: { itemId?: string } } : {} as { itemId?: string; level?: number; draft?: { itemId?: string } };
         if (name === 'submit_exercise_draft' || name === 'submit_solver_feedback' || name === 'submit_exercise_decision') generatorCalls.push({ name, text });
         let output: unknown;
         if (name === 'propose_roadmap') output = {
@@ -130,8 +141,10 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
           ],
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subquery'] }],
         };
+        else if (name === 'propose_roadmap_patch') output = nextPatch;
         else if (input.model === 'tutor') {
-          const next = tutorScript.shift() ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
+          const index = tutorSteps.findIndex(({ sentinel }) => body.includes(sentinel));
+          const next = index >= 0 ? tutorSteps.splice(index, 1)[0]!.step : { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
           name = (next as { name: string }).name;
           output = (next as { args: object }).args;
         }
@@ -139,13 +152,17 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else if (name === 'submit_verdict') {
           verdictRequests.push(text);
+          const pass = verdictPass;
           const gate = verdictGates.shift();
           if (gate) { gate.entered.resolve(); await gate.release.promise; }
-          output = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
+          output = pass
+            ? { criteria: [{ id: 'c1', met: true, quote: 'chiave del cliente' }, { id: 'c2', met: true, quote: 'una sola' }], misconceptions: [], flags: [] }
+            : { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
         }
         else {
-          const gate = decisionHold?.gates.shift();
-          if (gate) { gate.entered.resolve(); await gate.release.promise; }
+          // Only the decision of the held preparation waits; any other decision answers once the held work id is known.
+          const hold = decisionHold;
+          if (hold && preparation.draft?.itemId === await hold.workId) { hold.gate.entered.resolve(); await hold.gate.release.promise; }
           output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         }
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -174,51 +191,46 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
 
   afterAll(async () => {
     for (const gate of verdictGates) gate.release.resolve();
+    decisionHold?.gate.release.resolve();
     await database?.pool.end();
     await environment?.close();
     if (server) { server.closeAllConnections(); const closed = once(server, 'close'); server.close(); await closed; }
   }, 60_000);
 
-  it('a stop while the difficulty is pending keeps the answer, starts no evaluation and offers the choices again; the evaluation then runs once', async () => {
-    const { id, exerciseId } = await administered('Arresto in difficoltà', 1);
-    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: closedAnswer });
-    await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'difficulty_pending', 'Difficulty phase missing.');
+  it('a stop keeps a pending difficulty and an unanswered exercise as they were: no evaluation, no second administration; then the evaluation runs once, and leaving the node needs an answer or an explicit «Non lo so»', async () => {
+    // Two projects stopped by the same restart: one with the difficulty pending, one with the exercise not answered yet.
+    const pending = await administered('Arresto in difficoltà', 1);
+    await client.submitExerciseAnswer(pending.id, { commandId: newCommandId(), exerciseId: pending.exerciseId, answer: closedAnswer });
+    await eventually(() => client.getExercise(pending.id, pending.exerciseId), (view) => view.phase === 'difficulty_pending', 'Difficulty phase missing.');
+    const open = await administered('Chiusura e cambio nodo', 1);
 
     await restarted();
-    // The dispatcher runs every five seconds: one full tick passes before looking at the work.
+    // Nothing must happen: the dispatcher runs every five seconds, so one full tick passes before looking at the work.
     await delay(6_000);
-    const back = await client.getExercise(id, exerciseId);
+    const back = await client.getExercise(pending.id, pending.exerciseId);
     expect(back).toMatchObject({ phase: 'difficulty_pending', answer: closedAnswer, difficulty: { status: 'pending' } });
-    expect(await effects(exerciseId)).toEqual({ evidences: 0, snapshots: 0, eloApplied: 0, completedWorks: 0 });
-    const work = await database.pool.query<{ status: string }>(`SELECT status FROM work_items WHERE exercise_id = $1`, [exerciseId]);
-    expect(work.rows).toEqual([{ status: 'blocked' }]);
+    expect(await effects(pending.exerciseId)).toEqual({ evidences: 0, snapshots: 0, eloApplied: 0, completedWorks: 0 });
+    expect(await workStatus(pending.exerciseId)).toBe('blocked');
+    expect((await client.getProject(open.id)).exercises).toHaveLength(1);
+    expect(await client.getExercise(open.id, open.exerciseId)).toMatchObject({ phase: 'awaiting_answer' });
+    expect(Number((await database.pool.query<{ n: string }>('SELECT count(*) AS n FROM exercise_administrations WHERE project_id = $1', [open.id])).rows[0]!.n)).toBe(1);
+    expect(await effects(open.exerciseId)).toEqual({ evidences: 0, snapshots: 0, eloApplied: 0, completedWorks: 0 });
 
-    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
-    await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
-    expect(await effects(exerciseId)).toEqual({ evidences: 1, snapshots: 1, eloApplied: 1, completedWorks: 1 });
-    expect(await eventsOf(id, 'exercise_evaluation_completed', exerciseId)).toHaveLength(1);
-  }, 400_000);
-
-  it('closing the app neither answers nor administers again; changing node with the answer missing asks for an answer or an explicit «Non lo so»', async () => {
-    const { id, sessionId, exerciseId } = await administered('Chiusura e cambio nodo', 1);
-    await restarted();
-    await delay(6_000);
-    const shown = await client.getProject(id);
-    expect(shown.exercises).toHaveLength(1);
-    expect(await client.getExercise(id, exerciseId)).toMatchObject({ phase: 'awaiting_answer' });
-    expect(Number((await database.pool.query<{ n: string }>('SELECT count(*) AS n FROM exercise_administrations WHERE project_id = $1', [id])).rows[0]!.n)).toBe(1);
-    expect(await effects(exerciseId)).toEqual({ evidences: 0, snapshots: 0, eloApplied: 0, completedWorks: 0 });
+    await client.closeExerciseDifficulty(pending.id, { commandId: newCommandId(), exerciseId: pending.exerciseId, choice: 'effortful' });
+    await eventually(() => client.getExercise(pending.id, pending.exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
+    expect(await effects(pending.exerciseId)).toEqual({ evidences: 1, snapshots: 1, eloApplied: 1, completedWorks: 1 });
+    expect(await eventsOf(pending.id, 'exercise_evaluation_completed', pending.exerciseId)).toHaveLength(1);
 
     // Leaving the node without an answer is refused, and nothing changes.
-    await expect(client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' })).rejects.toMatchObject({ status: 409 });
-    expect((await client.getProject(id)).focus.activeSessionId).toBe(sessionId);
+    await expect(client.activateSession(open.id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' })).rejects.toMatchObject({ status: 409 });
+    expect((await client.getProject(open.id)).focus.activeSessionId).toBe(open.sessionId);
     // An explicit «Non lo so» is an answer: the node can change and the answer is evaluated once.
-    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'dont_know' } });
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' });
-    await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
-    expect(await effects(exerciseId)).toEqual({ evidences: 1, snapshots: 1, eloApplied: 1, completedWorks: 1 });
-    expect(await eventsOf(id, 'exercise_answer_submitted', exerciseId)).toHaveLength(1);
-  }, 400_000);
+    await client.submitExerciseAnswer(open.id, { commandId: newCommandId(), exerciseId: open.exerciseId, answer: { kind: 'dont_know' } });
+    await client.activateSession(open.id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' });
+    await eventually(() => client.getExercise(open.id, open.exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
+    expect(await effects(open.exerciseId)).toEqual({ evidences: 1, snapshots: 1, eloApplied: 1, completedWorks: 1 });
+    expect(await eventsOf(open.id, 'exercise_answer_submitted', open.exerciseId)).toHaveLength(1);
+  }, 500_000);
 
   it('an evaluation already started continues after a node change, leaves the suspended session suspended and is shown as arrived while away when the session is resumed', async () => {
     const { id, sessionId, exerciseId } = await administered('Valutazione in corso e cambio nodo', 2);
@@ -252,13 +264,10 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     await environment.killWorkers();
     await environment.startWorker();
     await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
-    // The late answer of the call interrupted by the stop reaches nobody.
+    // The late answer of the call interrupted by the stop reaches nobody: its worker is dead and the evaluation is committed.
     first.release.resolve();
-    await delay(1_000);
     expect(verdictRequests.length - calls).toBe(2);
-    const attempts = await database.pool.query<{ status: string }>(
-      `SELECT a.status FROM provider_attempts a JOIN exercise_evaluation_runs r ON r.id = a.evaluation_run_id WHERE r.exercise_id = $1 ORDER BY a.attempt_number`, [exerciseId]);
-    expect(attempts.rows.map((row) => row.status)).toEqual(['uncertain', 'received']);
+    expect(await attemptStatuses(exerciseId)).toEqual(['uncertain', 'received']);
     expect(await effects(exerciseId)).toEqual({ evidences: 1, snapshots: 1, eloApplied: 1, completedWorks: 1 });
     expect(await eventsOf(id, 'exercise_evaluation_completed', exerciseId)).toHaveLength(1);
   }, 400_000);
@@ -276,9 +285,7 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
       await holder.query('BEGIN');
       await holder.query('LOCK TABLE exercise_evidences IN SHARE ROW EXCLUSIVE MODE');
       gate.release.resolve();
-      const stored = () => database.pool.query<{ status: string }>(
-        `SELECT a.status FROM provider_attempts a JOIN exercise_evaluation_runs r ON r.id = a.evaluation_run_id WHERE r.exercise_id = $1`, [exerciseId]);
-      await eventually(async () => (await stored()).rows.map((row) => row.status), (statuses) => statuses.join() === 'received', 'The output was not stored.');
+      await eventually(() => attemptStatuses(exerciseId), (statuses) => statuses.join() === 'received', 'The output was not stored.');
       expect(await effects(exerciseId)).toEqual({ evidences: 0, snapshots: 0, eloApplied: 0, completedWorks: 0 });
       await environment.killWorkers();
     } finally {
@@ -288,9 +295,7 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     await environment.startWorker();
     await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
     expect(verdictRequests.length - calls).toBe(1);
-    const attempts = await database.pool.query<{ status: string }>(
-      `SELECT a.status FROM provider_attempts a JOIN exercise_evaluation_runs r ON r.id = a.evaluation_run_id WHERE r.exercise_id = $1 ORDER BY a.attempt_number`, [exerciseId]);
-    expect(attempts.rows.map((row) => row.status)).toEqual(['received']);
+    expect(await attemptStatuses(exerciseId)).toEqual(['received']);
     expect(await effects(exerciseId)).toEqual({ evidences: 1, snapshots: 1, eloApplied: 1, completedWorks: 1 });
     expect(await eventsOf(id, 'exercise_evaluation_completed', exerciseId)).toHaveLength(1);
   }, 400_000);
@@ -309,8 +314,8 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     await environment.startWorker();
     const failed = await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'error', 'The evaluation did not end in an error.');
     expect(failed).not.toHaveProperty('evidence');
+    // Both held calls belong to dead workers: releasing them reaches nobody.
     for (const gate of gates) gate.release.resolve();
-    await delay(1_000);
     expect(verdictRequests.length - calls).toBe(2);
     expect(await effects(exerciseId)).toEqual({ evidences: 0, snapshots: 0, eloApplied: 0, completedWorks: 0 });
   }, 400_000);
@@ -323,6 +328,7 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     await answeredWithDifficulty(id, exerciseId, openAnswer);
     await gate.entered.promise;
     await environment.startWorker();
+    // Nothing must happen: one full dispatcher tick (five seconds) of the second worker passes while the first holds the call.
     await delay(6_000);
     expect(verdictRequests.length - calls).toBe(1);
     expect(await client.getExercise(id, exerciseId)).toMatchObject({ phase: 'evaluating' });
@@ -333,50 +339,122 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     expect(await eventsOf(id, 'exercise_evaluation_completed', exerciseId)).toHaveLength(1);
   }, 400_000);
 
-  it('a target revision that changes during the evaluation leaves its inputs as they were and does not certify the new revision', async () => {
-    const { id, exerciseId } = await administered('Revisione cambiata', 2);
+  it('a worker that stops during the decision of a preparation reuses the stored draft and solver output; the interrupted decision is uncertain, consumes the budget and is not relaunched', async () => {
+    const { id } = await administered('Preparazione interrotta', 1);
+    const workId = Promise.withResolvers<string>();
+    const hold = { workId: workId.promise, gate: newGate() };
+    decisionHold = hold;
+    let preparationId = '';
+    try {
+      const receipt = await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
+      preparationId = receipt.workId!;
+      workId.resolve(preparationId);
+      await hold.gate.entered.promise;
+    } finally {
+      workId.resolve('');
+      decisionHold = null;
+    }
+    await environment.killWorkers();
+    await environment.startWorker();
+    const preparation = await eventually(async () => (await client.getProject(id)).exercisePreparations?.find((entry) => entry.workId === preparationId), (entry) => entry?.status !== 'pending', 'The preparation did not end.');
+    expect(preparation).toMatchObject({ status: 'failed', failure: 'invocation_uncertain', itemId: null });
+    // The held decision belongs to a dead worker: releasing it reaches nobody.
+    hold.gate.release.resolve();
+    const calls = (name: string) => generatorCalls.filter((call) => call.name === name && call.text.includes(preparationId)).length;
+    expect({ draft: calls('submit_exercise_draft'), solver: calls('submit_solver_feedback'), decision: calls('submit_exercise_decision') }).toEqual({ draft: 1, solver: 1, decision: 1 });
+    const attempts = await database.pool.query<{ role: string; status: string }>('SELECT role, status FROM provider_attempts WHERE exercise_preparation_work_id = $1 ORDER BY attempt_number', [preparationId]);
+    expect(attempts.rows.map((row) => `${row.role}:${row.status}`)).toEqual(['exercise_generator:received', 'solver:received', 'exercise_generator:uncertain']);
+  }, 400_000);
+
+  // The tests below kill the oldest worker: the one before them must leave exactly one worker running.
+  it('a worker that dies after another worker passed its recovery of dead owners leaves its evaluation to be recovered, not stuck', async () => {
+    const { id, exerciseId } = await administered('Proprietario morto durante l’avvio', 2);
     const gate = newGate();
     verdictGates = [gate];
     const calls = verdictRequests.length;
     await answeredWithDifficulty(id, exerciseId, openAnswer);
     await gate.entered.promise;
-    const roadmap = await database.pool.query<{ proposal: { targets: { id: string; revision: string; statement: string }[] } }>('SELECT proposal FROM project_roadmaps WHERE project_id = $1', [id]);
-    const proposal = roadmap.rows[0]!.proposal;
-    proposal.targets = proposal.targets.map((target) => target.id === 't1' ? { ...target, revision: '2', statement: 'Spiegare una join con parole nuove' } : target);
-    await database.pool.query('UPDATE project_roadmaps SET proposal = $2::jsonb WHERE project_id = $1', [id, JSON.stringify(proposal)]);
+    // The second worker starts while the first is alive and is held at the credential vault, which it reaches after the recovery of dead
+    // owners: the first worker then dies, after that recovery and before the second one recovers evaluations.
+    const holder = await database.pool.connect();
+    let starting: Promise<void> | undefined;
+    try {
+      await holder.query('SELECT pg_advisory_lock($1)', [475839104]);
+      starting = environment.startWorker();
+      await eventually(async () => Number((await database.pool.query<{ n: string }>(
+        `SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = $1 AND classid = 0 AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`, [475839104])).rows[0]!.n),
+      (waiting) => waiting === 1, 'The second worker did not reach the vault.');
+      await environment.killOldestWorker();
+    } finally {
+      await holder.query('SELECT pg_advisory_unlock($1)', [475839104]);
+      holder.release();
+    }
+    await starting;
     gate.release.resolve();
-    const evaluated = await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
-    expect(evaluated).toMatchObject({ targetRevision: '1' });
-    expect(verdictRequests.slice(calls).join('\n')).toContain('Spiegare una join');
-    expect(verdictRequests.slice(calls).join('\n')).not.toContain('parole nuove');
-    const evidence = await database.pool.query<{ target_revision: string }>('SELECT target_revision FROM exercise_evidences WHERE exercise_id = $1', [exerciseId]);
-    expect(evidence.rows).toEqual([{ target_revision: '1' }]);
-    const memory = await database.pool.query<{ target_revision: string }>('SELECT target_revision FROM target_memory_states WHERE project_id = $1 AND target_id = $2', [id, 't1']);
-    expect(memory.rows.map((row) => row.target_revision)).toEqual(['1']);
-    const snapshots = await database.pool.query<{ target_revision: string }>('SELECT target_revision FROM memory_snapshots WHERE exercise_id = $1', [exerciseId]);
-    expect(snapshots.rows).toEqual([{ target_revision: '1' }]);
+    await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'The evaluation of the dead worker was not recovered.');
+    expect(verdictRequests.length - calls).toBe(2);
+    expect(await attemptStatuses(exerciseId)).toEqual(['uncertain', 'received']);
+    expect(await effects(exerciseId)).toEqual({ evidences: 1, snapshots: 1, eloApplied: 1, completedWorks: 1 });
+    expect(await workStatus(exerciseId)).toBe('completed');
   }, 400_000);
 
-  it('a worker that stops during the decision of a preparation reuses the stored draft and solver output; the interrupted decision is uncertain, consumes the budget and is not relaunched', async () => {
-    const { id } = await administered('Preparazione interrotta', 1);
-    // The next decision call is the one of this preparation (the pool has settled and nothing else is being prepared).
+  it('a worker that dies later, while another worker is running, has its evaluation recovered by the periodic reconciliation', async () => {
+    const { id, exerciseId } = await administered('Proprietario morto più tardi', 2);
     const gate = newGate();
-    const hold = { gates: [gate] };
-    const before = generatorCalls.length;
-    decisionHold = hold;
-    const receipt = await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    const workId = receipt.workId;
+    verdictGates = [gate];
+    const calls = verdictRequests.length;
+    await answeredWithDifficulty(id, exerciseId, openAnswer);
     await gate.entered.promise;
-    decisionHold = null;
-    await environment.killWorkers();
     await environment.startWorker();
-    const preparation = await eventually(async () => (await client.getProject(id)).exercisePreparations?.find((entry) => entry.workId === workId), (entry) => entry?.status !== 'pending', 'The preparation did not end.');
-    expect(preparation).toMatchObject({ status: 'failed', failure: 'invocation_uncertain', itemId: null });
+    // That a live owner is not taken over is the test «a second worker started while an evaluation is in flight…».
+    expect(await workStatus(exerciseId)).toBe('running');
+    expect(verdictRequests.length - calls).toBe(1);
+    await environment.killOldestWorker();
     gate.release.resolve();
-    await delay(1_000);
-    const calls = (name: string) => generatorCalls.slice(before).filter((call) => call.name === name).length;
-    expect({ draft: calls('submit_exercise_draft'), solver: calls('submit_solver_feedback'), decision: calls('submit_exercise_decision') }).toEqual({ draft: 1, solver: 1, decision: 1 });
-    const attempts = await database.pool.query<{ role: string; status: string }>('SELECT role, status FROM provider_attempts WHERE exercise_preparation_work_id = $1 ORDER BY attempt_number', [workId]);
-    expect(attempts.rows.map((row) => `${row.role}:${row.status}`)).toEqual(['exercise_generator:received', 'solver:received', 'exercise_generator:uncertain']);
+    await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'The evaluation of the dead worker was not recovered.');
+    expect(verdictRequests.length - calls).toBe(2);
+    expect(await attemptStatuses(exerciseId)).toEqual(['uncertain', 'received']);
+    expect(await effects(exerciseId)).toEqual({ evidences: 1, snapshots: 1, eloApplied: 1, completedWorks: 1 });
+  }, 400_000);
+
+  it('a pass in flight when a target changes revision through the public patch commands keeps its inputs and its revision, and certifies nothing on the new one', async () => {
+    const { id, exerciseId } = await administered('Pass e revisione cambiata', 2);
+    const gate = newGate();
+    verdictGates = [gate];
+    verdictPass = true;
+    const calls = verdictRequests.length;
+    try {
+      await answeredWithDifficulty(id, exerciseId, openAnswer);
+      await gate.entered.promise;
+      nextPatch = { operations: [{ type: 'update_target', targetId: 't1', change: { kind: 'same_objective', statement: 'Spiegare una join con parole nuove', requiredLevel: 2 } }] };
+      const before = await client.getProject(id);
+      await client.requestRoadmapPatch(id, { commandId: newCommandId(), expectedRoadmapVersion: before.roadmap!.version, request: 'Riformula il primo obiettivo' });
+      const proposed = await eventually(() => client.getProject(id), (snapshot) => snapshot.roadmapPatch?.status === 'proposed', 'The patch was not proposed.');
+      await client.confirmRoadmapPatch(id, { commandId: newCommandId(), workId: proposed.roadmapPatch!.workId, expectedRoadmapVersion: proposed.roadmap!.version, expectedPatchVersion: proposed.roadmapPatch!.version });
+      const changed = await client.getProject(id);
+      expect(changed.roadmap?.proposal?.targets.find((target) => target.id === 't1')).toMatchObject({ revision: '2' });
+      gate.release.resolve();
+    } finally {
+      verdictPass = false;
+    }
+    const evaluated = await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
+    expect(evaluated).toMatchObject({ targetRevision: '1', evidence: { outcome: 'pass' } });
+    // The Reviewer judged against the statement of revision 1 only.
+    expect(verdictRequests.slice(calls).join('\n')).toContain('Spiegare una join');
+    expect(verdictRequests.slice(calls).join('\n')).not.toContain('parole nuove');
+
+    const final = await client.getProject(id);
+    const learning = final.learning as unknown as { concessions: { targetLearned: { targetId: string; targetRevision: string }[] }; projections: { targets: { targetId: string; progress: string; needsVerification: boolean; scope: { targetRevision: string } }[] } };
+    // The pass belongs to revision 1: nothing says t1 is learned on revision 2, and revision 2 asks for a new verification.
+    expect(learning.concessions.targetLearned.filter((fact) => fact.targetId === 't1' && fact.targetRevision !== '1')).toEqual([]);
+    const projection = learning.projections.targets.find((target) => target.targetId === 't1');
+    expect(projection).toMatchObject({ scope: { targetRevision: '2' }, needsVerification: true });
+    expect(projection?.progress).not.toBe('learned');
+    const memory = await database.pool.query<{ target_revision: string }>('SELECT target_revision FROM target_memory_states WHERE project_id = $1 AND target_id = $2', [id, 't1']);
+    expect(memory.rows.map((row) => row.target_revision)).toEqual(['1']);
+    const evidence = await database.pool.query<{ target_revision: string }>('SELECT target_revision FROM exercise_evidences WHERE exercise_id = $1', [exerciseId]);
+    expect(evidence.rows.map((row) => String(row.target_revision))).toEqual(['1']);
+    const snapshots = await database.pool.query<{ target_revision: string }>('SELECT target_revision FROM memory_snapshots WHERE exercise_id = $1', [exerciseId]);
+    expect(snapshots.rows).toEqual([{ target_revision: '1' }]);
   }, 400_000);
 });

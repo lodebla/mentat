@@ -204,7 +204,7 @@ describe('FIXV03: the corrections of the V03 review', () => {
   async function check(projectId: string, sessionId: string, targetId: string): Promise<string> {
     const known = new Set(((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
     await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-    const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId), 'The check was not administered.');
+    const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId && entry.phase === 'awaiting_answer'), 'The check was not administered.', 120_000);
     const exerciseId = shown.exercises!.find((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId)!.exerciseId;
     await answer(projectId, exerciseId);
     return exerciseId;

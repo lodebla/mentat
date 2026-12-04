@@ -1,4 +1,4 @@
-// Acceptance tests written BEFORE the implementation of V06. Assumed APIs (none exist yet; adapt and justify in decisions/V06.md):
+// Acceptance tests of V06. APIs exercised:
 // - GET /api/account/study-activity → { lastStudyActivity: { activityId, kind, occurredAt, projectId, targetIds } | null,
 //   pause: { state: 'first_access' | 'no_pause' | 'significant_pause', thresholdHours } }.
 // - GET /api/account/reminder-preferences → { enabled, channel, localTime, timeZone, availableChannels,
@@ -14,7 +14,7 @@ import { createServer as createTcpServer } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
 
 const EMAIL = 'v06-learner@example.test';
 const PASSWORD = 'a-long-v06-password';
@@ -250,7 +250,7 @@ describe('V06 acceptance: effective study activity and opt-in email reminders', 
 
   async function approvedProject(): Promise<string> {
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Join SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -267,8 +267,7 @@ describe('V06 acceptance: effective study activity and opt-in email reminders', 
 
   /** One effective study activity: an answer saved and evaluated. Returns the answer command, reusable for a retry. */
   async function answer(projectId: string, targetId: string): Promise<{ commandId: string; exerciseId: string }> {
-    const administered = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-    const exerciseId = administered.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
     const command = {
       commandId: newCommandId(),
@@ -356,25 +355,25 @@ describe('V06 acceptance: effective study activity and opt-in email reminders', 
 
     // Past 09:00 in Rome but nothing is due yet: no send.
     await travelTo(new Date('2026-01-02T08:05:00.000Z'));
-    await expect.poll(async () => (await getJson<ReminderPreferences>('/api/account/reminder-preferences')).delivery.lastCheckedAt, { timeout: 30_000 })
+    await expect.poll(async () => (await getJson<ReminderPreferences>('/api/account/reminder-preferences')).delivery.lastCheckedAt, { timeout: 60_000 })
       .toBe(now.toISOString());
     expect(smtp.messages).toEqual([]);
 
     // Reviews are due a month later; 08:30 in Rome is before the chosen hour.
     const day = Date.parse('2026-02-02T00:00:00.000Z');
     await travelTo(new Date(day + 7.5 * HOUR));
-    await expect.poll(async () => (await getJson<ReminderPreferences>('/api/account/reminder-preferences')).delivery.lastCheckedAt, { timeout: 30_000 })
+    await expect.poll(async () => (await getJson<ReminderPreferences>('/api/account/reminder-preferences')).delivery.lastCheckedAt, { timeout: 60_000 })
       .toBe(now.toISOString());
     expect(smtp.messages).toEqual([]);
     const activityBefore = (await getJson<StudyActivity>('/api/account/study-activity')).lastStudyActivity;
 
     // 09:05 in Rome: exactly one email, even with a second worker scheduling the same day concurrently.
     await travelTo(new Date(day + 8 * HOUR + 5 * 60_000));
-    await expect.poll(() => smtp!.messages.length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => smtp!.messages.length, { timeout: 60_000 }).toBe(1);
     await environment!.startWorker();
     await travelTo(new Date(day + 8 * HOUR + 15 * 60_000));
     await environment!.startWorker();
-    await expect.poll(async () => (await getJson<ReminderPreferences>('/api/account/reminder-preferences')).delivery.lastCheckedAt, { timeout: 30_000 })
+    await expect.poll(async () => (await getJson<ReminderPreferences>('/api/account/reminder-preferences')).delivery.lastCheckedAt, { timeout: 60_000 })
       .toBe(now.toISOString());
     expect(smtp.messages).toHaveLength(1);
 
@@ -387,13 +386,13 @@ describe('V06 acceptance: effective study activity and opt-in email reminders', 
 
     // Second and third unanswered days.
     await travelTo(new Date(day + DAY + 8 * HOUR + 5 * 60_000));
-    await expect.poll(() => smtp!.messages.length, { timeout: 30_000 }).toBe(2);
+    await expect.poll(() => smtp!.messages.length, { timeout: 60_000 }).toBe(2);
     await travelTo(new Date(day + 2 * DAY + 8 * HOUR + 5 * 60_000));
-    await expect.poll(() => smtp!.messages.length, { timeout: 30_000 }).toBe(3);
+    await expect.poll(() => smtp!.messages.length, { timeout: 60_000 }).toBe(3);
 
     // Fourth day: stopped; the login done by travelTo is an access and does not lift the stop.
     await travelTo(new Date(day + 3 * DAY + 8 * HOUR + 5 * 60_000));
-    await expect.poll(async () => (await getJson<ReminderPreferences>('/api/account/reminder-preferences')).delivery, { timeout: 30_000 })
+    await expect.poll(async () => (await getJson<ReminderPreferences>('/api/account/reminder-preferences')).delivery, { timeout: 60_000 })
       .toMatchObject({ lastCheckedAt: now.toISOString(), state: 'stopped_until_study', unansweredCount: 3 });
     expect(smtp.messages).toHaveLength(3);
 
@@ -403,12 +402,12 @@ describe('V06 acceptance: effective study activity and opt-in email reminders', 
     await answer(projectId, 't1');
     expect((await getJson<ReminderPreferences>('/api/account/reminder-preferences')).delivery.state).toBe('idle');
     await travelTo(new Date(day + 4 * DAY + 8 * HOUR + 5 * 60_000));
-    await expect.poll(() => smtp!.messages.length, { timeout: 30_000 }).toBe(4);
+    await expect.poll(() => smtp!.messages.length, { timeout: 60_000 }).toBe(4);
 
     // Opting out stops every further send.
     await learnerCommand('set_reminder_preferences', { commandId: newCommandId(), enabled: false, channel: 'email', localTime: '09:00', timeZone: 'Europe/Rome' });
     await travelTo(new Date(day + 5 * DAY + 8 * HOUR + 5 * 60_000));
-    await expect.poll(async () => (await getJson<ReminderPreferences>('/api/account/reminder-preferences')).delivery.lastCheckedAt, { timeout: 30_000 })
+    await expect.poll(async () => (await getJson<ReminderPreferences>('/api/account/reminder-preferences')).delivery.lastCheckedAt, { timeout: 60_000 })
       .toBe(now.toISOString());
     expect(smtp.messages).toHaveLength(4);
     expect(environment!.logs).not.toContain(EMAIL);

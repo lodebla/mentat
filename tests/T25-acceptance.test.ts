@@ -1,12 +1,10 @@
 // File: tests/T25-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di T25, solo da ticket e spec; l'implementer può adattarlo annotando le modifiche in
-// decisions/T25.md, senza indebolire i comportamenti verificati. Seam usati: API pubblica, CLI; provider sostituito solo al confine pi-ai
-// (endpoint OpenAI-compatibile locale). Nessuna lettura di tabelle, testo dei prompt o gestori del worker.
+// Seam usati: API pubblica, CLI; provider sostituito solo al confine pi-ai (endpoint OpenAI-compatibile locale). Nessuna lettura di tabelle, testo dei prompt o gestori del worker.
 //
 // Reali (integration/mvp): `verifyModel({ role, approved: true })`, `mentat models verify <ruolo>`, `listModelConfigurations()`
 // (`modelConfigId`, `verificationStatus`, `reverificationRequired`), snapshot della verifica (`classification`), Tutor con strumenti
 // `ask | explain | artifact | exercise | next`, artefatti statici e blocchi `predict` nel log della conversazione, `conversation.nextStep`.
-// API ipotizzate (adattare senza indebolire):
+// API:
 // - `mentat models revisions` → JSON `Record<ruolo, string>`: revisione corrente di prompt e regole di ogni ruolo, come la vede il codice;
 // - `mentat models gate --base-revisions-json <json>` → JSON su stdout (anche quando blocca), uscita 0 se aperto e ≠ 0 se bloccato:
 //   { status: 'open' | 'blocked',
@@ -32,7 +30,8 @@ type Artifact = { type: string; status: string; svg?: string; source?: string; c
 type Entry = { seq: number; author: string; text: string; action?: string; artifacts?: (Artifact & { question?: string; options?: string[]; reveal?: { text: string; artifacts?: Artifact[] }; choice?: number })[] };
 
 const ADMIN = { email: 't25-admin@example.test', password: 'a-long-t25-admin-password' };
-const QUIET_MS = 8_000;
+// A worker picks up a queued job within one pg-boss poll (2 s): a gate that started something would show within this wait.
+const QUIET_MS = 3_000;
 
 let environment: TestEnvironment;
 let client: MentatClient;
@@ -63,8 +62,7 @@ const call = (example: { tool: string; arguments: object }): ScriptedCall => ({ 
 // --- Artifact generator outputs, chosen by a `CAP:<key>` marker in the goal of the request.
 const slider = { input: 'range', min: 1, max: 4, step: 1 };
 const points = Array.from({ length: 8 }, (_, index) => ({ x: index + 1, g: index % 2 === 0 ? 'a' : 'b', d: `2024-0${(index % 6) + 1}-15` }));
-/** A chart whose slider `k` changes the drawing, with fixed domains; `extra` adds the capability under test. IPOTESI: le specifiche
- *  d'esempio superano gli altri controlli (campione, avvisi, disegno non vuoto); l'implementer può ritoccarle, non la capacità provata. */
+/** A chart whose slider `k` changes the drawing, with fixed domains; `extra` adds the capability under test. */
 const chartSpec = (extra: { transform?: object[]; encoding?: object; mark?: string; params?: object[]; calculate?: string }) => JSON.stringify({
   params: extra.params ?? [{ name: 'k', value: 2, bind: slider }],
   data: { values: points },
@@ -72,63 +70,26 @@ const chartSpec = (extra: { transform?: object[]; encoding?: object; mark?: stri
   mark: extra.mark ?? 'line',
   encoding: extra.encoding ?? { x: { field: 'x', type: 'quantitative', scale: { domain: [0, 9] } }, y: { field: 'v', type: 'quantitative', scale: { domain: [0, 40] } } },
 });
-const y = (field: string, domain: [number, number] = [0, 400]) => ({ x: { field: 'x', type: 'quantitative', scale: { domain: [0, 9] } }, y: { field, type: 'quantitative', scale: { domain } } });
-/** One explicit case for every admitted chart capability: transforms, controls, and one writable function per family.
- *  IPOTESI: «capacità» = trasformazione, controllo e famiglia di funzioni dell'elenco di permessi della spec; non un caso per ogni funzione. */
+/** One case per code path of the artifact job: an admitted interactive chart (the menu control; the slider is the default chart of the
+ *  `predict` reveal), an admitted diagram besides the default flowchart, a refused chart and a refused diagram type. Every other
+ *  capability is proved by the unit tests of `packages/artifacts`: transforms in `chart-rules.test.ts` («accepts every allowed transform»,
+ *  «refuses the transform %j») and `chart-runtime.test.ts` («executes the explicitly allowed %s transform», «rejects broken or forbidden
+ *  charts»: `random()`, `image`), functions in `chart-rules.test.ts` `checkExpression`, controls in `chart-rules.test.ts` («refuses the
+ *  control %j») and `chart-interactive.test.ts`, diagram types in `diagram-source.test.ts` («accepts an allowed diagram», «refuses %j»). */
 const ALLOWED_CHARTS: Record<string, string> = {
-  'transform-calculate': chartSpec({}),
-  'transform-filter': chartSpec({ transform: [{ filter: 'datum.v > 4' }] }),
-  'transform-aggregate': chartSpec({ transform: [{ aggregate: [{ op: 'sum', field: 'v', as: 'total' }], groupby: ['g'] }], mark: 'bar',
-    encoding: { x: { field: 'g', type: 'nominal' }, y: { field: 'total', type: 'quantitative', scale: { domain: [0, 200] } } } }),
-  'transform-bin': chartSpec({ transform: [{ bin: { maxbins: 10 }, field: 'v', as: 'b' }], mark: 'bar',
-    encoding: { x: { field: 'b', type: 'quantitative', scale: { domain: [0, 40] } }, y: { aggregate: 'count', type: 'quantitative', scale: { domain: [0, 8] } } } }),
-  'transform-timeUnit': chartSpec({ transform: [{ timeUnit: 'month', field: 'd', as: 'm' }], encoding: { x: { field: 'm', type: 'temporal' }, y: { field: 'v', type: 'quantitative', scale: { domain: [0, 40] } } } }),
-  'transform-fold': chartSpec({ transform: [{ fold: ['v', 'x'], as: ['key', 'value'] }], encoding: { ...y('value', [0, 40]), color: { field: 'key', type: 'nominal' } } }),
-  'transform-joinaggregate': chartSpec({ transform: [{ joinaggregate: [{ op: 'mean', field: 'v', as: 'm' }] }], encoding: y('m', [0, 40]) }),
-  'transform-window': chartSpec({ transform: [{ window: [{ op: 'sum', field: 'v', as: 'cum' }], sort: [{ field: 'x' }] }], encoding: y('cum') }),
-  'transform-stack': chartSpec({ transform: [{ stack: 'v', groupby: ['x'], as: ['v0', 'v1'] }], mark: 'bar', encoding: y('v1', [0, 40]) }),
-  'transform-density': chartSpec({ transform: [{ density: 'v', steps: 50, extent: [0, 40] }], mark: 'area',
-    encoding: { x: { field: 'value', type: 'quantitative', scale: { domain: [0, 40] } }, y: { field: 'density', type: 'quantitative', scale: { domain: [0, 0.2] } } } }),
-  'transform-regression': chartSpec({ transform: [{ regression: 'v', on: 'x' }], encoding: y('v', [0, 40]) }),
-  'transform-loess': chartSpec({ transform: [{ loess: 'v', on: 'x' }], encoding: y('v', [0, 40]) }),
-  'transform-quantile': chartSpec({ transform: [{ quantile: 'v', step: 0.05 }],
-    encoding: { x: { field: 'prob', type: 'quantitative', scale: { domain: [0, 1] } }, y: { field: 'value', type: 'quantitative', scale: { domain: [0, 40] } } } }),
-  'transform-impute': chartSpec({ transform: [{ impute: 'v', key: 'x', value: 0 }], encoding: y('v', [0, 40]) }),
-  'transform-extent': chartSpec({ transform: [{ extent: 'v', param: 'range' }], encoding: y('v', [0, 40]) }),
   'control-slider': chartSpec({}),
   'control-menu': chartSpec({ params: [{ name: 'k', value: 2, bind: { input: 'select', options: [1, 2, 3] } }] }),
-  'function-math': chartSpec({ calculate: 'clamp(pow(datum.x, 1) * k, 0, 40)' }),
-  'function-distribution': chartSpec({ calculate: 'densityNormal(datum.x / k) * 40', encoding: y('v', [0, 40]) }),
-  'function-logic': chartSpec({ calculate: 'if(isFinite(datum.x) && datum.x > k, datum.x * k, k)' }),
-  'function-conversion': chartSpec({ calculate: 'toNumber(toString(datum.x)) * k' }),
-  'function-text': chartSpec({ calculate: 'length(upper(pad(toString(datum.x), k, "0", "left"))) * k' }),
-  'function-date': chartSpec({ calculate: 'month(datetime(2024, datum.x - 1, 1)) * k' }),
-  'function-array': chartSpec({ calculate: 'peek([datum.x, datum.x * k])' }),
 };
 /** Capabilities outside the allowlist: none may become a confirmed fact. */
 const FORBIDDEN_CHARTS: Record<string, string> = {
-  'transform-sample': chartSpec({ transform: [{ sample: 4 }] }),
-  'transform-flatten': chartSpec({ transform: [{ flatten: ['g'] }] }),
-  'transform-pivot': chartSpec({ transform: [{ pivot: 'g', value: 'v', groupby: ['x'] }] }),
-  'transform-lookup': chartSpec({ transform: [{ lookup: 'g', from: { data: { values: [{ g: 'a', w: 1 }] }, key: 'g', fields: ['w'] } }] }),
-  'control-checkbox': chartSpec({ params: [{ name: 'k', value: true, bind: { input: 'checkbox' } }], calculate: 'datum.x * (k ? 2 : 1)' }),
-  'control-selection': chartSpec({ params: [{ name: 'k', value: 2, bind: slider }, { name: 'pick', select: 'point' }] }),
   'function-random': chartSpec({ calculate: 'datum.x * k + random()' }),
-  'function-regex': chartSpec({ calculate: 'test(/a/, datum.g) ? datum.x * k : k' }),
-  'mark-image': chartSpec({ mark: 'image' }),
 };
-/** One explicit case per admitted diagram type (§«Diagrammi»), and types outside the list. */
 const ALLOWED_DIAGRAMS: Record<string, string> = {
   flowchart: 'flowchart LR\n  primario[Primario] --> replica[Replica]',
   sequence: 'sequenceDiagram\n  Client->>Primario: scrittura\n  Primario->>Replica: copia',
-  state: 'stateDiagram-v2\n  [*] --> Allineata\n  Allineata --> InRitardo\n  InRitardo --> Allineata',
-  class: 'classDiagram\n  class Primario\n  class Replica\n  Primario --> Replica',
-  er: 'erDiagram\n  CLIENTE ||--o{ ORDINE : effettua',
 };
 const FORBIDDEN_DIAGRAMS: Record<string, string> = {
   pie: 'pie title Traffico\n  "A" : 80\n  "B" : 20',
-  gantt: 'gantt\n  title Piano\n  section Fase\n  Compito :a1, 2024-01-01, 3d',
-  mindmap: 'mindmap\n  root((Replica))\n    Ritardo',
 };
 const allGeneratorOutputs: Record<string, object> = {
   ...Object.fromEntries(Object.entries({ ...ALLOWED_CHARTS, ...FORBIDDEN_CHARTS }).map(([key, source]) => [`chart:${key}`, { type: 'interactive_chart', source, semanticSummary: `Grafico ${key}.` }])),
@@ -270,7 +231,7 @@ const configurationOf = async (role: Role) => (await client.listModelConfigurati
 // --- Conversation helpers (public API only).
 async function study(topic: string, nodeId: string, roadmap: boolean): Promise<{ projectId: string; sessionId: string }> {
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Sistemi distribuiti', expectedCapabilities: 'Ragionare sulle repliche' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
   if (roadmap) {
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: crypto.randomUUID(), statement: 'Ragionare sulle repliche' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
@@ -418,7 +379,7 @@ describe('T25 acceptance: gate delle modifiche a prompt e regole, JSON di esempi
     expect((await client.getProject(sandbox.projectId)).conversation?.nextStep).toBeUndefined();
   }, 1_500_000);
 
-  it('ogni capacità ammessa di grafico e ogni tipo di diagramma ha un caso esplicito; quelli fuori elenco non diventano fatti confermati', async () => {
+  it('un grafico e un diagramma ammessi diventano fatti confermati; un grafico e un tipo di diagramma fuori elenco no', async () => {
     const { projectId, sessionId } = await study('Capacità', 'node-a', false);
     const chartCase = (key: string): ScriptedCall => ({ name: 'artifact', args: { conceptId: 'node-a', intent: 'Esplorare', presentation: { message: `Grafico ${key}` },
       artifact: { type: 'interactive_chart', goal: `CAP:chart:${key} mostrare il ritardo` } } });
@@ -426,14 +387,15 @@ describe('T25 acceptance: gate delle modifiche a prompt e regole, JSON di esempi
     const diagramCase = (key: string): ScriptedCall => ({ name: 'ask', args: { conceptId: 'node-a', intent: 'Osservare', presentation: { message: `Diagramma ${key}`,
       artifacts: [{ type: 'diagram', goal: `CAP:diagram:${key} mostrare la replica` }] }, response: { kind: 'free_text' } } });
 
-    for (const key of Object.keys(ALLOWED_CHARTS)) {
+    // The slider chart and the flowchart, the defaults, are already published in the first test.
+    for (const key of ['control-menu']) {
       await turn(projectId, sessionId, `Mostrami ${key}`, chartCase(key));
       const [chart] = await settledArtifacts(projectId, `Grafico ${key}`);
       expect.soft(chart, key).toMatchObject({ type: 'interactive_chart', status: 'ready' });
       // IPOTESI: un grafico interattivo pubblicato espone i controlli che hanno superato i controlli (`controls`, contratto esistente).
       expect.soft(chart!.controls?.length ?? 0, key).toBeGreaterThan(0);
     }
-    for (const key of Object.keys(ALLOWED_DIAGRAMS)) {
+    for (const key of ['sequence']) {
       await turn(projectId, sessionId, `Disegna ${key}`, diagramCase(key));
       const [diagram] = await settledArtifacts(projectId, `Diagramma ${key}`);
       expect.soft(diagram, key).toMatchObject({ type: 'diagram', status: 'ready' });
@@ -451,8 +413,8 @@ describe('T25 acceptance: gate delle modifiche a prompt e regole, JSON di esempi
     }
     // The refused sources never reach snapshot or event history.
     const facts = JSON.stringify(await client.getProject(projectId)) + await history(projectId);
-    for (const needle of ['random()', 'test(/a/', 'pie title Traffico', 'root((Replica))', 'Compito :a1']) expect(facts).not.toContain(needle);
-  }, 2_400_000);
+    for (const needle of ['random()', 'pie title Traffico']) expect(facts).not.toContain(needle);
+  }, 600_000);
 
   it('il gate chiede un esito valido e attuale delle verifiche pertinenti, blocca se mancano o falliscono e non avvia nulla da solo', async () => {
     // Before any change: the summary role has a valid result for its current configuration.

@@ -1,6 +1,4 @@
-// Acceptance tests written by the orchestrator BEFORE the implementation of V04.
-// The implementer may adapt them, but every change must be justified under
-// «Modifiche ai test di acceptance» in decisions/V04.md without weakening the behaviour asserted here.
+// Acceptance tests of V04 (quick review, ordinary plan and voluntary continuation).
 // Assumptions to adapt: V03's GET /api/review-plan shape, plus quickReviewAvailable and persisted sessions[];
 // POST /api/projects/:id/commands/start_quick_review returns an explained no_eligible_review result or a
 // session ref; POST /api/projects/:id/commands/continue_review takes reviewSessionId. Review sessions expose
@@ -11,7 +9,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import type { ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
 
 const DAY = 86_400_000;
@@ -256,7 +254,7 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
       goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' },
     });
     const projectId = project.projectId;
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
     await client.confirmPerformances(projectId, {
       commandId: newCommandId(),
       expectedVersion: 0,
@@ -309,12 +307,11 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
       nodeId: 'joins',
     });
     for (const targetId of TARGET_IDS) {
-      const administered = await client.administerExercise(projectId, {
+      const exerciseId = await administeredExerciseId(client, projectId, {
         commandId: newCommandId(),
         targetId,
         level: 2,
       });
-      const exerciseId = administered.refs.exerciseId!;
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
       await client.submitExerciseAnswer(projectId, {
         commandId: newCommandId(),

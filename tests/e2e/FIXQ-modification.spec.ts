@@ -4,6 +4,8 @@ import { expect, test } from '@playwright/test';
 import { newCommandId } from '../../packages/sdk/src/index';
 
 test('roadmap modifications reach the provider with one and two tabs and explain HTTP/1 saturation', async ({ page }) => {
+  // Five roadmap generations through the worker and the fake provider, plus a 5 s saturation warning: well beyond the 45 s default.
+  test.setTimeout(180_000);
   let performanceId = '';
   let providerCalls = 0;
   const provider = createServer((_request, response) => {
@@ -71,15 +73,15 @@ test('roadmap modifications reach the provider with one and two tabs and explain
     await expect(page.getByText('Prestazioni confermate.')).toBeVisible();
     const review = page.getByRole('region', { name: 'Roadmap per SQL' });
     await review.getByRole('button', { name: 'Genera roadmap' }).click();
-    await expect(review.getByRole('strong').filter({ hasText: /^Join SQL$/ })).toBeVisible();
+    await expect(review.getByRole('strong').filter({ hasText: /^Join SQL$/ })).toBeVisible({ timeout: 60_000 });
     await expect(review.getByText('Durata totale: 30 minuti', { exact: false })).toBeVisible();
     await expect(review.getByText('Spiegare join — livello minimo L2')).toBeVisible();
     await expect(review.getByText('Scrivere join — livello minimo L3')).toBeVisible();
     expect(providerCalls).toBe(1);
     await review.getByLabel('Chiedi una modifica').fill('Aggiungi esempi');
     await review.getByRole('button', { name: 'Richiedi modifica' }).click();
-    await expect.poll(() => providerCalls).toBe(2);
-    await expect(review.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled();
+    await expect.poll(() => providerCalls, { timeout: 60_000 }).toBe(2);
+    await expect(review.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled({ timeout: 30_000 });
 
     const mirror = await page.context().newPage();
     await mirror.goto('/');
@@ -87,8 +89,8 @@ test('roadmap modifications reach the provider with one and two tabs and explain
     await expect(mirrorReview.getByRole('strong').filter({ hasText: /^Join SQL$/ })).toBeVisible();
     await mirrorReview.getByLabel('Chiedi una modifica').fill('Aggiungi esercizi');
     await mirrorReview.getByRole('button', { name: 'Richiedi modifica' }).click();
-    await expect.poll(() => providerCalls).toBe(3);
-    await expect(mirrorReview.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled();
+    await expect.poll(() => providerCalls, { timeout: 60_000 }).toBe(3);
+    await expect(mirrorReview.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled({ timeout: 30_000 });
 
     const snapshotResponse = await page.request.get(`/api/projects/${projectId}`);
     const snapshot = await snapshotResponse.json() as { performances: { version: number }; roadmap: { version: number } };
@@ -97,8 +99,8 @@ test('roadmap modifications reach the provider with one and two tabs and explain
       expectedRoadmapVersion: snapshot.roadmap.version, modification: 'Rivedi i prerequisiti',
     } });
     expect(apiResponse.status()).toBe(202);
-    await expect.poll(() => providerCalls).toBe(4);
-    await expect(review.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled();
+    await expect.poll(() => providerCalls, { timeout: 60_000 }).toBe(4);
+    await expect(review.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled({ timeout: 30_000 });
 
     await page.evaluate(async (id) => {
       const streams = Array.from({ length: 4 }, () => new EventSource(`/api/projects/${id}/events?after=0`));
@@ -111,7 +113,9 @@ test('roadmap modifications reach the provider with one and two tabs and explain
     }, projectId);
     await review.getByLabel('Chiedi una modifica').fill('Modifica finale');
     await review.getByRole('button', { name: 'Richiedi modifica' }).click();
-    await expect(review.getByText(/connessioni.*occupate/i)).toBeVisible({ timeout: 12_000 });
+    // Each page holds one multiplexed stream (`subscribeProjects`): page + mirror + 4 = the six HTTP/1.1 connections per origin.
+    // The command stays queued and the page shows its warning 5 s after the click; under load that takes longer.
+    await expect(review.getByText(/connessioni.*occupate/i)).toBeVisible({ timeout: 30_000 });
     expect(providerCalls).toBe(4);
     await expect(review.getByRole('button', { name: 'Approva roadmap' })).toBeDisabled();
     await page.evaluate(() => {
@@ -119,8 +123,8 @@ test('roadmap modifications reach the provider with one and two tabs and explain
       const streams = holder.fixqStreams;
       streams.forEach((stream) => stream.close());
     });
-    await expect.poll(() => providerCalls).toBe(5);
-    await expect(review.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled();
+    await expect.poll(() => providerCalls, { timeout: 60_000 }).toBe(5);
+    await expect(review.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled({ timeout: 30_000 });
     await mirror.close();
   } finally {
     const { promise, resolve } = Promise.withResolvers<void>();

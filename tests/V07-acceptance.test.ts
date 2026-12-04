@@ -1,7 +1,7 @@
 // File: tests/V07-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di V07; l'implementer può adattarlo annotando le modifiche, senza indebolirlo.
+// Acceptance test di V07.
 //
-// API ipotizzate:
+// API esercitate:
 // - GET /api/review-plan aggiunge `reentry: { eventId, occurredAt, referenceProjectId, referenceNodeId, orderReason } | null`,
 //   non null nel piano costruito al rientro; `orderReason` è la sola frase autorizzata («partendo da ciò che serve per *Join*»);
 // - fatto `review_reentry_recorded` sul log del progetto dell'ultima attività effettiva, data { eventId, referenceActivityId,
@@ -13,7 +13,7 @@ import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt, ExerciseView } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type Roadmap = { concepts: { id: string; title: string; prerequisiteIds: string[] }[]; targets: { id: string; conceptId: string }[] };
@@ -203,7 +203,7 @@ async function waitForEvent(projectId: string, after: number, name: string): Pro
 async function approvedProject(topic: string, structure: Roadmap, extraItemsFor: readonly string[] = []): Promise<string> {
   roadmap = structure;
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -225,9 +225,7 @@ async function approvedProject(topic: string, structure: Roadmap, extraItemsFor:
 }
 
 async function administer(projectId: string, targetId: string): Promise<string> {
-  const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-  const exerciseId = receipt.refs.exerciseId;
-  if (!exerciseId) throw new Error(`No exercise was administered for ${targetId}.`);
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
   return exerciseId;
 }

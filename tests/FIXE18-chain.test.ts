@@ -1,5 +1,6 @@
-// FIXE18: review fixes of E18 (erasure of the chain reasons, pending/retried/background work after the stop, chain across revisions).
-// Harness copied from tests/E18-acceptance.test.ts, with a database seam and provider switches to fail or hold one draft.
+// E18: two consecutive contests in one lineage stop automatic replacement and send the target to review; the stop holds for erasure,
+// pending, retried and background work, per revision, and a learner waiting on a stopped key gets its own interactive preparation
+// (FIXE18, FIX2E18). Harness with a database seam and provider switches to fail or hold one draft.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -84,8 +85,9 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
         const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
         let name = input.tools[0]!.function.name;
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
+        const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; draft?: object } : {};
+          ? JSON.parse(text) as { itemId?: string; draft?: object } : {};
         let output: unknown;
         if (name === 'propose_roadmap') output = {
           version: '1',
@@ -97,7 +99,8 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subquery'] }],
         };
         else if (input.model === 'tutor') {
-          const next = tutorScript.shift() ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
+          // The return turn after an evaluation (its context carries the `evento`) never takes a scripted step meant for the next project.
+          const next = (text.includes('"evento":') ? undefined : tutorScript.shift()) ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
           name = (next as { name: string }).name;
           output = (next as { args: object }).args;
         }
@@ -131,7 +134,7 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
       await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
     for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
-    // The manual retirement is a tester action (E14): the owner turns the tester view on, as in E14-acceptance.
+    // The manual retirement is a tester action (E14): the owner turns the tester view on, as in E14-retirement.
     const self = (await client.listAccounts()).find((account) => account.email === 'e18@example.test')!;
     await client.updateAccount(self.accountId, { testerViewEnabled: true });
     await client.setTesterView({ active: true });
@@ -139,9 +142,11 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
   }, 180_000);
 
   afterAll(async () => {
+    // A failed assertion can leave a draft held: answer it so the worker and the provider can close.
+    for (const release of heldDrafts.splice(0)) release();
     await database?.pool.end();
     await environment?.close();
-    if (server) { const closed = once(server, 'close'); server.close(); await closed; }
+    if (server) { server.closeAllConnections(); const closed = once(server, 'close'); server.close(); await closed; }
   }, 60_000);
 
   function contest(id: string, body: object) {
@@ -204,16 +209,50 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
     return snapshot.exercisePreparations!.find((entry) => entry.status === 'admitted' && entry.itemId && !known.includes(entry.itemId) && !entry.replacesItemId && !entry.retirement)!.itemId!;
   }
 
-  it('erasing the session removes the chain reasons from the table, the snapshot and the history, and keeps the stop sign', async () => {
+  /** An evaluated pass on any pool item of t1 L1 outside `excluded`, as the selection offers it. */
+  async function otherExercise(id: string, excluded: readonly string[], choice: 'easy' | 'effortful' = 'easy'): Promise<{ exerciseId: string; itemId: string }> {
+    const poolSize = ((await client.getProject(id)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && entry.itemId && !entry.retirement).length;
+    for (let attempt = 0; attempt < 2 * poolSize + 2; attempt += 1) {
+      const before = new Set(((await client.getProject(id)).exercises ?? []).map((exercise) => exercise.exerciseId));
+      await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
+      const snapshot = await eventually(() => client.getProject(id), (project) => (project.exercises ?? []).some((exercise) => !before.has(exercise.exerciseId)), 'No new exercise.', 120_000);
+      const exerciseId = snapshot.exercises!.find((exercise) => !before.has(exercise.exerciseId))!.exerciseId;
+      const itemId = (await client.getExercise(id, exerciseId)).item!.itemId;
+      await pass(id, exerciseId, choice);
+      if (!excluded.includes(itemId)) return { exerciseId, itemId };
+    }
+    throw new Error('No other item was administered.');
+  }
+
+  it('a contested replacement reaches the threshold: no third automatic work, the target is marked for review, nothing is revoked; erasing the session removes the chain reasons and keeps the stop sign', async () => {
     const mark = 'MOTIVO-FIXE18-SENTINELLA';
-    const { id, sessionId, exerciseId, itemId: first } = await evaluatedPass('Cancellazione della catena');
+    const { id, sessionId, exerciseId, itemId: first } = await evaluatedPass('Catena di contestazioni');
     expect((await contest(id, { commandId: newCommandId(), exerciseId, reason: `${mark} uno` })).status).toBeLessThan(300);
     const second = await replacementOf(id, first);
     const secondExercise = await administerItem(id, second);
-    expect((await contest(id, { commandId: newCommandId(), exerciseId: secondExercise, reason: `${mark} due` })).status).toBeLessThan(300);
-    await eventually(() => stopEvents(id), (events) => events.length === 1, 'No stop.');
-    expect(JSON.stringify((await client.getProject(id)).targetReviews)).toContain(mark);
     const accessBefore = (await client.getProject(id)).focus.access;
+    const evaluationsBefore = (await allEvents(id)).filter((event) => event.type === 'exercise_evaluation_completed').length;
+
+    // Two tabs contest the replacement at once: the chain stops once, never queues a third work (the replacement of a contest is queued
+    // in the contest's own commit, so its absence is final once both answered).
+    const results = await Promise.all([
+      contest(id, { commandId: newCommandId(), exerciseId: secondExercise, reason: `${mark} due` }),
+      contest(id, { commandId: newCommandId(), exerciseId: secondExercise, reason: `${mark} due` }),
+    ]);
+    expect(results.some((response) => response.status < 300)).toBe(true);
+    await eventually(() => stopEvents(id), (events) => events.length === 1, 'No stop.');
+    const stopped = await client.getProject(id);
+    expect((stopped.exercisePreparations ?? []).filter((entry) => entry.replacesItemId === second)).toEqual([]);
+    expect(stopped.exercisePreparations?.find((entry) => entry.itemId === second)?.retirement).toMatchObject({ reason: 'contested' });
+    // The stop is observable once, with the target and the whole chain, and the snapshot shows the target to review.
+    const stops = (await allEvents(id)).filter((event) => /chain|target_review/.test(event.type));
+    expect(stops).toHaveLength(1);
+    for (const reference of ['t1', first, second]) expect(JSON.stringify(stops[0])).toContain(reference);
+    expect(JSON.stringify(stopped)).toMatch(/target da rivedere|targetReview/i);
+    expect(JSON.stringify(stopped.targetReviews)).toContain(mark);
+    // No pedagogical outcome is invented and nothing already granted is revoked.
+    expect(stopped.focus.access).toEqual(accessBefore);
+    expect((await allEvents(id)).filter((event) => event.type === 'exercise_evaluation_completed')).toHaveLength(evaluationsBefore);
 
     await environment.runCli(['erase', '--session', sessionId]);
 
@@ -251,23 +290,56 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
     expect(((await client.getProject(id)).exercisePreparations ?? []).filter((entry) => entry.retryOfWorkId === failed)).toEqual([]);
   }, 900_000);
 
-  it('a replacement still running when the chain stops is not admitted', async () => {
-    const { id, exerciseId, itemId: first } = await evaluatedPass('Sostituzione in corso');
+  it('a replacement still running when the chain stops is not admitted, and a learner waiting on the stopped key gets its own interactive preparation', async () => {
+    // Every pass is «effortful»: the selection keeps the band of the (intermediate) items, so it asks no band refill the provider would
+    // fail (it always drafts intermediate items) and no failed preparation brings in the E19 rule.
+    const { id, exerciseId, itemId: first } = await evaluatedPass('Sostituzione in corso', 'effortful');
     expect((await contest(id, { commandId: newCommandId(), exerciseId })).status).toBeLessThan(300);
     const second = await replacementOf(id, first);
-    const secondExercise = await administerItem(id, second);
-    const third = await anotherItem(id, [first, second]);
-    const thirdExercise = await administerItem(id, third);
+    const secondExercise = await administerItem(id, second, 'effortful');
+    const { exerciseId: thirdExercise, itemId: third } = await otherExercise(id, [first, second], 'effortful');
+    // Nothing else is being generated: W is the only draft the provider holds below.
+    await eventually(() => rows("SELECT work_id FROM exercise_preparations WHERE project_id = $1 AND status = 'pending'", [id]), (running) => running.length === 0, 'Preparations still running.', 120_000);
+    // W, the replacement of the third item, is held at the provider while another lineage stops the key.
     holdDrafts = true;
     expect((await contest(id, { commandId: newCommandId(), exerciseId: thirdExercise })).status).toBeLessThan(300);
     await eventually(async () => heldDrafts.length, (held) => held > 0, 'The replacement did not reach the provider.', 120_000);
+    holdDrafts = false;
     expect((await contest(id, { commandId: newCommandId(), exerciseId: secondExercise })).status).toBeLessThan(300);
     await eventually(() => stopEvents(id), (events) => events.length === 1, 'No stop.');
-    holdDrafts = false;
+    const pending = (await client.getProject(id)).exercisePreparations!.find((entry) => entry.replacesItemId === third)!;
+    expect(pending.status).toBe('pending');
+    // The other candidates of the key leave the pool through ordinary retirements (no replacement on a stopped key).
+    for (const entry of (await client.getProject(id)).exercisePreparations ?? []) {
+      if (entry.status === 'admitted' && entry.itemId && !entry.retirement) await client.retireExerciseItem(id, { commandId: newCommandId(), itemId: entry.itemId, note: 'Fuori dal pool' });
+    }
+    const project = await client.getProject(id);
+    expect(project.exercisePreparations!.filter((entry) => entry.status === 'admitted' && !entry.retirement)).toEqual([]);
+
+    // The probe (a dry run, as the Tutor's availability check) answers as the request will: not with W.
+    const connection = await database.pool.connect();
+    try {
+      await connection.query('BEGIN');
+      const accountId = (await connection.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = $1', [id])).rows[0]!.account_id;
+      const probe = await requestExercisePreparation(connection, { accountId, projectId: id, commandId: newCommandId(), now: new Date(), target: { id: 't1', revision: '1', statement: 'Spiegare una join' }, level: 1, roadmapVersion: project.roadmap!.version, priority: 'interactive', dryRun: true });
+      expect(probe).not.toBeNull();
+      expect(probe).not.toBe(pending.workId);
+    } finally { await connection.query('ROLLBACK'); connection.release(); }
+
+    const known = new Set((await rows<{ work_id: string }>('SELECT work_id FROM exercise_preparations WHERE project_id = $1', [id])).map(({ work_id }) => work_id));
+    const before = new Set((project.exercises ?? []).map((exercise) => exercise.exerciseId));
+    await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    // The request is not tied to W: W stays a background replacement and the request has an interactive preparation of its own.
+    expect((await rows<{ priority: string }>('SELECT priority FROM exercise_preparations WHERE work_id = $1', [pending.workId]))[0]!.priority).toBe('background');
+    const own = (await rows<{ work_id: string; priority: string; replaces_item_id: string | null }>("SELECT work_id, priority, replaces_item_id FROM exercise_preparations WHERE project_id = $1 AND target_id = 't1' AND level = 1", [id]))
+      .filter(({ work_id }) => !known.has(work_id));
+    expect(own).toEqual([{ work_id: expect.any(String), priority: 'interactive', replaces_item_id: null }]);
     for (const release of heldDrafts.splice(0)) release();
 
-    const settled = await eventually(() => client.getProject(id), (project) => (project.exercisePreparations ?? []).some((entry) => entry.replacesItemId === third && entry.status !== 'pending'), 'The replacement did not settle.', 120_000);
-    expect(settled.exercisePreparations!.find((entry) => entry.replacesItemId === third)).toMatchObject({ status: 'failed', failure: 'target_under_review', itemId: null });
+    // The learner actually receives the exercise; W ends refused by the stop and admits no item.
+    await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises ?? []).some((exercise) => !before.has(exercise.exerciseId)), 'The learner received no exercise.', 120_000);
+    const settled = await eventually(() => client.getProject(id), (snapshot) => snapshot.exercisePreparations!.find((entry) => entry.workId === pending.workId)!.status !== 'pending', 'W did not settle.', 120_000);
+    expect(settled.exercisePreparations!.find((entry) => entry.workId === pending.workId)).toMatchObject({ status: 'failed', failure: 'target_under_review', itemId: null });
   }, 900_000);
 
   it('no background preparation starts on a key under review; an interactive one still can', async () => {
@@ -318,5 +390,30 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
     await eventually(() => client.getProject(id), (project) => (project.exercisePreparations ?? []).some((entry) => entry.replacesItemId === second), 'The replacement was not queued.', 60_000);
     expect(await stopEvents(id)).toEqual([]);
     expect(await rows('SELECT 1 FROM target_reviews WHERE project_id = $1', [id])).toEqual([]);
+  }, 900_000);
+
+  it('a manual retirement does not count: one contest after it still gets an automatic replacement', async () => {
+    const { id, itemId: first } = await evaluatedPass('Ritiro manuale e contestazione');
+    await client.retireExerciseItem(id, { commandId: newCommandId(), itemId: first, note: 'Opzioni troppo simili' });
+    const second = await replacementOf(id, first);
+    const secondExercise = await administerItem(id, second);
+    expect((await contest(id, { commandId: newCommandId(), exerciseId: secondExercise })).status).toBeLessThan(300);
+    // Only one contest in the lineage: below the threshold of two, the replacement is queued as usual.
+    await replacementOf(id, second);
+    expect((await allEvents(id)).filter((event) => /chain|target_review/.test(event.type))).toEqual([]);
+  }, 900_000);
+
+  it('a manual retirement between two contests breaks the chain: only consecutive contests count', async () => {
+    const { id, exerciseId, itemId: first } = await evaluatedPass('Catena interrotta');
+    expect((await contest(id, { commandId: newCommandId(), exerciseId, reason: 'Ambigua' })).status).toBeLessThan(300);
+    const second = await replacementOf(id, first);
+    await client.retireExerciseItem(id, { commandId: newCommandId(), itemId: second, note: 'Ritiro manuale' });
+    const third = await replacementOf(id, second);
+    const thirdExercise = await administerItem(id, third);
+    expect((await contest(id, { commandId: newCommandId(), exerciseId: thirdExercise, reason: 'Ancora ambigua' })).status).toBeLessThan(300);
+    // Two contests in the lineage, but not consecutive: the replacement is queued and no stop is published.
+    await replacementOf(id, third);
+    expect((await allEvents(id)).filter((event) => /chain|target_review/.test(event.type))).toEqual([]);
+    expect((await client.getProject(id)).targetReviews).toBeUndefined();
   }, 900_000);
 });

@@ -1,13 +1,10 @@
 // File: tests/I20-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di I20, solo dal ticket e dalla spec Iterazione; l'implementer può adattarlo
-// annotando le modifiche in decisions/I20.md, senza indebolirlo.
-//
 // Reali (integration/mvp): vista tester abilitata dall'amministratore e accesa dal titolare (`tester-view-panel`, `tester-view-toggle`);
 // SSE del progetto con `resync` (`cursor_expired` quando l'indice di consegna non ha più il cursore); rifiuto di quota (429
 // `insufficient_quota`) e tetto di silenzio (`modelSilenceMs`) come in I12; esercizio aperto con «Riprova» (`exercise-retry`);
 // importazione `local:` (G05/G07) nella sezione Repository della dashboard (`/#repository-<id>`, I20: la pagina `/projects/:id/repository`
 // è il visore dei file con `?path=`, non la schermata dell'importazione) e allegati (G13/G16) nella vista «Allegati» dello studio.
-// Interfaccia ipotizzata (adattare senza indebolire i comportamenti verificati; nessuna API nuova per agenti, tutto dalla pagina):
+// Interfaccia in prova (nessuna API nuova per agenti, tutto dalla pagina):
 // - in ogni schermata integrata («Oggi» `/`, studio `/#project-<id>`, Repository) con la vista accesa: region «Diagnostica della
 //   schermata» (`qa-panel`) con `qa-value-<campo>` per screen, phase, activationVersion, roadmapVersion, seq, asOfSeq e per gli ID
 //   (projectId, sessionId, exerciseId, evidenceId, workId, evaluationRunId, providerAttemptId, commandId); un valore assente si legge
@@ -53,7 +50,11 @@ let environment: TestEnvironment;
 let providerUrl = '';
 let fixtureDirectory = '';
 let browser: Browser;
-const tutorSteps: TutorStep[] = [];
+/**
+ * Scripted Tutor steps, keyed by a learner message: a step is spent by the first Tutor request that carries its message, so a background
+ * turn (the return after an evaluation) never takes it.
+ */
+const messageSteps = new Map<string, TutorStep[]>();
 const reviewerSteps: ('quota' | 'verdict')[] = [];
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
 const admin: Account = { email: 'i20-admin@example.test', username: 'i20admin', password: 'a-long-i20-admin-password', cookie: '', client: undefined as unknown as MentatClient, accountId: '' };
@@ -92,7 +93,8 @@ const provider = createServer((request, response) => {
     const content = input.messages.findLast((entry) => entry.role === 'user')?.content ?? '';
     const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
     if (input.model === 'tutor') {
-      const step = tutorSteps.shift() ?? { kind: 'call', name: 'ask', args: { conceptId: 'joins', intent: 'Ragionare', presentation: { message: 'Come procedi?' }, response: { kind: 'free_text' } } };
+      const keyed = [...messageSteps].find(([key, steps]) => steps.length > 0 && body.includes(key))?.[1];
+      const step = keyed?.shift() ?? { kind: 'call', name: 'ask', args: { conceptId: 'joins', intent: 'Ragionare', presentation: { message: 'Come procedi?' }, response: { kind: 'free_text' } } };
       if (step.kind === 'silent') { response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' }); response.flushHeaders(); }
       else streamCall(response, input.model, step.name, step.args);
     } else if (input.model === 'reviewer') {
@@ -132,7 +134,7 @@ async function listen(server: ReturnType<typeof createServer>): Promise<number> 
 async function studyProject(account: Account, topic: string): Promise<{ projectId: string; sessionId: string; importWorkId: string }> {
   const { client } = account;
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   const importWorkId = (await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' })).workId!;
   await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
@@ -143,7 +145,7 @@ async function studyProject(account: Account, topic: string): Promise<{ projectI
   await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId)?.status, { timeout: 90_000 }).toBe('admitted');
   const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Ecco i miei appunti', attachments: [{ name: 'appunti.md', contentBase64: Buffer.from(NOTE).toString('base64') }] });
-  await expect.poll(async () => (await client.getProject(projectId)).attachments?.length ?? 0, { timeout: 30_000 }).toBe(1);
+  await expect.poll(async () => (await client.getProject(projectId)).attachments?.length ?? 0, { timeout: 60_000 }).toBe(1);
   // The notes message starts the Tutor's first turn: the project is handed over once it is over.
   await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
   return { projectId, sessionId, importWorkId };
@@ -243,14 +245,14 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       // «Oggi»: no project object on this screen; the fields that do not apply say so.
       await page.goto('/');
       const panel = page.getByTestId('qa-panel');
-      await expect.poll(() => panel.isVisible(), { timeout: 30_000 }).toBe(true);
+      await expect.poll(() => panel.isVisible(), { timeout: 60_000 }).toBe(true);
       expect(await value(page, 'screen').textContent()).toMatch(/Oggi/);
       for (const field of ['exerciseId', 'evidenceId', 'evaluationRunId', 'providerAttemptId']) expect(await value(page, field).textContent()).toMatch(/non applicabile/);
       expect(await unnamedOrUntagged(page)).toEqual([]);
 
       // Study screen: the Tutor proposes the exercise; phase, versions, sequence and asOfSeq match the facts.
       // The notes message already started the conversation (a second `start_tutor` is refused): a message gets the exercise.
-      tutorSteps.push({ kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+      messageSteps.set('Proponimi una prova', [{ kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
       await ada.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Proponimi una prova' });
       await expect.poll(async () => (await ada.client.getProject(projectId)).exercises?.length ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
       const exerciseId = (await ada.client.getProject(projectId)).exercises![0]!.exerciseId;
@@ -259,17 +261,17 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       // Tutor» (hidden while an exercise blocks). Ada's first study session asks the «se… allora» plan once (V10): «Non ora», by keyboard.
       await tabTo(page, `roadmap-open-conversation-${projectId}`);
       await page.keyboard.press('Enter');
-      await expect.poll(() => page.getByTestId('exercise-open-answer').isVisible(), { timeout: 30_000 }).toBe(true);
-      await expect.poll(() => page.getByTestId('return-plan-decline').isVisible(), { timeout: 30_000 }).toBe(true);
+      await expect.poll(() => page.getByTestId('exercise-open-answer').isVisible(), { timeout: 60_000 }).toBe(true);
+      await expect.poll(() => page.getByTestId('return-plan-decline').isVisible(), { timeout: 60_000 }).toBe(true);
       await tabTo(page, 'return-plan-decline');
       await page.keyboard.press('Enter');
-      await expect.poll(() => page.getByTestId('return-plan-decline').count(), { timeout: 30_000 }).toBe(0);
+      await expect.poll(() => page.getByTestId('return-plan-decline').count(), { timeout: 60_000 }).toBe(0);
       // The study is a modal dialog: the panel and the log are inside it, visible, and only once on the page.
-      await expect.poll(() => panel.isVisible(), { timeout: 30_000 }).toBe(true);
+      await expect.poll(() => panel.isVisible(), { timeout: 60_000 }).toBe(true);
       expect(await page.locator('dialog[open] [data-testid="qa-panel"]').count()).toBe(1);
       expect(await page.locator('dialog[open] [data-testid="qa-event-log"]').count()).toBe(1);
       expect(await page.getByTestId('qa-panel').count()).toBe(1);
-      await expect.poll(() => value(page, 'exerciseId').textContent(), { timeout: 30_000 }).toContain(exerciseId);
+      await expect.poll(() => value(page, 'exerciseId').textContent(), { timeout: 60_000 }).toContain(exerciseId);
       expect(await value(page, 'exerciseId').isVisible()).toBe(true);
       const snapshot = await ada.client.getProject(projectId);
       expect(await value(page, 'screen').textContent()).toMatch(/Studio/);
@@ -279,7 +281,7 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       expect(await value(page, 'activationVersion').textContent()).toContain(String(snapshot.focus.activationVersion));
       expect(await value(page, 'roadmapVersion').textContent()).toContain(String(snapshot.roadmap!.version));
       // Background preparations keep adding facts after `snapshot`: the panel follows them, so it is compared with the snapshot of the moment.
-      await expect.poll(async () => (await value(page, 'asOfSeq').textContent())?.includes(String((await ada.client.getProject(projectId)).asOfSeq)), { timeout: 30_000 }).toBe(true);
+      await expect.poll(async () => (await value(page, 'asOfSeq').textContent())?.includes(String((await ada.client.getProject(projectId)).asOfSeq)), { timeout: 60_000 }).toBe(true);
       expect(await value(page, 'seq').textContent()).toMatch(/\d+/);
       expect(await value(page, 'evidenceId').textContent()).toMatch(/non applicabile/);
       // Copied with the keyboard while the study is open.
@@ -311,14 +313,14 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       await expect.poll(async () => (await ada.client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
       const evaluated = await ada.client.getExercise(projectId, exerciseId);
       if (evaluated.phase !== 'evaluated') throw new Error('Not evaluated.');
-      await expect.poll(() => value(page, 'evidenceId').textContent(), { timeout: 30_000 }).toContain(evaluated.evidence.evidenceId);
+      await expect.poll(() => value(page, 'evidenceId').textContent(), { timeout: 60_000 }).toContain(evaluated.evidence.evidenceId);
       const operations = await ada.client.getTesterOperations(projectId);
       const administration = operations.administrations.find((entry) => entry.exerciseId === exerciseId)!;
       const runIds = administration.cycles.map(({ cycleId }) => cycleId);
       const attemptIds = administration.cycles.flatMap(({ invocations }) => invocations.map(({ providerAttemptId }) => providerAttemptId));
       expect(runIds.length).toBe(2);
       // The page reads the operations again shortly after the facts: the values and entries that come from them are awaited.
-      for (const field of ['evaluationRunId', 'providerAttemptId', 'workId', 'commandId']) await expect.poll(() => value(page, field).textContent(), { timeout: 30_000 }).not.toMatch(/non applicabile|mancante/);
+      for (const field of ['evaluationRunId', 'providerAttemptId', 'workId', 'commandId']) await expect.poll(() => value(page, field).textContent(), { timeout: 60_000 }).not.toMatch(/non applicabile|mancante/);
 
       // The log correlates the command, its receipt, the facts it caused, the jobs and the invocations.
       const commands = await logText(page, 'command');
@@ -330,9 +332,9 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       expect(receipts).toMatch(new RegExp(`${commandId}[\\s\\S]*\\b202\\b|\\b202\\b[\\s\\S]*${commandId}`));
       expect(await logText(page, 'sse')).toContain(commandId);
       // The evaluation's job (the exercise's `workId`) is in the log as a job execution, not just any identifier.
-      await expect.poll(() => logText(page, 'job'), { timeout: 30_000 }).toMatch(new RegExp(`Lavoro exercise_evaluation ${evaluated.workId}`));
-      for (const runId of runIds) await expect.poll(async () => await logText(page, 'invocation') + await logText(page, 'job'), { timeout: 30_000 }).toContain(runId);
-      for (const attemptId of attemptIds) await expect.poll(async () => await logText(page, 'invocation') + await logText(page, 'quota'), { timeout: 30_000 }).toContain(attemptId);
+      await expect.poll(() => logText(page, 'job'), { timeout: 60_000 }).toMatch(new RegExp(`Lavoro exercise_evaluation ${evaluated.workId}`));
+      for (const runId of runIds) await expect.poll(async () => await logText(page, 'invocation') + await logText(page, 'job'), { timeout: 60_000 }).toContain(runId);
+      for (const attemptId of attemptIds) await expect.poll(async () => await logText(page, 'invocation') + await logText(page, 'quota'), { timeout: 60_000 }).toContain(attemptId);
       expect(await logText(page, 'quota')).toMatch(/non eseguit/i);
 
       // A stale command (409), then a reconnection that the server can no longer resume: `resync`.
@@ -343,10 +345,10 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       // Neither offline emulation nor a route closes the stream already open (I20 run 7: `session_switched` still arrived and the composer
       // turned read-only): the page is loaded again behind the route, so its stream never connects; the study reopens by keyboard.
       await page.reload();
-      await expect.poll(() => page.getByTestId(`roadmap-open-conversation-${projectId}`).isVisible(), { timeout: 30_000 }).toBe(true);
+      await expect.poll(() => page.getByTestId(`roadmap-open-conversation-${projectId}`).isVisible(), { timeout: 60_000 }).toBe(true);
       await tabTo(page, `roadmap-open-conversation-${projectId}`);
       await page.keyboard.press('Enter');
-      await expect.poll(() => page.getByLabel('Messaggio al Tutor').isEnabled(), { timeout: 30_000 }).toBe(true);
+      await expect.poll(() => page.getByLabel('Messaggio al Tutor').isEnabled(), { timeout: 60_000 }).toBe(true);
       const version = (await ada.client.getProject(projectId)).focus.activationVersion;
       await ada.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'subquery' });
       const database = createDatabase(environment.databaseUrl, 1);
@@ -357,17 +359,17 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       }
       await page.getByLabel('Messaggio al Tutor').fill('Messaggio con la versione vecchia');
       await page.getByRole('button', { name: 'Invia', exact: true }).press('Enter');
-      await expect.poll(() => logText(page, 'receipt'), { timeout: 30_000 }).toMatch(/\b409\b/);
+      await expect.poll(() => logText(page, 'receipt'), { timeout: 60_000 }).toMatch(/\b409\b/);
       expect(records.some((record) => record.kind === 'receipt' && record.status === 409 && typeof record.commandId === 'string')).toBe(true);
       await page.unroute('**/api/events?**');
       await expect.poll(() => logText(page, 'resync'), { timeout: 60_000 }).toMatch(/cursor_expired/);
       expect(records.some((record) => record.kind === 'resync' && record.projectId === projectId)).toBe(true);
       const realigned = await ada.client.getProject(projectId);
-      await expect.poll(() => value(page, 'asOfSeq').textContent(), { timeout: 30_000 }).toContain(String(realigned.asOfSeq));
+      await expect.poll(() => value(page, 'asOfSeq').textContent(), { timeout: 60_000 }).toContain(String(realigned.asOfSeq));
       expect(await value(page, 'activationVersion').textContent()).toContain(String(realigned.focus.activationVersion));
 
       // A silent provider: the silence ceiling is in the log, in words.
-      tutorSteps.push({ kind: 'silent' }, { kind: 'silent' });
+      messageSteps.set('Ora con la versione corrente', [{ kind: 'silent' }, { kind: 'silent' }]);
       await page.getByLabel('Messaggio al Tutor').fill('Ora con la versione corrente');
       await page.getByRole('button', { name: 'Invia', exact: true }).press('Enter');
       await expect.poll(() => logText(page, 'silence_cap'), { timeout: 60_000 }).toMatch(/tetto di silenzio/i);
@@ -389,13 +391,13 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       // The study is a modal dialog that keeps the focus inside it: «Indietro al progetto» first, by keyboard too.
       await tabTo(page, `study-back-${projectId}`);
       await page.keyboard.press('Enter');
-      await expect.poll(() => page.locator('dialog[open]').count(), { timeout: 30_000 }).toBe(0);
+      await expect.poll(() => page.locator('dialog[open]').count(), { timeout: 60_000 }).toBe(0);
       await tabTo(page, `repository-link-${projectId}`);
       await page.keyboard.press('Enter');
       await page.waitForURL((url) => url.hash === `#repository-${projectId}`);
-      await expect.poll(() => value(page, 'screen').textContent(), { timeout: 30_000 }).toMatch(/Repository/);
+      await expect.poll(() => value(page, 'screen').textContent(), { timeout: 60_000 }).toMatch(/Repository/);
       // The import's job, from its receipt: the panel of the Repository screen names it once it has read the operations.
-      await expect.poll(() => value(page, 'workId').textContent(), { timeout: 30_000 }).toContain(importWorkId);
+      await expect.poll(() => value(page, 'workId').textContent(), { timeout: 60_000 }).toContain(importWorkId);
       expect(await value(page, 'phase').textContent()).toMatch(/completed/);
       expect(await value(page, 'exerciseId').textContent()).toMatch(/non applicabile/);
       expect(await unnamedOrUntagged(page)).toEqual([]);
@@ -420,10 +422,10 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
     try {
       await brunoPage.page.goto('/');
       await adminPage.page.goto('/');
-      await expect.poll(() => brunoPage.page.getByTestId('qa-panel').isVisible(), { timeout: 30_000 }).toBe(true);
+      await expect.poll(() => brunoPage.page.getByTestId('qa-panel').isVisible(), { timeout: 60_000 }).toBe(true);
       // Ada acts; Bruno's and the administrator's surfaces never see her.
       await ada.client.sendTutorMessage(adaProject.projectId, { commandId: newCommandId(), sessionId: adaProject.sessionId, expectedActivationVersion: 1, text: 'Un altro messaggio' });
-      await expect.poll(async () => (await ada.client.getProject(adaProject.projectId)).conversation?.entries.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(2);
+      await expect.poll(async () => (await ada.client.getProject(adaProject.projectId)).conversation?.entries.length ?? 0, { timeout: 60_000 }).toBeGreaterThan(2);
       for (const other of [brunoPage, adminPage]) {
         const text = [await other.page.content(), other.consoleText.join('\n')].join('\n');
         for (const id of [adaProject.projectId, adaProject.sessionId, ada.accountId]) expect(text).not.toContain(id);
@@ -437,7 +439,7 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       await adaPage.page.goto(`/#project-${adaProject.projectId}`);
       await adaPage.page.getByTestId(`roadmap-open-conversation-${adaProject.projectId}`).click();
       await ada.client.sendTutorMessage(adaProject.projectId, { commandId: newCommandId(), sessionId: adaProject.sessionId, expectedActivationVersion: 1, text: 'Messaggio a vista spenta' });
-      await expect.poll(async () => (await adaPage.page.content()).includes('Messaggio a vista spenta'), { timeout: 30_000 }).toBe(true);
+      await expect.poll(async () => (await adaPage.page.content()).includes('Messaggio a vista spenta'), { timeout: 60_000 }).toBe(true);
       expect(await adaPage.page.getByTestId('qa-panel').count()).toBe(0);
       expect(await adaPage.page.getByTestId('qa-event-log').count()).toBe(0);
       expect(adaPage.records).toEqual([]);

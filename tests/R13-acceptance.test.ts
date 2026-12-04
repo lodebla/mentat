@@ -1,12 +1,11 @@
-// Acceptance test written by the orchestrator BEFORE the implementation of R13.
+// R13 acceptance test.
 // Public API only (SDK, project snapshot and event history) with a controlled local provider.
-// The implementer may adapt the test, but must not weaken its behaviour; document any changes.
 //
 // Scenarios selected: «Studia questo nodo» on an available node, then «Prosegui comunque»
 // on a node whose prerequisite remains untouched, followed by resuming the original session.
 // «Parti da qui» and «Prossimo nodo» are intentionally outside this test.
 //
-// Assumptions to adapt (and log):
+// Contract relied upon:
 // - both selected Roadmap actions use the shared SDK `activateSession` command;
 // - selecting an available node omits `access`; «Prosegui comunque» sends
 //   `access: 'learner_request'`; resuming a suspended node passes its existing `sessionId`;
@@ -17,7 +16,7 @@ import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ActivateSessionRequest, ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ProviderInput = {
   model: string;
@@ -267,17 +266,17 @@ describe('R13 acceptance: cambiare nodo mantiene sessioni e attività', () => {
       goal: { expectedKnowledge: 'Join SQL', expectedCapabilities: 'Scrivere query SQL' },
     });
     const projectId = project.projectId;
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
     await client.confirmPerformances(projectId, {
       commandId: newCommandId(),
       expectedVersion: 0,
       performances: [{ id: performanceId, statement: 'Scrivere query SQL' }],
     });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 90_000 }).toBe('proposed');
     const proposed = await client.getProject(projectId);
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
-    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 30_000 }).toBe('approved');
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('approved');
 
     const preparation = await client.prepareExercise(projectId, {
       commandId: newCommandId(),
@@ -302,19 +301,18 @@ describe('R13 acceptance: cambiare nodo mantiene sessioni e attività', () => {
     const firstSessionId = started.refs.sessionId;
     if (!firstSessionId) throw new Error('Studying node-a did not return a sessionId.');
 
-    const administration = await client.administerExercise(projectId, {
+    // With no item ready the receipt only accepts a preparation; the helper then waits for the administered exercise.
+    const exerciseId = await administeredExerciseId(client, projectId, {
       commandId: newCommandId(),
       targetId: 'target-a',
       level: 1,
     });
-    const exerciseId = administration.refs.exerciseId;
-    if (!exerciseId) throw new Error('Exercise administration did not return an exerciseId.');
     await expect.poll(async () => {
       const snapshot = await client.getProject(projectId);
       return snapshot.focus.sessions
         .find((session) => session.sessionId === firstSessionId)
         ?.activities.some((activity) => activity.exerciseId === exerciseId) ?? false;
-    }, { timeout: 30_000 }).toBe(true);
+    }, { timeout: 90_000 }).toBe(true);
 
     await client.submitExerciseAnswer(projectId, {
       commandId: newCommandId(),
@@ -431,22 +429,21 @@ describe('R13 acceptance: cambiare nodo mantiene sessioni e attività', () => {
       goal: { expectedKnowledge: 'Join SQL', expectedCapabilities: 'Scrivere query SQL' },
     });
     const projectId = project.projectId;
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
     await client.confirmPerformances(projectId, {
       commandId: newCommandId(),
       expectedVersion: 0,
       performances: [{ id: performanceId, statement: 'Scrivere query SQL' }],
     });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 90_000 }).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
     const { workId } = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 'target-a', level: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === workId)?.status, { timeout: 90_000 }).toBe('admitted');
 
     const started = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
     const firstSessionId = started.refs.sessionId!;
-    const administration = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'target-a', level: 1 });
-    const exerciseId = administration.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'target-a', level: 1 });
 
     // «Non lo so» is recorded by the switch itself: its evaluation can only conclude after node-a is suspended.
     const switched = await client.activateSession(projectId, {

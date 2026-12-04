@@ -1,14 +1,17 @@
-// Ipotesi G19: `getExercise()` e il fatto storico `exercise_evaluation_completed` espongono `evidence.snapshotId`.
+// G19: le prove restano fissate alla copia e alla revisione mostrate, sia quando l'aggiornamento del repository precede o segue la
+// valutazione, sia quando la valutazione sospesa conclude il suo commit prima di quello dell'aggiornamento (ordine dei lock).
+// `getExercise()` e il fatto storico `exercise_evaluation_completed` espongono `evidence.snapshotId`.
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ExerciseView, ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 const ORIGINAL_MARKER = 'formulaOriginaria_71c2';
 const UPDATED_MARKER = 'formulaNuova_9ab4';
@@ -17,7 +20,7 @@ const FIRST_ANSWER = `Nella copia ${ORIGINAL_MARKER}, applyLag(2) restituisce 4 
 const IN_FLIGHT_ANSWER = `Nella copia ${ORIGINAL_MARKER}, applyLag(2) restituisce 4 perché moltiplica per 2 (valutazione in corso).`;
 const AFTER_UPDATE_ANSWER = `Nella copia ${ORIGINAL_MARKER}, applyLag(2) restituisce 4 perché moltiplica per 2 (risposta dopo l'aggiornamento).`;
 // Scadenza della durata di un lavoro del worker per le attese lato server (come in G17/G18).
-const JOB_WAIT = { timeout: 30_000 };
+const JOB_WAIT = { timeout: 60_000 };
 // Item preparati in lotto (generatore, risolutore, decisione per ciascuno): la scadenza di G17 per le preparazioni.
 const PREPARATION_WAIT = { timeout: 90_000 };
 
@@ -53,6 +56,8 @@ let root = '';
 let source = '';
 let currentTargetRevision = '1';
 let nextReviewGate: ReviewGate | undefined;
+let database: DatabaseConnection;
+let originalCommit = '';
 const reviewerRequests: string[] = [];
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
 const performanceId = crypto.randomUUID();
@@ -308,14 +313,7 @@ async function prepareItems(projectId: string, count: number): Promise<void> {
 }
 
 async function administer(projectId: string): Promise<string> {
-  const receipt = await client.administerExercise(projectId, {
-    commandId: newCommandId(),
-    targetId: 'replica-1',
-    level: 2,
-  });
-  const exerciseId = receipt.refs.exerciseId;
-  if (!exerciseId) throw new Error('No exercise was administered.');
-  return exerciseId;
+  return administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'replica-1', level: 2 });
 }
 
 async function answerExercise(projectId: string, exerciseId: string, text: string): Promise<void> {
@@ -359,6 +357,7 @@ describe('G19 acceptance: le prove restano fissate alla copia e alla revisione m
     writeFileSync(join(source, 'src', 'replica.ts'), `export function applyLag(ms: number) {\n${ORIGINAL_LINE}\n}\n`);
     git('add', '-f', '.');
     git('commit', '-m', 'original repository');
+    originalCommit = git('rev-parse', 'HEAD');
     process.env.MENTAT_REPOSITORY_ROOT = root;
 
     provider.listen(0, '127.0.0.1');
@@ -367,6 +366,7 @@ describe('G19 acceptance: le prove restano fissate alla copia e alla revisione m
     if (!address || typeof address === 'string') throw new Error('Missing controlled provider.');
 
     environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
+    database = createDatabase(environment.databaseUrl);
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({
       code: await createBootstrapCode(environment),
@@ -407,9 +407,18 @@ describe('G19 acceptance: le prove restano fissate alla copia e alla revisione m
     for (const disclosure of await client.getProviderDisclosures()) {
       await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
     }
+  }, 120_000);
+
+  // Ogni test parte dalla copia originaria, con la revisione iniziale e senza richieste di revisione del test precedente.
+  beforeEach(() => {
+    git('reset', '-q', '--hard', originalCommit);
+    currentTargetRevision = '1';
+    reviewerRequests.length = 0;
+    nextReviewGate = undefined;
   });
 
   afterAll(async () => {
+    await database?.pool.end();
     await environment?.close();
     if (provider.listening) {
       const closed = once(provider, 'close');
@@ -420,7 +429,7 @@ describe('G19 acceptance: le prove restano fissate alla copia e alla revisione m
     if (previousRepositoryRoot === undefined) delete process.env.MENTAT_REPOSITORY_ROOT;
     else process.env.MENTAT_REPOSITORY_ROOT = previousRepositoryRoot;
     if (root) rmSync(root, { recursive: true, force: true });
-  });
+  }, 60_000);
 
   it('conserva item, estratti, revisione ed evidenze quando l’aggiornamento precede o segue la valutazione', async () => {
     const projectId = await approvedProject();
@@ -559,5 +568,83 @@ describe('G19 acceptance: le prove restano fissate alla copia e alla revisione m
       expect(request).toContain(ORIGINAL_MARKER);
       expect(request).not.toContain(UPDATED_MARKER);
     }
+  }, 300_000);
+
+  it('una valutazione sospesa che si conclude prima dell’aggiornamento conta sulla revisione originaria e il target chiede riconferma', async () => {
+    const projectId = await approvedProject();
+    const initial = await client.getProject(projectId);
+    const initialSource = initial.repositorySource?.snapshot;
+    if (!initialSource) throw new Error('Missing original repository snapshot.');
+    const originalRevision = targetRevision(initial);
+    await prepareItems(projectId, 1);
+    const exerciseId = await administer(projectId);
+    const shown = await client.getExercise(projectId, exerciseId);
+
+    const gate = createReviewGate();
+    nextReviewGate = gate;
+    await answerExercise(projectId, exerciseId, IN_FLIGHT_ANSWER);
+    await gate.entered;
+    await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluating');
+
+    // Il lock del progetto ordina i due commit: la valutazione si mette in coda per prima, l'aggiornamento dopo.
+    // Si contano solo le attese sul lock di questo database con cui il commit di valutazione e l'aggiornamento (comando e worker)
+    // aprono la transazione, non quelle del pianificatore del pool o delle preparazioni.
+    const waiting = async () => (await database.pool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
+         AND query = 'SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE'`,
+    )).rows[0]!.n;
+    const holder = await database.pool.connect();
+    let updating: Promise<unknown> | undefined;
+    let nextCommit = '';
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [projectId]);
+      gate.release();
+      await expect.poll(waiting, JOB_WAIT).toBe(1);
+      nextCommit = commitFile(
+        `export function applyLag(ms: number) {\n  return ms * 3; // ${UPDATED_MARKER}\n}\n`,
+        'updated repository',
+      );
+      updating = client.updateRepository(projectId, { commandId: newCommandId() });
+      await expect.poll(waiting, JOB_WAIT).toBe(2);
+    } finally {
+      gate.release();
+      await holder.query('COMMIT');
+      holder.release();
+    }
+    await updating;
+
+    const evaluated = await evaluatedExercise(projectId, exerciseId);
+    expect(evaluated).toMatchObject({
+      targetRevision: originalRevision,
+      item: shown.item,
+      answer: { response: { text: IN_FLIGHT_ANSWER } },
+      evidence: { outcome: 'pass', snapshotId: initialSource.snapshotId },
+    });
+
+    await expect.poll(async () => {
+      const snapshot = await client.getProject(projectId);
+      return snapshot.repositorySource?.snapshot.commit === nextCommit && targetRevision(snapshot) !== originalRevision;
+    }, JOB_WAIT).toBe(true);
+    const updated = await client.getProject(projectId);
+    const currentRevision = targetRevision(updated);
+    currentTargetRevision = currentRevision;
+    // Il supporto della revisione originaria resta storico: il target appreso va riconfermato sulla revisione nuova.
+    expect(learningTarget(updated)).toMatchObject({
+      scope: { targetRevision: currentRevision },
+      progress: 'learned',
+      needsVerification: true,
+    });
+
+    const events = await allProjectEvents(projectId);
+    const completed = events.find((event) => event.type === 'exercise_evaluation_completed' && event.refs.exerciseId === exerciseId);
+    const renewed = events.find((event) => event.type === 'repository_update_completed');
+    expect(completed && renewed && completed.seq < renewed.seq).toBe(true);
+    expect(completed?.data).toMatchObject({
+      targetRevision: originalRevision,
+      item: { snapshotId: initialSource.snapshotId },
+      evidence: { outcome: 'pass', snapshotId: initialSource.snapshotId },
+    });
+    expect(reviewerRequests.find((body) => body.includes(IN_FLIGHT_ANSWER))).not.toContain(UPDATED_MARKER);
   }, 300_000);
 });

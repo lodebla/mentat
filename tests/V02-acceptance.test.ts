@@ -1,7 +1,5 @@
-// Acceptance tests written by the orchestrator BEFORE the implementation of V02.
+// Acceptance tests of V02 (memory rebuilt by contests and new revisions) and FIXV02 (historical read of a future sequence).
 // Public API only (commands, project snapshot, event history) with a controlled provider.
-// The implementer may change them, but every change is compared against the saved original and must be justified
-// under «Modifiche ai test di acceptance» in decisions/V02.md. The behaviour asserted below must not change.
 // Harness copied from tests/R11-acceptance.test.ts (L2 recall checks, R10 patch flow); contests are E16's `contestEvaluation`.
 // Assumptions to adapt (and log): the current memory stays in `snapshot.memory[].memory` with targetId, targetRevision,
 // status and dueAt; the authorized historical read is `GET /api/projects/:id/memory?atSeq=N` (any JSON, compared whole).
@@ -171,7 +169,7 @@ describe('V02 acceptance: contests and new revisions rebuild memory from the val
   async function check(projectId: string, sessionId: string, targetId: string, right: boolean): Promise<string> {
     const known = new Set(((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
     await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-    const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId), 'The check was not administered.', 60_000);
+    const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId && entry.phase === 'awaiting_answer'), 'The check was not administered.', 120_000);
     const exerciseId = shown.exercises!.find((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId)!.exerciseId;
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: right ? 'LEFT JOIN' : 'INNER JOIN' }] } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: right ? 'easy' : 'effortful' });
@@ -248,4 +246,27 @@ describe('V02 acceptance: contests and new revisions rebuild memory from the val
     expect(latest.memory.find((entry) => entry.targetId === 't1' && entry.targetRevision === revision)!.memory.dueAt ?? null).toBeNull();
     expect(await historical(projectId, mark)).toEqual(past);
   }, 600_000);
+
+  // FIXV02 (reviews/V02.md, finding 1): the historical read refuses a sequence the project has not recorded yet instead of labelling
+  // the current memory with a future bound, keeps 0 as the initial bound, and answers the same sequence once a fact has recorded it.
+  it('refuses a future sequence, keeps 0 as the initial bound, and answers the sequence once a fact records it', async () => {
+    const read = (projectId: string, atSeq: number) => fetch(`${environment.baseUrl}/api/projects/${projectId}/memory?atSeq=${atSeq}`, { headers: { cookie } });
+    const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Memoria futura', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
+    const last = await lastSeq(projectId);
+
+    const future = await read(projectId, last + 1);
+    expect(future.status).toBe(400);
+    expect(await future.json()).toMatchObject({ error: 'invalid_request' });
+    expect((await read(projectId, last + 100)).status).toBe(400);
+    expect((await read(projectId, last)).status).toBe(200);
+    expect((await read(projectId, 0)).status).toBe(200);
+
+    // A new fact records the next sequence: the read that was refused now answers with that bound.
+    await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: crypto.randomUUID(), statement: 'Scrivere query' }] });
+    await eventually(() => lastSeq(projectId), (seq) => seq > last, 'No new fact was recorded.');
+    const recorded = await read(projectId, last + 1);
+    expect(recorded.status).toBe(200);
+    expect(await recorded.json()).toMatchObject({ projectId, atSeq: last + 1 });
+  }, 120_000);
 });

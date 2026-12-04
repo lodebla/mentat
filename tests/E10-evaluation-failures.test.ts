@@ -49,6 +49,8 @@ let client: MentatClient;
 let cookie = '';
 let script: Step[] = [];
 let requests = 0;
+/** The bodies of every Reviewer request, so a test can count the calls that carry its own answer. */
+const bodies: string[] = [];
 let limitsDirectory = '';
 const server = createServer((request, response) => { void handle(request, response); });
 
@@ -61,9 +63,11 @@ function stream(response: ServerResponse, name: string, args: unknown): void {
 }
 
 async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
-  request.resume();
+  let body = '';
+  request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
   await once(request, 'end');
   requests += 1;
+  bodies.push(body);
   const step = script.shift() ?? 'verdict';
   if (typeof step === 'object') {
     response.writeHead(429, { 'content-type': 'application/json', 'retry-after': step.busy });
@@ -81,7 +85,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   }
 }
 
-async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 30_000): Promise<T> {
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < deadline) {
@@ -182,6 +186,7 @@ describe('E10: a technical failure is never a grade, and the original answer can
     const failed = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'error', 'No error phase.');
     expect(failed).toMatchObject({ phase: 'error', failure: { message: 'Valutazione non disponibile: non è un tuo errore', retryLabel: 'Riprova valutazione' }, answer: openAnswer });
     expect(failed).not.toHaveProperty('evidence');
+    expect(JSON.stringify(failed)).not.toMatch(/Errata/);
     expect(requests - sent).toBe(calls);
     expect(await completedEvaluations(projectId)).toBe(0);
     expect(owned(await client.getProject(projectId))).toBe(before);
@@ -208,6 +213,36 @@ describe('E10: a technical failure is never a grade, and the original answer can
     const evaluated = await eventually(() => client.getExercise(projectId, first.exerciseId), (view) => view.phase === 'evaluated', 'Last retry did not evaluate.');
     expect(evaluated).toMatchObject({ answer: openAnswer, difficulty: { status: 'recorded', value: 'easy' }, evaluationRunId: last.evaluationRunId });
     expect(await completedEvaluations(projectId)).toBe(1);
+  }, 180_000);
+
+  it('runs one retry cycle at a time on the original answer, without reopening difficulty, and never re-grades an evaluated answer', async () => {
+    const projectId = await readyProject('One retry cycle');
+    const sentinel = 'sentinella-ciclo-unico';
+    const answer = { kind: 'answer', response: { type: 'open_short', text: `Si legge il dato vecchio dalla replica in ritardo, ${sentinel}.` } } as const;
+    const judged = () => bodies.filter((body) => body.includes(sentinel)).length;
+    script = ['server_error', 'server_error'];
+    const { exerciseId } = await answered(projectId, openItem, answer);
+    const failed = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'error', 'No technical failure.');
+    expect(failed).toMatchObject({ failure: { reason: 'limit_reached' }, answer });
+    script = [];
+    const sentBefore = judged();
+
+    // Two different retry commands: the second joins the cycle of the first, or finds its evidence if that cycle already ended.
+    const first = await client.retryExerciseEvaluation(projectId, { commandId: newCommandId(), exerciseId });
+    const second = await client.retryExerciseEvaluation(projectId, { commandId: newCommandId(), exerciseId });
+    expect(first.status).toBe('accepted');
+    if (second.status === 'accepted') expect(second.refs).toEqual(first.refs);
+    else expect(second).toMatchObject({ status: 'completed', refs: { exerciseId } });
+    const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Retry did not complete.');
+    // The original answer was judged once, and the difficulty chosen before the failure is kept, not asked again.
+    expect(judged() - sentBefore).toBe(1);
+    expect(evaluated).toMatchObject({ answer, difficulty: { status: 'recorded', value: 'easy' }, evidence: { outcome: 'partial' } });
+
+    // A retry after the answer was evaluated completes at once on the stored evidence: no new cycle, no call.
+    expect(await client.retryExerciseEvaluation(projectId, { commandId: newCommandId(), exerciseId })).toMatchObject({ status: 'completed', refs: { exerciseId } });
+    expect(judged() - sentBefore).toBe(1);
+    const history = await client.getProjectEventHistory(projectId, undefined, 100);
+    expect(history.events.filter((event) => event.type === 'exercise_evaluation_completed' && event.data.exerciseId === exerciseId)).toHaveLength(1);
   }, 180_000);
 
   it('waits out certain rejections without spending the fault budget and shows the busy wait on the evaluation', async () => {

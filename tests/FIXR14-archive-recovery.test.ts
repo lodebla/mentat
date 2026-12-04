@@ -1,7 +1,7 @@
-// FIXR14: archiving closes the exercise clarifications too, a restart never stalls on a write refused for an archived project,
-// and the work left open on projects archived before R14 is closed by migration 0059 without new facts or provider calls.
+// R14/FIXR14: an archived project keeps its history readable and records no later fact; archiving is idempotent and hides the project
+// from ordinary reads; archiving closes the exercise clarifications too, a restart never stalls on a write refused for an archived
+// project, and the work left open on projects archived before R14 is closed by migration 0059 without new facts or provider calls.
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, finishExerciseClarification, type DatabaseConnection } from '../packages/db/src/index';
@@ -43,7 +43,7 @@ function api(): MentatClient {
 
 async function readyProject(topic: string): Promise<string> {
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Repliche', expectedCapabilities: 'Spiegare il ritardo' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   return projectId;
 }
 
@@ -102,6 +102,29 @@ async function statusOf(table: 'exercise_clarifications' | 'tutor_turns' | 'work
   return (await database.pool.query<{ status: string }>(`SELECT status FROM ${table} WHERE id = $1`, [id])).rows[0]?.status;
 }
 
+async function allEvents(projectId: string): Promise<{ seq: number; type: string }[]> {
+  const events: { seq: number; type: string }[] = [];
+  for (let before: number | undefined; ;) {
+    const page = await client.getProjectEventHistory(projectId, before, 100, { includeArchived: true });
+    events.push(...page.events.map(({ seq, type }) => ({ seq, type })));
+    if (page.nextBefore === null) return events.sort((left, right) => left.seq - right.seq);
+    before = page.nextBefore;
+  }
+}
+
+async function insertFact(projectId: string, type: string): Promise<void> {
+  await database.pool.query(
+    `INSERT INTO project_events (project_id, seq, event_id, schema_version, event_type, occurred_at, refs, data)
+     VALUES ($1, (SELECT COALESCE(max(seq), 0) + 1 FROM project_events WHERE project_id = $1), gen_random_uuid(), 1, $2, now(), $3::jsonb, '{}'::jsonb)`,
+    [projectId, type, JSON.stringify({ projectId })],
+  );
+}
+
+/** The facts as stored, read without the public schema (the hand-written ones carry no snapshot). */
+async function storedTypes(projectId: string): Promise<string[]> {
+  return (await database.pool.query<{ event_type: string }>('SELECT event_type FROM project_events WHERE project_id = $1 ORDER BY seq', [projectId])).rows.map(({ event_type: type }) => type);
+}
+
 /** Restarts the API alone (this environment starts no worker by itself): only the web startup can close what is open. */
 async function restartWebAndRead(): Promise<void> {
   await environment.restart();
@@ -124,6 +147,68 @@ describe('FIXR14: archived projects never stall recovery', () => {
     await database?.pool.end();
     await environment?.close();
   }, 60_000);
+
+  it('archives idempotently, declares retained effects, and hides the unchanged project from ordinary reads', async () => {
+    const projectId = await readyProject('Archiviazione idempotente');
+    const active = await client.getProject(projectId);
+    const archivedAt = environment.clock.now().toISOString();
+    const commandId = newCommandId();
+    const first = await client.archiveProject(projectId, { commandId });
+    expect(first).toMatchObject({
+      receipt: { status: 'completed', commandId, projectId },
+      lifecycle: { projectId, objectType: 'project', objectId: projectId, transition: 'archived', occurredAt: archivedAt },
+      retained: true,
+      excludedFromOrdinaryUse: true,
+    });
+    expect(await client.archiveProject(projectId, { commandId })).toEqual(first);
+    // Another archive command finds the project already archived: the same transition, no new fact.
+    const repeated = await client.archiveProject(projectId, { commandId: newCommandId() });
+    expect(repeated.lifecycle).toEqual(first.lifecycle);
+    expect(repeated.receipt.seq).toBe(first.receipt.seq);
+
+    expect((await client.listProjects()).map((project) => project.projectId)).not.toContain(projectId);
+    for (const path of [`/api/projects/${projectId}`, `/api/projects/${projectId}/events/history`, `/api/projects/${projectId}/events?after=${first.receipt.seq}`]) {
+      const response = await authenticatedFetch(`${environment.baseUrl}${path}`);
+      await response.body?.cancel();
+      expect(response.status, path).toBe(404);
+    }
+    expect((await client.listProjects({ includeArchived: true })).find((project) => project.projectId === projectId)).toEqual({
+      projectId, topic: active.topic, status: 'ready', asOfSeq: first.receipt.seq, archivedAt,
+    });
+    expect(await client.getProject(projectId, { includeArchived: true })).toEqual({ ...active, asOfSeq: first.receipt.seq, archivedAt });
+    const history = await client.getProjectEventHistory(projectId, undefined, 50, { includeArchived: true });
+    expect(history.events.filter((event) => event.type === 'project_archived')).toHaveLength(1);
+  }, 120_000);
+
+  it('keeps the persisted snapshot and facts readable, refuses any later fact but the distinct removals, and lets erasure run', async () => {
+    const projectId = await readyProject('Storico da conservare');
+    const before = await client.getProject(projectId);
+    const persisted = await allEvents(projectId);
+    expect(persisted.length).toBeGreaterThan(0);
+
+    const archived = await client.archiveProject(projectId, { commandId: newCommandId() });
+    const { archivedAt, asOfSeq, ...kept } = await client.getProject(projectId, { includeArchived: true });
+    const { asOfSeq: beforeSeq, ...previous } = before;
+    expect(archivedAt).toBe(archived.lifecycle.occurredAt);
+    expect(asOfSeq).toBe(beforeSeq + 1);
+    expect(kept).toEqual(previous);
+    expect(await allEvents(projectId)).toEqual([...persisted, { seq: archived.receipt.seq, type: 'project_archived' }]);
+
+    // A late result, whoever writes it, records nothing on the archived project.
+    await expect(insertFact(projectId, 'roadmap_generation_completed')).rejects.toMatchObject({ code: 'MRA01' });
+    await expect(insertFact(projectId, 'conversation_updated')).rejects.toMatchObject({ code: 'MRA01' });
+    expect(await storedTypes(projectId)).toEqual([...persisted.map(({ type }) => type), 'project_archived']);
+    // The removals that stay distinct from archiving still record their fact.
+    await insertFact(projectId, 'repository_credential_disconnected');
+    expect((await storedTypes(projectId)).at(-1)).toBe('repository_credential_disconnected');
+
+    // The informed confirmation exists only for an active project; the archived one is reached only through the archive area.
+    expect((await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/archive-impact`)).status).toBe(404);
+
+    // Archiving is not erasure: the targeted erasure still removes the archived project.
+    expect(await environment.runCli(['erase', '--project', projectId])).toBe('Project erased.');
+    expect((await database.pool.query('SELECT 1 FROM projects WHERE id = $1', [projectId])).rowCount).toBe(0);
+  }, 120_000);
 
   it('archiving closes the open clarification; a late result is discarded; a web restart closes what is left and answers', async () => {
     const projectId = await readyProject('Chiarimento aperto');
@@ -191,8 +276,14 @@ describe('FIXR14: archived projects never stall recovery', () => {
 
     await restartWebAndRead();
     await environment.startWorker();
-    // An absence: the worker's dispatch pass runs every 5 s on the real clock, so one full pass is awaited before counting.
-    await delay(6_000);
+    // An absence, proved without waiting for a periodic pass: both startups ran their recovery and their first dispatch before
+    // answering (web) or reporting ready (worker), and every later dispatch delivers only accepted work. Nothing of this project is
+    // open or queued, so nothing of it can reach a provider later.
+    expect(Number((await database.pool.query(`SELECT count(*) FROM work_items WHERE project_id = $1 AND status IN ('accepted', 'running')`, [projectId])).rows[0].count)).toBe(0);
+    expect(Number((await database.pool.query(
+      `SELECT count(*) FROM pgboss.job j JOIN work_items w ON j.data->>'workId' = w.id::text WHERE w.project_id = $1 AND j.state IN ('created', 'retry', 'active')`,
+      [projectId],
+    )).rows[0].count)).toBe(0);
     expect(Number((await database.pool.query('SELECT count(*) FROM provider_attempts')).rows[0].count)).toBe(attempts);
     expect(await factCount(projectId)).toBe(facts);
   }, 180_000);

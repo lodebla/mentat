@@ -64,12 +64,12 @@ function authenticatedClient() {
 
 async function study(topic: string) {
   const creation = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Repliche', expectedCapabilities: 'Ragionare sul ritardo' } });
-  await expect.poll(async () => (await client.getProject(creation.projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(creation.projectId)).status, { timeout: 120_000 }).toBe('ready');
   const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
   return { projectId: creation.projectId, sessionId: activation.refs.sessionId!, expectedActivationVersion: 1 };
 }
 async function settled(projectId: string) {
-  await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 30_000 }).not.toBe('responding');
+  await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 120_000 }).not.toBe('responding');
   return (await client.getProject(projectId)).conversation!;
 }
 
@@ -192,7 +192,9 @@ describe('T05 provider recovery through the public API', () => {
     const first = requests.length;
     replies.push({ status: 503 }, { calls: [] }, { calls: [] }, {});
     await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Riprova bene' });
-    expect((await settled(focus.projectId)).entries.at(-1)).toMatchObject({ action: 'ask' });
+    const conversation = await settled(focus.projectId);
+    expect(conversation.entries.at(-1)).toMatchObject({ action: 'ask' });
+    expect(conversation.entries.filter((entry) => entry.author === 'learner').map((entry) => entry.text)).toEqual(['Riprova bene']);
     expect(requests.slice(first)).toHaveLength(4);
   }, 120_000);
 
@@ -234,7 +236,12 @@ describe('T05 provider recovery through the public API', () => {
     const first = requests.length;
     replies.push({ status: 503 }, { status: 503 });
     await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Una sola volta' });
-    expect((await settled(focus.projectId)).status).toBe('failed');
+    const failed = await settled(focus.projectId);
+    expect(failed.status).toBe('failed');
+    // Two faults spend the single automatic repetition: the learner gets the generic failure and no invented action.
+    expect(requests.slice(first)).toHaveLength(2);
+    expect(JSON.stringify(failed)).toContain('Il Tutor non è riuscito a rispondere');
+    expect(failed.entries.filter((entry) => entry.author === 'tutor' && entry.action !== undefined)).toEqual([]);
     const release = Promise.withResolvers<void>();
     replies.push({ gate: release.promise });
     try {
@@ -367,7 +374,7 @@ describe('T05 provider recovery through the public API', () => {
     try {
       const command = { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Un output ricevuto' };
       const receipt = await client.sendTutorMessage(focus.projectId, command);
-      await expect.poll(async () => requests.at(-1), { timeout: 10_000 }).toContain('Un output ricevuto');
+      await expect.poll(async () => requests.at(-1), { timeout: 60_000 }).toContain('Un output ricevuto');
       // The database lock controls the crash boundary; all outcomes are observed through the API.
       await lock.query('BEGIN');
       await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [focus.projectId]);

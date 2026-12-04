@@ -1,16 +1,13 @@
 // R14: acceptance via API pubbliche con Postgres e worker reali; il provider controllato trattiene e rilascia le risposte.
-// API ipotizzate (non esistono ancora; adattare senza indebolire i comportamenti verificati):
 // - `GET /api/projects/:id/archive-impact` → `{ action: 'Archivia' | 'Rimuovi dalla vista', retained: string[], excludedFromOrdinaryUse: true }`:
 //   è il riepilogo dell'unica conferma, con `retained` che comprende 'repository_copy' e 'answers';
 // - i comandi su un progetto archiviato rispondono 409 `{ conflictType: 'project_archived' }` (vincolo di dominio);
-// - cancellazione: la cancellazione dell'account è di F23 (non ancora disponibile); qui si usa la cancellazione mirata esistente
-//   `mentat erase --project <id>`, che invalida i lavori del progetto (vedi decisions/R14.md).
-// L'assenza di commit tardivi si verifica dopo che la risposta trattenuta è stata consegnata al worker e dopo un breve margine
-// (stesso schema di tests/E15-recovery.test.ts); dopo la cancellazione la si osserva sulle tabelle con `project_id`.
+// - cancellazione: si usa la cancellazione mirata `mentat erase --project <id>`, che invalida i lavori del progetto (vedi decisions/R14.md).
+// L'assenza di commit tardivi si verifica dopo che la risposta trattenuta è stata consegnata al worker e che il job che la attendeva
+// è terminato; dopo la cancellazione la si osserva sulle tabelle con `project_id`.
 import { once } from 'node:events';
 import { createServer, type ServerResponse } from 'node:http';
-import { setTimeout as delay } from 'node:timers/promises';
-import { createDatabase } from '../packages/db/src/index';
+import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -49,7 +46,10 @@ let baseUrl = '';
 let cookie = '';
 let providerCallId = 0;
 let holdGenerations = false;
-let generationRequests = 0;
+let database: DatabaseConnection;
+/** Bodies of the Roadmap requests: each test counts only those carrying its own topic or request text. */
+const generationBodies: string[] = [];
+const generationRequests = (sentinels: readonly string[]): number => generationBodies.filter((body) => sentinels.some((sentinel) => body.includes(sentinel))).length;
 const held: Held[] = [];
 const tutorScripts: ScriptedCall[] = [];
 const tutorRequests: string[] = [];
@@ -83,7 +83,7 @@ const provider = createServer((request, response) => {
     const input = JSON.parse(body) as ProviderInput;
     const tools = (input.tools ?? []).map((tool) => tool.function.name);
     if (input.model === ROADMAP_MODEL && (tools.includes('propose_roadmap_patch') || tools.includes('propose_roadmap'))) {
-      generationRequests += 1;
+      generationBodies.push(body);
       const call = tools.includes('propose_roadmap_patch') ? { name: 'propose_roadmap_patch', args: PATCH } : { name: 'propose_roadmap', args: ROADMAP };
       if (!holdGenerations) {
         respondWithToolCall(response, input.model, call);
@@ -129,7 +129,7 @@ async function signInNewAccount(email: string, password: string): Promise<Accoun
 
 async function readyWithPerformances(account: MentatClient, topic: string): Promise<string> {
   const { projectId } = await account.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Capire la replica', expectedCapabilities: 'Descrivere il flusso' } });
-  await expect.poll(async () => (await account.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await account.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   await account.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: PERFORMANCE_ID, statement: 'Descrivere il flusso' }] });
   return projectId;
 }
@@ -137,18 +137,22 @@ async function readyWithPerformances(account: MentatClient, topic: string): Prom
 async function startStudy(topic: string): Promise<{ projectId: string; sessionId: string }> {
   const projectId = await readyWithPerformances(client, topic);
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 30_000 }).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 90_000 }).toBe('proposed');
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
   const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
   return { projectId, sessionId: activation.refs.sessionId! };
 }
 
-/** Returns the Tutor requests of the turn: the result of each tool call reaches the model in the request that follows it. */
+/** Returns the Tutor requests of the turn: the result of each tool call reaches the model in the request that follows it. The turn is
+ * over (conversation idle with one more Tutor entry) before returning, so no request of it can take a step scripted for the next one. */
 async function sendTurn(projectId: string, sessionId: string, text: string, calls: readonly ScriptedCall[]): Promise<string[]> {
+  const tutorEntries = async () => (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor').length ?? 0;
+  const answeredBefore = await tutorEntries();
   const first = tutorRequests.length;
   tutorScripts.push(...calls);
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
-  await expect.poll(() => tutorRequests.length - first, { timeout: 30_000 }).toBe(calls.length);
+  await expect.poll(() => tutorRequests.length - first, { timeout: 90_000 }).toBe(calls.length);
+  await expect.poll(async () => (await client.getProject(projectId)).conversation?.status === 'idle' && await tutorEntries() === answeredBefore + 1, { timeout: 90_000 }).toBe(true);
   return tutorRequests.slice(first);
 }
 
@@ -197,13 +201,14 @@ async function eventTypesAfter(projectId: string, seq: number): Promise<string[]
   return types;
 }
 
-/** Delivers the held provider answers to whoever still waits, then leaves the worker a moment to (not) commit. */
-async function releaseLateAnswers(): Promise<void> {
+/** Delivers the held provider answers to whoever still waits, then waits until the job that received one is over: from then on the
+ * worker can no longer commit anything for that work. */
+async function releaseLateAnswers(workId: string): Promise<void> {
   holdGenerations = false;
   const late = held.splice(0);
   for (const entry of late) entry.respond();
-  await expect.poll(() => late.some((entry) => entry.delivered), { timeout: 30_000 }).toBe(true);
-  await delay(1_000);
+  await expect.poll(() => late.some((entry) => entry.delivered), { timeout: 90_000 }).toBe(true);
+  await expect.poll(async () => Number((await database.pool.query(`SELECT count(*) FROM pgboss.job WHERE data->>'workId' = $1 AND state IN ('created', 'retry', 'active')`, [workId])).rows[0].count), { timeout: 90_000 }).toBe(0);
 }
 
 describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida i lavori, nessun risultato tardivo', () => {
@@ -213,6 +218,7 @@ describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida
     const address = provider.address();
     if (!address || typeof address === 'string') throw new Error('Provider did not bind.');
     environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+    database = createDatabase(environment.databaseUrl);
     baseUrl = environment.baseUrl!;
     client = new MentatClient({ baseUrl, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'r14@example.test', password: 'a-long-r14-password', birthYear: 1990 });
@@ -227,6 +233,7 @@ describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida
   }, 120_000);
 
   afterAll(async () => {
+    await database?.pool.end();
     await environment?.close();
     if (provider.listening) {
       const closed = once(provider, 'close');
@@ -249,12 +256,13 @@ describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida
     // A patch is being generated: the provider answer is held, the worker crashes and the work is redelivered.
     holdGenerations = true;
     const beforePatch = await client.getProject(archived.projectId);
-    const requestsBefore = generationRequests;
-    await client.requestRoadmapPatch(archived.projectId, { commandId: newCommandId(), expectedRoadmapVersion: beforePatch.roadmap!.version, request: 'Togli il nodo di controllo' });
-    await expect.poll(() => generationRequests, { timeout: 30_000 }).toBe(requestsBefore + 1);
+    const sentinels = [ARCHIVED_TOPIC, 'Togli il nodo di controllo', 'Aggiungi un nodo'];
+    const requestsBefore = generationRequests(sentinels);
+    const patchReceipt = await client.requestRoadmapPatch(archived.projectId, { commandId: newCommandId(), expectedRoadmapVersion: beforePatch.roadmap!.version, request: 'Togli il nodo di controllo' });
+    await expect.poll(() => generationRequests(sentinels), { timeout: 90_000 }).toBe(requestsBefore + 1);
     await environment.killWorkers();
     await environment.startWorker();
-    await expect.poll(() => generationRequests, { timeout: 30_000 }).toBe(requestsBefore + 2);
+    await expect.poll(() => generationRequests(sentinels), { timeout: 90_000 }).toBe(requestsBefore + 2);
 
     // One informed confirmation, one idempotent command.
     const impactResponse = await authenticatedFetch(`${baseUrl}/api/projects/${archived.projectId}/archive-impact`);
@@ -271,7 +279,7 @@ describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida
     expect(await client.archiveProject(archived.projectId, { commandId })).toEqual(result);
 
     // The held answers arrive after archiving: nothing is committed, no view changes.
-    await releaseLateAnswers();
+    await releaseLateAnswers(patchReceipt.workId!);
     const archivedView = await client.getProject(archived.projectId, { includeArchived: true });
     expect(archivedView.archivedAt).toBe(result.lifecycle.occurredAt);
     expect(archivedView.roadmap).toEqual(beforeArchive.roadmap);
@@ -302,7 +310,7 @@ describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida
       expect(response.status, name).toBe(409);
       expect(await response.json(), name).toMatchObject({ conflictType: 'project_archived' });
     }
-    expect(generationRequests).toBe(requestsBefore + 2);
+    expect(generationRequests(sentinels)).toBe(requestsBefore + 2);
 
     // Its history no longer reaches the other projects, with no second command or confirmation.
     const searched = await sendTurn(active.projectId, active.sessionId, 'E adesso, ti ricordi?', [
@@ -328,12 +336,13 @@ describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida
     const projectId = await readyWithPerformances(doomed.client, 'Progetto da cancellare');
 
     holdGenerations = true;
-    const requestsBefore = generationRequests;
-    await doomed.client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-    await expect.poll(() => generationRequests, { timeout: 30_000 }).toBe(requestsBefore + 1);
+    const sentinels = ['Progetto da cancellare'];
+    const requestsBefore = generationRequests(sentinels);
+    const generation = await doomed.client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    await expect.poll(() => generationRequests(sentinels), { timeout: 90_000 }).toBe(requestsBefore + 1);
     await environment.killWorkers();
     await environment.startWorker();
-    await expect.poll(() => generationRequests, { timeout: 30_000 }).toBe(requestsBefore + 2);
+    await expect.poll(() => generationRequests(sentinels), { timeout: 90_000 }).toBe(requestsBefore + 2);
     const staleTab = await openStream(doomed.fetch, projectId, (await doomed.client.getProject(projectId)).asOfSeq);
 
     // The erasure completes while the provider still holds its answers (account erasure is F23's: decisions/R14.md).
@@ -345,7 +354,7 @@ describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida
       const tombstones = `command_type = 'erased' AND payload = '{}'::jsonb AND receipt = '{}'::jsonb AND work_id IS NULL`;
       const tombstonesBefore = (await pool.query(`SELECT 1 FROM commands WHERE project_id = $1 AND ${tombstones}`, [projectId])).rowCount;
 
-      await releaseLateAnswers();
+      await releaseLateAnswers(generation.workId!);
       const columns = await pool.query<{ table_name: string }>(
         `SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'project_id'`,
       );

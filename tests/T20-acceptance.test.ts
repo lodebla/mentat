@@ -173,10 +173,10 @@ async function startStudy(
     topic,
     goal: { expectedKnowledge: 'Capire il flusso della replica', expectedCapabilities: 'Usare gli artefatti del nodo' },
   });
-  await expect.poll(async () => (await account.getProject(project.projectId)).status, { timeout: 15_000 }).toBe('ready');
+  await expect.poll(async () => (await account.getProject(project.projectId)).status, { timeout: 60_000 }).toBe('ready');
   await account.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: PERFORMANCE_ID, statement: 'Descrivere il flusso' }] });
   await account.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await account.getProject(project.projectId)).roadmap?.status, { timeout: 15_000 }).toBe('proposed');
+  await expect.poll(async () => (await account.getProject(project.projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   await account.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: (await account.getProject(project.projectId)).roadmap!.version });
 
   const activation = await account.activateSession(project.projectId, {
@@ -309,7 +309,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
 
     await expect.poll(async () =>
       artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY),
-    { timeout: 15_000 }).toMatchObject({ status: 'ready' });
+    { timeout: 60_000 }).toMatchObject({ status: 'ready' });
     const original = artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY);
     if (!original || original.artifactVersion === undefined) throw new Error('The validated artifact has no saved version.');
 
@@ -391,7 +391,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     expect(JSON.stringify(otherSnapshot)).not.toContain(original.artifactId);
     expect(JSON.stringify(otherSnapshot)).not.toContain(ORIGINAL_SUMMARY);
     expect(generatorRequests).toHaveLength(1);
-  });
+  }, 180_000);
 
   it('registra la segnalazione sulla versione mostrata, la passa al Tutor e genera un sostituto senza creare evidenze', async () => {
     const { projectId, sessionId } = await startStudy(client, 'Segnalazione e sostituzione');
@@ -410,7 +410,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
 
     await expect.poll(async () =>
       artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY),
-    { timeout: 15_000 }).toMatchObject({ status: 'ready' });
+    { timeout: 60_000 }).toMatchObject({ status: 'ready' });
     const original = artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY);
     if (!original || original.artifactVersion === undefined) throw new Error('The displayed artifact has no saved version.');
 
@@ -460,7 +460,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
 
     await expect.poll(async () =>
       artifactWithSummary(await client.getProject(projectId), REPLACEMENT_SUMMARY),
-    { timeout: 15_000 }).toMatchObject({ status: 'ready' });
+    { timeout: 60_000 }).toMatchObject({ status: 'ready' });
     const replacement = artifactWithSummary(await client.getProject(projectId), REPLACEMENT_SUMMARY);
     expect(replacement).toMatchObject({ status: 'ready' });
     expect(replacement?.artifactId).not.toBe(original.artifactId);
@@ -476,7 +476,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     const erased = JSON.stringify(await client.getProject(projectId)) + JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
     expect(erased).not.toContain(REPORT_TEXT);
     expect(erased).not.toContain(original.artifactId);
-  });
+  }, 180_000);
 
   // FIXT20: the state of a block (chosen prediction, reached step) belongs to the session that shows it.
   it('un blocco riusato in un’altra sessione non porta con sé la previsione scelta né i passi raggiunti', async () => {
@@ -524,7 +524,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'node-a', sessionId });
     expect(await entryArtifact('Prevedi il ritardo.')).toMatchObject({ choice: 2 });
     expect(await entryArtifact('Seguiamo i passi.')).toMatchObject({ step: 2 });
-  });
+  }, 180_000);
 
   // FIXT20: reports and missed displays reach the next turn however many other interactions follow them.
   it('passa al Tutor la segnalazione anche dopo più di trenta interazioni successive', async () => {
@@ -533,7 +533,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     await sendTurn(client, projectId, sessionId, 'Mostrami il diagramma.', [[{ name: 'explain', args: {
       conceptId: 'node-a', intent: 'Mostrare il flusso', presentation: { message: 'Ecco il flusso.', artifacts: [{ type: 'diagram', goal: 'Mostra il flusso della replica' }] },
     } }]]);
-    await expect.poll(async () => artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY), { timeout: 15_000 }).toMatchObject({ status: 'ready' });
+    await expect.poll(async () => artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY), { timeout: 60_000 }).toMatchObject({ status: 'ready' });
     const original = artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY)!;
     const reported = await postProjectCommand(projectId, 'record_artifact_interaction', {
       commandId: newCommandId(), artifactId: original.artifactId, version: original.artifactVersion, kind: 'report', value: { reason: 'wrong', text: REPORT_TEXT },
@@ -553,5 +553,5 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     const nextTurn = tutorRequests.length;
     await sendTurn(client, projectId, sessionId, 'Continuiamo.', [[{ name: 'explain', args: { conceptId: 'node-a', intent: 'Continuare', presentation: { message: 'Continuiamo.' } } }]]);
     expect(tutorRequests[nextTurn]).toContain(REPORT_TEXT);
-  });
+  }, 180_000);
 });

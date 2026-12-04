@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let database: DatabaseConnection;
@@ -27,7 +27,8 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
 
 const secret = 'RISERVATO-FIXEB-rimane-nella-replica';
 const answerText = `${secret}: si legge il dato vecchio dalla replica in ritardo.`;
-const openAnswer = { kind: 'answer', response: { type: 'open_short', text: answerText } } as const;
+/** Each answer names its exercise, so that the Reviewer can fail the evaluation of one exercise and no other. */
+const openAnswer = (exerciseId: string) => ({ kind: 'answer', response: { type: 'open_short', text: `${answerText} (${exerciseId})` } }) as const;
 
 let generated = 0;
 const itemFor = (targetId: string, level: number, band: string | undefined) => level === 1
@@ -41,14 +42,14 @@ const itemFor = (targetId: string, level: number, band: string | undefined) => l
       evaluation: { criteria: [{ id: 'c1', text: 'Nomina il dato vecchio', ...(level === 2 ? { measurement: 'recall' } : {}) }, { id: 'c2', text: 'Nomina il ritardo della replica', ...(level === 2 ? { measurement: 'recall' } : {}) }] },
       estimatedDurationSeconds: 90, version: 1, status: 'draft' };
 
-/** What the Reviewer does next; the default is a valid verdict. */
-let reviewerScript: ('verdict' | 'fault')[] = [];
+/** The exercises whose evaluation the Reviewer fails, selected by the answer in the request; any other gets a valid verdict. */
+const faulting = new Set<string>();
 let holdDrafts = false;
 const heldDrafts: { reply: () => void }[] = [];
 let holdTutor = false;
 const heldTutor: { reply: () => void }[] = [];
 
-async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < deadline) {
@@ -72,7 +73,7 @@ async function readyProject(topic: string): Promise<string> {
 }
 
 async function answerAndClose(projectId: string, exerciseId: string, beforeClose?: () => Promise<void>): Promise<void> {
-  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
+  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer(exerciseId) });
   await beforeClose?.();
   await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
 }
@@ -99,9 +100,10 @@ describe('FIXEB: Esercizi B review findings', () => {
         const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
         const name = input.model === 'tutor' ? 'explain' : input.tools[0]!.function.name;
         const content = input.messages.findLast((message) => message.role === 'user')!.content;
+        const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; difficultyBand?: string; draft?: object } : {};
-        if (name === 'submit_verdict' && reviewerScript.shift() === 'fault') {
+          ? JSON.parse(text) as { targetId?: string; level?: number; difficultyBand?: string; draft?: object } : {};
+        if (name === 'submit_verdict' && [...faulting].some((exerciseId) => text.includes(exerciseId))) {
           response.writeHead(500, { 'content-type': 'application/json' });
           response.end(JSON.stringify({ error: { message: 'provider failed' } }));
           return;
@@ -159,11 +161,11 @@ describe('FIXEB: Esercizi B review findings', () => {
     const projectId = await readyProject('Erasure without evidence');
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const sessionId = (await client.getProject(projectId)).focus.activeSessionId!;
-    const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    const exerciseId = refs.exerciseId!;
-    reviewerScript = ['fault', 'fault'];
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    faulting.add(exerciseId);
     await answerAndClose(projectId, exerciseId);
     await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'error', 'The evaluation did not fail.');
+    faulting.delete(exerciseId);
     // An independent preparation saves a project snapshot that copies the exercise and the original answer.
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'Independent preparation did not settle.');
@@ -183,9 +185,9 @@ describe('FIXEB: Esercizi B review findings', () => {
     const projectId = await readyProject('Elo order');
     const base = new Date('2026-03-01T10:00:00.000Z').getTime();
     const administer = async (minute: number) => {
-      const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-      await setTimes(refs.exerciseId!, 'shown_at', new Date(base + minute * 60_000));
-      return refs.exerciseId!;
+      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+      await setTimes(exerciseId, 'shown_at', new Date(base + minute * 60_000));
+      return exerciseId;
     };
     const finish = async (exerciseId: string, minute: number) => {
       await answerAndClose(projectId, exerciseId, () => setTimes(exerciseId, 'answered_at', new Date(base + minute * 60_000 + 30_000)));
@@ -195,9 +197,10 @@ describe('FIXEB: Esercizi B review findings', () => {
 
     // A is answered first but its evaluation fails; B is then evaluated validly.
     const a = await administer(0);
-    reviewerScript = ['fault', 'fault'];
+    faulting.add(a);
     await finish(a, 0);
     await eventually(() => client.getExercise(projectId, a), (view) => view.phase === 'error', 'A did not fail.');
+    faulting.delete(a);
     const b = await administer(1);
     await finish(b, 1);
     await eventually(() => client.getExercise(projectId, b), (view) => view.phase === 'evaluated', 'B was not evaluated.');

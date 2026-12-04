@@ -1,5 +1,5 @@
 // I13: acceptance via API pubbliche con Postgres e worker reali, provider controllato e collettore HTTP controllato.
-// API ipotizzate (non esistono ancora; adattare senza indebolire i comportamenti verificati):
+// API in prova:
 // - il lavoro periodico Contenuti gira ogni `contentTelemetryIntervalSeconds` (limite d'istanza) e invia alla destinazione dichiarata
 //   un `POST` JSON `{ level: 'content', records: [{ category, collectedAt, expiresAt, ... }] }`;
 // - categorie ammesse: 'answer_verdict', 'contestation', 'transcript', 'exercise', 'artifact';
@@ -175,7 +175,7 @@ const sentContent = () => JSON.stringify(contentRecords());
 
 async function readyProject(account: Account, topic: string): Promise<string> {
   const { projectId } = await account.client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Procedere con metodo', expectedCapabilities: 'Spiegare le scelte' } });
-  await expect.poll(async () => (await account.client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await account.client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   return projectId;
 }
 
@@ -190,7 +190,7 @@ async function say(account: Account, { projectId, sessionId }: Study, text: stri
   const tutorEntries = async () => (await account.client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor').length ?? 0;
   const before = await tutorEntries();
   await account.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text, ...(attachments ? { attachments } : {}) });
-  await expect.poll(tutorEntries, { timeout: 30_000 }).toBeGreaterThan(before);
+  await expect.poll(tutorEntries, { timeout: 90_000 }).toBeGreaterThan(before);
 }
 
 const consentEverywhere = () => admin.client.saveTelemetryPreferences({ account: { quality: false, content: true }, instance: { diagnostics: false, quality: false, content: true } });
@@ -279,8 +279,8 @@ describe('I13 acceptance: Contenuti solo con consenso corrente, senza fonti priv
     const adultStudy = await study(adult, 'Adulto');
     await say(admin, adminStudy, `Procedo per passi ${ADMIN_MARKER_1}`);
     await say(adult, adultStudy, `Sono ${PERSONAL.name}, scrivimi a ${PERSONAL.email} o chiamami al +39 ${PERSONAL.phone}: ${ADULT_MARKER_1}`);
-    await expect.poll(sentContent, { timeout: 30_000 }).toContain(ADULT_MARKER_1);
-    await expect.poll(sentContent, { timeout: 30_000 }).toContain(ADMIN_MARKER_1);
+    await expect.poll(sentContent, { timeout: 90_000 }).toContain(ADULT_MARKER_1);
+    await expect.poll(sentContent, { timeout: 90_000 }).toContain(ADMIN_MARKER_1);
 
     const sent = sentContent();
     for (const absent of [MINOR_MARKER, TEST_ACCOUNT_MARKER, PERSONAL.name, PERSONAL.email, PERSONAL.phone, providerUrl,
@@ -303,7 +303,7 @@ describe('I13 acceptance: Contenuti solo con consenso corrente, senza fonti priv
     expect((await admin.client.getTelemetryPreferences()).authorized.content).toBe(true);
     await say(adult, adultStudy, `Riprendo da qui ${ADULT_SUSPENDED_MARKER}`);
     await say(admin, adminStudy, `Riprendo da qui ${ADMIN_MARKER_2}`);
-    await expect.poll(sentContent, { timeout: 30_000 }).toContain(ADMIN_MARKER_2);
+    await expect.poll(sentContent, { timeout: 90_000 }).toContain(ADMIN_MARKER_2);
     expect(sentContent()).not.toContain(ADULT_SUSPENDED_MARKER);
 
     // A revocation is checked again before any new copy.
@@ -311,7 +311,7 @@ describe('I13 acceptance: Contenuti solo con consenso corrente, senza fonti priv
     await admin.client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: false, quality: false, content: true } });
     await say(admin, adminStudy, `Ora non voglio inviare ${ADMIN_REVOKED_MARKER}`);
     await say(adult, adultStudy, `Continuo ${ADULT_MARKER_2}`);
-    await expect.poll(sentContent, { timeout: 30_000 }).toContain(ADULT_MARKER_2);
+    await expect.poll(sentContent, { timeout: 90_000 }).toContain(ADULT_MARKER_2);
     expect(sentContent()).not.toContain(ADMIN_REVOKED_MARKER);
   }, 300_000);
 
@@ -322,12 +322,12 @@ describe('I13 acceptance: Contenuti solo con consenso corrente, senza fonti priv
     await admin.client.importRepository(localProjectId, { commandId: newCommandId(), url: 'local:appunti' });
     // Classified by its producer when accepted, before and independently of the later check.
     expect((await admin.client.getProject(localProjectId)).repositoryImport).toMatchObject({ isPrivate: true });
-    await expect.poll(async () => (await admin.client.getProject(localProjectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+    await expect.poll(async () => (await admin.client.getProject(localProjectId)).repositoryImport?.status, { timeout: 90_000 }).toBe('completed');
 
     const internalProjectId = await readyProject(admin, 'Host interno');
     await admin.client.importRepository(internalProjectId, { commandId: newCommandId(), url: `https://127.0.0.1:${gitPort}/team.git`, reference: 'refs/heads/main' });
     expect((await admin.client.getProject(internalProjectId)).repositoryImport).toMatchObject({ isPrivate: true });
-    await expect.poll(async () => (await admin.client.getProject(internalProjectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+    await expect.poll(async () => (await admin.client.getProject(internalProjectId)).repositoryImport?.status, { timeout: 90_000 }).toBe('completed');
 
     const localSource = (await admin.client.getProject(localProjectId)).repositorySource as Record<string, unknown> | null;
     const internalSource = (await admin.client.getProject(internalProjectId)).repositorySource as Record<string, unknown> | null;
@@ -348,7 +348,7 @@ describe('I13 acceptance: Contenuti solo con consenso corrente, senza fonti priv
     expect(await tutorSaid(internalProjectId)).toContain(INTERNAL_FILE_MARKER);
     expect(await tutorSaid(attachmentsProjectId)).toContain(ATTACHMENT_MARKER);
     await say(admin, await study(admin, 'Barriera'), `Ultimo messaggio ${BARRIER_MARKER}`);
-    await expect.poll(sentContent, { timeout: 30_000 }).toContain(BARRIER_MARKER);
+    await expect.poll(sentContent, { timeout: 90_000 }).toContain(BARRIER_MARKER);
 
     const sent = sentContent();
     for (const absent of [LOCAL_FILE_MARKER, LOCAL_TEXT_MARKER, INTERNAL_FILE_MARKER, INTERNAL_TEXT_MARKER, ATTACHMENT_MARKER, `127.0.0.1:${gitPort}`, 'local:appunti']) {

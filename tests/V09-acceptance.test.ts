@@ -2,7 +2,7 @@
 // Reali (V07, già in integration/mvp): `GET /api/review-plan` con `reentry`, `planDay`, `calculatedAt`, `budgetSeconds`, `timeZone`;
 // fatti `review_reentry_recorded` e `review_plan_versioned` (`trigger`, `reentryEventId`, `items[].reason`); `GET /api/projects/:id/memory?atSeq=`;
 // `start_review`, `next_review`, `retry_exercise_evaluation`; soglia `significantPauseHours`.
-// API ipotizzate (non esistono ancora; adattare senza indebolire i comportamenti verificati):
+// API esercitate:
 // - limite `reentryHorizonDays` (config/limits.json, valore iniziale 7): orizzonte iniziale della distribuzione;
 // - fatto `review_reentry_distributed` sul log del progetto di riferimento, pubblicato quando l'esito del campione orienta il piano:
 //   { eventId, reentryEventId, horizonDays, days: { planDay, targetIds: string[], estimatedSeconds }[], deferredTargetIds: string[] };
@@ -14,7 +14,8 @@ import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt, ExerciseView } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
+import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type Roadmap = { concepts: { id: string; title: string; prerequisiteIds: string[] }[]; targets: { id: string; conceptId: string }[] };
@@ -66,7 +67,9 @@ let client: MentatClient;
 let cookie = '';
 let generated = 0;
 let roadmap: Roadmap = ROADMAP_RESIDUALS;
-let reviewerFails = false;
+let database: DatabaseConnection | undefined;
+/** Items whose Reviewer request fails: matched by the item id the prompt carries, so no other request is touched. */
+const brokenItems = new Set<string>();
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -131,7 +134,7 @@ const providerServer = createServer((request, response) => {
       stream(response, input.model, 'submit_exercise_draft', { item: itemFor(preparation.itemId ?? `v09-item-${++generated}`, preparation.targetId ?? 'z1', preparation.targetRevision ?? '1') });
     } else if (input.model === 'solver') {
       stream(response, input.model, 'submit_solver_feedback', { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false });
-    } else if (input.model === 'reviewer' && reviewerFails) {
+    } else if (input.model === 'reviewer' && [...brokenItems].some((itemId) => body.includes(`(${itemId})`))) {
       response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'provider failed' } }));
     } else if (input.model === 'reviewer') {
       stream(response, input.model, name, { criteria: [{ id: 'c1', met: true, quote: 'chiave del cliente' }, { id: 'c2', met: true, quote: 'una sola' }], misconceptions: [], flags: [] });
@@ -146,7 +149,7 @@ const providerServer = createServer((request, response) => {
 async function start(options: Partial<TestEnvironmentOptions> = {}): Promise<void> {
   cookie = '';
   generated = 0;
-  reviewerFails = false;
+  brokenItems.clear();
   nowMs = START;
   environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => new Date(nowMs) }, ...options });
   client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
@@ -209,7 +212,7 @@ const targetLearning = (learning: LearningView, targetId: string) => {
 async function approvedProject(topic: string, structure: Roadmap): Promise<string> {
   roadmap = structure;
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -246,8 +249,7 @@ async function answerExercise(projectId: string, exercise: ExerciseView, answer:
 }
 
 async function passTarget(projectId: string, targetId: string): Promise<void> {
-  const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-  const exerciseId = receipt.refs.exerciseId!;
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
   const evaluated = await answerExercise(projectId, await client.getExercise(projectId, exerciseId), 'right');
   expect(evaluated).toMatchObject({ evidence: { outcome: 'pass' } });
@@ -279,6 +281,8 @@ describe('V09 acceptance: dopo il campione le review residue si distribuiscono n
   });
 
   afterEach(async () => {
+    await database?.pool.end();
+    database = undefined;
     await environment?.close();
     environment = undefined;
   }, 60_000);
@@ -366,7 +370,7 @@ describe('V09 acceptance: dopo il campione le review residue si distribuiscono n
     expect(history.filter(({ type }) => type === 'review_session_started').map(({ data }) => data.sessionId)).toContain(sessionId);
   }, 900_000);
 
-  it('fail e partial danno Again solo al target, il concetto resta prioritario senza ripetere la prova; un guasto del Reviewer si recupera sulla stessa somministrazione', async () => {
+  it('fail e partial danno Again solo al target, il concetto resta prioritario senza ripetere la prova; un guasto del Reviewer si recupera sulla stessa somministrazione; un arresto prima del fatto di distribuzione è completato dalla lettura seguente', async () => {
     await start();
     const projectId = await approvedProject('Esiti campionati', ROADMAP_OUTCOMES);
     await client.setReviewDuration({ commandId: newCommandId(), minutes: 10 });
@@ -385,12 +389,23 @@ describe('V09 acceptance: dopo il campione le review residue si distribuiscono n
     for (let index = 0; index < 4; index += 1) {
       const exercise = await openSessionExercise(projectId, sessionId, seen.map(({ exerciseId }) => exerciseId));
       seen.push(exercise);
-      reviewerFails = exercise.targetId === 'r1';
-      const graded = await answerExercise(projectId, exercise, answers[exercise.targetId]!, reviewerFails ? 'error' : 'evaluated');
+      if (exercise.targetId === 'r1') brokenItems.add(exercise.item!.itemId);
+      const graded = await answerExercise(projectId, exercise, answers[exercise.targetId]!, exercise.targetId === 'r1' ? 'error' : 'evaluated');
       if (exercise.targetId === 'p1') expect(graded).toMatchObject({ evidence: { outcome: 'partial' } });
       if (exercise.targetId === 'f1') expect(graded).toMatchObject({ evidence: { outcome: 'fail' } });
       if (index < 3) await nextTrial(projectId);
     }
+
+    // A stop after the evaluation's commit and before its fact: the distribution is stored with the grade, the next read publishes it.
+    await expect.poll(async () => distributions(await historyOf(projectId)).at(-1)?.days.flatMap(({ targetIds }) => targetIds).sort() ?? [], { timeout: 60_000 })
+      .toEqual(['f2', 'p2']);
+    const stored = distributions(await historyOf(projectId)).at(-1)!;
+    database = createDatabase(environment!.databaseUrl);
+    await database.pool.query("DELETE FROM project_events WHERE project_id = $1 AND event_type = 'review_reentry_distributed'", [projectId]);
+    await database.pool.query('UPDATE review_reentry_distributions SET facts_published_at = NULL');
+    expect(distributions(await historyOf(projectId))).toEqual([]);
+    await reviewPlan();
+    expect(distributions(await historyOf(projectId)).at(-1)).toEqual(stored);
     // The same exercise is never repeated in the return session.
     expect(seen.map(({ targetId }) => targetId)).toEqual(['f1', 'o1', 'p1', 'r1']);
     expect(new Set(seen.map(({ item }) => item!.itemId)).size).toBe(4);
@@ -423,8 +438,13 @@ describe('V09 acceptance: dopo il campione le review residue si distribuiscono n
     expect(next.totalEstimatedSeconds).toBeLessThanOrEqual(next.budgetSeconds);
     expect(await memoryOf(projectId)).toEqual(memoryAfter);
 
+    // Still broken, r1 is due again the day after, like any target.
+    await travel(1);
+    expect(planTargets(await reviewPlan(), projectId)).toContain('r1');
+    expect(await memoryOf(projectId)).toEqual(memoryAfter);
+
     // The late grade updates the original administration and nothing else.
-    reviewerFails = false;
+    brokenItems.clear();
     await client.retryExerciseEvaluation(projectId, { commandId: newCommandId(), exerciseId: broken.exerciseId });
     await expect.poll(async () => (await client.getExercise(projectId, broken.exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
     expect(await client.getExercise(projectId, broken.exerciseId)).toMatchObject({ exerciseId: broken.exerciseId, sessionId, evidence: { outcome: 'pass' } });

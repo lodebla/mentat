@@ -4,7 +4,6 @@
 // append-only until its expiry.
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   cancelAccountDeletion, completeAccountDeletion, completeDueAccountDeletions, createDatabase, expireDeletionLog, readDeletionLog,
@@ -148,14 +147,20 @@ describe('F23 account deletion (database)', () => {
     try {
       await commit.query('BEGIN');
       await commit.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [projectId]);
+      const commitPid = (await commit.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
       const completion = completeAccountDeletion(database.pool, { requestId: requestIdOf(accepted), now: NOW });
-      await delay(300);
+      // The completion has reached the lock the commit holds and waits for it.
+      await expect.poll(async () => (await database.pool.query<{ waiting: number }>(
+        'SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))', [commitPid],
+      )).rows[0]!.waiting, { timeout: 30_000 }).toBe(1);
       // The commit, as every commit of a work, takes the account after its project: the completion is still waiting for the project.
       await commit.query('SELECT 1 FROM accounts WHERE id = $1 FOR SHARE', [ada.id]);
       expect((await commit.query('SELECT 1 FROM account_deletion_requests WHERE account_id = $1', [ada.id])).rowCount).toBe(1);
       await commit.query('COMMIT');
       expect(await completion).toEqual({ importWorkIds: [] });
     } finally {
+      // A failed assertion leaves the transaction open: the connection goes back to the pool without it.
+      await commit.query('ROLLBACK').catch(() => undefined);
       commit.release();
     }
     expect(await exists(ada.id)).toBe(false);

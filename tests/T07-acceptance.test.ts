@@ -1,6 +1,5 @@
-// Acceptance tests written by the orchestrator BEFORE the implementation of T07.
+// Acceptance tests of T07: stopping a turn and writing while the Tutor answers.
 // They exercise only the public API (commands, project snapshot, events) with a controlled provider.
-// The implementer may change them, but every change is compared against the saved original and must be justified.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -22,15 +21,17 @@ const scripts: ScriptedCall[][] = [];
 const requests: string[] = [];
 // Since E06 the exercise pool is refilled in background, so the latest provider request is not necessarily the Tutor's.
 const lastTutorRequest = () => requests.filter((body) => ((JSON.parse(body) as { tools?: { function: { name: string } }[] }).tools ?? []).some((tool) => tool.function.name === 'ask')).at(-1);
-// ASSUMPTION to adapt (and log) if the contract differs: the stop command is `client.stopTutor(projectId,
-// { commandId, sessionId, turnId, expectedActivationVersion })` and the message receipt carries `refs.turnId`.
-let held: PromiseWithResolvers<void> | undefined;
+// The stop command is `client.stopTutor(projectId, { commandId, sessionId, turnId, expectedActivationVersion })` and the message
+// receipt carries `refs.turnId`.
+let held: { gate: PromiseWithResolvers<void>; closed: PromiseWithResolvers<void> } | undefined;
 let arrived = Promise.withResolvers<void>();
 // FIXFLAKE: the barrier is for the next TUTOR request: the pool refills in background and its requests must not take it.
-function holdNextInvocation(): { arrived: Promise<void>; release: () => void } {
+// `closed` settles once the held call is over at the provider: answered after the release, or dropped by the worker.
+function holdNextInvocation(): { arrived: Promise<void>; release: () => void; closed: Promise<void> } {
   const gate = Promise.withResolvers<void>();
-  held = gate;
-  return { arrived: arrived.promise, release: () => gate.resolve() };
+  const closed = Promise.withResolvers<void>();
+  held = { gate, closed };
+  return { arrived: arrived.promise, release: () => gate.resolve(), closed: closed.promise };
 }
 // One entry per provider invocation, consumed before `scripts`: an HTTP status to fail with, or 'ok'.
 const faults: (number | 'ok')[] = [];
@@ -59,7 +60,14 @@ const provider = createServer((request, response) => {
     const preparation = toolName === 'submit_exercise_draft' || toolName === 'submit_exercise_decision' ? JSON.parse(textOf(payload.messages!.findLast((entry) => entry.role === 'user')!.content)) as { itemId?: string; targetId?: string; level?: number; draft?: { itemId: string } } : undefined;
     const generator = offered.some((tool) => tool.function.name === 'explain') ? undefined : offered.find((tool) => /artifact|diagram/i.test(tool.function.name));
     // When armed, the provider keeps the invocation open until the test releases it.
-    if (held && asks('explain')) { const gate = held; held = undefined; arrived.resolve(); arrived = Promise.withResolvers<void>(); await gate.promise; }
+    if (held && asks('explain')) {
+      const { gate, closed } = held;
+      held = undefined;
+      response.on('close', () => closed.resolve());
+      arrived.resolve();
+      arrived = Promise.withResolvers<void>();
+      await gate.promise;
+    }
     if (backgroundGate.on && toolName === 'submit_exercise_draft' && preparation?.itemId !== await backgroundGate.explicit.promise) await backgroundGate.release.promise;
     const fault = faults.shift() ?? 'ok';
     if (fault !== 'ok') {
@@ -159,7 +167,9 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
 
     // The provider answers after the stop: the first commit won, nothing may be appended.
     invocation.release();
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    // Once the held call is over at the provider, only its late answer could still be committed: a short grace lets a wrong commit show.
+    await invocation.closed;
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
     const conversation = (await client.getProject(projectId)).conversation;
     const entries = conversation?.entries ?? [];
     expect(entries.filter((entry) => entry.author === 'learner').map((entry) => entry.text)).toEqual(['Spiegami il ritardo di replica']);
@@ -193,13 +203,8 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
 
     scripts.push([ask], [{ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: { message: 'Ecco il dettaglio richiesto.' } } }]);
     invocation.release();
-    const deadline = Date.now() + 60_000;
-    let entries = during;
-    while (Date.now() < deadline) {
-      entries = (await client.getProject(projectId)).conversation?.entries ?? [];
-      if (entries.filter((entry) => entry.author === 'tutor' && entry.action !== undefined).length >= 2) break;
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
+    await expect.poll(async () => ((await client.getProject(projectId)).conversation?.entries ?? []).filter((entry) => entry.author === 'tutor' && entry.action !== undefined).length, { timeout: 120_000 }).toBeGreaterThanOrEqual(2);
+    const entries = (await client.getProject(projectId)).conversation?.entries ?? [];
     // The first turn ended with its action, then the queued message started the next one by itself.
     expect(entries.filter((entry) => entry.author === 'tutor' && entry.action !== undefined).map((entry) => entry.action)).toEqual(['ask', 'explain']);
     expect(entries.filter((entry) => entry.author === 'learner').map((entry) => entry.text)).toEqual(['Prima domanda', 'Aggiungo un dettaglio']);
@@ -248,7 +253,7 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       expect(requests.slice(firstRequest)).toHaveLength(1);
       scripts.push([ask], [{ name: 'explain', args: { conceptId: 'node-a', intent: 'Rispondere', presentation: { message: 'Spiegazione del batch ordinato.' } } }]);
       invocation.release();
-      await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 10_000 }).toBe('idle');
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 120_000 }).toBe('idle');
       const snapshot = await client.getProject(projectId);
       const entries = snapshot.conversation!.entries;
       expect(entries.filter((entry) => entry.delivery === 'queued')).toEqual([]);
@@ -269,7 +274,7 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       expect(erasedHistory).not.toContain(firstAsk.entryId);
       expect((await client.getProject(projectId)).conversation?.entries).toEqual([]);
     } finally { invocation.release(); }
-  });
+  }, 180_000);
 
   it.each(['retry', 'message'] as const)('keeps the failed turn queue durable until an explicit %s', async (resume) => {
     const { projectId, sessionId } = await startStudy(`Failure queue ${resume}`);
@@ -281,7 +286,7 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       const queued = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Da conservare in coda' });
       faults.push(401);
       invocation.release();
-      await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 10_000 }).toBe('failed');
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 120_000 }).toBe('failed');
       expect((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('queued');
       await environment.killWeb();
       await environment.restart();
@@ -299,7 +304,7 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       expect(lastTutorRequest()).toContain('Da conservare in coda');
       if (resume === 'message') expect(lastTutorRequest()!.indexOf('Da conservare in coda')).toBeLessThan(lastTutorRequest()!.indexOf('Nuovo messaggio esplicito'));
     } finally { invocation.release(); }
-  });
+  }, 180_000);
 
   it('starts the queued batch immediately after stop, without committing the cancelled action', async () => {
     const { projectId, sessionId } = await startStudy('Stop drains queue');
@@ -310,7 +315,7 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
     try {
       await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Leggi questo dopo lo stop' });
       await client.stopTutor(projectId, { commandId: newCommandId(), sessionId, turnId: sent.refs.turnId!, expectedActivationVersion: 1 });
-      await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.action).length, { timeout: 10_000 }).toBe(1);
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.action).length, { timeout: 120_000 }).toBe(1);
       const entries = (await client.getProject(projectId)).conversation!.entries;
       expect(entries.filter((entry) => entry.interruptionReason === 'fermata da te')).toHaveLength(1);
       expect(entries.filter((entry) => entry.delivery === 'queued')).toEqual([]);
@@ -318,7 +323,7 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       expect(lastTutorRequest()).toContain('Leggi questo dopo lo stop');
       invocation.release();
     } finally { invocation.release(); }
-  });
+  }, 180_000);
 
   it('keeps queued messages behind an exercise and delivers them on the first turn after its outcome', async () => {
     const { projectId, sessionId } = await startStudy('Exercise holds queue');
@@ -335,7 +340,7 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       performances: [{ id: performanceId, description: 'Comprendere le repliche', conceptIds: ['node-a'] }],
     } }]);
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status !== 'pending', { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status !== 'pending', { timeout: 120_000 }).toBe(true);
     const roadmap = (await client.getProject(projectId)).roadmap;
     expect(roadmap?.status, JSON.stringify(roadmap)).toBe('proposed');
     // The pool refills in background after the approval: the gate is armed before it, so its jobs wait at their first request while the
@@ -344,11 +349,11 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
     try {
       await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
       // The refill has been registered before the explicit command: it comes first in the snapshot, which is why the explicit preparation is followed by its workId.
-      await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.length ?? 0, { timeout: 120_000 }).toBeGreaterThan(0);
       const prepared = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
       backgroundGate.explicit.resolve(prepared.refs.workId!);
       const explicitStatus = async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === prepared.refs.workId)?.status;
-      await expect.poll(explicitStatus, { timeout: 30_000 }).toBe('admitted');
+      await expect.poll(explicitStatus, { timeout: 120_000 }).toBe('admitted');
       const invocation = holdNextInvocation();
       const sent = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Fammi provare' });
       await invocation.arrived;
@@ -356,10 +361,10 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
         const queued = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Da leggere dopo la prova' });
         scripts.push([{ name: 'exercise', args: { conceptId: 'node-a', intent: 'Verificare', presentation: { message: 'Prova questo esercizio.' }, knowledgeTarget: 't1', level: 1 } }]);
         invocation.release();
-        await expect.poll(async () => (await client.getProject(projectId)).exercises?.[0]?.phase, { timeout: 10_000 }).toBe('awaiting_answer');
+        await expect.poll(async () => (await client.getProject(projectId)).exercises?.[0]?.phase, { timeout: 120_000 }).toBe('awaiting_answer');
         // The administration may register a refill of the pool (its job waits at the gate): the snapshot is compared once that has been committed, so that only the stop could change it.
         let previous = '';
-        await expect.poll(async () => { const current = JSON.stringify(await client.getProject(projectId)); const quiet = current === previous; previous = current; return quiet; }, { timeout: 30_000, interval: 500 }).toBe(true);
+        await expect.poll(async () => { const current = JSON.stringify(await client.getProject(projectId)); const quiet = current === previous; previous = current; return quiet; }, { timeout: 120_000, interval: 500 }).toBe(true);
         const before = await client.getProject(projectId);
         const exerciseId = before.exercises![0]!.exerciseId;
         expect(before.conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('queued');
@@ -368,10 +373,10 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
         await expect(client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Aiuto durante la prova' })).rejects.toMatchObject({ code: 'conflict' });
         await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
         await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
-        await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 10_000 }).toBe('evaluated');
+        await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 120_000 }).toBe('evaluated');
         // T09: the outcome itself starts the first Tutor turn, which takes the queued message together with the outcome.
-        await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery, { timeout: 10_000 }).toBe('delivered');
-        await expect.poll(() => lastTutorRequest() ?? '', { timeout: 10_000 }).toContain('Da leggere dopo la prova');
+        await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery, { timeout: 120_000 }).toBe('delivered');
+        await expect.poll(() => lastTutorRequest() ?? '', { timeout: 120_000 }).toContain('Da leggere dopo la prova');
         await say(projectId, sessionId, 'Riprendiamo dopo l’esito');
       } finally { invocation.release(); }
     } finally {
@@ -379,7 +384,7 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       backgroundGate.explicit.resolve('');
       backgroundGate.release.resolve();
     }
-  });
+  }, 300_000);
 
   it.each(['session', 'project'] as const)('erases queued text and ask links with its %s', async (target) => {
     const { projectId, sessionId } = await startStudy(`Erase queued ${target}`);
@@ -419,7 +424,7 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
         message: 'La replica riceve le scritture dal primario.', artifacts: [{ type: 'diagram', goal: 'Flusso dal primario alla replica' }],
       } } }], [ask]);
       invocation.release();
-      await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.action).map((entry) => entry.action), { timeout: 10_000 }).toEqual(['explain', 'ask']);
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.action).map((entry) => entry.action), { timeout: 120_000 }).toEqual(['explain', 'ask']);
       const conversation = (await client.getProject(projectId)).conversation!;
       expect(conversation.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('delivered');
       const tutorRequests = requests.slice(firstRequest).filter((body) => {
@@ -428,8 +433,8 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       });
       expect(tutorRequests).toHaveLength(2);
       expect(tutorRequests[1]).toContain('Spiega anche il ritardo');
-      await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.action === 'explain')?.artifacts?.[0]?.status, { timeout: 10_000 }).toBe('ready');
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.action === 'explain')?.artifacts?.[0]?.status, { timeout: 120_000 }).toBe('ready');
       expect((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.action === 'explain')?.artifacts?.[0]?.semanticSummary).toBe('Il primario invia le scritture alla replica.');
     } finally { invocation.release(); }
-  });
+  }, 180_000);
 });

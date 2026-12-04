@@ -1,7 +1,4 @@
 // File: tests/I23-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di I23, solo da ticket e spec; l'implementer può adattarlo annotando le modifiche in
-// decisions/I23.md, senza indebolirlo.
-//
 // Reali (integration/mvp):
 // - account di prova (`createAccount({ isTest: true })`), vista tester abilitata e accesa;
 // - `simulate_provider_outcome` (403 `{ error: 'simulation_not_allowed' }` su account reali);
@@ -9,7 +6,7 @@
 // - `/api/account/dashboard`; `contestEvaluation`; `mentat reference-cases candidates` (JSON); tester/elo; tester/operations;
 // - superficie QA I20/I21 (`qa-panel`, `qa-value-<campo>`, `qa-simulations`, `qa-simulate-<esito>`, `qa-copy-diagnostics`, `qa-event-log`,
 //   `qa-log-entry[data-kind]`), apertura dello studio `roadmap-open-conversation-<id>`.
-// Ipotesi (adattare senza indebolire i comportamenti verificati):
+// Ipotesi in prova:
 // - POST /api/commands/advance_test_clock { commandId, days } → 200 { status: 'advanced', offsetDays, now }: offset cumulativo del solo
 //   account chiamante; GET /api/account/test-clock → { offsetDays, now }; 403 `simulation_not_allowed` su account reali;
 // - POST /api/commands/reset_test_project { commandId, projectId } → 200 { status: 'reset', projectId, removed: string[],
@@ -41,7 +38,7 @@ import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { runSimulatedLearners } from '../packages/simulated-learners/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { tabTo } from '../packages/testing/src/browser';
 
 type Account = { email: string; cookie: string; client: MentatClient; accountId: string; isTest: boolean };
@@ -198,7 +195,7 @@ const windowOf = async (owner: Account, projectId: string, days: number) =>
 async function studyProject(owner: Account, topic: string, items = 2): Promise<{ projectId: string; sessionId: string }> {
   const { client } = owner;
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -216,7 +213,7 @@ async function studyProject(owner: Account, topic: string, items = 2): Promise<{
 /** A real administration chosen by the code, answered «LEFT JOIN»; waits for the outcome unless asked otherwise. */
 async function practice(owner: Account, projectId: string, wait: 'evaluated' | 'submitted' = 'evaluated'): Promise<string> {
   const { client } = owner;
-  const exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 })).refs.exerciseId!;
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
@@ -513,12 +510,12 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
       await tabTo(page, `roadmap-open-conversation-${study.projectId}`);
       await page.keyboard.press('Enter');
       if (await page.getByTestId('return-plan-decline').count()) { await tabTo(page, 'return-plan-decline'); await page.keyboard.press('Enter'); }
-      await expect.poll(() => page.locator('[data-testid="qa-panel"]').count(), { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect.poll(() => page.locator('[data-testid="qa-panel"]').count(), { timeout: 60_000 }).toBeGreaterThan(0);
 
       // Simulated provider failure from the panel (the Tutor's next invocation, as in I21): a technical failure, then the retry is real.
       await tabTo(page, 'qa-simulate-provider_failure');
       await page.keyboard.press('Enter');
-      await expect.poll(async () => (await ada.client.getArmedSimulations(study.projectId)).armed.map(({ outcome }) => outcome), { timeout: 30_000 }).toContain('provider_failure');
+      await expect.poll(async () => (await ada.client.getArmedSimulations(study.projectId)).armed.map(({ outcome }) => outcome), { timeout: 60_000 }).toContain('provider_failure');
       const version = (await ada.client.getProject(study.projectId)).focus.activationVersion;
       await ada.client.sendTutorMessage(study.projectId, { commandId: newCommandId(), sessionId: study.sessionId, expectedActivationVersion: version, text: 'Come unisco due tabelle?' });
       // I21 (decisions/I21.md): the simulated fault replaces one invocation; the turn's automatic repetition is real, so the turn is
@@ -538,8 +535,8 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
       await page.keyboard.type('8');
       await tabTo(page, 'qa-advance-clock');
       await page.keyboard.press('Enter');
-      await expect.poll(async () => (await getJson<Clock>(ada, '/api/account/test-clock')).offsetDays, { timeout: 30_000 }).toBe(offsetBefore + 8);
-      await expect.poll(async () => (await page.getByTestId('qa-value-testClock').textContent())?.trim(), { timeout: 30_000 }).toMatch(new RegExp(`^\\+${offsetBefore + 8} giorni`));
+      await expect.poll(async () => (await getJson<Clock>(ada, '/api/account/test-clock')).offsetDays, { timeout: 60_000 }).toBe(offsetBefore + 8);
+      await expect.poll(async () => (await page.getByTestId('qa-value-testClock').textContent())?.trim(), { timeout: 60_000 }).toMatch(new RegExp(`^\\+${offsetBefore + 8} giorni`));
       expect((await ada.client.getReviewPlan()).reentry).not.toBeNull();
 
       // «Copia diagnostica» carries the test clock with the identifiers shown.

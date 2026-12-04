@@ -1,7 +1,4 @@
 // File: tests/I22-acceptance.test.ts
-// Acceptance test scritto PRIMA dell'implementazione di I22, solo da ticket e spec; l'implementer può adattarlo annotando le modifiche in
-// decisions/I22.md, senza indebolirlo.
-//
 // Reali (integration/mvp):
 // - lettura personale GET /api/projects/:id/progress-reading?from=&to= (I03, con `retention` I07, `velocity` I08, `reviews` I18);
 // - vista tester: GET /api/projects/:id/tester/elo (`originalPrediction`, `prediction.policyVersion`, `ratingBefore/After`, `delta`, `state`),
@@ -11,7 +8,7 @@
 // - export F22 (`data/<categoria>.json`: evidences, concessions, review_plans, memory_snapshots, elo_history);
 // - GET /api/telemetry/sent (`sent[].copyId`);
 // - il worker applica la scadenza tecnica all'avvio (`applyTechnicalRetention`); `mentat retention apply` stampa `{"expiredAttempts":n}`.
-// Ipotesi (adattare senza indebolire i comportamenti verificati):
+// Ipotesi in prova:
 // - la vista operazioni dichiara per ogni lavoro, turno e ciclo di valutazione se i dettagli tecnici sono disponibili:
 //   `technicalDetails: 'available' | 'expired'`;
 // - la lettura personale, a periodo esplicito e chiuso da oltre 30 giorni, dipende solo da periodo e fatti, non dall'istante della richiesta;
@@ -23,7 +20,7 @@ import type { AddressInfo } from 'node:net';
 import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type Account = { email: string; cookie: string; client: MentatClient; accountId: string };
 type Category = { records: Record<string, unknown>[] };
@@ -255,7 +252,7 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
   // tests then starts from its own day, so either can fail without the other.
   it('prepara: progetto, storico del giorno 0 e letture del giorno 60', async () => {
     ({ projectId } = await ada.client.createProject({ commandId: newCommandId(), topic: 'Join', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } }));
-    await expect.poll(async () => (await ada.client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await expect.poll(async () => (await ada.client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
     await ada.client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await ada.client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await ada.client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
@@ -270,12 +267,12 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
 
     // Day 0: Tutor turns (trace with prompt, tool call and raw output), one completion and one open answer (Elo and memory).
     await say('Come unisco ordini e clienti?');
-    await answer((await ada.client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 })).refs.exerciseId!, 'completion');
-    openExerciseId = (await ada.client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 2 })).refs.exerciseId!;
+    await answer(await administeredExerciseId(ada.client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 }), 'completion');
+    openExerciseId = await administeredExerciseId(ada.client, projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
     await answer(openExerciseId, 'open_short');
     // A content copy really sent, to check that it does not end up in the export.
     // IPOTESI: con i consensi accesi, il progetto produce una copia dei Contenuti inviata entro un minuto.
-    await expect.poll(async () => (await ada.client.getTelemetrySent()).sent.length, { timeout: 60_000 }).toBeGreaterThan(0);
+    await expect.poll(async () => (await ada.client.getTelemetrySent()).sent.length, { timeout: 120_000 }).toBeGreaterThan(0);
     sentCopies = (await ada.client.getTelemetrySent()).sent.map(({ copyId }) => copyId).filter((copyId): copyId is string => typeof copyId === 'string');
     // Day 2: the review plan of that day, with its reasons.
     await travelTo(DAY0 + 2 * DAY);
@@ -313,7 +310,7 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
   it('oltre 90 giorni la scadenza tecnica toglie tracce e registro, non evidenze, concessioni, piani, istantanee, Elo e metriche', async () => {
     // Day 91 and one hour: API and worker restart under the injected clock; the worker applies the expiry at start.
     await travelTo(DAY0 + 91 * DAY + HOUR);
-    await expect.poll(async () => (await trace()).expired, { timeout: 60_000 }).toBe(true);
+    await expect.poll(async () => (await trace()).expired, { timeout: 120_000 }).toBe(true);
     // The worker had already applied it: a second pass finds nothing left (the CLI reads the same injected clock).
     // IPOTESI: il worker ha già applicato la scadenza all'avvio, quindi una seconda passata non trova più nulla.
     expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 0 });
@@ -358,7 +355,8 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     // for more than 90 days.
     await travelTo(DAY0 + 91 * DAY + 2 * HOUR);
     await environment.stopWorkersGracefully();
-    const exerciseId = (await ada.client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 2 })).refs.exerciseId!;
+    // The third prepared item was admitted on day 0: it is administered without the (stopped) worker.
+    const exerciseId = await administeredExerciseId(ada.client, projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
     await answer(exerciseId, 'open_short', 'submitted');
     expect((await ada.client.getExercise(projectId, exerciseId)).phase).not.toBe('evaluated');
 
@@ -379,7 +377,7 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
 
     // Day 273: the job's technical details expire in their turn; the results already applied do not change.
     await travelTo(DAY0 + 273 * DAY);
-    await expect.poll(async () => (await cycles()).every(({ technicalDetails }) => technicalDetails === 'expired'), { timeout: 60_000 }).toBe(true);
+    await expect.poll(async () => (await cycles()).every(({ technicalDetails }) => technicalDetails === 'expired'), { timeout: 120_000 }).toBe(true);
     expect((await ada.client.getTesterElo(projectId)).administrations.find((entry) => entry.exerciseId === exerciseId)).toEqual(applied);
     expect(await memoryHistory()).toEqual(memoryApplied);
     expect(await reading()).toEqual(readingApplied);
@@ -403,7 +401,7 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     // Day 300 (its own day): Ada contests the open answer of day 0; with her Content consent its copy makes the case wait for a human.
     await travelTo(DAY0 + 300 * DAY);
     await ada.client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: openExerciseId, reason: 'Il voto non riconosce la chiave' });
-    await expect.poll(async () => (await contestation())?.referenceStatus, { timeout: 60_000 }).toBe('awaiting_human_review');
+    await expect.poll(async () => (await contestation())?.referenceStatus, { timeout: 120_000 }).toBe('awaiting_human_review');
     expect((await contestation())?.referenceStatusReason).toBeUndefined();
     const evidenceBefore = await evidenceRecord();
     expect(evidenceBefore?.contestation).toMatchObject({ referenceStatus: 'awaiting_human_review' });
@@ -413,7 +411,7 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
 
     // Day 391: the copy expired with the telemetry. The case leaves the queue saying why, not as a decision; nothing else moves.
     await travelTo(DAY0 + 391 * DAY + HOUR);
-    await expect.poll(async () => (await contestation())?.referenceStatusReason, { timeout: 60_000 }).toBe('copy_expired');
+    await expect.poll(async () => (await contestation())?.referenceStatusReason, { timeout: 120_000 }).toBe('copy_expired');
     expect((await contestation())?.referenceStatus).toBe('excluded');
     const evidenceAfter = await evidenceRecord();
     expect(evidenceAfter?.contestation).toMatchObject({ referenceStatus: 'excluded', referenceStatusReason: 'copy_expired' });

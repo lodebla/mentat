@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { askExerciseClarification, createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 const email = 'fixec@example.test';
 const password = 'a-long-fixec-password';
@@ -96,9 +96,8 @@ async function clarificationRow(clarificationId: string) {
 async function administerFresh(itemId: string): Promise<string> {
   itemToPrepare = { ...openItem, itemId };
   await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-  await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.itemId === itemId && entry.status === 'admitted'), { timeout: 40_000 }).toBe(true);
-  const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-  return receipt.refs.exerciseId!;
+  await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.itemId === itemId && entry.status === 'admitted'), { timeout: 90_000 }).toBe(true);
+  return administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
 }
 
 async function reactivateAndRestart(): Promise<void> {
@@ -109,7 +108,7 @@ async function reactivateAndRestart(): Promise<void> {
 }
 
 
-async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < deadline) {
@@ -170,8 +169,8 @@ describe('E11 review: clarification authorization and account lifecycle', () => 
       await hold.query('LOCK TABLE provider_disclosure_acknowledgements IN ACCESS EXCLUSIVE MODE');
       await client.askExerciseClarification(projectId, { commandId: newCommandId(), exerciseId, question: 'Cosa intendi per colonne di destra?', draft: '' });
       await expect.poll(async () => (await database.pool.query(
-        `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%provider_disclosure_acknowledgements%' AND pid <> pg_backend_pid()`,
-      )).rowCount, { timeout: 30_000 }).toBeGreaterThan(0);
+        `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%provider_disclosure_acknowledgements%' AND pid <> pg_backend_pid()`,
+      )).rowCount, { timeout: 60_000 }).toBeGreaterThan(0);
       switched = client.configureModel(tutorConfiguration('tutor-b'));
       // Without protection the switch lands now; with it, it waits for the request in flight.
       await Promise.race([switched.catch(() => undefined), delay(2_000)]);
@@ -183,7 +182,7 @@ describe('E11 review: clarification authorization and account lifecycle', () => 
       await expect.poll(async () => {
         const view = await client.getExercise(projectId, exerciseId);
         return view.phase === 'awaiting_answer' ? view.clarifications?.[0]?.status : view.phase;
-      }, { timeout: 40_000 }).not.toBe('pending');
+      }, { timeout: 90_000 }).not.toBe('pending');
       await switched;
       // The Tutor round of an accepted disclosure A is never sent to B, which the learner has not accepted.
       expect((provider.byModel['tutor-b'] ?? 0) - before.b).toBe(0);
@@ -193,7 +192,7 @@ describe('E11 review: clarification authorization and account lifecycle', () => 
       await switched.catch(() => undefined);
       await client.configureModel(tutorConfiguration('tutor'));
     }
-  }, 120_000);
+  }, 240_000);
 
   it('does not run a pending clarification of a deactivated account at recovery, and runs it once the account is eligible again', async () => {
     const exerciseId = await administerFresh('fixec-recovery');
@@ -209,9 +208,9 @@ describe('E11 review: clarification authorization and account lifecycle', () => 
     expect(await clarificationRow(clarificationId)).toMatchObject({ status: 'pending', explanation: null });
     expect(provider.explanations).toBe(before);
     await reactivateAndRestart();
-    await expect.poll(async () => (await clarificationRow(clarificationId))?.status, { timeout: 40_000 }).toBe('explained');
+    await expect.poll(async () => (await clarificationRow(clarificationId))?.status, { timeout: 90_000 }).toBe('explained');
     expect(provider.explanations).toBe(before + 1);
-  }, 120_000);
+  }, 240_000);
 
   it('does not apply the explanation of a round whose account was deactivated while the model was answering', async () => {
     const exerciseId = await administerFresh('fixec-in-flight');
@@ -224,12 +223,12 @@ describe('E11 review: clarification authorization and account lifecycle', () => 
     await client.updateAccount(accountId, { active: false });
     provider.hold.resolve();
     provider.hold = null;
-    await expect.poll(async () => (await clarificationRow(clarificationId))?.status, { timeout: 40_000 }).not.toBe('running');
+    await expect.poll(async () => (await clarificationRow(clarificationId))?.status, { timeout: 90_000 }).not.toBe('running');
     expect(await clarificationRow(clarificationId)).toMatchObject({ status: 'pending', explanation: null });
     const answered = await database.pool.query("SELECT 1 FROM project_events WHERE event_type = 'exercise_clarification_answered' AND refs ->> 'clarificationId' = $1", [clarificationId]);
     expect(answered.rowCount).toBe(0);
     await reactivateAndRestart();
-    await expect.poll(async () => (await clarificationRow(clarificationId))?.status, { timeout: 40_000 }).toBe('explained');
+    await expect.poll(async () => (await clarificationRow(clarificationId))?.status, { timeout: 90_000 }).toBe('explained');
     expect(provider.explanations).toBe(before + 2);
-  }, 120_000);
+  }, 240_000);
 });

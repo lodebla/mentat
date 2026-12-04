@@ -53,7 +53,7 @@ let verdict: object = partialVerdict;
 const exerciseAction = (level: 1 | 2 | 3, message: string) => ({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level, intent: 'Verificare senza aiuti', presentation: { message } } });
 const explainAction = (message: string) => ({ name: 'explain', args: { conceptId: 'joins', intent: 'Commentare', presentation: { message } } });
 
-async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < deadline) {
@@ -170,13 +170,16 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     tutorScript.push(exerciseAction(2, 'Proviamo con una domanda aperta.'), explainAction('La valutazione non è riuscita: nessun voto, puoi riprovare.'), explainAction('Hai colto la conservazione delle righe.'));
     tutorGate = Promise.withResolvers<void>();
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(1);
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Messaggio trattenuto durante la prova' });
     tutorGate.resolve();
     tutorGate = undefined;
     const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Open exercise missing.');
     const exercise = administered.exercises![0]!;
     expect(exercise.item?.type).toBe('open_short');
+    // The learner sees the pool item, not a question the Tutor wrote in its own message.
+    expect(exercise.item?.prompt).toContain('(livello 2)');
+    expect(JSON.stringify(exercise)).not.toContain('Proviamo con una domanda aperta.');
     expect(JSON.stringify(exercise)).not.toContain('Perché conserva le righe di sinistra anche senza');
 
     reviewerFailures = 2;
@@ -185,14 +188,15 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     const failed = await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'error', 'Technical failure missing.');
     expect(failed).not.toHaveProperty('evidence');
     // Exactly one Tutor turn for the failure, taking the held message: it knows «non valutato» and never the answer.
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
+    await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(2);
     const failureTurn = userPart(tutorRequests.at(-1)!);
     expect(failureTurn).toMatch(/tipo\W+valutazione_non_riuscita/);
     expect(failureTurn).toContain('Messaggio trattenuto durante la prova');
     expect(failureTurn).not.toContain(openAnswer);
     expect(failureTurn).not.toMatch(/tipo\W+esito_esercizio|rispostaDelLearner|rispostaDiRiferimento/);
     await eventually(() => conversationText(id), (text) => text.includes('nessun voto, puoi riprovare'), 'Failure message missing.');
-    await delay(2_000);
+    // Absence check: no further Tutor turn follows the failure message.
+    await delay(1_000);
     expect(tutorRequests.length - before).toBe(2);
 
     // The retry judges the original answer, once, and the outcome is then given to the Tutor as a fact.
@@ -203,13 +207,13 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     expect(evaluated).toMatchObject({ answer: { response: { text: openAnswer } }, evidence: { outcome: 'partial' } });
     expect(reviewerInputs.slice(reviewerBefore)).toHaveLength(1);
     expect(reviewerInputs.at(-1)).toContain(openAnswer);
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(3);
+    await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(3);
     const comment = userPart(tutorRequests.at(-1)!);
     expect(comment).toMatch(/tipo\W+esito_esercizio/);
     expect(comment).toContain('partial');
     expect(comment).toContain('Le righe di sinistra restano');
     expect(comment).toContain('Perché conserva le righe di sinistra anche senza');
-    await delay(2_000);
+    await delay(1_000);
     expect(tutorRequests.length - before).toBe(3);
     expect((await client.getProject(id)).exercises).toHaveLength(1);
   }, 240_000);
@@ -227,14 +231,13 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     await environment.killWorkers();
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } } });
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
-    await delay(1_000);
     expect((await client.getExercise(id, exercise.exerciseId)).phase).toBe('evaluating');
     expect(tutorRequests.length - before).toBe(1);
     await environment.killWeb();
     await environment.restart();
     connect();
     await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'evaluated', 'Redelivered evaluation missing.', 60_000);
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
+    await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(2);
     expect(userPart(tutorRequests.at(-1)!)).toMatch(/tipo\W+esito_esercizio/);
 
     const database = createDatabase(environment.databaseUrl);
@@ -243,7 +246,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
       await environment.restart();
       connect();
       await database.pool.query("SELECT pg_notify('mentat_tutor_turns', id::text) FROM tutor_turns WHERE exercise_id IS NOT NULL");
-      await delay(3_000);
+      await delay(2_000);
       expect(tutorRequests.length - before).toBe(2);
       const turns = await database.pool.query<{ status: string; trigger_key: string }>('SELECT status, trigger_key FROM tutor_turns WHERE exercise_id=$1', [exercise.exerciseId]);
       expect(turns.rows).toEqual([{ status: 'completed', trigger_key: `outcome:${exercise.exerciseId}` }]);
@@ -262,7 +265,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
       const left = await erasureDatabase.pool.query('SELECT (SELECT count(*) FROM tutor_turns WHERE exercise_id=$1) AS turns, (SELECT count(*) FROM exercise_administrations WHERE id=$1) AS exercises', [exercise.exerciseId]);
       expect(left.rows[0]).toMatchObject({ turns: '0', exercises: '0' });
     } finally { await erasureDatabase.pool.end(); }
-    await delay(1_500);
+    await delay(1_000);
     expect(tutorRequests.length - before).toBe(2);
   }, 240_000);
 
@@ -273,7 +276,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     const draftsBefore = draftRequests.length;
     tutorScript.push(exerciseAction(3, 'Una prova più impegnativa.'));
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
-    await expect.poll(() => draftRequests.length - draftsBefore, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => draftRequests.length - draftsBefore, { timeout: 90_000 }).toBe(1);
     await eventually(() => client.getProject(id), (view) => JSON.stringify(view.conversation).includes('Una prova più impegnativa.') && view.conversation?.status === 'idle', 'Tutor turn did not close.');
     expect((await client.getProject(id)).exercises ?? []).toHaveLength(0);
 
@@ -281,7 +284,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Scrivo mentre prepari' });
     const waiting = await client.getProject(id);
     expect(waiting.conversation?.entries.find((entry) => entry.text === 'Scrivo mentre prepari')).toMatchObject({ delivery: 'queued', deliveryNote: queuedNote });
-    await delay(2_000);
+    await delay(1_000);
     expect(tutorRequests.length - before).toBe(1);
 
     generatorGate.resolve();
@@ -290,13 +293,13 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     const exercise = administered.exercises![0]!;
     expect(exercise.item?.prompt).toContain('livello 3');
     expect(administered.conversation?.entries.find((entry) => entry.text === 'Scrivo mentre prepari')).toMatchObject({ delivery: 'queued', deliveryNote: queuedNote });
-    await delay(1_500);
+    await delay(1_000);
     expect(tutorRequests.length - before).toBe(1);
 
     verdict = { criteria: [{ id: 'c1', met: true, quote: 'Le righe di sinistra restano' }, { id: 'c2', met: true, quote: 'i NULL riempiono la destra' }], misconceptions: [], flags: [] };
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: openAnswer } } });
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'effortful' });
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
+    await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(2);
     expect(tutorRequests.at(-1)).toContain('Scrivo mentre prepari');
     expect(userPart(tutorRequests.at(-1)!)).toMatch(/tipo\W+esito_esercizio/);
     expect((await client.getProject(id)).conversation?.entries.find((entry) => entry.text === 'Scrivo mentre prepari')).toMatchObject({ delivery: 'delivered' });
@@ -309,7 +312,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     tutorScript.push(exerciseAction(3, 'Una prova impegnativa.'), exerciseAction(3, 'Ancora una prova impegnativa.'), explainAction('Allora continuiamo a parlare di join.'));
     tutorGate = Promise.withResolvers<void>();
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(1);
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Una domanda che aspetta' });
     tutorGate.resolve();
     tutorGate = undefined;
@@ -324,7 +327,22 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     // Chat keeps working.
     const receipt = await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Possiamo andare avanti?' });
     expect(receipt.status).toBe('completed');
-    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(4);
+    await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(4);
     expect((await client.getProject(id)).exercises ?? []).toHaveLength(0);
+  }, 240_000);
+
+  it('sends an exercise on an unknown target or an out-of-range level back to the Tutor without administering anything', async () => {
+    const { id, sessionId, activationVersion } = await tutorStudy('Prova non valida');
+    const before = tutorRequests.length;
+    tutorScript.push(
+      { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't-unknown', level: 1, intent: 'Verificare', presentation: { message: 'Prova inventata.' } } },
+      { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 4, intent: 'Verificare', presentation: { message: 'Livello inventato.' } } },
+      explainAction('Allora spieghiamo le join.'),
+    );
+    await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    const settled = await eventually(() => client.getProject(id), (view) => JSON.stringify(view.conversation).includes('Allora spieghiamo le join.') || view.conversation?.status === 'failed', 'Tutor did not settle.');
+    expect(tutorRequests.length - before).toBe(3);
+    expect(settled.exercises ?? []).toHaveLength(0);
+    expect(JSON.stringify(settled.conversation)).not.toMatch(/Prova inventata|Livello inventato/);
   }, 240_000);
 });

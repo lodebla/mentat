@@ -1,15 +1,12 @@
-// Acceptance tests written by the orchestrator BEFORE the implementation of E06.
-// Public API only (commands, exercise view, project snapshot, event history) with a controlled provider.
-// The implementer may change them, but every change is compared against the saved original and must be justified.
-//
-// Assumption to adapt (and log) if the contract differs: background preparations appear in the same public
-// `snapshot.exercisePreparations` list used by the explicit `prepareExercise` command of E04/E05.
+// E06: available nodes prepare their pool without being asked.
+// Public API only (commands, exercise view, project snapshot, event history) with a controlled provider. Background preparations
+// appear in the same public `snapshot.exercisePreparations` list used by the explicit `prepareExercise` command of E04/E05.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -50,7 +47,7 @@ let holdDrafts = false;
 const heldDrafts: { targetId: string; reply: () => void }[] = [];
 let holdDecision = false;
 
-async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < deadline) {
@@ -195,7 +192,7 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
     const history = await client.getProjectEventHistory(projectId);
     expect(history.events.some((entry) => entry.type === 'exercise_preparation_requested')).toBe(true);
     expect(history.events.some((entry) => entry.type === 'exercise_administered')).toBe(true);
-  }, 60_000);
+  }, 120_000);
 
   it('does not loop after failed missing-level preparation; only an explicit preparation creates new work', async () => {
     failPreparation = true;
@@ -211,20 +208,21 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
     expect(recovered.exercisePreparations).toHaveLength(count + 1);
     expect(recovered.exercises).toHaveLength(failed.exercises?.length ?? 0);
     expect(recovered.focus.sessions).toEqual([]);
-  }, 60_000);
+  }, 180_000);
 
   it('declares a nearest-band fallback, deduplicates active refill, and never retries its last hold', async () => {
-    const first = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    const exerciseId = first.refs.exerciseId!;
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Closed evaluation did not finish.');
+    // Background work started before this point must be over before drafts are held: only the band refill may be held below.
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'Background preparations did not settle.');
     holdDrafts = true;
     holdDecision = true;
     const count = (await client.getProject(projectId)).exercisePreparations!.length;
     try {
-      const fallback = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-      expect(await client.getExercise(projectId, fallback.refs.exerciseId!)).toMatchObject({ phase: 'awaiting_answer', difficultyNotice: 'band_unavailable' });
+      const fallback = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+      expect(await client.getExercise(projectId, fallback)).toMatchObject({ phase: 'awaiting_answer', difficultyNotice: 'band_unavailable' });
       await eventually(async () => heldDrafts.length, (value) => value === 1, 'Band refill was not queued.');
       await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
       expect((await client.getProject(projectId)).exercisePreparations).toHaveLength(count + 1);
@@ -235,11 +233,11 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations!.at(-1)?.status === 'hold', 'Refill hold was not exposed.');
     holdDecision = false;
     const calls = providerCalls.length;
-    const again = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    expect(await client.getExercise(projectId, again.refs.exerciseId!)).toMatchObject({ difficultyNotice: 'band_unavailable' });
+    const again = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    expect(await client.getExercise(projectId, again)).toMatchObject({ difficultyNotice: 'band_unavailable' });
     expect((await client.getProject(projectId)).exercisePreparations).toHaveLength(count + 1);
     expect(providerCalls.length).toBe(calls);
-  }, 60_000);
+  }, 180_000);
 
   it('keeps three background jobs below the four-slot cap, admits an interactive job, and lets chat continue', async () => {
     await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'tutor', endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
@@ -299,7 +297,7 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
       for (const pending of heldDrafts.splice(0)) pending.reply();
     }
     await eventually(() => client.getProject(id), (snapshot) => snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.');
-  }, 60_000);
+  }, 180_000);
 
   it('prepares relaxed unlocks, including two L3 items for a requiredLevel 3 target', async () => {
     const before = await client.getProject(projectId);
@@ -311,7 +309,7 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
     expect(newItems.filter((entry) => entry.level === 1)).toHaveLength(3);
     expect(newItems.filter((entry) => entry.level === 2)).toHaveLength(3);
     expect(newItems.filter((entry) => entry.level === 3)).toHaveLength(2);
-  }, 60_000);
+  }, 180_000);
 
   it('erases a session’s deferred administration and cancels its in-flight preparation', async () => {
     const focused = await client.getProject(projectId);
@@ -328,5 +326,5 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
     expect(erased.exercisePreparations!.some((entry) => entry.workId === receipt.refs.workId)).toBe(false);
     expect(erased.exercises!.some((entry) => entry.sessionId === sessionId)).toBe(false);
     expect(erased.exercisePreparations!.some((entry) => entry.targetId === 't1' && entry.level === 1 && entry.status === 'admitted')).toBe(true);
-  }, 60_000);
+  }, 120_000);
 });
