@@ -99,7 +99,11 @@ export interface TestEnvironmentOptions {
     readonly from: string;
     readonly publicUrl?: string;
   };
-  /** `MENTAT_PUBLIC_URL` of web, worker and CLI (without SMTP); unset otherwise, even when the calling process has one. `smtp.publicUrl` wins for the web app. */
+  /**
+   * `MENTAT_PUBLIC_URL` of web, worker and CLI (without SMTP). Otherwise it is set to the empty string, which the product reads as unset:
+   * an inherited value or one in `apps/web/.env.local` (Next loads a dotenv value only for a variable absent from the environment) cannot
+   * change the fixture. `smtp.publicUrl` wins for the web app.
+   */
   readonly publicUrl?: string;
   /** V08: the instance's Web Push service (VAPID keys, operator contact) and the push service origins deliveries may go to. */
   readonly push?: {
@@ -195,8 +199,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   childEnvironment.MENTAT_DEPLOYMENT_MODE = options.deploymentMode ?? 'self-hosted';
   // The instances of the harness are test instances, and say so (the nightly simulated learners run only on one).
   childEnvironment.MENTAT_INSTANCE_KIND = 'test';
-  if (options.publicUrl) childEnvironment.MENTAT_PUBLIC_URL = options.publicUrl;
-  else delete childEnvironment.MENTAT_PUBLIC_URL;
+  childEnvironment.MENTAT_PUBLIC_URL = options.publicUrl ?? '';
   delete childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION;
   delete childEnvironment.MENTAT_TEST_ARTIFACT_CHECKER;
   delete childEnvironment.MENTAT_TEST_PROMPT_REVISIONS;

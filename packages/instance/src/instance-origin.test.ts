@@ -8,7 +8,10 @@ describe('the origin the server expects', () => {
       expect(describeExpectedOrigin(invalid)).toBe('Origine attesa dal server: quella della richiesta (l’host dell’intestazione Host, in http o https); '
         + 'MENTAT_PUBLIC_URL non è un indirizzo HTTP(S) e viene ignorato');
     }
-    for (const unset of [undefined, '', '   ']) expect(describeExpectedOrigin(unset)).toContain('MENTAT_PUBLIC_URL non è impostato');
+    for (const unset of [undefined, '', '   ']) {
+      expect(acceptedOrigins('mentat.example.org', unset)).toEqual(['http://mentat.example.org', 'https://mentat.example.org']);
+      expect(describeExpectedOrigin(unset)).toContain('MENTAT_PUBLIC_URL non è impostato');
+    }
     expect(describeExpectedOrigin(' https://mentat.example.org:8443/mentat/ ')).toBe('Origine attesa dal server: https://mentat.example.org:8443 (da MENTAT_PUBLIC_URL)');
   });
 

@@ -38,6 +38,7 @@ async function bootstrap(environment: TestEnvironment): Promise<void> {
   await new MentatClient({ baseUrl: environment.baseUrl! }).bootstrap({ code: await createBootstrapCode(environment), email, password, birthYear: 1990 });
 }
 
+// The harness sets MENTAT_PUBLIC_URL to the empty string for web, worker and CLI: the product must read it as unset.
 describe('without MENTAT_PUBLIC_URL, behind a proxy that drops the port from Host', () => {
   let environment: TestEnvironment;
   let browserOrigin: string;
