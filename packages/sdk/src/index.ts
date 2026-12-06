@@ -22,6 +22,10 @@ import {
   type InstanceCapabilities,
   AdminDiagnosticsSchema,
   type AdminDiagnostics,
+  AccountTimeZoneSchema,
+  type AccountTimeZone,
+  SetAccountTimeZoneRequestSchema,
+  type SetAccountTimeZoneRequest,
   ReminderPreferencesReceiptSchema,
   type ReminderPreferencesReceipt,
   ReminderPreferencesViewSchema,
@@ -1120,6 +1124,17 @@ export class MentatClient {
   /** V06: the last effective study activity and the pause measured from it. */
   async getStudyActivity(): Promise<StudyActivityView> {
     return this.request('/api/account/study-activity', { method: 'GET' }, StudyActivityViewSchema);
+  }
+
+  /** TZ: the account's IANA time zone (review plan day and reminders); null until the browser or the learner sets it. */
+  async getTimeZone(): Promise<AccountTimeZone> {
+    return this.request('/api/account/time-zone', { method: 'GET' }, AccountTimeZoneSchema);
+  }
+
+  /** TZ: sets the account's time zone; with `onlyIfUnset` (the browser's zone at first access) only while it has none. */
+  async setTimeZone(input: SetAccountTimeZoneRequest): Promise<AccountTimeZone> {
+    if (!Value.Check(SetAccountTimeZoneRequestSchema, input)) throw new TypeError('Invalid time zone request.');
+    return this.request('/api/account/time-zone', { method: 'PUT', body: JSON.stringify(input) }, AccountTimeZoneSchema);
   }
 
   /** V06: the optional review reminder, the channels offered and the state of the deliveries. */

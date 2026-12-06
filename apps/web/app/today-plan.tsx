@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ProjectSnapshot, ReviewMode, ReviewPlanView } from '@mentat/contract';
 import { returnPlanSentence } from '@mentat/engine';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { ReturnPlanEditor } from './return-plan';
 import { Icon } from './icons';
 import { DotSeparated } from './ui';
+import { BrowserTimeZoneSaved } from './time-zone-settings';
 
 interface TodayProject {
   readonly projectId: string;
@@ -148,14 +149,16 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
   // The facts of every project move the plan: its reading follows the sum of what the tab knows of them.
   const revision = [...snapshots.values()].reduce((sum, snapshot) => sum + snapshot.asOfSeq, 0);
 
-  // Readings may answer out of order: only the latest one asked for is shown, so an older plan never replaces a newer one.
+  // Readings may answer out of order: only the latest one asked for is shown, so an older plan never replaces a newer one. The first
+  // waits for the browser's zone at the account's first access (TZ), so the plan is dated in the learner's zone.
+  const zoneSaved = useContext(BrowserTimeZoneSaved);
   const latestRequest = useRef(0);
   const load = useCallback(() => {
     const request = ++latestRequest.current;
-    void client.getReviewPlan()
+    void zoneSaved.then(() => client.getReviewPlan())
       .then((next) => { if (request === latestRequest.current) { setPlan(next); setUnavailable(false); } })
       .catch(() => { if (request === latestRequest.current) setUnavailable(true); });
-  }, [client]);
+  }, [client, zoneSaved]);
   useEffect(load, [load, revision]);
   useEffect(() => {
     const visible = () => { if (document.visibilityState === 'visible') load(); };

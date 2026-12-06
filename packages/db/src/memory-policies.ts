@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {
-  buildMemoryPolicyDefinition, reconstructMemory, reviewPlanDay, sameMemoryPolicyDefinition,
+  buildMemoryPolicyDefinition, reconstructMemory, sameMemoryPolicyDefinition,
   type MemoryPolicyDefinition, type MemoryPolicyOverride, type MemorySchedulerPolicy,
 } from '@mentat/engine';
 import { appendProjectEvent } from './assessment';
 import { calculateProjectLearning, readMemoryObservations } from './learning-progress';
 import { isProjectArchived } from './object-lifecycle';
-import { ensureReviewPlanInTransaction, publishReviewPlanFacts, readCurrentReviewPlan, type ReviewPlanSettings } from './review-plan';
+import { accountPlanDay, ensureReviewPlanInTransaction, publishReviewPlanFacts, readCurrentReviewPlan, type ReviewPlanSettings } from './review-plan';
 import { accountNow } from './test-qa';
 import { readTestMode } from '../../instance/src/test-mode';
 
@@ -208,7 +208,7 @@ export async function migrateProjectMemoryPolicy(pool: Pool, input: { readonly p
     plan = { accountId: project.account_id, now: await accountNow(client, project.account_id, input.now) };
     // Only a plan of the learner's current day is regenerated; a later day is planned from the new states when it comes.
     const current = await readCurrentReviewPlan(client, plan.accountId);
-    if (current && current.planDay === reviewPlanDay(plan.now, null).planDay) {
+    if (current && current.planDay === (await accountPlanDay(client, plan.accountId, plan.now)).planDay) {
       await ensureReviewPlanInTransaction(client, { accountId: plan.accountId, now: plan.now, settings: input.settings, policyMigration: true });
     }
     await client.query('COMMIT');
