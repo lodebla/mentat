@@ -2,11 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { MentatClient } from '@mentat/sdk';
 import { CommandPalette, type PaletteNode } from './command-palette';
 import { Icon } from './icons';
 import { ThemeSwitch, type ThemeChoice } from './theme-switch';
-import { browserTimeZone } from './time-zone-settings';
+import { BrowserTimeZoneSaved, saveBrowserTimeZone } from './time-zone-settings';
 
 export interface ShellProject {
   readonly projectId: string;
@@ -64,16 +63,9 @@ export function AppShell({ account, projects: initialProjects, theme, children }
   const [shortcut, setShortcut] = useState('Ctrl K');
   // Read after hydration: the server cannot know the platform. Apple keyboards say ⌘K.
   useEffect(() => { if (/Mac|iPhone|iPad/.test(navigator.platform)) setShortcut('⌘K'); }, []);
-  // TZ: an account without a time zone takes the browser's, once and without asking. The server keeps it only while none is set, so it
-  // never replaces the learner's choice; a failed send is retried by the next page load, which still finds none. The page's content
-  // (the plan among it) waits for the answer, so the first plan of the account is dated in the learner's zone, not in UTC.
-  const [zoneSettled, setZoneSettled] = useState(account.timeZone !== null);
-  useEffect(() => {
-    if (account.timeZone !== null) return;
-    const timeZone = browserTimeZone();
-    if (!timeZone) { setZoneSettled(true); return; }
-    new MentatClient().setTimeZone({ timeZone, onlyIfUnset: true }).catch(() => undefined).finally(() => setZoneSettled(true));
-  }, [account.timeZone]);
+  // TZ: an account without a time zone takes the browser's, once and without asking (`saveBrowserTimeZone`). Sent while the shell first
+  // renders in the browser, before any child's effect, and handed to the page: what reads the plan at load waits for it.
+  const [zoneSaved] = useState(() => (account.timeZone === null && typeof window !== 'undefined' ? saveBrowserTimeZone() : Promise.resolve()));
 
   useEffect(() => {
     const onProjects = (event: Event) => setProjects((event as CustomEvent<readonly ShellProject[]>).detail);
@@ -155,7 +147,7 @@ export function AppShell({ account, projects: initialProjects, theme, children }
         </p>
       </nav>
       <div className="scrim" aria-hidden="true" onClick={close} />
-      <div className="workarea">{zoneSettled ? children : null}</div>
+      <div className="workarea"><BrowserTimeZoneSaved.Provider value={zoneSaved}>{children}</BrowserTimeZoneSaved.Provider></div>
       {paletteOpen && (
         <CommandPalette isAdmin={account.isAdmin} projects={projects} currentProjectId={pathname === '/' ? currentProjectId : null}
           nodes={pathname === '/' ? nodes : []} onClose={() => setPaletteOpen(false)} />

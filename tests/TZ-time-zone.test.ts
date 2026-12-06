@@ -123,7 +123,7 @@ describe('TZ: the review plan day follows the account time zone', () => {
     // 12:00 UTC is already 01:00 of 3 January in Auckland (UTC+13 in summer).
     const auckland = await learner('tz-plan-auckland@example.test');
     await auckland.client.setTimeZone({ timeZone: 'Pacific/Auckland' });
-    expect(await accountPlanDay(database.pool, auckland.accountId, now)).toEqual({ planDay: '2026-01-03', timeZone: 'Pacific/Auckland' });
+    expect(await accountPlanDay(database.pool, auckland.accountId, now)).toEqual({ planDay: '2026-01-03', timeZone: 'Pacific/Auckland', defaultZone: false });
     expect(await auckland.client.getReviewPlan()).toMatchObject({ planDay: '2026-01-03', timeZone: 'Pacific/Auckland' });
 
     // The Tutor's «review planned today» reads the same day: a proposal on the plan of 3 January is today's in Auckland.
@@ -136,7 +136,7 @@ describe('TZ: the review plan day follows the account time zone', () => {
        VALUES ($1, $2, $3, $4, '2026-01-03', 0, 'proposed', $5::jsonb, 45)`, [randomUUID(), auckland.accountId, projectId, plan.id, JSON.stringify(items)],
     );
     expect(await hasPlannedReview(database.pool, auckland.accountId, now)).toBe(true);
-    expect(await accountPlanDay(database.pool, utc.accountId, now)).toEqual({ planDay: '2026-01-02', timeZone: 'UTC' });
+    expect(await accountPlanDay(database.pool, utc.accountId, now)).toEqual({ planDay: '2026-01-02', timeZone: 'UTC', defaultZone: true });
   }, 120_000);
 
   it('westward across midnight: today\'s plan stays until midnight in the new zone, never a second plan for its date', async () => {

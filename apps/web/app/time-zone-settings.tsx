@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
-import { MentatApiError, type MentatClient } from '@mentat/sdk';
+import { createContext, useEffect, useState, type FormEvent } from 'react';
+import { MentatApiError, MentatClient } from '@mentat/sdk';
 import { Card, Field } from './ui';
 import { Feedback, failed, ok, type Notice } from './settings-kit';
 
@@ -13,6 +13,18 @@ export function browserTimeZone(): string | null {
     return null;
   }
 }
+
+/**
+ * TZ: settles once the browser's zone was sent to an account that had none (saved only while none is set, so never over the learner's
+ * choice); a failure settles it too, and the next page load sends it again. Whatever reads the plan when the page loads waits for it, so
+ * the account's first plan is dated in the learner's zone, not in UTC. Already settled when the account has a zone, and on the server.
+ */
+export function saveBrowserTimeZone(): Promise<void> {
+  const timeZone = browserTimeZone();
+  return timeZone ? new MentatClient().setTimeZone({ timeZone, onlyIfUnset: true }).then(() => undefined, () => undefined) : Promise.resolve();
+}
+
+export const BrowserTimeZoneSaved = createContext<Promise<void>>(Promise.resolve());
 
 /** The zones the browser knows, with the saved and the chosen one even when its list spells them otherwise (an alias, an older browser). */
 function zoneOptions(current: readonly string[]): string[] {
