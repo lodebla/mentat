@@ -31,6 +31,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium, type Browser } from '@playwright/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PROVIDER_ROLE_NAMES, type ProviderRole } from '../packages/contract/src/index';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -148,6 +149,22 @@ function expectAggregate(text: string): void {
   // `mentat capabilities --json`), con valore `{ available, reason }`: è l'unica eccezione, nessun altro valore di quelle chiavi passa.
   expect(text).not.toMatch(/"(accountId|projectId|exportId|answer|prompt|evidenceId)":|"email":(?!\{"available")/);
 }
+/** ROLES: the lines `  - <role>: …` of the «Provider» entry of `mentat status`. */
+function providerDetails(words: string): string[] {
+  const lines = words.split('\n');
+  const start = lines.findIndex((line) => line.startsWith('Provider: '));
+  const end = lines.findIndex((line, index) => index > start && !line.startsWith('  - '));
+  return lines.slice(start + 1, end).map((line) => line.slice('  - '.length));
+}
+/** ROLES: the role name each provider line starts with, checked against the contract's map. */
+function roleNamesOf(details: readonly string[]): string[] {
+  const names = new Set(Object.values(PROVIDER_ROLE_NAMES));
+  return details.map((detail) => {
+    const name = detail.slice(0, detail.indexOf(': '));
+    expect(names, `«${name}» is not a role name of the contract`).toContain(name);
+    return name;
+  });
+}
 
 describe('F25 acceptance: salute e stato operativo aggregati, classi di stato, guasti chiari e recupero', () => {
   beforeAll(async () => {
@@ -258,6 +275,9 @@ describe('F25 acceptance: salute e stato operativo aggregati, classi di stato, g
     // IPOTESI: parole dello stato nella CLI.
     expect(words).toMatch(/degradat/i);
     expect(words).toMatch(/database/i);
+    // ROLES: each provider line names its role with the contract's map (the evaluator «Reviewer»), never another word.
+    expect(roleNamesOf(providerDetails(words))).toEqual(cli.providers.map(({ role }) => PROVIDER_ROLE_NAMES[role as ProviderRole]));
+    expect(words).toContain('  - Reviewer: non configurato');
     expect((await cliOutcome(['status', '--check'])).ok).toBe(false);
 
     // Nothing individual, credentials redacted: API, CLI JSON and words.
@@ -456,6 +476,14 @@ describe('F25 acceptance: salute e stato operativo aggregati, classi di stato, g
       await environment.startWorker();
       await expect.poll(async () => { await region.getByRole('button', { name: 'Aggiorna lo stato' }).press('Enter'); return item('Worker').innerText(); }, { timeout: 60_000 }).toMatch(/attivo|in esecuzione/i);
       expectAggregate(await region.innerText());
+      // ROLES: the page names the roles with the contract's map, in the status and in the model settings of the same page.
+      const status = await apiStatus();
+      expect(roleNamesOf((await item('Provider').locator('details li').allTextContents()).map((text) => text.trim())))
+        .toEqual(status.providers.map(({ role }) => PROVIDER_ROLE_NAMES[role as ProviderRole]));
+      await page.getByTestId('admin-tab-modelli').click();
+      for (const [role, name] of Object.entries(PROVIDER_ROLE_NAMES)) {
+        await expect.poll(() => page.getByTestId(`model-role-row-${role}`).locator('.row-title').textContent(), { timeout: 60_000 }).toBe(name);
+      }
     } finally {
       await context.close();
     }

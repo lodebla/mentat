@@ -24,6 +24,7 @@ Indice per persone e agenti; `observed` indica ciò che codice e test dimostrano
 - [Storico ricercabile e domande aperte](architecture/history.md): strumenti di storico del Tutor, log paginato, domande aperte.
 - [Sviluppo](development.md): avvio, seam di test e procedure per estendere API, worker e migrazioni.
 - [Decisione: FSRS riceve solo `Good`/`Again`](decisions/fsrs-solo-good-again.md).
+- [Decisione: SQL scritto a mano, controllato contro lo schema](decisions/sql-scritto-a-mano-controllato.md): perché `pnpm sql:check` e non Drizzle.
 - [Commit della valutazione](architecture/assessment-commit.md): confine atomico di valutazione, evidenze e memoria.
 - [Review](architecture/review.md): piano del giorno, sessioni di review e rientri.
 - [Telemetria](architecture/telemetry.md): livelli, preparazione e invio.

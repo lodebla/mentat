@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Value } from '@sinclair/typebox/value';
-import { ModelConfigurationRequestSchema } from '@mentat/contract';
+import { ModelConfigurationRequestSchema, PROVIDER_ROLE_NAMES } from '@mentat/contract';
 import type {
   CredentialMetadata,
   ModelCatalog,
@@ -16,7 +16,7 @@ import type {
 import { MentatApiError, type MentatClient } from '@mentat/sdk';
 import { Icon } from '../icons';
 import { Badge, Callout, Card, Disclosure, Spinner, type Tone } from '../ui';
-import { PROVIDER_LABELS, PROVIDER_ROLE_LABELS, providerLabel } from '../provider-labels';
+import { PROVIDER_LABELS, providerLabel } from '../provider-labels';
 import { Segmented } from './segmented';
 
 type ModelProvider = ModelConfigurationRequest['provider'];
@@ -396,7 +396,7 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
       setMessage({
         role: receipt.role,
         text: refreshed
-          ? `Configurazione per ${PROVIDER_ROLE_LABELS[receipt.role]} salvata come sperimentale.`
+          ? `Configurazione per ${PROVIDER_ROLE_NAMES[receipt.role]} salvata come sperimentale.`
           : 'Configurazione salvata; non è stato possibile aggiornare l’elenco.',
       });
     } catch (error) {
@@ -470,8 +470,8 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
             const verification = latestVerification?.role === entry.role ? latestVerification : null;
             const verificationRunning = verificationId !== null && verificationRole === entry.role;
             const partnerRole = independentPartner[entry.role];
-            const partner = partnerRole ? { label: PROVIDER_ROLE_LABELS[partnerRole], configuration: configurations.find((candidate) => candidate.role === partnerRole) ?? null } : null;
-            const label = PROVIDER_ROLE_LABELS[entry.role];
+            const partner = partnerRole ? { label: PROVIDER_ROLE_NAMES[partnerRole], configuration: configurations.find((candidate) => candidate.role === partnerRole) ?? null } : null;
+            const label = PROVIDER_ROLE_NAMES[entry.role];
             return (
               <li key={entry.role} data-testid={`model-role-row-${entry.role}`} data-open={editing || verifying ? true : undefined}>
                 <div className="row-main">
@@ -615,7 +615,7 @@ function RoleEditor({
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 }) {
-  const label = PROVIDER_ROLE_LABELS[draft.role];
+  const label = PROVIDER_ROLE_NAMES[draft.role];
   const update = (patch: Partial<Draft>) => setDraft((current) => current && { ...current, ...patch });
   const accessOptions: readonly { value: AccessMode; label: string }[] = draft.provider === 'openai'
     ? [{ value: 'subscription', label: accessLabels.subscription }, { value: 'api_key', label: accessLabels.api_key }]
@@ -641,8 +641,8 @@ function RoleEditor({
         <Callout tone={sameAsPartner ? 'warning' : 'neutral'} role={sameAsPartner ? 'alert' : undefined} title={sameAsPartner ? `Stesso modello del ruolo ${partner.label}` : undefined}>
           <p>
             {sameAsPartner
-              ? `Generatore di esercizi e Solver devono usare modelli diversi: con questa scelta la preparazione degli esercizi si ferma (independent_models_required). Scegli un altro modello o un altro provider.`
-              : `Generatore di esercizi e Solver devono usare modelli diversi${partner.configuration ? `: ${partner.label} usa ${partner.configuration.model}.` : '.'}`}
+              ? `${PROVIDER_ROLE_NAMES.exercise_generator} e ${PROVIDER_ROLE_NAMES.solver} devono usare modelli diversi: con questa scelta la preparazione degli esercizi si ferma (independent_models_required). Scegli un altro modello o un altro provider.`
+              : `${PROVIDER_ROLE_NAMES.exercise_generator} e ${PROVIDER_ROLE_NAMES.solver} devono usare modelli diversi${partner.configuration ? `: ${partner.label} usa ${partner.configuration.model}.` : '.'}`}
           </p>
         </Callout>
       )}
