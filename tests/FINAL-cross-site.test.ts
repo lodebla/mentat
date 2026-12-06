@@ -85,9 +85,9 @@ describe('cross-site rule behind a proxy', () => {
   it('accepts the Origin of MENTAT_PUBLIC_URL when the proxy rewrote Host (nginx `$host` drops the port)', () => {
     const headers = { ...json, origin: 'https://mentat.example.org:8443', host: 'mentat.example.org', 'sec-fetch-site': 'same-origin' };
     expect(crossSiteRefusal('POST', '/api/auth/login', headers, 'https://mentat.example.org:8443')).toBeNull();
-    // Without MENTAT_PUBLIC_URL the same request is refused, and only the server's log says why.
+    // Without MENTAT_PUBLIC_URL the same request is refused; since ORIGIN the response names both addresses too (tests/ORIGIN-origin-mismatch.test.ts).
     const refused = crossSiteRefusal('POST', '/api/auth/login', headers, undefined);
-    expect(refused).toMatchObject({ status: 403, error: 'cross_site_request', message: 'Requests that change data must come from this instance.' });
+    expect(refused).toMatchObject({ status: 403, error: 'cross_site_request', message: expect.stringContaining('this request comes from https://mentat.example.org:8443') });
     expect(refused?.logDetail).toContain('Origin "https://mentat.example.org:8443"');
     expect(refused?.logDetail).toContain('expected http://mentat.example.org or https://mentat.example.org');
     expect(refused?.logDetail).toContain('MENTAT_PUBLIC_URL');

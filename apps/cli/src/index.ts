@@ -12,6 +12,7 @@ import { runBackupsCommand, runDumpCommand, runRestoreCommand, runUpdateCommand 
 import { instanceCapabilities } from '../../../packages/instance/src/capabilities';
 import { readBuildInfo } from '../../../packages/instance/src/build-info';
 import { readOperationalStatus } from '../../../packages/instance/src/operational-status';
+import { describeExpectedOrigin } from '../../../packages/instance/src/instance-origin';
 import { knownMigrations } from '../../../packages/db/src/migrations';
 import { describeOperationalStatus } from '@mentat/contract';
 
@@ -503,6 +504,8 @@ async function showStatus(json: boolean, check: boolean): Promise<void> {
       console.log(`${entry.label}: ${entry.summary}`);
       for (const detail of entry.details) console.log(`  - ${detail}`);
     }
+    // ORIGIN: the origin the origin check expects, from MENTAT_PUBLIC_URL (shared by app and CLI in Compose) or from each request's Host.
+    console.log(describeExpectedOrigin(process.env.MENTAT_PUBLIC_URL));
   } finally {
     await pool.end();
   }
