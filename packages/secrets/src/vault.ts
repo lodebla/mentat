@@ -457,7 +457,7 @@ export class CredentialVault {
       const validated = await this.validateKeyring(client);
       const keyring = this.requireReady(validated);
       const rows = await client.query<CredentialRow>(
-        `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext
+        `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext
          FROM secret_credentials WHERE key_id <> $1 ORDER BY linked_at, id LIMIT $2 FOR UPDATE`,
         [keyring.activeKeyId, rotationBatchSize],
       );

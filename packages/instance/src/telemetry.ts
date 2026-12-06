@@ -1,12 +1,12 @@
 import { TelemetryInformationVersion } from '../../contract/src/index';
+import { readTestMode } from './test-mode';
 
 /**
  * The version of the telemetry information text the processes run with. It changes with the text; only a test environment may
  * stand in a different text (the processes then read MENTAT_TEST_TELEMETRY_INFORMATION_VERSION), as it stands in the clock.
  */
 export function telemetryInformationVersion(environment: NodeJS.ProcessEnv = process.env): string {
-  const override = environment.MENTAT_TEST_MODE === '1' ? environment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION?.trim() : undefined;
-  return override || TelemetryInformationVersion;
+  return readTestMode(environment).telemetryInformationVersion || TelemetryInformationVersion;
 }
 
 /** The destination declared to the learners, or null: without it nothing is sent and no consent is valid. */

@@ -1,5 +1,6 @@
 import type { Tool } from '@earendil-works/pi-ai';
 import { ReviewerVerdictSchema } from '@mentat/engine';
+import { readTestMode } from '../../instance/src/test-mode';
 
 export const REVIEWER_PROMPT_VERSION = 'reviewer-prompt-v2';
 
@@ -8,8 +9,7 @@ export const REVIEWER_PROMPT_VERSION = 'reviewer-prompt-v2';
  * (MENTAT_TEST_REVIEWER_PROMPT_VERSION with MENTAT_TEST_MODE=1), as it stands in the telemetry information text.
  */
 export function reviewerPromptVersion(environment: NodeJS.ProcessEnv = process.env): string {
-  const override = environment.MENTAT_TEST_MODE === '1' ? environment.MENTAT_TEST_REVIEWER_PROMPT_VERSION?.trim() : undefined;
-  return override || REVIEWER_PROMPT_VERSION;
+  return readTestMode(environment).reviewerPromptVersion || REVIEWER_PROMPT_VERSION;
 }
 
 export const REVIEWER_VERDICT_TOOL_NAME = 'submit_verdict';

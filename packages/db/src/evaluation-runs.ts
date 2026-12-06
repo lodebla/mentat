@@ -446,7 +446,8 @@ export async function listEvaluationAttempts(pool: Pool, runId: string): Promise
   const result = await pool.query<ProviderAttemptRow>(
     `SELECT id, verification_id, work_id, cycle_id, model_config_id, attempt_number, status, attempt_class, cause,
             validation, unavailability, started_at, completed_at, duration_ms, first_token_ms, provider_status,
-            retry_after_ms, request_capabilities, error_message, raw_output, token_usage, cost_usd, cost_provenance, catalog_estimate_usd, provider_reported_usd
+            retry_after_ms, request_capabilities, error_message, raw_output, token_usage, cost_usd, cost_provenance, catalog_estimate_usd, provider_reported_usd,
+            partial_text, partial_text_at, partial_text_retracted
      FROM provider_attempts WHERE evaluation_run_id = $1 ORDER BY attempt_number`,
     [runId],
   );
@@ -519,7 +520,7 @@ export interface EvaluationProviderWait {
 
 /** Active evaluation cycles of a project currently waiting out a certain provider rejection. */
 export async function listEvaluationProviderWaits(pool: Pool, projectId: string, now: Date): Promise<readonly EvaluationProviderWait[]> {
-  const result = await pool.query<{ work_id: string; after_seq: string; retry_at: Date }>(
+  const result = await pool.query<{ work_id: string; after_seq: number; retry_at: Date }>(
     `SELECT r.work_id, w.accepted_seq AS after_seq, r.retry_at
      FROM exercise_evaluation_runs r
      JOIN exercise_administrations e ON e.id = r.exercise_id
@@ -527,7 +528,7 @@ export async function listEvaluationProviderWaits(pool: Pool, projectId: string,
      WHERE e.project_id = $1 AND r.status = 'active' AND r.retry_at > $2`,
     [projectId, now],
   );
-  return result.rows.map((row) => ({ workId: row.work_id, afterSeq: Number(row.after_seq), retryAt: row.retry_at }));
+  return result.rows.map((row) => ({ workId: row.work_id, afterSeq: row.after_seq, retryAt: row.retry_at }));
 }
 
 export async function markEvaluationAttemptsUncertain(pool: Pool | PoolClient, runId: string, now: Date): Promise<void> {
