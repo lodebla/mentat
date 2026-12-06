@@ -1,8 +1,8 @@
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { baselineOf, compareBaseline, readBaseline, writeBaseline } from './baseline';
+import { type BaselineDifference, baselineOf, compareBaseline, readBaseline, writeBaseline } from './baseline';
 import { SQL_HELPERS } from './helpers';
-import { checkFiles, inProductScope } from './run';
+import { checkFiles, inProductScope, verdict } from './run';
 import { repositoryRoot, withScratchDatabase } from './scratch';
 
 /**
@@ -46,29 +46,29 @@ try {
   for (const finding of errors) console.log(`error ${finding.file}:${finding.line} [${finding.code}] ${finding.message}`);
 
   const current = baselineOf(results);
-  let baselineProblems = 0;
+  let difference: BaselineDifference = { added: [], stale: [] };
   if (update) {
     writeBaseline(baselinePath, current);
     console.log(`\nbaseline written: ${current.reduce((sum, entry) => sum + entry.count, 0)} unchecked site(s) in ${baselinePath}`);
   } else {
-    const { added, stale } = compareBaseline(current, readBaseline(baselinePath));
+    difference = compareBaseline(current, readBaseline(baselinePath));
+    const { added, stale } = difference;
     for (const { entry, extra } of added) {
       console.log(`error ${entry.file} (${entry.scope}) [unchecked] ${extra} new unchecked site(s), ${entry.unchecked}: ${entry.reasons.join('; ')}`);
     }
     for (const { entry, gone } of stale) {
       console.log(`error ${entry.file} (${entry.scope}) [baseline] ${gone} baseline site(s) no longer unchecked (${entry.unchecked}): update the baseline`);
     }
-    baselineProblems = added.length + stale.length;
-    if (baselineProblems) console.log('Fix the new unchecked sites, or record them with `pnpm sql:check --update-baseline` in the same change.');
+    if (added.length || stale.length) console.log('Fix the new unchecked sites, or record them with `pnpm sql:check --update-baseline` in the same change.');
   }
 
   const count = (status: string) => results.filter((result) => result.sql.startsWith(status)).length;
   const rowsChecked = results.filter((result) => result.rows === 'checked' || result.rows === 'mismatch').length;
   console.log(`\nsites ${results.length}: sql checked ${count('checked')}, failed ${count('failed')}, forwarded ${count('forwarded')}, unchecked ${count('unchecked')};`
     + ` rows compared ${rowsChecked}; unchecked sites ${results.filter((result) => result.unchecked.length).length}`);
-  console.log(`blocking ${errors.length}, notes ${notes.length}, baseline differences ${baselineProblems};`
+  console.log(`blocking ${errors.length}, notes ${notes.length}, baseline differences ${difference.added.length + difference.stale.length};`
     + ` wall ${((performance.now() - started) / 1000).toFixed(1)} s, peak RSS ${Math.round(process.resourceUsage().maxRSS / 1024)} MB`);
-  process.exitCode = errors.length || baselineProblems ? 1 : 0;
+  process.exitCode = verdict(findings, difference);
 } catch (error) {
   console.error('sql:check could not run:', error);
   process.exitCode = 2;

@@ -454,7 +454,7 @@
     },
     {
       "file": "packages/sql-check/src/scratch.ts",
-      "scope": "withScratchDatabase",
+      "scope": "createScratchDatabase",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -464,7 +464,7 @@
     },
     {
       "file": "packages/sql-check/src/scratch.ts",
-      "scope": "withScratchDatabase.drop",
+      "scope": "createScratchDatabase.drop",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [

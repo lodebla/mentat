@@ -109,6 +109,25 @@ export function inventory(program: ts.Program, input: { root: string; inScope(fi
     return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
   };
 
+  // A helper can be imported or re-exported under another name: every local name that resolves to one is watched too.
+  for (const sourceFile of program.getSourceFiles()) {
+    if (sourceFile.isDeclarationFile) continue;
+    for (const statement of sourceFile.statements) {
+      const names: ts.Identifier[] = [];
+      if (ts.isImportDeclaration(statement) && statement.importClause) {
+        const clause = statement.importClause;
+        if (clause.name) names.push(clause.name);
+        if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) names.push(...clause.namedBindings.elements.map((element) => element.name));
+      } else if (ts.isExportDeclaration(statement) && statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+        names.push(...statement.exportClause.elements.map((element) => element.name));
+      }
+      for (const name of names) {
+        const symbol = symbolOf(name);
+        if (symbol && helperBySymbol.has(symbol)) helperNames.add(name.text);
+      }
+    }
+  }
+
   const isPgQuery = (symbol: ts.Symbol | undefined): boolean =>
     !!symbol?.declarations?.some((declaration) => PG_TYPINGS.test(declaration.getSourceFile().fileName) && symbol.name === 'query');
 

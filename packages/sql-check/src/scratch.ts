@@ -7,24 +7,41 @@ import { getConstructionPlans } from 'pg-boss';
 
 export const repositoryRoot = resolve(import.meta.dirname, '../../..');
 
+export interface ScratchDatabase {
+  readonly url: string;
+  drop(): Promise<void>;
+}
+
 /**
  * A throwaway database with the schema of this build: the migrations applied by `packages/db/src/migrate.ts` (the code of
  * `pnpm db:migrate`, which stops at the first failing migration) plus the `pgboss` schema, which pg-boss creates at runtime and some
- * product queries read. The database is dropped when `use` ends, fails, or the process is interrupted.
+ * product queries read. A failure while preparing it, or an interruption of the process before `drop`, drops it.
  */
-export async function withScratchDatabase<T>(repositoryRoot: string, adminUrl: string, use: (databaseUrl: string) => Promise<T>): Promise<T> {
+export async function createScratchDatabase(repositoryRoot: string, adminUrl: string): Promise<ScratchDatabase> {
   const name = `mentat_sqlcheck_${process.pid}_${randomUUID().replaceAll('-', '')}`;
   const url = new URL(adminUrl);
   url.pathname = `/${name}`;
-  const databaseUrl = url.toString();
   // Bounded: a DROP stuck behind a lock fails the run instead of hanging it.
   const admin = new Client({ connectionString: adminUrl, application_name: 'mentat-sql-check', statement_timeout: 120_000, lock_timeout: 30_000 });
   await admin.connect();
-  let created = false;
-  const drop = async () => {
-    if (!created) return;
-    created = false;
-    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+  try {
+    await admin.query(`CREATE DATABASE "${name}"`);
+  } catch (error) {
+    await admin.end();
+    throw error;
+  }
+  let dropping: Promise<void> | undefined;
+  const drop = () => {
+    dropping ??= (async () => {
+      process.off('SIGINT', interrupted);
+      process.off('SIGTERM', interrupted);
+      try {
+        await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+      } finally {
+        await admin.end();
+      }
+    })();
+    return dropping;
   };
   const interrupted = (signal: NodeJS.Signals) => {
     console.error(`sql:check interrupted (${signal}): dropping ${name}`);
@@ -33,19 +50,22 @@ export async function withScratchDatabase<T>(repositoryRoot: string, adminUrl: s
   process.once('SIGINT', interrupted);
   process.once('SIGTERM', interrupted);
   try {
-    await admin.query(`CREATE DATABASE "${name}"`);
-    created = true;
-    await migrate(repositoryRoot, databaseUrl);
-    await createPgBossSchema(databaseUrl);
-    return await use(databaseUrl);
+    await migrate(repositoryRoot, url.toString());
+    await createPgBossSchema(url.toString());
+  } catch (error) {
+    await drop();
+    throw error;
+  }
+  return { url: url.toString(), drop };
+}
+
+/** Runs `use` on a scratch database and drops it afterwards, also when `use` fails. */
+export async function withScratchDatabase<T>(repositoryRoot: string, adminUrl: string, use: (databaseUrl: string) => Promise<T>): Promise<T> {
+  const database = await createScratchDatabase(repositoryRoot, adminUrl);
+  try {
+    return await use(database.url);
   } finally {
-    process.off('SIGINT', interrupted);
-    process.off('SIGTERM', interrupted);
-    try {
-      await drop();
-    } finally {
-      await admin.end();
-    }
+    await database.drop();
   }
 }
 

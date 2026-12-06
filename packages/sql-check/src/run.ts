@@ -1,4 +1,5 @@
 import { Client } from 'pg';
+import type { BaselineDifference } from './baseline';
 import { type Catalog, readCatalog } from './catalog';
 import { checkSites, type Finding, type SiteResult } from './check';
 import type { SqlHelper } from './helpers';
@@ -12,6 +13,11 @@ import { type Describer, describer } from './transport';
  */
 export function inProductScope(file: string): boolean {
   return /^(packages|apps)\//.test(file) && !/\.(test|spec)\.tsx?$/.test(file) && !file.endsWith('.d.ts');
+}
+
+/** The exit code of a completed `pnpm sql:check`: 1 on any blocking finding or any difference from the baseline, else 0. */
+export function verdict(findings: readonly Finding[], difference: BaselineDifference): 0 | 1 {
+  return findings.some((finding) => finding.blocking) || difference.added.length > 0 || difference.stale.length > 0 ? 1 : 0;
 }
 
 export interface CheckInput {
