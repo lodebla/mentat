@@ -63,6 +63,13 @@ export function toStrictToolSchema(schema: unknown): unknown {
   return strict;
 }
 
+/** The values a schema made only of literals accepts: one `const`, or a union of them. */
+function literalsOf(schema: Record<string, unknown>): unknown[] | undefined {
+  if ('const' in schema) return [schema.const];
+  const variants = Array.isArray(schema.anyOf) ? schema.anyOf.map(record) : [];
+  return variants.length > 0 && variants.every((variant) => variant !== undefined && 'const' in variant) ? variants.map((variant) => variant?.const) : undefined;
+}
+
 /**
  * Whether a value has the shape of one variant of a union: its JSON type, its literal and, for an object, its property names
  * and literal properties. Shallow on purpose: the value still carries the nulls of strict mode.
@@ -77,9 +84,12 @@ function fits(schema: unknown, value: unknown): boolean {
   if (node.type === 'object') {
     const object = record(value);
     const properties = record(node.properties) ?? {};
+    const required = Array.isArray(node.required) ? node.required : [];
     return object !== undefined && Object.entries(object).every(([key, item]) => {
       const property = record(properties[key]);
-      return property !== undefined && (!('const' in property) || property.const === item);
+      if (property === undefined) return false;
+      if (item === null && !required.includes(key)) return true;
+      return literalsOf(property)?.includes(item) ?? true;
     });
   }
   if (node.type === 'string' || node.type === 'boolean') return typeof value === node.type;

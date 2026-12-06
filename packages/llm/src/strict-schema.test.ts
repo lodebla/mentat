@@ -90,6 +90,15 @@ describe('strict tool schemas', () => {
     expect(Value.Check(Contract, args)).toBe(false);
   });
 
+  it('reads a union by its literals when the variants have the same property names', () => {
+    const Item = Type.Union([
+      Type.Object({ type: Type.Union([Type.Literal('choice'), Type.Literal('order')]), hint: Type.Optional(Type.String()) }, { additionalProperties: false }),
+      Type.Object({ type: Type.Literal('open'), hint: Type.Union([Type.String(), Type.Null()]) }, { additionalProperties: false }),
+    ]);
+    expect(dropStrictNulls(Item, { type: 'order', hint: null })).toEqual({ type: 'order' });
+    expect(dropStrictNulls(Item, { type: 'open', hint: null })).toEqual({ type: 'open', hint: null });
+  });
+
   it('sends every tool of the Tutor, the Reviewer and the solver inside the strict subset', () => {
     const tools = [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS, REVIEWER_VERDICT_TOOL, SOLVER_FEEDBACK_TOOL];
     const violations = tools.flatMap((tool) => strictViolations(toStrictToolSchema(tool.parameters)).map((violation) => `${tool.name}: ${violation}`));
