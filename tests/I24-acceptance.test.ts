@@ -413,6 +413,14 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
       for (const text of await panel.getByRole('listitem').allTextContents()) expect(text.trim()).toMatch(/\p{L}{3,}/u);
       // Reading the page records nothing: the reading is the same afterwards.
       expect((await readingOf(projectId, from, to)).measures).toEqual(reading.measures);
+
+      // A 400 that is not the route's (a reverse proxy's HTML page) is not a date error: the generic message, and the earlier result does not stay.
+      const comparisonRoute = (url: URL) => url.pathname.endsWith('/progress-comparison');
+      await page.route(comparisonRoute, (route) => route.fulfill({ status: 400, contentType: 'text/html', body: '<html><body>Bad Request</body></html>' }));
+      await page.getByTestId(`progress-compare-${projectId}`).click();
+      await expect(comparison.getByRole('status')).toHaveText('Il confronto non è disponibile ora: riprova.');
+      await expect(differences).toHaveCount(0);
+      await page.unroute(comparisonRoute);
     } finally {
       await context.close();
     }

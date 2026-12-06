@@ -62,13 +62,12 @@ export function ProgressComparisonPanel({ projectId, topic }: { projectId: strin
     } catch (error) {
       // An earlier comparison may be of other dates: it does not stay under an error.
       setComparison(null);
-      if (error instanceof MentatApiError && error.status === 400) {
-        setStatus(error.code === 'inverted_period' ? 'Periodi non validi: ogni periodo deve iniziare prima di finire.'
-          : error.code === 'unsupported_period' ? 'Periodi non validi: un periodo può durare al più dieci anni.'
-          : 'Date non valide: scrivi ogni data come AAAA-MM-GG.');
-      } else {
-        setStatus('Il confronto non è disponibile ora: riprova.');
-      }
+      // Only the route's own period refusals guide the dates; any other answer (a proxy's HTML or empty 400 included) is the generic one.
+      const code = error instanceof MentatApiError && error.status === 400 ? error.code : null;
+      setStatus(code === 'inverted_period' ? 'Periodi non validi: ogni periodo deve iniziare prima di finire.'
+        : code === 'unsupported_period' ? 'Periodi non validi: un periodo può durare al più dieci anni.'
+        : code === 'invalid_period' ? 'Date non valide: scrivi ogni data come AAAA-MM-GG.'
+        : 'Il confronto non è disponibile ora: riprova.');
     } finally {
       setBusy(false);
     }
