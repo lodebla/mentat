@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-11-22
+lastUpdated: 2026-12-06
 knowledge:
   - intent
   - observed
@@ -34,7 +34,6 @@ sources:
   - "apps/web/app/api/telemetry/preferences/route.ts | c4399caa9fff015113e30e27e0a65a465c1309c2be23f265e49cd19e4afb3908"
   - "apps/web/src/lib/telemetry.ts | 377dee3f1b8de1c5a494f206a31948aa7c75b5ca9e4df8a0522b87ceb8d991a1"
   - "apps/web/src/lib/runtime.ts | 1face8aaf46ad948561d399f196c53bd9db6aa6a26e782113d78171b21e58fe9"
-  - "packages/db/src/schema.ts | 17b647da4c8b4cd1c0db82671eeb7808bb4d8f5013f0b817c6b1596c5ea5e18c | lines 15-99"
   - "packages/db/migrations/0004_accounts_telemetry.sql | 1fb34f4ea0339992c6962fc07dc0c14ca4455653af18d26a5c3e984dc59aa6f1"
   - "packages/contract/src/index.ts | 49892636e234a87f7933dcd6486a314ed02276d22b8e13312af5529564351703"
   - "packages/sdk/src/index.ts | 6e71c867660c3204e6c9732771855b2072bb6ea9dd54ab969b0f1fa010c868a7"
@@ -60,9 +59,8 @@ sources:
   - "apps/web/app/api/auth/password-resets/route.ts | 223189c93465f19a1fb46d9ef8fdba89487f7ad2"
   - "apps/web/app/api/admin/accounts/route.ts | 227988981eaebaa55d608ca9907d8380a74af994"
   - "apps/web/app/admin/page.tsx | ccf5d32f1995e932985b1a8fa33191a935474562"
-  - "packages/db/src/schema.ts | 2bc53895ff59fd3638bbae6d8bcc85c2034032cc"
   - "packages/db/migrations/0002_accounts_auth.sql | 7db1d0278b4031efb5f32bae444809b77ba919c7 | lines 1-24"
-  - "packages/db/src/index.ts | 9f38c8bafa6b7e1f75e3a15a8fdc6f1af7bb2735"
+  - "packages/db/src/index.ts | e16d53cda539b8fc487b7027a7adcb041424e1b2"
   - "packages/db/migrations/0003_public_event_delivery.sql | 3bdc973920f11179e5ae9119c33b703bcdb20b39"
   - "packages/contract/src/index.ts | f2523a86fb660374c53779e104efb582f7537f05"
   - "packages/contract/src/index.test.ts | 0fac152b15f5bfb6a1aee0853c379874bdc84fde"
@@ -133,7 +131,7 @@ Il comando rimuove i dati e i derivati interessati, invalida i lavori pendenti, 
 
 Per abilitare verifica e recupero email, configurare `MENTAT_SMTP_URL`, `MENTAT_SMTP_FROM` e `MENTAT_PUBLIC_URL` nell’ambiente Compose. URL e mittente SMTP devono essere configurati insieme e l’URL pubblico deve essere raggiungibile dal browser del destinatario. Bootstrap, account creati dall’amministratore e registrazione managed richiedono verifica prima del login; i link di verifica/reset sono monouso e scadono dopo 30 minuti. In `MENTAT_DEPLOYMENT_MODE=managed` SMTP e URL pubblico sono obbligatori, la registrazione è aperta e bootstrap/creazione del token iniziale sono disabilitati. Gli invii di registrazione e reset non rivelano se un’email è registrata.
 
-Le stesse variabili, passate anche al servizio `worker`, abilitano i promemoria email delle review (V06): il learner li attiva da «Account» con ora e fuso, il worker li valuta all’avvio e ogni minuto. Limiti in `config/limits.json`: `reminders.maxPerDay` (default 1), `reminders.stopAfterUnanswered` (default 3), `reminders.retryAfterFailureMinutes` (default 15, attesa dopo un invio sicuramente fallito) e `significantPauseHours` (default 48). Senza SMTP lo studio funziona e «Amministrazione» → Diagnostica dice perché i promemoria sono disattivati.
+Le stesse variabili, passate anche al servizio `worker`, abilitano i promemoria email delle review (V06): il learner li attiva da «Account» con l’ora, nel fuso orario del profilo (TZ: lo stesso del giorno del piano delle review, preso dal browser al primo accesso), il worker li valuta all’avvio e ogni minuto. Limiti in `config/limits.json`: `reminders.maxPerDay` (default 1), `reminders.stopAfterUnanswered` (default 3), `reminders.retryAfterFailureMinutes` (default 15, attesa dopo un invio sicuramente fallito) e `significantPauseHours` (default 48). Senza SMTP lo studio funziona e «Amministrazione» → Diagnostica dice perché i promemoria sono disattivati.
 
 I promemoria push (V08) non richiedono email: configurare per `web` e `worker` una coppia di chiavi VAPID P-256 in base64url (`MENTAT_PUSH_VAPID_PUBLIC_KEY`, chiave pubblica non compressa di 65 byte; `MENTAT_PUSH_VAPID_PRIVATE_KEY`, i 32 byte privati che la generano), il contatto dell’operatore `MENTAT_PUSH_SUBJECT` (`mailto:` o `https:`) e, facoltativo, `MENTAT_PUSH_ENDPOINT_ORIGINS`, origini esatte dei servizi push ammessi separate da virgole. Con la lista vuota è ammesso qualunque servizio push pubblico: ogni endpoint, alla registrazione e a ogni invio, passa comunque dai controlli di `@mentat/egress` (solo `https`, porta 443, indirizzi pubblici, nessun redirect), quindi una sottoscrizione non può far chiamare al worker un servizio interno. Le chiavi si generano per esempio con `node -e "const e=require('crypto').createECDH('prime256v1');e.generateKeys();console.log(e.getPublicKey('base64url'),e.getPrivateKey('base64url'))"`; chiavi non coerenti o un contatto non valido lasciano push spento e Diagnostica indica la variabile da correggere. Cambiare le chiavi invalida le sottoscrizioni esistenti: i servizi push rispondono 401/403, il promemoria di quel giorno risulta rifiutato in Diagnostica e i learner devono riattivare le notifiche push da «Account». Il learner concede il permesso del browser da «Account» → «Attiva le notifiche push» (serve HTTPS o `localhost`); senza configurazione l’app funziona e Diagnostica dice perché push non è disponibile.
 
@@ -255,6 +253,31 @@ pnpm test:e2e
 ### Controllo SQL (`pnpm sql:check`)
 
 `pnpm sql:check` (pacchetto `packages/sql-check`) confronta ogni chiamata `pg` di `packages/` e `apps/` con lo schema migrato. Richiede `MENTAT_TEST_DATABASE_URL`: crea un database temporaneo univoco, applica le migrazioni con `packages/db/src/migrate.ts` (si ferma alla prima che fallisce) e lo schema di pg-boss, controlla e lo elimina sempre, anche su errore o interruzione (la pulizia su SIGINT/SIGTERM è installata prima di inviare `CREATE DATABASE`). Non esegue mai l’SQL: per ogni testo invia solo Parse/Describe/Sync del protocollo esteso. Connessione, letture del catalogo e ogni Describe hanno la stessa scadenza (15 s): un server che accetta la connessione e non risponde fa fallire il comando invece di bloccarlo.
+
+```mermaid
+flowchart TD
+    A["Codice di prodotto<br/>packages/ e apps/, test esclusi"] -->|compilatore TypeScript| B["Inventario: chiamate query di pg<br/>e degli helper registrati"]
+    M["Migrazioni di prodotto<br/>e schema di pg-boss"] -->|applicati| D[("Database temporaneo<br/>su Postgres vero")]
+    B --> C{"Il testo SQL è<br/>dimostrabile dal codice?"}
+    C -->|no| U["Parte non controllata:<br/>sql, arity o rows"]
+    C -->|sì| E["Parse + Describe:<br/>Postgres analizza, non esegue"]
+    D --> E
+    E -->|"rifiuta"| X["Uscita 1"]
+    E -->|"istruzione utility, oppure<br/>più istruzioni senza parametri"| U
+    E -->|"accetta e descrive<br/>parametri e colonne"| F{"Parametri e tipo di riga<br/>confrontabili con il codice?"}
+    F -->|"sì, e non corrispondono"| X
+    F -->|"sì, e corrispondono"| OK["Controllata"]
+    F -->|"no"| U
+    U --> G{"La chiamata corrisponde<br/>a una voce di baseline.json?"}
+    G -->|sì| W["Ammessa e visibile"]
+    G -->|no| X
+    V["Voce di baseline.json<br/>senza più la sua chiamata"] --> X
+    P["Il controllo non può girare:<br/>database, migrazione, transport,<br/>registro degli helper"] --> X2["Uscita 2"]
+```
+
+Il diagramma semplifica tre cose. Le tre parti di una chiamata (testo SQL, parametri, tipo di riga) sono controllate ciascuna per conto suo: una chiamata può avere una parte in baseline e fallire su un’altra; senza `query<Riga>` la parte `rows` è `none`, non «non controllata». Dentro un helper registrato, la chiamata che usa l’argomento SQL ricevuto è `forwarded`, cioè controllata a ogni chiamante; le altre chiamate dell’helper sono trattate come tutte le altre. Le chiamate che l’inventario non riconosce (nome di metodo calcolato) e i parametri di un tipo senza regola non compaiono né negli errori né in baseline: vedi «Limiti noti». La voce di baseline corrisponde a una chiamata per file, funzione, impronta del testo, parti non controllate e numero di chiamate identiche.
+
+Perché questo controllo e non un ORM: [decisione «SQL scritto a mano, controllato contro lo schema»](decisions/sql-scritto-a-mano-controllato.md).
 
 - **Cosa blocca** (uscita 1): l’SQL che Postgres rifiuta (colonna o tabella inesistente, sintassi); un numero di segnaposto `$n` diverso dai valori dell’array dei parametri; un parametro la cui categoria TypeScript non corrisponde al tipo atteso da Postgres (ad esempio un numero per un `uuid`, una stringa per un intero); un tipo di riga (`query<Riga>`) che nomina una colonna non restituita o la dichiara di un tipo JS diverso da quello che consegnano i parser di `pg` installati (`count(*)` è `int8` e arriva come stringa; negli array conta il tipo degli elementi: `int8[]` dà stringhe, `bytea[]` Buffer). La nullabilità dal catalogo è solo una nota.
 - **Mai un falso verde**: controlla solo il testo SQL dimostrabile dal codice (letterali, template con parti letterali, `const`, unioni di letterali, funzioni con un solo `return`). Una variabile `let`/`var` o un parametro riassegnato nella sua funzione non sono mai SQL costante, anche dove TypeScript li restringe a un letterale; di una proprietà conta il tipo dichiarato, non quello ristretto. Config costruite altrove, con spread o con `submit` (pg invia ciò che `submit` invia), array dei parametri non scritti alla chiamata e tipi non supportati restano `unchecked` con il motivo.
@@ -467,7 +490,7 @@ Prima di aprire l'istanza ad altri learner: `mentat status` in stato `ready`, co
 
 ## Aggiungere una migrazione
 
-Aggiungere una migrazione SQL incrementale con prefisso numerico in `packages/db/migrations/` (il codice legge e scrive con SQL `pg`; `packages/db/src/schema.ts` è uno schema Drizzle parziale non usato dalle query e non va considerato fonte). Le migrazioni vengono applicate in ordine sotto advisory lock e registrate in `mentat_schema_migrations`; sono atomiche e non vanno riscritte dopo l’uso. Verificare `pnpm db:migrate` su un database temporaneo creato dal harness e includere la migrazione nei test API. Compose applica le migrazioni con il servizio `update` (`mentat update`) prima di avviare app e worker.
+Aggiungere una migrazione SQL incrementale con prefisso numerico in `packages/db/migrations/`. Le migrazioni sono l’unica descrizione dello schema del prodotto (la tabella `mentat_schema_migrations` la crea il migratore; lo schema delle code lo installa pg-boss): il codice legge e scrive con SQL `pg`, e `pnpm sql:check` confronta le query controllate con lo schema migrato. Una migrazione che toglie o rinomina una colonna fa fallire il controllo per le query controllate che la leggono; quelle elencate in `packages/sql-check/baseline.json` vanno riviste a mano. Le migrazioni vengono applicate in ordine sotto advisory lock e registrate in `mentat_schema_migrations`; sono atomiche e non vanno riscritte dopo l’uso. Verificare `pnpm db:migrate` su un database temporaneo creato dal harness e includere la migrazione nei test API. Compose applica le migrazioni con il servizio `update` (`mentat update`) prima di avviare app e worker.
 
 ## Verificare un provider
 

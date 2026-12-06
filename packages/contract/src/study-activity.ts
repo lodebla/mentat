@@ -41,12 +41,26 @@ export const ReminderChannelSchema = Type.Union([Type.Literal('email'), Type.Lit
 
 export const PushPermissionSchema = Type.Union([Type.Literal('default'), Type.Literal('granted'), Type.Literal('denied')]);
 
+/** TZ: `GET`/`PUT /api/account/time-zone`: the account's IANA time zone, the only one; null until the browser or the learner sets it. */
+export const AccountTimeZoneSchema = Type.Object({
+  timeZone: Type.Union([Type.String({ minLength: 1, maxLength: 64 }), Type.Null()]),
+}, { additionalProperties: false });
+
+/**
+ * TZ: `PUT /api/account/time-zone`. `onlyIfUnset` is the browser's zone sent at first access: saved only while the account has none, so it
+ * never replaces the learner's choice.
+ */
+export const SetAccountTimeZoneRequestSchema = Type.Object({
+  timeZone: Type.String({ minLength: 1, maxLength: 64 }),
+  onlyIfUnset: Type.Optional(Type.Boolean()),
+}, { additionalProperties: false });
+
 /** `GET /api/account/reminder-preferences`: the optional review reminder, off until the learner opts in. */
 export const ReminderPreferencesViewSchema = Type.Object({
   enabled: Type.Boolean(),
   channel: Type.Union([ReminderChannelSchema, Type.Null()]),
   localTime: Type.Union([LocalTime, Type.Null()]),
-  /** IANA time zone of the chosen hour; UTC until the learner sets one. */
+  /** TZ: the account's IANA time zone (`GET /api/account/time-zone`), the one of the chosen hour; UTC while the account has none. */
   timeZone: Type.String({ minLength: 1 }),
   /** The channels this instance and account can deliver now; the learner chooses exactly one of them. */
   availableChannels: Type.Array(ReminderChannelSchema),
@@ -66,6 +80,7 @@ export const SetReminderPreferencesRequestSchema = Type.Object({
   enabled: Type.Boolean(),
   channel: Type.Union([ReminderChannelSchema, Type.Null()]),
   localTime: Type.Union([LocalTime, Type.Null()]),
+  /** TZ: when sent, it becomes the account's time zone (the profile's, the same the review plan day counts in). */
   timeZone: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
 }, { additionalProperties: false });
 
@@ -174,6 +189,8 @@ export type StudyActivityKind = Static<typeof StudyActivityKindSchema>;
 export type StudyActivityRecordedData = Static<typeof StudyActivityRecordedDataSchema>;
 export type StudyActivityView = Static<typeof StudyActivityViewSchema>;
 export type ReminderChannel = Static<typeof ReminderChannelSchema>;
+export type AccountTimeZone = Static<typeof AccountTimeZoneSchema>;
+export type SetAccountTimeZoneRequest = Static<typeof SetAccountTimeZoneRequestSchema>;
 export type ReminderPreferencesView = Static<typeof ReminderPreferencesViewSchema>;
 export type ReturnPlanView = Static<typeof ReturnPlanViewSchema>;
 export type SaveReturnPlanRequest = Static<typeof SaveReturnPlanRequestSchema>;

@@ -131,12 +131,39 @@ function isTimeZone(timeZone: string): boolean {
   }
 }
 
-/** The learner's calendar day of `now`, in their zone or in UTC. */
-export function reviewPlanDay(now: Date, timeZone: string | null): { readonly planDay: string; readonly timeZone: string } {
-  const zone = timeZone !== null && isTimeZone(timeZone) ? timeZone : 'UTC';
+function calendarDay(now: Date, zone: string): string {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
   const part = (type: 'year' | 'month' | 'day') => parts.find((entry) => entry.type === type)!.value;
-  return { planDay: `${part('year')}-${part('month')}-${part('day')}`, timeZone: zone };
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+/** The day and zone of the learner's latest plan, as `reviewPlanDay` reads them. */
+export interface PublishedPlanDay {
+  readonly planDay: string;
+  readonly timeZone: string;
+}
+
+/**
+ * The learner's calendar day of `now`, in their zone (the account's, TZ) or in UTC when they have none or the runtime does not know it.
+ *
+ * TZ, a change of zone: `published` is the day and zone of the learner's latest plan. That day stays the plan day as long as it is not
+ * over in both zones, that is while it lies between the date of `now` in the plan's zone and the date of `now` in the learner's zone
+ * (both included); the zone returned is then the plan's, so a change of zone neither recomputes nor duplicates the day's plan. Then the
+ * day is the learner's date. Eastward (the new zone is ahead) the plan's day lasts until midnight in the old zone, when the new zone is
+ * already on the next date; westward (the new zone is behind) it lasts until midnight in the new zone. So the plan day never repeats or
+ * goes back to a date, and it skips one only between zones more than 24 hours apart. Without a change both zones agree and the rule is
+ * the plain calendar day; a clock set back past the plan's day gets its own date, as before.
+ */
+export function reviewPlanDay(now: Date, timeZone: string | null, published?: PublishedPlanDay | null): { readonly planDay: string; readonly timeZone: string } {
+  const zone = timeZone !== null && isTimeZone(timeZone) ? timeZone : 'UTC';
+  const planDay = calendarDay(now, zone);
+  if (published) {
+    const publishedZone = isTimeZone(published.timeZone) ? published.timeZone : 'UTC';
+    const publishedZoneDay = calendarDay(now, publishedZone);
+    const [first, last] = planDay <= publishedZoneDay ? [planDay, publishedZoneDay] : [publishedZoneDay, planDay];
+    if (first <= published.planDay && published.planDay <= last) return { planDay: published.planDay, timeZone: publishedZone };
+  }
+  return { planDay, timeZone: zone };
 }
 
 /**

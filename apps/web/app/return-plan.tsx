@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import type { ReminderChannel, ReminderPreferencesView, ReturnPlanView, SaveReturnPlanRequest } from '@mentat/contract';
 import { returnPlanSentence } from '@mentat/engine';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
-import { browserTimeZone, channelLabels } from './reminder-settings';
+import { channelLabels } from './reminder-settings';
 import { Badge, Card } from './ui';
 
 /** The two clickable examples: they fill the field, never save it. */
@@ -52,7 +52,10 @@ function failure(error: unknown, fallback: string): string {
   }
 }
 
-/** The sentence «Quando ___, faccio le review» with the learner's completion in place of the blank. */
+/**
+ * The sentence «Quando ___, faccio le review» with the learner's completion in place of the blank. Every place that writes the plan
+ * uses this field, so the notice that the sentence goes into the reminders (push and email, also on a locked screen) is said once here.
+ */
 function PlanField({ id, value, disabled, onChange, inputRef }: {
   id: string;
   value: string;
@@ -66,10 +69,12 @@ function PlanField({ id, value, disabled, onChange, inputRef }: {
       <br />
       <span aria-hidden="true">Quando </span>
       <input id={id} data-testid="return-plan-field" ref={inputRef} type="text" value={value} maxLength={MAX_LENGTH} disabled={disabled} autoComplete="off"
-        aria-describedby={`${id}-hint`} onChange={(event) => onChange(event.target.value)} />
+        aria-describedby={`${id}-hint ${id}-reminders`} onChange={(event) => onChange(event.target.value)} />
       <span aria-hidden="true">, faccio le review</span>
       <br />
       <small id={`${id}-hint`}>Completa la frase con un momento concreto della tua giornata.</small>
+      <br />
+      <small id={`${id}-reminders`}>Questa frase comparirà nei promemoria, anche a schermo bloccato.</small>
     </p>
   );
 }
@@ -186,7 +191,7 @@ export function ReturnPlanPrompt({ client, gate }: { client: MentatClient; gate:
       return;
     }
     const input: Omit<SaveReturnPlanRequest, 'commandId'> = remind && channel
-      ? { text: plan, reminder: { enabled: true, channel, localTime, timeZone: browserTimeZone() } }
+      ? { text: plan, reminder: { enabled: true, channel, localTime } }
       : { text: plan };
     setBusy(true);
     setMessage('');
