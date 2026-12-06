@@ -12,6 +12,7 @@ import { runBackupsCommand, runDumpCommand, runRestoreCommand, runUpdateCommand 
 import { instanceCapabilities } from '../../../packages/instance/src/capabilities';
 import { readBuildInfo } from '../../../packages/instance/src/build-info';
 import { readOperationalStatus } from '../../../packages/instance/src/operational-status';
+import { testModeStatus } from '../../../packages/instance/src/test-mode';
 import { knownMigrations } from '../../../packages/db/src/migrations';
 import { describeOperationalStatus } from '@mentat/contract';
 
@@ -491,6 +492,7 @@ async function showStatus(json: boolean, check: boolean): Promise<void> {
       build,
       capabilities,
       vaultStatus: () => new CredentialVault(pool).status(),
+      testMode: testModeStatus(),
     });
     if (check && status.overall !== 'ready') process.exitCode = 1;
     if (json) {

@@ -9,6 +9,7 @@ import { calculateProjectLearning, readMemoryObservations } from './learning-pro
 import { isProjectArchived } from './object-lifecycle';
 import { accountPlanDay, ensureReviewPlanInTransaction, publishReviewPlanFacts, readCurrentReviewPlan, type ReviewPlanSettings } from './review-plan';
 import { accountNow } from './test-qa';
+import { readTestMode } from '../../instance/src/test-mode';
 
 type Queryable = Pool | PoolClient;
 
@@ -34,10 +35,8 @@ function policyOf(row: PolicyRow): MemorySchedulerPolicy {
  * rating rule (`MENTAT_TEST_MEMORY_POLICY`, JSON), as a change to them would; production has one policy, the build's.
  */
 export async function buildMemoryPolicy(environment: NodeJS.ProcessEnv = process.env): Promise<MemoryPolicyDefinition> {
-  const override = environment.MENTAT_TEST_MODE === '1' && environment.MENTAT_TEST_MEMORY_POLICY
-    ? JSON.parse(environment.MENTAT_TEST_MEMORY_POLICY) as MemoryPolicyOverride
-    : {};
-  return buildMemoryPolicyDefinition(override);
+  const override = readTestMode(environment).memoryPolicy;
+  return buildMemoryPolicyDefinition(override ? JSON.parse(override) as MemoryPolicyOverride : {});
 }
 
 /** The policy registered last by `mentat update`: the one every project is migrated to. */

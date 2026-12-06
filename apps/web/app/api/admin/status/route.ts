@@ -1,4 +1,5 @@
 import { readOperationalStatus } from '../../../../../../packages/instance/src/operational-status';
+import { testModeStatus } from '../../../../../../packages/instance/src/test-mode';
 import { credentialRouteContext } from '../../../../src/lib/credentials';
 import { jsonResponse } from '../../../../src/lib/http';
 import { knownMigrationNames } from '../../../../src/lib/runtime';
@@ -18,5 +19,6 @@ export async function GET(request: Request): Promise<Response> {
     build: state.build,
     capabilities: await state.capabilities,
     vaultStatus: () => state.vault.status(),
+    testMode: testModeStatus(),
   }));
 }
