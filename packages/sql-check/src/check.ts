@@ -54,6 +54,31 @@ function tsCategories(checker: ts.TypeChecker, type: ts.Type): Set<TsCategory> {
 
 const OBJECT_LIKE: ReadonlySet<JsCategory> = new Set(['object', 'array', 'Buffer']);
 
+/**
+ * Statements Postgres analyses at Parse (`transformStmt` in `src/backend/parser/analyze.c`): queries, `DECLARE … CURSOR FOR` (its query),
+ * `EXPLAIN`, `CALL`. Every other statement is wrapped as a utility statement whose tables and columns are looked up only when it runs.
+ * Transaction control is a utility statement too, but names no table, column or type: the grammar check of Parse is all there is to check.
+ */
+const ANALYSED_AT_PARSE = new Set(['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE', 'VALUES', 'TABLE', 'WITH', 'DECLARE', 'EXPLAIN', 'CALL',
+  'BEGIN', 'START', 'COMMIT', 'END', 'ROLLBACK', 'ABORT', 'SAVEPOINT', 'RELEASE']);
+
+/** By the first keyword of the statement, after comments, blanks and opening parentheses. */
+export function analysedAtParse(text: string): boolean {
+  const keyword = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/|\()*([A-Za-z]+)/.exec(text)?.[1];
+  return keyword !== undefined && ANALYSED_AT_PARSE.has(keyword.toUpperCase());
+}
+
+/** The categories of the elements of the array types in `type`, or undefined when a part of it is not an array. */
+function elementCategories(checker: ts.TypeChecker, type: ts.Type): Set<TsCategory> | undefined {
+  const categories = new Set<TsCategory>();
+  for (const part of type.isUnion() ? type.types : [type]) {
+    if (part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)) continue;
+    if (!checker.isArrayType(part) && !checker.isTupleType(part)) return undefined;
+    for (const element of checker.getTypeArguments(part as ts.TypeReference)) tsCategories(checker, element).forEach((category) => categories.add(category));
+  }
+  return categories;
+}
+
 /** Asks Postgres about every resolved site and compares the answer with the parameters and the row type written in TypeScript. */
 export async function checkSites(sites: readonly Site[], describer: Describer, catalog: Catalog, checker: ts.TypeChecker): Promise<{ results: SiteResult[]; findings: Finding[] }> {
   const results: SiteResult[] = [];
@@ -80,6 +105,7 @@ export async function checkSites(sites: readonly Site[], describer: Describer, c
 
     let sqlFailed = false;
     let multiStatement = false;
+    let utility = false;
     let arityMismatch = false;
     let rowMismatch = false;
     let rowUnsupported: string | undefined;
@@ -87,7 +113,9 @@ export async function checkSites(sites: readonly Site[], describer: Describer, c
     for (const text of site.sql.texts) {
       const description = await describer.describe(text);
       if (description.ok) {
-        described.push({ text, ...description });
+        // Parse accepted its syntax, but Postgres has not looked at its tables and columns: nothing more to compare.
+        if (!analysedAtParse(text)) utility = true;
+        else described.push({ text, ...description });
         continue;
       }
       // `pg` sends a text without parameters as a simple query, which may hold several statements; Parse refuses them.
@@ -101,6 +129,17 @@ export async function checkSites(sites: readonly Site[], describer: Describer, c
       report('sql', `Postgres: ${description.message}${near}${site.sql.texts.length > 1 ? ` (one of ${site.sql.texts.length} variants)` : ''}`);
     }
 
+    // The rows of a helper's cursor are those of the caller's SQL, not of the statement it sends.
+    let rowSources: readonly { readonly fields: readonly DescribedField[] }[] = described;
+    if (site.sql.rowTexts && described.length) {
+      const sources: { fields: readonly DescribedField[] }[] = [];
+      for (const text of site.sql.rowTexts) {
+        const description = await describer.describe(text);
+        if (description.ok) sources.push(description);
+        else rowUnsupported ??= `the SQL of the call alone is rejected: ${description.message}`;
+      }
+      rowSources = sources;
+    }
     for (const { params } of described) {
       if (site.params.status !== 'known') break;
       if (site.params.count !== params.length) {
@@ -125,7 +164,7 @@ export async function checkSites(sites: readonly Site[], describer: Describer, c
       });
     }
 
-    for (const { fields } of described) {
+    for (const { fields } of rowSources) {
       const byName = new Map(fields.map((field) => [field.name, field]));
       const returned = fields.length ? fields.map((field) => field.name).join(', ') : 'no columns';
       if (site.row.status === 'columns') {
@@ -158,6 +197,20 @@ export async function checkSites(sites: readonly Site[], describer: Describer, c
           if (!accepted) {
             rowMismatch = true;
             report('row-type', `«${property.name}» is declared ${checker.typeToString(declared)} but ${typeName(catalog, field.dataTypeID)} arrives from pg as ${kind.category}`);
+          } else if (kind.category === 'array' && values.includes('array') && !values.includes('object')) {
+            const elements = elementCategories(checker, declared);
+            const element = kind.element;
+            // Compared only for array types whose elements do not take any value.
+            if (elements && !elements.has('any') && element?.kind !== 'json') {
+              if (!element || element.kind === 'unsupported') {
+                rowUnsupported ??= `«${property.name}»: ${element?.reason ?? 'array elements of unknown category'}`;
+              } else if (elements.has('array')) {
+                rowUnsupported ??= `«${property.name}»: nested arrays (Postgres types do not carry their dimensions)`;
+              } else if (!elements.has(element.category) && !(OBJECT_LIKE.has(element.category) && elements.has('object'))) {
+                rowMismatch = true;
+                report('row-type', `«${property.name}» is declared ${checker.typeToString(declared)} but ${typeName(catalog, field.dataTypeID)} elements arrive from pg as ${element.category}`);
+              }
+            }
           }
         }
         const nullable = field.tableID ? catalog.nullable.get(`${field.tableID}:${field.columnID}`) : undefined;
@@ -167,14 +220,22 @@ export async function checkSites(sites: readonly Site[], describer: Describer, c
       }
     }
 
-    const sql = sqlFailed ? 'failed' : multiStatement ? pending('sql', 'several statements in one text') : 'checked';
+    let sql: string;
+    if (sqlFailed) sql = 'failed';
+    else if (multiStatement) sql = pending('sql', 'several statements in one text');
+    else if (utility) {
+      unchecked.add('sql');
+      sql = 'utility (not analysed by Postgres at Parse)';
+    } else sql = 'checked';
     let arity: string;
     if (site.params.status === 'unchecked') arity = pending('arity', site.params.reason);
+    else if (utility && !sqlFailed) arity = pending('arity', 'utility statement');
     else if (!described.length) arity = sqlFailed ? 'n/a' : pending('arity', 'several statements in one text');
     else arity = arityMismatch ? 'mismatch' : 'checked';
     let rows: string;
     if (site.row.status === 'none') rows = 'none';
     else if (site.row.status === 'unchecked') rows = pending('rows', site.row.reason);
+    else if (utility && !sqlFailed) rows = pending('rows', 'utility statement');
     else if (!described.length) rows = sqlFailed ? 'n/a' : pending('rows', 'several statements in one text');
     else if (rowMismatch) rows = 'mismatch';
     else if (rowUnsupported) rows = pending('rows', rowUnsupported);

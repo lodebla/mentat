@@ -4,8 +4,24 @@
     {
       "file": "apps/cli/src/backup.ts",
       "scope": "removeRestoreLeftovers",
+      "via": "query",
+      "call": "admin.query(`DROP DATABASE IF EXISTS ${quoteIdentifier(name)} WITH (FORCE)`)",
+      "fingerprint": "1a2548291f317af8",
       "unchecked": "sql+arity",
-      "count": 3,
+      "count": 2,
+      "reasons": [
+        "SQL not known",
+        "built by a function call"
+      ]
+    },
+    {
+      "file": "apps/cli/src/backup.ts",
+      "scope": "removeRestoreLeftovers",
+      "via": "query",
+      "call": "admin.query(`ALTER DATABASE ${quoteIdentifier(replaced[0]!)} RENAME TO ${quoteIdentifier(activeName)}`)",
+      "fingerprint": "bc8bd62779df9377",
+      "unchecked": "sql+arity",
+      "count": 1,
       "reasons": [
         "SQL not known",
         "built by a function call"
@@ -14,8 +30,63 @@
     {
       "file": "apps/cli/src/backup.ts",
       "scope": "runRestoreCommand.outcome",
+      "via": "query",
+      "call": "admin.query(`DROP DATABASE ${quoteIdentifier(previousName)} WITH (FORCE)`)",
+      "fingerprint": "2218df37b74dcc7f",
       "unchecked": "sql+arity",
-      "count": 6,
+      "count": 1,
+      "reasons": [
+        "SQL not known",
+        "built by a function call"
+      ]
+    },
+    {
+      "file": "apps/cli/src/backup.ts",
+      "scope": "runRestoreCommand.outcome",
+      "via": "query",
+      "call": "admin.query(`ALTER DATABASE ${quoteIdentifier(activeName)} RENAME TO ${quoteIdentifier(previousName)}`)",
+      "fingerprint": "379e67b0b70479dd",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "SQL not known",
+        "built by a function call"
+      ]
+    },
+    {
+      "file": "apps/cli/src/backup.ts",
+      "scope": "runRestoreCommand.outcome",
+      "via": "query",
+      "call": "admin.query(`DROP DATABASE IF EXISTS ${quoteIdentifier(temporaryName)} WITH (FORCE)`)",
+      "fingerprint": "71466b3f0b55992a",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "SQL not known",
+        "built by a function call"
+      ]
+    },
+    {
+      "file": "apps/cli/src/backup.ts",
+      "scope": "runRestoreCommand.outcome",
+      "via": "query",
+      "call": "admin.query(`ALTER DATABASE ${quoteIdentifier(temporaryName)} RENAME TO ${quoteIdentifier(activeName)}`)",
+      "fingerprint": "a3c2bc9eefaee2f7",
+      "unchecked": "sql+arity",
+      "count": 2,
+      "reasons": [
+        "SQL not known",
+        "built by a function call"
+      ]
+    },
+    {
+      "file": "apps/cli/src/backup.ts",
+      "scope": "runRestoreCommand.outcome",
+      "via": "query",
+      "call": "admin.query(`CREATE DATABASE ${quoteIdentifier(temporaryName)}`)",
+      "fingerprint": "bb1d343ecd097a4f",
+      "unchecked": "sql+arity",
+      "count": 1,
       "reasons": [
         "SQL not known",
         "built by a function call"
@@ -24,6 +95,9 @@
     {
       "file": "apps/cli/src/backup.ts",
       "scope": "runRestoreCommand.outcome.interruptedCleanup",
+      "via": "query",
+      "call": "pool.query(`DROP DATABASE IF EXISTS ${quoteIdentifier(temporaryName)} WITH (FORCE)`)",
+      "fingerprint": "0dae151ad4f96421",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -34,6 +108,9 @@
     {
       "file": "apps/cli/src/models.ts",
       "scope": "verifyModel.db.executeSql",
+      "via": "query",
+      "call": "client.query(text, values)",
+      "fingerprint": "29521ddfb834ad31",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -44,6 +121,9 @@
     {
       "file": "apps/web/src/lib/model-verifications.ts",
       "scope": "approveProviderModelVerification.db.executeSql",
+      "via": "query",
+      "call": "client.query(text, values)",
+      "fingerprint": "29521ddfb834ad31",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -53,7 +133,23 @@
     },
     {
       "file": "apps/web/src/lib/runtime.ts",
+      "scope": "closeRuntime",
+      "via": "query",
+      "call": "runtime.eventListener.query('UNLISTEN mentat_project_events')",
+      "fingerprint": "1d2b8d6746678a04",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
+      "file": "apps/web/src/lib/runtime.ts",
       "scope": "enqueueWork.db.executeSql",
+      "via": "query",
+      "call": "client.query(text, values)",
+      "fingerprint": "29521ddfb834ad31",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -62,10 +158,90 @@
       ]
     },
     {
+      "file": "apps/web/src/lib/runtime.ts",
+      "scope": "startRuntime",
+      "via": "query",
+      "call": "eventListener.query('LISTEN mentat_diagnostics_invalidated')",
+      "fingerprint": "1dbbbadf50a407c5",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
+      "file": "apps/web/src/lib/runtime.ts",
+      "scope": "startRuntime",
+      "via": "query",
+      "call": "eventListener.query('LISTEN mentat_diagnostics')",
+      "fingerprint": "79a1f54634806dd0",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
+      "file": "apps/web/src/lib/runtime.ts",
+      "scope": "startRuntime",
+      "via": "query",
+      "call": "eventListener.query('LISTEN mentat_account_events')",
+      "fingerprint": "b9f33d92eb5df62c",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
+      "file": "apps/web/src/lib/runtime.ts",
+      "scope": "startRuntime",
+      "via": "query",
+      "call": "eventListener.query('LISTEN mentat_project_events')",
+      "fingerprint": "d2e1f64f2f22a6bc",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
+      "file": "apps/web/src/lib/runtime.ts",
+      "scope": "startRuntime",
+      "via": "query",
+      "call": "eventListener.query('LISTEN mentat_tutor_turns')",
+      "fingerprint": "ef384f50ffd4e8ca",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
       "file": "apps/web/src/lib/tutor-conversation.ts",
       "scope": "executeTutorTurn.invoke.onMessage",
+      "via": "query",
+      "call": "pool.query(attemptUpdate, attemptValues)",
+      "fingerprint": "3322c3ff5368cb16",
       "unchecked": "arity",
-      "count": 2,
+      "count": 1,
+      "reasons": [
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "apps/web/src/lib/tutor-conversation.ts",
+      "scope": "executeTutorTurn.invoke.onMessage",
+      "via": "query",
+      "call": "saving.query(attemptUpdate, attemptValues)",
+      "fingerprint": "6fe5031afccf9d00",
+      "unchecked": "arity",
+      "count": 1,
       "reasons": [
         "parameters not written as an array at the call"
       ]
@@ -73,6 +249,9 @@
     {
       "file": "apps/worker/src/dispatch.ts",
       "scope": "dispatchPending.db.executeSql",
+      "via": "query",
+      "call": "client.query(text, values)",
+      "fingerprint": "29521ddfb834ad31",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -83,6 +262,9 @@
     {
       "file": "apps/worker/src/exercise-evaluations.ts",
       "scope": "dispatchPendingEvaluations.db.executeSql",
+      "via": "query",
+      "call": "client.query(text, values)",
+      "fingerprint": "29521ddfb834ad31",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -93,6 +275,121 @@
     {
       "file": "apps/worker/src/provider-verifications.ts",
       "scope": "dispatchPendingProviderVerifications.db.executeSql",
+      "via": "query",
+      "call": "client.query(text, values)",
+      "fingerprint": "29521ddfb834ad31",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "function parameter",
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "apps/worker/src/repository-import.ts",
+      "scope": "processRepositoryImport",
+      "via": "query",
+      "call": "client.query('UNLISTEN repository_import_cancelled')",
+      "fingerprint": "70f420abead28274",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
+      "file": "apps/worker/src/repository-import.ts",
+      "scope": "processRepositoryImport",
+      "via": "query",
+      "call": "client.query('LISTEN repository_import_cancelled')",
+      "fingerprint": "b5727a34610162bd",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
+      "file": "packages/db/src/account-deletion.ts",
+      "scope": "expireDeletionLog",
+      "via": "query",
+      "call": "client.query(\"SET LOCAL mentat.deletion_log_expiry = 'on'\")",
+      "fingerprint": "aa75a5fae2c75ad3",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
+      "file": "packages/db/src/content-telemetry.ts",
+      "scope": "candidates",
+      "via": "query",
+      "call": "client.query<{ id: string; project_id: string; session_id: string | null; account_id: string; content_seq: string; reason: string | null; cause_note: string | …",
+      "fingerprint": "040dccc5b02b4a9e",
+      "unchecked": "arity",
+      "count": 1,
+      "reasons": [
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "packages/db/src/content-telemetry.ts",
+      "scope": "candidates",
+      "via": "query",
+      "call": "client.query<{ id: string; project_id: string; session_id: string | null; account_id: string; content_seq: string; outcome: string; criteria: unknown; item: Ex…",
+      "fingerprint": "28512445d542c664",
+      "unchecked": "arity",
+      "count": 1,
+      "reasons": [
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "packages/db/src/content-telemetry.ts",
+      "scope": "candidates",
+      "via": "query",
+      "call": "client.query<{ id: string; project_id: string; session_id: string; account_id: string; content_seq: string; type: string; goal: string; status: string; source:…",
+      "fingerprint": "422b6c628926f239",
+      "unchecked": "arity",
+      "count": 1,
+      "reasons": [
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "packages/db/src/content-telemetry.ts",
+      "scope": "candidates",
+      "via": "query",
+      "call": "client.query<{ id: string; project_id: string; session_id: string | null; account_id: string; content_seq: string; item: ExerciseItem; provenance: Record<strin…",
+      "fingerprint": "c34861f9bad16531",
+      "unchecked": "arity",
+      "count": 1,
+      "reasons": [
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "packages/db/src/content-telemetry.ts",
+      "scope": "candidates",
+      "via": "query",
+      "call": "client.query<{ id: string; project_id: string; session_id: string; account_id: string; content_seq: string; seq: number; author: 'learner' | 'tutor'; text: str…",
+      "fingerprint": "e269e8719166e5c8",
+      "unchecked": "arity",
+      "count": 1,
+      "reasons": [
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "packages/db/src/content-telemetry.ts",
+      "scope": "withdrawCopies",
+      "via": "query",
+      "call": "client.query( `UPDATE content_telemetry_copies k SET record = NULL, category = NULL WHERE k.sent_at IS NULL AND k.record IS NOT NULL AND k.attempted_at IS NOT …",
+      "fingerprint": "a3ecbcba28f01a73",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -102,28 +399,36 @@
     },
     {
       "file": "packages/db/src/content-telemetry.ts",
-      "scope": "candidates",
-      "unchecked": "arity",
-      "count": 5,
+      "scope": "withdrawCopies",
+      "via": "query",
+      "call": "client.query( `UPDATE content_telemetry_copies k SET record = NULL, category = NULL, withdrawn_at = $${parameters.length + 1}, withdrawn_reason = 'revoked' WHE…",
+      "fingerprint": "eec70f2425984e25",
+      "unchecked": "sql+arity",
+      "count": 1,
       "reasons": [
-        "parameters not written as an array at the call"
+        "numeric + in the text",
+        "spread in the parameter array"
       ]
     },
     {
       "file": "packages/db/src/content-telemetry.ts",
       "scope": "withdrawCopies",
+      "via": "query",
+      "call": "client.query(`DELETE FROM content_telemetry_copies k WHERE k.sent_at IS NULL AND k.record IS NOT NULL AND k.attempted_at IS NULL AND (${condition})`, parameter…",
+      "fingerprint": "f93b972016c4fd3a",
       "unchecked": "sql+arity",
-      "count": 3,
+      "count": 1,
       "reasons": [
         "function parameter",
-        "numeric + in the text",
-        "parameters not written as an array at the call",
-        "spread in the parameter array"
+        "parameters not written as an array at the call"
       ]
     },
     {
       "file": "packages/db/src/data-export-categories.ts",
       "scope": "rows",
+      "via": "query",
+      "call": "client.query(`CLOSE ${cursor}`)",
+      "fingerprint": "9519d09ba2b982cb",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -134,6 +439,9 @@
     {
       "file": "packages/db/src/data-export-categories.ts",
       "scope": "rows.page",
+      "via": "query",
+      "call": "client.query<T & object>(`FETCH ${PAGE} FROM ${cursor}`)",
+      "fingerprint": "9e51cb852a9ff0eb",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [
@@ -143,8 +451,37 @@
       ]
     },
     {
+      "file": "packages/db/src/deletion-register.ts",
+      "scope": "applyDeletionRegister",
+      "via": "query",
+      "call": "pool.query('ALTER TABLE project_events ENABLE TRIGGER project_events_erased_object_guard')",
+      "fingerprint": "d599b0ca315eb9b0",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
+      "file": "packages/db/src/deletion-register.ts",
+      "scope": "applyDeletionRegister",
+      "via": "query",
+      "call": "pool.query('ALTER TABLE project_events DISABLE TRIGGER project_events_erased_object_guard')",
+      "fingerprint": "e05fe2c428980aff",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
       "file": "packages/db/src/exercise-retirement.ts",
       "scope": "poolRows",
+      "via": "query",
+      "call": "client.query<PoolRow>( `SELECT work_id, item_id, target_id, target_revision, level, unlock_ordinal, final_item->>'difficultyBand' AS band FROM exercise_prepara…",
+      "fingerprint": "a7a3967cbd527210",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [
@@ -156,6 +493,9 @@
     {
       "file": "packages/db/src/memory-policies.ts",
       "scope": "readProjectMemoryPolicy.row",
+      "via": "query",
+      "call": "client.query<PolicyRow>( `SELECT ${POLICY_COLUMNS.split(', ').map((column) => `m.${column}`).join(', ')} FROM projects p JOIN memory_policies m ON m.version = …",
+      "fingerprint": "887bff085a49873e",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [
@@ -164,8 +504,37 @@
       ]
     },
     {
+      "file": "packages/db/src/memory-policies.ts",
+      "scope": "registerMemoryPolicy",
+      "via": "query",
+      "call": "client.query('LOCK TABLE memory_policies IN EXCLUSIVE MODE')",
+      "fingerprint": "317037a2809b3ebb",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
       "file": "packages/db/src/migrations.ts",
       "scope": "applyMigrations",
+      "via": "query",
+      "call": "client.query(` CREATE TABLE IF NOT EXISTS mentat_schema_migrations ( name text PRIMARY KEY, applied_at timestamptz NOT NULL ) `)",
+      "fingerprint": "3e308879314be2e8",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
+      "file": "packages/db/src/migrations.ts",
+      "scope": "applyMigrations",
+      "via": "query",
+      "call": "client.query(readFileSync(resolve(migrationDirectory, name), 'utf8'))",
+      "fingerprint": "e534f63dec5e67b0",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -176,6 +545,9 @@
     {
       "file": "packages/db/src/provider-simulations.ts",
       "scope": "listArmedProviderSimulations.rows",
+      "via": "query",
+      "call": "pool.query<{ id: string; role: 'tutor' | 'reviewer'; outcome: ProviderSimulationOutcome; remaining: number; expires_at: Date }>( `SELECT s.id, s.role, s.outcom…",
+      "fingerprint": "d71faa4cb16465d3",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [
@@ -186,6 +558,9 @@
     {
       "file": "packages/db/src/provider-simulations.ts",
       "scope": "takeProviderSimulation.taken",
+      "via": "query",
+      "call": "client.query<{ outcome: ProviderSimulationOutcome }>( `WITH taken AS ( UPDATE provider_simulations t SET remaining = t.remaining - 1, first_used_at = COALESCE(…",
+      "fingerprint": "4ec322efd947c373",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [
@@ -196,6 +571,51 @@
     {
       "file": "packages/db/src/quality-telemetry.ts",
       "scope": "readFacts",
+      "via": "query",
+      "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; choice: string }>( `SELECT e.id, e.project_id, p.account_id, e.content_seq AS s…",
+      "fingerprint": "81769db3d862d257",
+      "unchecked": "sql+arity+rows",
+      "count": 1,
+      "reasons": [
+        "SQL not known",
+        "built by a function call",
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "packages/db/src/quality-telemetry.ts",
+      "scope": "readFacts",
+      "via": "query",
+      "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; item_id: string; reason: string; target_id: string; target_revision: string; le…",
+      "fingerprint": "acde8c5194e05c9a",
+      "unchecked": "sql+arity+rows",
+      "count": 1,
+      "reasons": [
+        "SQL not known",
+        "built by a function call",
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "packages/db/src/quality-telemetry.ts",
+      "scope": "readFacts",
+      "via": "query",
+      "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; exercise_id: string; target_id: string; target_revision: string; outcome: 'pass…",
+      "fingerprint": "b113f750c85d0d82",
+      "unchecked": "sql+arity+rows",
+      "count": 1,
+      "reasons": [
+        "SQL not known",
+        "built by a function call",
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "packages/db/src/quality-telemetry.ts",
+      "scope": "readFacts",
+      "via": "query",
+      "call": "client.query<{ id: string; project_id: string | null; account_id: string; seq: string; role: string; status: string }>( unseen ? `SELECT mv.id, mv.project_id, …",
+      "fingerprint": "d40dfa3d0d1f402c",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -205,8 +625,39 @@
     {
       "file": "packages/db/src/quality-telemetry.ts",
       "scope": "readFacts",
+      "via": "query",
+      "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; fact_type: 'RelaxedUnlock' | 'TargetLearned'; fact: { reason?: string; targetId…",
+      "fingerprint": "d9d692a3ae8f918d",
       "unchecked": "sql+arity+rows",
-      "count": 6,
+      "count": 1,
+      "reasons": [
+        "SQL not known",
+        "built by a function call",
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "packages/db/src/quality-telemetry.ts",
+      "scope": "readFacts",
+      "via": "query",
+      "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; artifact_type: string; reason: string }>( `SELECT ev.id, ev.project_id, p.accou…",
+      "fingerprint": "dfe234da4c222aa8",
+      "unchecked": "sql+arity+rows",
+      "count": 1,
+      "reasons": [
+        "SQL not known",
+        "built by a function call",
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "packages/db/src/quality-telemetry.ts",
+      "scope": "readFacts",
+      "via": "query",
+      "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; target_id: string; target_revision: string } & ItemRow>( `SELECT k.event_id AS …",
+      "fingerprint": "ee0553b613be12d3",
+      "unchecked": "sql+arity+rows",
+      "count": 1,
       "reasons": [
         "SQL not known",
         "built by a function call",
@@ -216,6 +667,9 @@
     {
       "file": "packages/db/src/reference-cases.ts",
       "scope": "listReferenceSetInputs.rows",
+      "via": "query",
+      "call": "pool.query<CaseRow & { set_category: string; set_human_outcome: ExerciseScoringOutcome }>( `${CASE_SELECT.replace('FROM reference_cases rc', `, sl.category AS …",
+      "fingerprint": "6c07e90d4b457b16",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [
@@ -226,6 +680,9 @@
     {
       "file": "packages/db/src/reference-cases.ts",
       "scope": "readRows",
+      "via": "query",
+      "call": "client.query<CaseRow>(`${CASE_SELECT} WHERE ${condition} ORDER BY rc.admitted_at, rc.id`, values)",
+      "fingerprint": "979f0cebf9c53a40",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [
@@ -237,6 +694,9 @@
     {
       "file": "packages/db/src/reference-cases.ts",
       "scope": "sampleReferenceCases.added",
+      "via": "query",
+      "call": "client.query<{ id: string }>( `${classified} INSERT INTO reference_cases (id, source, account_id, project_id, exercise_id, evidence_id, sample_seed, admitted_a…",
+      "fingerprint": "bd55e92ec21988d6",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -246,6 +706,9 @@
     {
       "file": "packages/db/src/reference-cases.ts",
       "scope": "sampleReferenceCases.counts",
+      "via": "query",
+      "call": "client.query<{ reason: string; count: number }>( `${classified} SELECT reason, count(*)::int AS count FROM classified WHERE reason IS NOT NULL GROUP BY reason`…",
+      "fingerprint": "3189fede45621e7d",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -255,6 +718,9 @@
     {
       "file": "packages/db/src/repository-tools.ts",
       "scope": "createRepositoryReader.excluded.result",
+      "via": "query",
+      "call": "pool.query<{ import_report: { excluded: Excluded[] } }>(`SELECT snapshot.import_report ${scope}`, copyArgs)",
+      "fingerprint": "50a1f40dbcb7c76d",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -264,6 +730,9 @@
     {
       "file": "packages/db/src/repository-tools.ts",
       "scope": "createRepositoryReader.reader.listFiles.result",
+      "via": "query",
+      "call": "pool.query<Omit<File, 'text'>>(`SELECT f.path, f.kind, f.alias_target_path ${files} ORDER BY f.path`, copyArgs)",
+      "fingerprint": "75e3bedf7ce48646",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -273,6 +742,9 @@
     {
       "file": "packages/db/src/repository-tools.ts",
       "scope": "createRepositoryReader.reader.resolveReferences.result",
+      "via": "query",
+      "call": "pool.query<File>(`SELECT f.path, f.kind, f.alias_target_path, c.search_text AS text ${files} AND f.path=$4`, [...copyArgs, reference.path])",
+      "fingerprint": "b42c9b50e75b1028",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -282,6 +754,9 @@
     {
       "file": "packages/db/src/repository-tools.ts",
       "scope": "createRepositoryReader.reader.resolveReferences.snapshot",
+      "via": "query",
+      "call": "pool.query<{ id: string }>(`SELECT snapshot.id ${scope}`, copyArgs)",
+      "fingerprint": "aeead98fb44e89fe",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -291,6 +766,9 @@
     {
       "file": "packages/db/src/repository-tools.ts",
       "scope": "createRepositoryReader.reader.searchCode.copy",
+      "via": "query",
+      "call": "pool.query<{ path: string; line: string; lineNumber: number }>( `SELECT f.path, line.text AS line, line.number::integer AS \"lineNumber\" FROM repository_snapsho…",
+      "fingerprint": "920e19d458f508c8",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -300,6 +778,9 @@
     {
       "file": "packages/db/src/repository-tools.ts",
       "scope": "createRepositoryReader.reader.validateReference.result",
+      "via": "query",
+      "call": "pool.query<{ path: string; alias_target_path: string | null; line_count: number }>( `SELECT f.path, f.alias_target_path, cardinality(string_to_array(c.search_t…",
+      "fingerprint": "acd3081f190ad7d9",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -309,6 +790,9 @@
     {
       "file": "packages/db/src/repository-tools.ts",
       "scope": "createRepositoryReader.readFile.result",
+      "via": "query",
+      "call": "pool.query<File>(`SELECT f.path, f.kind, f.alias_target_path, c.search_text AS text ${files} AND f.path=$4`, [...copyArgs, args.path])",
+      "fingerprint": "06bfd72530a6e950",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -318,6 +802,9 @@
     {
       "file": "packages/db/src/review-plan.ts",
       "scope": "requestReentryPreparations",
+      "via": "query",
+      "call": "pool.query(mark, [...key, null, now])",
+      "fingerprint": "c11359957c2f88f5",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -327,6 +814,9 @@
     {
       "file": "packages/db/src/review-plan.ts",
       "scope": "requestReentryPreparations.ran",
+      "via": "query",
+      "call": "client.query(mark, [...key, own ? workId : null, now])",
+      "fingerprint": "e7859093baac56d8",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -336,6 +826,9 @@
     {
       "file": "packages/db/src/review-plan.ts",
       "scope": "requestReentryPreparations.ran.locked",
+      "via": "query",
+      "call": "client.query(`SELECT 1 FROM review_reentry_preparations WHERE reentry_id = $1 AND project_id = $2 AND target_id = $3 AND target_revision = $4 AND level = $5 AN…",
+      "fingerprint": "76e0ff3a7ad02fce",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -345,16 +838,22 @@
     {
       "file": "packages/db/src/targeted-erasure.ts",
       "scope": "eraseAttachmentCopies",
+      "via": "query",
+      "call": "client.query( `UPDATE ${table} SET citations = COALESCE((SELECT jsonb_agg(citation) FROM jsonb_array_elements(citations) citation WHERE COALESCE(citation#>>'{s…",
+      "fingerprint": "0554903cea5a2b6e",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
         "SQL not known",
-        "mutable or destructured variable"
+        "destructured or declared variable"
       ]
     },
     {
       "file": "packages/db/src/technical-retention.ts",
       "scope": "applyTechnicalRetention.result",
+      "via": "query",
+      "call": "pool.query( `UPDATE provider_attempts a SET raw_output = NULL, partial_text = NULL, partial_text_at = NULL, trace = NULL, error_message = NULL, request_capabil…",
+      "fingerprint": "7bf51f151b8198a1",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -365,26 +864,35 @@
     {
       "file": "packages/db/src/test-qa.ts",
       "scope": "resetTestProject",
+      "via": "query",
+      "call": "client.query(`DELETE FROM ${table} WHERE project_id = $1`, [projectId])",
+      "fingerprint": "4c7f14fad424cc32",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
         "SQL not known",
-        "mutable or destructured variable"
+        "destructured or declared variable"
       ]
     },
     {
       "file": "packages/db/src/test-qa.ts",
       "scope": "resetTestProject",
+      "via": "query",
+      "call": "client.query<{ n: string }>(`SELECT count(*) AS n FROM ${table} WHERE project_id = $1`, [projectId])",
+      "fingerprint": "89f8d4f2d6f1316d",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [
         "SQL not known",
-        "mutable or destructured variable"
+        "destructured or declared variable"
       ]
     },
     {
       "file": "packages/db/src/tester-operations.ts",
       "scope": "readAttempts.rows",
+      "via": "query",
+      "call": "client.query<AttemptRow>( `SELECT ${columns} FROM tutor_turns t JOIN provider_attempts a ON a.tutor_turn_id = t.id WHERE t.project_id = $1 UNION ALL SELECT ${c…",
+      "fingerprint": "1db24850f0065ed3",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [
@@ -395,6 +903,9 @@
     {
       "file": "packages/db/src/tutor-trace.ts",
       "scope": "readTutorTrace.outcome.attempts",
+      "via": "query",
+      "call": "client.query<AttemptRow>( `SELECT a.id, a.tutor_turn_id, a.attempt_number, a.status, a.partial_text, a.completed_at, a.trace, a.simulation_id IS NOT NULL AS si…",
+      "fingerprint": "55ff95259d451056",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [
@@ -405,8 +916,23 @@
     {
       "file": "packages/instance/src/operational-status.ts",
       "scope": "readProviders",
+      "via": "query",
+      "call": "database.query<AttemptRow>( `SELECT status, cause, unavailability, provider_status, stop_reason, completed_at FROM provider_attempts WHERE model_config_id = $1…",
+      "fingerprint": "4f2a6b015dac700d",
       "unchecked": "arity",
-      "count": 2,
+      "count": 1,
+      "reasons": [
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "packages/instance/src/operational-status.ts",
+      "scope": "readProviders",
+      "via": "query",
+      "call": "database.query<AttemptRow>( `SELECT status, cause, unavailability, provider_status, stop_reason, completed_at FROM provider_attempts WHERE model_config_id = $1…",
+      "fingerprint": "fc14adcd8c7dfb7e",
+      "unchecked": "arity",
+      "count": 1,
       "reasons": [
         "parameters not written as an array at the call"
       ]
@@ -414,6 +940,9 @@
     {
       "file": "packages/secrets/src/vault.ts",
       "scope": "CredentialVault.deleteCredential.result",
+      "via": "query",
+      "call": "client.query<CredentialRow>( `DELETE FROM secret_credentials WHERE ${where} RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, con…",
+      "fingerprint": "1d29895c4791e20f",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [
@@ -425,17 +954,23 @@
     {
       "file": "packages/secrets/src/vault.ts",
       "scope": "CredentialVault.readSecret.result",
+      "via": "query",
+      "call": "client.query<CredentialRow>( `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext FROM secret…",
+      "fingerprint": "06d1a7620685c941",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [
         "SQL not known",
-        "mutable or destructured variable",
+        "mutable variable",
         "parameters not written as an array at the call"
       ]
     },
     {
       "file": "packages/secrets/src/vault.ts",
       "scope": "CredentialVault.store.operation.saved",
+      "via": "query",
+      "call": "client.query<CredentialRow>( `INSERT INTO secret_credentials (id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_fo…",
+      "fingerprint": "cb4ee4ff5d0631a8",
       "unchecked": "arity",
       "count": 1,
       "reasons": [
@@ -445,6 +980,9 @@
     {
       "file": "packages/sql-check/src/scratch.ts",
       "scope": "createPgBossSchema",
+      "via": "query",
+      "call": "client.query(getConstructionPlans('pgboss'))",
+      "fingerprint": "b4ff1701478c3e34",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -455,6 +993,9 @@
     {
       "file": "packages/sql-check/src/scratch.ts",
       "scope": "createScratchDatabase",
+      "via": "query",
+      "call": "admin.query(`CREATE DATABASE \"${name}\"`)",
+      "fingerprint": "d40eeeaec6a9f4c7",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -465,6 +1006,9 @@
     {
       "file": "packages/sql-check/src/scratch.ts",
       "scope": "createScratchDatabase.drop",
+      "via": "query",
+      "call": "admin.query(`DROP DATABASE IF EXISTS \"${name}\" WITH (FORCE)`)",
+      "fingerprint": "bf15e126da5582e1",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -475,6 +1019,9 @@
     {
       "file": "packages/testing/src/index.ts",
       "scope": "createTestEnvironment",
+      "via": "query",
+      "call": "adminPool.query(`CREATE DATABASE \"${databaseName}\"`)",
+      "fingerprint": "60765c177398fbae",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -485,6 +1032,9 @@
     {
       "file": "packages/testing/src/index.ts",
       "scope": "createTestEnvironment.cleanup",
+      "via": "query",
+      "call": "adminPool.query(`DROP DATABASE IF EXISTS \"${databaseName}\" WITH (FORCE)`)",
+      "fingerprint": "e662f7ce19d39b1a",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [
@@ -495,6 +1045,9 @@
     {
       "file": "packages/testing/src/return-plan.ts",
       "scope": "answerReturnPlanForNewAccounts",
+      "via": "query",
+      "call": "pool.query(` CREATE FUNCTION e2e_decline_return_plan() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO learner_return_plans (account_id, decision, upd…",
+      "fingerprint": "ec2c909d2fac61fd",
       "unchecked": "sql+arity",
       "count": 1,
       "reasons": [

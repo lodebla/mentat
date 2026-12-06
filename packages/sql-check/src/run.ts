@@ -29,19 +29,22 @@ export interface CheckInput {
   readonly inScope?: (file: string) => boolean;
   /** A database with the migrated schema; only Parse/Describe and two catalog reads reach it. */
   readonly databaseUrl: string;
+  /** For the connection, each catalog read and each Parse/Describe; 15 s by default. */
   readonly deadlineMs?: number;
 }
 
 export async function checkFiles(input: CheckInput): Promise<{ results: SiteResult[]; findings: Finding[] }> {
   const program = createProgram(input);
   const sites = inventory(program, { root: input.root, inScope: input.inScope ?? inProductScope, helpers: input.helpers });
-  const client = new Client({ connectionString: input.databaseUrl, application_name: 'mentat-sql-check' });
+  const deadlineMs = input.deadlineMs ?? 15_000;
+  // A server that accepts TCP and never answers must fail the run, not hang it: the connection and the catalog reads are bounded too.
+  const client = new Client({ connectionString: input.databaseUrl, application_name: 'mentat-sql-check', connectionTimeoutMillis: deadlineMs, query_timeout: deadlineMs });
   await client.connect();
   let catalog: Catalog;
   let wire: Describer;
   try {
     catalog = await readCatalog(client);
-    wire = describer(client, input.deadlineMs ?? 15_000);
+    wire = describer(client, deadlineMs);
   } catch (error) {
     await client.end();
     throw error;

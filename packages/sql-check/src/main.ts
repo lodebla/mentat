@@ -54,17 +54,17 @@ try {
     difference = compareBaseline(current, readBaseline(baselinePath));
     const { added, stale } = difference;
     for (const { entry, extra } of added) {
-      console.log(`error ${entry.file} (${entry.scope}) [unchecked] ${extra} new unchecked site(s), ${entry.unchecked}: ${entry.reasons.join('; ')}`);
+      console.log(`error ${entry.file} (${entry.scope}) [unchecked] ${extra} new unchecked site(s) ${entry.call} — ${entry.unchecked}: ${entry.reasons.join('; ')}`);
     }
     for (const { entry, gone } of stale) {
-      console.log(`error ${entry.file} (${entry.scope}) [baseline] ${gone} baseline site(s) no longer unchecked (${entry.unchecked}): update the baseline`);
+      console.log(`error ${entry.file} (${entry.scope}) [baseline] ${gone} baseline site(s) no longer found unchecked: ${entry.call} (${entry.unchecked}); update the baseline`);
     }
     if (added.length || stale.length) console.log('Fix the new unchecked sites, or record them with `pnpm sql:check --update-baseline` in the same change.');
   }
 
   const count = (status: string) => results.filter((result) => result.sql.startsWith(status)).length;
   const rowsChecked = results.filter((result) => result.rows === 'checked' || result.rows === 'mismatch').length;
-  console.log(`\nsites ${results.length}: sql checked ${count('checked')}, failed ${count('failed')}, forwarded ${count('forwarded')}, unchecked ${count('unchecked')};`
+  console.log(`\nsites ${results.length}: sql checked ${count('checked')}, failed ${count('failed')}, utility ${count('utility')}, forwarded ${count('forwarded')}, unchecked ${count('unchecked')};`
     + ` rows compared ${rowsChecked}; unchecked sites ${results.filter((result) => result.unchecked.length).length}`);
   console.log(`blocking ${errors.length}, notes ${notes.length}, baseline differences ${difference.added.length + difference.stale.length};`
     + ` wall ${((performance.now() - started) / 1000).toFixed(1)} s, peak RSS ${Math.round(process.resourceUsage().maxRSS / 1024)} MB`);

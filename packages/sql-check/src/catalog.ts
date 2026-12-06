@@ -24,6 +24,8 @@ export interface PgType {
   /** `typcategory`: A array, B boolean, D date/time, E enum, N numeric, S string, T timespan, U user-defined… */
   readonly category: string;
   readonly base: number;
+  /** `typelem` of an array type. */
+  readonly element: number;
 }
 
 export interface Catalog {
@@ -33,8 +35,10 @@ export interface Catalog {
 }
 
 export async function readCatalog(client: Client): Promise<Catalog> {
-  const types = await client.query<{ oid: number; name: string; kind: string; category: string; base: number }>(
-    'SELECT oid::int AS oid, typname::text AS name, typtype::text AS kind, typcategory::text AS category, typbasetype::int AS base FROM pg_type',
+  const types = await client.query<{ oid: number; name: string; kind: string; category: string; base: number; element: number }>(
+    `SELECT oid::int AS oid, typname::text AS name, typtype::text AS kind, typcategory::text AS category, typbasetype::int AS base,
+            typelem::int AS element
+     FROM pg_type`,
   );
   const columns = await client.query<{ relid: number; attnum: number; not_null: boolean }>(
     `SELECT a.attrelid::int AS relid, a.attnum::int AS attnum, a.attnotnull AS not_null
@@ -61,14 +65,10 @@ export function typeName(catalog: Catalog, oid: number): string {
   return catalog.types.get(oid)?.name ?? `oid ${oid}`;
 }
 
-/** Sample text values for the types the installed `pg` parses; the parser's output on them is the category. */
+/** Sample text values for the scalar types the installed `pg` parses; the parser's output on them is the category. */
 const PARSER_SAMPLES: Readonly<Record<number, string>> = {
   16: 't', 17: '\\x00', 20: '1', 21: '1', 23: '1', 26: '1', 700: '1.5', 701: '1.5',
   600: '(1,2)', 718: '<(1,2),3>', 1082: '2026-01-02', 1114: '2026-01-02 03:04:05', 1184: '2026-01-02 03:04:05+00', 1186: '1 day',
-  // Arrays.
-  199: '{}', 651: '{}', 791: '{}', 1000: '{}', 1001: '{}', 1005: '{}', 1007: '{}', 1008: '{}', 1009: '{}', 1014: '{}', 1015: '{}',
-  1016: '{}', 1017: '{}', 1021: '{}', 1022: '{}', 1028: '{}', 1040: '{}', 1041: '{}', 1115: '{}', 1182: '{}', 1183: '{}', 1185: '{}',
-  1187: '{}', 1231: '{}', 1270: '{}', 2951: '{}', 3807: '{}', 3907: '{}',
 };
 
 const JSON_TYPES: Readonly<Record<string, true>> = { json: true, jsonb: true };
@@ -89,7 +89,8 @@ function categoryOf(value: unknown): JsCategory | undefined {
 }
 
 export type ResultKind =
-  | { readonly kind: 'value'; readonly category: JsCategory }
+  /** `element`: for an array, what its parser makes of each element. */
+  | { readonly kind: 'value'; readonly category: JsCategory; readonly element?: ResultKind }
   /** json/jsonb: `JSON.parse` can give any JS value, so the declared type is not compared. */
   | { readonly kind: 'json' }
   | { readonly kind: 'unsupported'; readonly reason: string };
@@ -97,18 +98,33 @@ export type ResultKind =
 /** What a column of type `oid` becomes in JS, by the parser of the installed `pg`. */
 export function resultKind(catalog: Catalog, oid: number): ResultKind {
   const base = baseOf(catalog, oid);
-  if (JSON_TYPES[catalog.types.get(base)?.name ?? '']) return { kind: 'json' };
+  const type = catalog.types.get(base);
+  if (JSON_TYPES[type?.name ?? '']) return { kind: 'json' };
   const parser = pg.types.getTypeParser(base, 'text');
   if (parser === noParse) return { kind: 'value', category: 'string' };
+  if (type?.category === 'A' && type.element) return arrayKind(catalog, base, type.element, parser);
   const sample = PARSER_SAMPLES[base];
   if (sample === undefined) return { kind: 'unsupported', reason: `pg parses ${typeName(catalog, base)} with a parser the checker has no sample for` };
   const category = categoryOf(parser(sample));
   return category ? { kind: 'value', category } : { kind: 'unsupported', reason: `pg parses ${typeName(catalog, base)} into an unclassified value` };
 }
 
-/** The OIDs of the installed `pg` that have their own text parser (for the compatibility test). */
-export function parsedTypeOids(catalog: Catalog): number[] {
-  return [...catalog.types.keys()].filter((oid) => pg.types.getTypeParser(oid, 'text') !== noParse);
+/** An array parsed by `pg`: its element category from the array parser applied to a one-element array of the element's sample. */
+function arrayKind(catalog: Catalog, oid: number, elementOid: number, parser: (text: string) => unknown): ResultKind {
+  const elementBase = baseOf(catalog, elementOid);
+  if (JSON_TYPES[catalog.types.get(elementBase)?.name ?? '']) return { kind: 'value', category: 'array', element: { kind: 'json' } };
+  const sample = PARSER_SAMPLES[elementBase] ?? (pg.types.getTypeParser(elementBase, 'text') === noParse ? 'a' : undefined);
+  const unsupported = (reason: string): ResultKind => ({ kind: 'value', category: 'array', element: { kind: 'unsupported', reason } });
+  if (sample === undefined) return unsupported(`pg parses the elements of ${typeName(catalog, oid)} with a parser the checker has no sample for`);
+  let parsed: unknown;
+  try {
+    parsed = parser(`{"${sample.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"}`);
+  } catch {
+    return unsupported(`pg could not parse a sample of ${typeName(catalog, oid)}`);
+  }
+  const category = Array.isArray(parsed) && parsed.length === 1 ? categoryOf(parsed[0]) : undefined;
+  if (!Array.isArray(parsed)) return { kind: 'unsupported', reason: `pg parses ${typeName(catalog, oid)} into a non-array value` };
+  return category ? { kind: 'value', category: 'array', element: { kind: 'value', category } } : unsupported(`pg parses the elements of ${typeName(catalog, oid)} into unclassified values`);
 }
 
 export type ParamRule =

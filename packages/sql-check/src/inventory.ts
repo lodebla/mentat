@@ -17,7 +17,8 @@ import type { SqlHelper } from './helpers';
  */
 
 export type SqlSpec =
-  | { readonly status: 'resolved'; readonly texts: readonly string[] }
+  /** `rowTexts`: the SQL whose columns are the rows, when it is not the statement sent (a helper's cursor yields its argument's rows). */
+  | { readonly status: 'resolved'; readonly texts: readonly string[]; readonly rowTexts?: readonly string[] }
   /** Inside a registered helper: the SQL is its SQL parameter, checked at each caller. */
   | { readonly status: 'forwarded'; readonly helper: string }
   | { readonly status: 'unchecked'; readonly reason: string };
@@ -78,6 +79,8 @@ export function createProgram({ root, files, overrides }: ProgramInput): ts.Prog
 const MAX_VARIANTS = 64;
 const MAX_DEPTH = 24;
 const PG_TYPINGS = /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?@types[\\/]pg[\\/]/;
+/** Where a helper's SQL parameter goes in the text it sends; no source text contains it. */
+const CALLER_SQL = '\u0000caller SQL\u0000';
 
 class Unresolved {
   constructor(readonly reason: string) {}
@@ -88,6 +91,7 @@ export function inventory(program: ts.Program, input: { root: string; inScope(fi
   const helperBySymbol = new Map<ts.Symbol, SqlHelper>();
   const forwardedBy = new Map<ts.Symbol, string>();
   const helperNames = new Set(input.helpers.map((helper) => helper.name));
+  const declarations = new Map<SqlHelper, { function: ts.FunctionLikeDeclaration; sql: ts.Symbol; identifiers: ReadonlyMap<ts.Symbol, string> }>();
 
   for (const helper of input.helpers) {
     const sourceFile = program.getSourceFile(resolve(input.root, helper.file));
@@ -100,8 +104,16 @@ export function inventory(program: ts.Program, input: { root: string; inScope(fi
     const symbol = checker.getSymbolAtLocation(declaration.name);
     const parameterSymbol = checker.getSymbolAtLocation(sqlParameter.name);
     if (!symbol || !parameterSymbol) throw new HelperRegistryError(`${helper.file}: no symbol for ${helper.name}`);
+    const identifiers = new Map<ts.Symbol, string>();
+    for (const [name, value] of Object.entries(helper.identifiers ?? {})) {
+      const variable = constInside(declaration.function, name);
+      const variableSymbol = variable && checker.getSymbolAtLocation(variable);
+      if (!variableSymbol) throw new HelperRegistryError(`${helper.file}: ${helper.name} declares no const ${name} for its identifiers`);
+      identifiers.set(variableSymbol, value);
+    }
     helperBySymbol.set(symbol, helper);
     forwardedBy.set(parameterSymbol, helper.name);
+    declarations.set(helper, { function: declaration.function, sql: parameterSymbol, identifiers });
   }
 
   const symbolOf = (node: ts.Node): ts.Symbol | undefined => {
@@ -131,16 +143,18 @@ export function inventory(program: ts.Program, input: { root: string; inScope(fi
   const isPgQuery = (symbol: ts.Symbol | undefined): boolean =>
     !!symbol?.declarations?.some((declaration) => PG_TYPINGS.test(declaration.getSourceFile().fileName) && symbol.name === 'query');
 
-  const literalValues = (node: ts.Node): string[] | undefined => {
-    const type = checker.getTypeAtLocation(node);
-    const parts = type.isUnion() ? type.types : [type];
-    const values: string[] = [];
-    for (const part of parts) {
-      if (part.isStringLiteral()) values.push(part.value);
-      else if (part.isNumberLiteral()) values.push(String(part.value));
-      else return undefined;
-    }
-    return values.length ? values : undefined;
+  const literalValues = (node: ts.Node): string[] | undefined => literalsOf(checker.getTypeAtLocation(node));
+
+  const assignedParameters = new Map<ts.Symbol, boolean>();
+  /** Whether `symbol` (a parameter) is the target of an assignment anywhere in `scope`, nested functions included. */
+  const isAssignedIn = (symbol: ts.Symbol, scope: ts.Node): boolean => {
+    const known = assignedParameters.get(symbol);
+    if (known !== undefined) return known;
+    const visit = (node: ts.Node): boolean =>
+      (ts.isIdentifier(node) && isAssignmentTarget(node) && checker.getSymbolAtLocation(node) === symbol) || !!ts.forEachChild(node, visit);
+    const assigned = visit(scope);
+    assignedParameters.set(symbol, assigned);
+    return assigned;
   };
 
   const forwardedHelper = (node: ts.Node): string | undefined => {
@@ -185,20 +199,29 @@ export function inventory(program: ts.Program, input: { root: string; inScope(fi
       const bound = env.get(symbol);
       if (bound) return bound;
       const declaration = symbol.valueDeclaration;
-      if (declaration && ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) && declaration.initializer
-        && ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) {
+      // A reassignable binding may hold another value by the time pg sends it, whatever TypeScript narrowed it to here.
+      if (declaration && (ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration))
+        && !(ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const)) {
+        throw new Unresolved('mutable variable');
+      }
+      if (declaration && ts.isParameter(declaration) && isAssignedIn(symbol, declaration.parent)) throw new Unresolved('parameter assigned in its function');
+      if (declaration && ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) && declaration.initializer) {
         return next(declaration.initializer, new Map());
       }
       const literal = literalValues(node);
       if (literal) return literal;
       if (declaration && ts.isParameter(declaration)) throw new Unresolved('function parameter');
-      if (declaration && ts.isVariableDeclaration(declaration)) throw new Unresolved('mutable or destructured variable');
+      if (declaration && (ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration))) throw new Unresolved('destructured or declared variable');
       throw new Unresolved('value not proven constant');
     }
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const constant = checker.getConstantValue(node);
       if (constant !== undefined) return [String(constant)];
-      return literalValues(node) ?? unresolved('property not proven constant');
+      // The declared type of the property, not the narrowed one: an assignment elsewhere may have changed it since the narrowing.
+      const name = propertyName(node);
+      const property = name === undefined ? undefined : checker.getPropertyOfType(checker.getTypeAtLocation(node.expression), name);
+      const values = property ? literalsOf(checker.getTypeOfSymbol(property)) : name === undefined ? literalValues(node) : undefined;
+      return values ?? unresolved('property not proven constant');
     }
     if (ts.isCallExpression(node)) {
       const inlined = inline(node, env, depth);
@@ -309,6 +332,7 @@ export function inventory(program: ts.Program, input: { root: string; inScope(fi
       }
       properties.set(name, value);
     }
+    if (properties.has('submit')) return { sql: unchecked('submittable (cursor or stream)'), params: unchecked('submittable (cursor or stream)'), row: unchecked('submittable (cursor or stream)') };
     const row = properties.has('rowMode') ? unchecked('rowMode set in the config')
       : properties.has('types') ? unchecked('custom type parsers in the config') : pgRow(call);
     return { sql: sqlOf(properties.get('text')), params: paramsOf(values ?? properties.get('values')), row };
@@ -323,7 +347,98 @@ export function inventory(program: ts.Program, input: { root: string; inScope(fi
       const node = call.typeArguments?.[helper.row.typeArgument];
       row = node ? rowOf(checker.getTypeFromTypeNode(node)) : unchecked('row type argument not written');
     }
-    return { sql: sqlOf(call.arguments[helper.sql]), params, row };
+    const sql = sqlOf(call.arguments[helper.sql]);
+    if (sql.status !== 'resolved') return { sql, params, row };
+    const wrapping = wrappingOf(helper);
+    if ('reason' in wrapping) return { sql: unchecked(wrapping.reason), params, row };
+    try {
+      const statements = [...new Set(compose(sql.texts, wrapping.texts))];
+      return { sql: { status: 'resolved', texts: statements, rowTexts: helper.rowsFrom === 'argument' ? sql.texts : undefined }, params, row };
+    } catch (error) {
+      if (error instanceof Unresolved) return { sql: unchecked(error.reason), params, row };
+      throw error;
+    }
+  };
+
+  /** The SQL argument of a call that sends SQL: a `pg` query call (its text, also in a config literal) or a registered helper call. */
+  const sentSqlOf = (call: ts.CallExpression): { readonly expression: ts.Expression; readonly helper?: SqlHelper } | undefined => {
+    const callee = skipOuter(call.expression);
+    if ((ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) && propertyName(callee) === 'query') {
+      if (!isPgQuery(checker.getSymbolAtLocation(ts.isPropertyAccessExpression(callee) ? callee.name : callee.argumentExpression))) return undefined;
+      const first = call.arguments[0] && skipOuter(call.arguments[0]);
+      if (!first || !ts.isObjectLiteralExpression(first)) return first ? { expression: first } : undefined;
+      const text = first.properties.find((property) => ts.isPropertyAssignment(property) && propertyKey(property.name) === 'text');
+      return text && ts.isPropertyAssignment(text) ? { expression: text.initializer } : undefined;
+    }
+    const name = ts.isIdentifier(callee) ? callee : ts.isPropertyAccessExpression(callee) ? callee.name : undefined;
+    const helper = name && helperNames.has(name.text) ? helperBySymbol.get(symbolOf(name)!) : undefined;
+    const argument = helper && call.arguments[helper.sql];
+    return helper && argument ? { expression: argument, helper } : undefined;
+  };
+
+  type Wrapping = { readonly texts: readonly string[] } | { readonly reason: string };
+  const wrappings = new Map<SqlHelper, Wrapping | 'computing'>();
+
+  /** The statements a helper sends, with `CALLER_SQL` where its SQL parameter goes. */
+  const wrappingOf = (helper: SqlHelper): Wrapping => {
+    const known = wrappings.get(helper);
+    if (known === 'computing') return { reason: `${helper.name} reaches itself through registered helpers` };
+    if (known) return known;
+    wrappings.set(helper, 'computing');
+    const wrapping = computeWrapping(helper);
+    wrappings.set(helper, wrapping);
+    return wrapping;
+  };
+
+  const computeWrapping = (helper: SqlHelper): Wrapping => {
+    const declaration = declarations.get(helper);
+    if (!declaration) return { reason: `${helper.name} not found in the program` };
+    const sent: { readonly expression: ts.Expression; readonly helper?: SqlHelper }[] = [];
+    const references: ts.Identifier[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) {
+        const found = sentSqlOf(node);
+        if (found) sent.push(found);
+      }
+      if (ts.isIdentifier(node) && !ts.isParameter(node.parent) && checker.getSymbolAtLocation(node) === declaration.sql) references.push(node);
+      ts.forEachChild(node, visit);
+    };
+    if (declaration.function.body) visit(declaration.function.body);
+    const contains = (outer: ts.Node, inner: ts.Node) => inner.pos >= outer.pos && inner.end <= outer.end;
+    const sending = sent.filter(({ expression }) => references.some((reference) => contains(expression, reference)));
+    if (!sending.length || references.some((reference) => !sending.some(({ expression }) => contains(expression, reference)))) {
+      return { reason: `${helper.name} passes its SQL to code the checker does not follow` };
+    }
+    const env = new Map<ts.Symbol, readonly string[]>([[declaration.sql, [CALLER_SQL]], ...[...declaration.identifiers].map(([symbol, value]) => [symbol, [value]] as const)]);
+    const statements: string[] = [];
+    for (const { expression, helper: inner } of sending) {
+      let variants: readonly string[];
+      try {
+        variants = texts(expression, env, 0);
+      } catch (error) {
+        if (error instanceof Unresolved) return { reason: `${helper.name} sends a text not static around its SQL: ${error.reason}` };
+        throw error;
+      }
+      if (variants.some((variant) => !variant.includes(CALLER_SQL))) return { reason: `${helper.name} sends a text without its SQL` };
+      if (inner) {
+        const wrapping = wrappingOf(inner);
+        if ('reason' in wrapping) return wrapping;
+        try {
+          variants = compose(variants, wrapping.texts);
+        } catch (error) {
+          if (error instanceof Unresolved) return { reason: error.reason };
+          throw error;
+        }
+      }
+      statements.push(...variants);
+    }
+    return { texts: statements };
+  };
+
+  /** Each statement of `wrappers` with each caller text in place of `CALLER_SQL`. */
+  const compose = (callers: readonly string[], wrappers: readonly string[]): string[] => {
+    if (callers.length * wrappers.length > MAX_VARIANTS) throw new Unresolved(`more than ${MAX_VARIANTS} variants of the text`);
+    return wrappers.flatMap((wrapper) => callers.map((caller) => wrapper.split(CALLER_SQL).join(caller)));
   };
 
   for (const sourceFile of program.getSourceFiles()) {
@@ -369,6 +484,52 @@ export function inventory(program: ts.Program, input: { root: string; inScope(fi
   return sites;
 }
 
+function literalsOf(type: ts.Type): string[] | undefined {
+  const values: string[] = [];
+  for (const part of type.isUnion() ? type.types : [type]) {
+    if (part.isStringLiteral()) values.push(part.value);
+    else if (part.isNumberLiteral()) values.push(String(part.value));
+    else return undefined;
+  }
+  return values.length ? values : undefined;
+}
+
+/** `x = …`, `x += …`, `x++`, `[x] = …`, `({ x } = …)`, `for (x of …)`: the identifier receives a value. */
+function isAssignmentTarget(identifier: ts.Identifier): boolean {
+  let current: ts.Node = identifier;
+  for (;;) {
+    const parent = current.parent;
+    if (ts.isBinaryExpression(parent)) {
+      const operator = parent.operatorToken.kind;
+      return parent.left === current && operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
+    }
+    if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) {
+      return parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken;
+    }
+    if (ts.isForOfStatement(parent) || ts.isForInStatement(parent)) return parent.initializer === current;
+    if (ts.isParenthesizedExpression(parent) || ts.isArrayLiteralExpression(parent) || ts.isObjectLiteralExpression(parent)
+      || ts.isShorthandPropertyAssignment(parent) || ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent)
+      || (ts.isPropertyAssignment(parent) && parent.initializer === current)) {
+      current = parent;
+      continue;
+    }
+    return false;
+  }
+}
+
+/** The name of a `const` declared directly or nested inside `fn`. */
+function constInside(fn: ts.FunctionLikeDeclaration, name: string): ts.Identifier | undefined {
+  const visit = (node: ts.Node): ts.Identifier | undefined => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name && ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const) return node.name;
+    return ts.forEachChild(node, visit);
+  };
+  return ts.forEachChild(fn, visit);
+}
+
+function propertyKey(name: ts.PropertyName): string | undefined {
+  return ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : undefined;
+}
+
 function unresolved(reason: string): never {
   throw new Unresolved(reason);
 }
@@ -406,7 +567,7 @@ function dependsOnTypeParameter(type: ts.Type): boolean {
   return (type.isUnionOrIntersection() && type.types.some(dependsOnTypeParameter));
 }
 
-function topLevelFunction(sourceFile: ts.SourceFile, name: string): { name: ts.Identifier; function: ts.SignatureDeclaration } | undefined {
+function topLevelFunction(sourceFile: ts.SourceFile, name: string): { name: ts.Identifier; function: ts.FunctionLikeDeclaration } | undefined {
   for (const statement of sourceFile.statements) {
     if (ts.isFunctionDeclaration(statement) && statement.name?.text === name && statement.body) return { name: statement.name, function: statement };
     if (ts.isVariableStatement(statement) && ts.getCombinedNodeFlags(statement.declarationList) & ts.NodeFlags.Const) {

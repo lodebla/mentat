@@ -76,6 +76,16 @@ describe('Parse/Describe transport', () => {
     await wire.close();
   });
 
+  it('shows which statements Postgres analyses at Parse: queries and cursor declarations yes, utility statements no', async () => {
+    const { wire } = await recordingDescriber();
+    expect(await wire.describe('DECLARE probe NO SCROLL CURSOR FOR SELECT nickname FROM items')).toMatchObject({ ok: false, code: '42703' });
+    expect(await wire.describe('DELETE FROM nowhere')).toMatchObject({ ok: false, code: '42P01' });
+    // Postgres looks these tables up only when it executes the statement.
+    expect(await wire.describe('ALTER TABLE nowhere DISABLE TRIGGER USER')).toMatchObject({ ok: true });
+    expect(await wire.describe('TRUNCATE nowhere')).toMatchObject({ ok: true });
+    await wire.close();
+  });
+
   it('never binds or executes the inspected SQL', async () => {
     const { wire, sent } = await recordingDescriber();
     for (const text of ["INSERT INTO items (id, label) VALUES (1, 'written')", "SELECT nextval('ticks')", 'DELETE FROM items', 'DROP TABLE items']) {
@@ -112,13 +122,18 @@ describe('Parse/Describe transport', () => {
   it('knows the result category of every type the installed pg parses', async () => {
     const reader = await connect();
     const catalog = await readCatalog(reader);
-    // A `pg` upgrade that adds a parser makes its type unsupported (rows unchecked) until the checker has a sample for it.
-    const parsed = [...catalog.types.keys()].filter((oid) => resultKind(catalog, oid).kind === 'unsupported');
-    expect(parsed.map((oid) => catalog.types.get(oid)?.name)).toEqual([]);
+    // A `pg` upgrade that adds a parser makes its type (or its array elements) unsupported, rows unchecked, until the checker has a sample.
+    const unsupported = [...catalog.types.keys()].filter((oid) => {
+      const kind = resultKind(catalog, oid);
+      return kind.kind === 'unsupported' || (kind.kind === 'value' && kind.element?.kind === 'unsupported');
+    });
+    expect(unsupported.map((oid) => catalog.types.get(oid)?.name)).toEqual([]);
     expect(resultKind(catalog, 20)).toEqual({ kind: 'value', category: 'string' });
     expect(resultKind(catalog, 23)).toEqual({ kind: 'value', category: 'number' });
     expect(resultKind(catalog, 1184)).toEqual({ kind: 'value', category: 'Date' });
-    expect(resultKind(catalog, 1001)).toEqual({ kind: 'value', category: 'array' });
+    expect(resultKind(catalog, 1001)).toEqual({ kind: 'value', category: 'array', element: { kind: 'value', category: 'Buffer' } });
+    expect(resultKind(catalog, 1016)).toEqual({ kind: 'value', category: 'array', element: { kind: 'value', category: 'string' } });
+    expect(resultKind(catalog, 1007)).toEqual({ kind: 'value', category: 'array', element: { kind: 'value', category: 'number' } });
     expect(resultKind(catalog, 3802)).toEqual({ kind: 'json' });
   });
 });

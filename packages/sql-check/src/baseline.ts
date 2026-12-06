@@ -1,33 +1,46 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { SiteResult } from './check';
 
 /**
- * The committed list of call sites that are unchecked today (`packages/sql-check/baseline.json`). Sites are grouped by file, enclosing
- * declaration and unchecked parts, so moving code inside a function does not touch it. The run fails when the current inventory and the
- * baseline differ in either direction: a new unchecked site must be checked or added to the baseline in the same change
- * (`pnpm sql:check --update-baseline`), and a site that became checked leaves it.
+ * The committed list of call sites that are unchecked today (`packages/sql-check/baseline.json`), one entry per call site: file, enclosing
+ * declaration, how it reaches SQL (`via`), the call's text and a fingerprint of it that does not depend on the line, the unchecked parts,
+ * and how many identical calls the declaration holds. Moving code does not touch it; replacing one unchecked call by another does. The run
+ * fails when the current inventory and the baseline differ in either direction: a new unchecked site must be checked or added to the
+ * baseline in the same change (`pnpm sql:check --update-baseline`), and a site that became checked leaves it.
  */
 export interface BaselineEntry {
   readonly file: string;
   readonly scope: string;
+  readonly via: string;
+  /** The call's text with blanks collapsed, shortened for the reader; the fingerprint covers all of it. */
+  readonly call: string;
+  readonly fingerprint: string;
   /** The unchecked parts, `+`-joined: `sql+arity+rows`, `arity`, `rows`… */
   readonly unchecked: string;
+  /** Identical calls (same fingerprint) in the same declaration. */
   readonly count: number;
   /** Why, for the reader; not compared. */
   readonly reasons: readonly string[];
 }
 
-const keyOf = (entry: Pick<BaselineEntry, 'file' | 'scope' | 'unchecked'>) => `${entry.file}\t${entry.scope}\t${entry.unchecked}`;
+const CALL_EXCERPT = 160;
+
+const keyOf = (entry: Pick<BaselineEntry, 'file' | 'scope' | 'fingerprint' | 'unchecked'>) =>
+  `${entry.file}\t${entry.scope}\t${entry.fingerprint}\t${entry.unchecked}`;
 
 export function baselineOf(results: readonly SiteResult[]): BaselineEntry[] {
-  const entries = new Map<string, { file: string; scope: string; unchecked: string; count: number; reasons: Set<string> }>();
+  const entries = new Map<string, Omit<BaselineEntry, 'reasons'> & { count: number; reasons: Set<string> }>();
   for (const result of results) {
     if (!result.unchecked.length) continue;
-    const entry = { file: result.site.file, scope: result.site.scope, unchecked: result.unchecked.join('+') };
+    const text = result.site.node.getText().replace(/\s+/g, ' ').trim();
+    const fingerprint = createHash('sha256').update(`${result.site.via}\0${text}`).digest('hex').slice(0, 16);
+    const call = text.length > CALL_EXCERPT ? `${text.slice(0, CALL_EXCERPT - 1)}…` : text;
+    const entry = { file: result.site.file, scope: result.site.scope, via: result.site.via, call, fingerprint, unchecked: result.unchecked.join('+') };
     const current = entries.get(keyOf(entry)) ?? { ...entry, count: 0, reasons: new Set<string>() };
     current.count += 1;
     for (const status of [result.sql, result.arity, result.rows]) {
-      const reason = /^unchecked \((.*)\)$/.exec(status)?.[1];
+      const reason = /^(?:unchecked|utility) \((.*)\)$/.exec(status)?.[1];
       if (reason) current.reasons.add(reason);
     }
     entries.set(keyOf(entry), current);
@@ -40,7 +53,7 @@ export function baselineOf(results: readonly SiteResult[]): BaselineEntry[] {
 export interface BaselineDifference {
   /** Unchecked sites beyond what the baseline allows. */
   readonly added: readonly { readonly entry: BaselineEntry; readonly extra: number }[];
-  /** Baseline entries the code no longer has (fewer unchecked sites, moved or renamed code). */
+  /** Baseline entries the code no longer has (checked now, changed, moved to another declaration or removed). */
   readonly stale: readonly { readonly entry: BaselineEntry; readonly gone: number }[];
 }
 
@@ -65,11 +78,12 @@ export function readBaseline(path: string): BaselineEntry[] {
   if (!Array.isArray(sites)) throw new Error(`${path}: no "sites" array`);
   return sites.map((site: unknown, index) => {
     if (!site || typeof site !== 'object') throw new Error(`${path}: site ${index} is not an object`);
-    const { file, scope, unchecked, count, reasons } = site as Record<string, unknown>;
-    if (typeof file !== 'string' || typeof scope !== 'string' || typeof unchecked !== 'string' || typeof count !== 'number') {
-      throw new Error(`${path}: site ${index} needs file, scope, unchecked and count`);
+    const { file, scope, via, call, fingerprint, unchecked, count, reasons } = site as Record<string, unknown>;
+    if (typeof file !== 'string' || typeof scope !== 'string' || typeof via !== 'string' || typeof call !== 'string'
+      || typeof fingerprint !== 'string' || typeof unchecked !== 'string' || typeof count !== 'number') {
+      throw new Error(`${path}: site ${index} needs file, scope, via, call, fingerprint, unchecked and count`);
     }
-    return { file, scope, unchecked, count, reasons: Array.isArray(reasons) ? reasons.map(String) : [] };
+    return { file, scope, via, call, fingerprint, unchecked, count, reasons: Array.isArray(reasons) ? reasons.map(String) : [] };
   });
 }
 

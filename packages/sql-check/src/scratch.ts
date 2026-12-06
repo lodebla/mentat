@@ -24,18 +24,15 @@ export async function createScratchDatabase(repositoryRoot: string, adminUrl: st
   // Bounded: a DROP stuck behind a lock fails the run instead of hanging it.
   const admin = new Client({ connectionString: adminUrl, application_name: 'mentat-sql-check', statement_timeout: 120_000, lock_timeout: 30_000 });
   await admin.connect();
-  try {
-    await admin.query(`CREATE DATABASE "${name}"`);
-  } catch (error) {
-    await admin.end();
-    throw error;
-  }
+  let creating: Promise<unknown> | undefined;
   let dropping: Promise<void> | undefined;
   const drop = () => {
     dropping ??= (async () => {
       process.off('SIGINT', interrupted);
       process.off('SIGTERM', interrupted);
       try {
+        // A CREATE still in flight finishes (or fails) first: the DROP must come after it on the same connection.
+        await creating?.catch(() => undefined);
         await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
       } finally {
         await admin.end();
@@ -47,9 +44,12 @@ export async function createScratchDatabase(repositoryRoot: string, adminUrl: st
     console.error(`sql:check interrupted (${signal}): dropping ${name}`);
     void drop().finally(() => process.exit(130));
   };
+  // Installed before CREATE DATABASE leaves: a signal while Postgres creates it, before the reply arrives, still drops it.
   process.once('SIGINT', interrupted);
   process.once('SIGTERM', interrupted);
   try {
+    creating = admin.query(`CREATE DATABASE "${name}"`);
+    await creating;
     await migrate(repositoryRoot, url.toString());
     await createPgBossSchema(url.toString());
   } catch (error) {
