@@ -80,6 +80,8 @@ describe('strict tool schemas', () => {
     expect(Value.Check(Contract, args)).toBe(true);
     // An omitted optional list arrives as null too.
     expect(dropStrictNulls(Contract, { ...received, codeRefs: null })).not.toHaveProperty('codeRefs');
+    // pi-ai hands the session a serialized copy of an agent's tools, without what TypeBox adds to its schemas: plain JSON Schema.
+    expect(dropStrictNulls(JSON.parse(JSON.stringify(Contract)), received)).toEqual(args);
   });
 
   it('does not hide an invalid call: a null where the contract requires a value stays', () => {

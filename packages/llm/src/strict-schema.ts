@@ -1,6 +1,3 @@
-import type { TSchema } from '@sinclair/typebox';
-import { Value } from '@sinclair/typebox/value';
-
 /**
  * OpenAI's strict mode accepts a subset of JSON Schema (https://developers.openai.com/api/docs/guides/structured-outputs,
  * «Supported schemas»): every property of an object is required, `additionalProperties` is false, and only the keywords listed
@@ -67,18 +64,40 @@ export function toStrictToolSchema(schema: unknown): unknown {
 }
 
 /**
+ * Whether a value has the shape of one variant of a union: its JSON type, its literal and, for an object, its property names
+ * and literal properties. Shallow on purpose: the value still carries the nulls of strict mode.
+ */
+function fits(schema: unknown, value: unknown): boolean {
+  const node = record(schema);
+  if (!node) return true;
+  if (Array.isArray(node.anyOf)) return node.anyOf.some((variant) => fits(variant, value));
+  if ('const' in node) return node.const === value;
+  if (node.type === 'null') return value === null;
+  if (node.type === 'array') return Array.isArray(value);
+  if (node.type === 'object') {
+    const object = record(value);
+    const properties = record(node.properties) ?? {};
+    return object !== undefined && Object.entries(object).every(([key, item]) => {
+      const property = record(properties[key]);
+      return property !== undefined && (!('const' in property) || property.const === item);
+    });
+  }
+  if (node.type === 'string' || node.type === 'boolean') return typeof value === node.type;
+  if (node.type === 'number' || node.type === 'integer') return typeof value === 'number';
+  return true;
+}
+
+/**
  * The arguments of a tool call as its contract reads them: a `null` sent for an optional property that does not accept null
- * is the strict-mode spelling of an omitted property, and is removed. Everything else is returned as received.
+ * is the strict-mode spelling of an omitted property, and is removed. Everything else is returned as received. It reads the
+ * schema as plain JSON Schema: a provider session may hold a serialized copy of the tool.
  */
 export function dropStrictNulls(schema: unknown, value: unknown): unknown {
   const node = record(schema);
   if (!node) return value;
   if (Array.isArray(node.anyOf)) {
-    for (const variant of node.anyOf) {
-      const candidate = dropStrictNulls(variant, value);
-      if (Value.Check(variant as TSchema, candidate)) return candidate;
-    }
-    return value;
+    const variant = node.anyOf.find((candidate) => fits(candidate, value));
+    return variant === undefined ? value : dropStrictNulls(variant, value);
   }
   if (Array.isArray(value)) return record(node.items) ? value.map((item) => dropStrictNulls(node.items, item)) : value;
   const object = record(value);
@@ -87,8 +106,8 @@ export function dropStrictNulls(schema: unknown, value: unknown): unknown {
   const required = new Set(Array.isArray(node.required) ? node.required : []);
   const result: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(object)) {
-    const property = properties[key];
-    if (item === null && property !== undefined && !required.has(key) && !Value.Check(property as TSchema, null)) continue;
+    const property = record(properties[key]);
+    if (item === null && property !== undefined && !required.has(key) && !allowsNull(property)) continue;
     result[key] = property === undefined ? item : dropStrictNulls(property, item);
   }
   return result;
