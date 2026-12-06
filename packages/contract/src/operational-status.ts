@@ -1,5 +1,5 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { ProviderRoleSchema } from './provider-verification';
+import { PROVIDER_ROLE_NAMES, ProviderRoleSchema } from './provider-verification';
 
 /**
  * F25: the operational status of the instance, for the administrator (`GET /api/admin/status`) and the CLI (`mentat status --json`).
@@ -82,16 +82,6 @@ const OVERALL_WORDS: Record<OperationalStatus['overall'], string> = {
   not_ready: 'non pronto: non serve le richieste',
 };
 
-const ROLE_WORDS: Record<string, string> = {
-  tutor: 'Tutor',
-  reviewer: 'Revisore',
-  solver: 'Solver',
-  exercise_generator: 'Generatore di esercizi',
-  roadmap_generator: 'Generatore di roadmap',
-  artifact_generator: 'Generatore di artefatti',
-  continuity_summary: 'Riassunto di continuità',
-};
-
 const PROVIDER_STATE_WORDS: Record<string, string> = { ok: 'funzionante', degraded: 'degradato', not_configured: 'non configurato' };
 
 const KEY_WORDS: Record<string, string> = {
@@ -145,7 +135,7 @@ export function describeOperationalStatus(status: OperationalStatus): { readonly
         summary: !providers ? UNKNOWN
           : `${providerCount('degraded')} ruoli degradati, ${providerCount('ok')} funzionanti, ${providerCount('not_configured')} non configurati`,
         details: (providers ?? []).map((provider) => [
-          `${ROLE_WORDS[provider.role] ?? provider.role}: ${PROVIDER_STATE_WORDS[provider.state]}`,
+          `${PROVIDER_ROLE_NAMES[provider.role]}: ${PROVIDER_STATE_WORDS[provider.state]}`,
           provider.provider ? ` (${provider.provider}, modello ${provider.model})` : '',
           provider.state === 'not_configured' ? '' : `; verifica: ${provider.verification ? provider.verification.status : 'nessuna'}`,
           provider.lastError ? `; ultimo errore: ${provider.lastError.message} (${provider.lastError.at})` : '',

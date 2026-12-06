@@ -1,3 +1,4 @@
+import { PROVIDER_ROLE_NAMES, type ProviderRole } from '@mentat/contract';
 import { describe, expect, it } from 'vitest';
 import {
   chatgptRequestViolations,
@@ -113,6 +114,14 @@ describe('role verification suites', () => {
     expect(configurationVerificationView('solver', 'experimental', null)).toMatchObject({ reverificationRequired: true, warning: expect.any(String), blockedReason: null });
     expect(configurationVerificationView('tutor', 'limited', { classification: 'limited', failedScenarios: ['file_read'], blockedReason: null }))
       .toMatchObject({ warning: expect.stringContaining('file_read'), failedScenarios: ['file_read'] });
+  });
+
+  it('names every role in its messages with the contract map (ROLES)', () => {
+    for (const [role, name] of Object.entries(PROVIDER_ROLE_NAMES) as [ProviderRole, string][]) {
+      expect(roleBlockedReason(role, { blockedReason: '' })).toMatch(new RegExp(`^Il modello del ${name} non è adatto: `));
+      expect(configurationVerificationView(role, 'experimental', null).warning).toContain(`il ruolo ${name} è usato`);
+      expect(configurationVerificationView(role, 'limited', { failedScenarios: [] }).warning).toContain(`Il ruolo ${name} è limitato`);
+    }
   });
 
   it('does not make strict tools eliminatory for the solver, which the spec leaves out (Anthropic has no strict mode)', () => {

@@ -344,3 +344,23 @@ export type ModelCatalog = Static<typeof ModelCatalogSchema>;
 export type ModelVerificationReceipt = Static<typeof ModelVerificationReceiptSchema>;
 export type ProviderAttemptSnapshot = Static<typeof ProviderAttemptSnapshotSchema>;
 export type ModelVerificationSnapshot = Static<typeof ModelVerificationSnapshotSchema>;
+
+/**
+ * The Italian name of each model role, the only one a person reads (web pages, `mentat status`, messages to the administrator): never show
+ * a role id like `roadmap_generator`. Typed on every role, so a new role without a name is a type error. Display only: role ids, stored
+ * values, prompts and their hashes keep their own words.
+ */
+export const PROVIDER_ROLE_NAMES: Readonly<Record<ProviderRole, string>> = {
+  tutor: 'Tutor',
+  reviewer: 'Reviewer',
+  solver: 'Risolutore',
+  exercise_generator: 'Generatore di esercizi',
+  roadmap_generator: 'Generatore di roadmap',
+  artifact_generator: 'Generatore di artefatti',
+  continuity_summary: 'Riassunto di continuità',
+};
+
+/** A role's name from a value typed as a plain string; an unknown id (a newer server) is shown as it is rather than hidden. */
+export function providerRoleName(role: string): string {
+  return Object.hasOwn(PROVIDER_ROLE_NAMES, role) ? PROVIDER_ROLE_NAMES[role as ProviderRole] : role;
+}

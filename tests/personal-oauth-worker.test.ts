@@ -334,7 +334,7 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
       expect(streamed.attempts).toHaveLength(15);
 
       const silent = await verify('high', false);
-      expect(silent).toMatchObject({ classification: 'unsuitable', blockedReason: expect.stringMatching(/risolutore non è adatto: .*riassunto del ragionamento/) });
+      expect(silent).toMatchObject({ classification: 'unsuitable', blockedReason: expect.stringMatching(/Risolutore non è adatto: .*riassunto del ragionamento/) });
     } finally {
       await vault.store({ ownerKind: 'account', kind: 'provider_oauth', accountId: firstAdminId, provider: 'openai', oauthCredential: expiredCredential('first', environment.clock.now().getTime()) });
     }

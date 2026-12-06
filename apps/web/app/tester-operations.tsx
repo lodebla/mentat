@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { OperationsLatency, OperationsTechnicalProblem, PreparationCheck, PreparationTrace, ProjectSnapshot, TechnicalDetails, TesterOperationsView } from '@mentat/contract';
+import { providerRoleName, type OperationsLatency, type OperationsTechnicalProblem, type PreparationCheck, type PreparationTrace, type ProjectSnapshot, type TechnicalDetails, type TesterOperationsView } from '@mentat/contract';
 import type { MentatClient } from '@mentat/sdk';
 
 const phaseText: Record<OperationsLatency['phase'], string> = {
@@ -127,7 +127,7 @@ export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapsh
         {' '}{trace.decision ? `Decisione del generatore: ${trace.decision.decision}${trace.decision.unresolvedSubstantialIssue ? ', problema sostanziale irrisolto' : ''}.` : 'Nessuna decisione del generatore.'}
         {' '}Costo: {usd(trace.cost.knownUsd)} su {trace.cost.calls} {trace.cost.calls === 1 ? 'invocazione' : 'invocazioni'}{trace.cost.callsWithoutKnownCost > 0 ? `, ${trace.cost.callsWithoutKnownCost} senza costo noto` : ''}.
         <ol>{trace.invocations.map((invocation) => <li key={invocation.providerAttemptId}>
-          {invocation.role}, modello {invocation.model ?? 'non registrato'}, prompt {invocation.promptVersion ?? 'non registrato'}: {invocationText[invocation.status] ?? invocation.status}
+          {providerRoleName(invocation.role)}, modello {invocation.model ?? 'non registrato'}, prompt {invocation.promptVersion ?? 'non registrato'}: {invocationText[invocation.status] ?? invocation.status}
           {invocation.cause ? ` (${invocation.cause})` : ''}{invocation.unavailability ? ` (${invocation.unavailability})` : ''}{invocation.validation ? `, output ${invocation.validation === 'accepted' ? 'accettato' : invocation.validation === 'refused' ? 'rifiutato' : 'in verifica'}` : ''},
           {' '}{usd(invocation.cost.usd)} ({invocation.cost.provenance}){invocation.simulated ? ', simulata' : ''}.
         </li>)}</ol>
