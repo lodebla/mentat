@@ -161,7 +161,7 @@ interface CommandOptions {
 }
 
 /** Exported for its test: an empty `MENTAT_PUBLIC_URL` counts as unset, as everywhere else it is read. */
-export function parseCommand(args: readonly string[], environment: NodeJS.ProcessEnv = process.env): CommandOptions {
+export function parseCommand(args: readonly string[], environment: Readonly<Record<string, string | undefined>> = process.env): CommandOptions {
   const values = new Map<string, string>();
   let passwordFromStdin = false;
   for (let index = 0; index < args.length; index += 1) {
