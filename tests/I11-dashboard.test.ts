@@ -3,8 +3,9 @@
 // references to the code checked against the report of the current copy.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDatabase, type DatabaseConnection, type PersonalDashboard } from '../packages/db/src/index';
-import { MentatClient } from '../packages/sdk/src/index';
+import type { PersonalDashboardView } from '../packages/contract/src/index';
+import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { MentatApiError, MentatClient } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 const NOTE = 'Ritirato a mano dal learner i11';
@@ -30,10 +31,22 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   return response;
 };
 
-const dashboardUrl = (query = '') => `${environment.baseUrl}/api/account/dashboard${query}`;
-async function read(sessionCookie: string, query = ''): Promise<{ status: number; view: PersonalDashboard | null }> {
-  const response = await fetch(dashboardUrl(query), sessionCookie ? { headers: { cookie: sessionCookie } } : {});
-  return { status: response.status, view: response.ok ? await response.json() as PersonalDashboard : null };
+/** The dashboard as the SDK reads it with this session (none: signed out): a 200 answer passes the contract's schema, a refusal keeps its status. */
+async function read(sessionCookie: string, projectId?: string): Promise<{ status: number; view: PersonalDashboardView | null }> {
+  const reader = new MentatClient({
+    baseUrl: environment.baseUrl!,
+    fetch: (input, init = {}) => {
+      const headers = new Headers(init.headers);
+      if (sessionCookie) headers.set('cookie', sessionCookie);
+      return fetch(input, { ...init, headers });
+    },
+  });
+  try {
+    return { status: 200, view: await reader.getPersonalDashboard(projectId === undefined ? {} : { projectId }) };
+  } catch (error) {
+    if (error instanceof MentatApiError) return { status: error.status, view: null };
+    throw error;
+  }
 }
 
 async function login(identifier: string, password: string): Promise<string> {
@@ -72,7 +85,7 @@ describe('I11: personal dashboard, access and history before I11', () => {
   it('is read only by its owner: another account, the administrator too, finds none of its projects', async () => {
     const projectId = await insertProject(accountId, 'Dashboard del titolare');
     expect((await read('')).status).toBe(401);
-    const own = await read(cookie, `?projectId=${projectId}`);
+    const own = await read(cookie, projectId);
     expect(own.status).toBe(200);
     expect(own.view!.projects).toEqual([{ projectId, topic: 'Dashboard del titolare', archived: false }]);
 
@@ -80,9 +93,9 @@ describe('I11: personal dashboard, access and history before I11', () => {
     const otherCookie = await login('i11-dash-other@example.test', 'a-long-i11-dash-other-password');
     const otherAccountId = (await client.listAccounts()).find((account) => account.email === 'i11-dash-other@example.test')!.accountId;
     const otherProjectId = await insertProject(otherAccountId, 'Progetto di un altro');
-    expect((await read(otherCookie, `?projectId=${projectId}`)).status).toBe(404);
-    expect((await read(cookie, `?projectId=${otherProjectId}`)).status).toBe(404);
-    expect((await read(cookie, '?projectId=not-a-project')).status).toBe(404);
+    expect((await read(otherCookie, projectId)).status).toBe(404);
+    expect((await read(cookie, otherProjectId)).status).toBe(404);
+    expect((await read(cookie, 'not-a-project')).status).toBe(404);
     const others = await read(otherCookie);
     expect(others.view!.projects).toEqual([{ projectId: otherProjectId, topic: 'Progetto di un altro', archived: false }]);
     expect(JSON.stringify(others.view)).not.toContain(projectId);
@@ -97,7 +110,7 @@ describe('I11: personal dashboard, access and history before I11', () => {
   it('reads a history inserted by SQL, also from before I11, without a penalty, a `fail` for a failure or the voluntary time in the wait', async () => {
     const projectId = await insertProject(accountId, 'Storico precedente');
     const pool = database.pool;
-    const empty = (await read(cookie, `?projectId=${projectId}`)).view!;
+    const empty = (await read(cookie, projectId)).view!;
     expect(empty).toMatchObject({
       realSample: true,
       experience: { perceivedDifficulty: { easy: 0, effortful: 0, very_hard: 0, skipped: 0, sampleSize: 0 }, interruptions: 0, continueRequests: 0, feedback: { rephrase: 0, reports: 0 } },
@@ -233,7 +246,7 @@ describe('I11: personal dashboard, access and history before I11', () => {
     ] }), t0]);
     await pool.query('UPDATE repository_sources SET current_snapshot_id = $2 WHERE id = $1', [sourceId, snapshotId]);
 
-    const view = (await read(cookie, `?projectId=${projectId}`)).view!;
+    const view = (await read(cookie, projectId)).view!;
     expect(view.experience).toEqual({
       perceivedDifficulty: { easy: 2, effortful: 2, very_hard: 1, skipped: 1, sampleSize: 5 }, interruptions: 1, continueRequests: 1, feedback: { rephrase: 0, reports: 1 },
     });
@@ -303,7 +316,7 @@ describe('I11: personal dashboard, access and history before I11', () => {
     const [old] = await errored(1, 'error', 100);
     await errored(1001, 'evaluated', 5000);
 
-    const view = (await read(cookie, `?projectId=${projectId}`)).view!;
+    const view = (await read(cookie, projectId)).view!;
     expect(view.reviewer.technicalFailures).toBe(1002);
     expect(view.reliability.unresolvedErrors).toEqual([{ projectId, exerciseId: old, kind: 'technical', node: null, nodeId: null }]);
     expect(view.reliability.suspendedContents).toHaveLength(100);

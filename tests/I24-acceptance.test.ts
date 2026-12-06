@@ -21,24 +21,6 @@ import { administeredExerciseId, createBootstrapCode, createTestEnvironment, typ
 import { tabTo } from '../packages/testing/src/browser';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
-type Measure = { id: string; version: string; value: number; denominator: { description: string; value: number }; sampleSize: number; unmeasured: { count: number }; context: { domain: string; roadmapVersions: string[]; targetRevisions: { targetId: string; revision: string; requiredLevel: number }[]; exerciseTypes: string[] } };
-type Reading = {
-  period: { from: string; to: string };
-  measures: Measure[];
-  currentMastery: { targetId: string; revision: string; state: string }[];
-  history: { targets: { targetId: string; learnedAt: string; revision: string }[] };
-  retention: { windows: { days: number; status: 'assessable' | 'not_assessable'; sampleSize: number; denominator: { value: number } }[] };
-  velocity: { perimeter: { directlyComparable: boolean; addedTargetIds: string[] } };
-  fsrs: unknown[];
-  realSample: boolean;
-};
-type Difference = { dimension: string; first: string[]; second: string[]; text: string };
-type Comparison = {
-  first: Reading & { projectId: string; domain: string; readTogether: { velocity: unknown; recall: unknown } };
-  second: Reading & { projectId: string; domain: string; readTogether: { velocity: unknown; recall: unknown } };
-  comparability: { directlyComparable: boolean; differences: Difference[] };
-  interpretation: string;
-};
 
 const DAY = 86_400_000;
 const START = Date.parse('2026-12-01T09:00:00.000Z');
@@ -196,11 +178,13 @@ async function getJson<T>(account: { cookie: string }, path: string): Promise<{ 
   return { status: response.status, body: (response.headers.get('content-type')?.includes('json') ? await response.json() : await response.text()) as T };
 }
 
-const readingOf = async (projectId: string, from: number, to: number) => {
-  const { status, body } = await getJson<Reading>(author, `/api/projects/${projectId}/progress-reading?from=${iso(from)}&to=${iso(to)}`);
-  expect(status).toBe(200);
-  return body;
-};
+// Through the SDK: the reading and the comparison the route really returns pass the contract's schemas.
+const readingOf = (projectId: string, from: number, to: number) => author.client.getProgressReading(projectId, { from: iso(from), to: iso(to) });
+
+const comparisonOf = (projectId: string, first: [number, number], second: [number, number], secondProjectId?: string) =>
+  author.client.getProgressComparison(projectId, {
+    firstFrom: iso(first[0]), firstTo: iso(first[1]), secondFrom: iso(second[0]), secondTo: iso(second[1]), ...(secondProjectId ? { secondProjectId } : {}),
+  });
 
 const comparisonPath = (projectId: string, first: [number, number], second: [number, number], secondProjectId?: string) =>
   `/api/projects/${projectId}/progress-comparison?firstFrom=${iso(first[0])}&firstTo=${iso(first[1])}&secondFrom=${iso(second[0])}&secondTo=${iso(second[1])}${secondProjectId ? `&secondProjectId=${secondProjectId}` : ''}`;
@@ -309,8 +293,7 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
       .toEqual(firstBefore.retention.windows.map(({ status, denominator }) => ({ status, denominator })));
 
     // IPOTESI: API di confronto fra periodi, solo per il titolare (forma in testa alla bozza).
-    const { status, body: comparison } = await getJson<Comparison>(author, comparisonPath(projectId, [firstFrom, firstTo], [secondFrom, secondTo]));
-    expect(status).toBe(200);
+    const comparison = await comparisonOf(projectId, [firstFrom, firstTo], [secondFrom, secondTo]);
     expect(comparison.first.period).toEqual({ from: iso(firstFrom), to: iso(firstTo) });
     expect(comparison.second.period).toEqual({ from: iso(secondFrom), to: iso(secondTo) });
     // The periods are told apart by the versions they read, from the kept context.
@@ -343,10 +326,9 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
     // Two projects of different domains: the domain is a declared difference.
     itemType = 'completion';
     const otherDomain = await approvedProject('Statistica di base');
-    const crossed = await getJson<Comparison>(author, comparisonPath(projectId, [firstFrom, firstTo], [secondFrom, secondTo], otherDomain));
-    expect(crossed.status).toBe(200);
-    expect(crossed.body.comparability.differences.map(({ dimension }) => dimension)).toContain('domain');
-    expect(crossed.body.comparability.directlyComparable).toBe(false);
+    const crossed = await comparisonOf(projectId, [firstFrom, firstTo], [secondFrom, secondTo], otherDomain);
+    expect(crossed.comparability.differences.map(({ dimension }) => dimension)).toContain('domain');
+    expect(crossed.comparability.directlyComparable).toBe(false);
 
     // A personal comparison is the owner's only.
     expect([403, 404]).toContain((await getJson(other, comparisonPath(projectId, [firstFrom, firstTo], [secondFrom, secondTo]))).status);
@@ -441,6 +423,8 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
     // The declared list as the product reads it; its parsing and the repository's list are checked in I24-opening-prerequisites.test.ts.
     const declared = readOpeningPrerequisites({}, process.cwd());
     if (!declared.available) throw new Error('No declared opening prerequisites.');
+    // The route answers the same list through the SDK, inside the contract's schema.
+    expect(await author.client.getOpeningPrerequisites()).toEqual(declared);
 
     // The same list, read-only and visible to the author on the admin page, without any management control.
     const { context, page } = await openPage();
@@ -478,4 +462,21 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
     // IPOTESI: nessun campo dello stato operativo dichiara l'apertura consentita.
     expect(keysOf(status.body).filter((key) => /open(ing)?(Allowed|Enabled|Ready)|apertura/i.test(key))).toEqual([]);
   }, 300_000);
+
+  it('una risposta dei prerequisiti fuori dal contratto mostra lo stato di errore del pannello, non una pagina rotta o vuota', async () => {
+    const expect = browserExpect;
+    const { context, page } = await openPage();
+    try {
+      // A server that changed shape: `available` without the list it promises.
+      await page.route('**/api/admin/opening-prerequisites', (route) => route.fulfill({ json: { available: true, source: 'docs/opening-prerequisites.md' } }));
+      await page.goto('/admin');
+      await page.getByRole('tab', { name: 'Diagnostica' }).click({ timeout: 30_000 });
+      const region = page.getByRole('region', { name: 'Prerequisiti di apertura' });
+      await expect(region.getByRole('alert')).toHaveText('L’elenco dei prerequisiti non è disponibile ora.', { timeout: 30_000 });
+      await expect(region.getByRole('listitem')).toHaveCount(0);
+      await expect(page.getByRole('tab', { name: 'Diagnostica' })).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  }, 120_000);
 });

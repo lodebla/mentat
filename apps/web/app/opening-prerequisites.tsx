@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import type { OpeningPrerequisitesReading } from '../../../packages/instance/src/opening-prerequisites';
+import { useEffect, useMemo, useState } from 'react';
+import type { OpeningPrerequisitesReading } from '@mentat/contract';
+import { MentatClient } from '@mentat/sdk';
 import { Badge, Disclosure, type Tone } from './ui';
 
 const STATE_TONES: Record<string, Tone> = { verificato: 'success', 'in verifica': 'info', 'non verificato': 'warning' };
@@ -11,15 +12,15 @@ const STATE_TONES: Record<string, Tone> = { verificato: 'success', 'in verifica'
  * no threshold, no switch; each state is a word, and an unverified prerequisite stays so.
  */
 export function OpeningPrerequisitesPanel() {
+  const client = useMemo(() => new MentatClient(), []);
   const [reading, setReading] = useState<OpeningPrerequisitesReading | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let current = true;
-    void fetch('/api/admin/opening-prerequisites', { credentials: 'same-origin' })
-      .then(async (response) => { if (!response.ok) throw new Error(String(response.status)); return await response.json() as OpeningPrerequisitesReading; })
-      .then((value) => { if (current) setReading(value); }, () => { if (current) setFailed(true); });
+    // A refusal, a server error or an answer outside the contract all read as «non disponibile».
+    void client.getOpeningPrerequisites().then((value) => { if (current) setReading(value); }, () => { if (current) setFailed(true); });
     return () => { current = false; };
-  }, []);
+  }, [client]);
 
   const verified = reading?.available ? reading.prerequisites.filter((prerequisite) => prerequisite.state === 'verificato').length : 0;
   return (

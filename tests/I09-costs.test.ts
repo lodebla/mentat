@@ -7,6 +7,7 @@ import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CredentialVault } from '../packages/secrets/src/vault';
+import type { ProviderRole, SessionCost } from '../packages/contract/src/index';
 import { createDatabase, eraseTargetedObject, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -196,20 +197,9 @@ async function evaluatedPass(topic: string, goalNote = '') {
   return { ...administeredExercise, evidenceId: evaluated.evidence.evidenceId, itemId: evaluated.item!.itemId };
 }
 
-type Breakdown = {
-  calls: number; byProvenance: Record<string, number>; knownTotalUsd: number | null; subscriptionEquivalentUsd: number | null; callsWithoutKnownCost: number;
-  tokens: { callsReporting: number; input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null };
-};
-type Role = Breakdown & { role: string; models: { model: string | null; piAiVersion: string | null; accessMode: string | null; calls: number }[] };
-type Group = Breakdown & { roles: Role[]; callList: { callId: string; role: string; provenance: string; usd: number | null; status: string }[] };
-type Costs = { sessions: (Group & { sessionId: string })[]; outsideSessions: Group };
-
-async function costsOf(id: string): Promise<Costs> {
-  const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/costs`);
-  expect(response.status).toBe(200);
-  return await response.json() as Costs;
-}
-const roleOf = (group: Group, role: string) => group.roles.find((entry) => entry.role === role)!;
+/** The costs as the SDK reads them: the route's real answer passes the contract's schema. */
+const costsOf = (id: string) => client.getProjectCosts(id);
+const roleOf = (group: SessionCost, role: ProviderRole) => group.roles.find((entry) => entry.role === role)!;
 
 describe('I09: costs per session and role with their provenance — reported amounts, estimates, equivalent consumption, calls without a known cost', () => {
   /** A copy of an attempt of the Tutor turn, with the outcome, the provenance and the amount to read: what the worker writes when a call settles that way. */

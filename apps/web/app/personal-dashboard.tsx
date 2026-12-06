@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import type { PersonalDashboard } from '@mentat/db';
+import { useEffect, useMemo, useState } from 'react';
+import type { PersonalDashboardView } from '@mentat/contract';
+import { MentatClient } from '@mentat/sdk';
 import { Card, Spinner } from './ui';
 import { KpiTile, RingChart, StackChart } from './progress-reading';
 
@@ -26,15 +27,15 @@ const seconds = (ms: number) => `${(ms / 1000).toLocaleString('it-IT', { maximum
  * signal to improve the path and is never a penalty; a failure without a verdict is never a «fail». `version` is the snapshot sequence: a new fact refreshes it.
  */
 export function PersonalDashboardPanel({ projectId, topic, version }: { projectId: string; topic: string; version: number }) {
-  const [view, setView] = useState<PersonalDashboard | null>(null);
+  const client = useMemo(() => new MentatClient(), []);
+  const [view, setView] = useState<PersonalDashboardView | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let current = true;
-    void fetch(`/api/account/dashboard?projectId=${encodeURIComponent(projectId)}`, { credentials: 'same-origin' })
-      .then(async (response) => { if (!response.ok) throw new Error(String(response.status)); return await response.json() as PersonalDashboard; })
+    void client.getPersonalDashboard({ projectId })
       .then((value) => { if (current) { setView(value); setFailed(false); } }, () => { if (current) setFailed(true); });
     return () => { current = false; };
-  }, [projectId, version]);
+  }, [client, projectId, version]);
 
   return (
     <Card className="dash" label={`Esperienza, affidabilità e attese per ${topic}`} testId={`personal-dashboard-${projectId}`} title="Esperienza, affidabilità e attese" as="h3"

@@ -63,4 +63,5 @@ API del confronto: `GET /api/projects/:id/progress-comparison?firstFrom&firstTo&
 iniziare: 400 `inverted_period`; un periodo più lungo del massimo: 400 `unsupported_period`. Risponde `{ first, second, comparability: { directlyComparable, differences[] },
 interpretation }`: `first` e `second` sono le letture personali di `GET /api/projects/:id/progress-reading` sui due periodi, con `projectId`,
 `domain` e `readTogether { velocity, recall }`; ogni differenza ha `dimension`, i valori dei due periodi e il testo. Il confronto
-(`compareProgressReadings` in `packages/engine`) legge il contesto conservato dalle letture e non ricalcola nessuna misura.
+(`compareProgressReadings` in `packages/engine`) legge il contesto conservato dalle letture e non ricalcola nessuna misura. SDK: `getProgressComparison`
+(schema `ProgressComparisonSchema`) e `getProgressReading` (schema `PersonalProgressReadingSchema`, in `packages/contract/src/progress-reading.ts`).

@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import type { CostBreakdown, CostProvenance, ModelUse, ProjectCosts, RoleCost, SessionCost } from '@mentat/engine';
-import { PROVIDER_ROLE_NAMES, type ProjectSnapshot } from '@mentat/contract';
+import { useEffect, useMemo, useState } from 'react';
+import { PROVIDER_ROLE_NAMES, type CostBreakdown, type CostProvenance, type ModelUse, type ProjectCosts, type ProjectSnapshot, type RoleCost, type SessionCost } from '@mentat/contract';
+import { MentatClient } from '@mentat/sdk';
 import { costSessionTitle } from './cost-session-title';
 import { Icon } from './icons';
 import { Card, Badge, Disclosure, Spinner } from './ui';
@@ -107,15 +107,15 @@ function Group({ title, scope, cost }: { title: string; scope: string; cost: Ses
  */
 export function CostsPanel({ snapshot }: { snapshot: ProjectSnapshot }) {
   const { projectId, topic } = snapshot;
+  const client = useMemo(() => new MentatClient(), []);
   const [costs, setCosts] = useState<ProjectCosts | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let current = true;
-    void fetch(`/api/projects/${projectId}/costs`, { credentials: 'same-origin' })
-      .then(async (response) => { if (!response.ok) throw new Error(String(response.status)); return await response.json() as ProjectCosts; })
+    void client.getProjectCosts(projectId)
       .then((value) => { if (current) { setCosts(value); setFailed(false); } }, () => { if (current) setFailed(true); });
     return () => { current = false; };
-  }, [projectId, snapshot.asOfSeq]);
+  }, [client, projectId, snapshot.asOfSeq]);
   const groups = costs ? [...costs.sessions, costs.outsideSessions] : [];
   const totalCalls = groups.reduce((sum, group) => sum + group.calls, 0);
   const withoutKnownCost = groups.reduce((sum, group) => sum + group.callsWithoutKnownCost, 0);

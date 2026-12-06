@@ -1,12 +1,9 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
-import type { PersonalProgressReading } from '@mentat/db';
-import type { ComparisonDifference, ReadTogether } from '@mentat/engine';
+import { useMemo, useState, type FormEvent } from 'react';
+import type { ComparedPeriod, ProgressComparison } from '@mentat/contract';
+import { MentatApiError, MentatClient } from '@mentat/sdk';
 import { day } from './velocity-words';
-
-type Period = PersonalProgressReading & { projectId: string; domain: string; readTogether: ReadTogether };
-type Comparison = { first: Period; second: Period; comparability: { directlyComparable: boolean; differences: ComparisonDifference[] }; interpretation: string };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const FIELDS = [
@@ -20,7 +17,7 @@ type Field = typeof FIELDS[number][0];
 const figure = (value: number) => String(Math.round(value * 10) / 10).replace('.', ',');
 
 /** Speed and recall of one period in one sentence: each with its own count, «non valutabile» without data, never zero. */
-function togetherWords(name: string, period: Period): string {
+function togetherWords(name: string, period: ComparedPeriod): string {
   const { velocity, recall } = period.readTogether;
   const medians = velocity.medianAttempts === null || velocity.medianCalendarDays === null
     ? 'mediane non valutabili'
@@ -37,8 +34,9 @@ function togetherWords(name: string, period: Period): string {
  * lists in words every difference that limits the comparison, reads speed and recall together and says it is descriptive.
  */
 export function ProgressComparisonPanel({ projectId, topic }: { projectId: string; topic: string }) {
+  const client = useMemo(() => new MentatClient(), []);
   const [values, setValues] = useState<Record<Field, string>>({ 'first-from': '', 'first-to': '', 'second-from': '', 'second-to': '' });
-  const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [comparison, setComparison] = useState<ProgressComparison | null>(null);
   const [status, setStatus] = useState('Scegli due periodi e premi «Confronta».');
   const [busy, setBusy] = useState(false);
 
@@ -51,30 +49,26 @@ export function ProgressComparisonPanel({ projectId, topic }: { projectId: strin
     }
     const start = (field: Field) => `${values[field].trim()}T00:00:00.000Z`;
     const end = (field: Field) => `${values[field].trim()}T23:59:59.999Z`;
-    const query = new URLSearchParams({ firstFrom: start('first-from'), firstTo: end('first-to'), secondFrom: start('second-from'), secondTo: end('second-to') });
+    const periods = { firstFrom: start('first-from'), firstTo: end('first-to'), secondFrom: start('second-from'), secondTo: end('second-to') };
     setBusy(true);
     setStatus('Confronto in corso.');
     try {
-      const response = await fetch(`/api/projects/${projectId}/progress-comparison?${query.toString()}`, { credentials: 'same-origin' });
-      if (response.status === 400) {
-        const { error } = await response.json() as { error?: string };
-        setComparison(null);
-        setStatus(error === 'inverted_period' ? 'Periodi non validi: ogni periodo deve iniziare prima di finire.'
-          : error === 'unsupported_period' ? 'Periodi non validi: un periodo può durare al più dieci anni.'
-          : 'Date non valide: scrivi ogni data come AAAA-MM-GG.');
-        return;
-      }
-      if (!response.ok) throw new Error(String(response.status));
-      const result = await response.json() as Comparison;
+      const result = await client.getProgressComparison(projectId, periods);
       setComparison(result);
       const count = result.comparability.differences.length;
       setStatus(result.comparability.directlyComparable
         ? 'Confronto pronto: nessuna differenza di contesto fra i due periodi.'
         : `Confronto pronto: ${count === 1 ? '1 differenza limita' : `${count} differenze limitano`} il confronto.`);
-    } catch {
+    } catch (error) {
       // An earlier comparison may be of other dates: it does not stay under an error.
       setComparison(null);
-      setStatus('Il confronto non è disponibile ora: riprova.');
+      if (error instanceof MentatApiError && error.status === 400) {
+        setStatus(error.code === 'inverted_period' ? 'Periodi non validi: ogni periodo deve iniziare prima di finire.'
+          : error.code === 'unsupported_period' ? 'Periodi non validi: un periodo può durare al più dieci anni.'
+          : 'Date non valide: scrivi ogni data come AAAA-MM-GG.');
+      } else {
+        setStatus('Il confronto non è disponibile ora: riprova.');
+      }
     } finally {
       setBusy(false);
     }
