@@ -1,0 +1,43 @@
+import { expect, test } from '@playwright/test';
+
+// TZ: at first access the browser's time zone becomes the account's without asking; the learner sees it in the profile and changes it
+// there, the reminders show the same one, and today's plan stays as it is (fixed server clock: 2026-01-02T03:04:05Z). Server state
+// first, then the page.
+test.use({ timezoneId: 'America/Los_Angeles' });
+
+test('saves the browser time zone at first access and lets the learner change it in the profile, keeping today\'s plan', async ({ page }) => {
+  await page.goto('/bootstrap');
+  await page.getByLabel('Codice monouso').fill(process.env.MENTAT_E2E_BOOTSTRAP_TOKEN!);
+  await page.getByLabel('Email').fill('tz-browser@example.test');
+  await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1990');
+  await page.getByLabel('Password (almeno 12 caratteri)').fill('a-tz-browser-password');
+  await page.getByTestId('bootstrap-submit').click();
+  await page.waitForURL('/');
+
+  const timeZone = async () => page.evaluate(async () => (await fetch('/api/account/time-zone')).json() as Promise<{ timeZone: string | null }>);
+  await page.getByTestId('telemetry-choice-submit').click();
+  await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
+  await expect.poll(timeZone).toEqual({ timeZone: 'America/Los_Angeles' });
+  const plan = async () => page.evaluate(async () => (await fetch('/api/review-plan')).json() as Promise<{ version: number; planDay: string }>);
+  const today = await plan();
+
+  await page.goto('/account');
+  const card = page.getByRole('region', { name: 'Fuso orario' });
+  const select = card.getByRole('combobox', { name: 'Fuso orario' });
+  await expect(select).toHaveValue('America/Los_Angeles');
+  await expect(card.getByText('Attuale: America/Los_Angeles.')).toBeVisible();
+  await select.selectOption('Asia/Tokyo');
+  await card.getByRole('button', { name: 'Salva il fuso orario' }).click();
+  await expect.poll(timeZone).toEqual({ timeZone: 'Asia/Tokyo' });
+  await expect(card.getByRole('status')).toHaveText('Fuso orario salvato: Asia/Tokyo. Il piano di oggi resta com’è; il nuovo fuso vale dal giorno dopo.');
+  await expect(card.getByText('Attuale: Asia/Tokyo.')).toBeVisible();
+  expect(await plan()).toMatchObject({ version: today.version, planDay: today.planDay });
+
+  // A reload sends nothing over the learner's choice.
+  await page.reload();
+  await expect(select).toHaveValue('Asia/Tokyo');
+  expect(await timeZone()).toEqual({ timeZone: 'Asia/Tokyo' });
+
+  await page.getByRole('tab', { name: 'Promemoria e piano' }).click();
+  await expect(page.getByRole('region', { name: 'Promemoria delle review' }).getByText('L’ora segue il fuso orario del profilo: Asia/Tokyo.')).toBeVisible();
+});

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 're
 import type { AccountSecurity, AccountSecurityEvent, CredentialMetadata, PersonalProviderStatus, ProviderDisclosure, ProviderRole, Session, TelemetryPreferences } from '@mentat/contract';
 import { MentatApiError, MentatClient } from '@mentat/sdk';
 import { ReminderSettings } from '../reminder-settings';
+import { TimeZoneSettings } from '../time-zone-settings';
 import { ReturnPlanSettings } from '../return-plan';
 import { DataExportSettings } from '../data-export';
 import { AccountDeletionSettings } from '../account-deletion';
@@ -463,6 +464,7 @@ export default function AccountPage() {
 
   const profile = (
     <>
+      {!restricted && <TimeZoneSettings client={client} />}
       <Card title="Cambia password" description="La modifica chiude tutti gli altri accessi; questo browser resta collegato.">
         <form className="settings-form" onSubmit={(event) => void changePassword(event)}>
           <Field id="current-password" label="Password attuale">

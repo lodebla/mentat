@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
+import { MentatClient } from '@mentat/sdk';
 import { CommandPalette, type PaletteNode } from './command-palette';
 import { Icon } from './icons';
 import { ThemeSwitch, type ThemeChoice } from './theme-switch';
+import { browserTimeZone } from './time-zone-settings';
 
 export interface ShellProject {
   readonly projectId: string;
@@ -16,6 +18,8 @@ export interface ShellAccount {
   readonly email: string;
   readonly isAdmin: boolean;
   readonly isTestAccount: boolean;
+  /** TZ: the account's time zone; null until the browser's is saved at first access or the learner chooses one in the profile. */
+  readonly timeZone: string | null;
 }
 
 /** The dashboard announces its live project list, so the sidebar follows creations and archivings without a reload. */
@@ -60,6 +64,12 @@ export function AppShell({ account, projects: initialProjects, theme, children }
   const [shortcut, setShortcut] = useState('Ctrl K');
   // Read after hydration: the server cannot know the platform. Apple keyboards say ⌘K.
   useEffect(() => { if (/Mac|iPhone|iPad/.test(navigator.platform)) setShortcut('⌘K'); }, []);
+  // TZ: an account without a time zone takes the browser's, once and without asking. The server keeps it only while none is set, so it
+  // never replaces the learner's choice; a failed send is retried by the next page load, which still finds none.
+  useEffect(() => {
+    const timeZone = account.timeZone === null ? browserTimeZone() : null;
+    if (timeZone) new MentatClient().setTimeZone({ timeZone, onlyIfUnset: true }).catch(() => undefined);
+  }, [account.timeZone]);
 
   useEffect(() => {
     const onProjects = (event: Event) => setProjects((event as CustomEvent<readonly ShellProject[]>).detail);
