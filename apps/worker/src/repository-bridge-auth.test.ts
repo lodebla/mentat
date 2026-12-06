@@ -127,10 +127,10 @@ describe('Local Git bridge authentication', () => {
 
   it('refuses a request to the bridge of a local folder without its import secret', async () => {
     const home = mkdtempSync(join(directory, 'home-'));
-    const bridge = await startLocalGitBridge(bare, { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
+    const bridge = await startLocalGitBridge(bare, { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
     try {
       expect(bridge.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
-      for (const headers of [{}, { authorization: 'Bearer wrong-secret' }]) {
+      for (const headers of [{}, { authorization: 'Bearer wrong-secret' }] as Record<string, string>[]) {
         const refused = await fetch(`${bridge.url}${advertisement}`, { headers });
         expect(refused.status).toBe(403);
         expect(await refused.text()).toBe('');
