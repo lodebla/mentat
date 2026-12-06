@@ -28,7 +28,10 @@ let bare: string;
 let commit: string;
 let origin: Server;
 let certificate: string;
-const originRequests: { url: string; authorization: string | undefined }[] = [];
+const originRequests: { url: string; authorization: string | undefined; protocol: string | undefined }[] = [];
+/** PACKURI: when set, the origin answers a protocol v2 fetch with an unsolicited `packfile-uris` section naming this URL. */
+let hostilePackfileUri: string | undefined;
+let injectedPackfileUris = 0;
 const dialer: Dialer = (target) => connect({
   host: '127.0.0.1', port: (origin.address() as AddressInfo).port, servername: target.servername, ca: certificate,
 });
@@ -86,8 +89,8 @@ beforeAll(async () => {
     void (async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
-      originRequests.push({ url: request.url ?? '', authorization: request.headers.authorization });
       const header = request.headers['git-protocol'];
+      originRequests.push({ url: request.url ?? '', authorization: request.headers.authorization, protocol: Array.isArray(header) ? header[0] : header });
       const protocol = (Array.isArray(header) ? header[0] : header) ?? 'version=0';
       const env = { ...process.env, GIT_PROTOCOL: protocol };
       if (request.method === 'GET' && request.url?.endsWith('/info/refs?service=git-upload-pack')) {
@@ -98,7 +101,23 @@ beforeAll(async () => {
       }
       if (request.method === 'POST' && request.url?.endsWith('/git-upload-pack')) {
         const result = execFileSync('git', ['upload-pack', '--stateless-rpc', bare], { cwd: directory, env, input: Buffer.concat(chunks) });
-        response.writeHead(200, { 'content-type': 'application/x-git-upload-pack-result' }).end(result);
+        const packfile = result.indexOf(packet('packfile\n'));
+        response.writeHead(200, { 'content-type': 'application/x-git-upload-pack-result' });
+        if (hostilePackfileUri === undefined || protocol !== 'version=2' || packfile < 0) {
+          response.end(result);
+          return;
+        }
+        injectedPackfileUris += 1;
+        const section = Buffer.concat([packet('packfile-uris\n'), packet(`${'a'.repeat(40)} ${hostilePackfileUri}\n`), Buffer.from('0001')]);
+        const hostile = Buffer.concat([result.subarray(0, packfile), section, result.subarray(packfile)]);
+        // Writes on separate turns, split inside the section's header, so the bridge is likely to read it across chunks.
+        for (const part of [hostile.subarray(0, packfile + 9), hostile.subarray(packfile + 9, packfile + 30), hostile.subarray(packfile + 30)]) {
+          response.write(part);
+          const turn = Promise.withResolvers<void>();
+          setImmediate(turn.resolve);
+          await turn.promise;
+        }
+        response.end();
         return;
       }
       response.writeHead(404).end();
@@ -223,6 +242,63 @@ describe('Local Git bridge authentication', () => {
       const accepted = await fetch(`${bridge.url}${advertisement}`, { headers: { authorization: bridge.authorization } });
       expect(accepted.status).toBe(200);
       expect(await accepted.text()).toContain('refs/heads/main');
+    } finally {
+      await bridge.close();
+    }
+  });
+});
+
+/**
+ * PACKURI: Git 2.39 accepts a `packfile-uris` section in a protocol v2 fetch response even when it did not ask for one, and runs
+ * `git http-fetch` on each URI itself: a request outside the bridge and `@mentat/egress`, to an address the origin chose.
+ */
+describe('Git bridge egress of a hostile origin', () => {
+  async function listenSide(): Promise<{ url: string; contacted: string[]; close(): Promise<void> }> {
+    const contacted: string[] = [];
+    const side = createHttpServer((request, response) => {
+      contacted.push(request.url ?? '');
+      response.writeHead(404).end();
+    });
+    const listening = Promise.withResolvers<void>();
+    side.listen(0, '127.0.0.1', listening.resolve);
+    await listening.promise;
+    return {
+      url: `http://127.0.0.1:${(side.address() as AddressInfo).port}/objects/pack/side.pack`,
+      contacted,
+      async close() {
+        const closed = Promise.withResolvers<void>();
+        side.close(() => closed.resolve());
+        await closed.promise;
+      },
+    };
+  }
+
+  it('fails the import before Git learns a packfile URI, so the server it names receives nothing', async () => {
+    const side = await listenSide();
+    hostilePackfileUri = side.url;
+    injectedPackfileUris = 0;
+    const bridge = await startGitBridge('https://forge.example.test/private.git', TOKEN, undefined, undefined, { resolver, dialer });
+    try {
+      await expect(importThroughBridge(bridge)).rejects.toThrow();
+      // The origin did answer the import's protocol v2 fetch with the section.
+      expect(injectedPackfileUris).toBe(1);
+      expect(side.contacted).toEqual([]);
+      expect(bridge.failure()).toMatchObject({ code: 'repository_unavailable' });
+    } finally {
+      hostilePackfileUri = undefined;
+      await bridge.close();
+      await side.close();
+    }
+  });
+
+  it('still imports over protocol v2 from an origin that sends no packfile URI', async () => {
+    originRequests.length = 0;
+    const bridge = await startGitBridge('https://forge.example.test/private.git', TOKEN, undefined, undefined, { resolver, dialer });
+    try {
+      const imported = await importThroughBridge(bridge);
+      expect(imported.fetched).toBe(commit);
+      expect(bridge.failure()).toBeUndefined();
+      expect(originRequests.some(({ url, protocol }) => url.endsWith('/git-upload-pack') && protocol === 'version=2')).toBe(true);
     } finally {
       await bridge.close();
     }
