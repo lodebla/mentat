@@ -61,7 +61,7 @@ test.describe('committed local repository', () => {
     await page.getByLabel('Token Git personale').fill('unused-token-1234');
     await environment.stopWorkersGracefully();
     await page.getByRole('button', { name: 'Cartella locale' }).click();
-    await expect(page.getByText(/Il contenuto verrà inviato a: openai-compatible \(tutor\)/)).toBeVisible();
+    await expect(page.getByText(/Il contenuto verrà inviato a: openai-compatible \(Tutor\)/)).toBeVisible();
     await expect(repository.getByLabel('Repository locale', { exact: true })).toBeDisabled();
     await expect(page.getByText('Caricamento delle cartelle locali…')).toBeVisible();
     await environment.startWorker();

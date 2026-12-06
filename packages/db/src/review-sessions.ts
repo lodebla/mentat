@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { reviewPlanDay } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, reserveReviewSeconds, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { administerExerciseInTransaction } from './exercise-administration';
 import { answerDontKnowForSwitch, lockActiveSessionForSwitch, readProjectSessionFocus, suspendLearningSession } from './learning-sessions';
 import { resumeTutorSession, supersedeActiveTutorTurns } from './tutor-conversation';
-import { ensureReviewPlan, publicReviewItem, readCurrentReviewPlan, readCurrentReviewPlanVersion, readReviewBudgetSeconds, reviewSessionSummary, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
+import { accountPlanDay, ensureReviewPlan, publicReviewItem, readCurrentReviewPlan, readCurrentReviewPlanVersion, readReviewBudgetSeconds, reviewSessionSummary, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
 import { firstServedItem, reviewExplainAgain, reviewItemExplainAgain } from './review-explain-again';
 
 type Queryable = Pool | PoolClient;
@@ -215,7 +214,7 @@ export async function startReview(
   return runCommand(pool, { accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, commandType: 'start_review', payload, now: input.now }, async (scope) => {
     const { client } = scope;
     // The day of the plan the learner sees: a start that read the clock before midnight acts on the plan published since.
-    const planDay = (await readCurrentReviewPlan(client, input.accountId))?.planDay ?? reviewPlanDay(input.now, null).planDay;
+    const planDay = (await readCurrentReviewPlan(client, input.accountId))?.planDay ?? (await accountPlanDay(client, input.accountId, input.now)).planDay;
     const taken = (await client.query<ReviewRow>(
       `SELECT ${reviewColumns} FROM reviews WHERE project_id = $1 AND plan_day = $2::date AND mode = 'ordinary' AND status IN ('started', 'completed') FOR UPDATE`, [input.projectId, planDay],
     )).rows[0];

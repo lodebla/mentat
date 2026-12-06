@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import { calculateProgressReading, calculateReviewReading, memoryDueEpisodes, reviewNeeds, roadmapHistory, type CheckObservation, type HistoricalPlanDay, type MemoryObservation, type ProgressReading, type ReviewReading, type RoadmapStructure, type TargetLearnedConcession, type VersionInForce } from '@mentat/engine';
 import { calculateProjectLearning, readMemoryObservations } from './learning-progress';
 import { readProjectPolicyTimeline } from './memory-policies';
+import { accountPlanDay } from './review-plan';
 
 export interface PersonalProgressReading extends ProgressReading {
   /** Test accounts read their own dashboard, but their data never enters the real sample of §17. */
@@ -117,7 +118,7 @@ async function reviewReading(
        WHERE p.account_id = $1 AND e.event_type = '${type}' AND e.occurred_at <= $2 ORDER BY e.occurred_at`, [input.accountId, input.now])).rows
       .map(({ occurred_at }) => occurred_at.toISOString());
     return calculateReviewReading({
-      now: input.now, period: facts.period, needs, planDays: await historicalPlanDays(client, input.projectId, facts.period, input.now),
+      now: input.now, period: facts.period, needs, planDays: await historicalPlanDays(client, input.projectId, facts.period, (await accountPlanDay(client, input.accountId, input.now)).planDay),
       sessions: { starts: await instants('session_switched'), activities: await instants('study_activity_recorded') },
     });
   } catch (error) {
@@ -131,16 +132,17 @@ async function reviewReading(
  * proposal of the day if none was. Later versions supersede only the proposals of their own day, so a replanning never rewrites a past
  * day. What the review session of the day evaluated is completed; an answer still in evaluation, or whose evaluation broke, is apart.
  */
-async function historicalPlanDays(client: PoolClient, projectId: string, period: { from: string; to: string }, now: Date): Promise<HistoricalPlanDay[]> {
-  // The day of each plan is in the plan's time zone; the UTC dates one day wider bound the scan on the index.
+async function historicalPlanDays(client: PoolClient, projectId: string, period: { from: string; to: string }, planDay: string): Promise<HistoricalPlanDay[]> {
+  // The day of each plan is in the plan's time zone; the UTC dates one day wider bound the scan on the index. Today is the planner's
+  // day (`accountPlanDay`, TZ): across a change of zone the kept plan is still today's, its unstarted reviews still open.
   const days = await client.query<{ plan_day: string; version: number; items: { targetId: string }[]; session_id: string | null; today: boolean; started: boolean }>(
     `SELECT r.plan_day::text AS plan_day, p.version, r.items, r.session_id,
-            r.plan_day >= ($4::timestamptz AT TIME ZONE p.time_zone)::date AS today, r.status IN ('started', 'completed') AS started
+            r.plan_day >= $4::date AS today, r.status IN ('started', 'completed') AS started
      FROM reviews r JOIN review_plans p ON p.id = r.plan_id
      WHERE r.project_id = $1 AND r.mode = 'ordinary' AND r.status <> 'superseded'
        AND r.plan_day BETWEEN ($2::timestamptz AT TIME ZONE 'UTC')::date - 1 AND ($3::timestamptz AT TIME ZONE 'UTC')::date + 1
        AND r.plan_day BETWEEN ($2::timestamptz AT TIME ZONE p.time_zone)::date AND ($3::timestamptz AT TIME ZONE p.time_zone)::date
-     ORDER BY r.plan_day`, [projectId, period.from, period.to, now]);
+     ORDER BY r.plan_day`, [projectId, period.from, period.to, planDay]);
   const sessionIds = days.rows.flatMap(({ session_id }) => session_id ? [session_id] : []);
   const answered = sessionIds.length === 0 ? [] : (await client.query<{ session_id: string; target_id: string; evaluation_status: string }>(
     `SELECT DISTINCT session_id, target_id, evaluation_status FROM exercise_administrations

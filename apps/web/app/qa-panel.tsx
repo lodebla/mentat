@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PROVIDER_SIMULATION_OUTCOMES, type ArmedProviderSimulations, type ProjectEvent, type ProjectSnapshot, type ProviderSimulationOutcome, type TestClock, type TestProjectResetReceipt, type TesterOperationsView, type TutorTrace, type TutorTraceStep } from '@mentat/contract';
+import { PROVIDER_ROLE_NAMES, PROVIDER_SIMULATION_OUTCOMES, type ArmedProviderSimulations, type ProjectEvent, type ProjectSnapshot, type ProviderSimulationOutcome, type TestClock, type TestProjectResetReceipt, type TesterOperationsView, type TutorTrace, type TutorTraceStep } from '@mentat/contract';
 import { newCommandId, observeCommands, type MentatClient } from '@mentat/sdk';
 import {
   QA_FIELDS, QA_ID_FIELDS, QA_LOG_LIMIT, armedUntilText, commandEntry, factEntry, operationsEntries, panelValues, resetEntry, resetReportText, resyncEntry, screenOf, simulationEntry, simulationScopeText, simulationsCancelledEntry,
@@ -300,8 +300,8 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
       <h3>Simulazioni</h3>
       <label>Ruolo simulato{' '}
         <select data-testid="qa-simulation-role" value={simulationRole} onChange={(event) => setSimulationRole(event.target.value === 'reviewer' ? 'reviewer' : 'tutor')}>
-          <option value="tutor">Tutor</option>
-          <option value="reviewer">Reviewer</option>
+          <option value="tutor">{PROVIDER_ROLE_NAMES.tutor}</option>
+          <option value="reviewer">{PROVIDER_ROLE_NAMES.reviewer}</option>
         </select>
       </label>
       <p data-testid="qa-simulation-scope">{simulationScopeText(simulationRole)}</p>

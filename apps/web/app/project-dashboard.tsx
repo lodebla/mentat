@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { NextNodeRequest, ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, ReviewPlanView, Session, SessionClosure, TesterViewState } from '@mentat/contract';
+import { PROVIDER_ROLE_NAMES, type NextNodeRequest, type ProjectEvent, type ProjectGoal, type ProjectSnapshot, type ProjectSummary, type ProvisionalProjectEvent, type ProviderDisclosure, type RepositoryImportReportView, type ReviewPlanView, type Session, type SessionClosure, type TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId, type ProjectsSubscription } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
@@ -152,7 +152,7 @@ function summaryFromSnapshot(snapshot: ProjectSnapshot): ProjectSummary {
 function providerDisclosureText(disclosures: readonly ProviderDisclosure[] | null): string {
   if (disclosures === null) return 'informativa non disponibile';
   if (disclosures.length === 0) return 'nessun provider configurato';
-  return disclosures.map((item) => `${item.provider} ${item.model} (${item.role})`).join(', ');
+  return disclosures.map((item) => `${item.provider} ${item.model} (${PROVIDER_ROLE_NAMES[item.role]})`).join(', ');
 }
 
 export default function ProjectDashboard({ account, initialProjects, localRepositoriesEnabled }: ProjectDashboardProps) {
