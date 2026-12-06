@@ -17,7 +17,7 @@ const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<str
   tutor: { 'tutor-prompt-v1': 'be6fc16793405759' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea' },
   exercise_generator: { 'exercise-generator-prompt-v1': 'a9a054987185f27e' },
-  roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9' },
+  roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9', 'roadmap-generator-prompt-v2': 'e3ff18b73ecdba85' },
   artifact_generator: { 'artifact-generator-prompt-v1': '35e2e054de54f85a' },
   continuity_summary: { 'continuity-summary-prompt-v1': 'c2c6c65c186cc37e' },
   reviewer: { 'reviewer-prompt-v2': '8da11b1ea6458065' },
