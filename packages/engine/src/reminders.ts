@@ -58,16 +58,24 @@ export type ReminderDecision =
         | 'retry_later';
     };
 
+/** The local date and minute of `instant`. A zone this runtime does not know (TZ: stored when Postgres knew it) counts as UTC. */
 function localClock(instant: Date, timeZone: string): { date: string; minutes: number } {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
+  const format = (zone: string) => new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
-  }).formatToParts(instant);
+  });
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = format(timeZone);
+  } catch {
+    formatter = format('UTC');
+  }
+  const parts = formatter.formatToParts(instant);
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((entry) => entry.type === type)?.value ?? '';
   return { date: `${part('year')}-${part('month')}-${part('day')}`, minutes: Number(part('hour')) * 60 + Number(part('minute')) };
 }

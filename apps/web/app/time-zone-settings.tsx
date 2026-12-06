@@ -14,14 +14,22 @@ export function browserTimeZone(): string | null {
   }
 }
 
+/** TZ: how long the page's first plan reading waits for the browser's zone to be saved before it loads anyway. */
+export const BROWSER_TIME_ZONE_WAIT_MS = 2_000;
+
 /**
  * TZ: settles once the browser's zone was sent to an account that had none (saved only while none is set, so never over the learner's
- * choice); a failure settles it too, and the next page load sends it again. Whatever reads the plan when the page loads waits for it, so
- * the account's first plan is dated in the learner's zone, not in UTC. Already settled when the account has a zone, and on the server.
+ * choice), or after `BROWSER_TIME_ZONE_WAIT_MS`; a failure or a refusal settles it too, and the next page load sends it again. Whatever
+ * reads the plan when the page loads waits for it, so the account's first plan is dated in the learner's zone, not in UTC, and a slow or
+ * failed request never keeps the plan from loading. Already settled when the account has a zone, and on the server.
  */
 export function saveBrowserTimeZone(): Promise<void> {
   const timeZone = browserTimeZone();
-  return timeZone ? new MentatClient().setTimeZone({ timeZone, onlyIfUnset: true }).then(() => undefined, () => undefined) : Promise.resolve();
+  if (!timeZone) return Promise.resolve();
+  const sent = new MentatClient().setTimeZone({ timeZone, onlyIfUnset: true }).then(() => undefined, () => undefined);
+  const deadline = Promise.withResolvers<void>();
+  setTimeout(deadline.resolve, BROWSER_TIME_ZONE_WAIT_MS);
+  return Promise.race([sent, deadline.promise]);
 }
 
 export const BrowserTimeZoneSaved = createContext<Promise<void>>(Promise.resolve());

@@ -45,4 +45,33 @@ test('saves the browser time zone at first access and lets the learner change it
 
   await page.getByRole('tab', { name: 'Promemoria e piano' }).click();
   await expect(page.getByRole('region', { name: 'Promemoria delle review' }).getByText('L’ora segue il fuso orario del profilo: Asia/Tokyo.')).toBeVisible();
+
+  // Two learners without a zone, whose browser's request never answers, or fails: the page waits at most 2 s, then loads the plan in
+  // UTC; the zone stays unset and is sent again at the next access.
+  const created = await page.evaluate(async () => Promise.all(['tz-slow@example.test', 'tz-failed@example.test'].map(async (email) => (await fetch('/api/admin/accounts', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'a-tz-learner-password', birthYear: 1990, isTest: true }),
+  })).status)));
+  expect(created).toEqual([201, 201]);
+  for (const [email, answer] of [['tz-slow@example.test', 'never'], ['tz-failed@example.test', 'abort']] as const) {
+    const login = await page.evaluate(async (identifier) => {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      return (await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier, password: 'a-tz-learner-password' }) })).status;
+    }, email);
+    expect(login).toBe(200);
+    let sent = 0;
+    await page.route('**/api/account/time-zone', async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      sent += 1;
+      if (answer === 'abort') return route.abort('failed');
+      // `never`: the request stays unanswered.
+    });
+    const loaded = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/review-plan' && response.request().method() === 'GET');
+    await page.goto('/');
+    await page.getByTestId('telemetry-choice-submit').click();
+    expect(await (await loaded).json()).toMatchObject({ planDay: '2026-01-02', timeZone: 'UTC' });
+    await expect(page.getByTestId('today-empty')).toBeVisible();
+    expect(sent).toBeGreaterThan(0);
+    expect(await timeZone()).toEqual({ timeZone: null });
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  }
 });

@@ -137,19 +137,6 @@ describe('reviewPlanDay across a change of time zone (TZ)', () => {
     expect(day('2026-01-03T00:30:00.000Z', 'Europe/Rome', { planDay: '2026-01-02', timeZone: 'Europe/Rome' })).toBe('2026-01-03');
     expect(day('2026-01-01T12:00:00.000Z', null, { planDay: '2026-01-03', timeZone: 'UTC' })).toBe('2026-01-01');
   });
-
-  it('a plan dated in UTC only for lack of a zone gives way at once to a learner ahead of UTC, and lasts to the midnight of one behind', () => {
-    const defaulted = { planDay: '2026-01-02', timeZone: 'UTC', defaultZone: true };
-    // 12:00 UTC of 2 January is 01:00 of 3 January in Auckland: its own date at once, where a chosen UTC would be kept until midnight UTC.
-    expect(reviewPlanDay(new Date('2026-01-02T12:00:00.000Z'), 'Pacific/Auckland', defaulted)).toEqual({ planDay: '2026-01-03', timeZone: 'Pacific/Auckland' });
-    expect(day('2026-01-02T12:00:00.000Z', 'Pacific/Auckland', { planDay: '2026-01-02', timeZone: 'UTC' })).toBe('2026-01-02');
-    // 03:00 UTC of 2 January is still 1 January in Los Angeles: the plan never goes back a day, it lasts until Los Angeles ends 2 January.
-    expect(reviewPlanDay(new Date('2026-01-02T03:00:00.000Z'), 'America/Los_Angeles', defaulted)).toEqual({ planDay: '2026-01-02', timeZone: 'UTC' });
-    expect(day('2026-01-03T07:59:00.000Z', 'America/Los_Angeles', defaulted)).toBe('2026-01-02');
-    expect(day('2026-01-03T08:00:00.000Z', 'America/Los_Angeles', defaulted)).toBe('2026-01-03');
-    // Still without a zone: the plain UTC day.
-    expect(day('2026-01-03T00:00:00.000Z', null, defaulted)).toBe('2026-01-03');
-  });
 });
 
 function queued(projectId: string, targetId: string, seconds = 60): ReviewPlanItem {
