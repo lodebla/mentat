@@ -63,7 +63,7 @@ async function reachedIntranet(repositoryUrl: string): Promise<boolean> {
   try {
     const bridge = await startGitBridge(repositoryUrl, undefined, undefined, undefined, { resolver, dialer });
     try {
-      const response = await fetch(`${bridge.url}info/refs?service=git-upload-pack`);
+      const response = await fetch(`${bridge.url}info/refs?service=git-upload-pack`, { headers: { authorization: bridge.authorization } });
       expect(response.status).toBe(200);
       await response.arrayBuffer();
       expect(bridge.failure()).toBeUndefined();
