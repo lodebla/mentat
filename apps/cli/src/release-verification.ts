@@ -160,7 +160,8 @@ interface CommandOptions {
   readonly generationTimeoutMilliseconds: number;
 }
 
-function parseCommand(args: readonly string[]): CommandOptions {
+/** Exported for its test: an empty `MENTAT_PUBLIC_URL` counts as unset, as everywhere else it is read. */
+export function parseCommand(args: readonly string[], environment: Readonly<Record<string, string | undefined>> = process.env): CommandOptions {
   const values = new Map<string, string>();
   let passwordFromStdin = false;
   for (let index = 0; index < args.length; index += 1) {
@@ -187,7 +188,7 @@ function parseCommand(args: readonly string[]): CommandOptions {
     return Number(value) * 1000;
   };
   return {
-    baseUrl: values.get('--base-url') ?? process.env.MENTAT_PUBLIC_URL ?? 'http://127.0.0.1:3000',
+    baseUrl: values.get('--base-url') ?? (environment.MENTAT_PUBLIC_URL?.trim() || 'http://127.0.0.1:3000'),
     email, commit, modelClass,
     output: values.get('--output') ?? null,
     importTimeoutMilliseconds: seconds('--import-timeout-seconds', 600),

@@ -26,7 +26,7 @@ export interface ReviewProgress {
 export async function firstServedItem<T>(
   client: Queryable, review: ReviewProgress, sessionId: string, fromIndex: number, serve: (item: StoredReviewItem, remainingSeconds: number) => Promise<T | null>,
 ): Promise<{ readonly index: number; readonly value: T } | null> {
-  const spent = await client.query<{ seconds: number }>(
+  const spent = await client.query<{ seconds: string }>(
     "SELECT COALESCE(sum((item->>'estimatedDurationSeconds')::integer), 0) AS seconds FROM exercise_administrations WHERE session_id = $1", [sessionId],
   );
   const remaining = Number(review.estimated_seconds) - Number(spent.rows[0]?.seconds ?? 0);

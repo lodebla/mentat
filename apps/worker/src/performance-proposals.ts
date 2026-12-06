@@ -36,7 +36,7 @@ export async function processPerformanceProposal(database: DatabaseConnection, v
   await database.pool.query(`UPDATE provider_attempts SET status = 'uncertain', attempt_class = 'uncertain', completed_at = $2, cost_provenance = 'unknown' WHERE performance_proposal_work_id = $1 AND status = 'sending'`, [workId, now()]);
   let result: { performances: string[]; estimatedStartingPoint?: string } | null = null;
   let failure = 'misconfigured';
-  const saved = await database.pool.query<Attempt>(`SELECT id, attempt_class, cause, validation, unavailability, raw_output FROM provider_attempts WHERE performance_proposal_work_id = $1 ORDER BY attempt_number DESC LIMIT 1`, [workId]);
+  const saved = await database.pool.query<Omit<Attempt, 'retry_after_ms'>>(`SELECT id, attempt_class, cause, validation, unavailability, raw_output FROM provider_attempts WHERE performance_proposal_work_id = $1 ORDER BY attempt_number DESC LIMIT 1`, [workId]);
   const latest = saved.rows[0];
   if (latest?.attempt_class === 'received' && latest.validation !== 'refused') {
     const parsed = proposalArguments(latest.raw_output);
