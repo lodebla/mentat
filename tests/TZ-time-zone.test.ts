@@ -1,16 +1,20 @@
 // TZ: one time zone per account (IANA name), the only one: the review plan day and the reminders read it. Real web server and Postgres,
-// fake clock (`now` below), no waiting. The rule across a change of zone is `reviewPlanDay` (packages/engine/src/review-plan.ts): the
-// latest plan's day stays the plan day until it is over both in its own zone and in the account's; then the account's date counts.
+// no waiting. The web process reads the fixed instant `now` (its clock is fixed at start); later instants (fake clock) go straight to the
+// database functions the routes and the worker call. The rule across a change of zone is `reviewPlanDay` (packages/engine/src/
+// review-plan.ts): the latest plan's day stays the plan day until it is over both in its own zone and in the account's; then the
+// account's date counts.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_REMINDER_LIMITS } from '../packages/engine/src/index';
-import { accountPlanDay, checkReminder, createDatabase, hasPlannedReview, setReminderPreferences, type DatabaseConnection } from '../packages/db/src/index';
+import { accountPlanDay, checkReminder, createDatabase, ensureReviewPlan, hasPlannedReview, setReminderPreferences, type DatabaseConnection } from '../packages/db/src/index';
 import { applyMigrations, MIGRATION_ADVISORY_LOCK } from '../packages/db/src/migrations';
 import { MentatApiError, MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { reviewPlanSettings } from '../packages/instance/src/review-settings';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 const PASSWORD = 'a-long-tz-time-zone-password';
-let now = new Date('2026-01-02T12:00:00.000Z');
+const now = new Date('2026-01-02T12:00:00.000Z');
+const settings = reviewPlanSettings(); // the same settings the web process reads
 let environment: TestEnvironment;
 let database: DatabaseConnection;
 
@@ -56,7 +60,6 @@ describe('TZ: the review plan day follows the account time zone', () => {
   }, 60_000);
 
   it('saves the browser zone once, never over the learner choice, and refuses anything that is not an IANA name', async () => {
-    now = new Date('2026-01-02T12:00:00.000Z');
     const { client, fetch: signedIn } = await learner('tz-account@example.test');
     expect(await client.getTimeZone()).toEqual({ timeZone: null });
     for (const timeZone of ['+01:00', 'Not/AZone', 'Europe/Rome; DROP TABLE accounts', 'Europe/../etc/passwd']) {
@@ -65,7 +68,7 @@ describe('TZ: the review plan day follows the account time zone', () => {
     const put = (body: unknown) => signedIn(`${environment.baseUrl}/api/account/time-zone`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     expect((await put({ timeZone: `Europe/${'x'.repeat(64)}` })).status).toBe(400);
     expect((await put({ timeZone: 'Europe/Rome', extra: true })).status).toBe(400);
-    expect((await fetch(`${environment.baseUrl}/api/account/time-zone`, { method: 'PUT', body: JSON.stringify({ timeZone: 'Europe/Rome' }) })).status).toBe(401);
+    expect((await fetch(`${environment.baseUrl}/api/account/time-zone`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ timeZone: 'Europe/Rome' }) })).status).toBe(401);
     expect(await client.getTimeZone()).toEqual({ timeZone: null });
 
     // First access: the browser's zone, spelled as the runtime canonicalizes it, is saved without asking.
@@ -114,7 +117,6 @@ describe('TZ: the review plan day follows the account time zone', () => {
   }, 120_000);
 
   it('dates the plan in the account zone, in UTC without one, for every reader of the plan day', async () => {
-    now = new Date('2026-01-02T12:00:00.000Z');
     const utc = await learner('tz-plan-utc@example.test');
     expect(await utc.client.getReviewPlan()).toMatchObject({ planDay: '2026-01-02', timeZone: 'UTC' });
 
@@ -138,19 +140,19 @@ describe('TZ: the review plan day follows the account time zone', () => {
   }, 120_000);
 
   it('westward across midnight: today\'s plan stays until midnight in the new zone, never a second plan for its date', async () => {
-    now = new Date('2026-01-02T20:00:00.000Z');
     const { accountId, client } = await learner('tz-westward@example.test');
     await client.setTimeZone({ timeZone: 'Europe/Rome' });
-    now = new Date('2026-01-02T22:30:00.000Z'); // 23:30 of 2 January in Rome
-    const today = await client.getReviewPlan();
+    const today = await client.getReviewPlan(); // 13:00 of 2 January in Rome
     expect(today).toMatchObject({ planDay: '2026-01-02', timeZone: 'Europe/Rome' });
 
-    await client.setTimeZone({ timeZone: 'America/New_York' }); // 17:30 of 2 January in New York
+    await client.setTimeZone({ timeZone: 'America/New_York' }); // 07:00 of 2 January in New York
     expect(await client.getReviewPlan()).toMatchObject({ version: today.version, planDay: '2026-01-02', timeZone: 'Europe/Rome' });
-    now = new Date('2026-01-03T01:00:00.000Z'); // 3 January in Rome, still 2 January in New York
-    expect(await client.getReviewPlan()).toMatchObject({ version: today.version, planDay: '2026-01-02', timeZone: 'Europe/Rome' });
-    now = new Date('2026-01-03T05:00:00.000Z'); // midnight in New York
-    expect(await client.getReviewPlan()).toMatchObject({ planDay: '2026-01-03', timeZone: 'America/New_York' });
+    // 23:30 in Rome, then 02:00 of 3 January in Rome while New York is still on 2 January: the same plan.
+    expect(await ensureReviewPlan(database.pool, { accountId, now: new Date('2026-01-02T22:30:00.000Z'), settings })).toBe(today.version);
+    expect(await ensureReviewPlan(database.pool, { accountId, now: new Date('2026-01-03T01:00:00.000Z'), settings })).toBe(today.version);
+    expect(await ensureReviewPlan(database.pool, { accountId, now: new Date('2026-01-03T04:59:00.000Z'), settings })).toBe(today.version);
+    // Midnight in New York: the plan of 3 January, in the new zone.
+    expect(await ensureReviewPlan(database.pool, { accountId, now: new Date('2026-01-03T05:00:00.000Z'), settings })).toBe(today.version + 1);
     expect(await planVersions(accountId)).toEqual([
       { version: today.version, planDay: '2026-01-02', timeZone: 'Europe/Rome' },
       { version: today.version + 1, planDay: '2026-01-03', timeZone: 'America/New_York' },
@@ -158,20 +160,18 @@ describe('TZ: the review plan day follows the account time zone', () => {
   }, 120_000);
 
   it('eastward across midnight: today\'s plan stays until midnight in the old zone, then the new zone\'s date with no day skipped', async () => {
-    now = new Date('2026-01-02T18:00:00.000Z');
     const { accountId, client } = await learner('tz-eastward@example.test');
     await client.setTimeZone({ timeZone: 'America/New_York' });
-    now = new Date('2026-01-02T20:00:00.000Z'); // 15:00 of 2 January in New York
-    const today = await client.getReviewPlan();
+    const today = await client.getReviewPlan(); // 07:00 of 2 January in New York
     expect(today).toMatchObject({ planDay: '2026-01-02', timeZone: 'America/New_York' });
 
-    now = new Date('2026-01-03T01:00:00.000Z'); // 20:00 in New York, already 02:00 of 3 January in Rome
-    await client.setTimeZone({ timeZone: 'Europe/Rome' });
+    await client.setTimeZone({ timeZone: 'Europe/Rome' }); // 13:00 of 2 January in Rome
     expect(await client.getReviewPlan()).toMatchObject({ version: today.version, planDay: '2026-01-02', timeZone: 'America/New_York' });
-    now = new Date('2026-01-03T04:59:00.000Z'); // 23:59 in New York
-    expect(await client.getReviewPlan()).toMatchObject({ version: today.version, planDay: '2026-01-02' });
-    now = new Date('2026-01-03T05:00:00.000Z'); // midnight in New York, 06:00 of 3 January in Rome
-    expect(await client.getReviewPlan()).toMatchObject({ planDay: '2026-01-03', timeZone: 'Europe/Rome' });
+    // 20:00 in New York is already 02:00 of 3 January in Rome; 23:59 in New York: still the plan of 2 January.
+    expect(await ensureReviewPlan(database.pool, { accountId, now: new Date('2026-01-03T01:00:00.000Z'), settings })).toBe(today.version);
+    expect(await ensureReviewPlan(database.pool, { accountId, now: new Date('2026-01-03T04:59:00.000Z'), settings })).toBe(today.version);
+    // Midnight in New York, 06:00 of 3 January in Rome: the plan of 3 January, in the new zone; no date skipped.
+    expect(await ensureReviewPlan(database.pool, { accountId, now: new Date('2026-01-03T05:00:00.000Z'), settings })).toBe(today.version + 1);
     expect(await planVersions(accountId)).toEqual([
       { version: today.version, planDay: '2026-01-02', timeZone: 'America/New_York' },
       { version: today.version + 1, planDay: '2026-01-03', timeZone: 'Europe/Rome' },
