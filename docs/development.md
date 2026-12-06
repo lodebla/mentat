@@ -60,7 +60,7 @@ sources:
   - "apps/web/app/api/admin/accounts/route.ts | 227988981eaebaa55d608ca9907d8380a74af994"
   - "apps/web/app/admin/page.tsx | ccf5d32f1995e932985b1a8fa33191a935474562"
   - "packages/db/migrations/0002_accounts_auth.sql | 7db1d0278b4031efb5f32bae444809b77ba919c7 | lines 1-24"
-  - "packages/db/src/index.ts | 9f38c8bafa6b7e1f75e3a15a8fdc6f1af7bb2735"
+  - "packages/db/src/index.ts | e16d53cda539b8fc487b7027a7adcb041424e1b2"
   - "packages/db/migrations/0003_public_event_delivery.sql | 3bdc973920f11179e5ae9119c33b703bcdb20b39"
   - "packages/contract/src/index.ts | f2523a86fb660374c53779e104efb582f7537f05"
   - "packages/contract/src/index.test.ts | 0fac152b15f5bfb6a1aee0853c379874bdc84fde"
