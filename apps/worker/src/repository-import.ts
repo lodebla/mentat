@@ -109,9 +109,9 @@ export interface GitBridgeNetwork {
 
 /**
  * A-BRIDGE: a bridge listens on 127.0.0.1, where any local process can reach it, so it serves only requests that carry its own
- * random secret. Git sends it as a header (`http.extraHeader`), never in the URL: the URL is an argument of `git`, which `ps`,
- * `/proc/<pid>/cmdline` and `GIT_TRACE` show to anyone, while the environment is readable only by this user and `GIT_TRACE_CURL`
- * redacts `Authorization`.
+ * random secret. Git sends it as a header (`http.<bridge url>.extraHeader`), never in the URL: the URL is an argument of `git`, which
+ * `ps`, `/proc/<pid>/cmdline` and `GIT_TRACE` show to anyone, while the environment is readable only by this user and `GIT_TRACE_CURL`
+ * redacts `Authorization`. The header is scoped to the bridge's URL, so any other HTTP request of the same `git` never carries it.
  */
 function bridgeSecret(): { readonly authorization: string; authorizes(request: IncomingMessage): boolean } {
   const authorization = `Bearer ${randomBytes(32).toString('base64url')}`;
@@ -132,18 +132,22 @@ function refuseBridgeRequest(response: ServerResponse): void {
   response.writeHead(403, { connection: 'close' }).end();
 }
 
-/** The Git environment that sends the bridge's secret on every request of this `git` process. */
-function bridgeGitEnvironment(environment: NodeJS.ProcessEnv, bridge: GitBridge): NodeJS.ProcessEnv {
+/**
+ * The import's Git environment that sends the bridge's secret to the bridge alone (exported for its test). `GIT_CONFIG_COUNT` needs
+ * Git 2.31, the minimum `gitCapability` admits.
+ */
+export function bridgeGitEnvironment(environment: NodeJS.ProcessEnv, bridge: Pick<GitBridge, 'url' | 'authorization'>): NodeJS.ProcessEnv {
   const index = Number(environment.GIT_CONFIG_COUNT ?? '0');
   return {
     ...environment,
     GIT_CONFIG_COUNT: String(index + 1),
-    [`GIT_CONFIG_KEY_${index}`]: 'http.extraHeader',
+    [`GIT_CONFIG_KEY_${index}`]: `http.${bridge.url}.extraHeader`,
     [`GIT_CONFIG_VALUE_${index}`]: `Authorization: ${bridge.authorization}`,
   };
 }
 
-function gitEnvironment(home: string): NodeJS.ProcessEnv {
+/** The environment of every `git` an import runs (exported for the bridge's test). */
+export function gitEnvironment(home: string): NodeJS.ProcessEnv {
   return {
     NODE_ENV: 'production',
     PATH: process.env.PATH,
