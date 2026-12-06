@@ -40,7 +40,10 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   return response;
 };
 
-/** The context bytes of a Tutor request, as sent (between the delimiters of `runTutorAgent`), with its identifiers numbered. */
+/**
+ * The context bytes of a Tutor request, as sent (between the delimiters of `runTutorAgent`), with its identifiers numbered and the options of
+ * the administered item in the pool's order: the administration shuffles them at random (`shuffleItem`, packages/db/src/exercise-administration.ts).
+ */
 function contextBytes(body: string): string {
   const messages = (JSON.parse(body) as { messages: { role: string; content: string | { text?: string }[] }[] }).messages;
   const user = messages.find((message) => message.role === 'user')!;
@@ -50,7 +53,9 @@ function contextBytes(body: string): string {
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (id) => {
       if (!ids.has(id.toLowerCase())) ids.set(id.toLowerCase(), `<id-${ids.size + 1}>`);
       return ids.get(id.toLowerCase())!;
-    });
+    })
+    .replaceAll('{"id":"o2","text":"INNER JOIN","correct":false},{"id":"o1","text":"LEFT JOIN","correct":true}', '{"id":"o1","text":"LEFT JOIN","correct":true},{"id":"o2","text":"INNER JOIN","correct":false}')
+    .replaceAll('{"id":"o2","text":"INNER JOIN"},{"id":"o1","text":"LEFT JOIN"}', '{"id":"o1","text":"LEFT JOIN"},{"id":"o2","text":"INNER JOIN"}');
 }
 
 async function conversation(projectId: string) {
