@@ -113,7 +113,7 @@ export function inventory(program: ts.Program, input: { root: string; inScope(fi
   for (const sourceFile of program.getSourceFiles()) {
     if (sourceFile.isDeclarationFile) continue;
     for (const statement of sourceFile.statements) {
-      const names: ts.Identifier[] = [];
+      const names: ts.ModuleExportName[] = [];
       if (ts.isImportDeclaration(statement) && statement.importClause) {
         const clause = statement.importClause;
         if (clause.name) names.push(clause.name);

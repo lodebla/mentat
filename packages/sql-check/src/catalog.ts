@@ -72,7 +72,7 @@ const PARSER_SAMPLES: Readonly<Record<number, string>> = {
 };
 
 const JSON_TYPES: Readonly<Record<string, true>> = { json: true, jsonb: true };
-const noParse = pg.types.getTypeParser(0, 'text');
+const noParse = pg.types.getTypeParser(pg.types.builtins.TEXT, 'text');
 
 function categoryOf(value: unknown): JsCategory | undefined {
   if (Buffer.isBuffer(value)) return 'Buffer';

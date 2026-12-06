@@ -115,7 +115,8 @@ export async function checkSites(sites: readonly Site[], describer: Describer, c
         if (rule.kind !== 'rule') return;
         const categories = tsCategories(checker, type);
         if (categories.has('any')) return;
-        const rejected = [...categories].filter((category): category is JsCategory => category !== 'null' && category !== 'undefined' && !rule.accepts.has(category));
+        const rejected = [...categories].filter((category): category is JsCategory =>
+          category !== 'any' && category !== 'null' && category !== 'undefined' && !rule.accepts.has(category));
         if (!rejected.length) return;
         arityMismatch = true;
         const why = rejected.some((category) => rule.runtimeInvalid.has(category))
