@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { gitCapability } from '../../../packages/instance/src/capabilities';
 import { internalGitHosts, type InternalGitHost } from '../../../packages/instance/src/telemetry';
@@ -303,13 +304,70 @@ async function readPostBody(request: IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks, bytes);
 }
 
+/**
+ * PACKURI: in a protocol v2 fetch response Git acts on every section it knows, whether or not it asked for it, and one of them,
+ * `packfile-uris`, makes it download from a URL of the origin's choosing itself (`git http-fetch`, system DNS), outside this
+ * bridge and `@mentat/egress`. The bridge lets through only the sections that carry data, never an address; `packfile` is the last
+ * one and the pack after it is opaque to Git's control flow. Anything else (an unknown section, a malformed packet) fails the import
+ * before the packet reaches Git.
+ */
+const fetchResponseSections: Record<string, true> = { acknowledgments: true, 'shallow-info': true, 'wanted-refs': true, packfile: true };
+
+/**
+ * Whether a request to `git-upload-pack` is a protocol v2 command other than `ls-refs`, whose response the guard must read.
+ * Git gzips a large v2 request body; a protocol v0 body starts with `want`, and its response cannot name a URL.
+ */
+function needsFetchResponseGuard(body: Buffer): boolean {
+  let request = body;
+  if (body[0] === 0x1f && body[1] === 0x8b) {
+    try {
+      request = gunzipSync(body, { maxOutputLength: maximumPostBytes });
+    } catch {
+      return true;
+    }
+  }
+  const prefix = request.subarray(0, 4).toString('ascii');
+  const length = /^[0-9a-fA-F]{4}$/.test(prefix) ? Number.parseInt(prefix, 16) : 0;
+  const command = length > 4 ? request.subarray(4, length).toString('utf8').replace(/\n$/, '') : '';
+  return command.startsWith('command=') && command !== 'command=ls-refs';
+}
+
+function fetchResponseGuard(): (chunk: Uint8Array) => void {
+  const refused = () => new RepositoryImportFailure('repository_unavailable', 'Il server Git ha inviato una risposta non consentita.');
+  let pending = Buffer.alloc(0);
+  let state: 'header' | 'section' | 'done' = 'header';
+  return (chunk) => {
+    if (state === 'done') return;
+    pending = Buffer.concat([pending, chunk]);
+    while (pending.length >= 4) {
+      const prefix = pending.subarray(0, 4).toString('ascii');
+      if (!/^[0-9a-fA-F]{4}$/.test(prefix)) throw refused();
+      const length = Number.parseInt(prefix, 16);
+      if (length === 0 || length === 2) { state = 'done'; break; } // flush or response end: Git reads no further section.
+      if (length === 1) { state = 'header'; pending = pending.subarray(4); continue; } // delimiter: a section header follows.
+      if (length < 4) throw refused();
+      if (pending.length < length) break;
+      if (state === 'header') {
+        const section = pending.subarray(4, length).toString('utf8').replace(/\n$/, '');
+        if (!Object.hasOwn(fetchResponseSections, section)) throw refused();
+        if (section === 'packfile') { state = 'done'; break; }
+        state = 'section';
+      }
+      pending = pending.subarray(length);
+    }
+    if (state === 'done') pending = Buffer.alloc(0);
+  };
+}
+
 async function streamResponseBody(
   body: NodeJS.ReadableStream & AsyncIterable<Uint8Array>,
   response: ServerResponse,
   addTransferredBytes: (count: number) => void,
+  inspect?: (chunk: Uint8Array) => void,
 ): Promise<void> {
   for await (const chunk of body) {
     addTransferredBytes(chunk.byteLength);
+    inspect?.(chunk);
     if (!response.write(chunk)) await once(response, 'drain');
   }
   response.end();
@@ -397,7 +455,7 @@ export async function startGitBridge(
         if (transferredBytes > maximumTransferredBytes) {
           throw new RepositoryImportFailure('repository_transfer_limit', transferLimitMessage);
         }
-      });
+      }, body !== undefined && needsFetchResponseGuard(body) ? fetchResponseGuard() : undefined);
     })().catch((error: unknown) => {
       if (!bridgeFailure) {
         bridgeFailure = error instanceof RepositoryImportFailure
