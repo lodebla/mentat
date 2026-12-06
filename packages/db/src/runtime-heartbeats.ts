@@ -15,13 +15,18 @@ export interface RuntimeHeartbeat {
   readonly beatAt: Date;
 }
 
-/** `onBeat` runs after each beat written (the first included): F25 touches the file the Compose healthcheck of the worker reads. */
-export async function startRuntimeHeartbeat(pool: Pool, input: { readonly kind: 'web' | 'worker'; readonly version: string; readonly now: () => Date; readonly onBeat?: () => void }): Promise<{ stop(): Promise<void> }> {
+/**
+ * `onBeat` runs after each beat written (the first included): F25 touches the file the Compose healthcheck of the worker reads.
+ * `testSwitches` (B-TESTMODE): the names of the test switches of this process while its test mode must be visible, otherwise null.
+ */
+export async function startRuntimeHeartbeat(pool: Pool, input: {
+  readonly kind: 'web' | 'worker'; readonly version: string; readonly now: () => Date; readonly testSwitches: readonly string[] | null; readonly onBeat?: () => void;
+}): Promise<{ stop(): Promise<void> }> {
   const processId = randomUUID();
   const startedAt = input.now();
   await pool.query(
-    'INSERT INTO runtime_heartbeats (process_id, kind, version, started_at, beat_at) VALUES ($1, $2, $3, $4, $4)',
-    [processId, input.kind, input.version, startedAt]);
+    'INSERT INTO runtime_heartbeats (process_id, kind, version, started_at, beat_at, test_switches) VALUES ($1, $2, $3, $4, $4, $5)',
+    [processId, input.kind, input.version, startedAt, input.testSwitches]);
   input.onBeat?.();
   const timer = setInterval(() => {
     pool.query('UPDATE runtime_heartbeats SET beat_at = $2 WHERE process_id = $1', [processId, input.now()])

@@ -135,7 +135,8 @@ export interface TestEnvironment {
    * replaces the previous one. `memoryPolicy` stands in a build with another FSRS library, configuration or rating rule (V14), for web,
    * worker and CLI from then on, until another replaces it: web and worker of such a build wait until `mentat update` registers it.
    * `beforeStart` runs with everything stopped and the new options in force (the CLI of the new build), before web and worker start:
-   * the update step of an installation. `withoutWorker` starts the web app only (`startWorker` starts a worker later).
+   * the update step of an installation. `withoutWorker` starts the web app only (`startWorker` starts a worker later). `instanceKind`
+   * replaces what web, worker and CLI declare themselves (`MENTAT_INSTANCE_KIND`, `test` by default) from then on (B-TESTMODE).
    */
   restart(options?: {
     readonly telemetryInformationVersion?: string;
@@ -147,6 +148,7 @@ export interface TestEnvironment {
     readonly memoryPolicy?: { readonly libraryVersion?: string; readonly recallRuleVersion?: string; readonly configuration?: { readonly desiredRetention?: number } };
     readonly beforeStart?: () => Promise<void>;
     readonly withoutWorker?: boolean;
+    readonly instanceKind?: 'production' | 'test';
   }): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
@@ -333,6 +335,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         children.length = 0;
         currentBaseUrl = null;
         if (restartOptions.telemetryInformationVersion) childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION = restartOptions.telemetryInformationVersion;
+        if (restartOptions.instanceKind) childEnvironment.MENTAT_INSTANCE_KIND = restartOptions.instanceKind;
         if (restartOptions.learnRepositoryUrl === null) delete childEnvironment.MENTAT_LEARN_REPOSITORY_URL;
         else if (restartOptions.learnRepositoryUrl !== undefined) childEnvironment.MENTAT_LEARN_REPOSITORY_URL = restartOptions.learnRepositoryUrl;
         if (restartOptions.artifactChecker === 'unavailable') childEnvironment.MENTAT_TEST_ARTIFACT_CHECKER = 'unavailable';
