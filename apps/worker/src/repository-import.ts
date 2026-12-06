@@ -343,8 +343,10 @@ function fetchResponseGuard(): (chunk: Uint8Array) => void {
       const prefix = pending.subarray(0, 4).toString('ascii');
       if (!/^[0-9a-fA-F]{4}$/.test(prefix)) throw refused();
       const length = Number.parseInt(prefix, 16);
-      if (length === 0 || length === 2) { state = 'done'; break; } // flush or response end: Git reads no further section.
-      if (length === 1) { state = 'header'; pending = pending.subarray(4); continue; } // delimiter: a section header follows.
+      // Flush, delimiter or response end: the next packet, if any, is read as a section header. Git 2.39 accepts a `shallow-info`
+      // section closed by a flush and still reads `wanted-refs`, `packfile-uris` and `packfile` after it, so only `packfile` ends
+      // the inspection; a negotiation round that ends with a flush simply has no further packet.
+      if (length <= 2) { state = 'header'; pending = pending.subarray(4); continue; }
       if (length < 4) throw refused();
       if (pending.length < length) break;
       if (state === 'header') {
