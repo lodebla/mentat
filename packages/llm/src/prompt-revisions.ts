@@ -9,16 +9,24 @@ import { reviewerPromptVersion } from './reviewer-tool';
  * verification of it before the change is merged. `tests/T25-prompt-revision-hashes.test.ts` ties each revision to the hash of the texts
  * and schemas of the role's files and of the tools it is offered, as sent (`tests/fixtures/prompt-material.ts`): a change without a new
  * revision fails it.
- *  - tutor: `packages/llm/src/tutor-agent.ts`, `tutor-tools.ts`, `clarification-agent.ts`, `apps/worker/src/performance-proposals.ts`;
+ *  - tutor: `packages/llm/src/tutor-agent.ts`, `tutor-tools.ts`, `clarification-agent.ts`, `apps/worker/src/performance-proposals.ts`, and
+ *    the whole of `apps/web/src/lib/tutor-context.ts`, the pure builder of its turn context (blocks, keys, fixed texts, which entries and in
+ *    which order) and of the messages that answer a refused action;
  *  - solver: `packages/llm/src/solver-tool.ts` and its use in `apps/worker/src/exercise-preparation.ts`;
  *  - exercise_generator: `apps/worker/src/exercise-preparation.ts`, the read tools of `tutor-tools.ts`;
  *  - roadmap_generator: `apps/worker/src/roadmap-generation.ts`, `repository-roadmap-refresh.ts`, the read tools of `tutor-tools.ts`;
  *  - artifact_generator: `apps/worker/src/static-artifacts.ts`, `artifact-data-refresh.ts`, `packages/artifacts/src/chart-rules.ts`;
  *  - continuity_summary: `apps/worker/src/context-summaries.ts`.
  * The Reviewer's revision is `REVIEWER_PROMPT_VERSION` (`reviewer-tool.ts`), recorded on each of its verifications (I17).
+ * Outside the hashes, so without a revision of their own: the data the Tutor's context carries, as the database readers return it (the log
+ * of `readConversation`, the goal and roadmap, the learning projections, the evidence rows, the summaries, `activeAttachments`,
+ * `readSessionReviewView`, `readTutorArtifactOutcomes`, `buildExerciseView`), which is the learner's and changes with those readers, not
+ * with a text; and two helpers that `tutor-context.ts` shares with other screens, `attachmentPlaceholder`
+ * (`packages/engine/src/context-summary.ts`, «[allegato archiviato: nome]») and `dataDate` (`packages/db/src/artifact-data.ts`, the date
+ * of «dati aggiornati il …»). `REPHRASE_LABELS` is in `packages/engine/src/tutor-turn.ts`, under `TUTOR_RULES_REVISION`.
  */
 export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer'>, string>> = {
-  tutor: 'tutor-prompt-v1',
+  tutor: 'tutor-prompt-v2',
   solver: 'solver-prompt-v1',
   exercise_generator: 'exercise-generator-prompt-v1',
   roadmap_generator: 'roadmap-generator-prompt-v1',

@@ -1,3 +1,6 @@
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { REVIEWER_PROMPT_VERSION, REVIEWER_VERDICT_TOOL, ROLE_PROMPT_REVISIONS, TUTOR_RULES_REVISION } from '../packages/llm/src/index';
@@ -11,8 +14,9 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // the Tutor loop into a variable (packages/llm/src/tutor-agent.ts), which changes the order of the strings and not what the model reads.
 // B-TESTMODE recorded the Reviewer hash again: `reviewerPromptVersion` (packages/llm/src/reviewer-tool.ts) reads its test switch through
 // packages/instance/src/test-mode.ts, which drops the literal '1' of MENTAT_TEST_MODE from that file and not what the model reads.
+// FPRINT added the builder of the Tutor's turn context (apps/web/src/lib/tutor-context.ts) to the Tutor's material: tutor-prompt-v2.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
-  tutor: { 'tutor-prompt-v1': '4a63d3aaf5f28bac' },
+  tutor: { 'tutor-prompt-v1': '4a63d3aaf5f28bac', 'tutor-prompt-v2': 'fff69b0aef10af34' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea' },
   exercise_generator: { 'exercise-generator-prompt-v1': 'a9a054987185f27e' },
   roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9' },
@@ -47,5 +51,32 @@ describe('T25 revisions of prompts and rules', () => {
     parameters.properties.criteria.description = 'Un criterio per voce.';
     expect(PROMPT_TOOLS.reviewer).toContain(REVIEWER_VERDICT_TOOL);
     expect(promptMaterialHash(root, 'reviewer', [{ ...REVIEWER_VERDICT_TOOL, parameters }])).not.toBe(promptMaterialHash(root, 'reviewer'));
+  });
+
+  // FPRINT: the builder of the Tutor's turn context counts whole; a key is an identifier, not a text, and it changes what the Tutor reads.
+  it('sees a change to the builder of the Tutor context in the Tutor fingerprint and in no other', () => {
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    const keys = Object.keys(PROMPT_SOURCES) as (keyof typeof PROMPT_SOURCES)[];
+    const builder = 'apps/web/src/lib/tutor-context.ts';
+    expect(PROMPT_SOURCES.tutor).toContain(builder);
+    const copy = mkdtempSync(join(tmpdir(), 'fprint-'));
+    try {
+      for (const path of new Set(keys.flatMap((key) => PROMPT_SOURCES[key]))) {
+        mkdirSync(dirname(join(copy, path)), { recursive: true });
+        copyFileSync(join(root, path), join(copy, path));
+      }
+      const hashes = (at: string) => Object.fromEntries(keys.map((key) => [key, promptMaterialHash(at, key)]));
+      const before = hashes(root);
+      expect(hashes(copy)).toEqual(before);
+      const source = readFileSync(join(copy, builder), 'utf8');
+      const changed = source.replace('ripresa: { sospesaIl', 'ripresa_nodo: { sospesaIl');
+      expect(changed).not.toBe(source);
+      writeFileSync(join(copy, builder), changed);
+      const { tutor, ...others } = hashes(copy);
+      expect(tutor).not.toBe(before.tutor);
+      expect(others).toEqual(Object.fromEntries(keys.filter((key) => key !== 'tutor').map((key) => [key, before[key]])));
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
   });
 });

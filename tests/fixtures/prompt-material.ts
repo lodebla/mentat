@@ -12,10 +12,10 @@ import { ARTIFACT_TOOL } from '../../apps/worker/src/static-artifacts';
 
 /**
  * T25: the files of what each role's model reads (prompts, tool names, descriptions and schemas, correction messages), as listed in
- * `packages/llm/src/prompt-revisions.ts`, and of the Tutor loop rules.
+ * `packages/llm/src/prompt-revisions.ts`, and of the Tutor loop rules. The Tutor's include the pure builder of its turn context.
  */
 export const PROMPT_SOURCES = {
-  tutor: ['packages/llm/src/tutor-agent.ts', 'packages/llm/src/tutor-tools.ts', 'packages/llm/src/clarification-agent.ts', 'apps/worker/src/performance-proposals.ts'],
+  tutor: ['packages/llm/src/tutor-agent.ts', 'packages/llm/src/tutor-tools.ts', 'packages/llm/src/clarification-agent.ts', 'apps/worker/src/performance-proposals.ts', 'apps/web/src/lib/tutor-context.ts'],
   solver: ['packages/llm/src/solver-tool.ts'],
   exercise_generator: ['apps/worker/src/exercise-preparation.ts', 'packages/llm/src/tutor-tools.ts'],
   roadmap_generator: ['apps/worker/src/roadmap-generation.ts', 'apps/worker/src/repository-roadmap-refresh.ts', 'packages/llm/src/tutor-tools.ts'],
@@ -30,8 +30,8 @@ export const PROMPT_SOURCES = {
  * The tools each role's model is offered, as sent: serialized, they carry the schemas imported from other packages (`ExerciseItemSchema`,
  * `ReviewerVerdictSchema`, `RoadmapProposalSchema`, `RoadmapPatchOutputSchema`, `CodeRefSchema`, `NextReasonSchema`, `UuidSchema`), which
  * the texts of the files above do not show. Tools that are not exported and only use their file's own schemas are in those texts; the patch
- * tool of the roadmap is its imported schema. Limit: the Tutor's turn context built in `apps/web/src/lib/tutor-conversation.ts` (keys such
- * as `evento`, `ripresa`, `richiesta_riformulazione`) is code interleaved with SQL and errors, not isolable texts: it is not covered.
+ * tool of the roadmap is its imported schema. What stays outside, the data the Tutor's context carries and two helpers it borrows, is
+ * listed in `packages/llm/src/prompt-revisions.ts`.
  */
 export const PROMPT_TOOLS: Readonly<Record<keyof typeof PROMPT_SOURCES, readonly unknown[]>> = {
   tutor: [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS],
@@ -73,14 +73,17 @@ function promptText(path: string, source: string): string[] {
 }
 
 /**
- * The hash of what the model of `key` reads: the texts of its files and its tools as sent (`tools`, by default its own). The rules of the
- * Tutor loop are code, so their whole file counts.
+ * The files that count whole, not by their texts: the rules of the Tutor loop, and the builder of the Tutor's context, whose keys are
+ * identifiers and whose filters and order decide what the Tutor reads as much as its texts do.
  */
+const WHOLE_SOURCES: readonly string[] = ['packages/engine/src/tutor-turn.ts', 'apps/web/src/lib/tutor-context.ts'];
+
+/** The hash of what the model of `key` reads: the texts of its files, or the whole of a file of `WHOLE_SOURCES`, and its tools as sent (`tools`, by default its own). */
 export function promptMaterialHash(root: string, key: keyof typeof PROMPT_SOURCES, tools: readonly unknown[] = PROMPT_TOOLS[key]): string {
   const hash = createHash('sha256');
   for (const path of PROMPT_SOURCES[key]) {
     const source = readFileSync(join(root, path), 'utf8');
-    hash.update(JSON.stringify([path, key === 'tutor_rules' ? [source] : promptText(path, source)]));
+    hash.update(JSON.stringify([path, WHOLE_SOURCES.includes(path) ? [source] : promptText(path, source)]));
   }
   if (tools.length > 0) hash.update(JSON.stringify(tools));
   return hash.digest('hex').slice(0, 16);

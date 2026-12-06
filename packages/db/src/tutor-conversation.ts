@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
-import { appendProjectEvent, buildExerciseView, runCommand, storeCommand, type CommandOutcome } from './assessment';
+import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import { accountNow } from './test-qa';
 import type { CodeCitation } from '@mentat/contract';
@@ -646,19 +646,4 @@ export async function stopTutor(pool: Pool, input: { accountId: string; projectI
     await storeCommand(scope, receipt, seq, null);
     return { kind: 'completed', receipt, queueWorkId: null };
   });
-}
-
-/**
- * What the Tutor receives about a returned exercise, as a fact. An outcome carries what the reserved phases hid
- * (solution, criteria, citations, misconceptions); a failure carries only the state «non valutato», never the answer.
- */
-export async function readExerciseReturnFact(client: Queryable, exerciseId: string, kind: 'outcome' | 'failure'): Promise<Record<string, unknown> | null> {
-  const view = await buildExerciseView(client, exerciseId) as { phase: string; targetId: string; item: { level: number; prompt: string }; answer?: unknown; difficulty?: unknown; solution?: unknown;
-    evidence?: { outcome: string; label: string; criteria: unknown; detail: unknown; afterClarification: boolean } } | null;
-  if (!view) return null;
-  if (kind === 'failure') return { tipo: 'valutazione_non_riuscita', stato: 'non valutato', targetId: view.targetId, livello: view.item.level, domandaDellEsercizio: view.item.prompt };
-  if (view.phase !== 'evaluated' || !view.evidence) return null;
-  return { tipo: 'esito_esercizio', targetId: view.targetId, livello: view.item.level, esercizio: view.item, rispostaDelLearner: view.answer,
-    esito: { risultato: view.evidence.outcome, etichetta: view.evidence.label, criteri: view.evidence.criteria, dettaglio: view.evidence.detail, dopoChiarimento: view.evidence.afterClarification },
-    difficoltaPercepita: view.difficulty, rispostaDiRiferimento: view.solution };
 }
