@@ -1,4 +1,5 @@
 import type { ProviderRole } from '@mentat/contract';
+import { readTestMode } from '../../instance/src/test-mode';
 import { reviewerPromptVersion } from './reviewer-tool';
 
 /**
@@ -49,22 +50,16 @@ export const T25_BASE_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer
 
 const ROLES: readonly ProviderRole[] = ['tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary'];
 
-function testOverrides(environment: NodeJS.ProcessEnv): { readonly prompts: Partial<Record<ProviderRole, string>>; readonly rules: string | undefined } {
-  if (environment.MENTAT_TEST_MODE !== '1') return { prompts: {}, rules: undefined };
-  const prompts = environment.MENTAT_TEST_PROMPT_REVISIONS ? JSON.parse(environment.MENTAT_TEST_PROMPT_REVISIONS) as Partial<Record<ProviderRole, string>> : {};
-  return { prompts, rules: environment.MENTAT_TEST_RULE_REVISION?.trim() || undefined };
-}
-
 /**
  * The current revision of prompts and rules of every role, as the code sees it. Only a test environment (MENTAT_TEST_MODE=1) may stand
  * in others: `MENTAT_TEST_PROMPT_REVISIONS` (JSON by role) and `MENTAT_TEST_RULE_REVISION`, as `MENTAT_TEST_REVIEWER_PROMPT_VERSION`.
  */
 export function rolePromptRevisions(environment: NodeJS.ProcessEnv = process.env): Readonly<Record<ProviderRole, string>> {
-  const overrides = testOverrides(environment);
+  const { promptRevisions, ruleRevision } = readTestMode(environment);
   return Object.fromEntries(ROLES.map((role) => {
     if (role === 'reviewer') return [role, reviewerPromptVersion(environment)];
-    const prompt = overrides.prompts[role] || ROLE_PROMPT_REVISIONS[role];
-    return [role, role === 'tutor' ? `${prompt}+${overrides.rules ?? TUTOR_RULES_REVISION}` : prompt];
+    const prompt = promptRevisions[role] || ROLE_PROMPT_REVISIONS[role];
+    return [role, role === 'tutor' ? `${prompt}+${ruleRevision ?? TUTOR_RULES_REVISION}` : prompt];
   })) as Record<ProviderRole, string>;
 }
 

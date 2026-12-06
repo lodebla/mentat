@@ -21,6 +21,8 @@ export interface OperationalStatusInput {
   readonly capabilities: Readonly<Record<string, Capability>>;
   /** The master key state and the number of encrypted credentials, as the credential vault reads them. */
   readonly vaultStatus: () => Promise<{ readonly keyState: NonNullable<OperationalStatus['secrets']>['keyState']; readonly credentialCount: number }>;
+  /** B-TESTMODE: the test-mode section, as `testModeStatus` reads it from the process environment; null leaves the status unchanged. */
+  readonly testMode: OperationalStatus['testMode'] | null;
 }
 
 const PROVIDER_ROLES = ['tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary'] as const;
@@ -41,6 +43,7 @@ export async function readOperationalStatus(input: OperationalStatusInput): Prom
     return {
       overall: 'not_ready', database: { reachable: false, schema: { state: 'unknown', applied: 0, expected } },
       workers: null, queues: null, jobs: null, providers: null, secrets: null, memoryPolicy: null, build, capabilities,
+      ...(input.testMode ? { testMode: input.testMode } : {}),
     };
   }
   const known = new Set(input.knownMigrations);
@@ -59,11 +62,13 @@ export async function readOperationalStatus(input: OperationalStatusInput): Prom
       return { active, buildPolicyRegistered: (await memoryPolicyMismatch(input.database, await buildMemoryPolicy())) === null, migratedProjects, pendingProjects };
     }),
   ]);
-  const degraded = workers?.state !== 'running' || providers === null || providers.some(({ state }) => state === 'degraded') || secrets === null || secrets.blockedFunctions.length > 0;
+  const degraded = workers?.state !== 'running' || providers === null || providers.some(({ state }) => state === 'degraded') || secrets === null || secrets.blockedFunctions.length > 0
+    || !!input.testMode;
   return {
     overall: schemaState !== 'compatible' || memoryPolicy?.buildPolicyRegistered === false ? 'not_ready' : degraded ? 'degraded' : 'ready',
     database: { reachable: true, schema: { state: schemaState, applied: applied.length, expected } },
     workers, queues, jobs, providers, secrets, memoryPolicy, build, capabilities,
+    ...(input.testMode ? { testMode: input.testMode } : {}),
   };
 }
 

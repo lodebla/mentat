@@ -32,6 +32,8 @@ function entryTone(label: OperationalStatusEntry['label'], status: OperationalSt
       return 'neutral';
     case 'Capacità':
       return Object.values(status.capabilities).every(({ available }) => available) ? 'success' : 'warning';
+    case 'Modalità di test':
+      return 'warning';
   }
 }
 

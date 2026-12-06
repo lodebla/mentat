@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readTestMode } from './test-mode';
 
 export interface Capability {
   available: boolean;
@@ -29,7 +30,7 @@ export function gitCapability(): Capability {
  * does not exist, as a broken installation would: the check process then never starts (T24).
  */
 export function artifactChildPath(environment: NodeJS.ProcessEnv = process.env): string {
-  const unavailable = environment.MENTAT_TEST_MODE === '1' && environment.MENTAT_TEST_ARTIFACT_CHECKER === 'unavailable';
+  const unavailable = readTestMode(environment).artifactCheckerUnavailable;
   return fileURLToPath(new URL(unavailable ? '../../../apps/worker/src/artifact-child-unavailable.mjs' : '../../../apps/worker/src/artifact-child.mjs', import.meta.url));
 }
 

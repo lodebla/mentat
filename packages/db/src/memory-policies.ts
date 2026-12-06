@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {
   buildMemoryPolicyDefinition, reconstructMemory, reviewPlanDay, sameMemoryPolicyDefinition,
-  type MemoryPolicyDefinition, type MemoryPolicyOverride, type MemorySchedulerPolicy,
+  type MemoryPolicyDefinition, type MemorySchedulerPolicy,
 } from '@mentat/engine';
 import { appendProjectEvent } from './assessment';
 import { calculateProjectLearning, readMemoryObservations } from './learning-progress';
 import { isProjectArchived } from './object-lifecycle';
 import { ensureReviewPlanInTransaction, publishReviewPlanFacts, readCurrentReviewPlan, type ReviewPlanSettings } from './review-plan';
 import { accountNow } from './test-qa';
+import { readTestMode } from '../../instance/src/test-mode';
 
 type Queryable = Pool | PoolClient;
 
@@ -34,10 +35,7 @@ function policyOf(row: PolicyRow): MemorySchedulerPolicy {
  * rating rule (`MENTAT_TEST_MEMORY_POLICY`, JSON), as a change to them would; production has one policy, the build's.
  */
 export async function buildMemoryPolicy(environment: NodeJS.ProcessEnv = process.env): Promise<MemoryPolicyDefinition> {
-  const override = environment.MENTAT_TEST_MODE === '1' && environment.MENTAT_TEST_MEMORY_POLICY
-    ? JSON.parse(environment.MENTAT_TEST_MEMORY_POLICY) as MemoryPolicyOverride
-    : {};
-  return buildMemoryPolicyDefinition(override);
+  return buildMemoryPolicyDefinition(readTestMode(environment).memoryPolicy);
 }
 
 /** The policy registered last by `mentat update`: the one every project is migrated to. */

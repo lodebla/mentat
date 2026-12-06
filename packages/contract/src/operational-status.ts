@@ -60,12 +60,17 @@ export const OperationalStatusSchema = Type.Object({
   memoryPolicy: Type.Union([Type.Object({ active: Type.String(), buildPolicyRegistered: Type.Boolean(), migratedProjects: Count, pendingProjects: Count }, { additionalProperties: false }), Type.Null()]),
   build: Type.Object({ version: Type.String(), commit: Type.String(), repositoryUrl: Type.String() }, { additionalProperties: false }),
   capabilities: Type.Record(Type.String(), Type.Object({ available: Type.Boolean(), reason: Type.Union([Type.String(), Type.Null()]) }, { additionalProperties: false })),
+  /**
+   * B-TESTMODE: present only while test mode (MENTAT_TEST_MODE=1) is active on an instance that does not declare itself a test instance;
+   * `overall` is then at best `degraded`. The names of the switches in effect, never their values.
+   */
+  testMode: Type.Optional(Type.Object({ reason: Type.String(), switches: Type.Array(Type.String()) }, { additionalProperties: false })),
 }, { additionalProperties: false });
 
 export type OperationalStatus = Static<typeof OperationalStatusSchema>;
 
 export interface OperationalStatusEntry {
-  readonly label: 'Database' | 'Worker' | 'Code' | 'Provider' | 'Chiave master' | 'Build' | 'Capacità';
+  readonly label: 'Database' | 'Worker' | 'Code' | 'Provider' | 'Chiave master' | 'Build' | 'Capacità' | 'Modalità di test';
   readonly summary: string;
   readonly details: readonly string[];
 }
@@ -106,7 +111,7 @@ const UNKNOWN = 'sconosciuto: database non raggiungibile';
 
 /** F25: the status in words, the same for `mentat status` and the administrator's view: no state is told by colour alone. */
 export function describeOperationalStatus(status: OperationalStatus): { readonly overall: string; readonly entries: readonly OperationalStatusEntry[] } {
-  const { database, workers, queues, jobs, providers, secrets, build, capabilities } = status;
+  const { database, workers, queues, jobs, providers, secrets, build, capabilities, testMode } = status;
   const schema = database.schema;
   const databaseSummary = !database.reachable ? 'non raggiungibile'
     : schema.state === 'compatible' ? `raggiungibile, schema compatibile (${schema.applied} di ${schema.expected} migrazioni)`
@@ -158,6 +163,11 @@ export function describeOperationalStatus(status: OperationalStatus): { readonly
         summary: disabled === 0 ? 'tutte disponibili' : `${disabled} disattivate`,
         details: Object.entries(capabilities).map(([name, capability]) => `${name}: ${capability.available ? 'disponibile' : `disattivata: ${capability.reason ?? 'motivo non indicato'}`}`),
       },
+      ...(testMode ? [{
+        label: 'Modalità di test' as const,
+        summary: `${testMode.reason}: l’istanza non si dichiara di test (MENTAT_INSTANCE_KIND=test)`,
+        details: testMode.switches.length > 0 ? [`Interruttori attivi: ${testMode.switches.join(', ')}.`] : ['Nessun interruttore attivo.'],
+      }] : []),
     ],
   };
 }

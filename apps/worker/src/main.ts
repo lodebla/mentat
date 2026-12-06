@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { instanceClock } from '../../../packages/instance/src/clock';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { reviewPlanSettings } from '../../../packages/instance/src/review-settings';
+import { readTestMode, testModeStartupLine } from '../../../packages/instance/src/test-mode';
 import { PgBoss } from 'pg-boss';
 import type { Clock } from '@mentat/engine';
 import {
@@ -341,6 +342,9 @@ async function main(): Promise<void> {
   // F25: the configuration is checked before anything else: a missing build or invalid limits are fatal errors naming their file.
   const build = readBuildInfo();
   readLimits();
+  // B-TESTMODE: an active test mode is said at start, with the names of its switches.
+  const testModeLine = testModeStartupLine(readTestMode());
+  if (testModeLine) console.warn(testModeLine);
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
     throw new Error('DATABASE_URL is required.');

@@ -8,6 +8,7 @@ import { startRuntimeHeartbeat } from '@mentat/db';
 import { knownMigrations, waitForCompatibleSchema } from '../../../packages/db/src/migrations.js';
 import { readBuildInfo } from '../../../packages/instance/src/build-info.js';
 import { readLimits } from '../../../packages/instance/src/limits.js';
+import { readTestMode, testModeStartupLine } from '../../../packages/instance/src/test-mode.js';
 import { beginWebShutdown, closeRuntime, getRuntime, isWebDraining, setKnownMigrations } from './lib/runtime.js';
 import { crossSiteRefusal } from './lib/request-origin.js';
 
@@ -21,6 +22,9 @@ const app = next({
 // F25: the configuration first: a missing build or invalid limits are fatal errors naming their file.
 readBuildInfo();
 readLimits();
+// B-TESTMODE: an active test mode is said at start, with the names of its switches.
+const testModeLine = testModeStartupLine(readTestMode());
+if (testModeLine) console.warn(testModeLine);
 // F24: an older schema waits for `mentat update`, a newer one is fatal: the web app never serves the contracts of another version.
 // F25: an unreachable database is waited with a growing back-off.
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
