@@ -55,7 +55,8 @@ const ROLES: readonly ProviderRole[] = ['tutor', 'reviewer', 'solver', 'exercise
  * in others: `MENTAT_TEST_PROMPT_REVISIONS` (JSON by role) and `MENTAT_TEST_RULE_REVISION`, as `MENTAT_TEST_REVIEWER_PROMPT_VERSION`.
  */
 export function rolePromptRevisions(environment: NodeJS.ProcessEnv = process.env): Readonly<Record<ProviderRole, string>> {
-  const { promptRevisions, ruleRevision } = readTestMode(environment);
+  const { promptRevisions: promptRevisionsJson, ruleRevision } = readTestMode(environment);
+  const promptRevisions = promptRevisionsJson ? JSON.parse(promptRevisionsJson) as Partial<Record<ProviderRole, string>> : {};
   return Object.fromEntries(ROLES.map((role) => {
     if (role === 'reviewer') return [role, reviewerPromptVersion(environment)];
     const prompt = promptRevisions[role] || ROLE_PROMPT_REVISIONS[role];

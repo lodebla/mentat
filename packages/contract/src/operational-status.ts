@@ -61,8 +61,9 @@ export const OperationalStatusSchema = Type.Object({
   build: Type.Object({ version: Type.String(), commit: Type.String(), repositoryUrl: Type.String() }, { additionalProperties: false }),
   capabilities: Type.Record(Type.String(), Type.Object({ available: Type.Boolean(), reason: Type.Union([Type.String(), Type.Null()]) }, { additionalProperties: false })),
   /**
-   * B-TESTMODE: present only while test mode (MENTAT_TEST_MODE=1) is active on an instance that does not declare itself a test instance;
-   * `overall` is then at best `degraded`. The names of the switches in effect, never their values.
+   * B-TESTMODE: present only while test mode (MENTAT_TEST_MODE=1) is active, in the reading process or in a fresh web or worker process
+   * (from its heartbeat), on a process that does not declare itself a test instance; `overall` is then at best `degraded`. The names of
+   * the switches in effect in any of them, never their values.
    */
   testMode: Type.Optional(Type.Object({ reason: Type.String(), switches: Type.Array(Type.String()) }, { additionalProperties: false })),
 }, { additionalProperties: false });
@@ -165,7 +166,7 @@ export function describeOperationalStatus(status: OperationalStatus): { readonly
       },
       ...(testMode ? [{
         label: 'Modalità di test' as const,
-        summary: `${testMode.reason}: l’istanza non si dichiara di test (MENTAT_INSTANCE_KIND=test)`,
+        summary: `${testMode.reason} in un processo dell’istanza (app web, worker o CLI) che non si dichiara di test (MENTAT_INSTANCE_KIND=test)`,
         details: testMode.switches.length > 0 ? [`Interruttori attivi: ${testMode.switches.join(', ')}.`] : ['Nessun interruttore attivo.'],
       }] : []),
     ],

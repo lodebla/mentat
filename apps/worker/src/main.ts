@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { instanceClock } from '../../../packages/instance/src/clock';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { reviewPlanSettings } from '../../../packages/instance/src/review-settings';
-import { readTestMode, testModeStartupLine } from '../../../packages/instance/src/test-mode';
+import { readTestMode, testModeStartupLine, testModeStatus } from '../../../packages/instance/src/test-mode';
 import { PgBoss } from 'pg-boss';
 import type { Clock } from '@mentat/engine';
 import {
@@ -603,7 +603,7 @@ async function main(): Promise<void> {
   // `MENTAT_HEARTBEAT_FILE` when set, the file the Compose healthcheck of the worker reads.
   const heartbeatFile = process.env.MENTAT_HEARTBEAT_FILE;
   const heartbeat = await startRuntimeHeartbeat(database.pool, {
-    kind: 'worker', version: build.version, now: () => clock.now(),
+    kind: 'worker', version: build.version, now: () => clock.now(), testSwitches: testModeStatus()?.switches ?? null,
     ...(heartbeatFile ? { onBeat: () => { void writeFile(heartbeatFile, `${process.pid}\n`).catch((error: unknown) => { console.error('Heartbeat file not written:', error instanceof Error ? error.message : 'unknown'); }); } } : {}),
   });
   console.log('WORKER_READY');

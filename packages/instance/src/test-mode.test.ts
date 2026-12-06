@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { buildMemoryPolicy } from '../../db/src/memory-policies';
+import { rolePromptRevisions } from '../../llm/src/prompt-revisions';
 import { readTestMode, testModeStartupLine, testModeStatus } from './test-mode';
 
 const root = resolve(import.meta.dirname, '../../..');
@@ -42,7 +44,7 @@ describe('B-TESTMODE: the test-mode switches', () => {
     }
     // Without MENTAT_TEST_MODE=1 a switch has no effect and is not active.
     const ignored = readTestMode({ MENTAT_TEST_REVIEWER_PROMPT_VERSION: 'reviewer-x', MENTAT_TEST_MEMORY_POLICY: '{"libraryVersion":"9.9.9"}' });
-    expect(ignored).toMatchObject({ enabled: false, switches: [], reviewerPromptVersion: undefined, memoryPolicy: {} });
+    expect(ignored).toMatchObject({ enabled: false, switches: [], reviewerPromptVersion: undefined, memoryPolicy: undefined });
   });
 
   it('are named at start without their values, and make a production instance degraded', () => {
@@ -56,5 +58,23 @@ describe('B-TESTMODE: the test-mode switches', () => {
     expect(testModeStatus(environment)).toEqual({ reason: 'modalità di test attiva', switches: ['MENTAT_TEST_PROMPT_REVISIONS', 'MENTAT_TEST_RULE_REVISION'] });
     expect(testModeStatus({ ...environment, MENTAT_INSTANCE_KIND: 'test' })).toBeNull();
     expect(testModeStatus({ MENTAT_TEST_RULE_REVISION: 'rules-x' })).toBeNull();
+  });
+
+  it('a malformed JSON override is named at start and in the status, and fails only its consumer', () => {
+    const environment = { MENTAT_TEST_MODE: '1', MENTAT_TEST_PROMPT_REVISIONS: '{"solver": valore-malformato-41' };
+    const line = testModeStartupLine(readTestMode(environment))!;
+    expect(line).toContain('MENTAT_TEST_PROMPT_REVISIONS');
+    expect(line).not.toContain('valore-malformato-41');
+    expect(testModeStatus(environment)).toEqual({ reason: 'modalità di test attiva', switches: ['MENTAT_TEST_PROMPT_REVISIONS'] });
+    // Its consumer fails as it did before B-TESTMODE.
+    expect(() => rolePromptRevisions(environment as unknown as NodeJS.ProcessEnv)).toThrow(SyntaxError);
+  });
+
+  it('a whitespace-only JSON override is passed on as it is: active, and refused by its consumer', async () => {
+    const environment = { MENTAT_TEST_MODE: '1', MENTAT_TEST_MEMORY_POLICY: '   ' };
+    expect(readTestMode(environment)).toMatchObject({ memoryPolicy: '   ', switches: ['MENTAT_TEST_MEMORY_POLICY'] });
+    await expect(buildMemoryPolicy(environment as unknown as NodeJS.ProcessEnv)).rejects.toThrow(SyntaxError);
+    // Unset and empty mean absent.
+    expect(readTestMode({ MENTAT_TEST_MODE: '1', MENTAT_TEST_MEMORY_POLICY: '' })).toMatchObject({ memoryPolicy: undefined, switches: [] });
   });
 });

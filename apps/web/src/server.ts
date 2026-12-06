@@ -8,7 +8,7 @@ import { startRuntimeHeartbeat } from '@mentat/db';
 import { knownMigrations, waitForCompatibleSchema } from '../../../packages/db/src/migrations.js';
 import { readBuildInfo } from '../../../packages/instance/src/build-info.js';
 import { readLimits } from '../../../packages/instance/src/limits.js';
-import { readTestMode, testModeStartupLine } from '../../../packages/instance/src/test-mode.js';
+import { readTestMode, testModeStartupLine, testModeStatus } from '../../../packages/instance/src/test-mode.js';
 import { beginWebShutdown, closeRuntime, getRuntime, isWebDraining, setKnownMigrations } from './lib/runtime.js';
 import { crossSiteRefusal } from './lib/request-origin.js';
 
@@ -32,8 +32,10 @@ await waitForCompatibleSchema(process.env.DATABASE_URL, { process: 'web app' });
 setKnownMigrations(knownMigrations());
 await app.prepare();
 const webRuntime = await getRuntime();
-// The heartbeat of this version, which `mentat update` reads before migrating.
-const heartbeat = await startRuntimeHeartbeat(webRuntime.database.pool, { kind: 'web', version: webRuntime.build.version, now: () => webRuntime.clock.now() });
+// The heartbeat of this version, which `mentat update` reads before migrating; it carries the test switches of this process (B-TESTMODE).
+const heartbeat = await startRuntimeHeartbeat(webRuntime.database.pool, {
+  kind: 'web', version: webRuntime.build.version, now: () => webRuntime.clock.now(), testSwitches: testModeStatus()?.switches ?? null,
+});
 
 const requestHandler = app.getRequestHandler();
 const server = createServer((request, response) => {

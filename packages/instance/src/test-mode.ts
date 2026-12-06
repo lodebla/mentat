@@ -1,5 +1,3 @@
-import type { ProviderRole } from '../../contract/src/index';
-import type { MemoryPolicyOverride } from '../../engine/src/memory';
 import { instanceKind } from './instance-kind';
 
 /**
@@ -9,17 +7,20 @@ import { instanceKind } from './instance-kind';
  * DNS, egress) keep their own readers.
  *
  * Every call reads the environment it is given (`process.env` by default) at that moment: callers pass their own environment, and tests
- * change `process.env` between cases.
+ * change `process.env` between cases. Nothing here parses a value: the two JSON overrides are passed on as they are (unset or empty means
+ * absent) and parsed only by their consumer, so a malformed one fails that consumer alone, never the start-up line or the status.
  */
 export interface TestMode {
   /** MENTAT_TEST_MODE=1. */
   readonly enabled: boolean;
   /** The names of the switches in effect, never their values. */
   readonly switches: readonly string[];
-  readonly promptRevisions: Partial<Record<ProviderRole, string>>;
+  /** MENTAT_TEST_PROMPT_REVISIONS as set: JSON by role, parsed by `rolePromptRevisions`. */
+  readonly promptRevisions: string | undefined;
   readonly ruleRevision: string | undefined;
   readonly reviewerPromptVersion: string | undefined;
-  readonly memoryPolicy: MemoryPolicyOverride;
+  /** MENTAT_TEST_MEMORY_POLICY as set: JSON, parsed by `buildMemoryPolicy`. */
+  readonly memoryPolicy: string | undefined;
   readonly telemetryInformationVersion: string | undefined;
   readonly artifactCheckerUnavailable: boolean;
 }
@@ -28,12 +29,13 @@ export const TEST_MODE_REASON = 'modalità di test attiva';
 
 export function readTestMode(environment: Readonly<Record<string, string | undefined>> = process.env): TestMode {
   const enabled = environment.MENTAT_TEST_MODE === '1';
-  const read = (name: string) => (enabled ? environment[name]?.trim() || undefined : undefined);
-  const promptRevisions = read('MENTAT_TEST_PROMPT_REVISIONS');
-  const ruleRevision = read('MENTAT_TEST_RULE_REVISION');
-  const reviewerPromptVersion = read('MENTAT_TEST_REVIEWER_PROMPT_VERSION');
-  const memoryPolicy = read('MENTAT_TEST_MEMORY_POLICY');
-  const telemetryInformationVersion = read('MENTAT_TEST_TELEMETRY_INFORMATION_VERSION');
+  const trimmed = (name: string) => (enabled ? environment[name]?.trim() || undefined : undefined);
+  const asSet = (name: string) => (enabled ? environment[name] || undefined : undefined);
+  const promptRevisions = asSet('MENTAT_TEST_PROMPT_REVISIONS');
+  const ruleRevision = trimmed('MENTAT_TEST_RULE_REVISION');
+  const reviewerPromptVersion = trimmed('MENTAT_TEST_REVIEWER_PROMPT_VERSION');
+  const memoryPolicy = asSet('MENTAT_TEST_MEMORY_POLICY');
+  const telemetryInformationVersion = trimmed('MENTAT_TEST_TELEMETRY_INFORMATION_VERSION');
   const artifactCheckerUnavailable = enabled && environment.MENTAT_TEST_ARTIFACT_CHECKER === 'unavailable';
   const inEffect: Record<string, boolean> = {
     MENTAT_TEST_PROMPT_REVISIONS: !!promptRevisions,
@@ -46,10 +48,10 @@ export function readTestMode(environment: Readonly<Record<string, string | undef
   return {
     enabled,
     switches: Object.keys(inEffect).filter((name) => inEffect[name]).sort(),
-    promptRevisions: promptRevisions ? JSON.parse(promptRevisions) as Partial<Record<ProviderRole, string>> : {},
+    promptRevisions,
     ruleRevision,
     reviewerPromptVersion,
-    memoryPolicy: memoryPolicy ? JSON.parse(memoryPolicy) as MemoryPolicyOverride : {},
+    memoryPolicy,
     telemetryInformationVersion,
     artifactCheckerUnavailable,
   };
