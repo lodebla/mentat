@@ -22,8 +22,8 @@ Decisione dell'autore del 2026-11-29, chiusa il 2026-12-06. Rivede la riga «Pos
 
 - Il codice legge e scrive Postgres con SQL scritto a mano, attraverso `pg`.
 - Le migrazioni in `packages/db/migrations/` sono l'unica descrizione dello schema del prodotto.
-- `pnpm sql:check` confronta con lo schema migrato le query del prodotto il cui testo è dimostrabile dal codice. Gira in CI nel job `checks`; un errore blocca.
-- Una query che il controllo non può verificare, del tutto o in parte, è ammessa solo se è elencata in `packages/sql-check/baseline.json`, con il motivo.
+- `pnpm sql:check` confronta con lo schema migrato le chiamate del prodotto che riconosce, per le parti che può dimostrare dal codice: testo SQL, parametri, tipo di riga. Gira in CI nel job `checks`; un errore blocca.
+- Una parte che il controllo non può verificare è ammessa solo se la chiamata è elencata in `packages/sql-check/baseline.json`, con il motivo. Ciò che il controllo non vede affatto è nei limiti noti.
 - Mentat non usa Drizzle né un altro ORM o query builder.
 
 Il funzionamento del comando, il diagramma del flusso e i limiti noti sono in [Sviluppo, «Controllo SQL»](../development.md#controllo-sql-pnpm-sqlcheck).
@@ -55,7 +55,7 @@ Un secondo modello, di un altro fornitore, ha giudicato le due varianti in modo 
 
 ## Motivi
 
-1. **Dà ciò che si chiedeva a Drizzle.** Per le query controllate, colonne, tabelle, parametri e tipi delle righe sono verificati prima dell'esecuzione.
+1. **Dà ciò che si chiedeva a Drizzle.** Per le parti controllate, colonne, tabelle, parametri e tipi delle righe sono verificati prima dell'esecuzione.
 2. **Chi giudica è Postgres.** Ogni query controllata è analizzata da un server vero sullo schema prodotto dalle migrazioni, senza essere eseguita. Non c'è un secondo modello dello schema che possa divergere, come era successo a `schema.ts`.
 3. **Nessuna riscrittura.** Portare circa 2.200 chiamate a Drizzle avrebbe cambiato l'SQL inviato in tutto il prodotto, con il rischio di regressioni in ogni funzione.
 4. **Ciò che non è controllato si vede.** Una query conta come controllata solo se il suo testo è dimostrabile dal codice; tutte le altre stanno nell'elenco, una per una.

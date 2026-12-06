@@ -275,7 +275,7 @@ flowchart TD
     P["Il controllo non può girare:<br/>database, migrazione, transport,<br/>registro degli helper"] --> X2["Uscita 2"]
 ```
 
-Il diagramma omette due casi. Una chiamata interna a un helper registrato è `forwarded`: il suo SQL viene controllato a ogni chiamante dell’helper, non nell’helper. Le chiamate che l’inventario non riconosce (nome di metodo calcolato) non compaiono affatto: vedi «Limiti noti». La voce di baseline corrisponde a una chiamata per file, funzione, impronta del testo, parti non controllate e numero di chiamate identiche.
+Il diagramma semplifica tre cose. Le tre parti di una chiamata (testo SQL, parametri, tipo di riga) sono controllate ciascuna per conto suo: una chiamata può avere una parte in baseline e fallire su un’altra; senza `query<Riga>` la parte `rows` è `none`, non «non controllata». Dentro un helper registrato, la chiamata che usa l’argomento SQL ricevuto è `forwarded`, cioè controllata a ogni chiamante; le altre chiamate dell’helper sono trattate come tutte le altre. Le chiamate che l’inventario non riconosce (nome di metodo calcolato) e i parametri di un tipo senza regola non compaiono né negli errori né in baseline: vedi «Limiti noti». La voce di baseline corrisponde a una chiamata per file, funzione, impronta del testo, parti non controllate e numero di chiamate identiche.
 
 Perché questo controllo e non un ORM: [decisione «SQL scritto a mano, controllato contro lo schema»](decisions/sql-scritto-a-mano-controllato.md).
 
