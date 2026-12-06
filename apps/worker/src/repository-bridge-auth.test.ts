@@ -28,9 +28,11 @@ let bare: string;
 let commit: string;
 let origin: Server;
 let certificate: string;
-const originRequests: { url: string; authorization: string | undefined; protocol: string | undefined }[] = [];
+const originRequests: { url: string; authorization: string | undefined; protocol: string | undefined; command: string }[] = [];
 /** PACKURI: when set, the origin answers a protocol v2 fetch with an unsolicited `packfile-uris` section naming this URL. */
 let hostilePackfileUri: string | undefined;
+/** Where the section goes: before `packfile`, or after a `shallow-info` section closed by a flush instead of a delimiter. */
+let hostileShape: 'before-packfile' | 'after-shallow-flush' = 'before-packfile';
 let injectedPackfileUris = 0;
 const dialer: Dialer = (target) => connect({
   host: '127.0.0.1', port: (origin.address() as AddressInfo).port, servername: target.servername, ca: certificate,
@@ -90,7 +92,11 @@ beforeAll(async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const header = request.headers['git-protocol'];
-      originRequests.push({ url: request.url ?? '', authorization: request.headers.authorization, protocol: Array.isArray(header) ? header[0] : header });
+      const body = Buffer.concat(chunks);
+      originRequests.push({
+        url: request.url ?? '', authorization: request.headers.authorization, protocol: Array.isArray(header) ? header[0] : header,
+        command: body.subarray(4, Number.parseInt(body.subarray(0, 4).toString('ascii'), 16) || 4).toString('utf8'),
+      });
       const protocol = (Array.isArray(header) ? header[0] : header) ?? 'version=0';
       const env = { ...process.env, GIT_PROTOCOL: protocol };
       if (request.method === 'GET' && request.url?.endsWith('/info/refs?service=git-upload-pack')) {
@@ -107,12 +113,24 @@ beforeAll(async () => {
           response.end(result);
           return;
         }
-        injectedPackfileUris += 1;
         const section = Buffer.concat([packet('packfile-uris\n'), packet(`${'a'.repeat(40)} ${hostilePackfileUri}\n`), Buffer.from('0001')]);
-        const hostile = Buffer.concat([result.subarray(0, packfile), section, result.subarray(packfile)]);
-        // Writes on separate turns, split inside the section's header, so the bridge is likely to read it across chunks.
-        for (const part of [hostile.subarray(0, packfile + 9), hostile.subarray(packfile + 9, packfile + 30), hostile.subarray(packfile + 30)]) {
-          response.write(part);
+        // The section starts at `packfile` in both shapes; after a flush, that flush is the 4 bytes before it.
+        if (hostileShape === 'after-shallow-flush'
+          && (!result.includes(packet('shallow-info\n')) || result.subarray(packfile - 4, packfile).toString('ascii') !== '0001')) {
+          throw new Error('Expected a shallow-info section delimited before packfile.');
+        }
+        // Git 2.39 accepts a `shallow-info` section ending with a flush and still reads the sections after it.
+        const hostile = hostileShape === 'before-packfile'
+          ? Buffer.concat([result.subarray(0, packfile), section, result.subarray(packfile)])
+          : Buffer.concat([result.subarray(0, packfile - 4), Buffer.from('0000'), section, result.subarray(packfile)]);
+        injectedPackfileUris += 1;
+        // Writes on separate turns, split inside packet lengths (the packet before the section, the section header, the URI) and
+        // payloads, so the bridge is likely to read the section across chunks.
+        const splits = [packfile - 2, packfile + 2, packfile + 9, packfile + 20, packfile + 30, hostile.length];
+        let offset = 0;
+        for (const end of splits) {
+          response.write(hostile.subarray(offset, end));
+          offset = end;
           const turn = Promise.withResolvers<void>();
           setImmediate(turn.resolve);
           await turn.promise;
@@ -273,9 +291,10 @@ describe('Git bridge egress of a hostile origin', () => {
     };
   }
 
-  it('fails the import before Git learns a packfile URI, so the server it names receives nothing', async () => {
+  async function expectPackfileUriRefused(shape: typeof hostileShape): Promise<void> {
     const side = await listenSide();
     hostilePackfileUri = side.url;
+    hostileShape = shape;
     injectedPackfileUris = 0;
     const bridge = await startGitBridge('https://forge.example.test/private.git', TOKEN, undefined, undefined, { resolver, dialer });
     try {
@@ -286,8 +305,38 @@ describe('Git bridge egress of a hostile origin', () => {
       expect(bridge.failure()).toMatchObject({ code: 'repository_unavailable' });
     } finally {
       hostilePackfileUri = undefined;
+      hostileShape = 'before-packfile';
       await bridge.close();
       await side.close();
+    }
+  }
+
+  it('fails the import before Git learns a packfile URI, so the server it names receives nothing', async () => {
+    await expectPackfileUriRefused('before-packfile');
+  });
+
+  it('fails the import when the packfile URI follows a shallow-info section closed by a flush', async () => {
+    await expectPackfileUriRefused('after-shallow-flush');
+  });
+
+  it('passes a negotiation round that ends with a flush and no packfile', async () => {
+    originRequests.length = 0;
+    const bridge = await startGitBridge('https://forge.example.test/private.git', TOKEN, undefined, undefined, { resolver, dialer });
+    try {
+      const home = mkdtempSync(join(directory, 'negotiation-'));
+      const environment = gitEnvironment(home);
+      const repository = join(home, 'repository');
+      // An unrelated local commit is a `have`: the first fetch round only negotiates, `acknowledgments` closed by a flush.
+      git(['init', '--quiet', '--template=/dev/null', repository], environment);
+      writeFileSync(join(repository, 'unrelated.txt'), 'unrelated\n');
+      git(['-C', repository, 'add', '.'], environment);
+      git(['-C', repository, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '--quiet', '-m', 'Unrelated'], environment);
+      await gitAsync(['-C', repository, 'fetch', '--quiet', '--no-tags', bridge.url, 'refs/heads/main'], bridgeGitEnvironment(environment, bridge));
+      expect(git(['-C', repository, 'rev-parse', 'FETCH_HEAD^{commit}'], environment).toString('ascii').trim()).toBe(commit);
+      expect(bridge.failure()).toBeUndefined();
+      expect(originRequests.filter(({ command }) => command === 'command=fetch').length).toBeGreaterThan(1);
+    } finally {
+      await bridge.close();
     }
   });
 
