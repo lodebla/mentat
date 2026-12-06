@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-11-22
+lastUpdated: 2026-12-06
 knowledge:
   - intent
   - observed
@@ -34,7 +34,6 @@ sources:
   - "apps/web/app/api/telemetry/preferences/route.ts | c4399caa9fff015113e30e27e0a65a465c1309c2be23f265e49cd19e4afb3908"
   - "apps/web/src/lib/telemetry.ts | 377dee3f1b8de1c5a494f206a31948aa7c75b5ca9e4df8a0522b87ceb8d991a1"
   - "apps/web/src/lib/runtime.ts | 1face8aaf46ad948561d399f196c53bd9db6aa6a26e782113d78171b21e58fe9"
-  - "packages/db/src/schema.ts | 17b647da4c8b4cd1c0db82671eeb7808bb4d8f5013f0b817c6b1596c5ea5e18c | lines 15-99"
   - "packages/db/migrations/0004_accounts_telemetry.sql | 1fb34f4ea0339992c6962fc07dc0c14ca4455653af18d26a5c3e984dc59aa6f1"
   - "packages/contract/src/index.ts | 49892636e234a87f7933dcd6486a314ed02276d22b8e13312af5529564351703"
   - "packages/sdk/src/index.ts | 6e71c867660c3204e6c9732771855b2072bb6ea9dd54ab969b0f1fa010c868a7"
@@ -60,7 +59,6 @@ sources:
   - "apps/web/app/api/auth/password-resets/route.ts | 223189c93465f19a1fb46d9ef8fdba89487f7ad2"
   - "apps/web/app/api/admin/accounts/route.ts | 227988981eaebaa55d608ca9907d8380a74af994"
   - "apps/web/app/admin/page.tsx | ccf5d32f1995e932985b1a8fa33191a935474562"
-  - "packages/db/src/schema.ts | 2bc53895ff59fd3638bbae6d8bcc85c2034032cc"
   - "packages/db/migrations/0002_accounts_auth.sql | 7db1d0278b4031efb5f32bae444809b77ba919c7 | lines 1-24"
   - "packages/db/src/index.ts | 9f38c8bafa6b7e1f75e3a15a8fdc6f1af7bb2735"
   - "packages/db/migrations/0003_public_event_delivery.sql | 3bdc973920f11179e5ae9119c33b703bcdb20b39"
@@ -255,6 +253,25 @@ pnpm test:e2e
 ### Controllo SQL (`pnpm sql:check`)
 
 `pnpm sql:check` (pacchetto `packages/sql-check`) confronta ogni chiamata `pg` di `packages/` e `apps/` con lo schema migrato. Richiede `MENTAT_TEST_DATABASE_URL`: crea un database temporaneo univoco, applica le migrazioni con `packages/db/src/migrate.ts` (si ferma alla prima che fallisce) e lo schema di pg-boss, controlla e lo elimina sempre, anche su errore o interruzione (la pulizia su SIGINT/SIGTERM è installata prima di inviare `CREATE DATABASE`). Non esegue mai l’SQL: per ogni testo invia solo Parse/Describe/Sync del protocollo esteso. Connessione, letture del catalogo e ogni Describe hanno la stessa scadenza (15 s): un server che accetta la connessione e non risponde fa fallire il comando invece di bloccarlo.
+
+```mermaid
+flowchart TD
+    A["Codice TypeScript<br/>packages/ e apps/"] -->|compilatore TypeScript| B["Inventario:<br/>ogni chiamata a pg"]
+    M["Migrazioni<br/>packages/db/migrations"] -->|applicate| D[("Database temporaneo<br/>su Postgres vero")]
+    B --> C{"Il testo SQL è<br/>dimostrabile dal codice?"}
+    C -->|sì| E["Parse + Describe:<br/>Postgres analizza, non esegue"]
+    D --> E
+    C -->|no| U["Non controllata"]
+    E -->|Postgres rifiuta| X["Errore: uscita 1"]
+    E -->|"tipi di parametri e colonne"| F{"Parametri e tipo di riga<br/>del codice corrispondono?"}
+    F -->|no| X
+    F -->|sì| OK["Controllata"]
+    U --> G{"È in baseline.json?"}
+    G -->|sì| W["Ammessa e visibile"]
+    G -->|no| X
+```
+
+Perché questo controllo e non un ORM: [decisione «SQL scritto a mano, controllato contro lo schema»](decisions/sql-scritto-a-mano-controllato.md).
 
 - **Cosa blocca** (uscita 1): l’SQL che Postgres rifiuta (colonna o tabella inesistente, sintassi); un numero di segnaposto `$n` diverso dai valori dell’array dei parametri; un parametro la cui categoria TypeScript non corrisponde al tipo atteso da Postgres (ad esempio un numero per un `uuid`, una stringa per un intero); un tipo di riga (`query<Riga>`) che nomina una colonna non restituita o la dichiara di un tipo JS diverso da quello che consegnano i parser di `pg` installati (`count(*)` è `int8` e arriva come stringa; negli array conta il tipo degli elementi: `int8[]` dà stringhe, `bytea[]` Buffer). La nullabilità dal catalogo è solo una nota.
 - **Mai un falso verde**: controlla solo il testo SQL dimostrabile dal codice (letterali, template con parti letterali, `const`, unioni di letterali, funzioni con un solo `return`). Una variabile `let`/`var` o un parametro riassegnato nella sua funzione non sono mai SQL costante, anche dove TypeScript li restringe a un letterale; di una proprietà conta il tipo dichiarato, non quello ristretto. Config costruite altrove, con spread o con `submit` (pg invia ciò che `submit` invia), array dei parametri non scritti alla chiamata e tipi non supportati restano `unchecked` con il motivo.
@@ -465,7 +482,7 @@ Prima di aprire l'istanza ad altri learner: `mentat status` in stato `ready`, co
 
 ## Aggiungere una migrazione
 
-Aggiungere una migrazione SQL incrementale con prefisso numerico in `packages/db/migrations/` (il codice legge e scrive con SQL `pg`; `packages/db/src/schema.ts` è uno schema Drizzle parziale non usato dalle query e non va considerato fonte). Le migrazioni vengono applicate in ordine sotto advisory lock e registrate in `mentat_schema_migrations`; sono atomiche e non vanno riscritte dopo l’uso. Verificare `pnpm db:migrate` su un database temporaneo creato dal harness e includere la migrazione nei test API. Compose applica le migrazioni con il servizio `update` (`mentat update`) prima di avviare app e worker.
+Aggiungere una migrazione SQL incrementale con prefisso numerico in `packages/db/migrations/`. Le migrazioni sono l’unica descrizione dello schema: il codice legge e scrive con SQL `pg`, e `pnpm sql:check` confronta quelle query con lo schema migrato (una migrazione che toglie o rinomina una colonna ancora letta fa fallire il controllo). Le migrazioni vengono applicate in ordine sotto advisory lock e registrate in `mentat_schema_migrations`; sono atomiche e non vanno riscritte dopo l’uso. Verificare `pnpm db:migrate` su un database temporaneo creato dal harness e includere la migrazione nei test API. Compose applica le migrazioni con il servizio `update` (`mentat update`) prima di avviare app e worker.
 
 ## Verificare un provider
 
