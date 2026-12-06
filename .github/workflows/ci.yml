@@ -44,6 +44,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
+      # The pg call sites against a scratch database migrated on the job's Postgres service; typecheck and lint stay database-free.
+      - run: pnpm sql:check
       - run: pnpm test --project unit
 
   # Real web, worker and database per test file. Shards run side by side; each builds the web app once.
