@@ -1,4 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 function capabilities(environment: Record<string, string | undefined>): unknown {
@@ -22,5 +25,22 @@ describe('instance capabilities', () => {
       gitRepositories: { available: false, reason: expect.any(String) },
       email: { available: true, reason: null },
     });
+  });
+
+  // A-BRIDGE: imports pass their security settings and the bridge's secret through `GIT_CONFIG_COUNT`, read only from Git 2.31.
+  it('requires Git 2.31 or later for repository imports', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'mentat-git-version-'));
+    try {
+      const withGit = (version: string) => {
+        // Boundary substitute: the system `git` binary, answering `--version` as that release would.
+        writeFileSync(join(directory, 'git'), `#!/bin/sh\necho "git version ${version}"\n`);
+        chmodSync(join(directory, 'git'), 0o755);
+        return capabilities({ PATH: `${directory}${delimiter}${process.env.PATH ?? ''}` });
+      };
+      expect(withGit('2.30.9')).toMatchObject({ gitRepositories: { available: false, reason: 'Git 2.31 o successivo è necessario per importare repository in sicurezza.' } });
+      expect(withGit('2.31.0')).toMatchObject({ gitRepositories: { available: true, reason: null } });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
