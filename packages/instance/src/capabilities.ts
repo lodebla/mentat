@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readTestMode } from './test-mode';
 
 export interface Capability {
   available: boolean;
@@ -9,10 +10,11 @@ export interface Capability {
 const PROBE_TIMEOUT_MILLISECONDS = 3000;
 const ARTIFACT_CHILD_ARGUMENTS = ['--max-old-space-size=256', '--disallow-code-generation-from-strings', '--import', 'tsx'];
 
+/** Git 2.31 is the first to read `GIT_CONFIG_COUNT`: imports pass their security settings and the bridge's secret that way. */
 function gitOutcome(status: number | null, stdout: string): Capability {
   const match = status === 0 ? /git version (\d+)\.(\d+)/.exec(stdout) : null;
-  const gitSupported = !!match && (Number(match[1]) > 2 || (Number(match[1]) === 2 && Number(match[2]) >= 19));
-  return gitSupported ? { available: true, reason: null } : { available: false, reason: 'Git 2.19 o successivo è necessario per download superficiali con filtro.' };
+  const gitSupported = !!match && (Number(match[1]) > 2 || (Number(match[1]) === 2 && Number(match[2]) >= 31));
+  return gitSupported ? { available: true, reason: null } : { available: false, reason: 'Git 2.31 o successivo è necessario per importare repository in sicurezza.' };
 }
 
 function artifactOutcome(status: number | null, signal: NodeJS.Signals | null, error: Error | undefined): Capability {
@@ -29,7 +31,7 @@ export function gitCapability(): Capability {
  * does not exist, as a broken installation would: the check process then never starts (T24).
  */
 export function artifactChildPath(environment: NodeJS.ProcessEnv = process.env): string {
-  const unavailable = environment.MENTAT_TEST_MODE === '1' && environment.MENTAT_TEST_ARTIFACT_CHECKER === 'unavailable';
+  const unavailable = readTestMode(environment).artifactCheckerUnavailable;
   return fileURLToPath(new URL(unavailable ? '../../../apps/worker/src/artifact-child-unavailable.mjs' : '../../../apps/worker/src/artifact-child.mjs', import.meta.url));
 }
 

@@ -9,6 +9,8 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // review of T25 (F2), the hashes of the current revisions were recorded again: the hash also took in the tools as sent and the chart rules,
 // with no change to what the models read. Before the merge of T25 the Tutor hash was recorded once more: I21 moved the feedback string of
 // the Tutor loop into a variable (packages/llm/src/tutor-agent.ts), which changes the order of the strings and not what the model reads.
+// B-TESTMODE recorded the Reviewer hash again: `reviewerPromptVersion` (packages/llm/src/reviewer-tool.ts) reads its test switch through
+// packages/instance/src/test-mode.ts, which drops the literal '1' of MENTAT_TEST_MODE from that file and not what the model reads.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
   tutor: { 'tutor-prompt-v1': '4a63d3aaf5f28bac' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea' },
@@ -16,7 +18,7 @@ const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<str
   roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9' },
   artifact_generator: { 'artifact-generator-prompt-v1': '35e2e054de54f85a' },
   continuity_summary: { 'continuity-summary-prompt-v1': 'c2c6c65c186cc37e' },
-  reviewer: { 'reviewer-prompt-v2': '3ff915e5156f31d8' },
+  reviewer: { 'reviewer-prompt-v2': '8da11b1ea6458065' },
   tutor_rules: { 'tutor-rules-v1': 'c1ad52fc3b353fae' },
 };
 

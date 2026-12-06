@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { once } from 'node:events';
@@ -93,6 +93,8 @@ class RepositoryImportFailure extends Error {
 
 interface GitBridge {
   readonly url: string;
+  /** The `Authorization` value the bridge requires on every request: fresh per bridge, held only in memory, dead once it closes. */
+  readonly authorization: string;
   readonly failure: () => BridgeFailure | undefined;
   /** True once any contacted origin (including redirect hops) is a configured intranet host. */
   readonly reachedInternalHost: () => boolean;
@@ -105,7 +107,47 @@ export interface GitBridgeNetwork {
   readonly dialer?: Dialer;
 }
 
-function gitEnvironment(home: string): NodeJS.ProcessEnv {
+/**
+ * A-BRIDGE: a bridge listens on 127.0.0.1, where any local process can reach it, so it serves only requests that carry its own
+ * random secret. Git sends it as a header (`http.<bridge url>.extraHeader`), never in the URL: the URL is an argument of `git`, which
+ * `ps`, `/proc/<pid>/cmdline` and `GIT_TRACE` show to anyone, while the environment is readable only by this user and `GIT_TRACE_CURL`
+ * redacts `Authorization`. The header is scoped to the bridge's URL, so any other HTTP request of the same `git` never carries it.
+ */
+function bridgeSecret(): { readonly authorization: string; authorizes(request: IncomingMessage): boolean } {
+  const authorization = `Bearer ${randomBytes(32).toString('base64url')}`;
+  const expected = Buffer.from(authorization);
+  return {
+    authorization,
+    authorizes(request) {
+      const offered = request.headers.authorization;
+      if (typeof offered !== 'string') return false;
+      const candidate = Buffer.from(offered);
+      return candidate.length === expected.length && timingSafeEqual(candidate, expected);
+    },
+  };
+}
+
+/** A refused request: no body, no state of the import touched, the connection dropped. */
+function refuseBridgeRequest(response: ServerResponse): void {
+  response.writeHead(403, { connection: 'close' }).end();
+}
+
+/**
+ * The import's Git environment that sends the bridge's secret to the bridge alone (exported for its test). `GIT_CONFIG_COUNT` needs
+ * Git 2.31, the minimum `gitCapability` admits.
+ */
+export function bridgeGitEnvironment(environment: NodeJS.ProcessEnv, bridge: Pick<GitBridge, 'url' | 'authorization'>): NodeJS.ProcessEnv {
+  const index = Number(environment.GIT_CONFIG_COUNT ?? '0');
+  return {
+    ...environment,
+    GIT_CONFIG_COUNT: String(index + 1),
+    [`GIT_CONFIG_KEY_${index}`]: `http.${bridge.url}.extraHeader`,
+    [`GIT_CONFIG_VALUE_${index}`]: `Authorization: ${bridge.authorization}`,
+  };
+}
+
+/** The environment of every `git` an import runs (exported for the bridge's test). */
+export function gitEnvironment(home: string): NodeJS.ProcessEnv {
   return {
     NODE_ENV: 'production',
     PATH: process.env.PATH,
@@ -291,12 +333,17 @@ export async function startGitBridge(
   let transferredBytes = 0;
   let bridgeFailure: BridgeFailure | undefined;
   let activeRequests = 0;
+  const secret = bridgeSecret();
   const silenceTimer = createRepositorySilenceTimer(() => {
     bridgeFailure = { code: 'repository_silence', message: 'Il server Git non risponde. Riprova.' };
     abortController.abort();
   }, repositorySilenceMs, timer);
 
   const server = createServer((request, response) => {
+    if (!secret.authorizes(request)) {
+      refuseBridgeRequest(response);
+      return;
+    }
     activeRequests += 1;
     silenceTimer.reset();
     void (async () => {
@@ -377,6 +424,7 @@ export async function startGitBridge(
 
   return {
     url: `http://127.0.0.1:${address.port}/`,
+    authorization: secret.authorization,
     failure: () => bridgeFailure,
     reachedInternalHost: () => reachedInternalHost,
     async close() {
@@ -387,10 +435,12 @@ export async function startGitBridge(
   };
 }
 
-async function startLocalGitBridge(repositoryDirectory: string, environment: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<GitBridge> {
+/** Exported for its test: a local folder's import reaches it only through `performImport`. */
+export async function startLocalGitBridge(repositoryDirectory: string, environment: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<GitBridge> {
   let transferredBytes = 0;
   let failure: BridgeFailure | undefined;
   const children = new Set<ChildProcess>();
+  const secret = bridgeSecret();
   const abort = () => { for (const child of children) child.kill('SIGKILL'); };
   signal?.addEventListener('abort', abort, { once: true });
   const count = (bytes: number) => {
@@ -400,6 +450,10 @@ async function startLocalGitBridge(repositoryDirectory: string, environment: Nod
     }
   };
   const server = createServer((request, response) => {
+    if (!secret.authorizes(request)) {
+      refuseBridgeRequest(response);
+      return;
+    }
     void (async () => {
       signal?.throwIfAborted();
       const advertisement = request.method === 'GET' && (request.url ?? '').startsWith('/info/refs?service=git-upload-pack');
@@ -450,6 +504,7 @@ async function startLocalGitBridge(repositoryDirectory: string, environment: Nod
   if (!address || typeof address === 'string') throw new Error('Local Git bridge failed.');
   return {
     url: `http://127.0.0.1:${address.port}/`,
+    authorization: secret.authorization,
     failure: () => failure,
     reachedInternalHost: () => false,
     async close() {
@@ -956,7 +1011,8 @@ async function performImport(
       bridge = await startGitBridge(importing.url, token, timer, signal);
       sourceUrl = bridge.url;
     }
-    const remoteRefsOutput = await runGit(['ls-remote', '--heads', '--tags', sourceUrl], environment);
+    const bridgeEnvironment = bridgeGitEnvironment(environment, bridge);
+    const remoteRefsOutput = await runGit(['ls-remote', '--heads', '--tags', sourceUrl], bridgeEnvironment);
     const bridgeFailure = bridge?.failure();
     if (bridgeFailure) throw new RepositoryImportFailure(bridgeFailure.code, bridgeFailure.message, bridgeFailure.redirectUrl);
     const references = parseReferences(remoteRefsOutput);
@@ -983,7 +1039,7 @@ async function performImport(
         '-C', repositoryDirectory,
         'fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules', '--filter=blob:limit=1000000',
         sourceUrl, fullReference,
-      ], environment);
+      ], bridgeEnvironment);
     } catch (error) {
       if (importing.reapply_exclusions && !bridge.failure() && error instanceof RepositoryImportFailure && error.code === 'repository_unavailable') {
         throw missingExclusionsCommit(importing);
