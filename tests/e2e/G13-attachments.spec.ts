@@ -84,7 +84,7 @@ test('refuses a message with a non-text file, then lists accepted attachments in
   const attachments = chat.getByRole('region', { name: 'Allegati' });
   await expect(attachments.getByText('Nessun allegato in questo progetto.')).toBeVisible();
   // Before the first attachment the effective provider and role are disclosed.
-  await expect(chat.getByText(/Il contenuto verrà inviato a: .*openai-compatible \(tutor\)/)).toBeVisible();
+  await expect(chat.getByText(/Il contenuto verrà inviato a: .*openai-compatible \(Tutor\)/)).toBeVisible();
 
   const picker = chat.getByLabel('Allega file di testo');
   await picker.setInputFiles([

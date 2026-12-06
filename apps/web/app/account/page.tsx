@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import type { AccountSecurity, AccountSecurityEvent, CredentialMetadata, PersonalProviderStatus, ProviderDisclosure, ProviderRole, Session, TelemetryPreferences } from '@mentat/contract';
+import { PROVIDER_ROLE_NAMES, type AccountSecurity, type AccountSecurityEvent, type CredentialMetadata, type PersonalProviderStatus, type ProviderDisclosure, type ProviderRole, type Session, type TelemetryPreferences } from '@mentat/contract';
 import { MentatApiError, MentatClient } from '@mentat/sdk';
 import { ReminderSettings } from '../reminder-settings';
 import { TimeZoneSettings } from '../time-zone-settings';
@@ -135,16 +135,6 @@ const providerStateTone: Record<PersonalProviderStatus['state'], Tone> = {
   key_wrong: 'danger',
   key_check_missing: 'danger',
   secret_corrupt: 'danger',
-};
-
-const providerRoleLabels: Record<ProviderRole, string> = {
-  tutor: 'Tutor',
-  reviewer: 'Reviewer',
-  solver: 'Solver',
-  exercise_generator: 'Generatore di esercizi',
-  roadmap_generator: 'Generatore di roadmap',
-  artifact_generator: 'Generatore di artefatti',
-  continuity_summary: 'Riassunto di continuità',
 };
 
 const roleDataCategories: Record<ProviderRole, string> = {
@@ -331,7 +321,7 @@ export default function AccountPage() {
     return act(`ack:${disclosure.role}`, 'provider', async () => {
       await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
       await refreshProviderDisclosures();
-      return `Informativa per ${providerRoleLabels[disclosure.role]} presa visione. Non è una scelta di consenso alla telemetria.`;
+      return `Informativa per ${PROVIDER_ROLE_NAMES[disclosure.role]} presa visione. Non è una scelta di consenso alla telemetria.`;
     }, 'Impossibile salvare la presa visione dell’informativa provider.');
   }
 
@@ -567,7 +557,7 @@ export default function AccountPage() {
         ) : (
           <ul className="list-rows provider-roles">
             {providerDisclosures.map((disclosure) => {
-              const role = providerRoleLabels[disclosure.role];
+              const role = PROVIDER_ROLE_NAMES[disclosure.role];
               return (
                 <li key={disclosure.role}>
                   <div className="row-main">
@@ -601,13 +591,13 @@ export default function AccountPage() {
         <Disclosure summary="Cosa può ricevere ogni provider e a quali condizioni">
           <p>Prima di usare un modello, considera che Mentat può inviare al provider selezionato i dati necessari al ruolo e alla richiesta:</p>
           <ul>
-            <li><strong>Tutor:</strong> messaggi dell’apprendente e contesto della conversazione.</li>
-            <li><strong>Reviewer:</strong> risposte dell’apprendente, esercizio e rubrica di valutazione.</li>
+            <li><strong>{PROVIDER_ROLE_NAMES.tutor}:</strong> messaggi dell’apprendente e contesto della conversazione.</li>
+            <li><strong>{PROVIDER_ROLE_NAMES.reviewer}:</strong> risposte dell’apprendente, esercizio e rubrica di valutazione.</li>
             <li><strong>Generatori:</strong> obiettivi, estratti del repository e/o codice, secondo il generatore e il lavoro richiesto.</li>
-            <li><strong>Solver:</strong> risposta, problema e codice pertinente.</li>
-            <li><strong>Riassunto di continuità:</strong> testo delle sessioni precedenti necessario a creare il riassunto.</li>
+            <li><strong>{PROVIDER_ROLE_NAMES.solver}:</strong> risposta, problema e codice pertinente.</li>
+            <li><strong>{PROVIDER_ROLE_NAMES.continuity_summary}:</strong> testo delle sessioni precedenti necessario a creare il riassunto.</li>
           </ul>
-          <p>Con ChatGPT, le richieste usano l’account OpenAI che colleghi qui e sono soggette ai termini, al piano, ai limiti e alle impostazioni di quell’account. Non possiamo garantire da questa pagina come un provider conservi, esamini o usi i dati (incluso per l’addestramento): dipende dal provider, dal modello e dall’endpoint, dall’account e dalle impostazioni e condizioni in vigore. I dati effettivamente inviati dipendono dalla richiesta e dal ruolo configurato; Mentat non passa automaticamente a un altro provider se quello scelto non è disponibile.</p>
+          <p>Con ChatGPT, le richieste usano l’account OpenAI che colleghi qui e sono soggette ai termini, al piano, ai limiti e alle impostazioni di quell’account. Se non ne colleghi uno e l’amministratore estende i provider agli altri account, le richieste usano l’account OpenAI dell’amministratore, alle condizioni di quell’account. Non possiamo garantire da questa pagina come un provider conservi, esamini o usi i dati (incluso per l’addestramento): dipende dal provider, dal modello e dall’endpoint, dall’account e dalle impostazioni e condizioni in vigore. I dati effettivamente inviati dipendono dalla richiesta e dal ruolo configurato; Mentat non passa automaticamente a un altro provider se quello scelto non è disponibile.</p>
           <p>Claude non si collega tramite questo flusso OAuth: l’accesso a Claude è solo tramite chiave API. Questo avviso è informativo, non è una scelta o un consenso alla telemetria.</p>
           <p>La presa visione è legata a provider, ruolo e condizioni correnti; un cambiamento richiede una nuova lettura prima dell’invio. Non registra né modifica preferenze o consenso alla telemetria.</p>
         </Disclosure>
@@ -621,7 +611,9 @@ export default function AccountPage() {
           ? <Badge tone="success" dot>Collegato</Badge>
           : chatGptLoginStatus === 'pending'
             ? <Badge tone="warning" dot>In attesa di autorizzazione</Badge>
-            : <Badge>Non collegato</Badge>}
+            : providerStatus?.sharedByAdministrator
+              ? <Badge tone="info" dot>Dell’amministratore</Badge>
+              : <Badge>Non collegato</Badge>}
       >
         <dl className="kv">
           <dt>Ultimo esito</dt>
@@ -636,6 +628,9 @@ export default function AccountPage() {
             </>
           )}
         </dl>
+        {providerStatus?.sharedByAdministrator && (
+          <p className="settings-gap" data-testid="chatgpt-shared">Non hai collegato un tuo account ChatGPT: le tue richieste usano quello dell’amministratore dell’istanza. Se colleghi il tuo, useranno il tuo.</p>
+        )}
         {chatGptLoginStatus === 'failed' && <p role="alert">La procedura di connessione non è riuscita. Puoi avviarne una nuova.</p>}
         {chatGptLoginStatus === 'pending' && (
           <div className="chatgpt-steps">

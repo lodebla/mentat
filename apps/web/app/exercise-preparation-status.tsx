@@ -1,16 +1,16 @@
 'use client';
 
 import { useState } from 'react';
-import type { ProjectSnapshot } from '@mentat/contract';
+import { PROVIDER_ROLE_NAMES, type ProjectSnapshot } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
 
 /** The worker's preparation failure codes, said in words; any other reason (a held item's explanation) is shown as written. */
 const FAILURE_TEXT: Readonly<Record<string, string>> = {
-  independent_models_required: 'Generatore di esercizi e Solver devono usare due modelli diversi: chiedi all’amministratore di configurarli in Amministrazione › Modelli.',
+  independent_models_required: `${PROVIDER_ROLE_NAMES.exercise_generator} e ${PROVIDER_ROLE_NAMES.solver} devono usare due modelli diversi: chiedi all’amministratore di configurarli in Amministrazione › Modelli.`,
   misconfigured: 'La configurazione del modello per gli esercizi non è valida: chiedi all’amministratore di controllarla.',
   work_superseded: 'Una preparazione più recente ha sostituito questa.',
   invalid_draft: 'La bozza dell’esercizio non ha superato i controlli.',
-  invalid_solver_feedback: 'La verifica del Solver non era valida.',
+  invalid_solver_feedback: `La verifica del ${PROVIDER_ROLE_NAMES.solver} non era valida.`,
   invalid_decision: 'La decisione finale sull’esercizio non era valida.',
   invalid_final_item: 'L’esercizio finale non ha superato i controlli.',
   duplicate_item_id: 'L’esercizio generato ripeteva uno già presente nel progetto: preparane un altro.',

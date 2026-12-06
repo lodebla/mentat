@@ -146,6 +146,7 @@ import {
   type RepositoryFile,
   type RepositoryImportReportView,
   PersonalProviderStatusSchema,
+  ProviderSharingSchema,
   ProviderDisclosureListSchema,
   AcknowledgeProviderDisclosureRequestSchema,
   ProjectArchiveResponseSchema,
@@ -154,6 +155,7 @@ import {
   type ArchiveProjectRequest,
   type AdminAccountUpdateRequest,
   type PersonalProviderStatus,
+  type ProviderSharing,
   type AccountSecurity,
   type ProviderDisclosure,
   type AcknowledgeProviderDisclosureRequest,
@@ -538,6 +540,15 @@ export class MentatClient {
 
   async getPersonalProviderStatus(): Promise<PersonalProviderStatus> {
     return this.request('/api/account/provider-status', { method: 'GET' }, PersonalProviderStatusSchema);
+  }
+
+  /** SHARE: whether the administrator's personal provider link also serves the accounts that have not linked their own. */
+  async getProviderSharing(): Promise<ProviderSharing> {
+    return this.request('/api/admin/provider-sharing', { method: 'GET' }, ProviderSharingSchema);
+  }
+
+  async setProviderSharing(input: ProviderSharing): Promise<ProviderSharing> {
+    return this.request('/api/admin/provider-sharing', { method: 'PUT', body: JSON.stringify(input) }, ProviderSharingSchema);
   }
 
   async getProviderDisclosures(): Promise<readonly ProviderDisclosure[]> {

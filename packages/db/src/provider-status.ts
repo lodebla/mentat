@@ -18,14 +18,19 @@ export interface PersonalProviderStatusRecord {
   readonly retryAt: Date | null;
 }
 
-export async function getPersonalProviderStatus(pool: Pool, accountId: string, now: Date): Promise<PersonalProviderStatusRecord> {
-  const linked = await pool.query<{ linked_at: Date }>(
+/**
+ * The state of the ChatGPT link that serves the account's calls. `linkOwnerAccountId` is the account that holds it
+ * (`CredentialVault.oauthCredentialOwner`): the account itself, the administrator when the instance extends providers, or none.
+ * The outcomes read are always the account's own calls.
+ */
+export async function getPersonalProviderStatus(pool: Pool, accountId: string, now: Date, linkOwnerAccountId: string | null): Promise<PersonalProviderStatusRecord> {
+  const linked = linkOwnerAccountId === null ? null : await pool.query<{ linked_at: Date }>(
     `SELECT linked_at FROM secret_credentials
      WHERE owner_kind = 'account' AND account_id = $1 AND kind = 'provider_oauth' AND provider = 'openai'
      ORDER BY linked_at DESC LIMIT 1`,
-    [accountId],
+    [linkOwnerAccountId],
   );
-  const linkedAt = linked.rows[0]?.linked_at;
+  const linkedAt = linked?.rows[0]?.linked_at;
   if (!linkedAt) return { state: 'not_connected', observedAt: null, retryAt: null };
 
   const latest = await pool.query<ProviderAttemptStatusRow>(

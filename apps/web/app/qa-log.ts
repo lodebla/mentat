@@ -1,4 +1,4 @@
-import type { ExerciseView, ProjectEvent, ProjectSnapshot, ProviderSimulationReceipt, TestClock, TestClockReceipt, TestProjectResetReceipt, TesterOperationsView } from '@mentat/contract';
+import { providerRoleName, type ExerciseView, type ProjectEvent, type ProjectSnapshot, type ProviderSimulationReceipt, type TestClock, type TestClockReceipt, type TestProjectResetReceipt, type TesterOperationsView } from '@mentat/contract';
 import type { CommandExchange } from '@mentat/sdk';
 
 /**
@@ -158,13 +158,13 @@ export function operationsEntries(projectId: string, view: TesterOperationsView,
         if (invocation.unavailability === 'quota_exhausted') {
           add(`quota:${invocation.providerAttemptId}`, () => ({
             kind: 'quota',
-            text: `Rifiuto di quota${simulatedWords(invocation.simulated)}: invocazione ${invocation.providerAttemptId} (${invocation.role}) non eseguita, ${invocation.unavailability}; ${where}.`,
+            text: `Rifiuto di quota${simulatedWords(invocation.simulated)}: invocazione ${invocation.providerAttemptId} (${providerRoleName(invocation.role)}) non eseguita, ${invocation.unavailability}; ${where}.`,
             record: { mentat: 'qa', kind: 'quota', ...correlation, reason: 'quota_exhausted', ...origin(invocation.simulated) },
           }));
         } else {
           add(`invocation:${invocation.providerAttemptId}:${invocation.status}`, () => ({
             kind: 'invocation',
-            text: `Invocazione ${invocation.providerAttemptId} (${invocation.role})${simulatedWords(invocation.simulated)}: ${invocation.status}${invocation.cause ? `, causa ${invocation.cause}` : ''}; ${where}.`,
+            text: `Invocazione ${invocation.providerAttemptId} (${providerRoleName(invocation.role)})${simulatedWords(invocation.simulated)}: ${invocation.status}${invocation.cause ? `, causa ${invocation.cause}` : ''}; ${where}.`,
             record: { mentat: 'qa', kind: 'invocation', ...correlation, status: invocation.status, cause: invocation.cause, ...origin(invocation.simulated) },
           }));
         }

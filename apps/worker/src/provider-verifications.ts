@@ -52,6 +52,8 @@ type PersonalOAuthCredential = InstanceCredential;
 export interface WorkerCredentialVault {
   getInstanceCredential(credentialId: string): Promise<InstanceCredential | null>;
   listPersonalCredentials(accountId: string): Promise<readonly PersonalOAuthCredential[]>;
+  /** The account whose OAuth link serves `accountId`: its own, or the administrator's when the instance extends providers. */
+  oauthCredentialOwner(accountId: string, provider: string): Promise<string | null>;
   readSecret(
     input:
       | { readonly ownerKind: 'instance'; readonly credentialId: string }
@@ -127,7 +129,8 @@ export async function readProviderSecrets(
   requestedByAccountId?: string | null,
   now: () => Date = () => new Date(),
   oauthAuth?: OAuthAuth,
-  personalLockHeld = false,
+  /** The link owner whose OAuth lock the caller already holds (`vault.oauthCredentialOwner`): used as is, without locking again. */
+  lockedOwnerAccountId?: string,
 ): Promise<{ endpoint: string | null; apiKey: string | null }> {
   const endpointCredential = configuration.endpointCredentialId
     ? await vault.getInstanceCredential(configuration.endpointCredentialId)
@@ -143,15 +146,15 @@ export async function readProviderSecrets(
 
   if (configuration.accessMode === 'subscription') {
     if (!requestedByAccountId) throw new TypeError('The ChatGPT subscription owner must reconnect their account.');
-    const resolvePersonalCredential = async () => {
-      const accountCredentials = await vault.listPersonalCredentials(requestedByAccountId);
+    const resolvePersonalCredential = async (ownerAccountId: string) => {
+      const accountCredentials = await vault.listPersonalCredentials(ownerAccountId);
       const oauthCredential = accountCredentials.find((credential) =>
         credential.kind === 'provider_oauth' && credential.provider === 'openai');
       if (!oauthCredential) throw new TypeError('The ChatGPT subscription owner must reconnect their account.');
       const serialized = await vault.readSecret({
         ownerKind: 'account',
         kind: 'provider_oauth',
-        accountId: requestedByAccountId,
+        accountId: ownerAccountId,
         credentialId: oauthCredential.credentialId,
       });
       if (!serialized) throw new TypeError('The ChatGPT subscription owner must reconnect their account.');
@@ -171,16 +174,20 @@ export async function readProviderSecrets(
         await vault.store({
           ownerKind: 'account',
           kind: 'provider_oauth',
-          accountId: requestedByAccountId,
+          accountId: ownerAccountId,
           provider: 'openai',
           oauthCredential: credential,
         });
       }
       return credential.access;
     };
-    apiKey = personalLockHeld
-      ? await resolvePersonalCredential()
-      : await vault.withPersonalOAuthLock(requestedByAccountId, resolvePersonalCredential);
+    if (lockedOwnerAccountId) {
+      apiKey = await resolvePersonalCredential(lockedOwnerAccountId);
+    } else {
+      const ownerAccountId = await vault.oauthCredentialOwner(requestedByAccountId, 'openai');
+      if (!ownerAccountId) throw new TypeError('The ChatGPT subscription owner must reconnect their account.');
+      apiKey = await vault.withPersonalOAuthLock(ownerAccountId, () => resolvePersonalCredential(ownerAccountId));
+    }
   }
 
   return { endpoint, apiKey };

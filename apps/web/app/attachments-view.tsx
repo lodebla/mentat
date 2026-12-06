@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import type { AttachmentArchiveImpact, ProjectSnapshot, ProviderDisclosure } from '@mentat/contract';
+import { PROVIDER_ROLE_NAMES, type AttachmentArchiveImpact, type ProjectSnapshot, type ProviderDisclosure } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { Icon } from './icons';
 
@@ -9,7 +9,7 @@ const statusLabels = { active: 'attivo', archived: 'archiviato', deleted: 'cance
 
 /** Effective recipients of learner content, shared by local repository imports and attachments. */
 export function providerRecipients(disclosures: readonly ProviderDisclosure[]): string {
-  return disclosures.length ? disclosures.map((provider) => `${provider.provider} (${provider.role})`).join(', ') : 'nessun provider configurato';
+  return disclosures.length ? disclosures.map((provider) => `${provider.provider} (${PROVIDER_ROLE_NAMES[provider.role]})`).join(', ') : 'nessun provider configurato';
 }
 
 const dateFormat = new Intl.DateTimeFormat('it-IT', { dateStyle: 'short' });

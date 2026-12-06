@@ -14,9 +14,11 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // the Tutor loop into a variable (packages/llm/src/tutor-agent.ts), which changes the order of the strings and not what the model reads.
 // B-TESTMODE recorded the Reviewer hash again: `reviewerPromptVersion` (packages/llm/src/reviewer-tool.ts) reads its test switch through
 // packages/instance/src/test-mode.ts, which drops the literal '1' of MENTAT_TEST_MODE from that file and not what the model reads.
+// SQL2 made the Tutor hash change (82763bb4): a row type of apps/worker/src/performance-proposals.ts gained the literal 'retry_after_ms',
+// a TypeScript type and not what the model reads. The hash was recorded again.
 // FPRINT added the builder of the Tutor's turn context (apps/web/src/lib/tutor-context.ts) to the Tutor's material: tutor-prompt-v2.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
-  tutor: { 'tutor-prompt-v1': '4a63d3aaf5f28bac', 'tutor-prompt-v2': 'fff69b0aef10af34' },
+  tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'fff69b0aef10af34' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea' },
   exercise_generator: { 'exercise-generator-prompt-v1': 'a9a054987185f27e' },
   roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9' },

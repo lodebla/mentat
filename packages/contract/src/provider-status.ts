@@ -18,6 +18,12 @@ export const PersonalProviderStatusSchema = Type.Object({
   ]),
   observedAt: Type.Union([IsoDateTime, Type.Null()]),
   retryAt: Type.Union([IsoDateTime, Type.Null()]),
+  /** SHARE: the account has no ChatGPT link of its own and its calls use the administrator's. */
+  sharedByAdministrator: Type.Boolean(),
 }, { additionalProperties: false });
 
+/** SHARE: whether the administrator's personal provider link also serves the accounts that have not linked their own. */
+export const ProviderSharingSchema = Type.Object({ extendToAccounts: Type.Boolean() }, { additionalProperties: false });
+
 export type PersonalProviderStatus = Static<typeof PersonalProviderStatusSchema>;
+export type ProviderSharing = Static<typeof ProviderSharingSchema>;
