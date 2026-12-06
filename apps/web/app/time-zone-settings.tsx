@@ -27,9 +27,9 @@ export function saveBrowserTimeZone(): Promise<void> {
   const timeZone = browserTimeZone();
   if (!timeZone) return Promise.resolve();
   const sent = new MentatClient().setTimeZone({ timeZone, onlyIfUnset: true }).then(() => undefined, () => undefined);
-  const deadline = Promise.withResolvers<void>();
-  setTimeout(deadline.resolve, BROWSER_TIME_ZONE_WAIT_MS);
-  return Promise.race([sent, deadline.promise]);
+  // A plain Promise: browsers before Safari 17.4, Chrome 119 and Firefox 121 have no `Promise.withResolvers`.
+  const deadline = new Promise<void>((resolve) => { setTimeout(resolve, BROWSER_TIME_ZONE_WAIT_MS); });
+  return Promise.race([sent, deadline]);
 }
 
 export const BrowserTimeZoneSaved = createContext<Promise<void>>(Promise.resolve());

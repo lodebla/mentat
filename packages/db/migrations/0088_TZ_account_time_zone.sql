@@ -11,14 +11,14 @@ UPDATE accounts a SET time_zone = known.name
 FROM learner_reminder_preferences p
 CROSS JOIN LATERAL (
   SELECT n.name FROM pg_timezone_names n
-  WHERE lower(n.name) = lower(p.time_zone)
+  WHERE lower(n.name COLLATE "C") = lower(p.time_zone COLLATE "C")
     AND n.name ~ '^[A-Za-z][A-Za-z0-9_+/-]*$'
     AND n.name !~* '^(posix|right)/'
-    AND lower(n.name) NOT IN ('factory', 'localtime', 'posixrules')
-  ORDER BY n.name LIMIT 1
+    AND lower(n.name COLLATE "C") NOT IN ('factory', 'localtime', 'posixrules')
+  ORDER BY n.name COLLATE "C" LIMIT 1
 ) known
 WHERE p.account_id = a.id
-  AND lower(p.time_zone) <> 'utc'
+  AND lower(p.time_zone COLLATE "C") <> 'utc'
   AND length(p.time_zone) <= 64;
 
 ALTER TABLE learner_reminder_preferences DROP COLUMN time_zone;
