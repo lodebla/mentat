@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "pnpm --filter @mentat/web dev",
     "db:migrate": "tsx packages/db/src/migrate.ts",
+    "sql:check": "tsx packages/sql-check/src/main.ts",
     "mentat": "tsx apps/cli/src/index.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
