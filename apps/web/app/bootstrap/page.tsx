@@ -5,6 +5,7 @@ import type { PublicAuthConfiguration } from '@mentat/contract';
 import { MentatApiError, MentatClient } from '@mentat/sdk';
 import { Field } from '../ui';
 import { Feedback, NewPasswordField, failed, ok, type Notice } from '../settings-kit';
+import { originMismatch } from '../origin-mismatch';
 
 export default function BootstrapPage() {
   const client = useMemo(() => new MentatClient(), []);
@@ -17,11 +18,15 @@ export default function BootstrapPage() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [mismatch, setMismatch] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     void client.getAuthConfiguration().then((result) => {
-      if (active) setConfiguration(result);
+      if (active) {
+        setConfiguration(result);
+        setMismatch(originMismatch(result.origin, window.location.origin));
+      }
     }).catch(() => {
       if (active) setNotice(failed('La configurazione dell’istanza non è disponibile.'));
     }).finally(() => {
@@ -48,7 +53,10 @@ export default function BootstrapPage() {
         window.location.assign('/');
       }
     } catch (error) {
-      setNotice(failed(error instanceof MentatApiError ? error.message : 'Impossibile creare il primo account.'));
+      setNotice(failed(error instanceof MentatApiError
+        // ORIGIN: refused by the origin check: the sentence with both addresses and the remedy, when the page knows them.
+        ? error.code === 'cross_site_request' ? `Creazione rifiutata dal controllo dell’origine. ${mismatch ?? error.message}` : error.message
+        : 'Impossibile creare il primo account.'));
     } finally {
       setBusy(false);
     }
@@ -60,6 +68,7 @@ export default function BootstrapPage() {
         <h1>Configura il primo account</h1>
         <p className="auth-lede">Il primo account diventa amministratore dell’istanza e learner.</p>
       </header>
+      {mismatch && <p role="alert" data-testid="origin-mismatch">{mismatch}</p>}
       <form method="post" onSubmit={submit}>
         <Field id="bootstrap-code" label="Codice monouso">
           <input id="bootstrap-code" name="code" value={code} onChange={(event) => setCode(event.target.value)} required minLength={32} maxLength={128}

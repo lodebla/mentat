@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import type { ReminderChannel, ReminderPreferencesView, ReturnPlanView, SaveReturnPlanRequest } from '@mentat/contract';
 import { returnPlanSentence } from '@mentat/engine';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
-import { browserTimeZone, channelLabels } from './reminder-settings';
+import { channelLabels } from './reminder-settings';
 import { Badge, Card } from './ui';
 
 /** The two clickable examples: they fill the field, never save it. */
@@ -186,7 +186,7 @@ export function ReturnPlanPrompt({ client, gate }: { client: MentatClient; gate:
       return;
     }
     const input: Omit<SaveReturnPlanRequest, 'commandId'> = remind && channel
-      ? { text: plan, reminder: { enabled: true, channel, localTime, timeZone: browserTimeZone() } }
+      ? { text: plan, reminder: { enabled: true, channel, localTime } }
       : { text: plan };
     setBusy(true);
     setMessage('');

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { decideReminder, type ReminderChannel, type ReminderDecision, type ReminderLimits } from '@mentat/engine';
+import { readAccountTimeZone, storableTimeZone, INVALID_TIME_ZONE_MESSAGE } from './account-time-zone';
 import { readReviewQueue, runLearnerCommand, type LearnerCommandResult } from './review-plan';
 import { readLastStudyActivity } from './study-activity';
 
@@ -16,6 +17,7 @@ export interface ReminderPreferences {
   readonly enabled: boolean;
   readonly channel: ReminderChannel | null;
   readonly localTime: string | null;
+  /** TZ: the account's zone (UTC while it has none), the same the plan day counts in; not a setting of the reminder. */
   readonly timeZone: string;
 }
 
@@ -28,24 +30,15 @@ export interface ReminderPreferencesSnapshot extends ReminderPreferences {
   readonly delivery: { readonly lastCheckedAt: string | null; readonly state: 'idle' | 'stopped_until_study'; readonly unansweredCount: number };
 }
 
-const DEFAULT_PREFERENCES: ReminderPreferences = { enabled: false, channel: null, localTime: null, timeZone: 'UTC' };
+const DEFAULT_PREFERENCES = { enabled: false, channel: null, localTime: null } as const;
 
 interface PreferenceRow { enabled: boolean; channel: ReminderChannel | null; local_time: string | null; time_zone: string; last_checked_at: Date | null }
 
 async function preferenceRow(client: Queryable, accountId: string): Promise<PreferenceRow | null> {
   return (await client.query<PreferenceRow>(
-    'SELECT enabled, channel, local_time, time_zone, last_checked_at FROM learner_reminder_preferences WHERE account_id = $1', [accountId],
+    `SELECT p.enabled, p.channel, p.local_time, COALESCE(a.time_zone, 'UTC') AS time_zone, p.last_checked_at
+     FROM learner_reminder_preferences p JOIN accounts a ON a.id = p.account_id WHERE p.account_id = $1`, [accountId],
   )).rows[0] ?? null;
-}
-
-/** True when the zone is an IANA name this runtime knows. */
-export function isKnownTimeZone(timeZone: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone }).format(0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -96,7 +89,8 @@ export async function readReminderPreferences(
     'SELECT permission, endpoint IS NOT NULL AS subscribed FROM learner_push_subscriptions WHERE account_id = $1', [input.accountId],
   )).rows[0];
   return {
-    ...(row ? { enabled: row.enabled, channel: row.channel, localTime: row.local_time, timeZone: row.time_zone } : DEFAULT_PREFERENCES),
+    ...(row ? { enabled: row.enabled, channel: row.channel, localTime: row.local_time } : DEFAULT_PREFERENCES),
+    timeZone: row?.time_zone ?? (await readAccountTimeZone(client, input.accountId)) ?? 'UTC',
     availableChannels: await availableReminderChannels(client, input.accountId, input.services),
     push: { permission: push?.permission ?? 'default', subscribed: push?.subscribed ?? false },
     delivery: {
@@ -118,7 +112,10 @@ type ReminderPreferencesRefusal = { readonly kind: 'channel_unavailable'; readon
 
 export type SetReminderPreferencesOutcome = LearnerCommandResult<ReminderPreferencesReceipt, ReminderPreferencesRefusal>;
 
-/** A choice of the reminder as the learner sends it: opt-in, one channel, the hour and optionally the time zone. */
+/**
+ * A choice of the reminder as the learner sends it: opt-in, one channel, the hour and optionally a time zone, which is the account's
+ * (TZ: the same one the profile shows and the plan day counts in).
+ */
 export interface ReminderChoice {
   readonly enabled: boolean;
   readonly channel: ReminderChannel | null;
@@ -128,27 +125,28 @@ export interface ReminderChoice {
 
 /**
  * Applies a reminder choice inside the caller's transaction (`set_reminder_preferences`, and V10's «Ricordamelo alle» with the plan).
- * Enabling needs a channel this learner can receive now and an hour; disabling keeps the last choice. The time zone falls back to the
- * stored one, then to UTC. A refusal writes nothing.
+ * Enabling needs a channel this learner can receive now and an hour; disabling keeps the last choice. A time zone sent with it becomes
+ * the account's; without one the account's stays (UTC while it has none). A refusal writes nothing.
  */
 export async function applyReminderPreferences(
   client: PoolClient,
   input: ReminderChoice & { readonly accountId: string; readonly services: ReminderServices; readonly now: Date },
 ): Promise<{ readonly kind: 'applied'; readonly preferences: ReminderPreferences } | ReminderPreferencesRefusal> {
-  if (input.timeZone !== undefined && !isKnownTimeZone(input.timeZone)) return { kind: 'invalid_request', message: 'The time zone must be an IANA name such as Europe/Rome.' };
+  const timeZone = input.timeZone === undefined ? null : await storableTimeZone(client, input.timeZone);
+  if (input.timeZone !== undefined && timeZone === null) return { kind: 'invalid_request', message: INVALID_TIME_ZONE_MESSAGE };
   if (input.enabled) {
     if (!input.channel || !input.localTime) return { kind: 'invalid_request', message: 'Choose one channel and the hour to enable the reminder.' };
     if (!(await availableReminderChannels(client, input.accountId, input.services)).includes(input.channel)) return { kind: 'channel_unavailable', channel: input.channel };
   }
-  const stored = await client.query<{ time_zone: string }>(
-    `INSERT INTO learner_reminder_preferences (account_id, enabled, channel, local_time, time_zone, updated_at)
-     VALUES ($1, $2, $3, $4, COALESCE($5, 'UTC'), $6)
+  if (timeZone !== null) await client.query('UPDATE accounts SET time_zone = $2 WHERE id = $1', [input.accountId, timeZone]);
+  await client.query(
+    `INSERT INTO learner_reminder_preferences (account_id, enabled, channel, local_time, updated_at)
+     VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (account_id) DO UPDATE SET enabled = EXCLUDED.enabled, channel = EXCLUDED.channel, local_time = EXCLUDED.local_time,
-       time_zone = COALESCE($5, learner_reminder_preferences.time_zone), updated_at = EXCLUDED.updated_at
-     RETURNING time_zone`,
-    [input.accountId, input.enabled, input.channel, input.localTime, input.timeZone ?? null, input.now],
+       updated_at = EXCLUDED.updated_at`,
+    [input.accountId, input.enabled, input.channel, input.localTime, input.now],
   );
-  return { kind: 'applied', preferences: { enabled: input.enabled, channel: input.channel, localTime: input.localTime, timeZone: stored.rows[0]!.time_zone } };
+  return { kind: 'applied', preferences: { enabled: input.enabled, channel: input.channel, localTime: input.localTime, timeZone: (await readAccountTimeZone(client, input.accountId)) ?? 'UTC' } };
 }
 
 /** Opt-in, hour, single channel and time zone of the review reminder, once per commandId (`applyReminderPreferences`). */
