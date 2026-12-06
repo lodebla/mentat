@@ -189,11 +189,11 @@ export async function readDayReviewBudgetSeconds(client: Queryable, accountId: s
   return { budgetSeconds: Math.max(await readReviewBudgetSeconds(client, accountId, settings), reservedSeconds), reservedSeconds };
 }
 
-interface PlanRow { id: string; version: number; plan_day: string; time_zone: string; budget_seconds: number }
+interface PlanRow { id: string; version: number; plan_day: string; time_zone: string; default_time_zone: boolean; budget_seconds: number }
 
 async function currentPlanRow(client: Queryable, accountId: string): Promise<PlanRow | null> {
   const plan = await client.query<PlanRow>(
-    'SELECT id, version, plan_day::text AS plan_day, time_zone, budget_seconds FROM review_plans WHERE account_id = $1 ORDER BY version DESC LIMIT 1', [accountId],
+    'SELECT id, version, plan_day::text AS plan_day, time_zone, default_time_zone, budget_seconds FROM review_plans WHERE account_id = $1 ORDER BY version DESC LIMIT 1', [accountId],
   );
   return plan.rows[0] ?? null;
 }
@@ -210,11 +210,15 @@ export async function readCurrentReviewPlan(client: Queryable, accountId: string
 
 /**
  * TZ: the learner's plan day of `now`, the one every reader and writer of the day's plan uses: the calendar day in the account's zone
- * (UTC without one), the latest plan's day kept across a change of zone until it is over in both zones (`reviewPlanDay`).
+ * (UTC without one), the latest plan's day kept across a change of zone until it is over in both zones (`reviewPlanDay`). `defaultZone`:
+ * the day is in UTC only because the account has no zone yet, or it is a kept plan that was; a plan written with it gives way to the
+ * learner's date once the account's zone is known, instead of being kept.
  */
-export async function accountPlanDay(client: Queryable, accountId: string, now: Date): Promise<{ readonly planDay: string; readonly timeZone: string }> {
+export async function accountPlanDay(client: Queryable, accountId: string, now: Date): Promise<{ readonly planDay: string; readonly timeZone: string; readonly defaultZone: boolean }> {
   const current = await currentPlanRow(client, accountId);
-  return reviewPlanDay(now, await readAccountTimeZone(client, accountId), current ? { planDay: current.plan_day, timeZone: current.time_zone } : null);
+  const accountZone = await readAccountTimeZone(client, accountId);
+  const day = reviewPlanDay(now, accountZone, current ? { planDay: current.plan_day, timeZone: current.time_zone, defaultZone: current.default_time_zone } : null);
+  return { ...day, defaultZone: accountZone === null || (day.timeZone !== accountZone && current?.default_time_zone === true) };
 }
 
 /**
@@ -242,7 +246,7 @@ export async function ensureReviewPlanInTransaction(
   // Taken here first, the plan waits for that commit instead of holding the lock it needs.
   await client.query('SELECT 1 FROM projects WHERE account_id = $1 ORDER BY id FOR KEY SHARE', [input.accountId]);
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-plan:${input.accountId}`]);
-  const { planDay, timeZone } = await accountPlanDay(client, input.accountId, input.now);
+  const { planDay, timeZone, defaultZone } = await accountPlanDay(client, input.accountId, input.now);
   // A request that read the clock before a later day was published (one held before this lock at midnight) changes nothing: the plan
   // never goes back a day, and an earlier day's proposals are never rewritten.
   const published = await currentPlanRow(client, input.accountId);
@@ -318,9 +322,9 @@ export async function ensureReviewPlanInTransaction(
     : input.policyMigration ? 'policy_migration' : input.durationChanged ? 'duration_changed' : 'facts_changed';
   const planId = randomUUID();
   await client.query(
-    `INSERT INTO review_plans (id, account_id, version, plan_day, time_zone, calculated_at, budget_seconds, available_seconds, rules_version, trigger, need, reentry_id)
-     VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)`,
-    [planId, input.accountId, version, planDay, composed.timeZone, input.now, budgetSeconds, composed.availableSeconds, composed.rulesVersion, trigger, JSON.stringify(composed.need), distributionReentryId],
+    `INSERT INTO review_plans (id, account_id, version, plan_day, time_zone, default_time_zone, calculated_at, budget_seconds, available_seconds, rules_version, trigger, need, reentry_id)
+     VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)`,
+    [planId, input.accountId, version, planDay, composed.timeZone, defaultZone, input.now, budgetSeconds, composed.availableSeconds, composed.rulesVersion, trigger, JSON.stringify(composed.need), distributionReentryId],
   );
   // Only the day's proposals nobody started are replaced; an earlier day is never rewritten.
   await client.query("UPDATE reviews SET status = 'superseded' WHERE account_id = $1 AND plan_day = $2::date AND status = 'proposed'", [input.accountId, planDay]);

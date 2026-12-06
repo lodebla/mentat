@@ -11,6 +11,8 @@ test('saves the browser time zone at first access and lets the learner change it
   await page.getByLabel('Email').fill('tz-browser@example.test');
   await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1990');
   await page.getByLabel('Password (almeno 12 caratteri)').fill('a-tz-browser-password');
+  // The first plan the page itself asks for, at its first load: it must already be dated in the browser's zone.
+  const firstPlan = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/review-plan' && response.request().method() === 'GET');
   await page.getByTestId('bootstrap-submit').click();
   await page.waitForURL('/');
 
@@ -18,8 +20,11 @@ test('saves the browser time zone at first access and lets the learner change it
   await page.getByTestId('telemetry-choice-submit').click();
   await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
   await expect.poll(timeZone).toEqual({ timeZone: 'America/Los_Angeles' });
+  // 03:04 UTC of 2 January is still 1 January in Los Angeles: the page waited for the zone before asking for the plan.
+  expect(await (await firstPlan).json()).toMatchObject({ version: 1, planDay: '2026-01-01', timeZone: 'America/Los_Angeles' });
   const plan = async () => page.evaluate(async () => (await fetch('/api/review-plan')).json() as Promise<{ version: number; planDay: string }>);
   const today = await plan();
+  expect(today).toMatchObject({ version: 1, planDay: '2026-01-01' });
 
   await page.goto('/account');
   const card = page.getByRole('region', { name: 'Fuso orario' });

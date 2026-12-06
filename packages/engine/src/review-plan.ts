@@ -141,6 +141,8 @@ function calendarDay(now: Date, zone: string): string {
 export interface PublishedPlanDay {
   readonly planDay: string;
   readonly timeZone: string;
+  /** The plan was dated in UTC only because the account had no zone yet (TZ, first access or a plan from before TZ). */
+  readonly defaultZone?: boolean;
 }
 
 /**
@@ -153,6 +155,10 @@ export interface PublishedPlanDay {
  * already on the next date; westward (the new zone is behind) it lasts until midnight in the new zone. So the plan day never repeats or
  * goes back to a date, and it skips one only between zones more than 24 hours apart. Without a change both zones agree and the rule is
  * the plain calendar day; a clock set back past the plan's day gets its own date, as before.
+ *
+ * A plan dated in UTC only because the account had no zone yet (`defaultZone`) is kept only while it is not behind the learner's date:
+ * once the account's zone is known, a learner ahead of UTC gets their own date at once, a learner behind keeps the UTC day until their
+ * midnight of that date (the plan never goes back a day, the guard of `ensureReviewPlan`).
  */
 export function reviewPlanDay(now: Date, timeZone: string | null, published?: PublishedPlanDay | null): { readonly planDay: string; readonly timeZone: string } {
   const zone = timeZone !== null && isTimeZone(timeZone) ? timeZone : 'UTC';
@@ -160,7 +166,7 @@ export function reviewPlanDay(now: Date, timeZone: string | null, published?: Pu
   if (published) {
     const publishedZone = isTimeZone(published.timeZone) ? published.timeZone : 'UTC';
     const publishedZoneDay = calendarDay(now, publishedZone);
-    const [first, last] = planDay <= publishedZoneDay ? [planDay, publishedZoneDay] : [publishedZoneDay, planDay];
+    const [first, last] = published.defaultZone ? [planDay, publishedZoneDay] : planDay <= publishedZoneDay ? [planDay, publishedZoneDay] : [publishedZoneDay, planDay];
     if (first <= published.planDay && published.planDay <= last) return { planDay: published.planDay, timeZone: publishedZone };
   }
   return { planDay, timeZone: zone };

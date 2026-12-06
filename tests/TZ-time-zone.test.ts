@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_REMINDER_LIMITS } from '../packages/engine/src/index';
-import { accountPlanDay, checkReminder, createDatabase, ensureReviewPlan, hasPlannedReview, setReminderPreferences, type DatabaseConnection } from '../packages/db/src/index';
+import { accountPlanDay, checkReminder, createDatabase, ensureReviewPlan, hasPlannedReview, readProgressReading, setReminderPreferences, type DatabaseConnection } from '../packages/db/src/index';
 import { applyMigrations, MIGRATION_ADVISORY_LOCK } from '../packages/db/src/migrations';
 import { MentatApiError, MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { reviewPlanSettings } from '../packages/instance/src/review-settings';
@@ -178,16 +178,55 @@ describe('TZ: the review plan day follows the account time zone', () => {
     ]);
   }, 120_000);
 
+  it('first access when the plan is asked before the zone is saved: the plan dated in UTC for lack of a zone gives way to the local date', async () => {
+    const { accountId, client } = await learner('tz-first-access@example.test');
+    // 12:00 UTC of 2 January is 01:00 of 3 January in Auckland. The plan request wins the race with the browser's zone.
+    expect(await client.getReviewPlan()).toMatchObject({ version: 1, planDay: '2026-01-02', timeZone: 'UTC' });
+    expect(await client.setTimeZone({ timeZone: 'Pacific/Auckland', onlyIfUnset: true })).toEqual({ timeZone: 'Pacific/Auckland' });
+    expect(await client.getReviewPlan()).toMatchObject({ version: 2, planDay: '2026-01-03', timeZone: 'Pacific/Auckland' });
+    expect(await accountPlanDay(database.pool, accountId, now)).toMatchObject({ planDay: '2026-01-03', timeZone: 'Pacific/Auckland', defaultZone: false });
+    expect((await database.pool.query('SELECT version, plan_day::text AS plan_day, default_time_zone FROM review_plans WHERE account_id = $1 ORDER BY version', [accountId])).rows)
+      .toEqual([{ version: 1, plan_day: '2026-01-02', default_time_zone: true }, { version: 2, plan_day: '2026-01-03', default_time_zone: false }]);
+  }, 120_000);
+
+  it('the progress reading takes today from the planner: inside the kept window the kept plan\'s unstarted reviews are still open', async () => {
+    const { accountId, client } = await learner('tz-progress@example.test');
+    await client.setTimeZone({ timeZone: 'Europe/Rome' });
+    const projectId = randomUUID();
+    await database.pool.query("INSERT INTO projects (id, account_id, topic, status, created_at, updated_at) VALUES ($1, $2, 'Fusi', 'ready', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')", [projectId, accountId]);
+    const planId = randomUUID();
+    await database.pool.query(
+      `INSERT INTO review_plans (id, account_id, version, plan_day, time_zone, calculated_at, budget_seconds, available_seconds, rules_version, trigger, need)
+       VALUES ($1, $2, 1, '2026-01-02', 'Europe/Rome', '2026-01-02T08:00:00.000Z', 600, 600, 'v1', 'new_day', '[]'::jsonb)`, [planId, accountId]);
+    const items = [{ targetId: 'a', targetRevision: '1', conceptId: 'k', level: 2, recallOnly: true, reason: 'due', estimatedDurationSeconds: 45 }];
+    await database.pool.query(
+      `INSERT INTO reviews (id, account_id, project_id, plan_id, plan_day, rank, status, items, estimated_seconds)
+       VALUES ($1, $2, $3, $4, '2026-01-02', 0, 'proposed', $5::jsonb, 45)`, [randomUUID(), accountId, projectId, planId, JSON.stringify(items)]);
+    await client.setTimeZone({ timeZone: 'America/New_York' }); // westward
+    const dayOf = async (at: string) => (await readProgressReading(database.pool, { accountId, projectId, now: new Date(at) }))!.reviews!.days;
+    // 02:00 of 3 January in Rome, 20:00 of 2 January in New York: the planner still offers the plan of 2 January.
+    expect(await accountPlanDay(database.pool, accountId, new Date('2026-01-03T01:00:00.000Z'))).toMatchObject({ planDay: '2026-01-02' });
+    expect(await dayOf('2026-01-03T01:00:00.000Z')).toEqual([expect.objectContaining({ planDay: '2026-01-02', notCompletedTargetIds: [], notYetObservableTargetIds: ['a'] })]);
+    // Midnight in New York: the day is over, its review not done.
+    expect(await dayOf('2026-01-03T05:00:00.000Z')).toEqual([expect.objectContaining({ planDay: '2026-01-02', notCompletedTargetIds: ['a'], notYetObservableTargetIds: [] })]);
+  }, 120_000);
+
   // Last: it takes the schema back to before 0088 and forward again.
-  it('the upgrade moves every reminder zone to its account and leaves unset the UTC that was only the column default', async () => {
+  it('the upgrade moves to the account only a reminder zone the route would accept, and leaves the rest unset for the browser', async () => {
     const chosen = await learner('tz-upgrade-rome@example.test');
     const defaulted = await learner('tz-upgrade-default@example.test');
     const untouched = await learner('tz-upgrade-none@example.test');
+    // Spellings the old command accepted and the new route refuses: an offset (which Postgres reads with the opposite sign of ISO 8601),
+    // a name nobody knows, a name in another case.
+    const refused: (Learner & { timeZone: string })[] = [];
+    for (const [index, timeZone] of ['+09:00', 'Mars/Olympus', 'europe/rome'].entries()) refused.push({ timeZone, ...(await learner(`tz-upgrade-refused-${index}@example.test`)) });
+    await chosen.client.getReviewPlan(); // a plan of the old schema, dated in UTC
     const client = await database.pool.connect();
     try {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock($1)', [MIGRATION_ADVISORY_LOCK]);
       await client.query('ALTER TABLE accounts DROP COLUMN time_zone');
+      await client.query('ALTER TABLE review_plans DROP COLUMN default_time_zone');
       await client.query("ALTER TABLE learner_reminder_preferences ADD COLUMN time_zone text NOT NULL DEFAULT 'UTC'");
       await client.query("DELETE FROM mentat_schema_migrations WHERE name = '0088_TZ_account_time_zone.sql'");
       await client.query(
@@ -195,6 +234,9 @@ describe('TZ: the review plan day follows the account time zone', () => {
          VALUES ($1, false, 'email', '08:30', 'Europe/Rome', $3), ($2, false, null, null, DEFAULT, $3)`,
         [chosen.accountId, defaulted.accountId, now],
       );
+      for (const { accountId, timeZone } of refused) {
+        await client.query("INSERT INTO learner_reminder_preferences (account_id, enabled, channel, local_time, time_zone, updated_at) VALUES ($1, false, null, null, $2, $3)", [accountId, timeZone, now]);
+      }
       expect(await applyMigrations(client, now)).toEqual(['0088_TZ_account_time_zone.sql']);
       await client.query('COMMIT');
     } catch (error) {
@@ -207,7 +249,14 @@ describe('TZ: the review plan day follows the account time zone', () => {
     expect(await chosen.client.getReminderPreferences()).toMatchObject({ enabled: false, channel: 'email', localTime: '08:30', timeZone: 'Europe/Rome' });
     expect(await defaulted.client.getTimeZone()).toEqual({ timeZone: null });
     expect(await untouched.client.getTimeZone()).toEqual({ timeZone: null });
+    for (const { client: refusedClient } of refused) {
+      expect(await refusedClient.getTimeZone()).toEqual({ timeZone: null });
+      expect((await refusedClient.getReminderPreferences()).timeZone).toBe('UTC');
+    }
+    // A plan from before TZ was dated in UTC for lack of a zone: it gives way to the learner's date (see the first-access test).
+    expect((await database.pool.query('SELECT default_time_zone FROM review_plans WHERE account_id = $1', [chosen.accountId])).rows).toEqual([{ default_time_zone: true }]);
     // Unset, the browser's zone is still taken at the next access.
     expect(await defaulted.client.setTimeZone({ timeZone: 'Asia/Tokyo', onlyIfUnset: true })).toEqual({ timeZone: 'Asia/Tokyo' });
+    expect(await refused[0]!.client.setTimeZone({ timeZone: 'Asia/Tokyo', onlyIfUnset: true })).toEqual({ timeZone: 'Asia/Tokyo' });
   }, 120_000);
 });
