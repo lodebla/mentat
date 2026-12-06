@@ -5,6 +5,7 @@ import { MentatApiError, MentatClient } from '@mentat/sdk';
 import type { PublicAuthConfiguration } from '@mentat/contract';
 import { Disclosure, Field } from '../ui';
 import { Feedback, failed, ok, type Notice } from '../settings-kit';
+import { originMismatch } from '../origin-mismatch';
 
 export default function LoginPage() {
   const client = useMemo(() => new MentatClient(), []);
@@ -16,11 +17,15 @@ export default function LoginPage() {
   const [hydrated, setHydrated] = useState(false);
   const [closing, setClosing] = useState(false);
   const [cancelCode, setCancelCode] = useState('');
+  const [mismatch, setMismatch] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     void client.getAuthConfiguration().then((result) => {
-      if (active) setConfiguration(result);
+      if (active) {
+        setConfiguration(result);
+        setMismatch(originMismatch(result.origin, window.location.origin));
+      }
     }).catch(() => {
       if (active) setNotice(failed('La configurazione dell’istanza non è disponibile.'));
     }).finally(() => {
@@ -42,6 +47,8 @@ export default function LoginPage() {
       setClosing(pendingDeletion);
       setNotice(failed(pendingDeletion
         ? 'La cancellazione di questo account è stata richiesta: l’accesso è bloccato. Puoi annullarla finché non è scaduto il periodo di attesa.'
+        // ORIGIN: refused by the origin check: the sentence with both addresses and the remedy, when the page knows them.
+        : error instanceof MentatApiError && error.code === 'cross_site_request' ? `Accesso rifiutato dal controllo dell’origine. ${mismatch ?? error.message}`
         : error instanceof MentatApiError ? error.message : 'Impossibile accedere.'));
     } finally {
       setBusy(null);
@@ -77,6 +84,7 @@ export default function LoginPage() {
         <h1>Accedi a Mentat</h1>
         <p className="auth-lede">Riprendi da dove avevi lasciato.</p>
       </header>
+      {mismatch && <p role="alert" data-testid="origin-mismatch">{mismatch}</p>}
       <form method="post" onSubmit={submit}>
         <Field id="identifier" label={usernameLogin ? 'Email o nome utente' : 'Email'}>
           <input
