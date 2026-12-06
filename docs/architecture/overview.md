@@ -99,7 +99,7 @@ Il risultato contiene gli ID selezionati e quelli idonei esclusi dalla capienza;
 
 ## Implementazione F01
 
-`apps/web` valida il contratto TypeBox e usa `packages/sdk`; la creazione di un progetto è una ricevuta `accepted`, completata dal worker e confermata da SSE/snapshot. `packages/db` contiene le query SQL `pg` e le migrazioni SQL incrementali, che sono l’unica fonte dello schema; `pnpm sql:check` (`packages/sql-check`) confronta ogni query con lo schema migrato ([decisione](../decisions/sql-scritto-a-mano-controllato.md)). `apps/cli` emette il codice monouso iniziale. I test API ed e2e avviano web e worker reali con database temporanei Postgres.
+`apps/web` valida il contratto TypeBox e usa `packages/sdk`; la creazione di un progetto è una ricevuta `accepted`, completata dal worker e confermata da SSE/snapshot. `packages/db` contiene le query SQL `pg` e le migrazioni SQL incrementali, che sono la fonte dello schema ([perché non un ORM](../decisions/sql-scritto-a-mano-controllato.md)). `apps/cli` emette il codice monouso iniziale. I test API ed e2e avviano web e worker reali con database temporanei Postgres.
 
 Sostituti ammessi solo ai confini del sistema: provider controllato al confine di pi-ai, orologio iniettato, origini Git/HTTP e DNS locali di test, cattura di email e push. Nessun seam sul worker e nessun test degli interni.
 

@@ -5,7 +5,7 @@ knowledge:
   - decision
   - intent
   - observed
-verified_against_commit: 4b4b7aa8
+verified_against_commit: 59ea3ced
 sources:
   - "package.json | b95ae3069810fc915da9a1fa508185fd57092e9c | lines 13"
   - ".github/workflows/ci.yml | 709c5cd9466e679c7e2b85e43c1036f91cac1fad | lines 48"
@@ -21,9 +21,9 @@ Decisione dell'autore del 2026-11-29, chiusa il 2026-12-06. Rivede la riga «Pos
 ## Regola
 
 - Il codice legge e scrive Postgres con SQL scritto a mano, attraverso `pg`.
-- Le migrazioni in `packages/db/migrations/` sono l'unica descrizione dello schema.
-- `pnpm sql:check` confronta ogni query del prodotto con lo schema migrato. Gira in CI nel job `checks`; un errore blocca.
-- Una query che il controllo non può verificare è ammessa solo se è elencata in `packages/sql-check/baseline.json`, con il motivo.
+- Le migrazioni in `packages/db/migrations/` sono l'unica descrizione dello schema del prodotto.
+- `pnpm sql:check` confronta con lo schema migrato le query del prodotto il cui testo è dimostrabile dal codice. Gira in CI nel job `checks`; un errore blocca.
+- Una query che il controllo non può verificare, del tutto o in parte, è ammessa solo se è elencata in `packages/sql-check/baseline.json`, con il motivo.
 - Mentat non usa Drizzle né un altro ORM o query builder.
 
 Il funzionamento del comando, il diagramma del flusso e i limiti noti sono in [Sviluppo, «Controllo SQL»](../development.md#controllo-sql-pnpm-sqlcheck).
@@ -55,14 +55,14 @@ Un secondo modello, di un altro fornitore, ha giudicato le due varianti in modo 
 
 ## Motivi
 
-1. **Dà ciò che si chiedeva a Drizzle.** Colonne, tabelle, parametri e tipi delle righe sono verificati prima dell'esecuzione.
-2. **Chi giudica è Postgres.** Ogni query è analizzata da un server vero sullo schema prodotto dalle migrazioni, senza essere eseguita. Non c'è un secondo modello dello schema che possa divergere, come era successo a `schema.ts`.
+1. **Dà ciò che si chiedeva a Drizzle.** Per le query controllate, colonne, tabelle, parametri e tipi delle righe sono verificati prima dell'esecuzione.
+2. **Chi giudica è Postgres.** Ogni query controllata è analizzata da un server vero sullo schema prodotto dalle migrazioni, senza essere eseguita. Non c'è un secondo modello dello schema che possa divergere, come era successo a `schema.ts`.
 3. **Nessuna riscrittura.** Portare circa 2.200 chiamate a Drizzle avrebbe cambiato l'SQL inviato in tutto il prodotto, con il rischio di regressioni in ogni funzione.
 4. **Ciò che non è controllato si vede.** Una query conta come controllata solo se il suo testo è dimostrabile dal codice; tutte le altre stanno nell'elenco, una per una.
 
 ## Conseguenze
 
-- Alla chiusura della decisione (commit `ad365b17`) il controllo copre l'SQL di 2.141 chiamate. Altre 13 sono istruzioni di servizio (`ALTER`, `TRUNCATE` e simili), che Postgres verifica solo quando le esegue, e 48 hanno un SQL non dimostrabile dal codice. L'elenco contiene 84 chiamate: queste 61, più 23 di cui è controllato l'SQL ma non i parametri.
+- Alla chiusura della decisione (commit `ad365b17`, numeri riportati dall'esecuzione del comando) il controllo copre l'SQL di 2.141 chiamate. Altre 13 sono istruzioni di servizio (`ALTER`, `TRUNCATE` e simili), che Postgres verifica solo quando le esegue, e 48 non sono controllate: quasi tutte hanno un SQL non dimostrabile dal codice, una contiene più istruzioni in un solo testo. L'elenco contiene 84 chiamate: queste 61, più 23 di cui è controllato l'SQL ma non i parametri.
 - Il controllo ha trovato un difetto reale: `listEvaluationAttempts` dichiarava campi `partialText*` che la query non leggeva. È corretto.
 - Chi aggiunge una query non controllabile deve renderla controllabile oppure aggiornare l'elenco nella stessa modifica.
 - Non è una prova formale: i limiti noti sono elencati in [Sviluppo](../development.md#controllo-sql-pnpm-sqlcheck). Non controlla la logica di una query valida, né l'SQL dei test.

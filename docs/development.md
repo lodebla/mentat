@@ -256,20 +256,26 @@ pnpm test:e2e
 
 ```mermaid
 flowchart TD
-    A["Codice TypeScript<br/>packages/ e apps/"] -->|compilatore TypeScript| B["Inventario:<br/>ogni chiamata a pg"]
-    M["Migrazioni<br/>packages/db/migrations"] -->|applicate| D[("Database temporaneo<br/>su Postgres vero")]
+    A["Codice di prodotto<br/>packages/ e apps/, test esclusi"] -->|compilatore TypeScript| B["Inventario: chiamate query di pg<br/>e degli helper registrati"]
+    M["Migrazioni di prodotto<br/>e schema di pg-boss"] -->|applicati| D[("Database temporaneo<br/>su Postgres vero")]
     B --> C{"Il testo SQL è<br/>dimostrabile dal codice?"}
+    C -->|no| U["Parte non controllata:<br/>sql, arity o rows"]
     C -->|sì| E["Parse + Describe:<br/>Postgres analizza, non esegue"]
     D --> E
-    C -->|no| U["Non controllata"]
-    E -->|Postgres rifiuta| X["Errore: uscita 1"]
-    E -->|"tipi di parametri e colonne"| F{"Parametri e tipo di riga<br/>del codice corrispondono?"}
-    F -->|no| X
-    F -->|sì| OK["Controllata"]
-    U --> G{"È in baseline.json?"}
+    E -->|"rifiuta"| X["Uscita 1"]
+    E -->|"istruzione utility, oppure<br/>più istruzioni senza parametri"| U
+    E -->|"accetta e descrive<br/>parametri e colonne"| F{"Parametri e tipo di riga<br/>confrontabili con il codice?"}
+    F -->|"sì, e non corrispondono"| X
+    F -->|"sì, e corrispondono"| OK["Controllata"]
+    F -->|"no"| U
+    U --> G{"La chiamata corrisponde<br/>a una voce di baseline.json?"}
     G -->|sì| W["Ammessa e visibile"]
     G -->|no| X
+    V["Voce di baseline.json<br/>senza più la sua chiamata"] --> X
+    P["Il controllo non può girare:<br/>database, migrazione, transport,<br/>registro degli helper"] --> X2["Uscita 2"]
 ```
+
+Il diagramma omette due casi. Una chiamata interna a un helper registrato è `forwarded`: il suo SQL viene controllato a ogni chiamante dell’helper, non nell’helper. Le chiamate che l’inventario non riconosce (nome di metodo calcolato) non compaiono affatto: vedi «Limiti noti». La voce di baseline corrisponde a una chiamata per file, funzione, impronta del testo, parti non controllate e numero di chiamate identiche.
 
 Perché questo controllo e non un ORM: [decisione «SQL scritto a mano, controllato contro lo schema»](decisions/sql-scritto-a-mano-controllato.md).
 
@@ -482,7 +488,7 @@ Prima di aprire l'istanza ad altri learner: `mentat status` in stato `ready`, co
 
 ## Aggiungere una migrazione
 
-Aggiungere una migrazione SQL incrementale con prefisso numerico in `packages/db/migrations/`. Le migrazioni sono l’unica descrizione dello schema: il codice legge e scrive con SQL `pg`, e `pnpm sql:check` confronta quelle query con lo schema migrato (una migrazione che toglie o rinomina una colonna ancora letta fa fallire il controllo). Le migrazioni vengono applicate in ordine sotto advisory lock e registrate in `mentat_schema_migrations`; sono atomiche e non vanno riscritte dopo l’uso. Verificare `pnpm db:migrate` su un database temporaneo creato dal harness e includere la migrazione nei test API. Compose applica le migrazioni con il servizio `update` (`mentat update`) prima di avviare app e worker.
+Aggiungere una migrazione SQL incrementale con prefisso numerico in `packages/db/migrations/`. Le migrazioni sono l’unica descrizione dello schema del prodotto (la tabella `mentat_schema_migrations` la crea il migratore; lo schema delle code lo installa pg-boss): il codice legge e scrive con SQL `pg`, e `pnpm sql:check` confronta le query controllate con lo schema migrato. Una migrazione che toglie o rinomina una colonna fa fallire il controllo per le query controllate che la leggono; quelle elencate in `packages/sql-check/baseline.json` vanno riviste a mano. Le migrazioni vengono applicate in ordine sotto advisory lock e registrate in `mentat_schema_migrations`; sono atomiche e non vanno riscritte dopo l’uso. Verificare `pnpm db:migrate` su un database temporaneo creato dal harness e includere la migrazione nei test API. Compose applica le migrazioni con il servizio `update` (`mentat update`) prima di avviare app e worker.
 
 ## Verificare un provider
 
