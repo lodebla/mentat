@@ -263,6 +263,25 @@ export class CredentialVault {
     return result.rows.map(toMetadata);
   }
 
+  /**
+   * SHARE: the account whose OAuth link serves `accountId` for a provider. Its own link first; otherwise the active administrator's,
+   * unless the instance stopped extending providers to the other accounts (`provider_sharing`: extended when no row says otherwise).
+   */
+  async oauthCredentialOwner(accountId: string, provider: string): Promise<string | null> {
+    const result = await this.pool.query<{ account_id: string }>(
+      `SELECT c.account_id
+       FROM secret_credentials c
+       JOIN accounts a ON a.id = c.account_id
+       WHERE c.owner_kind = 'account' AND c.kind = 'provider_oauth' AND c.provider = $2
+         AND (c.account_id = $1 OR (a.is_admin AND a.deactivated_at IS NULL
+           AND COALESCE((SELECT extend_to_accounts FROM provider_sharing WHERE singleton), true)))
+       ORDER BY (c.account_id = $1) DESC
+       LIMIT 1`,
+      [accountId, provider],
+    );
+    return result.rows[0]?.account_id ?? null;
+  }
+
   async listGitCredentials(accountId: string): Promise<readonly CredentialMetadata[]> {
     const result = await this.pool.query<CredentialRow>(
       `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext

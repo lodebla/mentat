@@ -74,6 +74,7 @@ export * from './tutor-blocks';
 export * from './context-summaries';
 export * from './evaluation-runs';
 export * from './provider-status';
+export * from './provider-sharing';
 export * from './provider-disclosures';
 export * from './object-lifecycle';
 export * from './targeted-erasure';
