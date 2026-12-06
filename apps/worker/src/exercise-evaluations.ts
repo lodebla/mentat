@@ -304,8 +304,8 @@ async function runReviewerCycle(
     const providerAttemptId = randomUUID();
     let attemptCreated = false;
     let catalogPrice: CatalogPrice | undefined;
-    const invoke = async (personalLockHeld: boolean) => {
-      const secrets = await readProviderSecrets(input.vault, configuration, lease.accountId, input.now, input.oauth, personalLockHeld);
+    const invoke = async (lockedOwnerAccountId?: string) => {
+      const secrets = await readProviderSecrets(input.vault, configuration, lease.accountId, input.now, input.oauth, lockedOwnerAccountId);
       const session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
       catalogPrice = session.catalogPrice;
       await createEvaluationAttempt(database.pool, {
@@ -331,10 +331,13 @@ async function runReviewerCycle(
       });
       return { response, session };
     };
+    // The ChatGPT link that serves the call stays locked for the whole invocation: the learner's own, or the administrator's (SHARE).
+    const invokeLocked = async () => {
+      const linkOwner = configuration.accessMode === 'subscription' ? await input.vault.oauthCredentialOwner(lease.accountId, 'openai') : null;
+      return linkOwner ? input.vault.withPersonalOAuthLock(linkOwner, () => invoke(linkOwner)) : invoke();
+    };
     try {
-      const { response, session } = await (configuration.accessMode === 'subscription'
-        ? input.vault.withPersonalOAuthLock(lease.accountId, () => invoke(true))
-        : invoke(false)).finally(async () => {
+      const { response, session } = await invokeLocked().finally(async () => {
         await disclosureLock.query('ROLLBACK').catch(() => undefined);
         disclosureLock.release();
       });

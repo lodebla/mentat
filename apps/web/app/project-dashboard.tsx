@@ -233,10 +233,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     void client.getProviderDisclosures().then(async (items) => {
       if (!mounted) return;
       setProviderDisclosures(items);
-      // Subscription roles run on the requester's own ChatGPT: without that link every call fails, so the page says so up front.
+      // Subscription roles run on a ChatGPT link: the requester's own, or the administrator's when the instance extends providers.
+      // With neither, every call fails, so the page says so up front.
       if (!items.some((item) => item.accessMode === 'subscription')) return;
-      const credentials = await client.getPersonalCredentials();
-      if (mounted) setChatGptMissing(!credentials.some((credential) => credential.kind === 'provider_oauth' && credential.provider === 'openai'));
+      const status = await client.getPersonalProviderStatus();
+      if (mounted) setChatGptMissing(status.state === 'not_connected');
     }).catch(() => undefined);
     return () => { mounted = false; };
   }, [client]);

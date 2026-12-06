@@ -597,7 +597,7 @@ export default function AccountPage() {
             <li><strong>{PROVIDER_ROLE_NAMES.solver}:</strong> risposta, problema e codice pertinente.</li>
             <li><strong>{PROVIDER_ROLE_NAMES.continuity_summary}:</strong> testo delle sessioni precedenti necessario a creare il riassunto.</li>
           </ul>
-          <p>Con ChatGPT, le richieste usano l’account OpenAI che colleghi qui e sono soggette ai termini, al piano, ai limiti e alle impostazioni di quell’account. Non possiamo garantire da questa pagina come un provider conservi, esamini o usi i dati (incluso per l’addestramento): dipende dal provider, dal modello e dall’endpoint, dall’account e dalle impostazioni e condizioni in vigore. I dati effettivamente inviati dipendono dalla richiesta e dal ruolo configurato; Mentat non passa automaticamente a un altro provider se quello scelto non è disponibile.</p>
+          <p>Con ChatGPT, le richieste usano l’account OpenAI che colleghi qui e sono soggette ai termini, al piano, ai limiti e alle impostazioni di quell’account. Se non ne colleghi uno e l’amministratore estende i provider agli altri account, le richieste usano l’account OpenAI dell’amministratore, alle condizioni di quell’account. Non possiamo garantire da questa pagina come un provider conservi, esamini o usi i dati (incluso per l’addestramento): dipende dal provider, dal modello e dall’endpoint, dall’account e dalle impostazioni e condizioni in vigore. I dati effettivamente inviati dipendono dalla richiesta e dal ruolo configurato; Mentat non passa automaticamente a un altro provider se quello scelto non è disponibile.</p>
           <p>Claude non si collega tramite questo flusso OAuth: l’accesso a Claude è solo tramite chiave API. Questo avviso è informativo, non è una scelta o un consenso alla telemetria.</p>
           <p>La presa visione è legata a provider, ruolo e condizioni correnti; un cambiamento richiede una nuova lettura prima dell’invio. Non registra né modifica preferenze o consenso alla telemetria.</p>
         </Disclosure>
@@ -611,7 +611,9 @@ export default function AccountPage() {
           ? <Badge tone="success" dot>Collegato</Badge>
           : chatGptLoginStatus === 'pending'
             ? <Badge tone="warning" dot>In attesa di autorizzazione</Badge>
-            : <Badge>Non collegato</Badge>}
+            : providerStatus?.sharedByAdministrator
+              ? <Badge tone="info" dot>Dell’amministratore</Badge>
+              : <Badge>Non collegato</Badge>}
       >
         <dl className="kv">
           <dt>Ultimo esito</dt>
@@ -626,6 +628,9 @@ export default function AccountPage() {
             </>
           )}
         </dl>
+        {providerStatus?.sharedByAdministrator && (
+          <p className="settings-gap" data-testid="chatgpt-shared">Non hai collegato un tuo account ChatGPT: le tue richieste usano quello dell’amministratore dell’istanza. Se colleghi il tuo, useranno il tuo.</p>
+        )}
         {chatGptLoginStatus === 'failed' && <p role="alert">La procedura di connessione non è riuscita. Puoi avviarne una nuova.</p>}
         {chatGptLoginStatus === 'pending' && (
           <div className="chatgpt-steps">

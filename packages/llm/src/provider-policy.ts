@@ -3,6 +3,7 @@ import type { Tool } from '@earendil-works/pi-ai';
 import type { ProviderApi, ProviderRole } from '@mentat/contract';
 import { roleRequiresToolVerification } from './model-configurations';
 import { chatgptRequestViolations } from './role-verification';
+import { toStrictToolSchema } from './strict-schema';
 
 export const MODEL_VERIFICATION_TOOL_NAME = 'mentat_model_verification';
 
@@ -40,15 +41,16 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+/** `strict: true` needs a schema inside the strict subset: the tool's schema is sent as `toStrictToolSchema` derives it. */
 function strictTool(tool: unknown): { readonly tool: unknown; readonly strict: boolean } {
   const outer = record(tool);
   if (!outer) return { tool, strict: false };
   const nested = record(outer.function);
   if (nested) {
-    const functionTool = { ...nested, strict: true };
+    const functionTool = { ...nested, parameters: toStrictToolSchema(nested.parameters), strict: true };
     return { tool: { ...outer, function: functionTool }, strict: true };
   }
-  return { tool: { ...outer, strict: true }, strict: true };
+  return { tool: { ...outer, parameters: toStrictToolSchema(outer.parameters), strict: true }, strict: true };
 }
 
 export function applyModelVerificationPayloadPolicy(

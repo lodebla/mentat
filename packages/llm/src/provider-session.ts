@@ -1,10 +1,15 @@
 import {
+  createAssistantMessageEventStream,
   createProvider,
+  getCurrentTools,
   type Api,
   type Model,
   type Provider,
   type ProviderStreams,
+  type StreamFunction,
+  type StreamOptions,
   type ThinkingLevel,
+  type ToolCall,
 } from '@earendil-works/pi-ai';
 import type { CatalogPrice } from '@mentat/engine';
 import type { ModelConfigurationRequest, ProviderApi } from '@mentat/contract';
@@ -15,6 +20,7 @@ import * as openaiCompletions from '@earendil-works/pi-ai/api/openai-completions
 import * as openaiResponses from '@earendil-works/pi-ai/api/openai-responses';
 import { MODEL_VERIFICATION_TOOL, createModelVerificationPayloadHook, type ProviderRequestCapabilities } from './provider-policy';
 import { roleRequiresToolVerification, type ImmutableModelConfiguration } from './model-configurations';
+import { dropStrictNulls } from './strict-schema';
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
@@ -23,6 +29,34 @@ const providerApis: Readonly<Record<ProviderApi, ProviderStreams>> = {
   'openai-completions': { stream: openaiCompletions.stream, streamSimple: openaiCompletions.streamSimple },
   'anthropic-messages': { stream: anthropicMessages.stream, streamSimple: anthropicMessages.streamSimple },
 };
+
+/**
+ * Every consumer of a session reads tool-call arguments that follow the tool's own schema: a strict-mode provider sends `null`
+ * for an optional property it would have omitted (`toStrictToolSchema`), and those nulls are removed as the response passes.
+ */
+function withContractArguments<Options extends StreamOptions>(run: StreamFunction<Api, Options>): StreamFunction<Api, Options> {
+  return (model, context, options) => {
+    const schemas = new Map(getCurrentTools(context.messages).map((tool) => [tool.name, tool.parameters]));
+    const clean = (call: ToolCall) => {
+      const schema = schemas.get(call.name);
+      if (schema) call.arguments = dropStrictNulls(schema, call.arguments) as ToolCall['arguments'];
+    };
+    const source = run(model, context, options);
+    const output = createAssistantMessageEventStream();
+    void (async () => {
+      try {
+        for await (const event of source) {
+          if (event.type === 'toolcall_end') clean(event.toolCall);
+          if (event.type === 'done') for (const part of event.message.content) if (part.type === 'toolCall') clean(part);
+          output.push(event);
+        }
+      } finally {
+        output.end();
+      }
+    })();
+    return output;
+  };
+}
 
 export interface PiModelSession {
   readonly provider: Provider;
@@ -88,7 +122,7 @@ export function createPiModelSession(input: {
     baseUrl,
     auth: authProvider.auth,
     models: [model],
-    api: { [configuration.api]: providerApis[configuration.api] },
+    api: { [configuration.api]: { stream: withContractArguments(providerApis[configuration.api].stream), streamSimple: withContractArguments(providerApis[configuration.api].streamSimple) } },
   });
   const capabilities: ProviderRequestCapabilities = { strictTools: false, parallelToolCallsDisabled: false };
   const requiresTool = roleRequiresToolVerification(configuration.role);

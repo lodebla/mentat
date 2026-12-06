@@ -5,6 +5,7 @@ import { ReminderDiagnosticsPanel } from '../reminder-settings';
 import { OperationalStatusPanel } from '../operational-status';
 import { OpeningPrerequisitesPanel } from '../opening-prerequisites';
 import { ModelSettings } from './model-settings';
+import { ProviderSharingSettings } from './provider-sharing';
 import type {
   AdminAccount,
   CredentialMetadata,
@@ -346,6 +347,7 @@ export default function AdminPage() {
         {selected === 'modelli' && (
           <TabPanel idBase="admin" id="modelli">
             <ModelSettings client={client} credentials={instanceCredentials} credentialsHref="#credenziali" />
+            <ProviderSharingSettings client={client} />
           </TabPanel>
         )}
 
