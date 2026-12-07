@@ -121,11 +121,8 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
   /** The reviews hidden by «Non ora» in this visit (`notNowKey`). */
   notNow: ReadonlySet<string>;
   onNotNow: (key: string) => void;
-  /**
-   * Resumes a suspended study session of a project with the ordinary change of focus, never through the review; `onResumed` runs only
-   * once the change is confirmed.
-   */
-  onResumeStudy: (projectId: string, nodeId: string, sessionId: string, onResumed: () => void) => void;
+  /** Resumes a suspended study session of a project with the ordinary change of focus, never through the review, then opens its study. */
+  onResumeStudy: (projectId: string, nodeId: string, sessionId: string) => void;
 }) {
   const [plan, setPlan] = useState<ReviewPlanView | null>(null);
   const [unavailable, setUnavailable] = useState(false);
@@ -211,17 +208,6 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
     // The card and its buttons leave the page: the focus stays in «Oggi», on its heading.
     todayHeading.current?.focus();
   };
-
-  // V11: once a suspended study session is resumed its row shows «Apri» in place of «Riprendi»: the focus follows it there.
-  const [resumedSession, setResumedSession] = useState<string | null>(null);
-  useEffect(() => {
-    if (!resumedSession) return;
-    const control = document.querySelector<HTMLElement>(`[data-session-control="${resumedSession}"]`);
-    if (control?.tagName === 'A') {
-      control.focus();
-      setResumedSession(null);
-    }
-  }, [resumedSession, snapshots]);
 
   const open = openSessions(snapshots.values(), plan);
   const inFlight = (key: string) => busy && running === key;
@@ -382,10 +368,11 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
                         : names
                           ? <a className="today-link-button" href={`#project-${session.projectId}`} data-testid={`today-session-open-${session.sessionId}`} aria-label={`Apri ${session.topic}`}>Apri</a>
                           // V11: a suspended study session is resumed from «Oggi», never through the review; an active one is opened.
+                          // Both land in the study itself, which takes the focus.
                           : studySessionControl(session).kind === 'resume'
-                            ? <button type="button" className="small" data-testid={`today-session-resume-${session.sessionId}`} disabled={busy} data-session-control={session.sessionId} aria-label={studySessionControl(session).label}
-                              onClick={() => onResumeStudy(session.projectId, session.nodeId, session.sessionId, () => setResumedSession(session.sessionId))}>Riprendi</button>
-                            : <a className="today-link-button" href={`#project-${session.projectId}`} data-testid={`today-session-open-${session.sessionId}`} data-session-control={session.sessionId} aria-label={studySessionControl(session).label}>Apri</a>}
+                            ? <button type="button" className="small" data-testid={`today-session-resume-${session.sessionId}`} disabled={busy} aria-label={studySessionControl(session).label}
+                              onClick={() => onResumeStudy(session.projectId, session.nodeId, session.sessionId)}>Riprendi</button>
+                            : <a className="today-link-button" href={`#project-${session.projectId}:studio`} data-testid={`today-session-open-${session.sessionId}`} aria-label={studySessionControl(session).label}>Apri</a>}
                     </li>
                   );
                 })}

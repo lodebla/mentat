@@ -358,12 +358,11 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
     const resume = open.getByRole('link', { name: /^Riprendi/ }).or(open.getByRole('button', { name: /^Riprendi/ })).first();
     await tabTo(page, resume);
     await page.keyboard.press('Enter');
-    await page.waitForURL(new RegExp(projectId), { timeout: 30_000 });
+    await page.waitForURL(new RegExp(`${projectId}:studio`), { timeout: 30_000 });
     expect(await page.getByRole('region', { name: `Review di ${TOPIC}` }).count()).toBe(0);
-    expect(await page.getByRole('dialog').count()).toBe(0);
     expect((await client.getProject(projectId)).focus.activeSessionId).toBe(studySessionId);
-    // The keyboard focus is not lost: it stays on the row of the resumed session in «Sessioni aperte o sospese».
-    await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[aria-label="Sessioni aperte o sospese"]'))), { timeout: 30_000 }).toBe(true);
+    // «Riprendi» lands in the study of the resumed session, and the keyboard focus is not lost: the study holds it.
+    await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('dialog[aria-label="Vista del percorso"]'))), { timeout: 30_000 }).toBe(true);
     expect((await historyOf(projectId)).filter(({ type }) => type === 'review_session_started')).toEqual([]);
 
     // A new visit of «Oggi» shows the same card again: «Non ora» hid it for the visit only.

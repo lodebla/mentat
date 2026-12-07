@@ -980,9 +980,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const today = (
     <TodayPlan client={client} projects={projects} snapshots={projectSnapshots} onStarted={startedFromToday}
       notNow={notNow} onNotNow={(key) => setNotNow((current) => new Set(current).add(key))}
-      onResumeStudy={(projectId, nodeId, sessionId, onResumed) => {
-        // The project is shown only once the change is confirmed (also after «Non lo so» in the window of an open exercise).
-        void changeFocus(projectId, nodeId, sessionId, undefined, undefined, undefined, () => { window.location.hash = `project-${projectId}`; onResumed(); });
+      onResumeStudy={(projectId, nodeId, sessionId) => {
+        // The study is shown only once the change is confirmed (also after «Non lo so» in the window of an open exercise).
+        void changeFocus(projectId, nodeId, sessionId, undefined, undefined, undefined, () => { window.location.hash = `project-${projectId}:studio`; });
       }} />
   );
   const composerExpanded = composerOpen || firstRun || pending !== null
