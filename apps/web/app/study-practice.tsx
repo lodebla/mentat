@@ -14,8 +14,8 @@ export interface PracticeTarget {
   /** The level the exercise is asked at: the level of the ready item, else the level the goal requires. */
   readonly level: 1 | 2 | 3;
   readonly state: 'ready' | 'preparing' | 'unavailable' | 'none';
-  /** The outcome of the learner's latest evaluated exercise on this goal, in any session; absent before the first one. */
-  readonly lastOutcome?: 'pass' | 'partial' | 'fail';
+  /** How the learner's latest closed exercise on this goal went, in any session («Non lo so» included); absent before the first one. */
+  readonly lastOutcome?: 'pass' | 'partial' | 'fail' | 'dont_know';
 }
 
 /**
@@ -27,12 +27,13 @@ export function practiceTargets(snapshot: ProjectSnapshot, conceptId: string | u
   if (!proposal || !conceptId) return [];
   const seen = new Set((snapshot.exercises ?? []).flatMap((exercise) => (exercise.item ? [exercise.item.itemId] : [])));
   for (const session of snapshot.focus.sessions) for (const activity of session.activities) if (activity.item) seen.add(activity.item.itemId);
-  // The latest outcome per goal, from the exercises the project shows: the goal's row says it, and a passed goal is not offered again unasked.
-  const outcomes = new Map<string, { seq: number; outcome: 'pass' | 'partial' | 'fail' }>();
+  // The latest closed exercise per goal, from the exercises the project shows: the goal's row says how it went, and a goal whose latest
+  // exercise was correct is not offered again unasked. «Non lo so» counts: after it the row must not go on saying «corretta».
+  const outcomes = new Map<string, { seq: number; outcome: 'pass' | 'partial' | 'fail' | 'dont_know' }>();
   for (const exercise of [...snapshot.focus.sessions.flatMap((session) => session.activities), ...(snapshot.exercises ?? [])]) {
-    if (exercise.phase !== 'evaluated' || exercise.answer.kind === 'dont_know') continue;
+    if (exercise.phase !== 'evaluated') continue;
     const seq = exercise.administeredSeq ?? 0;
-    if (seq >= (outcomes.get(exercise.targetId)?.seq ?? -1)) outcomes.set(exercise.targetId, { seq, outcome: exercise.evidence.outcome });
+    if (seq >= (outcomes.get(exercise.targetId)?.seq ?? -1)) outcomes.set(exercise.targetId, { seq, outcome: exercise.answer.kind === 'dont_know' ? 'dont_know' : exercise.evidence.outcome });
   }
   return proposal.targets.filter((target) => target.conceptId === conceptId).map((target) => {
     const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => entry.targetId === target.id && entry.targetRevision === target.revision);
@@ -81,7 +82,7 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled 
     <p className="study-checks-lede">Un esercizio per obiettivo, quando vuoi: si apre nella conversazione. Anche il Tutor te ne propone.</p>
     <ul className="study-practice-list">{targets.map((target) => <li key={target.targetId} className="study-check" data-state={target.state}>
       <p className="study-check-target">{target.statement}</p>
-      {target.lastOutcome && <p className="study-check-last" data-outcome={target.lastOutcome}>Ultimo esito: {{ pass: 'corretta', partial: 'in parte', fail: 'errata' }[target.lastOutcome]}</p>}
+      {target.lastOutcome && <p className="study-check-last" data-outcome={target.lastOutcome}>Ultimo esito: {{ pass: 'corretta', partial: 'in parte', fail: 'errata', dont_know: 'non lo so' }[target.lastOutcome]}</p>}
       <div className="study-check-action">
         {target.state === 'ready' && <Badge tone="success" dot>Pronto</Badge>}
         {target.state === 'preparing'

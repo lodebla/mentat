@@ -282,11 +282,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     if (archivedProjects.current.has(snapshot.projectId)) return;
     if (snapshot.asOfSeq < (minimumSnapshotSeq.current.get(snapshot.projectId) ?? 0)) return;
     const summary = summaryFromSnapshot(snapshot);
+    // An update keeps the project where it is in the list: moved to the top, the menu changed order under the learner's finger.
     setProjects((current) => {
       const existing = current.find((project) => project.projectId === summary.projectId);
-      return existing && existing.asOfSeq > summary.asOfSeq
-        ? current
-        : [summary, ...current.filter((project) => project.projectId !== summary.projectId)];
+      if (!existing) return [summary, ...current];
+      return existing.asOfSeq > summary.asOfSeq ? current : current.map((project) => (project.projectId === summary.projectId ? summary : project));
     });
     setProjectSnapshots((current) => {
       const existing = current.get(snapshot.projectId);

@@ -119,6 +119,8 @@ import {
   AdminAccountSchema,
   AdminAccountsSchema,
   TesterViewStateSchema,
+  RoadmapProgressSchema,
+  type RoadmapProgress,
   AuthMessageSchema,
   BootstrapResponseSchema,
   PublicAuthConfigurationSchema,
@@ -691,6 +693,11 @@ export class MentatClient {
     if (!Value.Check(GenerateRoadmapRequestSchema, input)) throw new TypeError('Invalid roadmap generation command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/generate_roadmap`,
       { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
+  }
+
+  /** How far the roadmap generation in progress has come: read by the page that waits for it. */
+  async getRoadmapProgress(projectId: string): Promise<RoadmapProgress> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/roadmap-progress`, { method: 'GET' }, RoadmapProgressSchema);
   }
 
   async requestRoadmapPatch(projectId: string, input: RequestRoadmapPatch): Promise<AcceptedReceipt> {

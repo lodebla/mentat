@@ -1764,6 +1764,16 @@ export const SetTesterViewStateRequestSchema = Type.Object(
   { active: Type.Boolean() },
   { additionalProperties: false },
 );
+/** How far the roadmap generation in progress has come (`GET /api/projects/:id/roadmap-progress`): what the waiting learner is told. */
+export const RoadmapProgressSchema = Type.Object(
+  {
+    elapsedSeconds: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
+    discarded: Type.Integer({ minimum: 0 }),
+    reads: Type.Integer({ minimum: 0 }),
+    issueCodes: Type.Array(Type.String()),
+  },
+  { additionalProperties: false },
+);
 
 export const ProjectListSchema = Type.Array(ProjectSummarySchema);
 
@@ -2033,6 +2043,7 @@ export type ChangePasswordRequest = Static<typeof ChangePasswordRequestSchema>;
 export type AdminAccountUpdateRequest = Static<typeof AdminAccountUpdateRequestSchema>;
 export type TesterViewState = Static<typeof TesterViewStateSchema>;
 export type SetTesterViewStateRequest = Static<typeof SetTesterViewStateRequestSchema>;
+export type RoadmapProgress = Static<typeof RoadmapProgressSchema>;
 export type ErrorResponse = Static<typeof ErrorResponseSchema>;
 export type PublicAuthConfiguration = Static<typeof PublicAuthConfigurationSchema>;
 export type BootstrapResponse = Static<typeof BootstrapResponseSchema>;

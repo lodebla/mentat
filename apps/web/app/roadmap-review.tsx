@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { ProjectSnapshot } from '@mentat/contract';
+import type { ProjectSnapshot, RoadmapProgress } from '@mentat/contract';
 import { performanceConcepts } from '@mentat/engine';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { learnerError } from './learner-error';
@@ -50,9 +50,6 @@ function groupedIssues(issues: readonly RoadmapIssue[], titles: ReadonlyMap<stri
   }));
 }
 
-/** What the generation in progress has done so far (`GET …/roadmap-progress`). */
-interface Progress { readonly elapsedSeconds: number | null; readonly discarded: number; readonly reads: number; readonly issueCodes: readonly string[] }
-
 function elapsedWords(seconds: number): string {
   return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, '0')} s`;
 }
@@ -61,23 +58,22 @@ function elapsedWords(seconds: number): string {
  * The wait for a roadmap: what was asked, the draft being written, the checks it must pass, and each discarded draft said as it happens.
  * A generation takes one to three minutes; a spinner alone left the learner unsure whether anything was moving.
  */
-function RoadmapWait({ projectId, performances }: { projectId: string; performances: number }) {
+function RoadmapWait({ projectId, performances, client }: { projectId: string; performances: number; client: MentatClient }) {
   // The server says how long the generation has run; the seconds between two readings are counted here.
-  const [progress, setProgress] = useState<Progress | null>(null);
+  const [progress, setProgress] = useState<RoadmapProgress | null>(null);
   const [sinceRead, setSinceRead] = useState(0);
   useEffect(() => {
     let live = true;
     const read = () => {
-      void fetch(`/api/projects/${projectId}/roadmap-progress`, { credentials: 'same-origin' })
-        .then((response) => (response.ok ? response.json() as Promise<Progress> : null))
-        .then((value) => { if (live && value) { setProgress(value); setSinceRead(0); } })
+      void client.getRoadmapProgress(projectId)
+        .then((value) => { if (live) { setProgress(value); setSinceRead(0); } })
         .catch(() => undefined);
     };
     read();
     const poll = window.setInterval(read, 5_000);
     const tick = window.setInterval(() => setSinceRead((seconds) => seconds + 1), 1_000);
     return () => { live = false; window.clearInterval(poll); window.clearInterval(tick); };
-  }, [projectId]);
+  }, [client, projectId]);
   const elapsed = progress?.elapsedSeconds == null ? null : progress.elapsedSeconds + sinceRead;
   const discarded = progress?.discarded ?? 0;
   const reasons = (progress?.issueCodes ?? []).map((code) => ISSUE_TEXT[code]).filter((text): text is string => text !== undefined);
@@ -204,7 +200,7 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
                 : <Badge tone="success" dot>Approvata</Badge>}
       </div>
     </header>
-    {roadmap?.status === 'pending' && <RoadmapWait projectId={snapshot.projectId} performances={snapshot.performances?.confirmed.length ?? 0} />}
+    {roadmap?.status === 'pending' && <RoadmapWait projectId={snapshot.projectId} performances={snapshot.performances?.confirmed.length ?? 0} client={client} />}
     {roadmap?.status === 'failed' && <p role="alert">{learnerError(roadmap.failure)}</p>}
     {roadmap && proposal && <>
       <p className="roadmap-summary">{approved ? 'Roadmap approvata' : 'Proposta da approvare'}. Durata totale: {proposal.concepts.reduce((sum, node) => sum + node.estimatedMinutes, 0)} minuti.</p>

@@ -119,7 +119,7 @@ Mentat is a workbench for studying day after day: a quiet sidebar on the shell g
 
 The interface has two kinds of screen, and every screen is one or the other:
 
-- **A place to do one thing.** The set-up of a project and the study of a node. One column, the steps in order, one primary command on screen, the result of a command directly under it. The learner does not look for the next step: it comes into view and takes the focus.
+- **A place to do one thing.** The set-up of a project and the study of a node. The steps in order, one primary command on screen, the result of a command directly under it. The learner does not look for the next step: it comes into view and takes the focus. The set-up is one column; the study is the conversation with a narrow side beside it.
 - **A place to consult.** «Oggi», the map, «Progressi», «Ripasso», «Sessioni», «Repository», the settings. Each has its own address, shows only its own content, and the browser's Back button goes one level up.
 
 State (what was confirmed, what is waiting, what failed) is shown by the page, in place. It is never a message in the conversation, and it is never said twice with two different words.
