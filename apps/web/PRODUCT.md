@@ -44,10 +44,12 @@ No testimonials, metrics or marketing assets exist; none may be invented.
 
 ## Product Principles
 
-1. The next step is always visible: what to study, review or answer now.
-2. State is explicit: every waiting, failing or provisional operation says so in words.
-3. Dense but calm: many controls, one clear hierarchy.
-4. Nothing hides the learner's own data: exports, archive and deletion stay reachable.
+1. The next step is always visible: what to study, review or answer now. It comes to the learner; the learner does not look for it.
+2. A screen is for doing one thing or for consulting. Doing is a guided column with one primary command; consulting is a page with its own address.
+3. State is explicit and said once: every waiting, failing or provisional operation says so in words, where it happens, with what to do next.
+4. The learner decides, Mentat prepares: proposals arrive ready and selected, and every one can be changed.
+5. Dense but calm: many controls, one clear hierarchy.
+6. Nothing hides the learner's own data: exports, archive and deletion stay reachable.
 
 ## Accessibility & Inclusion
 

@@ -115,7 +115,14 @@ components:
 
 **Creative North Star: "The Study Workbench"**
 
-Mentat is a workbench for studying day after day: a quiet sidebar on the shell ground, one raised work surface, the next step always in reach. The owner chose the 2026 modernized VS Code interface as the reference, as a reference and not a copy: a neutral shell, one blue accent, moderate corners, tabs instead of long scrolls. Density is that of a working tool, softened for reading long tutor answers.
+Mentat is a workbench for studying day after day: a quiet sidebar on the shell ground, one raised work surface, the next step always in reach. The owner chose the 2026 modernized VS Code interface as the reference, as a reference and not a copy: a neutral shell, one blue accent, moderate corners. Density is that of a working tool, softened for reading long tutor answers.
+
+The interface has two kinds of screen, and every screen is one or the other:
+
+- **A place to do one thing.** The set-up of a project and the study of a node. One column, the steps in order, one primary command on screen, the result of a command directly under it. The learner does not look for the next step: it comes into view and takes the focus.
+- **A place to consult.** «Oggi», the map, «Progressi», «Ripasso», «Sessioni», «Repository», the settings. Each has its own address, shows only its own content, and the browser's Back button goes one level up.
+
+State (what was confirmed, what is waiting, what failed) is shown by the page, in place. It is never a message in the conversation, and it is never said twice with two different words.
 
 Every colour resolves through `light-dark()`, so the whole theme is one `color-scheme` switch: it follows the system and can be pinned light or dark from the theme switch at the top of the sidebar (cookie `mentat-theme`).
 
@@ -123,7 +130,7 @@ Every colour resolves through `light-dark()`, so the whole theme is one `color-s
 - The sidebar sits on the shell ground; the page is one raised surface (12px) with a 8px gutter.
 - One accent blue for primary actions, the selected tab, focus and links.
 - Moderate corners: 6px controls, 8px inner boxes, 12px cards. Only badges and status dots are round.
-- Feedback is inline and immediate: status pills, field states, button spinners. No toasts.
+- Feedback is inline, immediate and where the action happened: field states, button spinners, a line under the command. No toasts.
 - Sentence case everywhere; no uppercase labels.
 
 ## Colors
@@ -131,12 +138,12 @@ Every colour resolves through `light-dark()`, so the whole theme is one `color-s
 Restrained: tinted neutrals plus one blue; state colours appear only where they carry meaning.
 
 ### Primary
-- **Workbench Blue** (`light-dark(#0b63ce, #2f7bd6)`): primary buttons (every submit), the selected-tab underline, switches, progress. Its text variant (`light-dark(#0a5cc0, #79b3f5)`) carries links and selected icons; its soft tint (`light-dark(#e6f0fc, #16263b)`) marks the open composer, the selected vertical tab and the learner's own messages; its line (`light-dark(#b8d3f5, #24456e)`) borders the focused composer.
+- **Workbench Blue** (`light-dark(#0b63ce, #2f7bd6)`): primary buttons, the selected-tab underline, switches, progress, the step in progress of a wait. Its text variant (`light-dark(#0a5cc0, #79b3f5)`) carries links and selected icons; its soft tint (`light-dark(#e6f0fc, #16263b)`) marks the open composer, the selected vertical tab, the learner's own messages and an exercise that is ready; its line (`light-dark(#b8d3f5, #24456e)`) borders the focused composer.
 
 ### Neutral
 - **Shell** (`light-dark(#eef0f3, #0b0c0e)`): the ground under the sidebar and around the work surface.
 - **Surface** (`light-dark(#ffffff, #141518)`): the work surface, cards, dialogs.
-- **Inset** (`light-dark(#f7f8fa, #1a1b1f)`) and **Inset Deep** (`light-dark(#eff1f4, #222429)`): boxes inside a card, segmented controls, neutral badges, skeletons.
+- **Inset** (`light-dark(#f7f8fa, #1a1b1f)`) and **Inset Deep** (`light-dark(#eff1f4, #222429)`): boxes inside a card, segmented controls, neutral badges, skeletons, inline code.
 - **Ink** (`light-dark(#2b2f36, #d5d8de)`), **Ink Strong** (`light-dark(#0f1217, #f4f5f7)`), **Muted Ink** (`light-dark(#5f6672, #969ca6)`): body, headings and values, secondary text.
 - **Hairline** (`light-dark(#e3e6ea, #25272c)`) and **Control Line** (`light-dark(#cdd2d9, #363940)`): card borders and dividers; input and button borders.
 
@@ -156,22 +163,34 @@ Restrained: tinted neutrals plus one blue; state colours appear only where they 
 - **Subhead** (620, 0.96rem): h3, card titles (1rem inside a card header).
 - **Body** (400, 14px, 1.55): all text; paragraphs capped at 72ch.
 - **Small** (0.93rem / 0.86rem): descriptions, hints, meta lines.
-- **Label** (620, 0.78rem): group titles, badges, counters. Sentence case.
+- **Label** (620, 0.78rem): badges, counters. Sentence case.
 
 ## Layout
 
-- **Shell:** a 16.5rem sticky sidebar on the shell ground (wordmark and theme switch, «Nuovo progetto», «Cerca e vai a…» with its shortcut, «Oggi», the project list with status dots and the current project marked, then telemetry, account, administration and identity at the bottom) and the work area: one raised surface, content capped at 68rem (76rem on the home page).
-- **Command palette:** Ctrl+K / ⌘K anywhere, or «Cerca e vai a…» in the sidebar: a native modal `<dialog>` with a combobox over a grouped listbox (pages, tabs of the project in view, its nodes, projects, settings, theme). Sentence-case group labels; the active option in soft blue; ↑ ↓ Invio Esc; the shortcut hint hides on touch and in the drawer.
-- **Home (`/`):** a band with «Oggi» and the «Inizia un progetto» composer side by side (stacked under 1100px), then the workspace of ONE project. With a project open both stay compact: «Oggi» is one row when nothing is due, the composer is topic plus «Crea progetto» on one row until something is typed, and its submit stays a plain button until a topic is typed (the project's next step is the one primary). First run (no project): the composer is the page, one centred 42rem column with «Oggi» under it. «Impara Mentat» opens from «Oppure studia il codice di Mentat». The project in view is named by the address (`#project-<id>`, `#project-<id>-<tab>`, `#repository-<id>`); without one, the last project this browser opened, else the newest.
-- **Project workspace:** header (title, status badge, repository link, archive), then sticky tabs «Percorso», «Ripasso», «Progressi», «Obiettivi» (after approval; before, goals lead «Percorso»), «Repository», «Sessioni». Only the selected panel renders. «Percorso» opens with the project overview (progress ring, «Prossimo passo» with the view's one primary action, the review queue when there is one). «Progressi» has three views as a segmented control: «Lettura», «Esperienza e affidabilità», «Consumi».
+- **Shell:** a 16.5rem sticky sidebar on the shell ground (wordmark and theme switch, «Nuovo progetto», «Cerca e vai a…» with its shortcut, «Oggi», the project list with status dots and the current project marked, then telemetry, account, administration and identity at the bottom) and the work area: one raised surface, content capped at 68rem (76rem on «Oggi»).
+- **Command palette:** Ctrl+K / ⌘K anywhere, or «Cerca e vai a…» in the sidebar: a native modal `<dialog>` with a combobox over a grouped listbox (pages, tabs of the project in view, its nodes, projects, settings, theme). ↑ ↓ Invio Esc; the shortcut hint hides on touch and in the drawer.
+- **«Oggi» (`/`, `/#today`):** the page after sign-in and the page without a project in its address. It holds the plan of the day, «I tuoi progetti» (one row per project: title, state in words, the next thing to do), the «Inizia un progetto» composer and the archived projects. First run (no project): the composer is the page, one centred 42rem column. «Oggi» never appears above a project.
+- **Project page (`/#project-<id>`, `/#project-<id>-<tab>`):** header (title, the state badge, repository link, archive), then the tabs. Only the project is on the page. The state badge and the row in «I tuoi progetti» read the same function (`project-state.ts`): one fact, one wording.
+- **Set-up of a project (the guided column):** before the roadmap is approved, «Percorso» is one 54rem column of two numbered steps, each directly under the one before.
+  1. «Prestazioni target»: Mentat proposes them by itself as soon as the project is ready and they arrive already selected; the learner corrects, removes, adds. «Conferma prestazioni» is the one primary and is inactive while the list is empty. Once confirmed the step closes to a read-only list with «Modifica prestazioni».
+  2. «Roadmap»: «Genera roadmap» takes the focus when step 1 closes. The wait shows what was sent, the phase in progress, the time elapsed and each draft that the checks discarded with its reason. The proposal ends with a decision bar that stays at the bottom of the window: «Approva roadmap» (primary) and «Voglio cambiare qualcosa», which opens the request field in place.
+  After the approval the page becomes the study page: it scrolls to the top and «Studia ora» takes the focus.
+- **Project tabs (after approval):** «Percorso» (overview with the progress ring, «Prossimo passo» with the page's one primary, the node list, the review queue when there is one), «Ripasso», «Progressi» (three views as a segmented control), «Obiettivi», «Repository», «Sessioni». Sticky; only the selected panel renders.
+- **Study view (`/#project-<id>:studio`), map (`…:mappa`), node detail (`…:nodo/<id>`):** full-window views over «Percorso», each with its address. The «Indietro» of the interface and the browser's Back are the same step (detail → map → study → project); a reload opens the same view. The views of a flow in progress (the choice of the next node, the closing of a session) have no address. The conversation keeps the text being written, per session, when the learner leaves and comes back.
+  - Study: the conversation takes the window; beside it (after it on a phone) the reduced map and «Mettiti alla prova».
+  - Map: opens with the whole graph in view («Adatta»), zooms with the − / + buttons, Ctrl+wheel, the + − 0 keys and two fingers; node titles are whole, on up to three lines; the node in study is marked.
 - **Settings pages** (`/account`, `/admin`): page header plus vertical tabs beside the panel (`settings-layout`); the tab follows the address hash. Under 860px the tabs become a horizontal strip.
 - **Signed-out pages:** one centred card 27rem wide under the wordmark.
-- **Narrow (≤860px):** a 48px title bar with the menu button; the sidebar is an off-canvas sheet with a scrim; the work surface goes edge to edge. The project leads the page; «Oggi» stays above it only while something is due.
+- **Narrow (≤860px):** a 48px title bar with the menu button; the sidebar is an off-canvas sheet with a scrim; the work surface goes edge to edge.
 - **Phones (≤700px):** the project tabs become a bottom bar (icon over label, safe-area aware, the page keeps room at its foot); under 375px only the selected tab shows its label, the others keep it for assistive technology. During a running review the bar stays opaque.
 
 ## Feedback
 
-- **Status pill:** every `p[role=status]` with text renders as a pill with an info icon; `p[role=alert]` as a danger pill. Empty ones take no space; `.visually-hidden` ones stay hidden. The page's status line sits under the project header (under the band before the first project) and clears when the learner changes tab.
+- **Where the action happened.** The result of a command appears in the same card, next to or directly under the command. If the result is a new step, the step scrolls into view and its first control takes the focus. A result outside the window is a defect.
+- **One primary per screen.** The primary button is the next step of the screen. Where a screen already has its primary, other ways in are default buttons.
+- **Waiting has content.** A wait longer than a few seconds says what is being done, which phase is in progress, how long it has taken and what was discarded on the way. A spinner alone is only for waits of a second or two.
+- **Failure has a remedy in place.** An error names the cause in the learner's words and carries its «Riprova» or the next thing to do. A provider's raw error text is never shown.
+- **Status pill:** every `p[role=status]` with text renders as a pill with an info icon; `p[role=alert]` as a danger pill. Empty ones take no space; `.visually-hidden` ones stay hidden.
 - **Fields:** `Field` puts label, counter (`n/max`), hint and error together; inputs show `:user-invalid` in danger and filled required fields in success once left.
 - **Busy:** a button that started work gets `aria-busy` and a spinner in place; nothing else on the page is disabled for it unless the work requires it.
 - **Empty states:** a dashed box with an icon, a title and one line on what to do next.
@@ -180,7 +199,7 @@ Restrained: tinted neutrals plus one blue; state colours appear only where they 
 
 ## Elevation & Depth
 
-Flat by default. The work surface carries the raised shadow (`0 1px 2px` + `0 2px 8px`, faint); cards inside it are border-only. Only what floats casts the float shadow: dialogs, menus, the mobile sidebar, the model picker list.
+Flat by default. The work surface carries the raised shadow (`0 1px 2px` + `0 2px 8px`, faint); cards inside it are border-only. Only what floats casts the float shadow: dialogs, menus, the mobile sidebar, the model picker list. The decision bar of a proposal casts a short shadow upward only while it is stuck to the bottom of the window.
 
 **The Tone-Not-Shadow Rule.** A card at rest gets a border or a tone change, never both a border and a wide shadow.
 
@@ -192,14 +211,14 @@ Flat by default. The work surface carries the raised shadow (`0 1px 2px` + `0 2p
 
 ### Buttons
 - **Default:** a top-lit fill (white to a 3% grey; in dark a lifted grey), a hairline edge a shade darker at the bottom, a 1px short shadow; 32px, weight 560; hover brightens the fill and the edge. Icons are muted and take the text colour on hover.
-- **Primary:** every `type="submit"` and `.primary`: blue gradient with an inset top highlight, white text. One per view: where the view already has its primary, other ways in are default buttons.
+- **Primary:** every `type="submit"` and `.primary`: blue gradient with an inset top highlight, white text. One per screen.
 - **Secondary / Ghost / Danger:** `.secondary` is the default look, `.ghost` transparent until hover, `.danger` red outline; `type="submit".danger` and `.danger.solid` are solid red.
-- **Disabled:** flat, never faded: inset fill and muted ink; a disabled primary or solid danger keeps a pale tint of its colour.
+- **Disabled:** flat, never faded: inset fill and muted ink; a disabled primary or solid danger keeps a pale tint of its colour. A disabled primary has a line beside it that says what is missing.
 - **Sizes:** `.small` 26px, `.large` 40px (study and exercise actions).
 - **Icon buttons:** 28px square, transparent, muted until hover; their name is text (visually hidden) or `aria-label`, never both.
 
 ### Inputs / Fields
-- 34px, control line, 6px; textareas grow with content (`field-sizing: content`) up to 24rem.
+- 34px, control line, 6px; textareas grow with content (`field-sizing: content`) up to 24rem. A sentence the learner writes (a performance) is a one-line textarea that grows, never an input that cuts it.
 - Focus: focus-blue border and a 3px soft ring.
 - Disabled: inset fill, muted ink.
 - Checkbox settings render as switches (`input.switch`), same role and label.
@@ -214,6 +233,11 @@ Flat by default. The work surface carries the raised shadow (`0 1px 2px` + `0 2p
 - 12px, hairline, surface, padding 1.1rem 1.25rem. Header: title, one-line description, actions on the right.
 - Never nested: inside a card use insets, list rows or a rule.
 
+### Set-up steps
+- A card with a numbered title. An open step shows its form; a closed step shows what was decided as a read-only numbered list and one command to reopen it.
+- **Wait list** (`.roadmap-wait-steps`): one row per phase with a dot: green done, blue with a soft ring in progress, hollow to come. A discarded draft is one warning-soft line with the reason.
+- **Decision bar** (`.roadmap-decide[data-sticky]`): sticks to the bottom of the window while its proposal is longer than the window; primary first, then the alternative, then the feedback line.
+
 ### Navigation
 - Sidebar rows 32px, 6px, icon plus label; the current page and the current project are raised on surface. Project rows show a status dot (green ready, amber pulsing while creating, red failed).
 
@@ -222,6 +246,14 @@ Flat by default. The work surface carries the raised shadow (`0 1px 2px` + `0 2p
 
 ### Study conversation
 - Tutor messages left, learner messages right in a soft-blue bubble; the composer is one box with «Invia» inside; a three-dot indicator while the Tutor writes.
+- The log opens on its last message and follows new content while the learner is at its end. Everything new goes to the end: the outcome of an exercise stands where the exercise was given and later messages go below it.
+- The Tutor's light Markdown is rendered (bold, emphasis, inline code, lists, code blocks) as text elements only, never as HTML.
+- **Exercises** start two ways, both inside the study session: the Tutor gives one, or the learner starts one. A validated exercise not yet seen is offered at the end of the log («Esercizio pronto… Inizia l’esercizio») and listed per goal in «Mettiti alla prova» beside the conversation. A verification to skip a node («Lo sai già? Dimostralo e salta») lives in the node detail and is named differently.
+- On a phone the composer stays on the bottom edge of the screen while the conversation is in view. On a touch screen «Riformula» shows under every answer (no hover to reveal it).
+
+### Map
+- Nodes are 200px cards on a dotted ground: state dot, whole title, progress, tags. «Consigliato» marks the nodes the engine recommends next, the same ones «Prossimo nodo» lists.
+- The zoom group sits in the bar above the map: «−», «Adatta», «+» and the scale in percent.
 
 ### Figures and charts (Progressi)
 - A row of KPI tiles leads each view: one big figure with its unit in words, a small inline SVG (ring for «N su M», sparkline for a trend, columns per window) and a muted caption. Figures share one baseline; a value that cannot be assessed reads «non valutabile», never 0.
@@ -230,13 +262,21 @@ Flat by default. The work surface carries the raised shadow (`0 1px 2px` + `0 2p
 ## Do's and Don'ts
 
 ### Do:
+- **Do** decide first whether a screen is a place to do one thing or a place to consult, and build it as that.
+- **Do** put the result of a command where the command is, and bring the next step into view with the focus on it.
+- **Do** say a state once, with one wording, computed in one place.
+- **Do** give every view the learner can stay on its own address, so that Back and reload behave.
 - **Do** take every colour from the tokens; add new ones as `light-dark()` pairs.
 - **Do** keep role, accessible name, label and `data-testid` of controls intact when restyling: end-to-end tests address them, and every interactive element needs a `data-testid`.
 - **Do** keep names unique on screen: render only the selected tab panel; don't give an icon button an `aria-label` that contains a field label.
 - **Do** use the 16px line icons in `app/icons.tsx` for any new icon.
-- **Do** put feedback where the action happened (status in the card, error under the field).
 
 ### Don't:
+- **Don't** show the daily plan, the composer of a new project or another project's content on a project page.
+- **Don't** make the learner scroll to find out whether a command worked.
+- **Don't** show a spinner alone for a wait that can last a minute.
+- **Don't** show a provider's error text, an internal id or a code where a title or a sentence exists.
+- **Don't** put state into the conversation: the conversation is for teaching.
 - **Don't** round buttons past 8px (other controls past 6px) or make pill buttons.
 - **Don't** use uppercase labels or eyebrow text above headings.
 - **Don't** nest cards or give a resting card a wide shadow.
