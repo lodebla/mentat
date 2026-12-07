@@ -7,6 +7,7 @@ import type { ExerciseItem } from '@mentat/engine';
 import { NumberedCode } from './code-citations';
 import { Spinner } from './ui';
 import { Icon } from './icons';
+import { InlineMarkdown, TutorMarkdown, leadParagraph } from './tutor-markdown';
 
 function answerText(item: LearnerExerciseItem, response: Record<string, unknown>): string {
   if (response.type === 'open_short') return String(response.text ?? '');
@@ -65,8 +66,12 @@ const stable = (value: unknown): string => JSON.stringify(value, (_key, entry: u
   entry && typeof entry === 'object' && !Array.isArray(entry) ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b))) : entry);
 const draftDiscarded = 'La tua bozza è stata scartata: un’altra scheda ha già confermato una risposta diversa, che resta quella valida.';
 
-/** `showQuestion`: the item's prompt is repeated above a verdict or the difficulty question (the resumed outcome, opened on its own). */
-export function ExercisePanel({ exercise, client, providerBusy, showQuestion = false }: { exercise: ExerciseView; client: MentatClient; providerBusy?: string | undefined; showQuestion?: boolean }) {
+/**
+ * `showQuestion`: the item's prompt is repeated above a verdict or the difficulty question (the resumed outcome, opened on its own).
+ * `focusOnOpen`: false for a past outcome listed in a page (the node's detail): it is a record, so it does not take the focus, and the
+ * page does not open scrolled to it. A change of phase still moves the focus.
+ */
+export function ExercisePanel({ exercise, client, providerBusy, showQuestion = false, focusOnOpen = true }: { exercise: ExerciseView; client: MentatClient; providerBusy?: string | undefined; showQuestion?: boolean; focusOnOpen?: boolean }) {
   const item = exercise.item;
   const [initial] = useState(() => restoredDraft(exercise));
   const [selected, setSelected] = useState<string[]>(initial.selected);
@@ -90,7 +95,15 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const [reason, setReason] = useState('');
   const difficultyCommand = useRef<{ commandId: string; exerciseId: string; choice: PerceivedDifficultyChoice } | null>(null);
   const clarificationCommand = useRef<{ commandId: string; exerciseId: string; question: string; draft: string } | null>(null);
-  useEffect(() => { (exercise.phase === 'difficulty_pending' ? difficultyGroup : heading).current?.focus(); }, [exercise.phase]);
+  // Read when the panel opens only: what it is told later does not change whether its opening took the focus.
+  const [quietOpen] = useState(!focusOnOpen);
+  const opened = useRef(false);
+  useEffect(() => {
+    const first = !opened.current;
+    opened.current = true;
+    if (first && quietOpen) return;
+    (exercise.phase === 'difficulty_pending' ? difficultyGroup : heading).current?.focus();
+  }, [exercise.phase, quietOpen]);
   useEffect(() => {
     if (exercise.phase !== 'evaluating') return;
     const start = Date.now();
@@ -179,9 +192,12 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
   const clarifying = exercise.phase === 'awaiting_answer' && exercise.subphase === 'clarification';
   const outcome = exercise.phase === 'evaluated' ? exercise.answer.kind === 'dont_know' ? 'none' : exercise.evidence.outcome : undefined;
+  const prompt = leadParagraph(item.prompt);
   return <section className="exercise-panel" aria-label="Esercizio" data-testid="exercise-panel" data-exercise-id={exercise.exerciseId} data-phase={exercise.phase} data-outcome={outcome}>
-    {showQuestion && (exercise.phase === 'evaluated' || exercise.phase === 'difficulty_pending') && <p className="exercise-question">{item.prompt}</p>}
-    <h3 id={headingId} ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : item.prompt}</h3>
+    {showQuestion && (exercise.phase === 'evaluated' || exercise.phase === 'difficulty_pending') && <div className="exercise-question"><TutorMarkdown text={item.prompt} /></div>}
+    <h3 id={headingId} ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : prompt.lead ? <InlineMarkdown text={prompt.lead} /> : 'Domanda'}</h3>
+    {/* The question is the heading; the schema, the code or the list it comes with are blocks under it, not one bold paragraph. */}
+    {exercise.phase === 'awaiting_answer' && prompt.rest && <div className="exercise-prompt"><TutorMarkdown text={prompt.rest} /></div>}
     {exercise.phase === 'evaluated' && exercise.arrivedWhileAway && <p className="exercise-meta"><Icon name="clock" />Esito arrivato mentre eri altrove.</p>}
     <p role="status" className="visually-hidden" data-testid="exercise-announcement">{exercise.phase === 'evaluating' ? 'Valutazione in corso.' : exercise.phase === 'evaluated' ? 'Esito pronto.' : ''}</p>
     {exercise.difficultyNotice === 'band_unavailable' && <p className="exercise-meta"><Icon name="info" />Fascia richiesta non disponibile: viene usata quella idonea più vicina.</p>}

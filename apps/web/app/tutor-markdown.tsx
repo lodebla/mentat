@@ -8,12 +8,19 @@ type Block =
   | { kind: 'paragraph'; lines: string[] }
   | { kind: 'code'; lines: string[] }
   | { kind: 'list'; ordered: boolean; start: number; items: string[] }
-  | { kind: 'heading'; text: string };
+  | { kind: 'heading'; text: string }
+  | { kind: 'table'; head: string[]; rows: string[][] };
 
 const BULLET = /^\s{0,3}[-*•]\s+(.*)$/;
 const NUMBERED = /^\s{0,3}(?:\d{1,3})[.)]\s+(.*)$/;
 const HEADING = /^\s{0,3}#{1,6}\s+(.*)$/;
 const FENCE = /^\s{0,3}```/;
+const TABLE_ROW = /^\s{0,3}\|(.*)\|\s*$/;
+const TABLE_RULE = /^\s{0,3}\|(?:\s*:?-+:?\s*\|)+\s*$/;
+
+/** A table starts with a row of cells followed by its rule (`| --- | --- |`): a lone line between bars stays text. */
+const tableAt = (lines: string[], index: number) => TABLE_ROW.test(lines[index] ?? '') && TABLE_RULE.test(lines[index + 1] ?? '');
+const cells = (line: string) => TABLE_ROW.exec(line)![1]!.split('|').map((cell) => cell.trim());
 
 export function markdownBlocks(text: string): Block[] {
   const blocks: Block[] = [];
@@ -32,6 +39,14 @@ export function markdownBlocks(text: string): Block[] {
     if (line.trim() === '') { index += 1; continue; }
     const heading = HEADING.exec(line);
     if (heading) { blocks.push({ kind: 'heading', text: heading[1]! }); index += 1; continue; }
+    if (tableAt(lines, index)) {
+      const head = cells(line);
+      const rows: string[][] = [];
+      index += 2;
+      while (index < lines.length && TABLE_ROW.test(lines[index]!)) { rows.push(cells(lines[index]!)); index += 1; }
+      blocks.push({ kind: 'table', head, rows });
+      continue;
+    }
     const ordered = NUMBERED.test(line);
     if (ordered || BULLET.test(line)) {
       const marker = ordered ? NUMBERED : BULLET;
@@ -48,7 +63,7 @@ export function markdownBlocks(text: string): Block[] {
       continue;
     }
     const paragraph: string[] = [];
-    while (index < lines.length && lines[index]!.trim() !== '' && !FENCE.test(lines[index]!) && !HEADING.test(lines[index]!) && !BULLET.test(lines[index]!) && !NUMBERED.test(lines[index]!)) {
+    while (index < lines.length && lines[index]!.trim() !== '' && !FENCE.test(lines[index]!) && !HEADING.test(lines[index]!) && !BULLET.test(lines[index]!) && !NUMBERED.test(lines[index]!) && !tableAt(lines, index)) {
       paragraph.push(lines[index]!);
       index += 1;
     }
@@ -84,6 +99,29 @@ export function TutorMarkdown({ text }: { text: string }) {
       const items = block.items.map((item, position) => <li key={position}>{inline(item, `${index}:${position}`)}</li>);
       return block.ordered ? <ol key={index} start={block.start}>{items}</ol> : <ul key={index}>{items}</ul>;
     }
+    // A wide table scrolls sideways inside its own region, which the keyboard can reach.
+    if (block.kind === 'table') return <div key={index} className="tutor-markdown-table" role="region" aria-label="Tabella" tabIndex={0}><table>
+      <thead><tr>{block.head.map((cell, column) => <th key={column} scope="col">{inline(cell, `${index}:h${column}`)}</th>)}</tr></thead>
+      <tbody>{block.rows.map((row, position) => <tr key={position}>{row.map((cell, column) => <td key={column}>{inline(cell, `${index}:${position}:${column}`)}</td>)}</tr>)}</tbody>
+    </table></div>;
     return <p key={index}>{inline(block.lines.join('\n'), String(index))}</p>;
   })}</div>;
+}
+
+/** One line of the Tutor's or an exercise's text inside a phrasing element (a heading, a quotation): bold, emphasis and inline code only. */
+export function InlineMarkdown({ text }: { text: string }) {
+  return <>{inline(text, 'inline')}</>;
+}
+
+/**
+ * A text split into its first paragraph and what follows it: an exercise's question is its heading, and the schema, the list or the
+ * code under it are blocks of their own. `lead` is empty when the text opens with a block.
+ */
+export function leadParagraph(text: string): { lead: string; rest: string } {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  let start = 0;
+  while (start < lines.length && lines[start]!.trim() === '') start += 1;
+  let end = start;
+  while (end < lines.length && lines[end]!.trim() !== '' && ![FENCE, HEADING, BULLET, NUMBERED].some((block) => block.test(lines[end]!)) && !tableAt(lines, end)) end += 1;
+  return { lead: lines.slice(start, end).join(' '), rest: lines.slice(end).join('\n').trim() };
 }

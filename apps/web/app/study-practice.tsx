@@ -14,6 +14,8 @@ export interface PracticeTarget {
   /** The level the exercise is asked at: the level of the ready item, else the level the goal requires. */
   readonly level: 1 | 2 | 3;
   readonly state: 'ready' | 'preparing' | 'unavailable' | 'none';
+  /** The outcome of the learner's latest evaluated exercise on this goal, in any session; absent before the first one. */
+  readonly lastOutcome?: 'pass' | 'partial' | 'fail';
 }
 
 /**
@@ -25,13 +27,21 @@ export function practiceTargets(snapshot: ProjectSnapshot, conceptId: string | u
   if (!proposal || !conceptId) return [];
   const seen = new Set((snapshot.exercises ?? []).flatMap((exercise) => (exercise.item ? [exercise.item.itemId] : [])));
   for (const session of snapshot.focus.sessions) for (const activity of session.activities) if (activity.item) seen.add(activity.item.itemId);
+  // The latest outcome per goal, from the exercises the project shows: the goal's row says it, and a passed goal is not offered again unasked.
+  const outcomes = new Map<string, { seq: number; outcome: 'pass' | 'partial' | 'fail' }>();
+  for (const exercise of [...snapshot.focus.sessions.flatMap((session) => session.activities), ...(snapshot.exercises ?? [])]) {
+    if (exercise.phase !== 'evaluated' || exercise.answer.kind === 'dont_know') continue;
+    const seq = exercise.administeredSeq ?? 0;
+    if (seq >= (outcomes.get(exercise.targetId)?.seq ?? -1)) outcomes.set(exercise.targetId, { seq, outcome: exercise.evidence.outcome });
+  }
   return proposal.targets.filter((target) => target.conceptId === conceptId).map((target) => {
     const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => entry.targetId === target.id && entry.targetRevision === target.revision);
     const ready = preparations.find((entry) => entry.status === 'admitted' && entry.itemId !== null && !entry.retirement && !seen.has(entry.itemId));
     const latest = preparations.at(-1);
     const state = ready ? 'ready' : preparations.some((entry) => entry.status === 'pending') ? 'preparing'
       : latest && (latest.status === 'failed' || latest.status === 'hold') ? 'unavailable' : 'none';
-    return { targetId: target.id, statement: target.statement, level: ready?.level ?? (state === 'none' ? target.requiredLevel : latest?.level ?? target.requiredLevel), state };
+    const lastOutcome = outcomes.get(target.id)?.outcome;
+    return { targetId: target.id, statement: target.statement, level: ready?.level ?? (state === 'none' ? target.requiredLevel : latest?.level ?? target.requiredLevel), state, ...(lastOutcome ? { lastOutcome } : {}) };
   });
 }
 
@@ -71,13 +81,14 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled 
     <p className="study-checks-lede">Un esercizio per obiettivo, quando vuoi: si apre nella conversazione. Anche il Tutor te ne propone.</p>
     <ul className="study-practice-list">{targets.map((target) => <li key={target.targetId} className="study-check" data-state={target.state}>
       <p className="study-check-target">{target.statement}</p>
+      {target.lastOutcome && <p className="study-check-last" data-outcome={target.lastOutcome}>Ultimo esito: {{ pass: 'corretta', partial: 'in parte', fail: 'errata' }[target.lastOutcome]}</p>}
       <div className="study-check-action">
         {target.state === 'ready' && <Badge tone="success" dot>Pronto</Badge>}
         {target.state === 'preparing'
           ? <span className="study-check-wait" role="status">In preparazione…</span>
           : target.state !== 'unavailable' && <button type="button" className="small" data-testid={`practice-start-${target.targetId}`} disabled={disabled || busy !== null} aria-busy={busy === target.targetId}
             aria-label={`${target.state === 'ready' ? 'Inizia l’esercizio' : 'Prepara un esercizio'}: ${target.statement}`} onClick={() => start(target)}>
-            {target.state === 'ready' ? 'Inizia' : 'Prepara un esercizio'}
+            {target.state === 'ready' ? target.lastOutcome ? 'Un altro' : 'Inizia' : 'Prepara un esercizio'}
           </button>}
       </div>
       {target.state === 'unavailable' && <ExercisePreparationStatus snapshot={snapshot} targetId={target.targetId} level={target.level} client={client} onReload={onReload} />}

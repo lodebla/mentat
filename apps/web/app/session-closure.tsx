@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { SessionClosure } from '@mentat/contract';
+import { InlineMarkdown } from './tutor-markdown';
 
 /**
  * ⋯ in the header of the study session: the actions that leave it on purpose. Only «Termina sessione» lives here (T19); closing the tab
@@ -45,12 +46,13 @@ export function SessionClosureCard({ closure, nodeTitle, onProject, onToday }: {
     <h2 id="session-closure-title" ref={heading} tabIndex={-1}>Sessione su {nodeTitle} terminata</h2>
     <h3>Cosa hai affrontato</h3>
     {closure.targets.length > 0 ? <ul>{closure.targets.map((target) => <li key={target.targetId}>
-      {target.statement}: {target.evaluationPending ? 'valutazione in corso, l’esito arriva anche a sessione chiusa.' : target.learned ? 'appreso in questa sessione.' : 'affrontato in questa sessione.'}
+      {/* A statement that ends with its own full stop does not get «.:» before its state. */}
+      {target.statement.replace(/[.:\s]+$/, '')}: {target.evaluationPending ? 'valutazione in corso, l’esito arriva anche a sessione chiusa.' : target.learned ? 'appreso in questa sessione.' : 'affrontato in questa sessione.'}
     </li>)}</ul> : <p>In questa sessione non hai ancora affrontato obiettivi con un esercizio.</p>}
     <h3>Domande aperte</h3>
     {closure.openQuestions.length > 0 ? <>
       <p>Le ritrovi la prossima volta, nella conversazione di questo nodo.</p>
-      <ul>{closure.openQuestions.map((question) => <li key={question.entryId}>{question.text}</li>)}</ul>
+      <ul>{closure.openQuestions.map((question) => <li key={question.entryId}><InlineMarkdown text={question.text} /></li>)}</ul>
     </> : <p>Nessuna domanda è rimasta aperta.</p>}
     <h3>Prossima review</h3>
     <p>{nextReviewWords(closure)}</p>

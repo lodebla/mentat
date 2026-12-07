@@ -31,6 +31,18 @@ function sourceBeingRead(source: string): string {
   return source.startsWith('repository:') ? source.slice(11) : source.startsWith('storico:') ? source.slice(8) : `il nodo ${source}`;
 }
 
+/** Whether the log scrolls in its own box (the docked desktop layout) rather than with the screen (a phone). */
+function docked(log: HTMLElement): boolean {
+  return getComputedStyle(log).overflowY !== 'visible';
+}
+
+/** Shows the end of the log: its own scroll when docked, else the screen's, which keeps room for the composer. */
+function showEnd(log: HTMLElement | null, end: HTMLElement | null): void {
+  if (!log) return;
+  if (docked(log)) log.scrollTop = log.scrollHeight;
+  else end?.scrollIntoView({ block: 'end' });
+}
+
 /** A message that was not delivered, with the very command that failed. */
 interface UnsentMessage { command: SendTutorMessageRequest; retryable: boolean }
 
@@ -75,6 +87,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const scroller = useRef<HTMLDivElement>(null);
   // Whether the learner is at the end of the log: only then does new content scroll it.
   const atEnd = useRef(true);
+  // The end of the log, and whether a session has just opened (its first measure shows the end whatever scrolled meanwhile).
+  const end = useRef<HTMLDivElement>(null);
+  const opening = useRef(false);
   const sessionId = away?.sessionId ?? snapshot.focus.activeSessionId;
   const shown = away ? away.conversation : snapshot.conversation;
   const conversation = shown?.sessionId === sessionId ? shown.entries : [];
@@ -152,6 +167,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   async function send(value: string, optionFor?: string) {
     if (exerciseBlocking || !sessionId || !value.trim()) return;
     const replyToEntryId = optionFor ?? replyTo?.entryId;
+    // The learner's own message is always followed, wherever the log was scrolled.
+    atEnd.current = true;
     setPending(true);
     setMessage('');
     const selected = files;
@@ -267,27 +284,51 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   }
   const composerId = `tutor-message-${snapshot.projectId}`;
   const fileInputId = `tutor-attachments-${snapshot.projectId}`;
-  // The log scrolls inside the docked layout: it follows new content while the learner is at its end, and stays put once they scroll up.
+  // The log follows new content while the learner is at its end, and stays put once they scroll up. Docked (desktop) it scrolls in its own
+  // box; on a phone it is part of the screen, which scrolls: there its end is brought above the composer (the screen's scroll padding).
   const lastEntry = items.at(-1)?.entry;
   const followKey = `${items.length}:${lastEntry?.entryId ?? ''}:${lastEntry?.text.length ?? 0}:${responding}:${provisionals.map((provisional) => `${provisional.state}:${provisional.text.length}`).join()}:${exercise?.exerciseId ?? ''}:${exercise?.phase ?? ''}`;
   useLayoutEffect(() => {
-    const element = scroller.current;
-    if (element && atEnd.current) element.scrollTop = element.scrollHeight;
+    if (atEnd.current) showEnd(scroller.current, end.current);
   }, [followKey]);
-  // The log gets its size when the study view opens, after the first render: it opens on its last message, not on its first.
+  // Another session is another conversation: it opens on its last message too, wherever the one before was left.
+  useLayoutEffect(() => {
+    atEnd.current = true;
+    opening.current = true;
+    showEnd(scroller.current, end.current);
+  }, [sessionId]);
+  // The log gets its size when the study view opens, after the first render, and the view takes the focus at its top: the first measure
+  // after an opening always shows the end. An item can grow after it is shown (a diagram that arrives after its text): the log follows that too.
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => { if (atEnd.current) element.scrollTop = element.scrollHeight; });
+    const observer = new ResizeObserver(() => {
+      if (opening.current) atEnd.current = true;
+      opening.current = false;
+      if (atEnd.current) showEnd(element, end.current);
+    });
     observer.observe(element);
+    for (const child of element.children) observer.observe(child);
     return () => observer.disconnect();
-  }, [sessionId]);
+  }, [sessionId, followKey]);
+  // On a phone the screen scrolls, not the log: whether the learner is at the end is read from where the end of the log is on screen.
+  useEffect(() => {
+    const onScroll = () => {
+      const element = scroller.current;
+      const mark = end.current;
+      if (!element || !mark || docked(element)) return;
+      atEnd.current = mark.getBoundingClientRect().top - window.innerHeight < 80;
+    };
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => window.removeEventListener('scroll', onScroll, { capture: true });
+  }, []);
   // An outcome stands where its exercise was given: what the Tutor and the learner write after it goes below it, at the end and in view.
   // An exercise still to answer is the thing to do, so it closes the log.
   const exercisePlace = exercise && !exerciseBlocking ? exercise.administeredSeq ?? Infinity : Infinity;
-  // A validated exercise of this node that the learner has not seen: offered at the end of the log, started by the learner.
+  // A validated exercise of this node that the learner has not seen: offered at the end of the log, started by the learner. A goal whose
+  // last exercise was correct is not offered again unasked: «Mettiti alla prova» still has it.
   const sessionNodeId = snapshot.focus.sessions.find((session) => session.sessionId === sessionId)?.nodeId;
-  const offer = away || exerciseBlocking || responding || pending ? undefined : practiceTargets(snapshot, sessionNodeId).find((target) => target.state === 'ready');
+  const offer = away || exerciseBlocking || responding || pending ? undefined : practiceTargets(snapshot, sessionNodeId).find((target) => target.state === 'ready' && target.lastOutcome !== 'pass');
   const [offerState, setOfferState] = useState<{ busy: boolean; message: string }>({ busy: false, message: '' });
   const startOffer = (target: PracticeTarget) => {
     setOfferState({ busy: true, message: '' });
@@ -360,6 +401,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           <button type="button" data-testid="practice-offer-start" disabled={offerState.busy} aria-busy={offerState.busy} onClick={() => startOffer(offer)}>Inizia l’esercizio</button>
           {offerState.message && <p role="alert" className="tutor-offer-alert">{offerState.message}</p>}
         </div>}
+        <div ref={end} className="tutor-end" aria-hidden="true" />
       </div>
       <div className="tutor-dock">
         {message && <p role="alert" className="tutor-composer-alert">{message} <a href="/account" data-testid="tutor-error-account">Controlla modelli e provider</a></p>}

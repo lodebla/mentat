@@ -988,18 +988,31 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const composerExpanded = composerOpen || firstRun || pending !== null
     || topic.trim() !== '' || expectedKnowledge !== '' || expectedCapabilities !== '';
 
+  // The status line speaks of the project in view («Ora stai studiando…»): it does not follow the learner to another page.
+  const shownProject = useRef<string | null>(null);
+  shownProject.current = view.projectId;
   useEffect(() => {
     const readView = () => {
       const parsed = parseWorkspaceHash(window.location.hash);
+      const target = parsed !== null && parsed !== 'new-project' ? parsed.projectId : null;
+      if (shownProject.current !== null && shownProject.current !== target) setMessage('');
       if (parsed !== null && parsed !== 'new-project') {
         setView((current) => {
-          if (current.projectId !== parsed.projectId) window.scrollTo({ top: 0 });
+          // A project opens from its top, and so does each of its tabs: the place reached in one tab means nothing in another. The
+          // readings inside «Progressi» are one tab: moving between them keeps the place.
+          const page = (tab: WorkspaceTab) => (tab === 'esperienza' || tab === 'costi' ? 'progressi' : tab);
+          if (current.projectId !== parsed.projectId || page(current.tab) !== page(parsed.tab)) window.scrollTo({ top: 0 });
           return parsed;
         });
         setArrival(null);
         return;
       }
-      setView((current) => (current.projectId === null ? current : { projectId: null, tab: 'percorso' }));
+      setView((current) => {
+        if (current.projectId === null) return current;
+        // «Oggi» is a page of its own: it opens from its top, like a project does.
+        window.scrollTo({ top: 0 });
+        return { projectId: null, tab: 'percorso' };
+      });
       if (parsed === 'new-project') setComposerOpen(true);
       // «Nuovo progetto» and «Oggi» are places of the same page: the one the address asks for takes the focus.
       setArrival(parsed === 'new-project' ? { place: 'composer', nonce: Date.now() } : window.location.hash === '#today' ? { place: 'today', nonce: Date.now() } : null);
@@ -1023,6 +1036,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     heading?.scrollIntoView({ block: 'start' });
     heading?.focus({ preventScroll: true });
   }, [arrival, view.projectId]);
+  // The two questions open under the topic: the whole form, down to «Crea progetto», comes into view with them.
+  useEffect(() => {
+    if (composerOpen) document.getElementById('new-project')?.scrollIntoView({ block: 'nearest' });
+  }, [composerOpen]);
 
   // Study, node and exercise requests open in «Percorso», where the study view lives; a review focus opens «Ripasso».
   useEffect(() => {

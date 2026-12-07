@@ -87,6 +87,8 @@
 .study-practice-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .study-check { display: grid; gap: 0.35rem; margin: 0; padding-block: 0.6rem; border-top: 1px solid var(--border); }
 .study-check-target { margin: 0; font-size: 0.84rem; color: var(--fg-strong); overflow-wrap: anywhere; }
+.study-check-last { margin: 0; font-size: 0.78rem; color: var(--muted); }
+.study-check-last[data-outcome="pass"] { color: var(--success); }
 .study-check-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
 .study-check-action > button { margin-inline-start: auto; }
 .study-check-wait { font-size: 0.82rem; color: var(--muted); }
@@ -101,6 +103,9 @@
   .roadmap-study-view:not([hidden]) > .roadmap-session-header { margin-bottom: 0.75rem; }
   .roadmap-study-view:not([hidden]) > .session-status { margin-block: 0 0.75rem; }
   .roadmap-study { flex: 1; min-height: 0; width: 100%; }
+  /* Each scrolling area is the containing block of what it scrolls: a visually hidden label inside a long log is absolutely positioned, and
+     without this it would be laid out against the sheet, which then scrolls over as much blank space as the log is long. */
+  :is(.roadmap-study-main, .roadmap-study-side, .tutor-scroll, .tutor-dock) { position: relative; }
   .roadmap-study-main { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
   .roadmap-study-main > :not(.tutor-conversation) { flex: none; }
   .roadmap-study-main > .tutor-conversation { flex: 1 0 18rem; min-height: 18rem; display: flex; flex-direction: column; }
@@ -242,6 +247,8 @@
 .tutor-callout[data-tone="warning"] { background: var(--warning-soft); } .tutor-callout[data-tone="warning"] > .icon { color: var(--warning); }
 .tutor-callout[data-tone="danger"] { background: var(--danger-soft); } .tutor-callout[data-tone="danger"] > .icon { color: var(--danger); }
 .tutor-older { display: flex; justify-content: center; }
+/* The end of the log, for scrolling to it: no height and no row gap of its own. */
+.tutor-end { height: 0; margin-top: -0.75rem; }
 .tutor-log { display: grid; gap: 0.25rem; }
 .tutor-entry { max-width: 72ch; padding-block: 0.35rem; }
 .tutor-entry[data-author="tutor"] > .tutor-text { padding: 0.65rem 0.9rem; border-radius: var(--r-card) var(--r-card) var(--r-card) 4px; background: var(--surface-2); color: var(--fg-strong); line-height: 1.6; width: fit-content; max-width: 100%; }
@@ -276,6 +283,9 @@
 .tutor-markdown pre { max-width: 100%; overflow-x: auto; padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface); font-size: 0.86rem; line-height: 1.5; }
 .tutor-markdown pre > code { padding: 0; background: transparent; font-size: inherit; white-space: pre; }
 .tutor-markdown-heading { font-weight: 640; color: var(--fg-strong); }
+.tutor-markdown-table { max-width: 100%; overflow-x: auto; overflow-wrap: normal; }
+.tutor-markdown-table > table { width: auto; min-width: min(100%, 24rem); margin: 0; font-size: 0.88rem; }
+.tutor-markdown-table:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* A ready exercise, offered at the end of the log: one line and its command. */
 .tutor-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; max-width: 72ch; margin-top: 0.5rem; padding: 0.6rem 0.9rem; border: 1px solid var(--accent-line); border-radius: var(--r-inner); background: var(--accent-soft); }
 .tutor-offer > p { display: flex; align-items: baseline; gap: 0.5rem; flex: 1 1 16rem; margin: 0; font-size: 0.93rem; color: var(--fg-strong); }
@@ -369,6 +379,9 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 /* ---------- Exercise ---------- */
 .exercise-panel { display: grid; gap: 0.75rem; margin-block: 0.5rem; padding: 1.25rem 1.25rem 1rem; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); box-shadow: var(--shadow-raised); }
 .exercise-panel > h3 { margin: 0; max-width: 70ch; font-size: 1.12rem; font-weight: 640; line-height: 1.45; color: var(--fg-strong); letter-spacing: -0.005em; }
+.exercise-panel > h3 code { padding: 0.08em 0.32em; border-radius: 4px; background: var(--surface-3); font-family: var(--mono); font-size: 0.9em; }
+/* What comes with the question (a schema, code, a list): body text under the heading. */
+.exercise-prompt { max-width: 70ch; color: var(--fg); }
 .exercise-question { margin: 0 0 -0.25rem; max-width: 70ch; font-size: 0.9rem; line-height: 1.5; color: var(--muted); }
 .exercise-panel > h3:focus-visible, .exercise-difficulty:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .exercise-panel > p { margin: 0; }
@@ -389,7 +402,8 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 .exercise-answer:disabled .exercise-option { cursor: not-allowed; opacity: 0.7; }
 .exercise-pair { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(10rem, 1.4fr); align-items: center; gap: 0.5rem 1rem; padding: 0.45rem 0; border-bottom: 1px solid var(--border); font-weight: 500; }
 .exercise-pair:last-child { border-bottom: 0; }
-.exercise-open { display: grid; gap: 0.35rem; font-size: 0.86rem; }
+/* The global fieldset rule starts its items: the answer field takes the whole width, empty or not. */
+.exercise-open { display: grid; justify-self: stretch; gap: 0.35rem; font-size: 0.86rem; }
 .exercise-open textarea { width: 100%; }
 .exercise-submit-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .exercise-submit-bar > button.large { min-height: 44px; min-width: 7rem; }
@@ -578,9 +592,11 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
   .tutor-entry[data-author="learner"] { max-width: 92%; }
   .tutor-composer-hint { white-space: normal; text-align: start; }
 }
-/* Touch screens have no shortcuts to show; the hint stays in the DOM as the composer's description. */
+/* Touch screens have no shortcuts to show; the hints stay in the DOM (the composer's is its description). The small commands of the
+   study screens and the theme icons get a finger-sized target. */
 @media (pointer: coarse) {
-  .tutor-composer-hint { display: none; }
+  .tutor-composer-hint, .exercise-hint { display: none; }
+  :is(.roadmap-zoom, .study-check-action, .open-question) > button, .theme-switch > .icon-button { min-height: 44px; min-width: 44px; }
 }
 /* No hover on a touch screen: «Riformula» shows under every answer, instead of an empty row that reacts to a tap. */
 @media (hover: none) {

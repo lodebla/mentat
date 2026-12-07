@@ -68,6 +68,8 @@ export const AVAILABILITY_TONE: Record<NodeState['availability'], Tone> = {
 const stateTone = (value: string): Tone | undefined => value === 'consolidata' ? 'success' : value === 'da riconfermare' || value === 'da ripassare' ? 'warning' : undefined;
 
 const clampZoom = (value: number) => Math.min(1.6, Math.max(0.4, Math.round(value * 100) / 100));
+/** Below this scale the node titles are too small to read: «Adatta» stops here, the learner's own zoom may go further out. */
+const READABLE_ZOOM = 0.7;
 
 export function Graph({ proposal, selected, onSelect, states, compact, changes, outcomes }: { proposal: Proposal; selected: string; onSelect: (id: string) => void; states: Record<string, NodeState>; compact?: boolean; changes?: Record<string, string>; outcomes?: Record<string, number> }) {
   const graph = useMemo(() => layoutRoadmapMap(proposal.concepts), [proposal]);
@@ -76,7 +78,8 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const width = Math.max(300, ...graph.nodes.map((node) => node.row * 230 + 220));
   const height = Math.max(220, ...graph.nodes.map((node) => node.level * 240 + 220));
-  // The full map opens whole: the scale that fits the graph in its area, never above 1; the learner's own zoom replaces it.
+  // The full map opens at the scale that fits the graph in its area, never above 1 and never below the scale at which the titles
+  // still read (a taller or wider graph is then panned, centred on the selected node); the learner's own zoom replaces it.
   // The reduced map beside the conversation keeps its size and stays centred on the node in study.
   const [fit, setFit] = useState(1);
   const [zoom, setZoom] = useState<number | null>(null);
@@ -86,7 +89,7 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
   useLayoutEffect(() => {
     const element = viewport.current;
     if (!element || compact) return;
-    const measure = () => { if (element.clientWidth > 0 && element.clientHeight > 0) setFit(clampZoom(Math.min(1, element.clientWidth / width, element.clientHeight / height))); };
+    const measure = () => { if (element.clientWidth > 0 && element.clientHeight > 0) setFit(clampZoom(Math.max(READABLE_ZOOM, Math.min(1, element.clientWidth / width, element.clientHeight / height)))); };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -105,14 +108,16 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
   }, [compact]);
-  // Two fingers on the map zoom it; one drags it.
+  // Two fingers on the map zoom it; one drags it. While they zoom, the point of the map between them stays between them.
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const pinch = useRef<{ distance: number; scale: number } | null>(null);
+  const pinch = useRef<{ distance: number; scale: number; x: number; y: number; mapX: number; mapY: number } | null>(null);
   const spread = () => { const [first, second] = [...pointers.current.values()]; return first && second ? Math.hypot(first.x - second.x, first.y - second.y) : 0; };
-  useEffect(() => {
-    const node = graph.nodes.find((item) => item.id === selected);
+  useLayoutEffect(() => {
     const element = viewport.current;
-    if (node && element) { element.scrollLeft = (node.row * 230 + 100) * scale - element.clientWidth / 2; element.scrollTop = (node.level * 240 + 90) * scale - element.clientHeight / 2; }
+    if (!element) return;
+    if (pinch.current) { element.scrollLeft = pinch.current.mapX * scale - pinch.current.x; element.scrollTop = pinch.current.mapY * scale - pinch.current.y; return; }
+    const node = graph.nodes.find((item) => item.id === selected);
+    if (node) { element.scrollLeft = (node.row * 230 + 100) * scale - element.clientWidth / 2; element.scrollTop = (node.level * 240 + 90) * scale - element.clientHeight / 2; }
   }, [graph, selected, scale]);
   const positions = new Map(graph.nodes.map((node) => [node.id, { x: node.row * 230 + 110, y: node.level * 240 + 100 }]));
   return <section className={compact ? 'roadmap-graph roadmap-graph-compact' : 'roadmap-graph'} aria-label={compact ? 'Mappa ridotta' : 'Mappa del percorso'}>
@@ -139,7 +144,15 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
       onPointerDown={(event) => {
         if (!compact && event.pointerType === 'touch') {
           pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-          if (pointers.current.size === 2) { drag.current = null; pinch.current = { distance: spread(), scale: scaleNow.current }; return; }
+          if (pointers.current.size === 2) {
+            const [first, second] = [...pointers.current.values()];
+            const box = event.currentTarget.getBoundingClientRect();
+            const x = (first!.x + second!.x) / 2 - box.left;
+            const y = (first!.y + second!.y) / 2 - box.top;
+            drag.current = null;
+            pinch.current = { distance: spread(), scale: scaleNow.current, x, y, mapX: (event.currentTarget.scrollLeft + x) / scaleNow.current, mapY: (event.currentTarget.scrollTop + y) / scaleNow.current };
+            return;
+          }
         }
         if (event.target !== event.currentTarget && !(event.target instanceof SVGElement)) return;
         drag.current = { x: event.clientX, y: event.clientY, left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop };
@@ -683,7 +696,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
                   .finally(() => setVerifying(undefined));
               }}><Icon name="check" />Verifica questo obiettivo: {target.statement}</button>
               <ExercisePreparationStatus snapshot={snapshot} targetId={target.id} level={target.requiredLevel} client={client} onReload={onReload} />
-              {snapshot.exercises?.filter((exercise) => exercise.targetId === target.id && !exercise.sessionId && exercise.exerciseId !== snapshot.testOut?.currentExerciseId && exercise.exerciseId !== snapshot.pretest?.currentExerciseId).slice(-1).map((exercise) => <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />)}
+              {snapshot.exercises?.filter((exercise) => exercise.targetId === target.id && !exercise.sessionId && exercise.exerciseId !== snapshot.testOut?.currentExerciseId && exercise.exerciseId !== snapshot.pretest?.currentExerciseId).slice(-1).map((exercise) => <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} focusOnOpen={false} providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />)}
             </div>)}
           </section>}
         </div>}

@@ -28,6 +28,13 @@ export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: Pr
       setDraft(snapshot.performances?.confirmed ?? []);
     }
   }, [snapshot.performances, version]);
+  // The field of a performance just added takes the focus: the learner writes it at once.
+  const [added, setAdded] = useState<string | null>(null);
+  useEffect(() => {
+    if (!added) return;
+    document.getElementById(`performance-${snapshot.projectId}-${added}`)?.focus();
+    setAdded(null);
+  }, [added, snapshot.projectId]);
 
   const ready = snapshot.status === 'ready';
   const approved = snapshot.roadmap?.status === 'approved';
@@ -197,7 +204,8 @@ export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: Pr
                 : unsaved ? 'Modifiche non ancora confermate.' : ''}
           </p>
           <div className="actions setup-actions">
-            <button type="button" className="ghost" data-testid={`performance-add-${snapshot.projectId}`} onClick={() => setDraft((current) => [...current, { id: crypto.randomUUID(), statement: '' }])}><Icon name="plus" />Aggiungi prestazione</button>
+            {/* `newCommandId`, not `crypto.randomUUID`: a self-hosted instance on plain HTTP is not a secure context, and there the browser has no `randomUUID`. */}
+            <button type="button" className="ghost" data-testid={`performance-add-${snapshot.projectId}`} onClick={() => { const id = newCommandId(); setDraft((current) => [...current, { id, statement: '' }]); setAdded(id); }}><Icon name="plus" />Aggiungi prestazione</button>
             {/* An empty selection confirmed nothing and left the learner without a next step: the command waits for a first performance. */}
             <button type="submit" className="primary" data-testid={`performance-confirm-${snapshot.projectId}`} disabled={busy !== null || draft.length === 0} aria-busy={busy === 'confirm'}>Conferma prestazioni</button>
             {confirmedCount > 0 && !unsaved && <button type="button" className="ghost" data-testid={`performance-edit-close-${snapshot.projectId}`} onClick={() => setEditing(false)}>Chiudi</button>}
@@ -206,7 +214,7 @@ export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: Pr
       </form>
 
       <div className="setup-ask">
-        <p className="setup-tutor-line"><Icon name="chat" /><span><strong>Mentat:</strong> Quale esperienza hai già con {snapshot.topic}? La risposta è facoltativa e non è una prova di apprendimento: serve a proporti prestazioni più adatte.</span></p>
+        <p className="setup-tutor-line"><Icon name="chat" /><span><strong>Mentat:</strong> Quale esperienza hai già con questo argomento? La risposta è facoltativa e non è una prova di apprendimento: serve a proporti prestazioni più adatte.</span></p>
         <Field id={diagnosticId} label="Esperienza iniziale (facoltativa)" count={diagnosticAnswer.length} max={STATEMENT_MAX}>
           <textarea id={diagnosticId} data-testid={`performance-diagnostic-${snapshot.projectId}`} className="setup-textarea" disabled={!ready} maxLength={STATEMENT_MAX} value={diagnosticAnswer}
             placeholder="Per esempio: ne ho letto qualcosa, ma non l’ho mai usato davvero." onChange={(event) => setDiagnosticAnswer(event.target.value)} />

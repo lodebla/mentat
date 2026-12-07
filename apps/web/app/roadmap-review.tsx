@@ -207,7 +207,7 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
     {roadmap?.status === 'pending' && <RoadmapWait projectId={snapshot.projectId} performances={snapshot.performances?.confirmed.length ?? 0} />}
     {roadmap?.status === 'failed' && <p role="alert">{learnerError(roadmap.failure)}</p>}
     {roadmap && proposal && <>
-      <p className="roadmap-summary">{approved ? 'Roadmap approvata' : 'Proposta da esaminare'}. Durata totale: {proposal.concepts.reduce((sum, node) => sum + node.estimatedMinutes, 0)} minuti.</p>
+      <p className="roadmap-summary">{approved ? 'Roadmap approvata' : 'Proposta da approvare'}. Durata totale: {proposal.concepts.reduce((sum, node) => sum + node.estimatedMinutes, 0)} minuti.</p>
       <div className="stat-grid">
         <Stat label="Nodi" value={proposal.concepts.length} />
         <Stat label="Target" value={proposal.targets.length} />
@@ -215,8 +215,9 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
       </div>
       {roadmap.issues.length > 0 && <Callout tone="warning" role="status" title="Avvisi"><ul>{groupedIssues(roadmap.issues, new Map(proposal.concepts.map((concept) => [concept.id, concept.title]))).map(({ key, text }) => <li key={key}>{text}</li>)}</ul></Callout>}
       <h4>Nodi e target</h4>
-      {concepts}
+      {/* The key comes before the list it explains: every target names its level. */}
       <p className="setup-meta">Livello 2: richiamo e spiegazione diretta. Livello 3: applicazione o rielaborazione.</p>
+      {concepts}
       <h4>Copertura delle prestazioni</h4>
       <ul className="list-rows roadmap-coverage">{coverage.map(({ performance, conceptIds }) => <li key={performance.id}>
         <div className="row-main">
@@ -231,7 +232,7 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
       {applied && <Callout tone="success">Copertura aggiornata dalla patch confermata (roadmap versione {applied.appliedRoadmapVersion}). Milestone e accessi già ottenuti restano invariati; i nuovi nodi partono senza evidenze ereditate.</Callout>}
     </>}
     {proposed && <div className="roadmap-change">
-      <Field id={modificationId} label="Chiedi una modifica" count={modification.length} max={5000} hint="Facoltativa: descrivi che cosa cambiare e il Tutor propone una nuova versione.">
+      <Field id={modificationId} label="Chiedi una modifica" count={modification.length} max={5000} hint="Descrivi che cosa cambiare: il Tutor propone una nuova versione.">
         <textarea id={modificationId} data-testid={`roadmap-modification-${snapshot.projectId}`} className="setup-textarea" maxLength={5000} value={modification}
           aria-describedby={fieldHintIds(modificationId, { hint: true })} onChange={(event) => setModification(event.target.value)} />
       </Field>

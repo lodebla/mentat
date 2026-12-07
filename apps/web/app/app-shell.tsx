@@ -43,7 +43,8 @@ export function announceCurrentNodes(nodes: readonly PaletteNode[]): void {
   window.dispatchEvent(new CustomEvent<readonly PaletteNode[]>(CURRENT_NODES_EVENT, { detail: nodes }));
 }
 
-const STATUS_LABEL: Record<string, string> = { ready: 'pronto', creating: 'in creazione', failed: 'creazione non riuscita' };
+// Said only while it matters: a created project is the normal case, and «pronto» beside one still to prepare contradicted its page.
+const STATUS_LABEL: Record<string, string> = { creating: 'in creazione', failed: 'creazione non riuscita' };
 
 export function AppShell({ account, projects: initialProjects, theme, children }: {
   account: ShellAccount;
@@ -123,7 +124,7 @@ export function AppShell({ account, projects: initialProjects, theme, children }
               {projects.map((project) => (
                 <a key={project.projectId} href={`/#project-${project.projectId}`} className="nav-row" data-testid={`nav-project-${project.projectId}`}
                   aria-current={pathname === '/' && project.projectId === currentProjectId ? 'page' : undefined}
-                  title={`${project.topic} (${STATUS_LABEL[project.status] ?? project.status})`}>
+                  title={STATUS_LABEL[project.status] ? `${project.topic} (${STATUS_LABEL[project.status]})` : project.topic}>
                   <span className="status-dot" data-status={project.status} aria-hidden="true" />
                   <span className="nav-label">{project.topic}</span>
                 </a>
