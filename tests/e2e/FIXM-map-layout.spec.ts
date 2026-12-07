@@ -106,9 +106,15 @@ test('the study view splits chat and mini-map, centres the active node and opens
     await expect(screen.getByRole('heading', { name: 'Mappa del percorso' })).toBeVisible();
     // The focus panel lives in the «Sessioni» tab, which the study view covers: it is read once the page is back.
     await page.setViewportSize({ width: 1280, height: 720 });
+    // A reload opens the same view; the browser's Back then goes one level at a time: the study, the project page.
     await page.reload();
+    await expect(screen.getByRole('heading', { name: 'Mappa del percorso' })).toBeVisible();
+    await page.goBack();
+    await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
+    await page.goBack();
+    await expect(screen).toHaveCount(0);
     await openTab(page, 'Sessioni');
-    await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo b.');
+    await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo «Beta».');
   } finally {
     const { promise, resolve } = Promise.withResolvers<void>();
     provider.close(() => resolve());

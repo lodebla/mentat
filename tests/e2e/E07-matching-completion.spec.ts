@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const common = { knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', estimatedDurationSeconds: 60, version: 1, status: 'draft' };
@@ -88,6 +89,7 @@ async function openExercise(page: Page, level: 1 | 2) {
   await page.goto('/');
   const telemetry = page.getByTestId('telemetry-choice-submit');
   if (await telemetry.isVisible()) await telemetry.click();
+  await page.locator('[data-testid^="home-project-"]').click();
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   await expect(page.getByText('Parliamo delle join.')).toBeVisible();
   const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level });
@@ -116,8 +118,7 @@ test('completion options keep the shown order across reload and accept an omitte
   const panel = page.getByTestId('exercise-panel');
   await expect(panel.getByText(options.prompt)).toBeVisible();
   const order = await panel.getByTestId('exercise-space-s1').locator('option').allTextContents();
-  await page.reload();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   await expect(panel.getByTestId('exercise-space-s1').locator('option')).toHaveText(order);
   await expect(panel.getByTestId('exercise-submit')).toBeDisabled();
   await panel.getByLabel('Spazio s1').selectOption('o1');

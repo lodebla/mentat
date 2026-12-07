@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 
 let performanceId = '';
   const provider = createServer((request, response) => {
@@ -109,7 +110,6 @@ test('the study conversation accepts keyboard shortcuts and survives reopening',
     await expect(composer).toHaveValue('');
     await expect(chat.getByText('Terzo messaggio')).toBeVisible();
     await expect(chat.getByText('Che cosa proveresti per primo?')).toHaveCount(4);
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await expect(page.getByRole('region', { name: 'Conversazione di studio' }).getByText('Terzo messaggio')).toBeVisible();
 });

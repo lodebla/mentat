@@ -55,6 +55,8 @@ test('an exhausted roadmap generation explains the failure and recovery', async 
     await expect(alert).toContainText('tentativi');
     const unknown = { error: 'unknown_internal_code', message: 'unknown_internal_code' };
     await page.route('**/commands/propose_performances', (route) => route.fulfill({ status: 500, json: unknown }));
+    // The confirmed step is closed: its editor opens again to ask for proposals.
+    await editor.getByRole('button', { name: 'Modifica prestazioni' }).click();
     await editor.getByRole('button', { name: 'Chiedi prestazioni al Tutor' }).click();
     await expect(editor.getByText('Si è verificato un errore. Riprova o contatta l’amministratore.')).toBeVisible();
     await page.route('**/commands/import_repository', (route) => route.fulfill({ status: 500, json: unknown }));

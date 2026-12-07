@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const prompt = 'Quale join conserva le righe a sinistra?';
@@ -83,8 +84,7 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await snapshot()).roadmap!.version });
     await expect.poll(async () => (await snapshot()).exercisePreparations?.some((entry) => entry.targetId === 'joins-target' && entry.level === 1 && entry.status === 'admitted'), { timeout: 60_000 }).toBe(true);
     const { refs: { sessionId } } = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await expect.poll(async () => (await snapshot()).conversation?.nextStep?.proposal.kind).toBe('recommended_nodes');
     const screen = page.getByRole('dialog', { name: 'Vista del percorso' });
     const next = screen.locator('header').getByRole('button', { name: 'Prossimo nodo' });

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const item = { itemId: 'browser-e05', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: 'Quale join conserva tutte le righe a sinistra?', options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 45, version: 1, status: 'draft' };
@@ -67,8 +68,7 @@ test('a pool exercise replaces the composer, requires difficulty and shows the o
       const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
       return preparations.some((entry) => entry.status === 'admitted' && entry.itemId === item.itemId) ? 'admitted' : JSON.stringify(preparations.map(({ status, level, failure }) => ({ status, level, failure })));
     }, { timeout: 30_000 }).toBe('admitted');
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await expect(page.getByLabel('Messaggio al Tutor')).toBeVisible();
     await expect(page.getByText('Parliamo delle join.')).toBeVisible();
     await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
@@ -84,8 +84,7 @@ test('a pool exercise replaces the composer, requires difficulty and shows the o
     await panel.getByRole('button', { name: 'Invia', exact: true }).click();
     await expect(panel.getByText('Quanto ti è sembrato difficile?')).toBeVisible();
     await expect(panel.getByText('Corretta', { exact: true })).toHaveCount(0);
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await expect(panel.getByText('Quanto ti è sembrato difficile?')).toBeVisible();
     // A closed answer is graded by code in milliseconds, so the in-progress indicator may never be painted here:
     // tests/e2e/E09-open-reviewer.spec.ts asserts it while the reviewer is held.

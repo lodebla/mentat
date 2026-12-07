@@ -2,6 +2,7 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const performanceId = crypto.randomUUID();
@@ -109,7 +110,7 @@ async function say(text: string, reply: Call) {
 async function openChat(page: Page, baseURL: string) {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL }]);
-  await page.goto('/');
+  await openOnlyProject(page);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   await expect(page.getByLabel('Messaggio al Tutor')).toBeVisible();
 }

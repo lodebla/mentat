@@ -143,6 +143,9 @@ test('the learner reads Esperienza, Reviewer, Affidabilità and the waits of a p
     // An archived project is read only: no invitation to retry.
     await page.route(dashboardUrl, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...fixture, projects: [{ projectId, topic: 'SQL dashboard', archived: true }] }) }));
     await page.reload();
+    // The reload keeps the node's detail open (it has its address); Back returns to the project page.
+    await expect(detail.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
+    await page.goBack();
     // «vai al nodo» moved the view to «Percorso» (#project-<id>): the dashboard is back in «Progressi».
     await openTab(page, 'Progressi');
     await openTab(page, 'Esperienza e affidabilità');

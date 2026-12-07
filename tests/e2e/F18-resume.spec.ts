@@ -1,6 +1,7 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { expect, test, type Page } from '@playwright/test';
+import { proposalSettled } from '../../packages/testing/src/browser';
 import { busyAnswer, resumeAsStartedBeforeT24 } from './support/pre-t24-verification';
 
 interface ControlledProvider {
@@ -168,7 +169,7 @@ test('an owner resumes an uncertain project command and persisted provider text'
     expect(resumedCommand.postDataJSON()).toMatchObject({ commandId: interruptedCommandIds[0] });
     expect(resumedReceipt.commandId).toBe(interruptedCommandIds[0]);
     await expect(page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: 'Progetto ripreso dopo arresto', exact: true })).toHaveCount(1);
-    await expect(page.getByTestId(`project-workspace-${resumedReceipt.projectId}`)).toContainText('Pronto');
+    await expect(page.getByTestId(`project-workspace-${resumedReceipt.projectId}`)).toContainText('Da preparare');
     const resumedHistory = await page.evaluate(async (projectId) =>
       (await fetch(`/api/projects/${projectId}/events/history?limit=100`)).json() as Promise<{
         events: { type: string }[];
@@ -176,6 +177,7 @@ test('an owner resumes an uncertain project command and persisted provider text'
     resumedReceipt.projectId);
     expect(resumedHistory.events.filter((event) => event.type === 'project_creation_accepted')).toHaveLength(1);
 
+    await proposalSettled(page, resumedReceipt.projectId);
     controlledProvider = await startInterruptedProvider();
     const setup = await page.evaluate(async ({ endpoint, projectId }) => {
       const credentialResponse = await fetch('/api/admin/credentials', {

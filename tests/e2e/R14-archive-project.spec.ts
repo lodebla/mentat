@@ -20,7 +20,7 @@ test('archives a project with one informed confirmation and keeps it readable am
   const receipt = await (await response).json() as { projectId: string };
   await expect.poll(async () => (await (await page.request.get(`/api/projects/${receipt.projectId}`)).json() as { status: string }).status, { timeout: 30_000 }).toBe('ready');
   const project = page.getByTestId(`project-workspace-${receipt.projectId}`);
-  await expect(project).toContainText('Pronto');
+  await expect(project).toContainText('Da preparare');
 
   // One action, one confirmation that says what is kept and what stops; «Annulla» changes nothing.
   const archiving = project.getByRole('region', { name: 'Archiviazione di Progetto da archiviare R14' });

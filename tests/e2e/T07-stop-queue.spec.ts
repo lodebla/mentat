@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 
 test('stops from the keyboard, preserves read text and queues shortcuts even while a send is pending', async ({ page, context }) => {
   let performanceId = '';
@@ -109,7 +110,7 @@ test('stops from the keyboard, preserves read text and queues shortcuts even whi
     await page.unrouteAll({ behavior: 'wait' });
     const mirror = await context.newPage();
     await page.close();
-    await mirror.goto('/');
+    await openOnlyProject(mirror);
     await mirror.getByRole('button', { name: 'Apri conversazione' }).click();
     const reopened = mirror.getByRole('region', { name: 'Conversazione di studio' });
     await expect(reopened.getByText('Secondo messaggio — esatto')).toBeVisible();

@@ -78,10 +78,11 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     await expect.poll(async () => (await client.getProject(projectId)).repositoryUpdate?.status, { timeout: 60_000 }).toBe(status);
   }
 
-  async function open(page: Page): Promise<void> {
+  /** Opens the page of a project: «/» alone is «Oggi», a project has its own address. */
+  async function open(page: Page, projectId: string): Promise<void> {
     const separator = cookie.indexOf('=');
     await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: environment.baseUrl! }]);
-    await page.goto(environment.baseUrl!);
+    await page.goto(`${environment.baseUrl!}/#project-${projectId}`);
   }
 
   async function importedWithRoadmap(topic: string): Promise<string> {
@@ -143,7 +144,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase).toBe('evaluated');
     expect((await client.getProject(id)).focus.availability.find(({ conceptId }) => conceptId === 'replica')?.progress).toBe('learned');
     expect((await client.getReviewPlan()).projects.some(({ projectId }) => projectId === id)).toBe(false);
-    await open(page);
+    await open(page, id);
     await openTab(page, 'Ripasso');
     const review = page.getByRole('region', { name: `Review di ${topic}` });
     await expect(review.getByRole('button', { name: /Inizia la review/ })).toHaveCount(0);
@@ -168,7 +169,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
   test('«Aggiorna» answers «Già aggiornato» on the same commit, then shows the passage to the new one', async ({ page }) => {
     const first = git('rev-parse', 'HEAD');
     const projectId = await imported('Aggiorna dal browser');
-    await open(page);
+    await open(page, projectId);
     await openTab(page, 'Repository');
     const view = page.getByTestId(`repository-update-${projectId}`);
     await expect(view.getByRole('button', { name: 'Scegli un altro riferimento' })).toHaveCount(0);
@@ -191,7 +192,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     const main = git('rev-parse', 'main');
     const projectId = await imported('Branch sparito dal browser', 'topic');
     git('branch', '-q', '-D', 'topic');
-    await open(page);
+    await open(page, projectId);
     await openTab(page, 'Repository');
     const view = page.getByTestId(`repository-update-${projectId}`);
 
@@ -222,7 +223,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     const projectId = await imported('Annulla aggiornamento');
     const snapshot = (await client.getProject(projectId)).repositorySource!.snapshot;
     commit('export const lag = 5;\n', 'will not be applied');
-    await open(page);
+    await open(page, projectId);
     await openTab(page, 'Repository');
     const view = page.getByTestId(`repository-update-${projectId}`);
     await environment.stopWorkersGracefully();
@@ -246,7 +247,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     git('add', '-f', oldPath);
     git('commit', '-m', 'old exclusion');
     const id = await imported('Resoconto della copia corrente');
-    await open(page);
+    await open(page, id);
     await openTab(page, 'Repository');
     const section = page.getByRole('region', { name: 'Repository Git per Resoconto della copia corrente' });
     await section.getByLabel('Motivo di esclusione').selectOption('excluded-directory');
@@ -275,7 +276,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     git('branch', '-D', 'history-topic');
     await client.updateRepository(id, { commandId: newCommandId() });
     await settled(id, 'reference_missing');
-    await open(page);
+    await open(page, id);
     await openTab(page, 'Repository');
     const section = page.getByRole('region', { name: 'Repository Git per Cronologia aggiornamenti' });
     await section.getByRole('button', { name: 'Cronologia importazioni' }).click();
@@ -290,7 +291,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     const self = (await client.listAccounts()).find(({ email }) => email === 'g17-browser@example.test')!;
     await client.updateAccount(self.accountId, { testerViewEnabled: true });
     await client.setTesterView({ active: true });
-    await open(page);
+    await open(page, id);
     await openTab(page, 'Repository');
     const elo = page.getByTestId(`tester-elo-${id}`);
     await expect(elo.getByText('lag (rev. 1)', { exact: true }).first()).toBeVisible();

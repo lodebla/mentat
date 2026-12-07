@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 
 test('node reads remain visible and a failed turn can be retried', async ({ page }) => {
   let performanceId = '';
@@ -113,8 +114,7 @@ test('node reads remain visible and a failed turn can be retried', async ({ page
     await chat.getByRole('button', { name: 'Riprova', exact: true }).click();
     await expect(chat.getByText('Che cosa proveresti per primo?')).toHaveCount(2);
     await expect(chat.getByText('Un altro esempio')).toHaveCount(1);
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await expect(page.getByText('Ha letto 1 fonte')).toBeVisible();
   } finally {
     release.resolve();

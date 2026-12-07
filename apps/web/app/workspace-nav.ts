@@ -17,3 +17,23 @@ export function openWorkspace(projectId: string, tab: WorkspaceTab = 'percorso')
   if (window.location.hash !== hash) window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
+
+/**
+ * The full-window view open over «Percorso», as the address names it after the project: `:studio`, `:mappa`, `:nodo/<id>`; '' when the
+ * address is the project page itself or another page. With it Back goes one level up and a reload opens the same view.
+ */
+export function workspaceScreen(projectId: string): string {
+  const base = `${workspaceHash(projectId)}:`;
+  return window.location.hash.startsWith(base) ? window.location.hash.slice(base.length) : '';
+}
+
+/** The address of a project's «Percorso» with a view open over it ('' for none). */
+export function workspaceScreenUrl(projectId: string, screen: string): string {
+  return `${window.location.pathname}${window.location.search}${workspaceHash(projectId)}${screen ? `:${screen}` : ''}`;
+}
+
+/** The views open over «Percorso» down to the project page, as the current history entry records them (see `RoadmapMap`). */
+export function screenTrail(): string[] {
+  const trail: unknown = (window.history.state as { mentatTrail?: unknown } | null)?.mentatTrail;
+  return Array.isArray(trail) ? trail.filter((screen): screen is string => typeof screen === 'string') : [];
+}

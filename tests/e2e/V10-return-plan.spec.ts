@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 
 // V10: at the first study session the «se… allora» box asks once when the learner will review, and the Tutor's first turn waits for the
 // choice. An example fills the field without saving it; «Salva» keeps the plan and lets the Tutor start; «Oggi» shows it in one line
@@ -147,6 +148,7 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   await expect(today.getByRole('button', { name: 'Modifica il piano per le review' })).toBeFocused();
 
   // The question does not come back when the session is reopened; the settings show the same plan.
+  await openOnlyProject(page);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   await expect(page.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
   await expect(page.getByTestId('return-plan-prompt')).toHaveCount(0);

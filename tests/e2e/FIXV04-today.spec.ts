@@ -3,7 +3,6 @@ import { once } from 'node:events';
 import { expect, test, type BrowserContext, type Page, type Request, type Route } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { openTab } from '../../packages/testing/src/browser';
 
 // FIXV04: «Oggi» and the project panel after the V04 review. A completed quick session leaves the project's ordinary review startable
 // (finding 9); the second tab keeps the latest plan it read even when an older reading arrives late, and names «Riprendi» as it shows it
@@ -180,13 +179,11 @@ test('the second tab keeps the latest plan it read and names «Riprendi» as it 
       return value;
     };
   });
+  // The second tab stays on «Oggi»: it has asked for the plan, and the reading is held.
   await other.goto('/');
-  await openTab(other, 'Ripasso');
   const otherToday = other.getByRole('region', { name: 'Oggi', exact: true });
-  // «Oggi» and the project's panel are both on the page: each has asked for the plan, and both readings are held.
   await expect(otherToday.getByRole('heading', { name: 'Oggi', exact: true })).toBeVisible();
-  await expect(other.getByRole('region', { name: 'Review di SQL ripasso' })).toBeVisible();
-  await expect.poll(() => held.length).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => held.length).toBeGreaterThanOrEqual(1);
   // Only «Oggi» reads the plan again when the page turns visible: one held reading is certainly its own.
   const heldBefore = held.length;
   await other.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -232,6 +229,8 @@ test('a continuation left for the study session is resumed from «Oggi»: the sa
   const choices = async () => (await client.getReviewPlan()).sessions.filter(({ mode }) => mode === 'voluntary');
   expect(await choices()).toHaveLength(1);
 
+  // «Oggi» is its own page: the tab leaves the project for it, and «Riprendi» brings it back to the project's session.
+  await page.goto('/');
   const open = today().getByRole('list', { name: 'Sessioni aperte o sospese' });
   await expect(open).toContainText('SQL ripasso — ripasso in più sospeso');
   await open.getByRole('button', { name: 'Riprendi il ripasso in più di SQL ripasso' }).click();

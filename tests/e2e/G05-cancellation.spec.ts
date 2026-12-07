@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
-import { openTab } from '../../packages/testing/src/browser';
+import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 
 let directory: string;
 let server: Server;
@@ -64,7 +64,7 @@ test('two tabs observe a cancelled repository import after reload', async ({ bro
     const repository = page.getByRole('region', { name: 'Repository Git per Importazione annullata' });
     await expect(repository).toBeVisible();
     const mirror = await context.newPage();
-    await mirror.goto('/');
+    await openOnlyProject(mirror);
     await openTab(mirror, 'Repository');
     await repository.getByLabel('URL HTTPS del repository').fill(`https://127.0.0.1:${port}/repository.git`);
     await repository.getByRole('button', { name: 'Importa repository' }).click();

@@ -50,6 +50,58 @@ function groupedIssues(issues: readonly RoadmapIssue[], titles: ReadonlyMap<stri
   }));
 }
 
+/** What the generation in progress has done so far (`GET …/roadmap-progress`). */
+interface Progress { readonly elapsedSeconds: number | null; readonly discarded: number; readonly reads: number; readonly issueCodes: readonly string[] }
+
+function elapsedWords(seconds: number): string {
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, '0')} s`;
+}
+
+/**
+ * The wait for a roadmap: what was asked, the draft being written, the checks it must pass, and each discarded draft said as it happens.
+ * A generation takes one to three minutes; a spinner alone left the learner unsure whether anything was moving.
+ */
+function RoadmapWait({ projectId, performances }: { projectId: string; performances: number }) {
+  // The server says how long the generation has run; the seconds between two readings are counted here.
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [sinceRead, setSinceRead] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const read = () => {
+      void fetch(`/api/projects/${projectId}/roadmap-progress`, { credentials: 'same-origin' })
+        .then((response) => (response.ok ? response.json() as Promise<Progress> : null))
+        .then((value) => { if (live && value) { setProgress(value); setSinceRead(0); } })
+        .catch(() => undefined);
+    };
+    read();
+    const poll = window.setInterval(read, 5_000);
+    const tick = window.setInterval(() => setSinceRead((seconds) => seconds + 1), 1_000);
+    return () => { live = false; window.clearInterval(poll); window.clearInterval(tick); };
+  }, [projectId]);
+  const elapsed = progress?.elapsedSeconds == null ? null : progress.elapsedSeconds + sinceRead;
+  const discarded = progress?.discarded ?? 0;
+  const reasons = (progress?.issueCodes ?? []).map((code) => ISSUE_TEXT[code]).filter((text): text is string => text !== undefined);
+  return <div className="roadmap-wait" data-testid={`roadmap-wait-${projectId}`}>
+    {/* The time ticks beside the status, not inside it: a live region that changes every second would be read aloud every second. */}
+    <div className="roadmap-wait-head">
+      <p className="setup-progress" role="status"><Spinner />Sto costruendo il percorso.</p>
+      {elapsed !== null && <span className="roadmap-wait-time" data-testid={`roadmap-wait-time-${projectId}`}>In corso da {elapsedWords(elapsed)}</span>}
+    </div>
+    <ol className="roadmap-wait-steps">
+      <li data-state="done">Richiesta accettata: {performances === 1 ? 'parto dalla prestazione confermata' : `parto dalle ${performances} prestazioni confermate`}.</li>
+      {(progress?.reads ?? 0) > 0 && <li data-state="done">Repository: {progress!.reads === 1 ? '1 lettura' : `${progress!.reads} letture`} per ancorare i concetti al codice.</li>}
+      <li data-state="now">Scrivo {discarded === 0 ? 'la bozza' : `la bozza ${discarded + 1}`}: concetti, obiettivi e prerequisiti.</li>
+      <li data-state="next">Controlli automatici: ogni prestazione coperta, nessun ciclo, obiettivi nel numero giusto.</li>
+      <li data-state="next">Poi tocca a te: leggi la proposta e approvala.</li>
+    </ol>
+    {discarded > 0 && <p className="roadmap-wait-note">
+      {discarded === 1 ? 'La prima bozza non ha superato i controlli' : `${discarded} bozze non hanno superato i controlli`}
+      {reasons.length > 0 && <> ({reasons.join('; ').toLowerCase()})</>}: la sto riscrivendo, non devi fare nulla.
+    </p>}
+    <p className="setup-meta">Di solito servono da uno a tre minuti. Puoi chiudere la pagina: il lavoro continua e la proposta ti aspetta qui.</p>
+  </div>;
+}
+
 export function RoadmapReview({ snapshot, client, onReload }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
   const [modification, setModification] = useState('');
   // The command in flight: its button shows the spinner, and every command waits for it.
@@ -141,8 +193,8 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
     <header className="card-header">
       <div className="card-heading">
         <h3><span className="setup-step-number" aria-hidden="true">2</span>Roadmap</h3>
-        {!roadmap && <p className="card-description">Genera il percorso sulla base dei risultati scelti.</p>}
-        {proposed && <p className="card-description">Controlla nodi e copertura, poi approva o chiedi una modifica.</p>}
+        {!roadmap && <p className="card-description">Il percorso: i concetti da imparare, in ordine, per arrivare alle prestazioni scelte.</p>}
+        {proposed && <p className="card-description">Controlla concetti e obiettivi, poi approva o chiedi una modifica.</p>}
       </div>
       <div className="card-actions">
         {!roadmap ? <Badge>Da generare</Badge>
@@ -152,7 +204,7 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
                 : <Badge tone="success" dot>Approvata</Badge>}
       </div>
     </header>
-    {roadmap?.status === 'pending' && <p className="setup-progress"><Spinner />Generazione in corso. Puoi disconnetterti: il lavoro continuerà.</p>}
+    {roadmap?.status === 'pending' && <RoadmapWait projectId={snapshot.projectId} performances={snapshot.performances?.confirmed.length ?? 0} />}
     {roadmap?.status === 'failed' && <p role="alert">{learnerError(roadmap.failure)}</p>}
     {roadmap && proposal && <>
       <p className="roadmap-summary">{approved ? 'Roadmap approvata' : 'Proposta da esaminare'}. Durata totale: {proposal.concepts.reduce((sum, node) => sum + node.estimatedMinutes, 0)} minuti.</p>
@@ -178,21 +230,35 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
       </li>)}</ul>
       {applied && <Callout tone="success">Copertura aggiornata dalla patch confermata (roadmap versione {applied.appliedRoadmapVersion}). Milestone e accessi già ottenuti restano invariati; i nuovi nodi partono senza evidenze ereditate.</Callout>}
     </>}
-    {!approved && <div className="roadmap-decide">
-      {proposed && <Field id={modificationId} label="Chiedi una modifica" count={modification.length} max={5000} hint="Facoltativa: descrivi che cosa cambiare e il Tutor propone una nuova versione.">
+    {proposed && <div className="roadmap-change">
+      <Field id={modificationId} label="Chiedi una modifica" count={modification.length} max={5000} hint="Facoltativa: descrivi che cosa cambiare e il Tutor propone una nuova versione.">
         <textarea id={modificationId} data-testid={`roadmap-modification-${snapshot.projectId}`} className="setup-textarea" maxLength={5000} value={modification}
           aria-describedby={fieldHintIds(modificationId, { hint: true })} onChange={(event) => setModification(event.target.value)} />
-      </Field>}
+      </Field>
       <div className="actions">
-        <button type="button" className={proposed ? undefined : 'primary'} data-testid={`roadmap-generate-${snapshot.projectId}`} disabled={busy !== null || !hasPerformances || roadmap?.status === 'pending'}
-          aria-busy={busy === 'generate'} onClick={() => void issue('generate')}>{proposed ? 'Richiedi modifica' : 'Genera roadmap'}</button>
-        {proposed && <button type="button" className="primary" data-testid={`roadmap-approve-${snapshot.projectId}`} disabled={busy !== null || blocking}
-          aria-busy={busy === 'approve'} onClick={() => void issue('approve')}><Icon name="check" />Approva roadmap</button>}
+        <button type="button" data-testid={`roadmap-generate-${snapshot.projectId}`} disabled={busy !== null || !hasPerformances}
+          aria-busy={busy === 'generate'} onClick={() => void issue('generate')}>Richiedi modifica</button>
       </div>
-      {!hasPerformances && <p className="setup-meta">Serve almeno una prestazione confermata per generare la roadmap.</p>}
-      {proposed && blocking && <p className="setup-meta">L’approvazione sarà possibile quando la proposta non avrà impedimenti: chiedi una modifica.</p>}
     </div>}
-    {pending && <div className="actions"><button type="button" data-testid={`roadmap-retry-${snapshot.projectId}`} disabled={busy !== null} onClick={() => void send(pending)}>Ripeti {pending.kind === 'approve' ? 'approvazione' : 'richiesta di generazione'} non confermata</button></div>}
-    <p className="setup-feedback" aria-live="polite">{feedback}</p>
+    {/* The decision stays in view while the learner reads a long proposal: the approval is the one primary action of the step. */}
+    <div className="roadmap-decide" data-sticky={proposed || undefined}>
+      <div className="actions">
+        {proposed && <>
+          <button type="button" className="primary" data-testid={`roadmap-approve-${snapshot.projectId}`} disabled={busy !== null || blocking}
+            aria-busy={busy === 'approve'} onClick={() => void issue('approve')}><Icon name="check" />Approva roadmap</button>
+          <button type="button" className="ghost" data-testid={`roadmap-change-${snapshot.projectId}`} onClick={() => {
+            const field = document.getElementById(modificationId);
+            field?.scrollIntoView({ block: 'center' });
+            field?.focus({ preventScroll: true });
+          }}>Voglio cambiare qualcosa</button>
+        </>}
+        {(!roadmap || roadmap.status === 'failed') && <button type="button" className="primary" data-testid={`roadmap-generate-${snapshot.projectId}`} disabled={busy !== null || !hasPerformances}
+          aria-busy={busy === 'generate'} onClick={() => void issue('generate')}>Genera roadmap</button>}
+        {pending && <button type="button" data-testid={`roadmap-retry-${snapshot.projectId}`} disabled={busy !== null} onClick={() => void send(pending)}>Ripeti {pending.kind === 'approve' ? 'approvazione' : 'richiesta di generazione'} non confermata</button>}
+        <p className="setup-feedback" aria-live="polite">{feedback}</p>
+      </div>
+      {!approved && !hasPerformances && <p className="setup-meta">Serve almeno una prestazione confermata per generare la roadmap.</p>}
+      {proposed && blocking && <p className="setup-meta">L’approvazione sarà possibile quando la proposta non avrà impedimenti: chiedi una modifica.</p>}
+    </div>
   </section>;
 }

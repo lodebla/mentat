@@ -86,9 +86,11 @@ test('HTTP/2 keeps administrator capabilities and project events usable across t
     await page.getByTestId('create-project').click();
     const receipt = await (await accepted).json() as { projectId: string };
     // The check reads the workspace of this project.
-    await expect(page.getByTestId(`project-workspace-${receipt.projectId}`)).toContainText('Pronto');
+    await expect(page.getByTestId(`project-workspace-${receipt.projectId}`)).toContainText('Da preparare');
+    // The second tab is on «Oggi»: it goes to the project's address, then reloads there.
+    await second.goto(`${base}/#project-${receipt.projectId}`);
     await second.reload();
-    await expect(second.getByTestId(`project-workspace-${receipt.projectId}`)).toContainText('Pronto');
+    await expect(second.getByTestId(`project-workspace-${receipt.projectId}`)).toContainText('Da preparare');
     await openTab(page, 'Sessioni');
     await openTab(second, 'Sessioni');
     await page.getByLabel('ID del nodo per Progetto HTTP2').fill('node-one');

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const prompt = 'Quale join conserva tutte le righe a sinistra?';
@@ -89,10 +90,9 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     const activeNodes = async () => (await client.getProject(projectId)).focus.sessions.filter((session) => session.status === 'active').map((session) => session.nodeId);
     const first = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const second = await page.context().newPage();
-    await page.reload();
-    await second.goto('/');
-    const tabs = [page, second];
-    for (const tab of tabs) await tab.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
+    await openOnlyProject(second);
+    await second.getByRole('button', { name: 'Apri conversazione' }).click();
     const chat1 = page.getByRole('region', { name: 'Conversazione di studio' });
     const chat2 = second.getByRole('region', { name: 'Conversazione di studio' });
     const chats = [chat1, chat2];
@@ -156,7 +156,7 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     // A tab that never heard of the change is refused by activation version: it says so and passes to the active session.
     const third = await page.context().newPage();
     await third.route(/\/events\?/, (route) => route.abort());
-    await third.goto('/');
+    await openOnlyProject(third);
     await third.getByRole('button', { name: 'Apri conversazione' }).click();
     await expect(third.getByText('Riprendiamo da dove eravamo.', { exact: true })).toBeVisible();
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'subquery', sessionId: (await client.getProject(projectId)).focus.sessions.find((session) => session.nodeId === 'subquery')!.sessionId });

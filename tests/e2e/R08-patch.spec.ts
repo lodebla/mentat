@@ -92,7 +92,10 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
     await expect(card.getByText('Proposta 2', { exact: false })).toBeVisible();
     await expect(card.getByText('Impedimento:', { exact: false })).toBeVisible();
     await expect(card.getByRole('button', { name: 'Conferma', exact: true })).toHaveCount(0);
+    // The reload opens the study again, with the proposal; from the project page the pending patch is one click away.
     await page.reload();
+    await expect(page.getByRole('region', { name: 'Proposta di patch' }).getByText('Proposta 2', { exact: false })).toBeVisible();
+    await page.getByRole('button', { name: 'Indietro al progetto' }).click();
     await page.getByRole('button', { name: /Patch in attesa — apri la proposta 2/ }).click();
     await expect(page.getByRole('region', { name: 'Proposta di patch' }).getByText('Proposta 2', { exact: false })).toBeVisible();
 });

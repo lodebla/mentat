@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const REVEAL = 'La replica resta indietro di circa 200 ms.';
@@ -94,6 +95,7 @@ async function openChat(page: Page): Promise<Locator> {
   await page.goto('/');
   const telemetry = page.getByTestId('telemetry-choice-submit');
   if (await telemetry.isVisible()) await telemetry.click();
+  await page.locator('[data-testid^="home-project-"]').click();
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   return page.getByRole('region', { name: 'Conversazione di studio' });
 }
@@ -141,8 +143,7 @@ test('hides the result until the choice, locks the choice across a second tab an
   if (stored?.type !== 'predict') throw new Error('The prediction block is missing.');
   const artifactId = stored.artifactId;
   await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId, choice: 1 })).rejects.toMatchObject({ status: 409 });
-  await page.reload();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   const reloaded = page.getByRole('region', { name: 'Conversazione di studio' }).getByRole('group', { name: question });
   await expect(reloaded.getByText('Previsione bloccata: hai scelto «Circa 200 ms».')).toBeVisible();
   await expect(reloaded.getByRole('radio', { name: options[1]! })).toBeChecked();
@@ -204,8 +205,7 @@ test('opens the interactive chart of the result after the choice and restores it
   await expect(slider).toHaveValue('5');
   expect((await saved).status()).toBe(200);
 
-  await page.reload();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   const reloaded = page.getByRole('region', { name: 'Conversazione di studio' }).getByRole('group', { name: question });
   await expect(reloaded.getByText('Previsione bloccata: hai scelto «Circa 200 ms».')).toBeVisible();
   await expect(reloaded.getByRole('slider', { name: /^carico/ })).toHaveValue('5');

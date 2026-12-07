@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { openTab } from '../../packages/testing/src/browser';
+import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 
 // FIXV03, the browser's findings of the V03 review: the plan offer follows a fact that makes a review possible (12), today's summary
 // stays after going back to studying (11), and the map never tries to resume a review session as a study session (10).
@@ -84,7 +84,7 @@ async function open(page: Page, baseURL: string | undefined): Promise<void> {
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
   // The panel reads the plan once the page is there: the fact that follows comes after this first reading.
   const planRead = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/review-plan');
-  await page.goto('/');
+  await openOnlyProject(page);
   await planRead;
 }
 

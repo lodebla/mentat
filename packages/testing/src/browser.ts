@@ -10,6 +10,41 @@ export async function openProject(page: Page, topic: string, tab?: string): Prom
   if (tab !== undefined) await openTab(page, tab);
 }
 
+/**
+ * Loads the home page and opens the account's only project from «I tuoi progetti». The home page is «Oggi» and shows no project: a page
+ * that needs the project open goes through here (or straight to `/#project-<id>`).
+ */
+export async function openOnlyProject(page: Page, home = '/'): Promise<void> {
+  await page.goto(home);
+  await page.locator('[data-testid^="home-project-"]').click();
+  await expect(page.locator('[data-testid^="project-workspace-"]')).toBeVisible();
+}
+
+/**
+ * Reloads the page and shows the study conversation of the account's only project. A reload keeps the view of the address: the study
+ * view comes back open; from the project page «Apri conversazione» opens it; from «Oggi» the project is opened first.
+ */
+export async function reloadConversation(page: Page): Promise<void> {
+  const hash = new URL(page.url()).hash;
+  await page.reload();
+  if (!hash.endsWith(':studio')) {
+    if (!hash.startsWith('#project-')) await page.locator('[data-testid^="home-project-"]').click();
+    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  }
+  await expect(page.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
+}
+
+/**
+ * A new project asks for its performance proposals by itself when its page opens. A spec that reads the project's sequence waits here
+ * until that work has ended (proposals arrived, or failed), so that its events are not counted as the spec's own.
+ */
+export async function proposalSettled(page: Page, projectId: string): Promise<void> {
+  await expect.poll(() => page.evaluate(async (id) => {
+    const project = await (await fetch(`/api/projects/${id}`)).json() as { performances?: { proposalStatus?: string } };
+    return project.performances?.proposalStatus === 'completed' || project.performances?.proposalStatus === 'failed';
+  }, projectId)).toBe(true);
+}
+
 /** Opens a tab of the project already shown and waits until it is selected; the tab lands in the address, so a reload keeps it. */
 export async function openTab(page: Page, tab: string): Promise<void> {
   const control = page.getByRole('tab', { name: tab, exact: true });

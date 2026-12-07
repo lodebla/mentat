@@ -3,6 +3,7 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { expect, test, type Locator } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const MESSAGE = 'Prima prova a prevedere.';
@@ -96,7 +97,7 @@ async function answerWrong(scope: Locator) {
 test('a prediction answering «Spiegami di nuovo questo» is chosen, locked and revealed in the pretest panel', async ({ page, baseURL }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
-  await page.goto('/');
+  await openOnlyProject(page);
   const pretest = page.getByRole('region', { name: 'Pretest' });
   // Two failed trials on the same target, in two runs, bring the offer before the third.
   await pretest.getByRole('button', { name: 'Inizia' }).click();

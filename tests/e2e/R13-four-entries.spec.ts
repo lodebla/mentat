@@ -3,7 +3,7 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
-import { openTab } from '../../packages/testing/src/browser';
+import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { administeredExerciseId } from '../../packages/testing/src/exercises';
 test.describe.configure({ mode: 'serial' });
@@ -94,7 +94,7 @@ test.afterAll(async () => {
 test.beforeEach(async ({ page, baseURL }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
-  await page.goto('/');
+  await openOnlyProject(page);
 });
 
 const snapshot = () => client.getProject(projectId);
@@ -141,7 +141,7 @@ test('«Parti da qui» apre lo studio sul nodo proposto quando lo conferma il fl
   sessions[start] = focus.activeSessionId!;
   await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
   await openTab(page, 'Sessioni');
-  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo ${start}.`);
+  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo «${titles[start]}».`);
 });
 
 test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilità, aprono subito lo studio e riprendono la sessione sospesa', async ({ page }) => {
@@ -160,7 +160,7 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   await expect(screen.getByRole('status').filter({ hasText: 'sospesa' })).toHaveText(`Sessione su ${titles[start]} sospesa: la ritrovi dal suo nodo.`);
   await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
   await openTab(page, 'Sessioni');
-  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText('Sessione attiva sul nodo windows.');
+  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText('Sessione attiva sul nodo «Finestre».');
   await openTab(page, 'Percorso');
 
   await nodeList(page).getByRole('button', { name: `${titles[other]}: disponibile` }).click();
@@ -220,7 +220,7 @@ test('«Prossimo nodo» con la prova aperta: «Non lo so» al cambio e segno dis
 test('dopo il ricaricamento lo snapshot mostra lo stesso nodo attivo e il segno sparisce alla ripresa', async ({ page }) => {
   const screen = screenOf(page);
   await openTab(page, 'Sessioni');
-  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo ${other}.`);
+  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo «${titles[other]}».`);
   await openTab(page, 'Percorso');
   await expect(nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` })).toBeVisible();
   await nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` }).click();
@@ -251,7 +251,7 @@ test('dopo «Torna all’esercizio» la richiesta di aprire lo studio cade: un c
   await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: other, sessionId: sessions[other]!, dontKnowExerciseId: openId });
   await expect.poll(activeNode).toBe(other);
   await openTab(page, 'Sessioni');
-  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo ${other}.`);
+  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo «${titles[other]}».`);
   await openTab(page, 'Percorso');
   await expect(screen).toHaveCount(0);
 });

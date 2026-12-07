@@ -3,6 +3,7 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { expect, test, type Locator } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const MESSAGE = 'Una sottoquery è una query dentro un’altra query.';
@@ -93,7 +94,7 @@ async function answerWrong(scope: Locator) {
 test('after two non-pass test-out trials the offer comes before the third, can be chosen without effects, and the planned trial is answered as usual', async ({ page, baseURL }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
-  await page.goto('/');
+  await openOnlyProject(page);
   await page.getByRole('list', { name: 'Nodi del percorso' }).getByRole('button', { name: /^Sottoquery:/ }).click();
   const testOut = page.getByRole('dialog').getByRole('region', { name: 'Test-out del nodo' });
   const offer = testOut.getByRole('button', { name: 'Spiegami di nuovo questo' });

@@ -1,14 +1,16 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { EndSessionRequest, ExerciseView, NextNodeRequest, ProjectSnapshot, ReviewPlanView, SessionClosure } from '@mentat/contract';
 import { layoutRoadmapMap, recommendedNextNodes } from '@mentat/engine';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
+import { screenTrail, workspaceHash, workspaceScreen, workspaceScreenUrl } from './workspace-nav';
 import { RoadmapPatchCard } from './roadmap-patch';
 import { TutorConversation, type AwayView } from './tutor-conversation';
 import { ExercisePanel } from './exercise-panel';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePreparationStatus } from './exercise-preparation-status';
+import { StudyPractice } from './study-practice';
 import { TestOutPanel } from './assessment-panels';
 import { ReturnPlanPrompt, useReturnPlanGate } from './return-plan';
 import { ConceptCodeRefs } from './concept-code-refs';
@@ -46,7 +48,8 @@ export function nodeState(projection: NodeProjection | undefined, totalTargets: 
     availability: projection?.availability === 'available' ? 'disponibile' : projection?.availability === 'available_relaxed'
       ? projection.isOpen ? 'aperto con riserva' : 'consigliabile con riserva' : 'non ancora raccomandato',
     mastery: (projection?.reconfirmTargetIds.length ?? 0) > 0 ? 'da riconfermare' : 'non disponibile', memory: 'non disponibile',
-    recommended: projection?.availability === 'available_relaxed' && !projection.isOpen,
+    // «Consigliato» is the engine's recommendation (standard or with reserve) of a node still to learn: the same nodes «Prossimo nodo» lists.
+    recommended: Boolean(projection?.recommendation) && projection?.progress !== 'learned',
     learnedTargets: projection?.learnedTargetCount ?? 0, totalTargets: projection?.targetCount ?? totalTargets,
   };
 }
@@ -64,6 +67,8 @@ export const AVAILABILITY_TONE: Record<NodeState['availability'], Tone> = {
 
 const stateTone = (value: string): Tone | undefined => value === 'consolidata' ? 'success' : value === 'da riconfermare' || value === 'da ripassare' ? 'warning' : undefined;
 
+const clampZoom = (value: number) => Math.min(1.6, Math.max(0.4, Math.round(value * 100) / 100));
+
 export function Graph({ proposal, selected, onSelect, states, compact, changes, outcomes }: { proposal: Proposal; selected: string; onSelect: (id: string) => void; states: Record<string, NodeState>; compact?: boolean; changes?: Record<string, string>; outcomes?: Record<string, number> }) {
   const graph = useMemo(() => layoutRoadmapMap(proposal.concepts), [proposal]);
   const [showHidden, setShowHidden] = useState(false);
@@ -71,19 +76,83 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const width = Math.max(300, ...graph.nodes.map((node) => node.row * 230 + 220));
   const height = Math.max(220, ...graph.nodes.map((node) => node.level * 240 + 220));
+  // The full map opens whole: the scale that fits the graph in its area, never above 1; the learner's own zoom replaces it.
+  // The reduced map beside the conversation keeps its size and stays centred on the node in study.
+  const [fit, setFit] = useState(1);
+  const [zoom, setZoom] = useState<number | null>(null);
+  const scale = compact ? 1 : zoom ?? fit;
+  const scaleNow = useRef(scale);
+  scaleNow.current = scale;
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element || compact) return;
+    const measure = () => { if (element.clientWidth > 0 && element.clientHeight > 0) setFit(clampZoom(Math.min(1, element.clientWidth / width, element.clientHeight / height))); };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [compact, width, height]);
+  const zoomBy = (factor: number) => setZoom(clampZoom(scaleNow.current * factor));
+  // Ctrl+wheel (and the pinch of a trackpad, which arrives as Ctrl+wheel) zooms the map instead of the page.
+  useEffect(() => {
+    const element = viewport.current;
+    if (!element || compact) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      setZoom(clampZoom(scaleNow.current * (event.deltaY < 0 ? 1.1 : 1 / 1.1)));
+    };
+    element.addEventListener('wheel', onWheel, { passive: false });
+    return () => element.removeEventListener('wheel', onWheel);
+  }, [compact]);
+  // Two fingers on the map zoom it; one drags it.
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ distance: number; scale: number } | null>(null);
+  const spread = () => { const [first, second] = [...pointers.current.values()]; return first && second ? Math.hypot(first.x - second.x, first.y - second.y) : 0; };
   useEffect(() => {
     const node = graph.nodes.find((item) => item.id === selected);
     const element = viewport.current;
-    if (node && element) { element.scrollLeft = node.row * 230 + 100 - element.clientWidth / 2; element.scrollTop = node.level * 240 + 90 - element.clientHeight / 2; }
-  }, [graph, selected]);
+    if (node && element) { element.scrollLeft = (node.row * 230 + 100) * scale - element.clientWidth / 2; element.scrollTop = (node.level * 240 + 90) * scale - element.clientHeight / 2; }
+  }, [graph, selected, scale]);
   const positions = new Map(graph.nodes.map((node) => [node.id, { x: node.row * 230 + 110, y: node.level * 240 + 100 }]));
   return <section className={compact ? 'roadmap-graph roadmap-graph-compact' : 'roadmap-graph'} aria-label={compact ? 'Mappa ridotta' : 'Mappa del percorso'}>
     <div className="roadmap-graph-bar">
       {!compact && <label className="roadmap-hidden-toggle"><input type="checkbox" className="switch" data-testid="roadmap-show-hidden-edges" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} /> Mostra archi nascosti</label>}
-      <p className="roadmap-graph-hint">Trascina la mappa per esplorare; usa Tab per scegliere un nodo.</p>
+      {!compact && <div className="roadmap-zoom" role="group" aria-label="Zoom della mappa">
+        <button type="button" className="icon-button" data-testid="roadmap-zoom-out" aria-label="Riduci la mappa" disabled={scale <= 0.4} onClick={() => zoomBy(1 / 1.25)}>−</button>
+        <button type="button" className="small" data-testid="roadmap-zoom-fit" aria-pressed={zoom === null} onClick={() => setZoom(null)}>Adatta</button>
+        <button type="button" className="icon-button" data-testid="roadmap-zoom-in" aria-label="Ingrandisci la mappa" disabled={scale >= 1.6} onClick={() => zoomBy(1.25)}><Icon name="plus" /></button>
+        <output className="roadmap-zoom-value" aria-label="Scala della mappa">{Math.round(scale * 100)}%</output>
+      </div>}
+      <p className="roadmap-graph-hint">Trascina la mappa per esplorare; usa Tab per scegliere un nodo{compact ? '' : ', + e − per lo zoom'}.</p>
     </div>
-    <div className="roadmap-viewport" data-testid={compact ? 'roadmap-mini-viewport' : 'roadmap-map-viewport'} ref={viewport} tabIndex={0} aria-label="Area navigabile della mappa" style={compact ? { maxHeight: height + 2 } : undefined} onKeyDown={(event) => { const offsets: Record<string, [number, number]> = { ArrowLeft: [-100, 0], ArrowRight: [100, 0], ArrowUp: [0, -100], ArrowDown: [0, 100] }; const offset = offsets[event.key]; if (offset && event.target === event.currentTarget) { event.preventDefault(); event.currentTarget.scrollBy(offset[0], offset[1]); } }} onPointerDown={(event) => { if (event.target !== event.currentTarget && !(event.target instanceof SVGElement)) return; drag.current = { x: event.clientX, y: event.clientY, left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop }; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={(event) => { if (drag.current) { event.currentTarget.scrollLeft = drag.current.left - event.clientX + drag.current.x; event.currentTarget.scrollTop = drag.current.top - event.clientY + drag.current.y; } }} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
-      <div style={{ position: 'relative', width, height }}>
+    <div className="roadmap-viewport" data-testid={compact ? 'roadmap-mini-viewport' : 'roadmap-map-viewport'} ref={viewport} tabIndex={0} aria-label="Area navigabile della mappa" style={compact ? { maxHeight: height + 2 } : undefined}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const offsets: Record<string, [number, number]> = { ArrowLeft: [-100, 0], ArrowRight: [100, 0], ArrowUp: [0, -100], ArrowDown: [0, 100] };
+        const offset = offsets[event.key];
+        if (offset) { event.preventDefault(); event.currentTarget.scrollBy(offset[0], offset[1]); }
+        else if (!compact && (event.key === '+' || event.key === '=')) { event.preventDefault(); zoomBy(1.25); }
+        else if (!compact && event.key === '-') { event.preventDefault(); zoomBy(1 / 1.25); }
+        else if (!compact && event.key === '0') { event.preventDefault(); setZoom(null); }
+      }}
+      onPointerDown={(event) => {
+        if (!compact && event.pointerType === 'touch') {
+          pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+          if (pointers.current.size === 2) { drag.current = null; pinch.current = { distance: spread(), scale: scaleNow.current }; return; }
+        }
+        if (event.target !== event.currentTarget && !(event.target instanceof SVGElement)) return;
+        drag.current = { x: event.clientX, y: event.clientY, left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={(event) => {
+        if (pointers.current.has(event.pointerId)) pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (pinch.current) { if (pinch.current.distance > 0) setZoom(clampZoom(pinch.current.scale * spread() / pinch.current.distance)); return; }
+        if (drag.current) { event.currentTarget.scrollLeft = drag.current.left - event.clientX + drag.current.x; event.currentTarget.scrollTop = drag.current.top - event.clientY + drag.current.y; }
+      }}
+      onPointerUp={(event) => { pointers.current.delete(event.pointerId); pinch.current = null; drag.current = null; }}
+      onPointerCancel={(event) => { pointers.current.delete(event.pointerId); pinch.current = null; drag.current = null; }}>
+      <div className="roadmap-canvas" style={{ position: 'relative', width, height, zoom: scale }}>
         <svg aria-hidden="true" width={width} height={height} style={{ position: 'absolute', inset: 0 }}>
           <defs><marker id={compact ? 'arrow-small' : 'arrow-full'} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="currentColor" /></marker></defs>
           {graph.edges.filter((edge) => showHidden || !edge.hidden).map((edge) => { const from = positions.get(edge.from)!; const to = positions.get(edge.to)!; return <line key={`${edge.from}-${edge.to}`} data-testid={edge.hidden ? 'hidden-edge' : 'edge'} x1={from.x} y1={from.y + 80} x2={to.x} y2={to.y - 80} stroke="currentColor" strokeWidth="1.25" strokeDasharray={edge.hidden ? '5 4' : undefined} markerEnd={`url(#${compact ? 'arrow-small' : 'arrow-full'})`} />; })}
@@ -235,6 +304,67 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
     todayRequested.current = false;
     onToday();
   }, [onToday, view]);
+  // The address names the view on screen (`:studio`, `:mappa`, `:nodo/<id>`). Every history entry this page adds carries the trail of the
+  // views open down to the project page, so the «Indietro» of the interface is the same step as the Back of the browser: going to a view
+  // already in the trail goes back in the history, a new view is one entry more.
+  const leaving = useRef(false);
+  const restoring = useRef(false);
+  const showScreen = (screen: string) => {
+    const nodeId = screen.startsWith('nodo/') ? decodeURIComponent(screen.slice(5)) : undefined;
+    // «Apri conversazione» opens the study also before a node is chosen: the address does the same.
+    if (screen === 'studio') { setOrigin('study'); setView('study'); return true; }
+    if (screen === 'mappa') { setView('map'); return true; }
+    if (nodeId !== undefined && proposal?.concepts.some((concept) => concept.id === nodeId)) { setSelected(nodeId); setView('detail'); return true; }
+    nextCommand.current = undefined;
+    studyOutcome.current = undefined;
+    setView('project');
+    return false;
+  };
+  const show = useRef(showScreen);
+  show.current = showScreen;
+  const hasProposal = proposal !== undefined;
+  useEffect(() => {
+    if (!hasProposal) return;
+    // A reload, or a link to a view: the address is read once and the view it names opens. A link has no project page under it in the
+    // history: it is put there, so that Back from the view is the project and not the page before the link.
+    const screen = workspaceScreen(snapshot.projectId);
+    if (!screen) return;
+    if (!show.current(screen)) { window.history.replaceState({ mentatTrail: [] }, '', workspaceScreenUrl(snapshot.projectId, '')); return; }
+    if (screenTrail().length === 0) {
+      window.history.replaceState({ mentatTrail: [] }, '', workspaceScreenUrl(snapshot.projectId, ''));
+      window.history.pushState({ mentatTrail: [screen] }, '', workspaceScreenUrl(snapshot.projectId, screen));
+    }
+    restoring.current = true;
+  }, [hasProposal, snapshot.projectId]);
+  useEffect(() => {
+    const onPop = () => {
+      leaving.current = false;
+      const base = workspaceHash(snapshot.projectId);
+      if (window.location.hash !== base && !window.location.hash.startsWith(`${base}:`)) return;
+      const screen = workspaceScreen(snapshot.projectId);
+      if (!show.current(screen) && screen) window.history.replaceState({ mentatTrail: [] }, '', workspaceScreenUrl(snapshot.projectId, ''));
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [snapshot.projectId]);
+  // The views of a flow in progress (the next node, the closing of a session, a resumed review) have no address of their own.
+  const screenOnView = view === 'study' ? 'studio' : view === 'map' ? 'mappa' : view === 'detail' ? `nodo/${encodeURIComponent(selected)}` : view === 'project' ? '' : undefined;
+  useEffect(() => {
+    if (!hasProposal || screenOnView === undefined || leaving.current) return;
+    if (restoring.current) { restoring.current = false; return; }
+    const base = workspaceHash(snapshot.projectId);
+    if (window.location.hash !== base && !window.location.hash.startsWith(`${base}:`)) return;
+    const current = workspaceScreen(snapshot.projectId);
+    if (screenOnView === current) return;
+    const trail = screenTrail();
+    const back = screenOnView === '' ? trail.length : trail.includes(screenOnView) ? trail.length - 1 - trail.lastIndexOf(screenOnView) : 0;
+    if (back > 0) { leaving.current = true; window.history.go(-back); return; }
+    const url = workspaceScreenUrl(snapshot.projectId, screenOnView);
+    if (screenOnView === '') window.history.replaceState({ mentatTrail: [] }, '', url);
+    // The detail of a node leads to its study: the study takes the detail's place, and Back from the study is the page before both.
+    else if (screenOnView === 'studio' && current.startsWith('nodo/') && trail.length > 0) window.history.replaceState({ mentatTrail: [...trail.slice(0, -1), screenOnView] }, '', url);
+    else window.history.pushState({ mentatTrail: [...trail, screenOnView] }, '', url);
+  }, [hasProposal, screenOnView, snapshot.projectId]);
   if (!proposal) return null;
   const preview = snapshot.roadmapPatch?.status === 'proposed' ? snapshot.roadmapPatch.preview : null;
   const changes: Record<string, string> = {};
@@ -376,16 +506,8 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
     <button type="button" className="ghost" data-testid={`resume-evaluation-${exercise.exerciseId}`} onClick={() => openResume(exercise.exerciseId, back)}>Riprendi la valutazione: {exercise.item?.prompt ?? exercise.exerciseId}</button>
   </li>)}</ul>;
   const activeState = active ? states[active] : undefined;
-  // The verifications of the active node's goals (the level of each goal's latest preparation): the ones being prepared are said in one line,
-  // each unavailable one is named with its goal and keeps its own retry, as ExercisePreparationStatus shows it.
-  const checkLevels = proposal.targets.filter((target) => target.conceptId === active).flatMap((target) => {
-    const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => entry.targetId === target.id);
-    const latest = preparations.at(-1);
-    if (!latest) return [];
-    const pending = preparations.some((entry) => entry.level === latest.level && entry.status === 'pending');
-    return pending || latest.status === 'failed' || latest.status === 'hold' ? [{ targetId: target.id, statement: target.statement, level: latest.level, pending }] : [];
-  });
-  const pendingChecks = checkLevels.filter((check) => check.pending).length;
+  // An exercise still to answer in the session on screen: no other one starts beside it.
+  const exerciseOpen = (snapshot.exercises ?? []).some((exercise) => (!exercise.sessionId || exercise.sessionId === activeSessionId) && exercise.phase !== 'evaluated' && exercise.phase !== 'error');
   const backButton = (testId: string, onClick: () => void, label = 'Indietro') => <button type="button" className="ghost roadmap-back" data-testid={testId} onClick={onClick}><Icon name="arrowLeft" />{label}</button>;
   return <>
     {leaveToEnd && <LeaveExerciseDialog ending busy={nextStatus.busy}
@@ -470,14 +592,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
         </section><aside className="roadmap-mini"><Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); openMap('study'); }} states={states} changes={changes} outcomes={marks} compact /></aside>
         {/* Beside the conversation on desktop (under the reduced map), after it on a phone: the verification state and the patch proposal. */}
         <div className="roadmap-study-side">
-          {checkLevels.length > 0 && <div className="study-side-card study-checks">
-            <h3><Icon name="target" />Mettiti alla prova</h3>
-            {pendingChecks > 0 && <p role="status">{pendingChecks === 1 ? 'Preparazione della verifica in corso. Puoi continuare con la chat.' : `Preparazione della verifica in corso per ${pendingChecks} obiettivi. Puoi continuare con la chat.`}</p>}
-            {checkLevels.filter((check) => !check.pending).map(({ targetId, statement, level }) => <div key={targetId} className="study-check">
-              <p className="study-check-target"><Icon name="target" />{statement}</p>
-              <ExercisePreparationStatus snapshot={snapshot} targetId={targetId} level={level} client={client} onReload={onReload} />
-            </div>)}
-          </div>}
+          <StudyPractice snapshot={snapshot} conceptId={active} client={client} onReload={onReload} disabled={away !== null || exerciseOpen} />
           <RoadmapPatchCard snapshot={snapshot} client={client} onReload={onReload} />
         </div></div>
       </div>}
@@ -553,7 +668,8 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
           <ConceptCodeRefs codeRefs={node.codeRefs} projectId={snapshot.projectId} />
           {nodeResumable.length > 0 && <section className="node-section"><h4>Valutazioni da riprendere</h4>{resumeList(nodeResumable, 'detail')}</section>}
           {activeNode && <section className="node-section node-checks">
-            <h4>Mettiti alla prova</h4>
+            <h4>Lo sai già? Dimostralo e salta</h4>
+            <p className="node-checks-lede">Una verifica senza spiegazioni, fuori dalla sessione di studio: se la superi, l’obiettivo risulta appreso. Per esercitarti mentre studi usa «Mettiti alla prova» nella conversazione.</p>
             <TestOutPanel snapshot={snapshot} conceptId={node.id} provisionals={provisionals} client={client} onReload={onReload} />
             {proposal.targets.filter((target) => target.conceptId === node.id).map((target) => <div className="node-check" key={target.id}>
               <button type="button" data-testid={`verify-target-${target.id}`} disabled={choice.busy} aria-busy={choice.busy && verifying === target.id} onClick={() => {

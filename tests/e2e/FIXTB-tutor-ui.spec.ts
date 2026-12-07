@@ -1,6 +1,7 @@
 // FIXTB: browser regressions of the Tutor review (tutor-B findings 8, 9, 10): concurrent failed sends keep every message,
 // quick step navigation is not moved back by the echo of an older step, and steps/compare blocks carry the «checked» note.
 import { expect, test, type Cookie, type Route } from '@playwright/test';
+import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { artifactAnswer, countStreamFacts, explainAnswer, factCount, openStudy, startProvider, type StudyProvider } from './support/fixtb-study';
 
 const checkedNote = 'Controllato che funzioni, non che sia corretto';
@@ -45,7 +46,7 @@ test('keeps the step of two quick presses when the echo of the first one arrives
     await context.addCookies(signedIn);
     const page = await context.newPage();
     await countStreamFacts(page);
-    await page.goto('/');
+    await openOnlyProject(page);
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     const block = chat.getByRole('figure', { name: 'Spiegazione a passi' });
@@ -71,8 +72,7 @@ test('keeps the step of two quick presses when the echo of the first one arrives
     await held[1]!.continue();
     await page.unroute('**/commands/record_artifact_interaction');
     await expect(block.getByText('Passo 3 di 3')).toBeVisible();
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await expect(page.getByRole('region', { name: 'Conversazione di studio' }).getByRole('figure', { name: 'Spiegazione a passi' }).getByText('Passo 3 di 3')).toBeVisible();
   } finally {
     await context.close();
@@ -85,7 +85,7 @@ test('keeps every message when two concurrent sends fail, each with its own comm
   try {
     await context.addCookies(signedIn);
     const page = await context.newPage();
-    await page.goto('/');
+    await openOnlyProject(page);
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     const held: { route: Route; commandId: string; text: string }[] = [];

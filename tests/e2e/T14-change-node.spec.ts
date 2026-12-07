@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { openTab } from '../../packages/testing/src/browser';
+import { openTab, reloadConversation } from '../../packages/testing/src/browser';
 
 const prompt = 'Quale join conserva tutte le righe a sinistra?';
 const itemFor = (itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt,
@@ -80,8 +80,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
     await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.level === 1 && entry.status === 'admitted'), { timeout: 60_000 }).toBe(true);
     // Opening the conversation starts the Tutor, which introduces an exercise nobody has answered.
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     const panel = page.getByTestId('exercise-panel');
     await expect(panel.getByText(prompt)).toBeVisible();
     const exerciseId = (await client.getProject(projectId)).exercises![0]!.exerciseId;

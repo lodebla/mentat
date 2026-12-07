@@ -2,6 +2,7 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
 
@@ -78,7 +79,7 @@ test.afterAll(async () => {
 test('shows the cited lines of a visual inside a step of a steps block, and keeps them after a reload', async ({ page }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: environment.baseUrl! }]);
-  await page.goto(environment.baseUrl!);
+  await openOnlyProject(page, environment.baseUrl!);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   const chat = page.getByRole('region', { name: 'Conversazione di studio' });
   const block = chat.getByRole('group', { name: 'Passo 1 di 2' });
@@ -93,7 +94,6 @@ test('shows the cited lines of a visual inside a step of a steps block, and keep
   const citations = block.getByRole('region', { name: 'Citazioni dalla copia' });
   await expect(citations).toBeVisible();
   await expect(citations.getByRole('listitem')).toHaveText(['il ritardo vale ms * 3']);
-  await page.reload();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   await expect(chat.getByRole('group', { name: 'Passo 1 di 2' }).getByRole('region', { name: 'Citazioni dalla copia' })).toBeVisible();
 });

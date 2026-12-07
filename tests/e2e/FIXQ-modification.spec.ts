@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 import { newCommandId } from '../../packages/sdk/src/index';
 
 test('roadmap modifications reach the provider with one and two tabs and explain HTTP/1 saturation', async ({ page }) => {
@@ -84,7 +85,7 @@ test('roadmap modifications reach the provider with one and two tabs and explain
     await expect(review.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled({ timeout: 30_000 });
 
     const mirror = await page.context().newPage();
-    await mirror.goto('/');
+    await openOnlyProject(mirror);
     const mirrorReview = mirror.getByRole('region', { name: 'Roadmap per SQL' });
     await expect(mirrorReview.getByRole('strong').filter({ hasText: /^Join SQL$/ })).toBeVisible();
     await mirrorReview.getByLabel('Chiedi una modifica').fill('Aggiungi esercizi');

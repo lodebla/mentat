@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const answer = 'Conserva le righe di sinistra anche senza corrispondenza, usando NULL a destra.';
@@ -96,8 +97,7 @@ test('an L3 open answer gets a reviewer outcome, with original text and didactic
     const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
     return preparations.some((entry) => entry.status === 'admitted' && entry.itemId === item.itemId) ? 'admitted' : JSON.stringify(preparations.map(({ status, level, failure }) => ({ status, level, failure })));
   }, { timeout: 30_000 }).toBe('admitted');
-  await page.reload();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   await expect(page.getByText('Ragioniamo sulle join.')).toBeVisible();
   await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 3 });
   const panel = page.getByTestId('exercise-panel');

@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 test.describe.configure({ mode: 'serial' });
 
@@ -76,12 +77,12 @@ test.afterAll(async () => {
 test.beforeEach(async ({ page, baseURL }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
-  await page.goto('/');
+  await openOnlyProject(page);
 });
 
 test('another tab follows the pretest choices and its interruption without a reload', async ({ page }) => {
   const other = await page.context().newPage();
-  await other.goto('/');
+  await openOnlyProject(other);
   const pretest = page.getByRole('region', { name: 'Pretest' });
   const otherPretest = other.getByRole('region', { name: 'Pretest' });
   await expect(pretest.getByRole('button', { name: 'Salta, scelgo io' })).toBeVisible();

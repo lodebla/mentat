@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const item = { itemId: 'browser-e08', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: 'Quali join conservano righe senza corrispondenza?', options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'full', text: 'FULL OUTER JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 45, version: 1, status: 'draft' };
@@ -64,8 +65,7 @@ test('selecting every option with two correct and one wrong gives partial and a 
       const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
       return preparations.some((entry) => entry.status === 'admitted' && entry.itemId === item.itemId) ? 'admitted' : JSON.stringify(preparations.map(({ status, level, failure }) => ({ status, level, failure })));
     }, { timeout: 30_000 }).toBe('admitted');
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await expect(page.getByText('Parliamo delle join.')).toBeVisible();
     await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     const panel = page.getByTestId('exercise-panel');

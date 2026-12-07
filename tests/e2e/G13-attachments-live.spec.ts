@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test, type Cookie, type Page } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 
 let performanceId = '';
 let signedIn: Cookie[] | undefined;
@@ -104,7 +105,7 @@ test('lists a confirmed upload in «Allegati» at once, in the sending tab and i
 
   const other = await page.context().newPage();
   await withoutExerciseEvents(other);
-  await other.goto('/');
+  await openOnlyProject(other);
   await other.getByRole('button', { name: 'Apri conversazione' }).click();
   const otherChat = other.getByRole('region', { name: 'Conversazione di studio' });
   await expect(otherChat.getByRole('region', { name: 'Allegati' }).getByText('Nessun allegato in questo progetto.')).toBeVisible();
@@ -131,7 +132,7 @@ test('retries a failed message with the file selected now: the same bytes keep t
     if (sent.length <= 2) await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'unavailable', message: 'Temporarily unavailable.' }) });
     else await route.continue();
   });
-  await page.goto('/');
+  await openOnlyProject(page);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   const chat = page.getByRole('region', { name: 'Conversazione di studio' });
   const picker = chat.getByLabel('Allega file di testo');

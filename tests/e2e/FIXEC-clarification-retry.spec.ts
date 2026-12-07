@@ -79,6 +79,7 @@ test('a clarification retried after a lost HTTP receipt replays the same command
   await page.goto('/');
   const telemetry = page.getByTestId('telemetry-choice-submit');
   if (await telemetry.isVisible()) await telemetry.click();
+  await page.locator('[data-testid^="home-project-"]').click();
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   await expect(page.getByText(`Domanda del Tutor numero ${tutorAsks}.`)).toBeVisible();
   const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });

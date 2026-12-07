@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 test.describe.configure({ mode: 'serial' });
 
@@ -77,7 +78,7 @@ test.afterAll(async () => {
 test.beforeEach(async ({ page, baseURL }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
-  await page.goto('/');
+  await openOnlyProject(page);
   await page.getByRole('button', { name: 'Sottoquery: non ancora raccomandato', exact: true }).click();
 });
 
@@ -89,7 +90,8 @@ test('missing test-out fails visibly without a session or synthetic outcome and 
   expect((await client.getProject(projectId)).focus.sessions).toEqual([]);
   expect((await client.getProject(projectId)).exercises ?? []).toEqual([]);
   await page.reload();
-  await page.getByRole('button', { name: 'Sottoquery: non ancora raccomandato', exact: true }).click();
+  // The node's detail has its address: the reload opens it again, with the failed preparation still there.
+  await expect(page.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Prepara un nuovo esercizio', exact: true })).toBeVisible();
 });
 

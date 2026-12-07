@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const prompt = 'Quale join conserva le righe a sinistra?';
@@ -76,18 +77,16 @@ test('«Termina sessione» dal menu ⋯ chiede la scelta sull’esercizio aperto
     await expect.poll(async () => (await snapshot()).exercisePreparations?.some((entry) => entry.targetId === 'joins-target' && entry.level === 1 && entry.status === 'admitted'), { timeout: 60_000 }).toBe(true);
     const { refs: { sessionId } } = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
 
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await expect.poll(async () => (await snapshot()).conversation?.entries.some(({ text }) => text === question) ?? false, { timeout: 30_000 }).toBe(true);
     await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'joins-target', level: 1 });
     await expect.poll(async () => (await snapshot()).exercises?.[0]?.phase).toBe('awaiting_answer');
     const exerciseId = (await snapshot()).exercises![0]!.exerciseId;
 
     // Closing the tab or reloading the app ends nothing: the session stays active and has no closure fact.
-    await page.reload();
+    await reloadConversation(page);
     expect((await snapshot()).focus.activeSessionId).toBe(sessionId);
     expect(await endedFacts()).toHaveLength(0);
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
     const screen = page.getByRole('dialog', { name: 'Vista del percorso' });
     await expect(screen.getByText(prompt, { exact: true })).toBeVisible();
 

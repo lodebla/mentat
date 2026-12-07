@@ -289,7 +289,9 @@ function selectionRecordView(decision: Record<string, unknown>): ExerciseSelecti
 }
 
 export async function buildExerciseView(client: Queryable, exerciseId: string): Promise<JsonObject | null> {
-  const found = await client.query<AdministrationRow>('SELECT * FROM exercise_administrations WHERE id = $1', [exerciseId]);
+  const found = await client.query<AdministrationRow & { administered_seq: string | number | null }>(
+    `SELECT a.*, (SELECT min(e.seq) FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text) AS administered_seq
+     FROM exercise_administrations a WHERE a.id = $1`, [exerciseId]);
   const row = found.rows[0];
   if (!row) return null;
   const clarifications = await clarificationViews(client, row.id);
@@ -300,6 +302,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     targetId: row.target_id,
     targetRevision: row.target_revision,
     version: row.version,
+    ...(row.administered_seq === null ? {} : { administeredSeq: Number(row.administered_seq) }),
     item: learnerItem(row.item as ExerciseItem),
     ...(clarifications.length > 0 ? { clarifications } : {}),
     ...(row.selection_decision?.notes?.includes('difficulty_band_unavailable') ? { difficultyNotice: 'band_unavailable' } : {}),

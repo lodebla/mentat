@@ -2,6 +2,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 
 let performanceId = '';
 const provider = createServer((request, response) => {
@@ -81,7 +82,7 @@ test('confirms the whole patch once from the main card and shows the removed nod
   expect((await roadmap()).roadmap.version).toBe(approvedVersion);
   // A second tab on the same project, kept open without reloads, follows the confirmed facts over SSE.
   const other = await page.context().newPage();
-  await other.goto('/');
+  await openOnlyProject(other);
   const otherNodes = other.getByRole('list', { name: 'Nodi del percorso' });
   await expect(otherNodes.getByRole('button', { name: /^Vecchio nodo:/ })).toBeVisible();
   // Only the confirmed fact may realign it: snapshot reads from this tab are refused from now on.

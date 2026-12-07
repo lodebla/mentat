@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { openTab } from '../../packages/testing/src/browser';
+import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 
 // V05: «Spiegami di nuovo questo» inside a review. After two non-pass outcomes on the planned target and level the offer stands before
 // the third trial, never beside an open one; choosing it reuses the conversation (the Tutor explains, nothing is graded); «Prossimo
@@ -109,7 +109,7 @@ test('offers «Spiegami di nuovo questo» before the third review trial, never b
     const evaluated = async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length;
     expect(await evaluated()).toBe(3);
 
-    await page.reload();
+    await openOnlyProject(page);
     await openTab(page, 'Ripasso');
     const review = page.getByRole('region', { name: 'Review di SQL aiuto' });
     const offer = review.getByRole('button', { name: 'Spiegami di nuovo questo' });

@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { openTab } from '../../packages/testing/src/browser';
+import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 
 // V03: the review of today in the browser. The plan proposes the due recall targets of the project; «Inizia la review» opens one review
 // session that a second tab follows; the header shows only «Review · N di M · circa X min», the reduced map marks the current concept,
@@ -110,10 +110,10 @@ test('starts today’s review from the plan, follows it to «Review di oggi fatt
     const plan = await client.getReviewPlan();
     expect(plan.projects.map(({ projectId: id, items }) => [id, items.map(({ targetId }) => targetId)])).toEqual([[projectId, ['t1', 't2']]]);
 
-    await page.reload();
+    await openOnlyProject(page);
     await openTab(page, 'Ripasso');
     const other = await context.newPage();
-    await other.goto('/');
+    await openOnlyProject(other);
     await openTab(other, 'Ripasso');
     const review = page.getByRole('region', { name: 'Review di SQL ripasso' });
     const otherReview = other.getByRole('region', { name: 'Review di SQL ripasso' });

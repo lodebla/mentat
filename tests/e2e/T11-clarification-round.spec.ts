@@ -3,6 +3,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const open = {
@@ -84,6 +85,7 @@ test('each press shows one explanation, refuses a forbidden action silently, rep
   await page.goto('/');
   const telemetry = page.getByTestId('telemetry-choice-submit');
   if (await telemetry.isVisible()) await telemetry.click();
+  await page.locator('[data-testid^="home-project-"]').click();
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   await expect(page.getByText(`Domanda del Tutor numero ${tutorAsks}.`)).toBeVisible();
   const bar = page.getByLabel('Messaggio al Tutor');
@@ -113,8 +115,7 @@ test('each press shows one explanation, refuses a forbidden action silently, rep
   expect((await client.getProject(projectId)).exercises).toHaveLength(1);
 
   // After a reload the exercise is still the same one with its three rounds, and the bar is still off.
-  await page.reload();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   await expect(page.getByTestId('exercise-panel').getByTestId('exercise-clarification-3')).toContainText('Chiarimento numero 3');
   await expect(page.getByLabel('Messaggio al Tutor')).toHaveCount(0);
 });

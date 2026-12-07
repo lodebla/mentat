@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 
 test('moves a slider and a menu with the keyboard, recomputes the chart in the browser without calling the model, and restores the values after a reload', async ({ page }, testInfo) => {
   let performanceId = '';
@@ -142,8 +143,7 @@ test('moves a slider and a menu with the keyboard, recomputes the chart in the b
     await page.screenshot({ path: testInfo.outputPath('T08-desktop.png'), fullPage: true });
 
     // The values come back from the latest ArtifactEvent after a reload, without new calls to the generator.
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     const reloaded = page.getByRole('region', { name: 'Conversazione di studio' }).getByRole('figure', { name: chart.semanticSummary });
     await expect(reloaded.getByRole('slider', { name: /^carico/ })).toHaveValue('5');
     await expect(reloaded.getByRole('combobox', { name: 'modo' })).toHaveValue('1');

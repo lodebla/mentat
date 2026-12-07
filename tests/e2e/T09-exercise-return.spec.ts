@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const prompt = 'Quale join conserva tutte le righe a sinistra?';
@@ -81,8 +82,7 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
     await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.level === 1 && entry.status === 'admitted'), { timeout: 60_000 }).toBe(true);
     // Opening the conversation starts the Tutor; its first answer is held at the provider.
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await expect.poll(() => tutorBodies.length).toBe(1);
 
     const composer = page.getByLabel('Messaggio al Tutor');
@@ -97,8 +97,7 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
     await expect(panel.getByText(prompt)).toBeVisible();
     await expect(page.getByLabel('Messaggio al Tutor')).toHaveCount(0);
     await expect(chat.getByText('arriverà dopo l’esercizio', { exact: true })).toBeVisible();
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await expect(chat.getByText('arriverà dopo l’esercizio', { exact: true })).toBeVisible();
     expect(tutorBodies).toHaveLength(1);
 

@@ -162,7 +162,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByRole('status').filter({ hasText: 'Progetto creato: Progetto Playwright.' })).toContainText('Progetto creato: Progetto Playwright.');
     // The checks read the workspace of this project: its header (status) and the initial conversation (goals).
     const workspace = page.getByTestId(`project-workspace-${receipt.projectId}`);
-    await expect(workspace).toContainText('Pronto');
+    await expect(workspace).toContainText('Da preparare');
     await expect(workspace).toContainText('Come un log replicato resta coerente.');
     await expect(workspace).toContainText('Diagnosticare uno split brain.');
     const movedRepositoryUrl = 'https://new-host.example.test/group/repository.git';
@@ -218,8 +218,10 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await page.unroute(`**/api/projects/${receipt.projectId}/commands/import_repository`);
     await mirrorPage.bringToFront();
     await mirrorPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    // The second tab is on «Oggi», where the new project is a row of «I tuoi progetti»: it opens from there.
+    await mirrorPage.getByTestId(`home-project-${receipt.projectId}`).click();
     const mirrorWorkspace = mirrorPage.getByTestId(`project-workspace-${receipt.projectId}`);
-    await expect(mirrorWorkspace).toContainText('Pronto');
+    await expect(mirrorWorkspace).toContainText('Da preparare');
     await expect(mirrorWorkspace).toContainText('Come un log replicato resta coerente.');
     await expect(mirrorWorkspace).toContainText('Diagnosticare uno split brain.');
     await openTab(mirrorPage, 'Sessioni');
@@ -377,6 +379,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await page.unroute('**/api/events?**');
 
     await page.bringToFront();
+    // A second project starts from «Nuovo progetto»: the composer is on «Oggi», not on a project's page.
+    await page.getByTestId('nav-new-project').click();
     await page.getByLabel('Argomento').fill('Progetto in conflitto');
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Una risposta diversa non va applicata.');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Verificare che esista un solo progetto.');
@@ -399,8 +403,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     const reused = await reusedResponse;
     expect(reused.status()).toBe(409);
     expect(await reused.json()).toMatchObject({ error: 'command_id_reused' });
-    await expect(page.locator('[data-testid^="project-focus-"]')).toHaveCount(1);
-    // Only one project is shown at a time: the sidebar lists every project of the account.
+    // «Oggi» and the sidebar list every project of the account: still one.
+    await expect(page.locator('[data-testid^="home-project-"]')).toHaveCount(1);
     await expect(page.getByRole('navigation', { name: 'Navigazione principale' }).locator('a[href^="/#project-"]')).toHaveCount(1);
     await page.unroute('**/api/projects');
     await mirrorPage.close();
@@ -583,6 +587,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     const createProjectResponse = learnerPage.waitForResponse((response) =>
       new URL(response.url()).pathname === '/api/projects' && response.request().method() === 'POST',
     );
+    await learnerPage.getByTestId('nav-new-project').click();
     await learnerPage.getByLabel('Argomento').fill('Tester panel project');
     await learnerPage.getByLabel('Cosa ti aspetti di sapere?').fill('How the tester panel remains owner-only.');
     await learnerPage.getByLabel('Cosa ti aspetti di saper fare?').fill('Read the active owner-only view.');

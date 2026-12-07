@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { answerReturnPlanForNewAccounts, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
 
@@ -99,7 +100,7 @@ test.afterAll(async () => {
 test('«Dove succede?» offers verified function, file and folder options and the code corrects the choice', async ({ page }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: environment.baseUrl! }]);
-  await page.goto(environment.baseUrl!);
+  await openOnlyProject(page, environment.baseUrl!);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   await expect(page.getByText('Esploriamo il codice.')).toBeVisible();
   await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });

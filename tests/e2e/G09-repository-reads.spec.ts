@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { answerReturnPlanForNewAccounts, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
 
@@ -81,7 +82,7 @@ test.afterAll(async () => {
 test('shows a repository read live, then compacts it into a persistent expandable summary', async ({ page }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: environment.baseUrl! }]);
-  await page.goto(environment.baseUrl!);
+  await openOnlyProject(page, environment.baseUrl!);
   const starting = page.waitForResponse((response) => response.url().endsWith('/commands/start_tutor'));
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   expect(await (await starting).json()).toMatchObject({ status: 'accepted' });
@@ -96,7 +97,7 @@ test('shows a repository read live, then compacts it into a persistent expandabl
   await expect(chat.getByText('src/replica.ts', { exact: true })).toBeHidden();
   await summary.click(); await expect(chat.getByText('src/replica.ts', { exact: true })).toBeVisible();
   await summary.click(); await expect(chat.getByText('src/replica.ts', { exact: true })).toBeHidden();
-  await page.reload(); await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   await expect(chat.locator('summary', { hasText: 'Ha letto 1 fonte' })).toBeVisible();
   await chat.locator('summary', { hasText: 'Ha letto 1 fonte' }).click();
   await expect(chat.getByText('src/replica.ts', { exact: true })).toBeVisible();
@@ -105,7 +106,7 @@ test('shows a repository read live, then compacts it into a persistent expandabl
 test('shows the code the roadmap ties to a concept, in the roadmap and in the node detail, and nothing for a concept without any', async ({ page }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: environment.baseUrl! }]);
-  await page.goto(environment.baseUrl!);
+  await openOnlyProject(page, environment.baseUrl!);
   const roadmap = page.getByRole('region', { name: 'Roadmap per Copia Replica' });
   const references = roadmap.getByRole('region', { name: 'Riferimenti al codice' });
   await expect(references).toHaveCount(1);

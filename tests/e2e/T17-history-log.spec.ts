@@ -1,6 +1,7 @@
 // T17: the conversation log is paginated by cursor, and an open question offers «Rispondi», which cites it above the composer.
 // Each step waits for the server fact first (the API snapshot) and then looks at the page.
 import { expect, test, type Cookie } from '@playwright/test';
+import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openStudy, startProvider, type ProviderAnswer, type StudyProvider } from './support/fixtb-study';
 
@@ -50,8 +51,7 @@ test('pages the log by cursor: the latest entries first, the older ones on reque
   expect(older.olderCursor).toBeUndefined();
 
   // A conversation opened afresh shows the latest page only.
-  await page.reload();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   await expect(chat.getByText(`Risposta ${MESSAGES}`, { exact: true })).toBeVisible();
   await expect(chat.getByText(FIRST_QUESTION, { exact: true })).toHaveCount(0);
   await chat.getByRole('button', { name: 'Mostra messaggi precedenti' }).click();
@@ -91,7 +91,7 @@ test('an open question offers «Rispondi», which cites it in the composer, and 
   try {
     await context.addCookies(signedIn);
     const page = await context.newPage();
-    await page.goto('/');
+    await openOnlyProject(page);
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     await expect(chat.getByText('domanda aperta')).toHaveCount(1);
@@ -140,7 +140,7 @@ test('an open question loaded from an older page closes when it is answered else
   try {
     await context.addCookies(signedIn);
     const page = await context.newPage();
-    await page.goto('/');
+    await openOnlyProject(page);
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     const entries = chat.locator('.tutor-entry');

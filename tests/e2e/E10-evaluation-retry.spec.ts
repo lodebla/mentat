@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { openTab } from '../../packages/testing/src/browser';
+import { openTab, reloadConversation } from '../../packages/testing/src/browser';
 
 const answer = 'Conserva le righe di sinistra anche senza corrispondenza, usando NULL a destra.';
 const item = {
@@ -106,8 +106,7 @@ test('a failed evaluation is not a grade, stays reachable from three places and 
     const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
     return preparations.some((entry) => entry.status === 'admitted' && entry.itemId === item.itemId) ? 'admitted' : JSON.stringify(preparations.map(({ status, level, failure }) => ({ status, level, failure })));
   }, { timeout: 30_000 }).toBe('admitted');
-  await page.reload();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   await expect(page.getByText('Ragioniamo sulle join.')).toBeVisible();
   const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 3 });
   const exerciseId = refs.exerciseId!;

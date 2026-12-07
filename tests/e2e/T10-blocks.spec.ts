@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 
 test('navigates a steps block from the keyboard, keeps the reached step after reload, and reads a comparison on a narrow screen', async ({ page }, testInfo) => {
   let performanceId = '';
@@ -108,8 +109,7 @@ test('navigates a steps block from the keyboard, keeps the reached step after re
     await block.getByText('Descrizione testuale').click();
     await expect(block.getByText(/Percorso in 3 passi\. Passo 1: Il primario riceve la scrittura\./)).toBeVisible();
 
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     const reloaded = page.getByRole('region', { name: 'Conversazione di studio' }).getByRole('figure', { name: 'Spiegazione a passi' });
     await expect(reloaded.getByText('Passo 3 di 3')).toBeVisible();
     await expect(reloaded.getByText('La replica applica il log con ritardo.', { exact: true })).toBeVisible();

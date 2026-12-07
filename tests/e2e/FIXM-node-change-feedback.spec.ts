@@ -78,7 +78,7 @@ test('the node detail dialog shows why a node change was not applied', async ({ 
     await detail.getByRole('button', { name: 'Indietro al progetto' }).click();
     await expect(detail).toHaveCount(0);
     await openTab(page, 'Sessioni');
-    await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo a.');
+    await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo «Alfa».');
     await openTab(page, 'Percorso');
 
     // A network failure while switching is explained inside the modal, which stays usable.

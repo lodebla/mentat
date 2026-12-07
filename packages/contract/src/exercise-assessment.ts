@@ -162,6 +162,8 @@ const exerciseCommon = {
   difficultyNotice: Type.Optional(Type.Literal('band_unavailable')),
   selection: Type.Optional(ExerciseSelectionRecordSchema),
   version: Type.Integer({ minimum: 1 }),
+  /** The sequence of the event that administered it: where the exercise stands among the entries of the conversation. Absent in that very event. */
+  administeredSeq: Type.Optional(Type.Integer({ minimum: 1 })),
   /** Clarification rounds of this administration, oldest first; absent when there were none. */
   clarifications: Type.Optional(Type.Array(ExerciseClarificationViewSchema)),
 };

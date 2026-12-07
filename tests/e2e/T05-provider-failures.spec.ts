@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 
 test('keeps a dimmed interrupted answer, retries below it, then offers an idempotent retry', async ({ page }) => {
   let performanceId = '';
@@ -104,8 +105,7 @@ test('keeps a dimmed interrupted answer, retries below it, then offers an idempo
     await expect(chat.getByText('risposta interrotta', { exact: true })).toHaveCount(1);
     await expect(chat.getByRole('button', { name: 'Riprova', exact: true })).toHaveCount(0);
     expect(tutorCalls).toBe(3);
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await expect(chat.getByText('risposta interrotta', { exact: true })).toHaveCount(1);
     await expect(chat.getByText('Quale replica leggeresti adesso?', { exact: true })).toHaveCount(1);
     expect(tutorCalls).toBe(3);

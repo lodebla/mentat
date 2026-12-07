@@ -91,7 +91,6 @@ test('keeps chat active while checking and mounts the artifact in its original m
     expect(response?.headers()['content-security-policy']).not.toContain("'unsafe-eval'");
     expect(response?.headers()['content-security-policy']).toContain("script-src 'self' 'nonce-");
     expect(response?.headers()['content-security-policy']).not.toMatch(/script-src[^;]*unsafe-inline/);
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     await expect(chat.getByText('Sto preparando il diagramma…', { exact: true })).toBeVisible();
     await chat.getByLabel('Messaggio al Tutor').fill('Continuiamo mentre aspetto');

@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { openTab } from '../../packages/testing/src/browser';
+import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 
 // T21: between two review trials the learner talks with the Tutor (it explains, nothing is graded or administered); during a trial the
 // conversation is not there. Asking in words to study the node takes the code's choice, not the Tutor: «Studia questo nodo» switches to
@@ -111,7 +111,7 @@ test('talks with the Tutor between two review trials, then a request to study sw
     expect((await client.getReviewPlan()).projects.map(({ items }) => items.map(({ targetId }) => targetId).sort())).toEqual([['t1', 't2']]);
     const callsBeforeReview = tutorCalls.length;
 
-    await page.reload();
+    await openOnlyProject(page);
     await openTab(page, 'Ripasso');
     const review = page.getByRole('region', { name: 'Review di SQL prove' });
     const between = review.getByRole('region', { name: 'Conversazione fra le prove' });

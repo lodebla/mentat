@@ -71,7 +71,11 @@ test('map navigation preserves the complete graph on desktop and phone', async (
     await expect(map.getByTestId('hidden-edge')).toHaveCount(0);
     await map.getByLabel('Mostra archi nascosti').check();
     await expect(map.getByTestId('hidden-edge')).toHaveCount(1);
+    // Keyboard order: the switch, the zoom group («−», «Adatta», «+»), the map area, then the nodes.
     await map.getByLabel('Mostra archi nascosti').focus();
+    await page.keyboard.press('Tab');
+    await expect(map.getByRole('group', { name: 'Zoom della mappa' }).getByRole('button').first()).toBeFocused();
+    await map.getByRole('button', { name: 'Ingrandisci la mappa' }).focus();
     await page.keyboard.press('Tab');
     await expect(map.getByLabel('Area navigabile della mappa')).toBeFocused();
     await page.keyboard.press('Tab');
