@@ -28,6 +28,13 @@ export function unknownTargetRefusal(targetId: string, nodeTargetIds: readonly s
 /** What `read_node` and the context give for a node the approved roadmap does not have. */
 export const NODE_UNAVAILABLE = 'Nodo non disponibile';
 
+/** The source a repository read records: shown among the turn's reads and, kept for a retry, the `conceptId` of a confirmed read in the context. */
+export const REPOSITORY_READ_SOURCES = {
+  list: (path: string) => `repository:Elenco ${path || '/'}`,
+  file: (path: string) => `repository:${path}`,
+  search: (query: string) => `repository:Ricerca ${query}`,
+} as const;
+
 /** One of the latest evidences of a node's targets, as read (at most ten, the latest first). */
 export interface NodeEvidenceRow {
   readonly id: string;

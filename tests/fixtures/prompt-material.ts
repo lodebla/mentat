@@ -12,10 +12,12 @@ import { ARTIFACT_TOOL } from '../../apps/worker/src/static-artifacts';
 
 /**
  * T25: the files of what each role's model reads (prompts, tool names, descriptions and schemas, correction messages), as listed in
- * `packages/llm/src/prompt-revisions.ts`, and of the Tutor loop rules. The Tutor's include the pure builder of its turn context.
+ * `packages/llm/src/prompt-revisions.ts`, and of the Tutor loop rules. The Tutor's include the pure builder of its turn context and the
+ * fixed texts that the database readers and tools put into what it reads (`model-read-texts.ts`, `context-summary.ts`).
  */
 export const PROMPT_SOURCES = {
-  tutor: ['packages/llm/src/tutor-agent.ts', 'packages/llm/src/tutor-tools.ts', 'packages/llm/src/clarification-agent.ts', 'apps/worker/src/performance-proposals.ts', 'apps/web/src/lib/tutor-context.ts'],
+  tutor: ['packages/llm/src/tutor-agent.ts', 'packages/llm/src/tutor-tools.ts', 'packages/llm/src/clarification-agent.ts', 'apps/worker/src/performance-proposals.ts', 'apps/web/src/lib/tutor-context.ts',
+    'packages/db/src/model-read-texts.ts', 'packages/engine/src/context-summary.ts'],
   solver: ['packages/llm/src/solver-tool.ts'],
   exercise_generator: ['apps/worker/src/exercise-preparation.ts', 'packages/llm/src/tutor-tools.ts'],
   roadmap_generator: ['apps/worker/src/roadmap-generation.ts', 'apps/worker/src/repository-roadmap-refresh.ts', 'packages/llm/src/tutor-tools.ts'],
@@ -30,8 +32,9 @@ export const PROMPT_SOURCES = {
  * The tools each role's model is offered, as sent: serialized, they carry the schemas imported from other packages (`ExerciseItemSchema`,
  * `ReviewerVerdictSchema`, `RoadmapProposalSchema`, `RoadmapPatchOutputSchema`, `CodeRefSchema`, `NextReasonSchema`, `UuidSchema`), which
  * the texts of the files above do not show. Tools that are not exported and only use their file's own schemas are in those texts; the patch
- * tool of the roadmap is its imported schema. What stays outside, the data the Tutor's context carries and two helpers it borrows, is
- * listed in `packages/llm/src/prompt-revisions.ts`.
+ * tool of the roadmap is its imported schema. What stays outside is the logic of the database readers and tools that selects and redacts
+ * the data the Tutor's context carries (`readConversation`, `reviewConversationScope`, `withoutInactiveSourceContent`, `readHistory`, …),
+ * named in full with the reason in `packages/llm/src/prompt-revisions.ts`.
  */
 export const PROMPT_TOOLS: Readonly<Record<keyof typeof PROMPT_SOURCES, readonly unknown[]>> = {
   tutor: [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS],

@@ -11,13 +11,12 @@ import { isArchivedNode } from './learning-progress';
 import { reviewTrialOpen } from './review-explain-again';
 import { ARTIFACT_CONTENT_VERSION } from './tutor-artifact-reuse';
 import { artifactDataView, ARTIFACT_DATA_COLUMNS, ARTIFACT_DATA_REFRESH_JOIN, type ArtifactDataColumns } from './artifact-data';
+import { ARTIFACT_NOTES, interactiveChartNote, predictionSummary, resumptionLabel } from './model-read-texts';
 
 type Queryable = Pool | PoolClient;
 
 /** Identity of the target a learner asked to hear again; persisted with the learner message, never content. */
 export interface ExplainAgainIntent { readonly targetId: string; readonly targetRevision: string; readonly level: 1 | 2 | 3 }
-
-const resumptionDate = new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
 
 /** A «Riformula» choice: the Tutor entry to redo and the form asked for. */
 export interface RephraseRequest { readonly entryId: string; readonly choice: RephraseChoice }
@@ -156,13 +155,13 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(ready ? { semanticSummary: artifact.semantic_summary, ...(active ? { source: artifact.source, svg: artifact.svg } : {}) } : {}),
       // Interactive charts claim only what the checks proved: the deterministic sample, never correctness.
       ...(interactive ? { controls: artifact.controls ?? [], sampledStates: artifact.sampled_states ?? 1, ...(artifact.value ? { values: artifact.value.values, version: artifact.version } : {}) } : {}),
-      note: artifact.retired_at ? 'Artefatto ritirato: si riferisce a una copia precedente del codice.'
-        : artifact.outcome === 'browser_failure' ? 'Il grafico non si è potuto mostrare.'
-        : artifact.outcome === 'report' ? 'Grazie, non lo userò più'
-        : interactive ? `Supera il campione deterministico di ${artifact.sampled_states ?? 1} stati: controllato che funzioni, non che sia corretto`
-        : ready ? (artifact.fixed_fallback ? 'Il grafico interattivo non è riuscito: ecco una versione fissa. Controllato che funzioni, non che sia corretto' : 'Controllato che funzioni, non che sia corretto')
-          : artifact.status === 'fallback' ? (artifact.reason === 'provider_disclosure_required' ? 'Per preparare questo artefatto devi prima leggere e confermare l’informativa del generatore di artefatti (Impostazioni dell’account), poi chiedilo di nuovo. Prosegui con il testo.' : artifact.type === 'interactive_chart' ? 'Non è stato possibile preparare il grafico, nemmeno in versione fissa. Prosegui con il testo.' : 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.')
-            : artifact.type === 'interactive_chart' ? 'Sto preparando il grafico interattivo…' : 'Sto preparando il diagramma…',
+      note: artifact.retired_at ? ARTIFACT_NOTES.retired
+        : artifact.outcome === 'browser_failure' ? ARTIFACT_NOTES.browserFailure
+        : artifact.outcome === 'report' ? ARTIFACT_NOTES.reported
+        : interactive ? interactiveChartNote(artifact.sampled_states ?? 1)
+        : ready ? (artifact.fixed_fallback ? ARTIFACT_NOTES.fixedFallback : ARTIFACT_NOTES.checked)
+          : artifact.status === 'fallback' ? (artifact.reason === 'provider_disclosure_required' ? ARTIFACT_NOTES.disclosureRequired : artifact.type === 'interactive_chart' ? ARTIFACT_NOTES.chartFailed : ARTIFACT_NOTES.artifactFailed)
+            : artifact.type === 'interactive_chart' ? ARTIFACT_NOTES.preparingChart : ARTIFACT_NOTES.preparingDiagram,
     };
   };
   // A block's state is its latest ArtifactEvent in this session: a block reused elsewhere starts untouched.
@@ -191,7 +190,7 @@ export async function readConversation(client: Queryable, projectId: string, req
     // The result, and the visuals prepared for it, leave the server only after the first choice.
     if (choice === undefined) return { ...base, question, options };
     return { ...base, question, options, choice, version: block.version,
-      semanticSummary: `${block.semantic_summary} Hai scelto: ${options[choice - 1]}. Risultato: ${reveal.text}`,
+      semanticSummary: predictionSummary(block.semantic_summary, options[choice - 1], reveal.text),
       reveal: { text: reveal.text, ...(belonging.length ? { artifacts: belonging.map(view) } : {}) } };
   };
   const attachments = sessionId ? await client.query<{ message_entry_id: string; ids: string[] }>(
@@ -227,7 +226,7 @@ export async function readConversation(client: Queryable, projectId: string, req
     ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}),
     ...(nextStep ? { nextStep } : {}),
     ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),
-    ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: `Ripresa · sospesa il ${resumptionDate.format(row.suspended_at)}` })) } : {}),
+    ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: resumptionLabel(row.suspended_at) })) } : {}),
     ...(hasOlder ? { olderCursor: Number(entries.rows[0]!.seq) } : {}),
     entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text,
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),

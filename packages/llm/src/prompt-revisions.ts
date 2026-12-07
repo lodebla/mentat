@@ -9,21 +9,31 @@ import { reviewerPromptVersion } from './reviewer-tool';
  * verification of it before the change is merged. `tests/T25-prompt-revision-hashes.test.ts` ties each revision to the hash of the texts
  * and schemas of the role's files and of the tools it is offered, as sent (`tests/fixtures/prompt-material.ts`): a change without a new
  * revision fails it.
- *  - tutor: `packages/llm/src/tutor-agent.ts`, `tutor-tools.ts`, `clarification-agent.ts`, `apps/worker/src/performance-proposals.ts`, and
+ *  - tutor: `packages/llm/src/tutor-agent.ts`, `tutor-tools.ts`, `clarification-agent.ts`, `apps/worker/src/performance-proposals.ts`,
  *    the whole of `apps/web/src/lib/tutor-context.ts`, the pure builder of its turn context (blocks, keys, fixed texts, which entries and in
- *    which order) and of the messages that answer a refused action;
+ *    which order) and of the messages that answer a refused action, and the texts of `packages/db/src/model-read-texts.ts` (the fixed texts
+ *    the database readers and the repository and history tools put into what it reads) and of `packages/engine/src/context-summary.ts`
+ *    (the placeholders of archived and deleted attachments, the citation lines of a summary);
  *  - solver: `packages/llm/src/solver-tool.ts` and its use in `apps/worker/src/exercise-preparation.ts`;
  *  - exercise_generator: `apps/worker/src/exercise-preparation.ts`, the read tools of `tutor-tools.ts`;
  *  - roadmap_generator: `apps/worker/src/roadmap-generation.ts`, `repository-roadmap-refresh.ts`, the read tools of `tutor-tools.ts`;
  *  - artifact_generator: `apps/worker/src/static-artifacts.ts`, `artifact-data-refresh.ts`, `packages/artifacts/src/chart-rules.ts`;
  *  - continuity_summary: `apps/worker/src/context-summaries.ts`.
  * The Reviewer's revision is `REVIEWER_PROMPT_VERSION` (`reviewer-tool.ts`), recorded on each of its verifications (I17).
- * Outside the hashes, so without a revision of their own: the data the Tutor's context carries, as the database readers return it (the log
- * of `readConversation`, the goal and roadmap, the learning projections, the evidence rows, the summaries, `activeAttachments`,
- * `readSessionReviewView`, `readTutorArtifactOutcomes`, `buildExerciseView`), which is the learner's and changes with those readers, not
- * with a text; and two helpers that `tutor-context.ts` shares with other screens, `attachmentPlaceholder`
- * (`packages/engine/src/context-summary.ts`, «[allegato archiviato: nome]») and `dataDate` (`packages/db/src/artifact-data.ts`, the date
- * of «dati aggiornati il …»). `REPHRASE_LABELS` is in `packages/engine/src/tutor-turn.ts`, under `TUTOR_RULES_REVISION`.
+ * Outside the hashes, so without a revision of their own, is the logic of the database readers and tools that decides which data the
+ * Tutor's context carries and what of it is withheld: the queries and selection of `readConversation` (entries, artifacts and their
+ * notes, blocks, resumptions), `buildExerciseView`, `readSessionReviewView`, `readTutorArtifactOutcomes`, `activeAttachments`, of
+ * `createRepositoryReader` and of `listSessions`, `searchHistory` and `readHistory`, and the reads of the goal, the roadmap, the learning
+ * projections, the evidence rows and the summaries in `apps/web/src/lib/tutor-conversation.ts`; the selection of the prerequisites to
+ * revisit, `reviewConversationScope` (`packages/engine/src/review-conversation.ts`); the redaction of archived and deleted attachments,
+ * `inactiveSourcePlaceholders` and `withoutInactiveSourceContent` (`packages/db/src/attachment-archive.ts`), applied to the conversation
+ * and, by `withoutInactiveSources`, to the reads kept for a retry; the redaction of other projects' sources in `readHistory`. Hashing those
+ * modules whole would ask a new verification of the Tutor at every change to their SQL, their errors or the other screens they serve.
+ * The texts of `readConversation` the context never carries stay in it: the failure message of a turn (the conversation has it only once
+ * its latest turn failed, and the context is built during a running turn) and the labels of a stopped or queued message (the context drops
+ * interrupted and queued messages). The repository tools' texts also reach the exercise and
+ * roadmap generators, whose fingerprints do not list `model-read-texts.ts`. `REPHRASE_LABELS` is in `packages/engine/src/tutor-turn.ts`,
+ * under `TUTOR_RULES_REVISION`.
  */
 export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer'>, string>> = {
   tutor: 'tutor-prompt-v2',

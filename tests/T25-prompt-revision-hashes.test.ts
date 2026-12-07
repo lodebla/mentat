@@ -16,9 +16,11 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // packages/instance/src/test-mode.ts, which drops the literal '1' of MENTAT_TEST_MODE from that file and not what the model reads.
 // SQL2 made the Tutor hash change (82763bb4): a row type of apps/worker/src/performance-proposals.ts gained the literal 'retry_after_ms',
 // a TypeScript type and not what the model reads. The hash was recorded again.
-// FPRINT added the builder of the Tutor's turn context (apps/web/src/lib/tutor-context.ts) to the Tutor's material: tutor-prompt-v2.
+// FPRINT added the builder of the Tutor's turn context (apps/web/src/lib/tutor-context.ts) and the fixed texts the database readers and tools
+// put into what the Tutor reads (packages/db/src/model-read-texts.ts, packages/engine/src/context-summary.ts) to the Tutor's material:
+// tutor-prompt-v2.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
-  tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'fff69b0aef10af34' },
+  tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': '7d1fb1c0cb4da76a' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea' },
   exercise_generator: { 'exercise-generator-prompt-v1': 'a9a054987185f27e' },
   roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9' },
@@ -55,12 +57,15 @@ describe('T25 revisions of prompts and rules', () => {
     expect(promptMaterialHash(root, 'reviewer', [{ ...REVIEWER_VERDICT_TOOL, parameters }])).not.toBe(promptMaterialHash(root, 'reviewer'));
   });
 
-  // FPRINT: the builder of the Tutor's turn context counts whole; a key is an identifier, not a text, and it changes what the Tutor reads.
-  it('sees a change to the builder of the Tutor context in the Tutor fingerprint and in no other', () => {
+  // FPRINT: the builder of the Tutor's turn context counts whole (a key is an identifier, not a text, and it changes what the Tutor reads);
+  // the fixed texts of the database readers count by their texts.
+  it.each([
+    { what: 'the builder of the Tutor context', path: 'apps/web/src/lib/tutor-context.ts', from: 'ripresa: { sospesaIl', to: 'ripresa_nodo: { sospesaIl' },
+    { what: 'a chart note of the conversation', path: 'packages/db/src/model-read-texts.ts', from: 'Il grafico non si è potuto mostrare.', to: 'Il grafico non è stato mostrato.' },
+  ])('sees a change to $what in the Tutor fingerprint and in no other', ({ path: changedPath, from, to }) => {
     const root = fileURLToPath(new URL('..', import.meta.url));
     const keys = Object.keys(PROMPT_SOURCES) as (keyof typeof PROMPT_SOURCES)[];
-    const builder = 'apps/web/src/lib/tutor-context.ts';
-    expect(PROMPT_SOURCES.tutor).toContain(builder);
+    expect(PROMPT_SOURCES.tutor).toContain(changedPath);
     const copy = mkdtempSync(join(tmpdir(), 'fprint-'));
     try {
       for (const path of new Set(keys.flatMap((key) => PROMPT_SOURCES[key]))) {
@@ -70,10 +75,10 @@ describe('T25 revisions of prompts and rules', () => {
       const hashes = (at: string) => Object.fromEntries(keys.map((key) => [key, promptMaterialHash(at, key)]));
       const before = hashes(root);
       expect(hashes(copy)).toEqual(before);
-      const source = readFileSync(join(copy, builder), 'utf8');
-      const changed = source.replace('ripresa: { sospesaIl', 'ripresa_nodo: { sospesaIl');
+      const source = readFileSync(join(copy, changedPath), 'utf8');
+      const changed = source.replace(from, to);
       expect(changed).not.toBe(source);
-      writeFileSync(join(copy, builder), changed);
+      writeFileSync(join(copy, changedPath), changed);
       const { tutor, ...others } = hashes(copy);
       expect(tutor).not.toBe(before.tutor);
       expect(others).toEqual(Object.fromEntries(keys.filter((key) => key !== 'tutor').map((key) => [key, before[key]])));

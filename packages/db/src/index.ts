@@ -65,6 +65,7 @@ export * from './attachments';
 export * from './static-artifacts';
 export * from './tutor-artifact-reuse';
 export * from './artifact-data';
+export * from './model-read-texts';
 export * from './tutor-blocks';
 export * from './context-summaries';
 export * from './evaluation-runs';

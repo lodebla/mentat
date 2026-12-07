@@ -2,6 +2,7 @@ import { matchesGlob } from 'node:path';
 import type { Pool, PoolClient } from 'pg';
 import { ATTACHMENTS_FOLDER, type CodeRef, type CodeRefValidation, type RepositoryExclusionReason, type RoadmapCodeRefFact } from '@mentat/engine';
 import type { AttachmentSourceRef, CodeCitation } from '@mentat/contract';
+import { aliasEntry, excludedMark, invalidReference, REPOSITORY_TOOL_TEXTS, unavailableFile } from './model-read-texts';
 
 interface Excluded { path: string; reason: RepositoryExclusionReason }
 interface File { path: string; kind: 'file' | 'alias'; alias_target_path: string | null; text: string }
@@ -74,19 +75,19 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
     if (!attached) {
       if (!entries) {
         const hasAttachments = (await activeAttachments()).length > 0;
-        return hasAttachments ? { error: 'File non trovato', path: args.path } : { error: 'Repository non disponibile' };
+        return hasAttachments ? { error: REPOSITORY_TOOL_TEXTS.fileNotFound, path: args.path } : { error: REPOSITORY_TOOL_TEXTS.repositoryUnavailable };
       }
       const omitted = exclusion(entries, args.path);
-      if (omitted) return { error: `[escluso: ${omitted.reason}]`, path: args.path };
+      if (omitted) return { error: excludedMark(omitted.reason), path: args.path };
       const result = await pool.query<File>(`SELECT f.path, f.kind, f.alias_target_path, c.search_text AS text ${files} AND f.path=$4`, [...copyArgs, args.path]);
       const row = result.rows[0];
       file = row ? { path: row.path, ...(row.alias_target_path ? { targetPath: row.alias_target_path } : {}), text: row.text } : undefined;
     }
-    if (!file) return { error: 'File non trovato', path: args.path };
+    if (!file) return { error: REPOSITORY_TOOL_TEXTS.fileNotFound, path: args.path };
     const lines = file.text.split('\n');
     const startLine = args.startLine ?? 1;
     const endLine = Math.min(args.endLine ?? startLine + 299, startLine + 299, lines.length);
-    if (startLine > lines.length) return { error: 'Intervallo fuori dal file', path: args.path };
+    if (startLine > lines.length) return { error: REPOSITORY_TOOL_TEXTS.rangeOutsideFile, path: args.path };
     return { path: file.path, ...(file.targetPath ? { targetPath: file.targetPath } : {}), startLine, endLine,
       content: lines.slice(startLine - 1, endLine).join('\n'), truncated: endLine < Math.min(args.endLine ?? lines.length, lines.length),
       // Where the text came from, so that a result kept for a retry is recognised when the attachment is no longer active (never inferred from the path: a real file may live under `allegati/`).
@@ -111,21 +112,21 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
     listFiles: async (args: { path: string; pattern?: string }) => {
       const entries = await excluded();
       const attached = await activeAttachments();
-      if (!entries && !attached.length) return { error: 'Repository non disponibile' };
+      if (!entries && !attached.length) return { error: REPOSITORY_TOOL_TEXTS.repositoryUnavailable };
       const prefix = args.path.replace(/\/$/, '');
       const within = (path: string) => (!prefix || path === prefix || path.startsWith(`${prefix}/`)) && (!args.pattern || matchesGlob(path, args.pattern));
       const taken = new Set(attached.map((entry) => entry.path));
       const result = entries ? await pool.query<Omit<File, 'text'>>(`SELECT f.path, f.kind, f.alias_target_path ${files} ORDER BY f.path`, copyArgs) : { rows: [] };
       return { entries: [
-        ...result.rows.filter((file) => !taken.has(file.path) && within(file.path)).map((file) => file.alias_target_path ? `${file.path} → ${file.alias_target_path}` : file.path),
-        ...(entries ?? []).filter((entry) => within(entry.path)).map((entry) => `${entry.path} [escluso: ${entry.reason}]`),
+        ...result.rows.filter((file) => !taken.has(file.path) && within(file.path)).map((file) => file.alias_target_path ? aliasEntry(file.path, file.alias_target_path) : file.path),
+        ...(entries ?? []).filter((entry) => within(entry.path)).map((entry) => `${entry.path} ${excludedMark(entry.reason)}`),
         ...attached.filter((entry) => within(entry.path)).map((entry) => entry.path),
       ].sort() };
     },
     readFile,
     searchCode: async (args: { query: string; regex?: boolean; path?: string }) => {
       const hasCopy = await excluded() !== null;
-      if (!hasCopy && !(await activeAttachments()).length) return { error: 'Repository non disponibile' };
+      if (!hasCopy && !(await activeAttachments()).length) return { error: REPOSITORY_TOOL_TEXTS.repositoryUnavailable };
       const pattern = args.regex ? args.query : `%${args.query.replace(/[\\%_]/g, '\\$&')}%`;
       const operator = args.regex ? '~' : 'LIKE';
       // The indexed content predicate runs before expanding matching files into numbered lines.
@@ -150,7 +151,7 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
            ORDER BY a.logical_path, line.number LIMIT 50`, [accountId, projectId, pattern, args.path || null]);
         return { results: [...copy.rows, ...attached.rows].slice(0, 50) };
       } catch (error) {
-        if (args.regex && typeof error === 'object' && error !== null && 'code' in error && error.code === '2201B') return { error: 'Espressione regolare non valida' };
+        if (args.regex && typeof error === 'object' && error !== null && 'code' in error && error.code === '2201B') return { error: REPOSITORY_TOOL_TEXTS.invalidRegex };
         throw error;
       }
     },
@@ -205,7 +206,7 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
       };
       for (const reference of references) {
         const checked = await reader.validateReference(reference);
-        if (checked.status !== 'valid') return { citations: [], error: `Riferimento ${reference.path} non valido: ${checked.status}${checked.status === 'excluded' ? ` [escluso: ${checked.reason}]` : ''}. Correggilo prima di rispondere.` };
+        if (checked.status !== 'valid') return { citations: [], error: invalidReference(reference.path, checked.status, checked.status === 'excluded' ? checked.reason : undefined) };
         const attached = await attachment(reference.path);
         if (attached) {
           const source: AttachmentSourceRef = { sourceKind: 'attachment', attachmentId: attached.id, digest: attached.digest, derivation: 'quoted_passage' };
@@ -219,12 +220,12 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
         }
         const snapshot = await pool.query<{ id: string }>(`SELECT snapshot.id ${scope}`, copyArgs);
         const snapshotId = snapshot.rows[0]?.id;
-        if (!snapshotId) return { citations: [], error: 'Copia del repository non disponibile. Correggi i riferimenti prima di rispondere.' };
+        if (!snapshotId) return { citations: [], error: REPOSITORY_TOOL_TEXTS.copyUnavailable };
         const citation: CodeCitation = { path: reference.path, snapshotId, kind: checked.kind, ...(checked.targetPath ? { targetPath: checked.targetPath } : {}) };
         if (checked.kind === 'file') {
           const result = await pool.query<File>(`SELECT f.path, f.kind, f.alias_target_path, c.search_text AS text ${files} AND f.path=$4`, [...copyArgs, reference.path]);
           const file = result.rows[0];
-          if (!file) return { citations: [], error: `File ${reference.path} non disponibile. Correggi il riferimento.` };
+          if (!file) return { citations: [], error: unavailableFile(reference.path) };
           Object.assign(citation, excerpt(file.text, reference));
         }
         citations.push(citation);

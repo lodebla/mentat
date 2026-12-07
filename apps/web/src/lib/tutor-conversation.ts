@@ -15,7 +15,7 @@ import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArt
 import { accountNow, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
-import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, NODE_UNAVAILABLE, tutorContextEntries, tutorConversationContext, tutorNode, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow } from './tutor-context';
+import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, NODE_UNAVAILABLE, REPOSITORY_READ_SOURCES, tutorContextEntries, tutorConversationContext, tutorNode, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow } from './tutor-context';
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
 import type { ProviderSimulationOutcome } from '@mentat/contract';
 import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
@@ -275,9 +275,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     };
     const internalTools = hasSources ? {
       ...historyTools,
-      list_files: (args: unknown) => recordRead(`repository:Elenco ${(args as ListFilesArgs).path || '/'}`, () => repository.listFiles(args as ListFilesArgs)),
-      read_file: (args: unknown) => recordRead(`repository:${(args as ReadFileArgs).path}`, () => repository.readFile(args as ReadFileArgs)),
-      search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
+      list_files: (args: unknown) => recordRead(REPOSITORY_READ_SOURCES.list((args as ListFilesArgs).path), () => repository.listFiles(args as ListFilesArgs)),
+      read_file: (args: unknown) => recordRead(REPOSITORY_READ_SOURCES.file((args as ReadFileArgs).path), () => repository.readFile(args as ReadFileArgs)),
+      search_code: (args: unknown) => recordRead(REPOSITORY_READ_SOURCES.search((args as SearchCodeArgs).query), () => repository.searchCode(args as SearchCodeArgs)),
     } : historyTools;
     const validateAction = async (args: Exclude<TutorAgentAction, { action: 'next' }>['args']) => {
       if ('artifact' in args && 'artifactId' in args.artifact && !await canReuseTutorArtifact(pool, { ...artifactScope, conceptId: args.conceptId }, args.artifact)) {
