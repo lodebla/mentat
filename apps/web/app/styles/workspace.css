@@ -16,15 +16,12 @@
 
 .workarea > main.workspace > * { max-width: 76rem; }
 
-/* «Oggi» fills in after it opens (the plan, the sessions): the page stays where it was put, on the heading, and is not moved to keep some
-   lower row still (scroll anchoring took a phone 700 px down, to «I tuoi progetti»). */
 .home-band {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(19rem, 1fr);
   grid-template-areas: "today projects" "composer composer";
   gap: 1rem;
   align-items: start;
-  overflow-anchor: none;
 }
 .home-band > .today { grid-area: today; margin: 0; }
 .home-band > .composer { grid-area: composer; }

@@ -1032,9 +1032,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       document.getElementById('project-topic')?.focus({ preventScroll: true });
       return;
     }
-    const heading = document.querySelector<HTMLElement>('[data-testid="today-plan"] h2');
-    heading?.scrollIntoView({ block: 'start' });
-    heading?.focus({ preventScroll: true });
+    // «Oggi» is the top of its page. From the top nothing moves it while the plan and the sessions load: put on the heading, a phone
+    // was carried 700 px down, kept level with a lower row that the loading pushed away.
+    window.scrollTo({ top: 0 });
+    document.querySelector<HTMLElement>('[data-testid="today-plan"] h2')?.focus({ preventScroll: true });
   }, [arrival, view.projectId]);
   // The two questions open under the topic: the whole form, down to «Crea progetto», comes into view with them.
   useEffect(() => {
