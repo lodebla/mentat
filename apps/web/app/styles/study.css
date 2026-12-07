@@ -596,7 +596,7 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
    study screens and the theme icons get a finger-sized target. */
 @media (pointer: coarse) {
   .tutor-composer-hint, .exercise-hint { display: none; }
-  :is(.roadmap-zoom, .study-check-action, .open-question) > button, .theme-switch > .icon-button { min-height: 44px; min-width: 44px; }
+  :is(.roadmap-zoom, .study-check-action, .open-question, .tutor-offer) > button, .theme-switch > .icon-button { min-height: 44px; min-width: 44px; }
 }
 /* No hover on a touch screen: «Riformula» shows under every answer, instead of an empty row that reacts to a tap. */
 @media (hover: none) {

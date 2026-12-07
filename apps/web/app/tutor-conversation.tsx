@@ -111,6 +111,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // Earlier outcomes of the same conversation stay reachable, and contestable like the current one.
   const earlier = away ? [] : (snapshot.exercises ?? []).filter((entry) => (!entry.sessionId || entry.sessionId === sessionId) && entry.phase === 'evaluated' && entry.exerciseId !== exercise?.exerciseId);
   const exerciseBlocking = exercise !== undefined && exercise.phase !== 'evaluated' && exercise.phase !== 'error';
+  // The exercise the learner worked on while this conversation was open: its outcome takes the focus when it arrives. An outcome already
+  // there when the conversation opens is a record: its focus scrolled the log up to it, away from the last message, which then was not followed.
+  const [workedOn, setWorkedOn] = useState<string>();
+  if (exercise && exerciseBlocking && workedOn !== exercise.exerciseId) setWorkedOn(exercise.exerciseId);
   const latestTutorEntry = conversation.findLast((entry) => entry.author === 'tutor' && !entry.interrupted);
   useEffect(() => {
     if (waitingAfter !== null && (snapshot.conversation?.status === 'failed'
@@ -354,7 +358,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       <button type="button" className="ghost small" data-testid="tutor-earlier-outcomes-toggle" aria-expanded={showEarlier} onClick={() => setShowEarlier(!showEarlier)}><Icon name="chevronRight" />Esiti precedenti ({earlier.length})</button>
       {showEarlier && earlier.map((entry) => <ExercisePanel key={entry.exerciseId} exercise={entry} client={client} />)}
     </section>}
-    {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client}
+    {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} focusOnOpen={exerciseBlocking || workedOn === exercise.exerciseId}
       providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />}
   </>;
   const itemsAfter = items.filter((item) => item.seq > exercisePlace);
