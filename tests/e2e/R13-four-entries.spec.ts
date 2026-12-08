@@ -40,10 +40,10 @@ test.beforeAll(async ({ baseURL }) => {
       else if (input.model === 'tutor') { name = 'explain'; output = { conceptId: 'joins', intent: 'Rispondere', presentation: { message: 'Partiamo da qui.' } }; }
       else if (input.model === 'solver') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
       else if (input.model === 'generator') {
-        const preparation = JSON.parse(text) as { targetId: string; level: number; draft?: object };
+        const preparation = JSON.parse(text) as { targetId: string; level: number; difficultyBand?: string; draft?: object };
         name = names.find((tool) => tool === 'submit_exercise_draft' || tool === 'submit_exercise_decision')!;
         generated += 1;
-        const common = { itemId: `r13-${preparation.targetId}-${preparation.level}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: 'intermediate',
+        const common = { itemId: `r13-${preparation.targetId}-${preparation.level}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: preparation.difficultyBand ?? 'intermediate',
           level: preparation.level, estimatedDurationSeconds: 45, version: 1, status: 'draft' };
         output = name === 'submit_exercise_decision'
           ? { decision: 'keep', rationale: 'Esercizio determinabile.', unresolvedSubstantialIssue: false, item: preparation.draft }

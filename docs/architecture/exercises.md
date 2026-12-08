@@ -1,6 +1,6 @@
 ---
 title: Selezione degli esercizi
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-08
 knowledge:
   - intent
   - observed
@@ -12,7 +12,7 @@ knowledge:
 
 `selectProductiveExercise` è una funzione pura con policy `productive-difficulty-v2`. Riceve il pool del target, la cronologia cross-sessione del learner corrente, i messaggi pertinenti, il richiamo e l'istante esplicito; restituisce un candidato con la sua versione e la regola applicata, un blocco motivato o una richiesta di preparazione.
 
-La finestra usa le ultime tre evidenze attive per target, revisione e livello, senza limite temporale, escludendo invalidazioni, contestazioni, prove dopo chiarimento e guasti tecnici. La fascia B deriva dalla versione esatta dell'item dell'ultima evidenza; con nessuna evidenza si parte da intermedia. Solo un `pass` dichiarato `easy` sale di una fascia; gli altri esiti mantengono B. Le richieste `more_challenge`, `consolidate` e `less_load` valgono soltanto se la citazione normalizzata appare in un messaggio del learner successivo all'ultimo esercizio; altrimenti sono ignorate con motivo.
+La finestra usa le ultime tre evidenze attive per target, revisione e livello, senza limite temporale, escludendo invalidazioni, contestazioni, prove dopo chiarimento e guasti tecnici. La fascia B deriva dalla versione esatta dell'item dell'ultima evidenza; con nessuna evidenza si parte da intermedia, o da facile per una domanda del pretest, che accetta anche solo item brevi ([pretest](pretest.md#domande-facili-e-brevi)). Solo un `pass` dichiarato `easy` sale di una fascia; gli altri esiti mantengono B. Le richieste `more_challenge`, `consolidate` e `less_load` valgono soltanto se la citazione normalizzata appare in un messaggio del learner successivo all'ultimo esercizio; altrimenti sono ignorate con motivo.
 
 Durante `tutor_study`, due esiti non `pass` consecutivi bloccano un altro esercizio finché non interviene un `explain` o `artifact` sul target dopo l'ultima evidenza, oppure una richiesta verificata. Dopo l'aiuto si riparte in B. Un richiamo scaduto in L2 preferisce item `recall`; se non ce ne sono, seleziona un item ordinario e annota `recall_not_measured`. L1 e L3 restano al livello scelto dal Tutor.
 
