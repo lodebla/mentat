@@ -5,40 +5,54 @@ import type { RoadmapStructure } from './index.js';
 const roadmap: RoadmapStructure = {
   version: 'roadmap-v1',
   concepts: [
-    { id: 'a', prerequisiteIds: [] },
-    { id: 'b', prerequisiteIds: ['a'] },
-    { id: 'c', prerequisiteIds: ['b'] },
-    { id: 'd', prerequisiteIds: ['c'] },
-    { id: 'e', prerequisiteIds: ['c'] },
+    { id: 'z-advanced', prerequisiteIds: ['m-middle', 'b-side'] },
+    { id: 'm-middle', prerequisiteIds: ['r-root'] },
+    { id: 'r-root', prerequisiteIds: [] },
+    { id: 'b-side', prerequisiteIds: ['r-root'] },
+    { id: 'q-root', prerequisiteIds: [] },
   ],
-  targets: [],
+  targets: [
+    { id: 'r-1', conceptId: 'r-root', revision: 'r1', requiredLevel: 2 },
+    { id: 'r-2', conceptId: 'r-root', revision: 'r1', requiredLevel: 2 },
+    { id: 'q-1', conceptId: 'q-root', revision: 'r1', requiredLevel: 2 },
+    { id: 'm-1', conceptId: 'm-middle', revision: 'r1', requiredLevel: 2 },
+    { id: 'b-1', conceptId: 'b-side', revision: 'r1', requiredLevel: 2 },
+    { id: 'z-1', conceptId: 'z-advanced', revision: 'r1', requiredLevel: 2 },
+  ],
 };
 
 describe('selectPretestConcept', () => {
-  it('uses transitive prerequisites and unoriented descendants to choose the informative frontier', () => {
-    expect(selectPretestConcept(roadmap, [])).toBe('c');
+  it('starts from the roots, breaking ties by roadmap order', () => {
+    expect(selectPretestConcept(roadmap, [], [])).toBe('r-root');
+    expect(selectPretestConcept(roadmap, ['r-root'], [])).toBe('q-root');
   });
-  it('breaks equal scores by concept ID and excludes oriented descendants', () => {
-    const equalFrontiers: RoadmapStructure = {
+  it('asks a child only after every target of all its prerequisites passed', () => {
+    expect(selectPretestConcept(roadmap, ['r-root', 'q-root'], ['r-1'])).toBeNull();
+    expect(selectPretestConcept(roadmap, ['r-root', 'q-root'], ['r-1', 'r-2'])).toBe('m-middle');
+    expect(selectPretestConcept(roadmap, ['r-root', 'q-root', 'm-middle'], ['r-1', 'r-2', 'm-1'])).toBe('b-side');
+    expect(selectPretestConcept(roadmap, ['r-root', 'q-root', 'm-middle', 'b-side'], ['r-1', 'r-2', 'm-1'])).toBeNull();
+    expect(selectPretestConcept(roadmap, ['r-root', 'q-root', 'm-middle', 'b-side'], ['r-1', 'r-2', 'm-1', 'b-1'])).toBe('z-advanced');
+  });
+  it('prefers fewer transitive ancestors over roadmap order', () => {
+    expect(selectPretestConcept(roadmap, ['r-root', 'm-middle'], ['r-1', 'r-2', 'm-1', 'b-1'])).toBe('q-root');
+  });
+  it('a prerequisite that was not passed (partial, fail, «Non lo so», not yet evaluated) blocks its descendants', () => {
+    // Only `pass` outcomes reach `passedTargetIds`: every other outcome leaves the prerequisite not passed.
+    expect(selectPretestConcept(roadmap, ['r-root', 'q-root'], ['q-1'])).toBeNull();
+  });
+  it('a prerequisite without targets is passed through: it counts as passed when its own prerequisites are', () => {
+    const bridged: RoadmapStructure = {
       version: 'roadmap-v1',
-      concepts: [
-        { id: 'a', prerequisiteIds: [] },
-        { id: 'b', prerequisiteIds: ['a'] },
-        { id: 'c', prerequisiteIds: ['b'] },
-        { id: 'd', prerequisiteIds: ['c'] },
-        { id: 'e', prerequisiteIds: ['d'] },
-        { id: 'f', prerequisiteIds: [] },
-        { id: 'g', prerequisiteIds: ['f'] },
-        { id: 'h', prerequisiteIds: ['g'] },
-        { id: 'i', prerequisiteIds: ['h'] },
-        { id: 'j', prerequisiteIds: ['i'] },
-      ],
-      targets: [],
+      concepts: [{ id: 'root', prerequisiteIds: [] }, { id: 'bridge', prerequisiteIds: ['root'] }, { id: 'top', prerequisiteIds: ['bridge'] }],
+      targets: [{ id: 'root-1', conceptId: 'root', revision: 'r1', requiredLevel: 2 }, { id: 'top-1', conceptId: 'top', revision: 'r1', requiredLevel: 2 }],
     };
-
-    expect(selectPretestConcept(equalFrontiers, [])).toBe('c');
-    expect(selectPretestConcept(equalFrontiers, ['d', 'e'])).toBe('h');
-    expect(selectPretestConcept(equalFrontiers, equalFrontiers.concepts.map(({ id }) => id))).toBeNull();
+    // A concept without targets is always oriented: only `top` can still be asked.
+    expect(selectPretestConcept(bridged, ['root', 'bridge'], ['root-1'])).toBe('top');
+    expect(selectPretestConcept(bridged, ['root', 'bridge'], [])).toBeNull();
+  });
+  it('returns null when every concept is oriented', () => {
+    const all = roadmap.concepts.map(({ id }) => id);
+    expect(selectPretestConcept(roadmap, all, roadmap.targets.map(({ id }) => id))).toBeNull();
   });
 });
 

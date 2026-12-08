@@ -21,7 +21,7 @@ test.beforeAll(async ({ baseURL }) => {
       const name = input.tools[0]!.function.name;
       const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
       const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; draft?: object } : {};
+        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; difficultyBand?: string; draft?: object } : {};
       let output: unknown;
       if (name === 'propose_roadmap') output = { version: '1', concepts: [
         { id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] },
@@ -32,7 +32,7 @@ test.beforeAll(async ({ baseURL }) => {
       ], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subqueries'] }] };
       else if (name === 'submit_exercise_draft') {
         generated += 1;
-        output = { item: { itemId: `r09-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: 'intermediate', level: preparation.level,
+        output = { item: { itemId: `r09-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: preparation.difficultyBand ?? 'intermediate', level: preparation.level,
           prompt: `Completa il nome della join (${preparation.targetId} ${generated}).`, estimatedDurationSeconds: 45, version: 1, status: 'draft',
           memoryMeasurement: 'recall', type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } };
       } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
@@ -122,9 +122,9 @@ test('in the pretest «Spiegami di nuovo questo» appears before a third trial, 
   await expect(pretest.getByTestId('exercise-panel')).toBeVisible();
   await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toHaveCount(0);
   await answerWrong(pretest);
-  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 1 di 15');
+  // A wrong answer on the only foundation ends the pretest by itself: nothing above it is asked, and its outcome stays readable.
+  await expect(pretest.getByText('Pretest concluso: per ora non ci sono altre domande utili. Risposte: 1 di 15.')).toBeVisible();
   await expect(pretest.getByTestId('exercise-panel').getByTestId('exercise-result-s1')).toBeVisible();
-  await pretest.getByRole('button', { name: 'Interrompi' }).click();
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
   await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toBeVisible();
   await expect(pretest.getByTestId('exercise-panel')).toHaveCount(0);
@@ -157,7 +157,7 @@ test('a node test-out gives real trials without a learning session, and offers �
   expect(snapshot.exercises!.filter((exercise) => exercise.targetId === 't2').every((exercise) => exercise.sessionId === null)).toBe(true);
 });
 
-test('after «Non lo so» the next pretest question comes by itself, without «Prossima domanda»', async ({ page }) => {
+test('after «Non lo so» the pretest goes on by itself, without «Prossima domanda»: on the only foundation it ends', async ({ page }) => {
   const pretest = page.getByRole('region', { name: 'Pretest' });
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
   const next = pretest.getByRole('button', { name: 'Prossima domanda' });
@@ -166,11 +166,9 @@ test('after «Non lo so» the next pretest question comes by itself, without «P
   await expect(panel.or(next)).toBeVisible();
   if (await next.isVisible()) await next.click();
   await expect(panel.getByTestId('exercise-submit')).toBeVisible();
-  const first = await panel.getAttribute('data-exercise-id');
   await panel.getByTestId('exercise-dont-know').click();
-  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 1 di 15');
-  await expect(panel.getByTestId('exercise-submit')).toBeVisible();
-  expect(await panel.getAttribute('data-exercise-id')).not.toBe(first);
-  await pretest.getByRole('button', { name: 'Interrompi' }).click();
-  await expect(pretest.getByText(/^Pretest interrotto\./)).toBeVisible();
+  // «Non lo so» on the only foundation: nothing above it is asked, so the pretest ends with no step left to the learner.
+  await expect(pretest.getByText('Pretest concluso: per ora non ci sono altre domande utili. Risposte: 1 di 15.')).toBeVisible();
+  await expect(next).toHaveCount(0);
+  await expect(pretest.getByRole('button', { name: 'Interrompi' })).toHaveCount(0);
 });

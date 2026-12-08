@@ -128,7 +128,9 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
       </div>
     </>}
     {pretest.status === 'concluded' && <>
-      <p className="assessment-lead">{pretest.conclusionReason === 'stopped' ? 'Pretest interrotto.' : pretest.conclusionReason === 'limit' ? 'Pretest concluso dopo 15 risposte.' : 'Pretest concluso: non restano nodi da orientare.'} Risposte: {pretest.answered} di {pretest.limit}.</p>
+      {/* A pretest that ended by itself keeps its last question: its outcome comes before the summary. */}
+      {current?.phase === 'evaluated' && <ExercisePanel key={current.exerciseId} exercise={current} client={client} />}
+      <p className="assessment-lead">{pretest.conclusionReason === 'stopped' ? 'Pretest interrotto.' : pretest.conclusionReason === 'limit' ? 'Pretest concluso dopo 15 risposte.' : 'Pretest concluso: per ora non ci sono altre domande utili.'} Risposte: {pretest.answered} di {pretest.limit}.</p>
       {pretest.proposal && <p className="assessment-proposal" data-testid="pretest-proposal">Proposta: {title(pretest.proposal.conceptId)}. {pretest.proposal.reason} <button type="button" className="primary" data-testid={`pretest-start-here-${pretest.proposal.conceptId}`} onClick={() => pick(pretest.proposal!.conceptId, true)}>Parti da qui<Icon name="arrowRight" /></button></p>}
       <ul className="list-rows assessment-outcomes" aria-label="Esito del pretest">{proposal.targets.map((target) => { const classification = pretest.classifications[target.id]; return <li key={target.id}>{target.statement}: <Badge tone={classification ? classificationTones[classification] : 'neutral'}>{classification ? classificationLabels[classification] : 'materiale non valutato'}</Badge></li>; })}</ul>
       <p className="muted">Puoi scegliere qualsiasi altro nodo dalla mappa o da qui:</p>

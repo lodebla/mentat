@@ -82,6 +82,7 @@ function shifted(e: SelectionExplainable, direction: 1 | -1): string {
 /** One sentence for each band rule of the policy. */
 const ruleText: Record<string, (explained: SelectionExplainable) => string> = {
   initial_intermediate: () => 'Nessuna prova nella finestra recente: si parte dalla fascia intermedia.',
+  initial_easy_pretest: () => 'Domanda del pretest senza prove nella finestra recente: si parte dalla fascia facile, con una domanda breve.',
   easy_pass_increases_band: (e) => `L’ultima prova è stata superata e dichiarata facile: ${shifted(e, 1)}`,
   pass_keeps_band: (e) => `L’ultima prova è stata superata senza dichiararla facile: la fascia resta la stessa (${band(e.requestedBand)}).`,
   non_pass_keeps_band: (e) => `L’ultima prova non è stata superata: la fascia non scende da sola, resta ${band(e.requestedBand)}.`,

@@ -28,7 +28,7 @@ test.beforeAll(async ({ baseURL }) => {
       const names = input.tools.map((tool) => tool.function.name);
       const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
       const preparation = names[0] === 'submit_exercise_draft' || names[0] === 'submit_exercise_decision'
-        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; draft?: object } : {};
+        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; difficultyBand?: string; draft?: object } : {};
       let name = names[0]!;
       let output: unknown;
       if (names.includes('explain')) {
@@ -43,7 +43,7 @@ test.beforeAll(async ({ baseURL }) => {
       ], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subqueries'] }] };
       else if (name === 'submit_exercise_draft') {
         generated += 1;
-        output = { item: { itemId: `fixt13-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: 'intermediate', level: preparation.level,
+        output = { item: { itemId: `fixt13-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: preparation.difficultyBand ?? 'intermediate', level: preparation.level,
           prompt: `Completa il nome della join (${preparation.targetId} ${generated}).`, estimatedDurationSeconds: 45, version: 1, status: 'draft',
           memoryMeasurement: 'recall', type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } };
       } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
@@ -104,14 +104,15 @@ test('a prediction answering «Spiegami di nuovo questo» is chosen, locked and 
   await expect(pretest.getByTestId('exercise-panel')).toBeVisible();
   await answerWrong(pretest);
   await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length).toBe(1);
+  // A wrong answer on the only foundation ends the pretest by itself; its outcome stays readable.
+  await expect(pretest.getByText(/^Pretest concluso: per ora non ci sono altre domande utili\./)).toBeVisible();
   await expect(pretest.getByTestId('exercise-panel').getByTestId('exercise-result-s1')).toBeVisible();
-  await pretest.getByRole('button', { name: 'Interrompi' }).click();
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
   await expect(pretest.getByTestId('exercise-panel')).toBeVisible();
   await answerWrong(pretest);
   await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length).toBe(2);
+  await expect(pretest.getByText(/^Pretest concluso: per ora non ci sono altre domande utili\./)).toBeVisible();
   await expect(pretest.getByTestId('exercise-panel').getByTestId('exercise-result-s1')).toBeVisible();
-  await pretest.getByRole('button', { name: 'Interrompi' }).click();
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
   await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toBeVisible();
   const before = await client.getProject(projectId);
