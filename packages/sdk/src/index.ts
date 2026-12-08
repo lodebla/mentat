@@ -351,9 +351,12 @@ export interface ProjectsSubscriptionHandlers {
   readonly onResync: (projectId: string, event: ResyncEvent) => void;
   /** The stream ended for every project. */
   readonly onClientOutdated: (event: ClientOutdatedEvent) => void;
-  /** The stream ended for every project. */
+  /** The stream ended for every project: the account is closing. A server shutdown is not reported here: the stream opens again by itself. */
   readonly onClosed: (event: ClosedEvent) => void;
-  /** The stream is reconnecting by itself; `projectIds` are the projects it carries. */
+  /**
+   * The stream is reconnecting; `projectIds` are the projects it carries. The browser retries a dropped connection by itself; a server
+   * shutdown, or a connection the browser gave up on, is opened again by the subscription from the last fact of each project.
+   */
   readonly onError?: (projectIds: readonly string[], error: Event) => void;
 }
 
@@ -363,6 +366,10 @@ export interface ProjectsSubscriptionHandlers {
  * projects followed earliest leave the stream, and their page updates them when it is reloaded (or the tab becomes visible again).
  */
 export const maxFollowedProjects = 50;
+
+/** The first wait before the account stream opens again (the server's `retry`), doubled after each refusal up to the last one. */
+const firstStreamRetryMs = 3_000;
+const lastStreamRetryMs = 30_000;
 
 export interface ProjectsSubscription {
   /**
@@ -1370,6 +1377,8 @@ export class MentatClient {
     let source: EventSource | null = null;
     let reopenQueued = false;
     let ended = false;
+    let retryDelay = firstStreamRetryMs;
+    let cancelRetry: (() => void) | null = null;
     const decode = (event: Event): unknown => {
       if (!(event instanceof MessageEvent)) return null;
       try {
@@ -1378,11 +1387,25 @@ export class MentatClient {
         return null;
       }
     };
-    // The stream ends for every project; `follow` opens a new one later (after `closed` or `client_outdated`).
+    // The stream ends for every project; `follow` opens a new one later (after `client_outdated` or an account closing).
     const stop = () => {
+      cancelRetry?.();
+      cancelRetry = null;
       source?.close();
       source = null;
       cursors.clear();
+    };
+    // A stream that ended without the account leaving (a deploy, an HTTP error the browser never retries) opens again later from the
+    // cursors, waiting longer after each refusal; one that opens resets the wait.
+    const reopenLater = (opened: EventSource, error: Event) => {
+      if (source !== opened) return;
+      opened.close();
+      source = null;
+      handlers.onError?.([...cursors.keys()], error);
+      cancelRetry?.();
+      const timer = setTimeout(open, retryDelay);
+      cancelRetry = () => clearTimeout(timer);
+      retryDelay = Math.min(retryDelay * 2, lastStreamRetryMs);
     };
     // A payload this client cannot read: every project reads its snapshot again (or the page reloads for a newer protocol).
     const handleUnsupported = (payload: unknown) => {
@@ -1394,6 +1417,8 @@ export class MentatClient {
     };
     const open = () => {
       reopenQueued = false;
+      cancelRetry?.();
+      cancelRetry = null;
       source?.close();
       source = null;
       if (ended || cursors.size === 0) return;
@@ -1401,6 +1426,7 @@ export class MentatClient {
       for (const [projectId, after] of cursors) query.append('project', `${projectId}:${after}`);
       const opened = new EventSource(`${this.baseUrl}/api/events?${query.toString()}`, { withCredentials: true });
       source = opened;
+      opened.addEventListener('open', () => { retryDelay = firstStreamRetryMs; });
       for (const type of ProjectEventTypeValues) {
         opened.addEventListener(type, (event) => {
           const payload = decode(event);
@@ -1442,11 +1468,18 @@ export class MentatClient {
           handleUnsupported(payload);
           return;
         }
+        if (payload.reason === 'server_shutdown') {
+          reopenLater(opened, event);
+          return;
+        }
         stop();
         handlers.onClosed(payload);
       });
       opened.onerror = (error) => {
-        if (source === opened) handlers.onError?.([...cursors.keys()], error);
+        if (source !== opened) return;
+        // CLOSED (2): the browser gave up on this stream (an HTTP error, a wrong content type) and never retries it.
+        if (opened.readyState === 2) reopenLater(opened, error);
+        else handlers.onError?.([...cursors.keys()], error);
       };
     };
     const queueReopen = () => {

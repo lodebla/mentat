@@ -653,12 +653,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       onClientOutdated: () => {
         if (active.current) setMessage('È disponibile una nuova versione. Ricarica la pagina per continuare.');
       },
-      onClosed: (event) => {
-        if (active.current) {
-          setMessage(event.reason === 'server_shutdown'
-            ? 'Il server si sta arrestando. Il flusso sarà riallineato al prossimo accesso.'
-            : 'L’account è in chiusura; il flusso è stato terminato.');
-        }
+      // A server shutdown never arrives here: the stream opens again by itself.
+      onClosed: () => {
+        if (active.current) setMessage('L’account è in chiusura; il flusso è stato terminato.');
       },
       onError: markStreamReconnecting,
     });
