@@ -37,7 +37,7 @@ import { QaSurface, useQaLog } from './qa-panel';
 import { announceCurrentNodes, announceCurrentProject, announceProjects } from './app-shell';
 import { Badge, Callout, Disclosure, Field, TabPanel, Tabs, type TabItem } from './ui';
 import { Icon } from './icons';
-import { openWorkspace, workspaceHash, type WorkspaceTab } from './workspace-nav';
+import { openWorkspace, projectHomeHash, workspaceHash, workspaceScreen, type WorkspaceTab } from './workspace-nav';
 import { projectState } from './project-state';
 
 const WORKSPACE_TABS: readonly TabItem[] = [
@@ -1043,9 +1043,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }, [composerOpen]);
 
   // Study, node and exercise requests open in «Percorso», where the study view lives; a review focus opens «Ripasso».
+  // «Percorso» already shown, even under a view such as `:nodo/<id>`, stays as it is: a new address would close that view.
   useEffect(() => {
     const target = studyRequest?.projectId ?? nodeRequest?.projectId ?? resumeRequest?.projectId;
-    if (target) openWorkspace(target, 'percorso');
+    if (!target || window.location.hash === workspaceHash(target) || workspaceScreen(target) !== '') return;
+    openWorkspace(target, 'percorso');
   }, [studyRequest, nodeRequest, resumeRequest]);
   useEffect(() => {
     if (reviewFocus) openWorkspace(reviewFocus.projectId, 'ripasso');
@@ -1178,7 +1180,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               const state = projectState(project.status, projectSnapshots.get(project.projectId));
               return (
                 <li key={project.projectId}>
-                  <a className="home-project" href={workspaceHash(project.projectId)} data-testid={`home-project-${project.projectId}`}>
+                  <a className="home-project" href={projectHomeHash(project.projectId)} data-testid={`home-project-${project.projectId}`}>
                     <span className="home-project-main">
                       <span className="home-project-title">{project.topic}</span>
                       <span className="home-project-next">{state.next ?? 'Lavoro in corso: per ora non serve fare nulla.'}</span>
@@ -1227,7 +1229,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                   </div>
                   {project.status !== 'creating' && <div className="project-head-actions"><ArchiveProjectControl client={client} projectId={project.projectId} topic={project.topic} onArchived={forgetArchivedProject} /></div>}
                 </header>
-                {statusLine}
+                {/* With a view open over the project the message is said there (RoadmapMap `notice`), never twice. */}
+                {dialogProject !== project.projectId && statusLine}
                 {provisionals.filter(([, provisional]) => provisional.workId !== null).map(([key, provisional]) => (
                   <section key={key}
                     aria-label={provisional.workId ? `Stato del lavoro per ${project.topic}` : `Stato provvisorio del Tutor per ${project.topic}`}
@@ -1265,18 +1268,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     <TabPanel idBase={`project-${project.projectId}`} id={tab}>
                     {(tab === 'obiettivi' || (tab === 'percorso' && setup)) && (
                     <div className="project-group" data-group="obiettivi" data-setup={setup || undefined}>
-                    {/* During the set-up the answers just given are one line the learner can open: the step to do leads the column. */}
-                    {(() => {
-                      const goalChat = (
-                        <section className="goal-chat" aria-label={`Conversazione iniziale per ${snapshot.topic}`}>
-                          <p className="goal-turn" data-author="mentat"><strong>Mentat:</strong> Cosa ti aspetti di sapere?</p>
-                          <p className="goal-turn" data-author="learner"><strong>Tu:</strong> {snapshot.goal?.expectedKnowledge ?? 'Risposta non registrata.'}</p>
-                          <p className="goal-turn" data-author="mentat"><strong>Mentat:</strong> Cosa ti aspetti di saper fare?</p>
-                          <p className="goal-turn" data-author="learner"><strong>Tu:</strong> {snapshot.goal?.expectedCapabilities ?? 'Risposta non registrata.'}</p>
-                        </section>
-                      );
-                      return setup ? <Disclosure summary="I tuoi obiettivi, come li hai scritti" testId={`goal-answers-${snapshot.projectId}`}>{goalChat}</Disclosure> : goalChat;
-                    })()}
+                    {/* The preparation is a conversation: the questions and the learner's answers first, then each step as a card under them. */}
+                    <section className="goal-chat" aria-label={`Conversazione iniziale per ${snapshot.topic}`} data-testid={`goal-answers-${snapshot.projectId}`}>
+                      <p className="goal-turn" data-author="mentat"><strong>Mentat:</strong> Cosa ti aspetti di sapere?</p>
+                      <p className="goal-turn" data-author="learner"><strong>Tu:</strong> {snapshot.goal?.expectedKnowledge ?? 'Risposta non registrata.'}</p>
+                      <p className="goal-turn" data-author="mentat"><strong>Mentat:</strong> Cosa ti aspetti di saper fare?</p>
+                      <p className="goal-turn" data-author="learner"><strong>Tu:</strong> {snapshot.goal?.expectedCapabilities ?? 'Risposta non registrata.'}</p>
+                    </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     </div>
                     )}
@@ -1304,7 +1302,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       if (startHere) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion + 1 });
                       return chooseNode(snapshot, nodeId, access, undefined, onConfirmation);
                     }} />
-                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null}
+                    <RoadmapMap snapshot={snapshot} notice={message} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null}
                       onResumeHandled={() => setResumeRequest(null)}
                       study={studyRequest?.projectId === snapshot.projectId ? studyRequest : null} onStudyHandled={() => setStudyRequest(null)}
                       open={nodeRequest?.projectId === snapshot.projectId ? nodeRequest : null} onOpenHandled={() => setNodeRequest(null)}

@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { CommandPalette, type PaletteNode } from './command-palette';
 import { Icon } from './icons';
 import { ThemeSwitch, type ThemeChoice } from './theme-switch';
+import { projectHomeHash } from './workspace-nav';
 
 export interface ShellProject {
   readonly projectId: string;
@@ -43,6 +44,13 @@ export function announceCurrentNodes(nodes: readonly PaletteNode[]): void {
   window.dispatchEvent(new CustomEvent<readonly PaletteNode[]>(CURRENT_NODES_EVENT, { detail: nodes }));
 }
 
+/** The conversation covers the title bar on a phone: its own menu button opens the navigation through here. */
+const OPEN_NAVIGATION_EVENT = 'mentat:open-navigation';
+
+export function openNavigation(): void {
+  window.dispatchEvent(new Event(OPEN_NAVIGATION_EVENT));
+}
+
 // Said only while it matters: a created project is the normal case, and «pronto» beside one still to prepare contradicted its page.
 const STATUS_LABEL: Record<string, string> = { creating: 'in creazione', failed: 'creazione non riuscita' };
 
@@ -73,7 +81,9 @@ export function AppShell({ account, projects: initialProjects, theme, children }
         setPaletteOpen((open) => !open);
       }
     };
+    const onOpenNavigation = () => setNavOpen(true);
     window.addEventListener(PROJECTS_EVENT, onProjects);
+    window.addEventListener(OPEN_NAVIGATION_EVENT, onOpenNavigation);
     window.addEventListener(CURRENT_PROJECT_EVENT, onCurrent);
     window.addEventListener(CURRENT_NODES_EVENT, onNodes);
     window.addEventListener('keydown', onKey);
@@ -82,6 +92,7 @@ export function AppShell({ account, projects: initialProjects, theme, children }
     if (latest.nodes) setNodes(latest.nodes);
     return () => {
       window.removeEventListener(PROJECTS_EVENT, onProjects);
+      window.removeEventListener(OPEN_NAVIGATION_EVENT, onOpenNavigation);
       window.removeEventListener(CURRENT_PROJECT_EVENT, onCurrent);
       window.removeEventListener(CURRENT_NODES_EVENT, onNodes);
       window.removeEventListener('keydown', onKey);
@@ -122,7 +133,7 @@ export function AppShell({ account, projects: initialProjects, theme, children }
           : (
             <div className="nav-list nav-projects">
               {projects.map((project) => (
-                <a key={project.projectId} href={`/#project-${project.projectId}`} className="nav-row" data-testid={`nav-project-${project.projectId}`}
+                <a key={project.projectId} href={`/${projectHomeHash(project.projectId)}`} className="nav-row" data-testid={`nav-project-${project.projectId}`}
                   aria-current={pathname === '/' && project.projectId === currentProjectId ? 'page' : undefined}
                   title={STATUS_LABEL[project.status] ? `${project.topic} (${STATUS_LABEL[project.status]})` : project.topic}>
                   <span className="status-dot" data-status={project.status} aria-hidden="true" />

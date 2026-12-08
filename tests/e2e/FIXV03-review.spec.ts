@@ -197,11 +197,11 @@ test('«Studia questo nodo» opens a study session past a suspended review, and 
   expect(subqueryStudy).toMatchObject({ kind: 'study' });
   expect(subqueryStudy.sessionId).not.toBe(reviewSessionId);
 
-  // A confirmed change opens the study view; the project's node list is behind «Indietro al progetto».
-  await detail.getByRole('button', { name: 'Indietro al progetto' }).click();
+  // A confirmed change opens the study view; the project's node list is behind «Percorso».
+  await detail.getByRole('button', { name: 'Percorso', exact: true }).click();
   await study(/^Join: /);
   await expect.poll(async () => (await active())?.sessionId).toBe(studySessionId);
-  await detail.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await detail.getByRole('button', { name: 'Percorso', exact: true }).click();
   await study(/^Sottoquery: /);
   await expect.poll(async () => (await active())?.sessionId).toBe(subqueryStudy.sessionId);
   expect((await client.getProject(projectId)).focus.sessions.find((session) => session.sessionId === reviewSessionId)).toMatchObject({ status: 'suspended' });

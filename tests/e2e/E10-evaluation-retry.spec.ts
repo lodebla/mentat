@@ -129,7 +129,7 @@ test('a failed evaluation is not a grade, stays reachable from three places and 
   expect(tutorRequests.at(-1)).not.toContain('criterionVerdicts');
 
   // Session history, the «valutazioni da riprendere» card and the node detail open the same administration.
-  await page.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await page.getByRole('button', { name: 'Percorso', exact: true }).click();
   const resumed = page.getByRole('dialog').getByTestId('exercise-panel');
   await expect(page.getByRole('heading', { name: '1 valutazione da riprendere' })).toBeVisible();
   await page.getByTestId('evaluations-to-resume').getByTestId(`resume-evaluation-${exerciseId}`).click();

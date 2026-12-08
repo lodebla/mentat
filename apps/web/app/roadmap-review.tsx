@@ -185,7 +185,9 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
       <ul className="roadmap-targets">{proposal.targets.filter((target) => target.conceptId === node.id).map((target) => <li key={target.id}>{target.statement}<span className="roadmap-level"> — livello minimo L{target.requiredLevel}</span></li>)}</ul>
     </div>
   </li>)}</ul>;
-  return <section className="card setup-step" aria-label={`Roadmap per ${snapshot.topic}`}>
+  // The roadmap waits for the learner once the performances are confirmed, until it is approved.
+  const level = !approved && (snapshot.performances?.confirmed.length ?? 0) > 0 ? 'active' : undefined;
+  return <section className="card setup-step" data-level={level} aria-label={`Roadmap per ${snapshot.topic}`}>
     <header className="card-header">
       <div className="card-heading">
         <h3><span className="setup-step-number" aria-hidden="true">2</span>Roadmap</h3>

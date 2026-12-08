@@ -89,8 +89,8 @@ async function openExercise(page: Page, level: 1 | 2) {
   await page.goto('/');
   const telemetry = page.getByTestId('telemetry-choice-submit');
   if (await telemetry.isVisible()) await telemetry.click();
+  // The project's link opens its conversation.
   await page.locator('[data-testid^="home-project-"]').click();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
   await expect(page.getByText('Parliamo delle join.')).toBeVisible();
   const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level });
   return receipt.refs.exerciseId!;

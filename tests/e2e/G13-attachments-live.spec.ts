@@ -107,18 +107,21 @@ test('lists a confirmed upload in «Allegati» at once, in the sending tab and i
   await withoutExerciseEvents(other);
   await openOnlyProject(other);
   await other.getByRole('button', { name: 'Apri conversazione' }).click();
-  const otherChat = other.getByRole('region', { name: 'Conversazione di studio' });
-  await expect(otherChat.getByRole('region', { name: 'Allegati' }).getByText('Nessun allegato in questo progetto.')).toBeVisible();
+  // «Allegati» is in the side panel: the other tab keeps it open while the first one sends.
+  const panelOf = (tab: Page) => tab.getByRole('complementary', { name: 'Mappa ed esercizi' }).getByRole('region', { name: 'Allegati' });
+  await other.getByRole('button', { name: 'Esercizi', exact: true }).click();
+  await expect(panelOf(other).getByText('Nessun allegato in questo progetto.')).toBeVisible();
 
   await chat.getByLabel('Allega file di testo').setInputFiles([{ name: 'appunti.txt', mimeType: 'text/plain', buffer: Buffer.from('un appunto') }]);
   await chat.getByLabel('Messaggio al Tutor').fill('Ecco il mio appunto');
   await chat.getByRole('button', { name: 'Invia' }).click();
-  for (const view of [chat, otherChat]) {
-    const attachments = view.getByRole('region', { name: 'Allegati' });
+  await expect(chat.getByText('Ecco il mio appunto')).toBeVisible();
+  await expect(chat.getByText(/Il contenuto verrà inviato a:/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
+  for (const attachments of [panelOf(page), panelOf(other)]) {
     await expect(attachments.getByRole('listitem').filter({ hasText: 'allegati/appunti.txt · attivo' })).toHaveCount(1);
     await expect(attachments.getByText('Nessun allegato in questo progetto.')).toHaveCount(0);
   }
-  await expect(chat.getByText(/Il contenuto verrà inviato a:/)).toHaveCount(0);
 });
 
 test('retries a failed message with the file selected now: the same bytes keep the command, other bytes make a new one', async ({ browser }) => {
@@ -152,7 +155,8 @@ test('retries a failed message with the file selected now: the same bytes keep t
   expect(sent[2]!.commandId).not.toBe(sent[0]!.commandId);
   expect(Buffer.from(sent[2]!.attachments[0]!.contentBase64, 'base64').toString('utf8')).toBe('seconda versione');
   await expect(chat.getByText('Ecco il ripasso')).toBeVisible();
-  const attachments = chat.getByRole('region', { name: 'Allegati' });
+  await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
+  const attachments = page.getByRole('complementary', { name: 'Mappa ed esercizi' }).getByRole('region', { name: 'Allegati' });
   await expect(attachments.getByRole('listitem').filter({ hasText: 'allegati/ripasso.txt · attivo' })).toHaveCount(1);
   await context.close();
 });

@@ -69,7 +69,7 @@ test('voluntary access explains the reservation in text and map views', async ({
     await detail.getByRole('button', { name: 'Prosegui comunque' }).click();
     // R13: the change opens the study view of the node at once.
     await expect(detail.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
-    await detail.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await detail.getByRole('button', { name: 'Percorso', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Beta: aperto con riserva' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Gamma: non ancora raccomandato' })).toBeVisible();
     await page.getByRole('button', { name: 'Beta: aperto con riserva' }).click();

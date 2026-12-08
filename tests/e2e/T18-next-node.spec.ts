@@ -120,7 +120,9 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
     await chooser.getByRole('button', { name: 'Torna alla conversazione' }).click();
     await expect.soft(draftAnswer).toBeChecked();
     expect((await snapshot()).exercises?.[0]?.exerciseId).toBe(exerciseId);
-    await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+    // On the phone the sections are a list under «Sezioni».
+    await screen.getByRole('button', { name: 'Sezioni', exact: true }).click();
+    await screen.getByRole('button', { name: 'Percorso', exact: true }).click();
     await page.getByRole('list', { name: 'Nodi del percorso' }).getByRole('button', { name: 'Query: disponibile' }).click();
     await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(leaving.getByRole('button', { name: 'Rispondo “Non lo so” e cambio nodo' })).toBeVisible();

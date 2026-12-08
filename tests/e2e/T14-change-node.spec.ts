@@ -94,7 +94,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
     };
 
     // Opening the window records nothing; «Torna all’esercizio» holds the focus and Esc leads to it.
-    await page.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await page.getByRole('button', { name: 'Percorso', exact: true }).click();
     await askToChange();
     await expect(leave).toBeVisible();
     await expect(leave.getByRole('button', { name: 'Torna all’esercizio' })).toBeFocused();
@@ -118,7 +118,8 @@ test('a node change meets an unanswered exercise: the window opens without recor
     const joins = (await client.getProject(projectId)).focus.sessions.find((session) => session.sessionId === activation.refs.sessionId);
     expect(joins).toMatchObject({ status: 'suspended', nodeId: 'joins' });
 
-    if (await screen.isVisible()) await page.keyboard.press('Escape');
+    // «Percorso» leads from the study of the new node back to the project page.
+    await screen.getByRole('button', { name: 'Percorso', exact: true }).click();
     await expect(screen).toBeHidden();
     const sentIds: string[] = [];
     let loseReply = true;

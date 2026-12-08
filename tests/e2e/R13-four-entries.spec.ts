@@ -139,7 +139,7 @@ test('«Parti da qui» apre lo studio sul nodo proposto quando lo conferma il fl
   expect(focus.activationVersion).toBe(1);
   expect(focus.sessions).toHaveLength(1);
   sessions[start] = focus.activeSessionId!;
-  await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await screen.getByRole('button', { name: 'Percorso', exact: true }).click();
   await openTab(page, 'Sessioni');
   await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo «${titles[start]}».`);
 });
@@ -158,7 +158,7 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   // One click: the study view opens on the confirmed node and keeps the outcome of the change readable.
   await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Finestre');
   await expect(screen.getByRole('status').filter({ hasText: 'sospesa' })).toHaveText(`Sessione su ${titles[start]} sospesa: la ritrovi dal suo nodo.`);
-  await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await screen.getByRole('button', { name: 'Percorso', exact: true }).click();
   await openTab(page, 'Sessioni');
   await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText('Sessione attiva sul nodo «Finestre».');
   await openTab(page, 'Percorso');
@@ -170,7 +170,7 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   sessions[other] = (await snapshot()).focus.activeSessionId!;
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[other]}`);
   await expect(screen.getByRole('status').filter({ hasText: 'sospesa' })).toHaveText('Sessione su Finestre sospesa: la ritrovi dal suo nodo.');
-  await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await screen.getByRole('button', { name: 'Percorso', exact: true }).click();
 
   // The suspended session of the proposed node is resumed, not duplicated, and its study view opens at once.
   await nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile` }).click();
@@ -210,10 +210,11 @@ test('«Prossimo nodo» con la prova aperta: «Non lo so» al cambio e segno dis
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 30_000 }).toBe('evaluated');
   await expect.poll(async () => (await snapshot()).focus.sessions.find((session) => session.sessionId === sessions[start])?.outcomesToSee).toEqual([exerciseId]);
   expect((await snapshot()).focus.activeSessionId).toBe(sessions[other]);
+  await screen.getByRole('button', { name: 'Esercizi', exact: true }).click();
   const mini = screen.getByRole('region', { name: 'Mappa ridotta' });
   await expect(mini.getByRole('button', { name: new RegExp(`^${titles[start]}\\..*1 esito da vedere`) })).toBeVisible();
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[other]}`);
-  await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await screen.getByRole('button', { name: 'Percorso', exact: true }).click();
   await expect(nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` })).toBeVisible();
 });
 
@@ -227,7 +228,7 @@ test('dopo il ricaricamento lo snapshot mostra lo stesso nodo attivo e il segno 
   await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
   await expect.poll(async () => (await snapshot()).focus.activeSessionId).toBe(sessions[start]);
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[start]}`);
-  await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await screen.getByRole('button', { name: 'Percorso', exact: true }).click();
   await expect(nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile`, exact: true })).toBeVisible();
 });
 

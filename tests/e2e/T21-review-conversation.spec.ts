@@ -156,7 +156,7 @@ test('talks with the Tutor between two review trials, then a request to study sw
     expect((await client.getReviewPlan()).projects.find((entry) => entry.projectId === projectId)?.status).toBe('started');
     // The study view opens on the node; the review waits for «Riprendi la review di oggi», with no new trial.
     await expect(page.getByTestId('study-active-node')).toHaveText('Nodo attivo: Join');
-    await page.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Indietro al progetto' }).click();
+    await page.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Percorso', exact: true }).click();
     await openTab(page, 'Ripasso');
     await expect(review.getByRole('button', { name: 'Riprendi la review di oggi' })).toBeAttached();
     expect((switched.exercises ?? []).length).toBe(evaluatedBefore);

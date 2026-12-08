@@ -100,7 +100,7 @@ export async function openStudy(page: Page, provider: StudyProvider, options: { 
   await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
   expect((await activation).status()).toBe(200);
   // R13: «Studia questo nodo» opens the study view itself once the confirmed focus reaches the node; its conversation is the Tutor's.
-  await expect(page.getByRole('button', { name: 'Indietro al progetto' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Percorso', exact: true })).toBeVisible();
   return page.getByRole('region', { name: 'Conversazione di studio' });
 }
 

@@ -132,7 +132,8 @@ test('G20: the notice is announced, leaving the installed version is said on the
     const project = () => session.client.getProject(projectId);
     await expect.poll(async () => (await project()).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
     await open(page, session);
-    await page.getByTestId(`home-project-${projectId}`).click();
+    // The project's page (its link opens the conversation, which covers the tabs). This test runs its own server: only the hash changes.
+    await page.evaluate((id) => { window.location.hash = `project-${id}`; }, projectId);
     await openTab(page, 'Repository');
     const view = page.getByTestId(`repository-update-${projectId}`);
 

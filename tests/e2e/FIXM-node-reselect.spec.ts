@@ -76,7 +76,7 @@ test('reselecting the active node keeps its session even beside an older suspend
     const first = await version();
     // R13: the first «Studia questo nodo» opens the study view at once.
     await expect(detail.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
-    await detail.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await detail.getByRole('button', { name: 'Percorso', exact: true }).click();
     // The focus panel lives in «Sessioni», behind the study view: it is read once the view is closed.
     await openTab(page, 'Sessioni');
     await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo «Alfa».');
@@ -86,7 +86,7 @@ test('reselecting the active node keeps its session even beside an older suspend
     await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(detail.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
     expect(await version()).toEqual(first);
-    await detail.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await detail.getByRole('button', { name: 'Percorso', exact: true }).click();
 
     // A second session on the same node, started from the generic focus form, suspends the first one.
     await openTab(page, 'Sessioni');

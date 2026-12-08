@@ -9,6 +9,14 @@ export function workspaceHash(projectId: string, tab: WorkspaceTab = 'percorso')
   return `#project-${projectId}-${tab}`;
 }
 
+/**
+ * Where a project opens from the menu, from «Oggi» and from the palette: its conversation, the view `:studio` over «Percorso». A project
+ * still in preparation has no conversation yet: the same address shows its preparation, and the conversation opens once the roadmap is approved.
+ */
+export function projectHomeHash(projectId: string): string {
+  return `${workspaceHash(projectId)}:studio`;
+}
+
 /** Shows a project's tab from anywhere on the page, as a history entry (Back returns to the previous view); every hash reader follows.
  *  Away from the home page the browser navigates there with the address. */
 export function openWorkspace(projectId: string, tab: WorkspaceTab = 'percorso'): void {

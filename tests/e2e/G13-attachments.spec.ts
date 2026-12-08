@@ -81,20 +81,28 @@ async function openStudy(page: Page) {
 test('refuses a message with a non-text file, then lists accepted attachments in «Allegati»', async ({ page }) => {
   const chat = await openStudy(page);
   await expect(chat.getByText('Ho ricevuto il messaggio.')).toBeVisible();
-  const attachments = chat.getByRole('region', { name: 'Allegati' });
-  await expect(attachments.getByText('Nessun allegato in questo progetto.')).toBeVisible();
-  // Before the first attachment the effective provider and role are disclosed.
-  await expect(chat.getByText(/Il contenuto verrà inviato a: .*openai-compatible \(tutor\)/)).toBeVisible();
+  // «Allegati» is in the side panel, over the conversation on this window: opened to read it, closed to write again.
+  const panel = page.getByRole('complementary', { name: 'Mappa ed esercizi' });
+  const attachments = panel.getByRole('region', { name: 'Allegati' });
+  const readAttachments = async (check: () => Promise<void>) => {
+    await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
+    await check();
+    await panel.getByRole('button', { name: 'Chiudi il pannello' }).click();
+  };
+  await readAttachments(() => expect(attachments.getByText('Nessun allegato in questo progetto.')).toBeVisible());
+  // The provider sentence waits for a file; before the first attachment it names the effective provider and role.
+  await expect(chat.getByText(/Il contenuto verrà inviato a:/)).toHaveCount(0);
 
   const picker = chat.getByLabel('Allega file di testo');
   await picker.setInputFiles([
     { name: 'valido.md', mimeType: 'text/markdown', buffer: Buffer.from('# ok') },
     { name: 'binario.txt', mimeType: 'text/plain', buffer: Buffer.from([0x61, 0x00, 0x62]) },
   ]);
+  await expect(chat.getByText(/Il contenuto verrà inviato a: .*openai-compatible \(tutor\)/)).toBeVisible();
   await chat.getByLabel('Messaggio al Tutor').fill('Messaggio da rifiutare');
   await chat.getByRole('button', { name: 'Invia' }).click();
   await expect(chat.getByRole('alert')).toContainText('«binario.txt» contiene byte nulli');
-  await expect(attachments.getByText('Nessun allegato in questo progetto.')).toBeVisible();
+  await readAttachments(() => expect(attachments.getByText('Nessun allegato in questo progetto.')).toBeVisible());
   await expect(chat.getByText('Tu:')).toHaveCount(0);
   await expect(chat.getByLabel('Messaggio al Tutor')).toHaveValue('Messaggio da rifiutare');
 
@@ -105,9 +113,11 @@ test('refuses a message with a non-text file, then lists accepted attachments in
   await chat.getByLabel('Messaggio al Tutor').fill('Ecco i miei appunti');
   await chat.getByRole('button', { name: 'Invia' }).click();
   await expect(chat.getByText('Ecco i miei appunti')).toBeVisible();
-  await expect(attachments.getByRole('listitem')).toHaveCount(2);
-  await expect(attachments.getByRole('listitem').filter({ hasText: 'allegati/note.txt · attivo' })).toHaveCount(1);
-  await expect(attachments.getByRole('listitem').filter({ hasText: 'allegati/note (2).txt · attivo' })).toHaveCount(1);
+  await readAttachments(async () => {
+    await expect(attachments.getByRole('listitem')).toHaveCount(2);
+    await expect(attachments.getByRole('listitem').filter({ hasText: 'allegati/note.txt · attivo' })).toHaveCount(1);
+    await expect(attachments.getByRole('listitem').filter({ hasText: 'allegati/note (2).txt · attivo' })).toHaveCount(1);
+  });
   // The notice is only for the first attachment of the project.
   await expect(chat.getByText(/Il contenuto verrà inviato a:/)).toHaveCount(0);
 });

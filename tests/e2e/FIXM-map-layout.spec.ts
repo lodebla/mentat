@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { openTab } from '../../packages/testing/src/browser';
 
-test('the study view splits chat and mini-map, centres the active node and opens a full-page detail on the phone', async ({ page }) => {
+test('the study view gives the sheet to the conversation, opens the reduced map beside it, centres the active node and opens a full-page detail on the phone', async ({ page }) => {
   let performanceId = '';
   const provider = createServer((_request, response) => {
     const concepts = [
@@ -70,13 +70,24 @@ test('the study view splits chat and mini-map, centres the active node and opens
     await screen.getByRole('button', { name: 'Prosegui comunque' }).click();
     // R13: «Prosegui comunque» opens the study view at once.
     await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
+    // The conversation has the sheet: more than half of the window, with the menu still beside it.
+    const conversation = screen.getByRole('region', { name: 'Conversazione di studio' });
+    const chat = await conversation.boundingBox();
+    expect(chat!.width * chat!.height / (1280 * 720)).toBeGreaterThan(0.55);
+    await expect(page.getByRole('navigation', { name: 'Navigazione principale' })).toBeVisible();
+    await page.screenshot({ path: '/workspace/headquarters/.artifacts/ux3/b1-studio-1280.png' });
+    // The reduced map and the exercises are a panel the learner opens: on this window it lies over the conversation, which keeps its width.
     const mini = screen.getByRole('region', { name: 'Mappa ridotta' });
+    await expect(mini).toHaveCount(0);
+    const toggle = screen.getByRole('button', { name: 'Esercizi', exact: true });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await expect(mini).toBeVisible();
-    const chat = await screen.locator('.roadmap-study > section').boundingBox();
-    const aside = await screen.locator('.roadmap-study > aside').boundingBox();
-    expect(chat && aside && chat.width / aside.width).toBeGreaterThan(1.8);
-    expect(chat && aside && chat.width / aside.width).toBeLessThan(2.2);
+    const aside = await screen.getByRole('complementary', { name: 'Mappa ed esercizi' }).boundingBox();
     expect(aside!.x).toBeGreaterThan(chat!.x);
+    expect((await conversation.boundingBox())!.width).toBe(chat!.width);
+    await page.screenshot({ path: '/workspace/headquarters/.artifacts/ux3/b2-studio-pannello-1280.png' });
     const viewport = mini.getByLabel('Area navigabile della mappa');
     const centred = await viewport.evaluate((element) => element.scrollTop);
     expect(centred).toBeGreaterThan(0);
@@ -90,9 +101,16 @@ test('the study view splits chat and mini-map, centres the active node and opens
     await page.mouse.up();
     await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(centred);
 
+    // Escape closes the panel first; the conversation stays.
+    await page.keyboard.press('Escape');
+    await expect(mini).toHaveCount(0);
+    await expect(conversation).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(mini).toBeHidden();
-    await screen.getByRole('button', { name: 'Percorso' }).click();
+    await page.screenshot({ path: '/workspace/headquarters/.artifacts/ux3/b3-studio-390.png' });
+    // On the phone the sections of the project are a list under «Sezioni».
+    await screen.getByRole('button', { name: 'Sezioni' }).click();
+    await page.screenshot({ path: '/workspace/headquarters/.artifacts/ux3/b4-studio-sezioni-390.png' });
+    await screen.getByRole('button', { name: 'Mappa', exact: true }).click();
     const map = screen.getByRole('region', { name: 'Mappa del percorso' });
     const full = map.getByLabel('Area navigabile della mappa');
     const fullBox = await full.boundingBox();

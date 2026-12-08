@@ -75,7 +75,7 @@ test('the node detail dialog shows why a node change was not applied', async ({ 
       const snapshot = await (await fetch(`/api/projects/${projects[0].projectId}`)).json();
       return { projectId: snapshot.projectId as string, sessionId: snapshot.focus.activeSessionId as string };
     });
-    await detail.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await detail.getByRole('button', { name: 'Percorso', exact: true }).click();
     await expect(detail).toHaveCount(0);
     await openTab(page, 'Sessioni');
     await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo «Alfa».');

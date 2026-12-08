@@ -121,7 +121,9 @@ export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: Pr
   const diagnosticId = `diagnostic-${snapshot.projectId}`;
   const summaryId = `performance-summary-${snapshot.projectId}`;
 
-  return <section className="card setup-step" aria-label={`Prestazioni target per ${snapshot.topic}`}>
+  // During the preparation the step that waits for the learner is the one card with the accent; a confirmed step reads as done.
+  const level = snapshot.roadmap?.status === 'approved' ? undefined : confirmedCount === 0 || editing ? 'active' : 'done';
+  return <section className="card setup-step" data-level={level} aria-label={`Prestazioni target per ${snapshot.topic}`}>
     <header className="card-header">
       <div className="card-heading">
         <h3><span className="setup-step-number" aria-hidden="true">1</span>Prestazioni target</h3>

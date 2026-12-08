@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { Conversation, ProjectSnapshot, ProviderDisclosure, RephraseChoice, SendTutorMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
@@ -9,7 +9,7 @@ import { EntryArtifacts } from './tutor-block';
 import { ArtifactsReadOnly } from './artifact-read-only';
 import { CodeCitations } from './code-citations';
 import { RephraseControl, RephrasedFrom } from './rephrase-control';
-import { AttachmentsView, providerRecipients } from './attachments-view';
+import { providerRecipients } from './attachments-view';
 import { EmptyState } from './ui';
 import { TutorMarkdown } from './tutor-markdown';
 import { practiceRefusal, practiceTargets, type PracticeTarget } from './study-practice';
@@ -50,7 +50,13 @@ interface UnsentMessage { command: SendTutorMessageRequest; retryable: boolean }
 export interface AwayView { readonly sessionId: string; readonly nodeId: string; readonly conversation: NonNullable<ProjectSnapshot['conversation']> }
 
 /** `holdStart` keeps the Tutor's first turn from starting (V10: the «se… allora» box comes first when it is due). */
-export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, holdStart = false }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; away: AwayView | null; onFollow: (stale: boolean) => void; holdStart?: boolean }) {
+export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, holdStart = false, cards, start }: {
+  snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; away: AwayView | null; onFollow: (stale: boolean) => void; holdStart?: boolean;
+  /** The blocks of the thread that are not messages (today's review, the pretest, a change to the roadmap): at its end, above the composer. */
+  cards?: ReactNode;
+  /** What stands in the thread while no node is in study. */
+  start?: ReactNode;
+}) {
   // What is being written belongs to the active session, never to the one this tab keeps showing read-only.
   const provisionals = away ? [] : projectProvisionals;
   const client = useMemo(() => new MentatClient(), []);
@@ -362,20 +368,20 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />}
   </>;
   const itemsAfter = items.filter((item) => item.seq > exercisePlace);
-  // The provider sentence is small print: two lines, the rest behind «Mostra tutto» only when it does not fit.
+  // The provider sentence is small print, said once a file is chosen: two lines, the rest behind «Mostra tutto» only when it does not fit.
   const note = useRef<HTMLParagraphElement>(null);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteClamped, setNoteClamped] = useState(false);
-  const noteText = !exerciseBlocking && firstAttachment ? `Il contenuto verrà inviato a: ${disclosures === null ? 'informativa non disponibile' : providerRecipients(disclosures)}. Solo file di testo UTF-8: fino a 1 MB per file, 10 file per messaggio, 20 MB di allegati attivi nel progetto.` : '';
+  const noteText = !exerciseBlocking && firstAttachment && files.length > 0 ? `Il contenuto verrà inviato a: ${disclosures === null ? 'informativa non disponibile' : providerRecipients(disclosures)}. Solo file di testo UTF-8: fino a 1 MB per file, 10 file per messaggio, 20 MB di allegati attivi nel progetto.` : '';
   useLayoutEffect(() => {
     const element = note.current;
     setNoteClamped(element !== null && !noteOpen && element.scrollHeight > element.clientHeight + 1);
   }, [noteText, noteOpen]);
   return <section className="tutor-conversation" aria-label="Conversazione di studio">
-    <h2 className="tutor-heading"><Icon name="chat" />Conversazione</h2>
+    <h2 className="visually-hidden">Conversazione</h2>
     {away && <div role="alert" className="tutor-callout" data-tone="warning"><Icon name="alert" /><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" className="primary" data-testid="tutor-follow-active-session" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></div>}
     {!away && snapshot.conversation?.status === 'failed' && <div role="alert" className="tutor-callout" data-tone="danger"><Icon name="error" /><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account" data-testid="tutor-failure-account">Account</a></>}</p><button type="button" data-testid="tutor-retry-turn" disabled={pending || responding} aria-busy={pending} onClick={() => void retryTurn()}><Icon name="repeat" />Riprova</button></div>}
-    {!sessionId ? <EmptyState icon="map" title="Scegli un nodo dalla mappa per iniziare." /> : <>
+    {!sessionId ? <div className="tutor-scroll">{cards && <div className="tutor-cards">{cards}</div>}{start ?? <EmptyState icon="map" title="Scegli un nodo dalla mappa per iniziare." />}</div> : <>
       <div className="tutor-scroll" ref={scroller} onScroll={(event) => { const element = event.currentTarget; atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; }}>
         {olderCursor !== undefined && <div className="tutor-older"><button type="button" className="ghost small" data-testid="tutor-show-older" disabled={loadingOlder} aria-busy={loadingOlder} onClick={() => void showOlder()}>Mostra messaggi precedenti</button></div>}
         {items.length === 0 && olderCursor === undefined && !responding && provisionals.length === 0 && !exercise && !away && <EmptyState icon="chat" title="Nessun messaggio ancora">
@@ -405,6 +411,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           <button type="button" data-testid="practice-offer-start" disabled={offerState.busy} aria-busy={offerState.busy} onClick={() => startOffer(offer)}>Inizia l’esercizio</button>
           {offerState.message && <p role="alert" className="tutor-offer-alert">{offerState.message}</p>}
         </div>}
+        {cards && !exercise && <div className="tutor-cards">{cards}</div>}
         <div ref={end} className="tutor-end" aria-hidden="true" />
       </div>
       <div className="tutor-dock">
@@ -435,11 +442,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
             <span style={{ whiteSpace: 'pre-wrap' }}>{entry.command.text}</span> <button type="button" className="small" data-testid={`tutor-resend-${entry.command.commandId}`} aria-label={`Reinvia il messaggio: ${entry.command.text}`} disabled={pending} onClick={() => void resend(entry)}><Icon name="repeat" />Reinvia</button>
           </li>)}</ul>}
         </fieldset></form>}
-        <div className="tutor-smallprint">
-          <AttachmentsView snapshot={snapshot} client={client} />
-          {noteText && <p ref={note} id={`${fileInputId}-note`} className="tutor-attach-note" data-open={noteOpen || undefined}>{noteText}</p>}
-          {noteText && (noteClamped || noteOpen) && <button type="button" className="ghost small tutor-note-toggle" data-testid="tutor-attach-note-toggle" aria-expanded={noteOpen} aria-controls={`${fileInputId}-note`} onClick={() => setNoteOpen((open) => !open)}>{noteOpen ? 'Mostra meno' : 'Mostra tutto'}</button>}
-        </div>
+        {noteText && <div className="tutor-smallprint">
+          <p ref={note} id={`${fileInputId}-note`} className="tutor-attach-note" data-open={noteOpen || undefined}>{noteText}</p>
+          {(noteClamped || noteOpen) && <button type="button" className="ghost small tutor-note-toggle" data-testid="tutor-attach-note-toggle" aria-expanded={noteOpen} aria-controls={`${fileInputId}-note`} onClick={() => setNoteOpen((open) => !open)}>{noteOpen ? 'Mostra meno' : 'Mostra tutto'}</button>}
+        </div>}
       </div>
     </>}
   </section>;

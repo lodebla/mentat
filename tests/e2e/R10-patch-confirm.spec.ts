@@ -73,6 +73,7 @@ test('confirms the whole patch once from the main card and shows the removed nod
   const approvedVersion = (await roadmap()).roadmap.version;
 
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
   await page.getByLabel('Modifica del percorso').fill('Aggiungi sottoquery e togli il vecchio nodo');
   await page.getByRole('button', { name: 'Richiedi patch' }).click();
   const card = page.getByRole('region', { name: 'Proposta di patch' });
@@ -98,7 +99,7 @@ test('confirms the whole patch once from the main card and shows the removed nod
   await expect(other.getByRole('region', { name: 'Archiviati' }).getByText('Vecchio nodo', { exact: true })).toBeVisible();
   await other.close();
 
-  await page.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await page.getByRole('button', { name: 'Percorso', exact: true }).click();
   const nodes = page.getByRole('list', { name: 'Nodi del percorso' });
   await expect(nodes.getByRole('button', { name: /^Sottoquery:/ })).toBeVisible();
   await expect(nodes.getByRole('button', { name: /^Vecchio nodo:/ })).toHaveCount(0);

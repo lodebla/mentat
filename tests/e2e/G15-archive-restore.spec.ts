@@ -80,10 +80,13 @@ async function openStudy(page: Page) {
 
 test('archives an attachment after the full warning, and restores it from «Allegati»', async ({ page }) => {
   const chat = await openStudy(page);
-  const attachments = chat.getByRole('region', { name: 'Allegati' });
   await chat.getByLabel('Allega file di testo').setInputFiles([{ name: 'appunti.md', mimeType: 'text/markdown', buffer: Buffer.from('# Appunti\nil ritardo vale ms * 3\n') }]);
   await chat.getByLabel('Messaggio al Tutor').fill('Ecco i miei appunti');
   await chat.getByRole('button', { name: 'Invia' }).click();
+  await expect(chat.getByText('Ecco i miei appunti')).toBeVisible();
+  // «Allegati» is in the side panel, beside «Mettiti alla prova».
+  await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
+  const attachments = page.getByRole('complementary', { name: 'Mappa ed esercizi' }).getByRole('region', { name: 'Allegati' });
   const item = attachments.getByRole('listitem').filter({ hasText: 'allegati/appunti.md · attivo' });
   await expect(item).toHaveCount(1);
   await expect(item.getByRole('button', { name: /^Ripristina/ })).toHaveCount(0);

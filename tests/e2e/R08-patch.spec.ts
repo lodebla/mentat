@@ -69,6 +69,8 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    // The request of a change lives in the panel beside the conversation.
+    await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
     await page.getByLabel('Modifica del percorso').fill('Aggiungi sottoquery');
     await page.getByRole('button', { name: 'Richiedi patch' }).click();
     const card = page.getByRole('region', { name: 'Proposta di patch' });
@@ -78,12 +80,13 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
     await expect(card.getByText('Avviso:', { exact: false })).toBeVisible();
     // R10: the main card now offers the single «Conferma»; the full-screen map never does.
     await expect(card.getByRole('button', { name: 'Conferma', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Percorso', exact: true }).click();
+    await page.getByRole('button', { name: 'Mappa', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Mappa del percorso' }).getByText('Sottoquery', { exact: false }).first()).toBeVisible();
     await expect(page.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Conferma', exact: true })).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Mappa del percorso' }).getByRole('button', { name: /Join SQL.*nodo modificato/ })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Mappa del percorso' }).getByRole('button', { name: /Vecchio nodo.*nodo archiviato/ })).toBeVisible();
     await page.getByRole('button', { name: 'Indietro', exact: true }).click();
+    await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
     await card.getByLabel('Chiedi una modifica').fill('Mostra più esempi e crea un ciclo');
     await card.getByLabel('Chiedi una modifica').focus();
     await page.keyboard.press('Tab');
@@ -92,10 +95,12 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
     await expect(card.getByText('Proposta 2', { exact: false })).toBeVisible();
     await expect(card.getByText('Impedimento:', { exact: false })).toBeVisible();
     await expect(card.getByRole('button', { name: 'Conferma', exact: true })).toHaveCount(0);
-    // The reload opens the study again, with the proposal; from the project page the pending patch is one click away.
+    // The reload opens the study again: the conversation says a proposal waits, and opens it; from the project page the pending patch
+    // is one click away too.
     await page.reload();
+    await page.getByRole('region', { name: 'Modifica del percorso in attesa' }).getByRole('button', { name: 'Apri la proposta' }).click();
     await expect(page.getByRole('region', { name: 'Proposta di patch' }).getByText('Proposta 2', { exact: false })).toBeVisible();
-    await page.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await page.getByRole('button', { name: 'Percorso', exact: true }).click();
     await page.getByRole('button', { name: /Patch in attesa — apri la proposta 2/ }).click();
     await expect(page.getByRole('region', { name: 'Proposta di patch' }).getByText('Proposta 2', { exact: false })).toBeVisible();
 });

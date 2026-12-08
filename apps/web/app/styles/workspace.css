@@ -137,12 +137,13 @@
 .focus-manual { margin: 1rem 0 0; }
 .focus-manual .focus-form { margin: 0.75rem 0 0; }
 
-/* «Obiettivi»: the starting conversation as chat turns. */
-.goal-chat { display: grid; gap: 0.5rem; max-width: 46rem; }
-.goal-turn { margin: 0; padding: 0.6rem 0.85rem; border-radius: var(--r-card); line-height: 1.5; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
-.goal-turn[data-author="mentat"] { background: var(--surface-2); border: 1px solid var(--border); border-bottom-left-radius: var(--r-control); }
-.goal-turn[data-author="learner"] { justify-self: end; background: var(--accent-soft); border: 1px solid var(--accent-line); border-bottom-right-radius: var(--r-control); }
-.goal-turn > strong { display: block; font-size: 0.78rem; font-weight: 640; color: var(--muted); }
+/* The starting conversation, drawn as the study conversation: Mentat's words as plain text, the learner's as a quiet bubble on the right. */
+.goal-chat { display: grid; gap: 0.35rem; max-width: 50rem; margin-bottom: 0.5rem; }
+.goal-turn { margin: 0; line-height: 1.55; width: fit-content; max-width: 100%; overflow-wrap: anywhere; color: var(--fg-strong); }
+.goal-turn[data-author="mentat"] { padding-block: 0.35rem; }
+.goal-turn[data-author="learner"] { justify-self: end; max-width: min(60ch, 85%); padding: 0.55rem 0.9rem; border-radius: var(--r-card) var(--r-card) 4px var(--r-card); background: var(--surface-3); }
+.goal-turn > strong { display: block; font-size: 0.74rem; font-weight: 620; color: var(--accent-text); }
+.goal-turn[data-author="learner"] > strong { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* «Informazioni sul percorso»: three quiet facts, not a section of prose. */
 .path-facts { padding: 0.8rem 1rem; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface-2); font-size: 0.88rem; color: var(--muted); }

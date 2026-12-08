@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon, type IconName } from './icons';
-import { openWorkspace, type WorkspaceTab } from './workspace-nav';
+import { openWorkspace, projectHomeHash, type WorkspaceTab } from './workspace-nav';
 
 export interface PaletteNode {
   readonly nodeId: string;
@@ -86,7 +86,7 @@ export function CommandPalette({ isAdmin, projects, currentProjectId, nodes, onC
       })) : []),
       ...projects.map((project) => ({
         id: `progetto-${project.projectId}`, section: 'Progetti', label: project.topic, hint: 'Progetto', icon: 'book' as const,
-        run: () => openWorkspace(project.projectId),
+        run: () => go(`/${projectHomeHash(project.projectId)}`),
       })),
       { id: 'account', section: 'Impostazioni', label: 'Account e accessi', icon: 'person', run: () => go('/account') },
       { id: 'chatgpt', section: 'Impostazioni', label: 'Modelli e provider (collega ChatGPT)', icon: 'cpu', run: () => go('/account#provider') },

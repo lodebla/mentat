@@ -85,8 +85,8 @@ test('each press shows one explanation, refuses a forbidden action silently, rep
   await page.goto('/');
   const telemetry = page.getByTestId('telemetry-choice-submit');
   if (await telemetry.isVisible()) await telemetry.click();
+  // The project's link opens its conversation.
   await page.locator('[data-testid^="home-project-"]').click();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
   await expect(page.getByText(`Domanda del Tutor numero ${tutorAsks}.`)).toBeVisible();
   const bar = page.getByLabel('Messaggio al Tutor');
   await expect(bar).toBeVisible();

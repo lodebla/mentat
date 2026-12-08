@@ -95,8 +95,8 @@ async function openExercise(page: Page, level: 1 | 2): Promise<void> {
   await page.goto('/');
   const telemetry = page.getByTestId('telemetry-choice-submit');
   if (await telemetry.isVisible()) await telemetry.click();
+  // The project's link opens its conversation.
   await page.locator('[data-testid^="home-project-"]').click();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
   await expect(page.getByText(`Domanda del Tutor numero ${tutorAsks}.`)).toBeVisible();
   await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level });
 }
