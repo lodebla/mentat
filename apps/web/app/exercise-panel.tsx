@@ -70,8 +70,9 @@ const draftDiscarded = 'La tua bozza è stata scartata: un’altra scheda ha gi�
  * `showQuestion`: the item's prompt is repeated above a verdict or the difficulty question (the resumed outcome, opened on its own).
  * `focusOnOpen`: false for a past outcome listed in a page (the node's detail): it is a record, so it does not take the focus, and the
  * page does not open scrolled to it. A change of phase still moves the focus.
+ * `onAnswered`: called once the answer is accepted, with the answer sent.
  */
-export function ExercisePanel({ exercise, client, providerBusy, showQuestion = false, focusOnOpen = true }: { exercise: ExerciseView; client: MentatClient; providerBusy?: string | undefined; showQuestion?: boolean; focusOnOpen?: boolean }) {
+export function ExercisePanel({ exercise, client, providerBusy, showQuestion = false, focusOnOpen = true, onAnswered }: { exercise: ExerciseView; client: MentatClient; providerBusy?: string | undefined; showQuestion?: boolean; focusOnOpen?: boolean; onAnswered?: (answer: ExerciseAnswer) => void }) {
   const item = exercise.item;
   const [initial] = useState(() => restoredDraft(exercise));
   const [selected, setSelected] = useState<string[]>(initial.selected);
@@ -124,7 +125,7 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
     const command = answerCommand.current ?? { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer };
     answerCommand.current = command;
     submittedHere.current = true;
-    try { await client.submitExerciseAnswer(exercise.projectId, command); answerCommand.current = null; }
+    try { await client.submitExerciseAnswer(exercise.projectId, command); answerCommand.current = null; onAnswered?.(answer); }
     catch (error) {
       submittedHere.current = false;
       if (error instanceof MentatApiError && error.status < 500) answerCommand.current = null;

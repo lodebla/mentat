@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
 import { newCommandId, type MentatClient } from '@mentat/sdk';
 import { ExercisePanel } from './exercise-panel';
@@ -64,12 +64,26 @@ export function ExplainAgain({ offer, snapshot, client, onReload, showReply = tr
 
 const classificationTones: Record<Pretest['classifications'][string], Tone> = { verified_l2: 'success', presumed_known: 'info', needs_check: 'warning', unassessed: 'neutral' };
 
-/** `startHere`: «Parti da qui», which also opens the study view once the change is confirmed. */
+/**
+ * `startHere`: «Parti da qui», which also opens the study view once the change is confirmed.
+ * After «Non lo so» the next question comes by itself: there is no answer to look at, so «Prossima domanda» would be an empty step.
+ * «Spiegami di nuovo questo» still waits for the learner, and a failed advance leaves «Prossima domanda» to retry.
+ */
 export function PretestPanel({ snapshot, provisionals, client, onReload, onChoose }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', startHere: boolean, onConfirmation: (message: string) => void) => Promise<string> }) {
   const { busy, working, message, run } = useCommand(client, snapshot.projectId, onReload);
   const [choiceMessage, setChoiceMessage] = useState('');
+  const [declined, setDeclined] = useState<string>();
+  const advanced = useRef<string | undefined>(undefined);
   const pretest = snapshot.pretest;
   const proposal = snapshot.roadmap?.proposal;
+  const answered = snapshot.exercises?.find((exercise) => exercise.exerciseId === pretest?.currentExerciseId);
+  const advance = pretest?.status === 'running' && !pretest.preparing && !pretest.explainAgain && answered?.phase === 'evaluated' && declined === answered.exerciseId ? answered.exerciseId : undefined;
+  useEffect(() => {
+    if (!advance || advanced.current === advance) return;
+    advanced.current = advance;
+    run(() => client.choosePretest(snapshot.projectId, { commandId: newCommandId(), choice: 'next' }), 'Il pretest non è disponibile in questo momento. Riprova.', 'next');
+  });
+  const advancing = advance !== undefined && !message;
   if (!pretest || !proposal) return null;
   const choose = (choice: 'start' | 'skip' | 'next') => run(() => client.choosePretest(snapshot.projectId, { commandId: newCommandId(), choice }), 'Il pretest non è disponibile in questo momento. Riprova.', choice);
   const title = (conceptId: string) => proposal.concepts.find((concept) => concept.id === conceptId)?.title ?? conceptId;
@@ -105,11 +119,11 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
       {restart}
     </>}
     {pretest.status === 'running' && <>
-      {pretest.preparing && <p className="assessment-preparing"><Spinner />Sto preparando la prossima domanda…</p>}
-      {current && <ExercisePanel key={current.exerciseId} exercise={current} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in current ? current.workId : undefined)} />}
+      {(pretest.preparing || advancing) && <p className="assessment-preparing"><Spinner />Sto preparando la prossima domanda…</p>}
+      {current && !advancing && <ExercisePanel key={current.exerciseId} exercise={current} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in current ? current.workId : undefined)} onAnswered={(answer) => { if (answer.kind === 'dont_know') setDeclined(current.exerciseId); }} />}
       {!open && !pretest.preparing && pretest.explainAgain && <ExplainAgain offer={pretest.explainAgain} snapshot={snapshot} client={client} onReload={onReload} />}
       <div className="assessment-bar">
-        {!open && !pretest.preparing && <button type="button" className="primary large" data-testid={`pretest-next-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'next'} onClick={() => choose('next')}>Prossima domanda<Icon name="arrowRight" /></button>}
+        {!open && !pretest.preparing && !advancing && <button type="button" className="primary large" data-testid={`pretest-next-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'next'} onClick={() => choose('next')}>Prossima domanda<Icon name="arrowRight" /></button>}
         <button type="button" className="ghost" data-testid={`pretest-stop-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'stop'} onClick={() => run(() => client.stopPretest(snapshot.projectId, { commandId: newCommandId() }), 'Il pretest non è stato interrotto. Riprova.', 'stop')}>Interrompi</button>
       </div>
     </>}

@@ -156,3 +156,21 @@ test('a node test-out gives real trials without a learning session, and offers �
   expect(snapshot.focus.sessions).toHaveLength(sessionsBefore);
   expect(snapshot.exercises!.filter((exercise) => exercise.targetId === 't2').every((exercise) => exercise.sessionId === null)).toBe(true);
 });
+
+test('after «Non lo so» the next pretest question comes by itself, without «Prossima domanda»', async ({ page }) => {
+  const pretest = page.getByRole('region', { name: 'Pretest' });
+  await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
+  const next = pretest.getByRole('button', { name: 'Prossima domanda' });
+  const panel = pretest.getByTestId('exercise-panel');
+  // Earlier tests left non-pass outcomes: the offer to explain again may come first, and it waits for the learner.
+  await expect(panel.or(next)).toBeVisible();
+  if (await next.isVisible()) await next.click();
+  await expect(panel.getByTestId('exercise-submit')).toBeVisible();
+  const first = await panel.getAttribute('data-exercise-id');
+  await panel.getByTestId('exercise-dont-know').click();
+  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 1 di 15');
+  await expect(panel.getByTestId('exercise-submit')).toBeVisible();
+  expect(await panel.getAttribute('data-exercise-id')).not.toBe(first);
+  await pretest.getByRole('button', { name: 'Interrompi' }).click();
+  await expect(pretest.getByText(/^Pretest interrotto\./)).toBeVisible();
+});
