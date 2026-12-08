@@ -4,7 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { RoadmapPatchOutputSchema, RoadmapProposalSchema, ModelConfigurationRequestSchema, type ModelConfigurationRequest, type ProjectSnapshot } from '@mentat/contract';
 import { calculateRoadmapPatch, classifyProviderAttempt, costOfInvocation, decideNextInvocation, validateRoadmap, waitAfterRejection, type RoadmapCodeRefFact, type RoadmapPatchOperation, type RoadmapPatchResult, type RoadmapProposal, type RoadmapValidationResult } from '@mentat/engine';
-import { appendProjectEvent, createRepositoryReader, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, updateProviderAttempt, updateProviderAttemptValidation, type DatabaseConnection, type RepositoryReader } from '@mentat/db';
+import { appendProjectEvent, createRepositoryReader, getCurrentProviderDisclosure, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, updateProviderAttempt, updateProviderAttemptValidation, type DatabaseConnection, type RepositoryReader } from '@mentat/db';
 import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
 import { failureMessage, observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
@@ -173,9 +173,8 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
           }
           if (refresh) {
             const disclosure = await getCurrentProviderDisclosure(database.pool, 'roadmap_generator');
-            if (!disclosure || disclosure.modelConfigId !== active.modelConfigId
-              || !await isProviderDisclosureAcknowledged(database.pool, work.account_id, 'roadmap_generator', disclosure.disclosureId)) {
-              failure = 'provider_disclosure_required';
+            if (!disclosure || disclosure.modelConfigId !== active.modelConfigId) {
+              failure = 'misconfigured';
               break;
             }
           }

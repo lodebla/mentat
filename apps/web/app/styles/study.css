@@ -496,6 +496,11 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 .exercise-answers { display: grid; gap: 0.25rem; }
 .exercise-answer-line { margin: 0; color: var(--fg-strong); }
 .exercise-answer-line[data-solution] { color: var(--fg); }
+.exercise-criteria { display: grid; gap: 0.4rem; margin: 0.25rem 0 0; padding: 0; list-style: none; }
+.exercise-criteria li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.5rem; align-items: start; }
+.exercise-criteria li[data-met="true"] > svg { color: var(--success); }
+.exercise-criteria li[data-met="false"] > svg { color: var(--danger); }
+.exercise-criterion-quote { display: block; color: var(--muted); font-size: 0.88rem; }
 .exercise-element-results { table-layout: fixed; width: 100%; background: var(--surface); border-radius: var(--r-inner); }
 .exercise-element-results th, .exercise-element-results td { white-space: pre-wrap; }
 .exercise-contested { color: var(--fg); font-size: 0.88rem; }

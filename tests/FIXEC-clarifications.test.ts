@@ -158,18 +158,18 @@ describe('E11 review: clarification authorization and account lifecycle', () => 
     if (provider?.server) { const closed = once(provider.server, 'close'); provider.server.close(); await closed; }
   }, 60_000);
 
-  it('sends the clarification only to the configuration whose disclosure the learner accepted, even if the Tutor is reconfigured meanwhile', async () => {
+  it('sends the clarification only to the configuration it started with, even if the Tutor is reconfigured meanwhile', async () => {
     const exerciseId = await administerFresh('fixec-authorization');
     const before = { a: provider.byModel.tutor ?? 0, b: provider.byModel['tutor-b'] ?? 0 };
-    // Hold the acknowledgement lookup: the process has verified nothing yet when the administrator switches the Tutor.
+    // Hold the endpoint lookup: the process has read the Tutor configuration and sent nothing yet when the administrator switches the Tutor.
     const hold = await database.pool.connect();
     let switched: Promise<unknown> = Promise.resolve();
     try {
       await hold.query('BEGIN');
-      await hold.query('LOCK TABLE provider_disclosure_acknowledgements IN ACCESS EXCLUSIVE MODE');
+      await hold.query('LOCK TABLE secret_credentials IN ACCESS EXCLUSIVE MODE');
       await client.askExerciseClarification(projectId, { commandId: newCommandId(), exerciseId, question: 'Cosa intendi per colonne di destra?', draft: '' });
       await expect.poll(async () => (await database.pool.query(
-        `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%provider_disclosure_acknowledgements%' AND pid <> pg_backend_pid()`,
+        `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%FROM secret_credentials WHERE id%FOR SHARE%' AND pid <> pg_backend_pid()`,
       )).rowCount, { timeout: 60_000 }).toBeGreaterThan(0);
       switched = client.configureModel(tutorConfiguration('tutor-b'));
       // Without protection the switch lands now; with it, it waits for the request in flight.
@@ -184,11 +184,11 @@ describe('E11 review: clarification authorization and account lifecycle', () => 
         return view.phase === 'awaiting_answer' ? view.clarifications?.[0]?.status : view.phase;
       }, { timeout: 90_000 }).not.toBe('pending');
       await switched;
-      // The Tutor round of an accepted disclosure A is never sent to B, which the learner has not accepted.
+      // The Tutor round started with configuration A is never sent to B.
       expect((provider.byModel['tutor-b'] ?? 0) - before.b).toBe(0);
       expect((provider.byModel.tutor ?? 0) - before.a).toBe(1);
     } finally {
-      // Restore A (same immutable content, same accepted disclosure) for the following tests.
+      // Restore A (same immutable content) for the following tests.
       await switched.catch(() => undefined);
       await client.configureModel(tutorConfiguration('tutor'));
     }

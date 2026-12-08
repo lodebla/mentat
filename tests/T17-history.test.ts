@@ -14,7 +14,8 @@ interface Call { name: string; args: object }
 interface Hit { entryId: string; seq: number; sessionId: string; projectId: string; project: string; nodeId: string; at: string | null; author: string; excerpt: string }
 interface Listed { sessionId: string; projectId: string; project: string; nodeId: string; startedAt: string; endedAt: string | null; active: boolean; messages: number; recap: string | null }
 interface Item { kind: string; seq: number; at: string | null; entryId?: string; author?: string; text?: string; attachments?: string[]; sourcesRead?: string[]; targetId?: string; level?: number; result?: string }
-interface Result { error?: string; sessions?: Listed[]; results?: Hit[]; items?: Item[]; session?: { sessionId: string; project: string; nodeId: string }; earlier?: number; later?: number }
+interface Result { error?: string; sessions?: Listed[]; results?: Hit[]; items?: Item[]; session?: { sessionId: string; project: string; nodeId: string }; earlier?: number; later?: number;
+  questions?: { exerciseId: string; targetId: string; conceptId: string | null; outcome: string; item: { prompt: string } }[] }
 
 const MARKER = 'ricordoCondiviso_41b7';
 const ATTACHMENT_TEXT = 'contenutoAllegato_9d2e';
@@ -135,7 +136,7 @@ describe('T17 history tools', () => {
         let name = input.tools[0]!.function.name;
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; draft?: object } : {};
+          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; targetId?: string; targetRevision?: string; level?: number; difficultyBand?: string; draft?: object } : {};
         let output: unknown;
         if (name === 'propose_roadmap') output = {
           version: '1',
@@ -156,7 +157,14 @@ describe('T17 history tools', () => {
           name = next.name;
           output = next.args;
         }
-        else if (name === 'submit_exercise_draft') output = { item: { ...poolItem, itemId: preparation.itemId } };
+        // The draft keeps what was asked (target, revision, band); the pretest asks level 2, a recall: a completion.
+        else if (name === 'submit_exercise_draft') {
+          const asked = { itemId: preparation.itemId, ...(preparation.targetId ? { knowledgeTarget: preparation.targetId } : {}),
+            ...(preparation.targetRevision ? { targetRevision: String(preparation.targetRevision) } : {}), ...(preparation.difficultyBand ? { difficultyBand: preparation.difficultyBand } : {}) };
+          output = { item: preparation.level === 2
+            ? { ...poolItem, options: undefined, ...asked, level: 2, memoryMeasurement: 'recall', type: 'completion', prompt: 'Quale join conserva le righe di sinistra?', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] }
+            : { ...poolItem, ...asked } };
+        }
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -445,6 +453,30 @@ describe('T17 history tools', () => {
     expect(forwards.filter((item) => item.startsWith('outcome:'))).toHaveLength(1);
   }, 400_000);
 
+  it('reads the evaluated pretest questions of the project, which no session log holds', async () => {
+    let question: { exerciseId: string; prompt: string; outcome: string } | undefined;
+    const { id, sessionId } = await roadmapProject('Con pretest', async (projectId) => {
+      await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
+      await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+      const exerciseId = (await eventually(() => client.getProject(projectId), (snapshot) => Boolean(snapshot.pretest?.currentExerciseId), 'Pretest question missing.')).pretest!.currentExerciseId!;
+      const shown = await client.getExercise(projectId, exerciseId);
+      if (shown.item?.type !== 'completion') throw new Error('The pretest item is expected to be a completion.');
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
+      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+      const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Pretest answer was not evaluated.');
+      if (evaluated.phase !== 'evaluated') throw new Error('unreachable');
+      question = { exerciseId, prompt: shown.item.prompt, outcome: evaluated.evidence.outcome };
+      await client.stopPretest(projectId, { commandId: newCommandId() });
+    });
+    // The session log never holds the pretest: it has no session.
+    const log = await consult(client, id, sessionId, { name: 'read_history', args: { sessionId, limit: 100 } });
+    expect(log.items!.some((item) => item.kind === 'outcome')).toBe(false);
+    const read = await consult(client, id, sessionId, { name: 'read_pretest', args: {} });
+    expect(read.questions).toHaveLength(1);
+    const conceptId = read.questions![0]!.targetId === 't1' ? 'joins' : 'subquery';
+    expect(read.questions![0]).toMatchObject({ exerciseId: question!.exerciseId, conceptId, outcome: question!.outcome, item: { prompt: question!.prompt }, answer: { response: { type: 'completion' } } });
+  }, 400_000);
+
   it('pages the log of a long session by cursor, and the Tutor still receives all of it', async () => {
     const { projectId, sessionId } = await plain(client, 'Sessione lunga');
     await say(client, projectId, sessionId, 'Messaggio iniziale-unico');
@@ -681,8 +713,8 @@ describe('T17 history tools', () => {
   }, 300_000);
 });
 
-/** A project with a roadmap of two nodes, a pool item for «joins» and an active session on it. */
-async function roadmapProject(topic: string): Promise<{ id: string; sessionId: string }> {
+/** A project with a roadmap of two nodes, a pool item for «joins» and an active session on it; `beforeStudy` runs before that session starts. */
+async function roadmapProject(topic: string, beforeStudy?: (projectId: string) => Promise<void>): Promise<{ id: string; sessionId: string }> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join e subquery', expectedCapabilities: 'Scrivere query' } });
   const id = project.projectId;
   await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
@@ -691,6 +723,7 @@ async function roadmapProject(topic: string): Promise<{ id: string; sessionId: s
   const proposed = await eventually(() => client.getProject(id), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap was not proposed.');
   await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
   await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.');
+  await beforeStudy?.(id);
   const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
   return { id, sessionId: activation.refs.sessionId! };
 }

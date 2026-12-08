@@ -26,7 +26,6 @@ import {
   failEvaluation,
   getModelConfiguration,
   getCurrentProviderDisclosure,
-  isProviderDisclosureAcknowledged,
   listActiveModelConfigurations,
   listEvaluationAttempts,
   pendingEvaluationWorks,
@@ -283,17 +282,16 @@ async function runReviewerCycle(
     } catch (error) {
       return configurationFailure(error);
     }
-    // Keep the selected disclosure and its endpoint stable until the request
+    // Keep the selected configuration and its endpoint stable until the request
     // has finished; an administrator cannot redirect it after authorization.
     const disclosureLock = await database.pool.connect();
     try {
       await disclosureLock.query('BEGIN');
       const disclosure = await getCurrentProviderDisclosure(disclosureLock, 'reviewer', true);
-      if (!disclosure || disclosure.modelConfigId !== active.modelConfigId ||
-          !await isProviderDisclosureAcknowledged(disclosureLock, lease.accountId, 'reviewer', disclosure.disclosureId)) {
+      if (!disclosure || disclosure.modelConfigId !== active.modelConfigId) {
         await disclosureLock.query('ROLLBACK');
         disclosureLock.release();
-        return 'provider_disclosure_required';
+        return 'misconfigured';
       }
     } catch (error) {
       await disclosureLock.query('ROLLBACK').catch(() => undefined);

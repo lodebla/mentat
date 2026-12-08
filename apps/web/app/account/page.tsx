@@ -317,14 +317,6 @@ export default function AccountPage() {
     }
   }
 
-  function acknowledgeProviderDisclosure(disclosure: ProviderDisclosure) {
-    return act(`ack:${disclosure.role}`, 'provider', async () => {
-      await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
-      await refreshProviderDisclosures();
-      return `Informativa per ${providerRoleLabels[disclosure.role]} presa visione. Non è una scelta di consenso alla telemetria.`;
-    }, 'Impossibile salvare la presa visione dell’informativa provider.');
-  }
-
   function changePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     return act('password', 'password', async () => {
@@ -439,12 +431,11 @@ export default function AccountPage() {
   }
 
   const restricted = session.passwordChangeRequired;
-  const unread = providerDisclosures?.filter((disclosure) => !disclosure.acknowledgedAt).length ?? 0;
   const tabs: TabItem[] = restricted
     ? [{ id: 'profilo', label: 'Profilo e sicurezza', icon: 'person' }]
     : [
       { id: 'profilo', label: 'Profilo e sicurezza', icon: 'person' },
-      { id: 'provider', label: 'Modelli e provider', icon: 'cpu', badge: unread > 0 ? unread : undefined },
+      { id: 'provider', label: 'Modelli e provider', icon: 'cpu' },
       { id: 'git', label: 'Token Git', icon: 'key', badge: gitCredentials.length > 0 ? gitCredentials.length : undefined },
       { id: 'promemoria', label: 'Promemoria e piano', icon: 'bell' },
       { id: 'privacy', label: 'Privacy e telemetria', icon: 'shield' },
@@ -545,10 +536,10 @@ export default function AccountPage() {
       <Card
         title="Informazioni sui dati condivisi con i provider"
         label="Informazioni sui dati dei provider"
-        description="Ogni ruolo invia al suo provider solo i dati necessari alla richiesta. Leggi l’informativa di ogni ruolo prima di usarlo."
+        description="Ogni ruolo invia al suo provider solo i dati necessari alla richiesta. Chi amministra l’istanza sceglie i modelli e ne conferma le condizioni."
       >
         {providerDisclosures === null ? (
-          <p role="alert">Le informazioni attuali dei provider non sono disponibili. Le risposte aperte restano bloccate finché non puoi leggere e confermare l’informativa.</p>
+          <p role="alert">Le informazioni attuali dei provider non sono disponibili. Riprova più tardi.</p>
         ) : providerDisclosures.length === 0 ? (
           <EmptyState icon="cpu" title="Nessun modello configurato">
             <p>Nessun modello configurato: non è ancora previsto l’invio a un provider.</p>
@@ -560,26 +551,12 @@ export default function AccountPage() {
               return (
                 <li key={disclosure.role}>
                   <div className="row-main">
-                    <span className="row-title">
-                      {role}
-                      {disclosure.acknowledgedAt
-                        ? <Badge tone="success" title={`Presa visione il ${formatDate(disclosure.acknowledgedAt)}`}>Letta</Badge>
-                        : <Badge tone="warning" dot>Da leggere</Badge>}
-                    </span>
+                    <span className="row-title">{role}</span>
                     <span className="row-meta provider-model">{disclosure.provider} / {disclosure.api} · modello <code>{disclosure.model}</code> · compatibilità {disclosure.verificationStatus}</span>
                     <span className="row-meta">Categorie previste: {ROLE_DATA_CATEGORIES[disclosure.role]}.</span>
                     <span className="row-meta">Condizioni: {disclosure.provider === 'openai-compatible'
                       ? disclosure.conditionsSummary ?? 'non dichiarate o non note per questo endpoint personalizzato.'
                       : `si applicano le condizioni del provider ${disclosure.provider}, del modello e dell’account configurato.`}</span>
-                  </div>
-                  <div className="row-actions">
-                    {disclosure.acknowledgedAt
-                      ? <span className="row-meta">Letta il {formatDate(disclosure.acknowledgedAt)}</span>
-                      : (
-                        <button type="button" className="small" disabled={busy} aria-busy={pending === `ack:${disclosure.role}`} onClick={() => void acknowledgeProviderDisclosure(disclosure)}>
-                          Ho letto l’informativa per {role}
-                        </button>
-                      )}
                   </div>
                 </li>
               );

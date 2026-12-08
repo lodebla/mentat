@@ -18,7 +18,7 @@ import { reviewerPromptVersion } from './reviewer-tool';
  * The Reviewer's revision is `REVIEWER_PROMPT_VERSION` (`reviewer-tool.ts`), recorded on each of its verifications (I17).
  */
 export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer'>, string>> = {
-  tutor: 'tutor-prompt-v1',
+  tutor: 'tutor-prompt-v2',
   solver: 'solver-prompt-v1',
   exercise_generator: 'exercise-generator-prompt-v1',
   roadmap_generator: 'roadmap-generator-prompt-v2',

@@ -1,12 +1,12 @@
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { claimExerciseClarification, finishExerciseClarification, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged } from '@mentat/db';
+import { claimExerciseClarification, finishExerciseClarification, getCurrentProviderDisclosure, getModelConfiguration } from '@mentat/db';
 import { createPiModelSession, runClarificationTutor } from '@mentat/llm';
 import { readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import type { WebRuntime } from './runtime';
 
-type ClarificationFailure = 'provider_disclosure_required' | 'misconfigured' | 'provider_failed';
+type ClarificationFailure = 'misconfigured' | 'provider_failed';
 
 class ClarificationUnavailable extends Error {
   constructor(readonly reason: ClarificationFailure) { super(reason); }
@@ -21,13 +21,13 @@ export async function processExerciseClarification(runtime: WebRuntime, clarific
   const round = await claimExerciseClarification(pool, clarificationId);
   if (!round) return;
   let result: { explanation: string } | { failure: ClarificationFailure };
-  // The disclosure the learner accepted selects the configuration, and a shared lock on it keeps that configuration
-  // and its endpoint unchanged until the model has answered: an administrator cannot redirect the request meanwhile.
+  // The current configuration of the Tutor, with a shared lock that keeps it and its endpoint unchanged until the model has answered:
+  // an administrator cannot redirect the request meanwhile.
   const authorization = await pool.connect();
   try {
     await authorization.query('BEGIN');
     const disclosure = await getCurrentProviderDisclosure(authorization, 'tutor', true);
-    if (!disclosure || !await isProviderDisclosureAcknowledged(authorization, round.accountId, 'tutor', disclosure.disclosureId)) throw new ClarificationUnavailable('provider_disclosure_required');
+    if (!disclosure) throw new ClarificationUnavailable('misconfigured');
     if (disclosure.verificationStatus === 'unsuitable') throw new ClarificationUnavailable('misconfigured');
     const record = await getModelConfiguration(pool, 'tutor', disclosure.modelConfigId);
     if (!record) throw new ClarificationUnavailable('misconfigured');

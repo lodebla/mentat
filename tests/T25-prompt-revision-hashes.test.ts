@@ -13,13 +13,16 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // packages/instance/src/test-mode.ts, which drops the literal '1' of MENTAT_TEST_MODE from that file and not what the model reads.
 // SQL2 made the Tutor hash change (82763bb4): a row type of apps/worker/src/performance-proposals.ts gained the literal 'retry_after_ms',
 // a TypeScript type and not what the model reads. The hash was recorded again.
+// The disclosure cutover (f99d8c93) dropped the acknowledgement checks and their failure literals from the workers of the roadmap,
+// artifact and continuity generators, and read_pretest added a Tutor-only history tool to packages/llm/src/tutor-tools.ts, which the
+// exercise and roadmap generators share but are never offered: what those models read is the same. Their hashes were recorded again.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
-  tutor: { 'tutor-prompt-v1': 'be6fc16793405759' },
+  tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'e2d6b0116fb84218' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea' },
-  exercise_generator: { 'exercise-generator-prompt-v1': 'a9a054987185f27e' },
-  roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9', 'roadmap-generator-prompt-v2': 'e3ff18b73ecdba85' },
-  artifact_generator: { 'artifact-generator-prompt-v1': '35e2e054de54f85a' },
-  continuity_summary: { 'continuity-summary-prompt-v1': 'c2c6c65c186cc37e' },
+  exercise_generator: { 'exercise-generator-prompt-v1': '183e828432a6eca6' },
+  roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9', 'roadmap-generator-prompt-v2': 'da74e505ac36d584' },
+  artifact_generator: { 'artifact-generator-prompt-v1': '703cc716fa89cac1' },
+  continuity_summary: { 'continuity-summary-prompt-v1': 'f1fc3439ecf87e1f' },
   reviewer: { 'reviewer-prompt-v2': '8da11b1ea6458065' },
   tutor_rules: { 'tutor-rules-v1': 'c1ad52fc3b353fae' },
 };

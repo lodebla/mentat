@@ -11,12 +11,13 @@ import type {
   ModelConfigurationSnapshot,
   ModelVerificationSnapshot,
   ProviderApi,
+  ProviderDisclosure,
   ProviderRole,
 } from '@mentat/contract';
 import { MentatApiError, type MentatClient } from '@mentat/sdk';
 import { Icon } from '../icons';
 import { Badge, Callout, Card, Disclosure, Spinner, type Tone } from '../ui';
-import { PROVIDER_LABELS, PROVIDER_ROLE_LABELS, providerLabel } from '../provider-labels';
+import { PROVIDER_LABELS, PROVIDER_ROLE_LABELS, ROLE_DATA_CATEGORIES, providerLabel } from '../provider-labels';
 import { Segmented } from './segmented';
 
 type ModelProvider = ModelConfigurationRequest['provider'];
@@ -237,6 +238,8 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
   const [verificationId, setVerificationId] = useState<string | null>(null);
   const [verificationRole, setVerificationRole] = useState<ProviderRole | null>(null);
   const [latestVerification, setLatestVerification] = useState<ModelVerificationSnapshot | null>(null);
+  // What each role sends to its provider: the administrator confirms it once for all the roles, nobody else is asked.
+  const [disclosures, setDisclosures] = useState<readonly ProviderDisclosure[] | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -250,6 +253,9 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
     client.getModelCatalog()
       .then((value) => { if (active) { setCatalog(value); setCatalogState('ready'); } })
       .catch(() => { if (active) setCatalogState('failed'); });
+    client.getProviderDisclosures()
+      .then((list) => { if (active) setDisclosures(list); })
+      .catch(() => { if (active) setDisclosures(null); });
     return () => { active = false; };
   }, [client]);
 
@@ -347,10 +353,27 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
   async function refreshConfigurations(): Promise<boolean> {
     try {
       setConfigurations(await client.listModelConfigurations());
+      setDisclosures(await client.getProviderDisclosures());
       return true;
     } catch (error) {
       setMessage({ role: null, text: error instanceof MentatApiError ? error.message : 'Impossibile aggiornare le configurazioni dei modelli.' });
       return false;
+    }
+  }
+
+  async function confirmDisclosures(toConfirm: readonly ProviderDisclosure[]) {
+    setBusy(true);
+    setMessage({ role: null, text: '' });
+    try {
+      for (const entry of toConfirm) await client.acknowledgeProviderDisclosure({ role: entry.role, disclosureId: entry.disclosureId });
+      setDisclosures(await client.getProviderDisclosures());
+      setMessage({ role: null, text: 'Informativa confermata per tutti i ruoli.' });
+    } catch (error) {
+      // A configuration changed meanwhile: the list is read again and shows what is still to confirm.
+      setDisclosures(await client.getProviderDisclosures().catch(() => null));
+      setMessage({ role: null, text: error instanceof MentatApiError && error.code === 'provider_disclosure_stale' ? 'Un modello è cambiato nel frattempo: rileggi e conferma di nuovo.' : 'Conferma non registrata. Riprova.' });
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -588,6 +611,34 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
           })}
         </ul>
       )}
+      {disclosures && disclosures.length > 0 && (() => {
+        const toConfirm = disclosures.filter((entry) => !entry.acknowledgedAt);
+        return (
+          <section className="admin-disclosure" aria-labelledby="provider-disclosure-title" data-testid="provider-disclosure">
+            <h3 id="provider-disclosure-title">Informativa sui provider</h3>
+            <p>Con questi modelli Mentat invia a ogni provider solo i dati del suo ruolo. La conferma è tua, una volta per tutti i ruoli: chi usa l’istanza non deve confermare nulla e trova queste informazioni nella pagina Account.</p>
+            <ul className="list-rows">
+              {disclosures.map((entry) => (
+                <li key={entry.role}>
+                  <div className="row-main">
+                    <span className="row-title">{PROVIDER_ROLE_LABELS[entry.role]}</span>
+                    <span className="row-meta">{providerLabel(entry.provider)} · modello <code>{entry.model}</code> · riceve: {ROLE_DATA_CATEGORIES[entry.role]}</span>
+                    <span className="row-meta">Condizioni: {entry.provider === 'openai-compatible'
+                      ? entry.conditionsSummary ?? 'non dichiarate o non note per questo endpoint personalizzato.'
+                      : `quelle di ${providerLabel(entry.provider)}, del modello e dell’account configurato.`}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {toConfirm.length === 0
+              ? <p className="row-meta"><Icon name="check" />Confermata per tutti i ruoli.</p>
+              : <div className="button-row">
+                <p>{toConfirm.length === disclosures.length ? 'Da confermare.' : `Da confermare di nuovo: è cambiato ${toConfirm.map((entry) => PROVIDER_ROLE_LABELS[entry.role]).join(', ')}.`}</p>
+                <button type="button" className="primary" data-testid="provider-disclosure-confirm" disabled={busy} aria-busy={busy} onClick={() => void confirmDisclosures(toConfirm)}>Confermo per tutti i ruoli</button>
+              </div>}
+          </section>
+        );
+      })()}
     </Card>
   );
 }

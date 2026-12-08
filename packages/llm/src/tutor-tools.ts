@@ -132,17 +132,19 @@ export const SearchHistoryArgsSchema = Type.Object({
 export const ReadHistoryArgsSchema = Type.Object({
   sessionId: Type.String({ minLength: 1, maxLength: 64 }), before: Type.Optional(Type.Integer({ minimum: 1 })), after: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(HistoryLimit),
 }, { additionalProperties: false });
+export const ReadPretestArgsSchema = Type.Object({}, { additionalProperties: false });
 export type ListSessionsArgs = Static<typeof ListSessionsArgsSchema>;
 export type SearchHistoryArgs = Static<typeof SearchHistoryArgsSchema>;
 export type ReadHistoryArgs = Static<typeof ReadHistoryArgsSchema>;
 
 /** The history tools: only the Tutor receives them, never a generator. Each call counts against the turn's read cap. */
 export const HISTORY_TUTOR_TOOLS: readonly TutorToolDefinition[] = [
-  { name: 'list_sessions', kind: 'internal', description: 'Elenca le sessioni di studio recenti (la più recente per prima) con progetto, nodo, date, numero di messaggi e riassunto di continuità, nel progetto corrente o in tutti i tuoi progetti raggiungibili.', parameters: ListSessionsArgsSchema },
+  { name: 'list_sessions', kind: 'internal', description: 'Elenca le sessioni di studio recenti (la più recente per prima) con progetto, nodo, date, numero di messaggi e riassunto di continuità, nel progetto corrente (anche le sessioni degli altri nodi) o in tutti i tuoi progetti raggiungibili.', parameters: ListSessionsArgsSchema },
   { name: 'search_history', kind: 'internal', description: 'Cerca nel testo dei messaggi passati (rilevanza, filtri per progetto e date, estratto di circa 300 caratteri). Restituisce voce, sessione, nodo, data e autore: per leggere intorno a un risultato usa read_history con il suo seq.', parameters: SearchHistoryArgsSchema,
     refine: (args: SearchHistoryArgs) => args.from !== undefined && args.to !== undefined && args.from > args.to ? 'from non può essere successivo a to' : undefined },
   { name: 'read_history', kind: 'internal', description: 'Leggi le voci di una sessione passata, in ordine, senza cursore le più recenti: «before» o «after» (seq di una voce) leggono prima o dopo quella voce. Allegati e fonti di altri progetti compaiono solo come segnaposto.', parameters: ReadHistoryArgsSchema,
     refine: (args: ReadHistoryArgs) => args.before !== undefined && args.after !== undefined ? 'usa before oppure after, non entrambi' : undefined },
+  { name: 'read_pretest', kind: 'internal', description: 'Leggi le domande già valutate del pretest di questo progetto, dalla prima: item con domanda e soluzione, risposta del learner, esito, criteri e citazioni del revisore. Il pretest si fa prima delle sessioni e copre più nodi: non compare nello storico delle sessioni.', parameters: ReadPretestArgsSchema },
 ];
 
 export type CodeRefArgs = Static<typeof CodeRefSchema>;

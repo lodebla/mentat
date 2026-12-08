@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, isProviderDisclosureAcknowledged, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
@@ -11,7 +11,7 @@ import { configurationUnavailability, observationForError, readProviderSecrets }
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { learnerNow } from './account-clock';
 import { enqueueWork, type WebRuntime } from './runtime';
-import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
+import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readPretest, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
 import { accountNow, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { REPHRASE_LABELS, reviewConversationScope, type RephraseChoice } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
@@ -154,13 +154,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       outcome = await completeTutorTurn(runtime, turnId, turn, { action: 'next', args: { reason: 'learner_request' } });
       return;
     }
-    // The disclosure the learner accepted selects the configuration, and a shared lock on it keeps that configuration and its
-    // endpoint unchanged until the model has answered: an administrator cannot redirect or replace the Tutor meanwhile.
+    // The current configuration of the Tutor, with a shared lock that keeps it and its endpoint unchanged until the model has answered:
+    // an administrator cannot redirect or replace the Tutor meanwhile.
     const authorization = await pool.connect();
     disclosureLock = authorization;
     await authorization.query('BEGIN');
     const disclosure = await getCurrentProviderDisclosure(authorization, 'tutor', true);
-    if (!disclosure || !await isProviderDisclosureAcknowledged(authorization, turn.account_id, 'tutor', disclosure.disclosureId)) throw new Error('Tutor provider disclosure must be acknowledged.');
+    if (!disclosure) throw new Error('Tutor model is not configured.');
     if (disclosure.verificationStatus === 'unsuitable') throw new Error('Tutor model is not available.');
     const record = await getModelConfiguration(pool, 'tutor', disclosure.modelConfigId);
     modelConfigId = disclosure.modelConfigId;
@@ -280,6 +280,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       list_sessions: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'list_sessions', args as ListSessionsArgs), () => listSessions(pool, historyCaller, args as ListSessionsArgs), false),
       search_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'search_history', args as SearchHistoryArgs), () => searchHistory(pool, historyCaller, args as SearchHistoryArgs), false),
       read_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'read_history', args as ReadHistoryArgs), () => readHistory(pool, historyCaller, args as ReadHistoryArgs), false),
+      // The pretest has no session and spans the roadmap: each question says its node, and archived sources stay placeholders as in read_node.
+      read_pretest: () => recordRead('storico:le domande del pretest', async () => {
+        const { questions } = await readPretest(pool, historyCaller);
+        const inactive = await inactiveSourcePlaceholders(pool, turn.project_id, questions.map((question) => question.item));
+        return { questions: questions.map((question) => ({ ...question, conceptId: roadmap?.targets.find((target) => target.id === question.targetId)?.conceptId ?? null,
+          item: withoutInactiveSourceContent(question.item, inactive) })) };
+      }, false),
     };
     const internalTools = hasSources ? {
       ...historyTools,
@@ -350,7 +357,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
       if (!valid.rowCount) throw new Error('Tutor turn was superseded.');
       const currentDisclosure = await getCurrentProviderDisclosure(authorization, 'tutor');
-      if (!currentDisclosure || currentDisclosure.modelConfigId !== record.modelConfigId || !await isProviderDisclosureAcknowledged(authorization, turn.account_id, 'tutor', currentDisclosure.disclosureId)) throw new Error('Tutor provider disclosure changed.');
+      if (!currentDisclosure || currentDisclosure.modelConfigId !== record.modelConfigId) throw new Error('Tutor configuration changed.');
       attemptId = randomUUID();
       attemptNumber++;
       start = performance.now();

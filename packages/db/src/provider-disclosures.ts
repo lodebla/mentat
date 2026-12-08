@@ -112,20 +112,6 @@ export async function getCurrentProviderDisclosure(pool: Queryable, role: string
   return publicDisclosure(current, null);
 }
 
-export async function isProviderDisclosureAcknowledged(
-  pool: Queryable,
-  accountId: string,
-  role: string,
-  currentDisclosureId: string,
-): Promise<boolean> {
-  const result = await pool.query(
-    `SELECT 1 FROM provider_disclosure_acknowledgements
-     WHERE account_id = $1 AND role = $2 AND disclosure_id = $3`,
-    [accountId, role, currentDisclosureId],
-  );
-  return result.rowCount === 1;
-}
-
 export async function acknowledgeProviderDisclosure(
   pool: Pool,
   accountId: string,

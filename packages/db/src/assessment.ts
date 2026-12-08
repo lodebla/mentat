@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { ExerciseItem } from '@mentat/engine';
 import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, type ExerciseSelectionRecord } from '@mentat/contract';
-import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
 import { recordStudyActivity } from './study-activity';
 import { readContestationReferenceStatus } from './reference-cases';
@@ -28,7 +27,6 @@ export type CommandOutcome =
   | { readonly kind: 'invalid_answer'; readonly message: string }
   | { readonly kind: 'invalid_request'; readonly message: string }
   | { readonly kind: 'attachment_refused'; readonly file: string; readonly reason: string; readonly message: string }
-  | { readonly kind: 'provider_disclosure_required'; readonly role: string; readonly disclosureId: string }
   | { readonly kind: 'command_id_reused' }
   | { readonly kind: 'not_found' }
   | { readonly kind: 'forbidden'; readonly message: string }
@@ -510,23 +508,6 @@ export async function submitExerciseAnswer(
       const invalid = input.validateAnswer(exercise.item);
       if (invalid) return { kind: 'invalid_answer', message: invalid };
 
-      if (
-        input.answer.kind !== 'dont_know' &&
-        typeof exercise.item === 'object' &&
-        exercise.item !== null &&
-        'type' in exercise.item &&
-        exercise.item.type === 'open_short'
-      ) {
-        const disclosure = await getCurrentProviderDisclosure(client, 'reviewer', true);
-        if (
-          disclosure &&
-          disclosure.verificationStatus !== 'unsuitable' &&
-          !await isProviderDisclosureAcknowledged(client, input.accountId, 'reviewer', disclosure.disclosureId)
-        ) {
-          return { kind: 'provider_disclosure_required', role: 'reviewer', disclosureId: disclosure.disclosureId };
-        }
-      }
-
       const { workId, runId, seq } = await recordExerciseAnswer(client, { exercise, projectId: input.projectId, accountId: input.accountId, commandId: input.commandId, answer: input.answer, now: input.now });
       const dontKnow = input.answer.kind === 'dont_know';
       const receipt = {
@@ -725,18 +706,6 @@ export async function retryExerciseEvaluation(
         await storeCommand(scope, receipt, start, run.workId);
         return { kind: 'accepted', receipt, queueWorkId: await pendingQueue(client, run.workId) };
       }
-      if (
-        exercise.answer.kind !== 'dont_know' &&
-        typeof exercise.item === 'object' && exercise.item !== null &&
-        'type' in exercise.item && exercise.item.type === 'open_short'
-      ) {
-        const disclosure = await getCurrentProviderDisclosure(client, 'reviewer', true);
-        if (disclosure && disclosure.verificationStatus !== 'unsuitable' &&
-            !await isProviderDisclosureAcknowledged(client, input.accountId, 'reviewer', disclosure.disclosureId)) {
-          return { kind: 'provider_disclosure_required', role: 'reviewer', disclosureId: disclosure.disclosureId };
-        }
-      }
-
 
       const cycle = await client.query<{ next: number }>(
         'SELECT COALESCE(max(cycle_number), 0) + 1 AS next FROM exercise_evaluation_runs WHERE work_id = $1',
