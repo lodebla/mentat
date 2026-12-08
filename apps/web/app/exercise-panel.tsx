@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { ContestEvaluationRequest, ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice } from '@mentat/contract';
+import type { ContestEvaluationRequest, ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice, ProviderDisclosure } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ExerciseItem } from '@mentat/engine';
 import { NumberedCode } from './code-citations';
 import { Spinner } from './ui';
 import { Icon } from './icons';
 import { InlineMarkdown, TutorMarkdown, leadParagraph } from './tutor-markdown';
+import { PROVIDER_ROLE_LABELS, ROLE_DATA_CATEGORIES, providerLabel } from './provider-labels';
 
 function answerText(item: LearnerExerciseItem, response: Record<string, unknown>): string {
   if (response.type === 'open_short') return String(response.text ?? '');
@@ -86,6 +87,10 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const [elapsed, setElapsed] = useState(0);
   const [asking, setAsking] = useState(false);
   const [question, setQuestion] = useState('');
+  // An open answer goes to the reviewer's provider only after the learner has read its information: the answer waits in its field meanwhile.
+  const [disclosure, setDisclosure] = useState<ProviderDisclosure | null>(null);
+  const disclosureConfirm = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (disclosure) disclosureConfirm.current?.focus(); }, [disclosure]);
   const heading = useRef<HTMLHeadingElement>(null);
   const difficultyGroup = useRef<HTMLDivElement>(null);
   const headingId = useId();
@@ -129,8 +134,30 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
     catch (error) {
       submittedHere.current = false;
       if (error instanceof MentatApiError && error.status < 500) answerCommand.current = null;
+      if (error instanceof MentatApiError && error.code === 'provider_disclosure_required') {
+        const info = (await client.getProviderDisclosures().catch(() => [])).find((entry) => entry.role === 'reviewer' && !entry.acknowledgedAt);
+        if (info) setDisclosure(info);
+        else setMessage('Prima di inviare la risposta, leggi e conferma le informazioni sul provider nella pagina Account.');
+        return;
+      }
       setMessage(error instanceof MentatApiError && error.status === 409 ? draftDiscarded : 'Risposta non inviata. Riprova.');
     } finally { setBusy(false); }
+  }
+  async function acknowledgeAndSubmit() {
+    if (!disclosure || busy) return;
+    setBusy(true); setWorking('acknowledge'); setMessage('');
+    try { await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId }); }
+    catch {
+      setBusy(false);
+      // A changed configuration makes this information stale: the next «Invia» shows the current one.
+      setDisclosure(null);
+      setMessage('Conferma non registrata: le informazioni potrebbero essere cambiate. Premi di nuovo Invia.');
+      return;
+    }
+    setBusy(false);
+    setDisclosure(null);
+    // The answer as the field holds it now: the learner may have changed it while reading.
+    await submit({ kind: 'answer', response });
   }
   async function contest() {
     if (busy) return;
@@ -243,6 +270,20 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
           <button className="large" data-testid="exercise-dont-know" type="button" disabled={busy || clarifying} aria-busy={busy && working === 'dont_know'} onClick={() => void submit({ kind: 'dont_know' })}>Non lo so</button>
           <button className="ghost exercise-unclear" data-testid="exercise-unclear" type="button" disabled={busy || clarifying} aria-expanded={asking} onClick={() => setAsking(!asking)}><Icon name="info" />La domanda non è chiara</button>
         </div>
+        {disclosure && <div className="callout" data-tone="accent" role="group" aria-label="Informazioni sul provider che valuta la risposta" data-testid="exercise-disclosure">
+          <Icon name="info" />
+          <div className="callout-body">
+            <p><strong>Prima di inviare:</strong> la risposta aperta viene valutata dal {PROVIDER_ROLE_LABELS[disclosure.role].toLowerCase()}, con il modello <code>{disclosure.model}</code> di {providerLabel(disclosure.provider)} (compatibilità {disclosure.verificationStatus}).</p>
+            <p>Riceve: {ROLE_DATA_CATEGORIES[disclosure.role]}. Condizioni: {disclosure.provider === 'openai-compatible'
+              ? disclosure.conditionsSummary ?? 'non dichiarate o non note per questo endpoint personalizzato.'
+              : `si applicano le condizioni del provider ${providerLabel(disclosure.provider)}, del modello e dell’account configurato.`}</p>
+            <p>È una presa visione, non un consenso alla telemetria. La trovi anche in <a href="/account#provider" target="_blank" rel="noopener">Account</a>.</p>
+            <div className="actions">
+              <button ref={disclosureConfirm} type="button" className="primary" data-testid="exercise-disclosure-confirm" disabled={busy || !hasAnswer} aria-busy={busy && working === 'acknowledge'} onClick={() => void acknowledgeAndSubmit()}>Ho letto, invia la risposta</button>
+              <button type="button" className="ghost" data-testid="exercise-disclosure-cancel" disabled={busy} onClick={() => setDisclosure(null)}>Non ora</button>
+            </div>
+          </div>
+        </div>}
         <p role="status" data-testid="exercise-prepared">{prepared ? 'Pronta: premi Invio per inviare · Esc per modificare' : ''}</p>
         <p className="exercise-hint">{item.type === 'open_short' ? 'Invio prepara la risposta, un secondo Invio la invia; Maiusc+Invio va a capo; Ctrl/⌘+Invio invia subito.' : 'Invio prepara la risposta, un secondo Invio la invia; Ctrl/⌘+Invio invia subito.'}</p>
       </form>

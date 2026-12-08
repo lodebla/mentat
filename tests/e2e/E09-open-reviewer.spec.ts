@@ -77,8 +77,9 @@ test('an L3 open answer gets a reviewer outcome, with original text and didactic
       const result = await fetch('/api/models/configurations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: role, endpointCredentialId: credentialId, apiKeyCredentialId: null, parameters: {} }) });
       statuses.push(result.status);
     }
+    // The reviewer's information stays unread, as for a learner whose first real open answer comes after a «Non lo so».
     const disclosures: { role: string; disclosureId: string }[] = await (await fetch('/api/account/provider-disclosures')).json();
-    for (const disclosure of disclosures) await fetch('/api/account/provider-disclosures', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: disclosure.role, disclosureId: disclosure.disclosureId }) });
+    for (const disclosure of disclosures.filter(({ role }) => role !== 'reviewer')) await fetch('/api/account/provider-disclosures', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: disclosure.role, disclosureId: disclosure.disclosureId }) });
     return statuses;
   }, endpoint);
   expect(configured).toEqual([201, 201, 201, 201, 201]);
@@ -105,6 +106,11 @@ test('an L3 open answer gets a reviewer outcome, with original text and didactic
   await expect(panel.getByTestId('exercise-submit')).toBeDisabled();
   await panel.getByLabel('Risposta', { exact: true }).fill(answer);
   await panel.getByTestId('exercise-submit').click();
+  // The answer waits for the reviewer's information: read in the panel, acknowledged, and the same answer leaves with one command.
+  const notice = panel.getByRole('group', { name: 'Informazioni sul provider che valuta la risposta' });
+  await expect(notice).toContainText('reviewer');
+  await expect(panel.getByTestId('exercise-open-answer')).toHaveValue(answer);
+  await notice.getByRole('button', { name: 'Ho letto, invia la risposta' }).click();
   await expect(panel.getByRole('group', { name: 'Quanto ti è sembrato difficile?' })).toBeFocused();
   await expect(panel.getByText('Corretta', { exact: true })).toHaveCount(0);
   await panel.getByRole('button', { name: 'Non so dirlo', exact: true }).click();

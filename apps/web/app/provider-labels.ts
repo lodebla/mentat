@@ -11,6 +11,17 @@ export const PROVIDER_ROLE_LABELS: Readonly<Record<ProviderRole, string>> = {
   continuity_summary: 'Riassunto di continuità',
 };
 
+/** What each role receives, as the provider information says it: on «Account» and where an answer waits for that information. */
+export const ROLE_DATA_CATEGORIES: Readonly<Record<ProviderRole, string>> = {
+  tutor: 'messaggi dell’apprendente e contesto necessario alla conversazione',
+  reviewer: 'risposta dell’apprendente, esercizio, risposta di riferimento e criteri di valutazione',
+  solver: 'problema, risposta e codice pertinente',
+  exercise_generator: 'obiettivi di apprendimento, esercizi e contesto richiesto',
+  roadmap_generator: 'obiettivi e progressi di apprendimento necessari alla roadmap',
+  artifact_generator: 'richiesta, estratti del repository e codice pertinente',
+  continuity_summary: 'testo delle sessioni precedenti necessario al riassunto',
+};
+
 /** The display names of the model providers (`openai-compatible` → «OpenAI-compatible»). */
 export const PROVIDER_LABELS: Readonly<Record<ModelConfigurationRequest['provider'], string>> = {
   openai: 'OpenAI',

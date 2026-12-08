@@ -11,6 +11,7 @@ import { Badge, Callout, Card, Disclosure, EmptyState, Field, PageHeader, TabPan
 import { Icon } from '../icons';
 import { ConfirmPasswordField, Feedback, NewPasswordField, failed, ok, type Notice } from '../settings-kit';
 import { savedTelemetryChoices, telemetryLevelStates } from '../telemetry-settings';
+import { ROLE_DATA_CATEGORIES } from '../provider-labels';
 
 interface SourceOption {
   readonly sourceId: string;
@@ -144,16 +145,6 @@ const providerRoleLabels: Record<ProviderRole, string> = {
   roadmap_generator: 'Generatore di roadmap',
   artifact_generator: 'Generatore di artefatti',
   continuity_summary: 'Riassunto di continuità',
-};
-
-const roleDataCategories: Record<ProviderRole, string> = {
-  tutor: 'messaggi dell’apprendente e contesto necessario alla conversazione',
-  reviewer: 'risposta dell’apprendente, esercizio, risposta di riferimento e criteri di valutazione',
-  solver: 'problema, risposta e codice pertinente',
-  exercise_generator: 'obiettivi di apprendimento, esercizi e contesto richiesto',
-  roadmap_generator: 'obiettivi e progressi di apprendimento necessari alla roadmap',
-  artifact_generator: 'richiesta, estratti del repository e codice pertinente',
-  continuity_summary: 'testo delle sessioni precedenti necessario al riassunto',
 };
 
 type TabId = 'profilo' | 'provider' | 'git' | 'promemoria' | 'privacy' | 'dati';
@@ -576,7 +567,7 @@ export default function AccountPage() {
                         : <Badge tone="warning" dot>Da leggere</Badge>}
                     </span>
                     <span className="row-meta provider-model">{disclosure.provider} / {disclosure.api} · modello <code>{disclosure.model}</code> · compatibilità {disclosure.verificationStatus}</span>
-                    <span className="row-meta">Categorie previste: {roleDataCategories[disclosure.role]}.</span>
+                    <span className="row-meta">Categorie previste: {ROLE_DATA_CATEGORIES[disclosure.role]}.</span>
                     <span className="row-meta">Condizioni: {disclosure.provider === 'openai-compatible'
                       ? disclosure.conditionsSummary ?? 'non dichiarate o non note per questo endpoint personalizzato.'
                       : `si applicano le condizioni del provider ${disclosure.provider}, del modello e dell’account configurato.`}</span>
