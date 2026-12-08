@@ -4,7 +4,7 @@ import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema } from '@mentat/contract';
 import {
-  appendProjectEvent, getCurrentProviderDisclosure, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation,
+  appendProjectEvent, getCurrentProviderDisclosure, listActiveModelConfigurations, readConversation,
   recordProviderAttemptReceived, updateProviderAttempt, updateProviderAttemptValidation, type DatabaseConnection,
 } from '@mentat/db';
 import { createPiModelSession, invokePiAi, PiAiInvocationError } from '@mentat/llm';
@@ -103,12 +103,12 @@ async function describeNewData(database: DatabaseConnection, vault: WorkerCreden
     if (!active) throw new RefreshFailure(REFRESH_MESSAGES.generator);
     const configuration = { role: active.role, provider: active.provider, api: active.api, accessMode: active.accessMode, model: active.model, endpointCredentialId: active.endpointCredentialId, apiKeyCredentialId: active.apiKeyCredentialId, parameters: active.parameters };
     if (!Value.Check(ModelConfigurationRequestSchema, configuration)) throw new RefreshFailure(REFRESH_MESSAGES.generator);
-    // The learner must have read this role's current information before every send, fixed until the request is over.
+    // The configuration and its endpoint stay fixed until the request is over.
     const disclosureLock = await database.pool.connect();
     try {
       await disclosureLock.query('BEGIN');
       const disclosure = await getCurrentProviderDisclosure(disclosureLock, 'artifact_generator', true);
-      if (!disclosure || disclosure.modelConfigId !== active.modelConfigId || !await isProviderDisclosureAcknowledged(disclosureLock, refresh.account_id, 'artifact_generator', disclosure.disclosureId)) {
+      if (!disclosure || disclosure.modelConfigId !== active.modelConfigId) {
         throw new RefreshFailure(REFRESH_MESSAGES.generator);
       }
       let secrets;

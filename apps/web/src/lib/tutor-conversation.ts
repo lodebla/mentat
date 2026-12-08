@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, isProviderDisclosureAcknowledged, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
@@ -154,13 +154,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       outcome = await completeTutorTurn(runtime, turnId, turn, { action: 'next', args: { reason: 'learner_request' } });
       return;
     }
-    // The disclosure the learner accepted selects the configuration, and a shared lock on it keeps that configuration and its
-    // endpoint unchanged until the model has answered: an administrator cannot redirect or replace the Tutor meanwhile.
+    // The current configuration of the Tutor, with a shared lock that keeps it and its endpoint unchanged until the model has answered:
+    // an administrator cannot redirect or replace the Tutor meanwhile.
     const authorization = await pool.connect();
     disclosureLock = authorization;
     await authorization.query('BEGIN');
     const disclosure = await getCurrentProviderDisclosure(authorization, 'tutor', true);
-    if (!disclosure || !await isProviderDisclosureAcknowledged(authorization, turn.account_id, 'tutor', disclosure.disclosureId)) throw new Error('Tutor provider disclosure must be acknowledged.');
+    if (!disclosure) throw new Error('Tutor model is not configured.');
     if (disclosure.verificationStatus === 'unsuitable') throw new Error('Tutor model is not available.');
     const record = await getModelConfiguration(pool, 'tutor', disclosure.modelConfigId);
     modelConfigId = disclosure.modelConfigId;
@@ -350,7 +350,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
       if (!valid.rowCount) throw new Error('Tutor turn was superseded.');
       const currentDisclosure = await getCurrentProviderDisclosure(authorization, 'tutor');
-      if (!currentDisclosure || currentDisclosure.modelConfigId !== record.modelConfigId || !await isProviderDisclosureAcknowledged(authorization, turn.account_id, 'tutor', currentDisclosure.disclosureId)) throw new Error('Tutor provider disclosure changed.');
+      if (!currentDisclosure || currentDisclosure.modelConfigId !== record.modelConfigId) throw new Error('Tutor configuration changed.');
       attemptId = randomUUID();
       attemptNumber++;
       start = performance.now();

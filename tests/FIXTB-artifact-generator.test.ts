@@ -131,10 +131,6 @@ describe('FIXTB: the artifact generator is a provider role of its own', () => {
     for (const [role, model] of [['tutor', TUTOR_MODEL], ['artifact_generator', GENERATOR_MODEL]] as const) {
       await client.configureModel({ role: role as 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
     }
-    // Only the Tutor's information is acknowledged: the generator's is a separate acknowledgement.
-    const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor');
-    if (!disclosure) throw new Error('Missing tutor disclosure.');
-    await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
   }, 120_000);
 
   afterAll(async () => {
@@ -142,28 +138,15 @@ describe('FIXTB: the artifact generator is a provider role of its own', () => {
     if (provider.listening) { const closed = once(provider, 'close'); provider.close(); await closed; }
   }, 60_000);
 
-  it('sends nothing to the generator until its own disclosure is acknowledged, then generates once', async () => {
-    const { projectId, sessionId } = await startStudy('Generator disclosure');
-    const first = 'SENTINEL_GOAL_BEFORE_ACKNOWLEDGEMENT';
-    await askForDiagram(projectId, sessionId, first);
-    const waiting = await eventually(async () => (await artifactsOf(projectId)).find((artifact) => artifact.status === 'fallback'));
-    expect(waiting).toMatchObject({ status: 'fallback', requires: 'provider_disclosure' });
-    expect(waiting.note).toContain('informativa');
-    expect(requestsByModel[TUTOR_MODEL]!.length).toBeGreaterThan(0);
-    expect(generatorRequestsFor(first)).toHaveLength(0);
-    expect(requestsByModel[GENERATOR_MODEL]).toHaveLength(0);
-
-    const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'artifact_generator');
-    if (!disclosure) throw new Error('Missing generator disclosure.');
-    await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
-    const second = 'SENTINEL_GOAL_AFTER_ACKNOWLEDGEMENT';
-    await askForDiagram(projectId, sessionId, second);
+  it('sends to the generator without any confirmation of the providers\' information, once', async () => {
+    const { projectId, sessionId } = await startStudy('Generator without confirmation');
+    const goal = 'SENTINEL_GOAL_WITHOUT_CONFIRMATION';
+    await askForDiagram(projectId, sessionId, goal);
     await eventually(async () => (await artifactsOf(projectId)).find((artifact) => artifact.status === 'ready'));
-    expect(generatorRequestsFor(second)).toHaveLength(1);
-    expect(generatorRequestsFor(first)).toHaveLength(0);
+    expect(generatorRequestsFor(goal)).toHaveLength(1);
   }, 180_000);
 
-  describe('after the acknowledgement', () => {
+  describe('recovery and limits', () => {
     it('publishes an output received before a restart, without a second call, even as the third attempt', async () => {
       const goal = 'SENTINEL_RECOVER_THIRD_ATTEMPT';
       const { projectId, sessionId } = await startStudy('Recover received output');

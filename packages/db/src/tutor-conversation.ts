@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
+import { getCurrentProviderDisclosure } from './provider-disclosures';
 import { appendProjectEvent, buildExerciseView, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import { accountNow } from './test-qa';
@@ -151,8 +151,6 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(ready ? { artifactVersion: artifact.content_version, ...artifactDataView(artifact, active && !artifact.retired_at) } : {}),
       ...(artifact.replaces_artifact_id ? { replacesArtifactId: artifact.replaces_artifact_id } : {}),
       ...(artifact.citations.length ? { citations: artifact.citations } : {}),
-      // The state that asks the learner to read the generator's information first, distinct from a failed generation.
-      ...(artifact.status === 'fallback' && artifact.reason === 'provider_disclosure_required' ? { requires: 'provider_disclosure' } : {}),
       ...(ready ? { semanticSummary: artifact.semantic_summary, ...(active ? { source: artifact.source, svg: artifact.svg } : {}) } : {}),
       // Interactive charts claim only what the checks proved: the deterministic sample, never correctness.
       ...(interactive ? { controls: artifact.controls ?? [], sampledStates: artifact.sampled_states ?? 1, ...(artifact.value ? { values: artifact.value.values, version: artifact.version } : {}) } : {}),
@@ -161,7 +159,7 @@ export async function readConversation(client: Queryable, projectId: string, req
         : artifact.outcome === 'report' ? 'Grazie, non lo userò più'
         : interactive ? `Supera il campione deterministico di ${artifact.sampled_states ?? 1} stati: controllato che funzioni, non che sia corretto`
         : ready ? (artifact.fixed_fallback ? 'Il grafico interattivo non è riuscito: ecco una versione fissa. Controllato che funzioni, non che sia corretto' : 'Controllato che funzioni, non che sia corretto')
-          : artifact.status === 'fallback' ? (artifact.reason === 'provider_disclosure_required' ? 'Per preparare questo artefatto devi prima leggere e confermare l’informativa del generatore di artefatti (Impostazioni dell’account), poi chiedilo di nuovo. Prosegui con il testo.' : artifact.type === 'interactive_chart' ? 'Non è stato possibile preparare il grafico, nemmeno in versione fissa. Prosegui con il testo.' : 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.')
+          : artifact.status === 'fallback' ? (artifact.type === 'interactive_chart' ? 'Non è stato possibile preparare il grafico, nemmeno in versione fissa. Prosegui con il testo.' : 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.')
             : artifact.type === 'interactive_chart' ? 'Sto preparando il grafico interattivo…' : 'Sto preparando il diagramma…',
     };
   };
@@ -335,7 +333,6 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (!explicitlyMoving) {
       const disclosure = await getCurrentProviderDisclosure(scope.client, 'tutor', true);
       if (!disclosure) return { kind: 'invalid_request', message: 'Configure a tutor model first.' };
-      if (!await isProviderDisclosureAcknowledged(scope.client, accountId, 'tutor', disclosure.disclosureId)) return { kind: 'provider_disclosure_required', role: 'tutor', disclosureId: disclosure.disclosureId };
     }
     if (text !== undefined && new TextDecoder('utf-8', { fatal: true }).decode(new TextEncoder().encode(text)) !== text) return { kind: 'invalid_request', message: 'Text must be valid UTF-8.' };
     if (explainAgain) {
@@ -564,7 +561,7 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
   // A turn still running from before the break can no longer commit (the focus moved): it is closed so the first turn of the resumption can start.
   await supersedeActiveTutorTurns(client, projectId, now);
   const disclosure = await getCurrentProviderDisclosure(client, 'tutor', true);
-  if (!disclosure || !await isProviderDisclosureAcknowledged(client, accountId, 'tutor', disclosure.disclosureId)) return null;
+  if (!disclosure) return null;
   const open = await client.query(
     `SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR session_id IS NULL)
        AND (evaluation_status IN ('awaiting_answer','pending') OR (evaluation_status='evaluated' AND difficulty_status='pending'))`, [projectId, sessionId]);

@@ -5,7 +5,7 @@ import type { Tool } from '@earendil-works/pi-ai';
 import { Value } from '@sinclair/typebox/value';
 import { CodeRefSchema, ModelConfigurationRequestSchema, type CodeCitation, type RepositoryReferenceChange } from '@mentat/contract';
 import {
-  appendProjectEvent, createRepositoryReader, getCurrentProviderDisclosure, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation,
+  appendProjectEvent, createRepositoryReader, getCurrentProviderDisclosure, listActiveModelConfigurations, readConversation,
   recordProviderAttemptReceived, updateProviderAttempt, updateProviderAttemptValidation, type DatabaseConnection,
 } from '@mentat/db';
 import { createPiModelSession, invokePiAi, PiAiInvocationError } from '@mentat/llm';
@@ -196,13 +196,12 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
       if (!active) { reason = 'artifact_generator_unavailable'; break; }
       const configuration = { role: active.role, provider: active.provider, api: active.api, accessMode: active.accessMode, model: active.model, endpointCredentialId: active.endpointCredentialId, apiKeyCredentialId: active.apiKeyCredentialId, parameters: active.parameters };
       if (!Value.Check(ModelConfigurationRequestSchema, configuration)) { reason = 'invalid_configuration'; break; }
-      // The generator receives the goal and project excerpts: the learner must have read this role's current information
-      // before every send, and the disclosure and its endpoint stay fixed until the request is over.
+      // The generator receives the goal and project excerpts: the configuration and its endpoint stay fixed until the request is over.
       const disclosureLock = await database.pool.connect();
       try {
         await disclosureLock.query('BEGIN');
         const disclosure = await getCurrentProviderDisclosure(disclosureLock, 'artifact_generator', true);
-        if (!disclosure || disclosure.modelConfigId !== active.modelConfigId || !await isProviderDisclosureAcknowledged(disclosureLock, work.account_id, 'artifact_generator', disclosure.disclosureId)) { reason = 'provider_disclosure_required'; break; }
+        if (!disclosure || disclosure.modelConfigId !== active.modelConfigId) { reason = 'invalid_configuration'; break; }
         let secrets;
         try { secrets = await readProviderSecrets(vault, configuration, work.account_id, now); } catch (error) { reason = configurationUnavailability(error); break; }
         const refresh = work.repository_refresh;

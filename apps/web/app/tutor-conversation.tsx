@@ -129,9 +129,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       .then((receipt) => { setWaitingAfter(receipt.seq); })
       .catch((error: unknown) => {
         if (error instanceof MentatApiError && error.code === 'conflict') return;
-        setMessage(error instanceof MentatApiError && error.code === 'provider_disclosure_required'
-          ? 'Prima di iniziare, leggi e conferma le informazioni sul provider nella pagina Account.'
-          : 'Non è stato possibile avviare il Tutor.');
+        setMessage('Non è stato possibile avviare il Tutor.');
       })
       .finally(() => setPending(false));
   }, [client, exerciseBlocking, holdStart, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId]);
@@ -221,11 +219,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         composerText.current = value;
         setText(value);
       } else setUnsent((list) => [...list.filter((entry) => entry.command.commandId !== command.commandId), { command, retryable }]);
-      setMessage(error instanceof MentatApiError && error.code === 'attachment_refused'
-        ? error.message
-        : error instanceof MentatApiError && error.code === 'provider_disclosure_required'
-          ? 'Prima di iniziare, leggi e conferma le informazioni sul provider nella pagina Account.'
-          : 'Il messaggio non è stato inviato. Riprova.');
+      setMessage(error instanceof MentatApiError && error.code === 'attachment_refused' ? error.message : 'Il messaggio non è stato inviato. Riprova.');
     } finally { setPending(false); }
   }
   async function retryTurn() {

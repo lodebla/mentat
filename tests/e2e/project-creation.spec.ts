@@ -462,16 +462,19 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.locator('body')).not.toContainText(instanceSecret);
     await expect(page.locator('#instance-credential-value')).toHaveValue('');
 
+    // The administrator confirms the providers' information once, for all the roles, where the models are chosen.
+    await page.getByRole('tab', { name: 'Modelli' }).click();
+    const information = page.getByTestId('provider-disclosure');
+    await expect(information).toContainText('Da confermare.');
+    await information.getByRole('button', { name: 'Confermo per tutti i ruoli' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Informativa confermata per tutti i ruoli.' })).toBeVisible();
+    await expect(information).toContainText('Confermata per tutti i ruoli.');
+
     await page.goto('/account');
     await page.getByRole('tab', { name: 'Modelli e provider' }).click();
     await expect(page.getByRole('heading', { name: 'Informazioni sui dati condivisi con i provider' })).toBeVisible();
     await expect(page.getByText('Categorie previste: obiettivi di apprendimento, esercizi e contesto richiesto.')).toBeVisible();
     await expect(page.getByText(/non dichiarate o non note per questo endpoint personalizzato/)).toBeVisible();
-    await page.getByRole('button', { name: 'Ho letto l’informativa per Generatore di esercizi' }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Generatore di esercizi presa visione.' }))
-      .toContainText('Informativa per Generatore di esercizi presa visione.');
-    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Generatore di esercizi presa visione.' }))
-      .toContainText('Non è una scelta di consenso alla telemetria.');
 
     await page.getByRole('button', { name: 'Collega ChatGPT' }).click();
     const authorizationLink = page.getByRole('link', { name: 'Apri ChatGPT per autorizzare' });

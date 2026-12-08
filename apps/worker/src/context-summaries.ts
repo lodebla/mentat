@@ -5,7 +5,7 @@ import type { Tool } from '@earendil-works/pi-ai';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { attachmentPlaceholder, classifyProviderAttempt, costOfInvocation, decideNextInvocation, planCompaction, renderSummaryText, summaryProse, type CycleAttempt } from '@mentat/engine';
 import {
-  confirmSummary, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, latestUsableSummary, listActiveModelConfigurations, lockOutsidePool, readAttachmentsById, readSummarySources,
+  confirmSummary, getCurrentProviderDisclosure, getModelConfiguration, latestUsableSummary, listActiveModelConfigurations, lockOutsidePool, readAttachmentsById, readSummarySources,
   recordSummaryAttempt, storeSummary, type StoredSummary, type SummarySourceEntry,
 } from '@mentat/db';
 import { createPiModelSession, invokePiAi, PiAiInvocationError, type PiModelSession } from '@mentat/llm';
@@ -106,7 +106,7 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
   };
   const active = (await listActiveModelConfigurations(pool)).find((entry) => entry.role === 'continuity_summary' && entry.verificationStatus !== 'unsuitable');
   const disclosure = active ? await getCurrentProviderDisclosure(pool, 'continuity_summary') : null;
-  if (!active || !disclosure || disclosure.modelConfigId !== active.modelConfigId || !await isProviderDisclosureAcknowledged(pool, input.accountId, 'continuity_summary', disclosure.disclosureId)) return unavailable('not_configured');
+  if (!active || !disclosure || disclosure.modelConfigId !== active.modelConfigId) return unavailable('not_configured');
   const record = await getModelConfiguration(pool, 'continuity_summary', active.modelConfigId);
   if (!record) return unavailable('not_configured');
   const candidate = { role: record.role, provider: record.provider, api: record.api, accessMode: record.accessMode, model: record.model, endpointCredentialId: record.endpointCredentialId, apiKeyCredentialId: record.apiKeyCredentialId, parameters: record.parameters };

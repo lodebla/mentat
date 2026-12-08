@@ -1,14 +1,13 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { ContestEvaluationRequest, ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice, ProviderDisclosure } from '@mentat/contract';
+import type { ContestEvaluationRequest, ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ExerciseItem } from '@mentat/engine';
 import { NumberedCode } from './code-citations';
-import { Spinner } from './ui';
+import { Disclosure, Spinner } from './ui';
 import { Icon } from './icons';
 import { InlineMarkdown, TutorMarkdown, leadParagraph } from './tutor-markdown';
-import { PROVIDER_ROLE_LABELS, ROLE_DATA_CATEGORIES, providerLabel } from './provider-labels';
 
 function answerText(item: LearnerExerciseItem, response: Record<string, unknown>): string {
   if (response.type === 'open_short') return String(response.text ?? '');
@@ -51,6 +50,17 @@ function elementResults(item: ExerciseItem, answer: ExerciseAnswer) {
   return [];
 }
 
+/** An open answer's criteria with the reviewer's verdict: met or not, and the words of the answer that meet it. */
+function openCriteria(item: ExerciseItem, evidence: { criteria: readonly { id: string; met: boolean }[]; detail?: Record<string, unknown> | undefined }) {
+  if (item.type !== 'open_short') return [];
+  const verdicts = Array.isArray(evidence.detail?.criterionVerdicts) ? evidence.detail.criterionVerdicts as { id?: unknown; quote?: unknown }[] : [];
+  return item.evaluation.criteria.map((criterion) => {
+    const quote = verdicts.find((verdict) => verdict.id === criterion.id)?.quote;
+    return { id: criterion.id, text: criterion.text, met: evidence.criteria.find((entry) => entry.id === criterion.id)?.met === true,
+      quote: typeof quote === 'string' && quote.trim() ? quote : null };
+  });
+}
+
 /** The draft kept by «La domanda non è chiara»: open text as is, closed selections as JSON. */
 function restoredDraft(exercise: ExerciseView): { selected: string[]; values: Record<string, string>; text: string } {
   const draft = exercise.phase === 'awaiting_answer' ? exercise.draft : undefined;
@@ -87,10 +97,6 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const [elapsed, setElapsed] = useState(0);
   const [asking, setAsking] = useState(false);
   const [question, setQuestion] = useState('');
-  // An open answer goes to the reviewer's provider only after the learner has read its information: the answer waits in its field meanwhile.
-  const [disclosure, setDisclosure] = useState<ProviderDisclosure | null>(null);
-  const disclosureConfirm = useRef<HTMLButtonElement>(null);
-  useEffect(() => { if (disclosure) disclosureConfirm.current?.focus(); }, [disclosure]);
   const heading = useRef<HTMLHeadingElement>(null);
   const difficultyGroup = useRef<HTMLDivElement>(null);
   const headingId = useId();
@@ -134,30 +140,8 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
     catch (error) {
       submittedHere.current = false;
       if (error instanceof MentatApiError && error.status < 500) answerCommand.current = null;
-      if (error instanceof MentatApiError && error.code === 'provider_disclosure_required') {
-        const info = (await client.getProviderDisclosures().catch(() => [])).find((entry) => entry.role === 'reviewer' && !entry.acknowledgedAt);
-        if (info) setDisclosure(info);
-        else setMessage('Prima di inviare la risposta, leggi e conferma le informazioni sul provider nella pagina Account.');
-        return;
-      }
       setMessage(error instanceof MentatApiError && error.status === 409 ? draftDiscarded : 'Risposta non inviata. Riprova.');
     } finally { setBusy(false); }
-  }
-  async function acknowledgeAndSubmit() {
-    if (!disclosure || busy) return;
-    setBusy(true); setWorking('acknowledge'); setMessage('');
-    try { await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId }); }
-    catch {
-      setBusy(false);
-      // A changed configuration makes this information stale: the next «Invia» shows the current one.
-      setDisclosure(null);
-      setMessage('Conferma non registrata: le informazioni potrebbero essere cambiate. Premi di nuovo Invia.');
-      return;
-    }
-    setBusy(false);
-    setDisclosure(null);
-    // The answer as the field holds it now: the learner may have changed it while reading.
-    await submit({ kind: 'answer', response });
   }
   async function contest() {
     if (busy) return;
@@ -218,6 +202,8 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const resultTitle = exercise.phase === 'evaluated' ? exercise.evidence.label ?? (exercise.answer.kind === 'dont_know' ? 'Non risposta: hai scelto «Non lo so»' : { pass: 'Corretta', partial: 'In parte', fail: 'Errata' }[exercise.evidence.outcome]) : '';
   const solution = exercise.phase === 'evaluated' && exercise.solution ? exercise.solution as unknown as ExerciseItem : null;
   const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
+  // «Non lo so» was never sent to the reviewer: no verdicts to show, only the reference answer.
+  const criteria = exercise.phase === 'evaluated' && solution && exercise.answer.kind === 'answer' ? openCriteria(solution, exercise.evidence) : [];
   const clarifying = exercise.phase === 'awaiting_answer' && exercise.subphase === 'clarification';
   const outcome = exercise.phase === 'evaluated' ? exercise.answer.kind === 'dont_know' ? 'none' : exercise.evidence.outcome : undefined;
   const prompt = leadParagraph(item.prompt);
@@ -270,20 +256,6 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
           <button className="large" data-testid="exercise-dont-know" type="button" disabled={busy || clarifying} aria-busy={busy && working === 'dont_know'} onClick={() => void submit({ kind: 'dont_know' })}>Non lo so</button>
           <button className="ghost exercise-unclear" data-testid="exercise-unclear" type="button" disabled={busy || clarifying} aria-expanded={asking} onClick={() => setAsking(!asking)}><Icon name="info" />La domanda non è chiara</button>
         </div>
-        {disclosure && <div className="callout" data-tone="accent" role="group" aria-label="Informazioni sul provider che valuta la risposta" data-testid="exercise-disclosure">
-          <Icon name="info" />
-          <div className="callout-body">
-            <p><strong>Prima di inviare:</strong> la risposta aperta viene valutata dal {PROVIDER_ROLE_LABELS[disclosure.role].toLowerCase()}, con il modello <code>{disclosure.model}</code> di {providerLabel(disclosure.provider)} (compatibilità {disclosure.verificationStatus}).</p>
-            <p>Riceve: {ROLE_DATA_CATEGORIES[disclosure.role]}. Condizioni: {disclosure.provider === 'openai-compatible'
-              ? disclosure.conditionsSummary ?? 'non dichiarate o non note per questo endpoint personalizzato.'
-              : `si applicano le condizioni del provider ${providerLabel(disclosure.provider)}, del modello e dell’account configurato.`}</p>
-            <p>È una presa visione, non un consenso alla telemetria. La trovi anche in <a href="/account#provider" target="_blank" rel="noopener">Account</a>.</p>
-            <div className="actions">
-              <button ref={disclosureConfirm} type="button" className="primary" data-testid="exercise-disclosure-confirm" disabled={busy || !hasAnswer} aria-busy={busy && working === 'acknowledge'} onClick={() => void acknowledgeAndSubmit()}>Ho letto, invia la risposta</button>
-              <button type="button" className="ghost" data-testid="exercise-disclosure-cancel" disabled={busy} onClick={() => setDisclosure(null)}>Non ora</button>
-            </div>
-          </div>
-        </div>}
         <p role="status" data-testid="exercise-prepared">{prepared ? 'Pronta: premi Invio per inviare · Esc per modificare' : ''}</p>
         <p className="exercise-hint">{item.type === 'open_short' ? 'Invio prepara la risposta, un secondo Invio la invia; Maiusc+Invio va a capo; Ctrl/⌘+Invio invia subito.' : 'Invio prepara la risposta, un secondo Invio la invia; Ctrl/⌘+Invio invia subito.'}</p>
       </form>
@@ -310,6 +282,13 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
         </table> : <div className="exercise-answers">
           <p className="exercise-answer-line">La tua risposta: {exercise.answer.kind === 'dont_know' ? 'Non lo so' : answerText(item, exercise.answer.response)}</p>
           {solution && solutionLines(solution).map((line, index) => <p key={index} className="exercise-answer-line" data-solution="">Soluzione: <InlineMarkdown text={line} /></p>)}
+          {criteria.length > 0 && <ul className="exercise-criteria" aria-label="Criteri di valutazione">{criteria.map((criterion) => (
+            <li key={criterion.id} data-met={criterion.met} data-testid={`exercise-criterion-${criterion.id}`}>
+              <Icon name={criterion.met ? 'check' : 'x'} />
+              <span><span className="visually-hidden">{criterion.met ? 'Soddisfatto: ' : 'Non soddisfatto: '}</span><InlineMarkdown text={criterion.text} />
+                {criterion.quote && <span className="exercise-criterion-quote">Nella tua risposta: «{criterion.quote}»</span>}</span>
+            </li>))}</ul>}
+          {solution?.type === 'open_short' && <Disclosure summary="Risposta di riferimento" testId="exercise-reference-answer"><TutorMarkdown text={solution.referenceAnswer} /></Disclosure>}
         </div>}
         {exercise.contestation
           ? <p className="exercise-contested" data-testid="exercise-contested">{exercise.contestation.message}{exercise.contestation.referenceStatusReason === 'copy_expired'
