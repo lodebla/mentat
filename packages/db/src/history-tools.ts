@@ -237,6 +237,40 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
   };
 }
 
+export interface PretestQuestion {
+  readonly exerciseId: string;
+  readonly answeredAt: string;
+  readonly targetId: string;
+  readonly item: unknown;
+  readonly answer: unknown;
+  readonly outcome: string;
+  readonly criteria: unknown;
+  readonly detail: unknown;
+}
+
+/**
+ * The evaluated questions of this project's pretests, oldest first: item, answer and outcome as the learner saw them once evaluated
+ * (criteria and the reviewer's detail too). A pretest has no session and may span several nodes, so neither the session log nor a node read
+ * shows all of it. A question still open or being evaluated is left out: its solution must not reach the conversation before its outcome.
+ */
+export async function readPretest(client: Queryable, caller: HistoryCaller): Promise<{ questions: PretestQuestion[] }> {
+  const rows = await client.query<{ id: string; answered_at: Date; target_id: string; item: unknown; answer: unknown; outcome: string; criteria: unknown; detail: unknown }>(
+    `SELECT a.id, a.answered_at, a.target_id, a.item, a.answer, x.outcome, x.criteria, x.detail
+     FROM exercise_administrations a
+     JOIN assessment_runs r ON r.id = a.assessment_run_id AND r.kind = 'pretest'
+     JOIN LATERAL (SELECT outcome, criteria, detail FROM exercise_evidences WHERE exercise_id = a.id ORDER BY created_at DESC LIMIT 1) x ON true
+     WHERE a.project_id = $1 AND a.account_id = $2 AND a.evaluation_status = 'evaluated'
+     ORDER BY r.ordinal, a.answered_at, a.id`,
+    [caller.projectId, caller.accountId],
+  );
+  return {
+    questions: rows.rows.map((row) => ({
+      exerciseId: row.id, answeredAt: row.answered_at.toISOString(), targetId: row.target_id, item: row.item, answer: row.answer,
+      outcome: row.outcome, criteria: row.criteria, detail: row.detail,
+    })),
+  };
+}
+
 /**
  * What a history call shows the learner while the Tutor reads: «il progetto "X"», «la sessione del 3 novembre», «lo storico».
  * A session the reading cannot reach (another account's, excluded, archived, missing) is described the same way: the label never names it.

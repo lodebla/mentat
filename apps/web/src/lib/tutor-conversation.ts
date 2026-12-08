@@ -11,7 +11,7 @@ import { configurationUnavailability, observationForError, readProviderSecrets }
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { learnerNow } from './account-clock';
 import { enqueueWork, type WebRuntime } from './runtime';
-import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
+import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readPretest, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
 import { accountNow, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { REPHRASE_LABELS, reviewConversationScope, type RephraseChoice } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
@@ -280,6 +280,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       list_sessions: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'list_sessions', args as ListSessionsArgs), () => listSessions(pool, historyCaller, args as ListSessionsArgs), false),
       search_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'search_history', args as SearchHistoryArgs), () => searchHistory(pool, historyCaller, args as SearchHistoryArgs), false),
       read_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'read_history', args as ReadHistoryArgs), () => readHistory(pool, historyCaller, args as ReadHistoryArgs), false),
+      // The pretest has no session and spans the roadmap: each question says its node, and archived sources stay placeholders as in read_node.
+      read_pretest: () => recordRead('storico:le domande del pretest', async () => {
+        const { questions } = await readPretest(pool, historyCaller);
+        const inactive = await inactiveSourcePlaceholders(pool, turn.project_id, questions.map((question) => question.item));
+        return { questions: questions.map((question) => ({ ...question, conceptId: roadmap?.targets.find((target) => target.id === question.targetId)?.conceptId ?? null,
+          item: withoutInactiveSourceContent(question.item, inactive) })) };
+      }, false),
     };
     const internalTools = hasSources ? {
       ...historyTools,

@@ -164,7 +164,7 @@ describe('history tools (T17)', () => {
   const withHistory = createTutorToolRegistry().with(HISTORY_TUTOR_TOOLS);
 
   it('are internal read-only tools, absent from the ordinary registry', () => {
-    expect(HISTORY_TUTOR_TOOLS.map((tool) => [tool.name, tool.kind])).toEqual([['list_sessions', 'internal'], ['search_history', 'internal'], ['read_history', 'internal']]);
+    expect(HISTORY_TUTOR_TOOLS.map((tool) => [tool.name, tool.kind])).toEqual([['list_sessions', 'internal'], ['search_history', 'internal'], ['read_history', 'internal'], ['read_pretest', 'internal']]);
     for (const tool of HISTORY_TUTOR_TOOLS) expect(registry.parse(tool.name, {}).call).toEqual({ kind: 'unknown', name: tool.name });
   });
 
