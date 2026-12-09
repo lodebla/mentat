@@ -73,8 +73,11 @@ describe('role verification suites', () => {
     expect(invocationEliminatoryFailure({ ...base, message: twoCalls })).toBe('parallel_tool_calls');
     expect(invocationEliminatoryFailure({ ...base, capabilities: { ...allowed, namespacedTools: true } })).toBe('tool_namespace');
     expect(invocationEliminatoryFailure({ ...base, capabilities: { ...allowed, disallowedParameters: ['temperature'] } })).toBe('disallowed_parameters');
-    expect(invocationEliminatoryFailure({ ...base, reasoningSummaryExpected: true })).toBe('reasoning_summary_streaming');
-    expect(invocationEliminatoryFailure({ ...base, reasoningSummaryExpected: true, reasoningSummaryObserved: true })).toBeNull();
+    const reasoned = { role: 'assistant', content: [{ type: 'thinking', thinking: '', thinkingSignature: '{"type":"reasoning"}' }, ...solverMessage(feedback).content] };
+    expect(invocationEliminatoryFailure({ ...base, message: reasoned, reasoningSummaryExpected: true })).toBe('reasoning_summary_streaming');
+    expect(invocationEliminatoryFailure({ ...base, message: reasoned, reasoningSummaryExpected: true, reasoningSummaryObserved: true })).toBeNull();
+    // A response the model gave without reasoning has no summary to stream, and no silence to cover: it does not miss the requirement.
+    expect(invocationEliminatoryFailure({ ...base, reasoningSummaryExpected: true })).toBeNull();
   });
 
   it('checks a ChatGPT request as sent for namespaced tools and refused parameters', () => {

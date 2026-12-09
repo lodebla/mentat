@@ -448,6 +448,12 @@ export interface ToolCallSeen {
   readonly args: unknown;
 }
 
+/** Whether the response holds a reasoning item: pi-ai keeps each one as a `thinking` block, even with an empty summary. */
+function holdsReasoning(message: unknown): boolean {
+  const content = record(message)?.content;
+  return Array.isArray(content) && content.some((entry) => record(entry)?.type === 'thinking');
+}
+
 export function toolCallsOf(message: unknown): ToolCallSeen[] {
   const content = record(message)?.content;
   if (!Array.isArray(content)) return [];
@@ -509,7 +515,9 @@ export function invocationEliminatoryFailure(input: InvocationRequirementsInput)
   if (input.firstTokenMs === null || input.firstTokenMs === undefined) return 'streaming';
   if ((input.httpRequests ?? 1) > 1) return 'sdk_retries';
   if (!isUtf8(input.message)) return 'utf8_text';
-  const reasoningMissing = input.reasoningSummaryExpected && !input.reasoningSummaryObserved;
+  // The summary keeps the stream alive while the model reasons (silence limit, spec §16.7). A response without any reasoning item
+  // (pi-ai turns each one into a `thinking` block, summary or not) was given without reasoning: it has nothing to summarise.
+  const reasoningMissing = input.reasoningSummaryExpected && !input.reasoningSummaryObserved && holdsReasoning(input.message);
   if (!toolsRequired) return reasoningMissing ? 'reasoning_summary_streaming' : null;
   const calls = toolCallsOf(input.message);
   if (calls.length === 0) return 'mandatory_tool_call';
