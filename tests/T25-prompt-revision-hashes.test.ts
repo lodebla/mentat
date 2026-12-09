@@ -24,9 +24,11 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // returns, and packages/engine/src/preparation-context.ts) and the fixed texts the database readers and tools put into what the Tutor reads
 // (packages/db/src/model-read-texts.ts, packages/engine/src/context-summary.ts) to the Tutor's material: tutor-prompt-v4. On its branch,
 // never released, that revision was called tutor-prompt-v2, a name main had already given to the read_pretest revision.
+// tutor-prompt-v5: the prompt asks for a node's id as conceptId and a target's id as knowledgeTarget and to read a file the learner names,
+// and the refusal of a conceptId outside the node names the id received and the active node's.
 // artifact-generator-prompt-v2: the chart rules accept the official Vega-Lite `$schema` declaration at the root of a specification.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
-  tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'e2d6b0116fb84218', 'tutor-prompt-v3': 'a19d52a765096703', 'tutor-prompt-v4': '2201bde51486bc26' },
+  tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'e2d6b0116fb84218', 'tutor-prompt-v3': 'a19d52a765096703', 'tutor-prompt-v4': '2201bde51486bc26', 'tutor-prompt-v5': '88d9cb721a0e6e06' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea' },
   exercise_generator: { 'exercise-generator-prompt-v1': '183e828432a6eca6', 'exercise-generator-prompt-v2': 'f43bbda5e6f0d848' },
   roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9', 'roadmap-generator-prompt-v2': 'da74e505ac36d584' },

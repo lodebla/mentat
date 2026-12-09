@@ -1,0 +1,78 @@
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createImmutableModelConfiguration } from './model-configurations';
+import { createPiModelSession } from './provider-session';
+import { runTutorAgent } from './tutor-agent';
+
+// The Tutor's actions name their node by `conceptId` and an exercise its target by `knowledgeTarget`: ids, never a target's id as the
+// node or a target's statement as the target. In the verification of 2026-12-09 the model gave the target id `joins-left` as
+// `conceptId` and the target statement as `knowledgeTarget`; «Usa il nodo attivo.» did not tell it which id, so it repeated the error.
+
+const configuration = createImmutableModelConfiguration({
+  role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'controlled-provider',
+  endpointCredentialId: '123e4567-e89b-42d3-a456-426614174001', apiKeyCredentialId: null, parameters: {},
+});
+const script: { name: string; args: object }[] = [];
+const requests: Record<string, unknown>[] = [];
+const provider = createServer((request, response) => {
+  void (async () => {
+    let body = '';
+    for await (const chunk of request) body += Buffer.from(chunk).toString('utf8');
+    requests.push(JSON.parse(body) as Record<string, unknown>);
+    const call = script.shift()!;
+    response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+    response.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'controlled-provider',
+      choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: `call-${requests.length}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }] }, finish_reason: null }] })}\n\n`);
+    response.write('data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"controlled-provider","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+    response.end('data: [DONE]\n\n');
+  })();
+});
+let endpoint = '';
+
+beforeAll(async () => {
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  endpoint = `http://127.0.0.1:${(provider.address() as AddressInfo).port}/v1`;
+});
+afterAll(async () => {
+  provider.closeAllConnections();
+  const closed = once(provider, 'close');
+  provider.close();
+  await closed;
+});
+
+const ask = (conceptId: string) => ({ name: 'ask', args: { conceptId, intent: 'Far provare', response: { kind: 'free_text' }, presentation: { message: 'Che cosa succede a Bruno?' } } });
+
+function run() {
+  return runTutorAgent({
+    session: createPiModelSession({ configuration, endpoint }),
+    context: { node: { concept: { id: 'joins' }, targets: [{ id: 'joins-left', conceptId: 'joins' }] } },
+    conceptId: 'joins', consecutiveExplains: 0, readNode: async () => null, silenceTimeoutMs: 5_000,
+  });
+}
+
+describe('Tutor agent: ids of the node and of the target', () => {
+  it('tells the Tutor which conceptId to use when it names something else, and accepts the corrected action', async () => {
+    requests.length = 0;
+    script.push(ask('joins-left'), ask('joins'));
+    const action = await run();
+    expect(action).toMatchObject({ action: 'ask', args: { conceptId: 'joins' } });
+    expect(requests).toHaveLength(2);
+    // What goes back to the model after the refusal names the refused id and the active node's, and says a target's id is not a node.
+    const correction = JSON.stringify(requests[1]!.messages);
+    expect(correction).toContain('conceptId «joins-left» non è ammesso');
+    expect(correction).toContain('usa l’id del nodo attivo, «joins», mai l’id di un target');
+  });
+
+  it('asks in its prompt for the node id as conceptId, the target id as knowledgeTarget, and to read a file the learner names', async () => {
+    requests.length = 0;
+    script.push(ask('joins'));
+    await run();
+    const system = JSON.stringify((requests[0]!.messages as { role: string }[]).filter(({ role }) => role === 'system' || role === 'developer'));
+    expect(system).toContain('conceptId è l’id di un nodo (node.concept.id per il nodo attivo), mai l’id di un target');
+    expect(system).toContain('knowledgeTarget è l’id di uno dei target del nodo (node.targets[].id), mai il suo enunciato');
+    expect(system).toContain('il learner nomina un file o del codice del progetto, leggilo con read_file prima di rispondere');
+  });
+});
