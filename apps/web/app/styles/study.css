@@ -373,7 +373,8 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 [role="separator"] { color: var(--muted); font-size: 0.86rem; text-align: center; }
 
 /* Composer */
-.tutor-composer { display: block; margin-top: 0.5rem; }
+/* The global form rule starts its items (block layout honours it too): the fields span the composer. */
+.tutor-composer { display: block; justify-items: stretch; margin-top: 0.5rem; }
 /* The global fieldset rule starts its items; the composer spans the whole conversation column. */
 .tutor-composer-fields { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: stretch; gap: 0.45rem; min-width: 0; padding: 0; border: 0; }
 .tutor-composer-alert { margin: 0; }
