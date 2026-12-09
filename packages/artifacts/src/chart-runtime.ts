@@ -39,6 +39,14 @@ function removeAutomaticTooltips(value: unknown): void {
   for (const [key, child] of Object.entries(value)) if (key !== 'values') removeAutomaticTooltips(child);
 }
 
+/**
+ * Tooltip text: a string, or the record Vega-Lite compiles from a list of tooltip fields, `{"Titolo": format(datum.x, "")}`,
+ * whose values are all strings. A nested object, array or other value is never accepted as text.
+ */
+function isTextTooltip(tooltip: unknown): boolean {
+  return tooltip === undefined || tooltip === null || typeof tooltip === 'string' || (isRecord(tooltip) && Object.values(tooltip).every((value) => typeof value === 'string'));
+}
+
 
 const SIGNATURE_PROPERTIES = ['x', 'y', 'x2', 'y2', 'width', 'height', 'fill', 'stroke', 'opacity', 'size', 'shape', 'text', 'startAngle', 'endAngle', 'innerRadius', 'outerRadius', 'radius'] as const;
 
@@ -144,7 +152,7 @@ function inspectState(view: View, prepared: PreparedChart, maxCalculatedRows: nu
         for (const key of geometry) if (typeof item[key] === 'number' && !Number.isFinite(item[key])) throw new Error('non_finite_geometry');
         const shown = isVisibleItem(String(value.marktype), item);
         if (shown) visible++;
-        if (item.tooltip !== undefined && item.tooltip !== null && typeof item.tooltip !== 'string') throw new Error('non_text_tooltip');
+        if (!isTextTooltip(item.tooltip)) throw new Error('non_text_tooltip');
         // The signature reads only what the learner can see: a fully transparent item cannot make a control look effective.
         if (shown) items.push(SIGNATURE_PROPERTIES.map((key) => signatureValue(item[key])));
       }
