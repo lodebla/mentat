@@ -14,7 +14,7 @@ import {
 } from './assessment';
 import { calculateProjectLearning, isArchivedNode, persistProjectLearning, readPretestOrientations } from './learning-progress';
 import { recordAssessmentNodeChoice } from './assessment-runs';
-import { readOpenQuestions, resumeTutorSession } from './tutor-conversation';
+import { closePreparationSession, readOpenQuestions, resumeTutorSession } from './tutor-conversation';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
@@ -112,9 +112,10 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
   const activationVersion = project.rows[0]?.activation_version;
   if (activationVersion === undefined) throw new Error('The project focus version could not be read.');
 
+  // TUTORPREP: the preparation conversation is no session of the focus: it has no node and is read on its own (`snapshot.preparation`).
   const sessions = await client.query<LearningSessionRow>(
     `SELECT id, node_id, status, kind, activation_version, started_at, activated_at, suspended_at
-     FROM learning_sessions WHERE project_id = $1 ORDER BY started_at, id`,
+     FROM learning_sessions WHERE project_id = $1 AND kind <> 'preparation' ORDER BY started_at, id`,
     [projectId],
   );
   const views = [];
@@ -388,6 +389,8 @@ export async function activateLearningSession(
         }
       }
 
+      // A node opened while the preparation conversation is still open (before the approval) ends that conversation.
+      await closePreparationSession(scope.client, input.projectId, input.now);
       const locked = await lockActiveSessionForSwitch(scope.client, input.projectId, input.dontKnowExerciseId);
       if ('conflict' in locked) return locked.conflict;
       const previousSessionId = locked.previous?.id;

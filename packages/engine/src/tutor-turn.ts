@@ -10,8 +10,9 @@ export type PedagogicalAction = 'ask' | 'explain' | 'artifact' | 'exercise' | 'n
  * `study`: ordinary activity on a node. `clarification`: a «La domanda non è chiara» round on
  * an open administration. `review`: conversation between the trials of a review plan.
  * `explain_again`: the answer to «Spiegami di nuovo questo» of a pretest or test-out, explanatory only.
+ * `preparation`: a message written while the project is being prepared (competenze, roadmap): no node, explanatory only.
  */
-export type TutorTurnMode = 'study' | 'clarification' | 'review' | 'explain_again';
+export type TutorTurnMode = 'study' | 'clarification' | 'review' | 'explain_again' | 'preparation';
 
 export const ORDINARY_EXPLAIN_LIMIT = 3;
 export const INTERNAL_READ_LIMIT = 5;
@@ -68,6 +69,7 @@ export type TutorRejectionReason =
   | 'blocked_in_clarification'
   | 'blocked_in_review'
   | 'blocked_in_explain_again'
+  | 'blocked_in_preparation'
   | 'blocked_in_rephrase'
   | 'read_limit'
   | 'next_without_request';
@@ -90,7 +92,7 @@ export type TutorTurnDecision =
 /** The explain counter after a confirmed action; learner messages never reset it. */
 export function explainCountAfter(state: Pick<TutorTurnState, 'mode' | 'rephrase' | 'consecutiveOrdinaryExplains'>, action: PedagogicalAction): number {
   if (action === 'ask' || action === 'artifact' || action === 'exercise') return 0;
-  if (action === 'explain' && state.mode !== 'clarification' && state.mode !== 'explain_again' && !state.rephrase) return state.consecutiveOrdinaryExplains + 1;
+  if (action === 'explain' && state.mode !== 'clarification' && state.mode !== 'explain_again' && state.mode !== 'preparation' && !state.rephrase) return state.consecutiveOrdinaryExplains + 1;
   return state.consecutiveOrdinaryExplains;
 }
 
@@ -110,6 +112,12 @@ function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kin
     return call.action === 'explain' || call.action === 'artifact'
       ? undefined
       : { reason: 'blocked_in_explain_again', feedback: 'Il learner ha chiesto di rispiegare un obiettivo dopo due prove non riuscite: rispondi soltanto con `explain` o `artifact`, senza `ask`, `exercise` o `next`.' };
+  }
+  if (state.mode === 'preparation') {
+    // No node is in study yet: the Tutor answers and points to the step of the preparation; the steps themselves are the learner's commands.
+    return call.action === 'explain'
+      ? undefined
+      : { reason: 'blocked_in_preparation', feedback: 'Il progetto è ancora in preparazione: rispondi soltanto con `explain`, senza `ask`, `artifact`, `exercise` o `next`.' };
   }
   if (state.rephrase && call.action !== 'explain') {
     // The learner chose a form of the same explanation: only an `explain` is that, and the ordinary explain limit does not apply.

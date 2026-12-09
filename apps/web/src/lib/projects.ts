@@ -371,6 +371,8 @@ export async function readProjectSnapshot(
           completedAt: project.update_completed_at?.toISOString() ?? null,
         }
       : null;
+    // TUTORPREP: the preparation conversation, once its first message opened it; open until the approval, then readable only.
+    const preparationSession = (await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND kind = 'preparation'", [projectId])).rows[0];
     const snapshot: ProjectSnapshot = {
       projectId: project.id,
       topic: project.topic,
@@ -379,6 +381,7 @@ export async function readProjectSnapshot(
       excludeFromOtherProjectsSearch: project.exclude_from_other_projects_search,
       focus: focus as ProjectSnapshot['focus'],
       conversation: await readConversation(client, projectId) as NonNullable<ProjectSnapshot['conversation']>,
+      ...(preparationSession ? { preparation: await readConversation(client, projectId, preparationSession.id) as NonNullable<ProjectSnapshot['preparation']> } : {}),
       ...await readProjectAttachments(client, projectId, readLimits().attachments.restoreWindowDays),
       asOfSeq: project.as_of_seq,
       createdAt: project.created_at.toISOString(),

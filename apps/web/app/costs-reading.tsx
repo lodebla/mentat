@@ -151,7 +151,7 @@ export function CostsPanel({ snapshot }: { snapshot: ProjectSnapshot }) {
       )}
       {costs && costs.sessions.length === 0 && costs.outsideSessions.calls === 0 && <p className="pnl-lede">Nessuna chiamata ai modelli registrata per questo progetto.</p>}
       {costs?.sessions.map((session) => (
-        <Group key={session.sessionId} scope={session.sessionId} title={costSessionTitle(snapshot.focus.sessions, session.sessionId)} cost={session} />
+        <Group key={session.sessionId} scope={session.sessionId} title={session.sessionId === snapshot.preparation?.sessionId ? 'Conversazione con il Tutor durante la preparazione' : costSessionTitle(snapshot.focus.sessions, session.sessionId)} cost={session} />
       ))}
       {costs && costs.outsideSessions.calls > 0 && <Group scope="project" title="Fuori dalle sessioni: preparazione del pool, roadmap e proposte" cost={costs.outsideSessions} />}
     </Card>

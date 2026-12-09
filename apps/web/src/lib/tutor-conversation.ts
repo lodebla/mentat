@@ -4,9 +4,9 @@ import type { PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
 import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
-import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
+import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, preparationContext, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationContext, type PreparationProjectFacts } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
-import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
+import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiAiInvocationError, PREPARATION_CONCEPT_ID, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { learnerNow } from './account-clock';
@@ -29,7 +29,22 @@ const EXERCISE_REFUSALS: Record<string, string> = {
   verification_unavailable: 'Verifica non disponibile per questo target e livello. Scegli ask o explain; solo il learner può richiedere esplicitamente un nuovo esercizio.',
 };
 
-type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review'; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
+/** `node_id`: the session's node; for a `preparation` session, which has none, {@link PREPARATION_CONCEPT_ID}, the concept its actions name. */
+type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review' | 'preparation'; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
+
+/** TUTORPREP: the preparation as the cards show it to the learner: goal, competenze, the roadmap and its proposal. */
+async function readPreparationFacts(pool: WebRuntime['database']['pool'], projectId: string): Promise<PreparationContext> {
+  const row = (await pool.query<{ goal: PreparationProjectFacts['goal']; confirmed: { statement: string }[] | null; proposed: { statement: string }[] | null;
+    proposal_status: 'pending' | 'completed' | 'failed' | null; roadmap_status: NonNullable<PreparationProjectFacts['roadmap']>['status'] | null; proposal: RoadmapProposal | null }>(
+    `SELECT p.goal, s.confirmed, s.proposed, s.proposal_status, r.status AS roadmap_status, r.proposal
+     FROM projects p LEFT JOIN project_performance_selections s ON s.project_id = p.id LEFT JOIN project_roadmaps r ON r.project_id = p.id
+     WHERE p.id = $1`, [projectId])).rows[0];
+  return preparationContext({
+    goal: row?.goal ?? null,
+    ...(row?.confirmed ? { performances: { confirmed: row.confirmed, ...(row.proposal_status ? { proposed: row.proposed ?? [], proposalStatus: row.proposal_status } : {}) } } : {}),
+    ...(row?.roadmap_status ? { roadmap: { status: row.roadmap_status, proposal: row.proposal } } : {}),
+  });
+}
 
 export async function processTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
   runtime.diagnostics.enterTurn();
@@ -78,7 +93,7 @@ async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<boolea
     locked = claim.rows[0]?.locked === true;
     if (!locked) return false;
     const interrupted = await owner.query<TutorTurn>(
-      `SELECT t.*, s.node_id, s.kind FROM tutor_turns t JOIN learning_sessions s ON s.id=t.session_id WHERE t.id=$1 AND t.status='running'`, [turnId],
+      `SELECT t.*, COALESCE(s.node_id, $2) AS node_id, s.kind FROM tutor_turns t JOIN learning_sessions s ON s.id=t.session_id WHERE t.id=$1 AND t.status='running'`, [turnId, PREPARATION_CONCEPT_ID],
     );
     const turn = interrupted.rows[0];
     if (!turn) { await executeTutorTurn(runtime, turnId); return true; }
@@ -113,7 +128,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   const claim = await pool.query<TutorTurn>(
     `UPDATE tutor_turns t SET status = 'running' FROM learning_sessions s
      WHERE t.id = $1 AND t.status = 'accepted' AND s.id = t.session_id
-     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, s.node_id, s.kind, t.exercise_id, t.trigger_key, t.confirmed_reads`, [turnId],
+     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, COALESCE(s.node_id, $2) AS node_id, s.kind, t.exercise_id, t.trigger_key, t.confirmed_reads`, [turnId, PREPARATION_CONCEPT_ID],
   );
   const turn = claim.rows[0];
   if (!turn) return;
@@ -150,7 +165,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       `SELECT text, reply_to_entry_id, explain_again FROM tutor_entries
        WHERE turn_id=$1 AND author='learner' AND delivery_status='delivered' ORDER BY seq DESC LIMIT 1`, [turnId]);
     const latestMessage = messages.rows[0];
-    if (latestMessage && latestMessage.reply_to_entry_id === null && latestMessage.explain_again === null && isExplicitSessionChangeRequest(latestMessage.text, turn.kind)) {
+    if (latestMessage && turn.kind !== 'preparation' && latestMessage.reply_to_entry_id === null && latestMessage.explain_again === null && isExplicitSessionChangeRequest(latestMessage.text, turn.kind)) {
       outcome = await completeTutorTurn(runtime, turnId, turn, { action: 'next', args: { reason: 'learner_request' } });
       return;
     }
@@ -236,7 +251,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       targets: learning.projections.targets, memory: learning.projections.memory, now: learnerTime,
     }) : null;
     const otherConceptIds = review ? [...reviewScope?.conceptIds ?? [], ...roadmap?.targets.filter((target) => target.id === explainAgain?.targetId).map((target) => target.conceptId) ?? []] : [];
-    const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}), ...(returnFact ? { evento: returnFact } : {}), ...(resumed.rows[0] ? { ripresa: { sospesaIl: resumed.rows[0].suspended_at.toISOString() } } : {}),
+    // TUTORPREP: in preparation there is no node: the Tutor reads the preparation as the learner sees it, and the conversation.
+    const context = turn.kind === 'preparation' ? { preparazione: await readPreparationFacts(pool, turn.project_id), ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, continuity, projectId: turn.project_id, now: runtime.clock.now() }) } : { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}), ...(returnFact ? { evento: returnFact } : {}), ...(resumed.rows[0] ? { ripresa: { sospesaIl: resumed.rows[0].suspended_at.toISOString() } } : {}),
       ...(rephrase ? { richiesta_riformulazione: { scelta: REPHRASE_LABELS[rephrase.choice], messaggioOriginale: rephrase.originalText } } : {}),
       ...(rephraseCounts.length ? { riformulazioni_recenti: { giorni: rephraseDays, scelte: Object.fromEntries(rephraseCounts) } } : {}),
       ...(artifactOutcomes.length ? { esiti_artefatti: artifactOutcomes } : {}),
@@ -295,6 +311,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
     } : historyTools;
     const validateAction = async (args: Exclude<TutorAgentAction, { action: 'next' }>['args']) => {
+      // The words of the preparation mode are the Tutor's only: no diagram or chart is drawn before the roadmap is approved.
+      if (turn.kind === 'preparation' && args.presentation.artifacts?.length) return 'In preparazione rispondi solo con il messaggio, senza artefatti.';
       if ('artifact' in args && 'artifactId' in args.artifact && !await canReuseTutorArtifact(pool, { ...artifactScope, conceptId: args.conceptId }, args.artifact)) {
         return 'L’artefatto o la versione non sono riutilizzabili in questo nodo. Usa list_artifacts oppure richiedi un nuovo artefatto.';
       }
@@ -316,8 +334,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if (entry.action !== 'explain') break;
       consecutiveExplains++;
     }
-    // An answer to «Spiegami di nuovo questo» only explains; a review turn neither administers nor closes the review.
-    const mode = explainAgain ? 'explain_again' : turn.kind === 'review' ? 'review' : 'study';
+    // An answer to «Spiegami di nuovo questo» only explains; a review turn neither administers nor closes the review; a turn in preparation only explains.
+    const mode = turn.kind === 'preparation' ? 'preparation' : explainAgain ? 'explain_again' : turn.kind === 'review' ? 'review' : 'study';
     let attemptNumber = 0;
     let start = 0;
     let firstTokenMs: number | null = null;

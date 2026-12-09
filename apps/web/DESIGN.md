@@ -237,6 +237,7 @@ Flat by default. The work surface carries the raised shadow (`0 1px 2px` + `0 2p
 - A card with a numbered title. An open step shows its form; a closed step shows what was decided as a read-only numbered list and one command to reopen it.
 - **Wait list** (`.roadmap-wait-steps`): one row per phase with a dot: green done, blue with a soft ring in progress, hollow to come. A discarded draft is one warning-soft line with the reason.
 - **Decision bar** (`.roadmap-decide[data-sticky]`): sticks to the bottom of the window while its proposal is longer than the window; primary first, then the alternative, then the feedback line.
+- **Writing to the Tutor in preparation** (`.preparation-conversation`): under the cards, the end of the set-up thread is a Tutor conversation drawn as the study one (same bubbles, same composer, three-dot indicator). It only talks: the cards stay the only commands. Once the roadmap is approved the same messages stay readable at the top of the first study conversation, closed by the separator «Fine della preparazione · roadmap approvata».
 
 ### Navigation
 - Sidebar rows 32px, 6px, icon plus label; the current page and the current project are raised on surface. Project rows show a status dot (green ready, amber pulsing while creating, red failed).

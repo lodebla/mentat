@@ -311,25 +311,77 @@ export async function supersedeActiveTutorTurns(client: PoolClient, projectId: s
 }
 
 /**
- * Message and attachments are one command: they are accepted together in one transaction, also when the
- * message is queued behind a running turn, or refused together before anything is saved.
+ * TUTORPREP: the project's preparation session, the one learning session without a node. The first message written while the project is
+ * in preparation (ready, roadmap not approved) opens it; once closed it is never reopened, so a message after the approval is refused.
  */
-export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; expectedActivationVersion: number; text?: string; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; attachments?: readonly AttachmentFile[]; attachmentLimits?: AttachmentLimits; retry?: boolean; now: Date }): Promise<CommandOutcome> {
-  const { accountId, projectId, commandId, sessionId, expectedActivationVersion, explainAgain, rephrase, replyToEntryId, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, now } = input;
+async function openPreparationSession(client: PoolClient, input: { accountId: string; projectId: string; expectedActivationVersion: number; now: Date }): Promise<{ sessionId: string } | { outcome: CommandOutcome }> {
+  const project = await client.query<{ status: string; activation_version: number; roadmap: string | null }>(
+    'SELECT p.status, p.activation_version, r.status AS roadmap FROM projects p LEFT JOIN project_roadmaps r ON r.project_id = p.id WHERE p.id = $1', [input.projectId]);
+  const row = project.rows[0];
+  if (!row) return { outcome: { kind: 'not_found' } };
+  if (row.activation_version !== input.expectedActivationVersion) return { outcome: { kind: 'stale', currentVersion: row.activation_version } };
+  const closed: { outcome: CommandOutcome } = { outcome: { kind: 'conflict', conflictType: 'preparation_closed', factId: input.projectId, message: 'The project is not in preparation: write to the Tutor from the study conversation.' } };
+  if (row.status !== 'ready' || row.roadmap === 'approved') return closed;
+  const existing = await client.query<{ id: string; status: string }>("SELECT id, status FROM learning_sessions WHERE project_id = $1 AND kind = 'preparation'", [input.projectId]);
+  if (existing.rows[0]) return existing.rows[0].status === 'active' ? { sessionId: existing.rows[0].id } : closed;
+  // A node already opened (possible before the approval) ends the preparation conversation: it is never opened beside a study session.
+  const studying = await client.query("SELECT 1 FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
+  if (studying.rowCount) return closed;
+  const sessionId = randomUUID();
+  await client.query(
+    `INSERT INTO learning_sessions (id, account_id, project_id, node_id, status, activation_version, started_at, activated_at, kind)
+     VALUES ($1, $2, $3, NULL, 'active', $4, $5, $5, 'preparation')`, [sessionId, input.accountId, input.projectId, row.activation_version, input.now]);
+  return { sessionId };
+}
+
+/**
+ * TUTORPREP: the roadmap is approved, or a node is opened before it: the preparation conversation closes. It stays readable, suspended,
+ * and takes no new message; a Tutor turn still running can no longer commit. The caller holds the project in its command.
+ */
+export async function closePreparationSession(client: PoolClient, projectId: string, now: Date): Promise<void> {
+  const closed = await client.query<{ id: string }>(
+    "UPDATE learning_sessions SET status = 'suspended', suspended_at = $2 WHERE project_id = $1 AND kind = 'preparation' AND status = 'active' RETURNING id", [projectId, now]);
+  const sessionId = closed.rows[0]?.id;
+  if (!sessionId) return;
+  const turns = await client.query<{ id: string }>("UPDATE tutor_turns SET status = 'failed', completed_at = $2 WHERE session_id = $1 AND status IN ('accepted', 'running') RETURNING id", [sessionId, now]);
+  // A study session keeps its queued messages for the turn that resumes it; this one never resumes, so they are delivered now to the
+  // turn that held them (closed above, unanswered): the log shows them as written, not «in coda» forever.
+  await client.query("UPDATE tutor_entries SET delivery_status = 'delivered' WHERE session_id = $1 AND delivery_status = 'queued'", [sessionId]);
+  for (const turn of turns.rows) {
+    await appendProjectEvent(client, { projectId, sessionId, type: 'conversation_updated', now, refs: { projectId, sessionId, turnId: turn.id }, data: await readConversation(client, projectId, sessionId) });
+  }
+}
+
+/**
+ * Message and attachments are one command: they are accepted together in one transaction, also when the
+ * message is queued behind a running turn, or refused together before anything is saved. `preparation`: a message written while the
+ * project is in preparation (TUTORPREP), with no session in the request; the first one opens the project's preparation session.
+ */
+export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId?: string; preparation?: boolean; expectedActivationVersion: number; text?: string; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; attachments?: readonly AttachmentFile[]; attachmentLimits?: AttachmentLimits; retry?: boolean; now: Date }): Promise<CommandOutcome> {
+  const { accountId, projectId, commandId, preparation = false, expectedActivationVersion, explainAgain, rephrase, replyToEntryId, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, now } = input;
   // A «Riformula» choice is a learner message in the words of the button.
   const text = rephrase ? `↻ ${REPHRASE_LABELS[rephrase.choice]}` : input.text;
   // The command identity covers the files through their digests, not their contents.
-  const payload = { sessionId, expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}),
+  const payload = { ...(preparation ? {} : { sessionId: input.sessionId }), expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}),
     ...(attachments.length ? { attachments: attachments.map((file) => ({ name: file.name, byteSize: file.bytes.byteLength, sha256: createHash('sha256').update(file.bytes).digest('hex') })) } : {}) };
-  return runCommand(pool, { accountId, projectId, commandId, commandType: retry ? 'retry_tutor' : rephrase ? 'rephrase_tutor_entry' : text === undefined ? 'start_tutor' : 'send_tutor_message', payload, now }, async (scope) => {
+  const commandType = preparation ? 'send_preparation_message' : retry ? 'retry_tutor' : rephrase ? 'rephrase_tutor_entry' : text === undefined ? 'start_tutor' : 'send_tutor_message';
+  return runCommand(pool, { accountId, projectId, commandId, commandType, payload, now }, async (scope) => {
+    let sessionId = input.sessionId ?? '';
+    if (preparation) {
+      if (text === undefined || explainAgain || rephrase || replyToEntryId || retry || attachments.length) return { kind: 'invalid_request', message: 'A preparation message is text only.' };
+      const opened = await openPreparationSession(scope.client, { accountId, projectId, expectedActivationVersion, now });
+      if ('outcome' in opened) return opened.outcome;
+      sessionId = opened.sessionId;
+    }
     const exercise = await scope.client.query<{ id: string }>(
       `SELECT id FROM exercise_administrations WHERE project_id = $1 AND (session_id = $2 OR session_id IS NULL)
        AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC LIMIT 1`, [projectId, sessionId],
     );
     if (exercise.rows[0]) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: exercise.rows[0].id, message: 'The tutor cannot provide help during an exercise.' };
-    // T21: in a review session the learner may also ask to study; the kind of the session decides which words the code takes.
-    const kind = (await scope.client.query<{ kind: 'study' | 'review' }>('SELECT kind FROM learning_sessions WHERE id = $1 AND project_id = $2', [sessionId, projectId])).rows[0]?.kind ?? 'study';
-    const explicitlyMoving = text !== undefined && !replyToEntryId && !explainAgain && isExplicitSessionChangeRequest(text, kind);
+    // T21: in a review session the learner may also ask to study; the kind of the session decides which words the code takes. A message
+    // written in preparation never moves anywhere: there is no node yet.
+    const kind = (await scope.client.query<{ kind: 'study' | 'review' | 'preparation' }>('SELECT kind FROM learning_sessions WHERE id = $1 AND project_id = $2', [sessionId, projectId])).rows[0]?.kind ?? 'study';
+    const explicitlyMoving = kind !== 'preparation' && text !== undefined && !replyToEntryId && !explainAgain && isExplicitSessionChangeRequest(text, kind);
     if (!explicitlyMoving) {
       const disclosure = await getCurrentProviderDisclosure(scope.client, 'tutor', true);
       if (!disclosure) return { kind: 'invalid_request', message: 'Configure a tutor model first.' };
@@ -343,15 +395,16 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     const version = project.rows[0]?.activation_version;
     if (version === undefined) return { kind: 'not_found' };
     if (version !== expectedActivationVersion) return { kind: 'stale', currentVersion: version };
-    const session = await scope.client.query<{ node_id: string; kind: 'study' | 'review' }>("SELECT node_id, kind FROM learning_sessions WHERE id = $1 AND project_id = $2 AND account_id = $3 AND status = 'active'", [sessionId, projectId, accountId]);
+    const session = await scope.client.query<{ node_id: string | null; kind: 'study' | 'review' | 'preparation' }>("SELECT node_id, kind FROM learning_sessions WHERE id = $1 AND project_id = $2 AND account_id = $3 AND status = 'active'", [sessionId, projectId, accountId]);
     if (!session.rows[0]) return { kind: 'not_found' };
     // V05: a review session converses between its trials, never during one: until the learner closes its difficulty the trial is the plan's.
     if (session.rows[0].kind === 'review' && !explicitlyMoving && await reviewTrialOpen(scope.client, sessionId)) {
       return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'The tutor cannot provide help during a review trial.' };
     }
     // The conversation of an archived node stays readable; it takes no new turn.
-    if (await isArchivedNode(scope.client, projectId, session.rows[0].node_id)) {
-      return { kind: 'conflict', conflictType: 'node_archived', factId: session.rows[0].node_id, message: 'This node was archived by a roadmap patch: its conversation stays readable, new turns are not possible.' };
+    const nodeId = session.rows[0].node_id;
+    if (nodeId !== null && await isArchivedNode(scope.client, projectId, nodeId)) {
+      return { kind: 'conflict', conflictType: 'node_archived', factId: nodeId, message: 'This node was archived by a roadmap patch: its conversation stays readable, new turns are not possible.' };
     }
     if (replyToEntryId) {
       // Historical replies target an open question; a choice can also answer the current unanswered ask.
@@ -392,7 +445,8 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
         const refs = { projectId, sessionId, turnId: holdingTurn.id, entryId };
         const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
         // I23: the study activity is the learner's (pause, return, adherence): the account's time; the turn's instants stay the instance's.
-        await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now: await accountNow(scope.client, accountId, now) });
+        // A conversation in preparation is no study: there is nothing to study yet.
+        if (kind !== 'preparation') await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now: await accountNow(scope.client, accountId, now) });
         const receipt = { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };
         await storeCommand(scope, receipt, event.seq, null);
         return { kind: 'completed', receipt, queueWorkId: null };
@@ -430,8 +484,8 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     }
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
     const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
-    // A message to the Tutor is a didactic interaction; opening the conversation or retrying a failed turn is not.
-    if (entryId && !retry) await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now: await accountNow(scope.client, accountId, now) });
+    // A message to the Tutor is a didactic interaction; opening the conversation, retrying a failed turn or asking during the preparation is not.
+    if (entryId && !retry && kind !== 'preparation') await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now: await accountNow(scope.client, accountId, now) });
     const receipt = text === undefined
       ? { status: 'accepted', commandId, projectId, refs, workId: turnId, seq: event.seq, acceptedAt: now.toISOString() }
       : { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };

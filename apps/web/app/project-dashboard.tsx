@@ -6,6 +6,7 @@ import { MentatApiError, MentatClient, newCommandId, type ProjectsSubscription }
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
+import { PreparationConversation } from './preparation-conversation';
 import { learnerError } from './learner-error';
 import { RoadmapMap } from './roadmap-map';
 import type { AwayView } from './tutor-conversation';
@@ -508,7 +509,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       setProjectSnapshots((current) => {
         const existing = current.get(event.projectId);
         if (!existing || existing.asOfSeq > event.seq) return current;
-        return new Map(current).set(event.projectId, { ...existing, ...(event.data.sessionId === existing.focus.activeSessionId ? { conversation: event.data } : {}), asOfSeq: event.seq });
+        // TUTORPREP: the preparation conversation is no session of the focus; its events update it on its own, the first one opens it.
+        const preparation = event.data.sessionId !== null && event.data.sessionId !== existing.focus.activeSessionId
+          && (event.data.sessionId === existing.preparation?.sessionId || (!existing.preparation && existing.roadmap?.status !== 'approved'));
+        return new Map(current).set(event.projectId, { ...existing, ...(event.data.sessionId === existing.focus.activeSessionId ? { conversation: event.data } : {}), ...(preparation ? { preparation: event.data } : {}), asOfSeq: event.seq });
       });
       if (event.refs.turnId && (event.data.status !== 'responding' || event.refs.nextTurnId || event.data.entries.some((entry) => entry.entryId === event.refs.entryId && entry.author === 'tutor'))) {
         const turnId = event.refs.turnId;
@@ -1279,6 +1283,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     <div className="project-group" data-group="percorso" data-setup={setup || undefined}>
                     {/* While the roadmap is being made it leads; once approved, the nodes to study come first and the roadmap follows as reference. */}
                     {setup && <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />}
+                    {/* TUTORPREP: at the end of the preparation thread the learner may write to the Tutor; the cards above keep the commands. A node
+                        opened before the approval (possible on a test account) ends that conversation. */}
+                    {setup && snapshot.status === 'ready' && (snapshot.preparation || snapshot.focus.sessions.length === 0) && <PreparationConversation snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} />}
                     {!setup && <ProjectOverview snapshot={snapshot} onReview={() => openWorkspace(snapshot.projectId, 'ripasso')} onStudy={(nodeId) => {
                       const { activationVersion, activeSessionId, sessions } = snapshot.focus;
                       // The node already being studied opens its study view; another one is activated first, then opened.

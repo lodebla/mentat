@@ -144,6 +144,11 @@
 .goal-turn[data-author="learner"] { justify-self: end; max-width: min(60ch, 85%); padding: 0.55rem 0.9rem; border-radius: var(--r-card) var(--r-card) 4px var(--r-card); background: var(--surface-3); }
 .goal-turn > strong { display: block; font-size: 0.74rem; font-weight: 620; color: var(--accent-text); }
 .goal-turn[data-author="learner"] > strong { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* TUTORPREP: the conversation with the Tutor at the end of the preparation thread, drawn as the study conversation; once the roadmap is
+   approved it stays readable at the top of the first study conversation, closed by a separator. */
+.preparation-conversation { display: grid; gap: 0.5rem; max-width: 50rem; }
+.preparation-hint { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.preparation-history { display: grid; gap: 0.25rem; }
 
 /* «Informazioni sulla roadmap»: three quiet facts, not a section of prose. */
 .path-facts { padding: 0.8rem 1rem; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface-2); font-size: 0.88rem; color: var(--muted); }

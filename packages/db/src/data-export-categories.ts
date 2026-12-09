@@ -142,8 +142,8 @@ function artifactMarkdown(artifact: ShownArtifact, sessionId: string): string {
 }
 
 /** A session as a Markdown conversation: messages and the Tutor's contents in their order, the Tutor and the learner named, with the time of each turn. */
-async function* sessionMarkdown(client: PoolClient, session: { id: string; project_id: string; project_name: string; node_id: string; kind: string; started_at: string }, entries: readonly ShownEntry[]): AsyncIterable<string> {
-  yield `# Sessione ${session.id}\n\n- Progetto: ${session.project_name} (\`${session.project_id}\`)\n- Nodo: \`${session.node_id}\`\n- Tipo: ${session.kind === 'review' ? 'ripasso' : 'studio'}\n- Iniziata: ${session.started_at}\n\n`;
+async function* sessionMarkdown(client: PoolClient, session: { id: string; project_id: string; project_name: string; node_id: string | null; kind: string; started_at: string }, entries: readonly ShownEntry[]): AsyncIterable<string> {
+  yield `# Sessione ${session.id}\n\n- Progetto: ${session.project_name} (\`${session.project_id}\`)\n${session.node_id === null ? '' : `- Nodo: \`${session.node_id}\`\n`}- Tipo: ${session.kind === 'review' ? 'review' : session.kind === 'preparation' ? 'preparazione' : 'studio'}\n- Iniziata: ${session.started_at}\n\n`;
   const times = new Map((await client.query<{ id: string; at: string | null }>(
     `SELECT e.id, to_char(t.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at
      FROM tutor_entries e LEFT JOIN tutor_turns t ON t.id = e.turn_id WHERE e.session_id = $1 AND e.project_id = $2`, [session.id, session.project_id])).rows.map((row) => [row.id, row.at]));
@@ -219,13 +219,13 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'sessions', producer: 'tutor (T01, T05, T06, T08, T10, T13)',
-    description: 'Le tue sessioni di studio e di ripasso. La conversazione è in `sessions/<projectId>/<sessionId>.md`, con i contenuti che il Tutor ti ha mostrato; i diagrammi e i grafici sono in `sessions/<projectId>/<sessionId>/<artifactId>.svg`; qui ci sono i dati di ogni sessione.',
-    fields: [['sessionId', 'identificativo'], ['projectId', 'progetto'], ['nodeId', 'nodo della roadmap'], ['kind', '`study` o `review`'], ['status', 'stato'], ['startedAt', 'inizio'], ['transcript', 'file Markdown della conversazione']],
+    description: 'Le tue sessioni di studio e di review e la conversazione con il Tutor durante la preparazione del progetto. La conversazione è in `sessions/<projectId>/<sessionId>.md`, con i contenuti che il Tutor ti ha mostrato; i diagrammi e i grafici sono in `sessions/<projectId>/<sessionId>/<artifactId>.svg`; qui ci sono i dati di ogni sessione.',
+    fields: [['sessionId', 'identificativo'], ['projectId', 'progetto'], ['nodeId', 'nodo della roadmap (null per la preparazione)'], ['kind', '`study`, `review` o `preparation`'], ['status', 'stato'], ['startedAt', 'inizio'], ['transcript', 'file Markdown della conversazione']],
     records: jsonRecords(`SELECT jsonb_build_object('sessionId', s.id, 'projectId', s.project_id, 'nodeId', s.node_id, 'kind', s.kind, 'status', s.status,
         'startedAt', ${iso('s.started_at')}, 'suspendedAt', ${iso('s.suspended_at')}, 'transcript', 'sessions/' || s.project_id || '/' || s.id || '.md') AS record
       FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE p.account_id = $1 ORDER BY s.started_at, s.id`),
     async *files(context) {
-      for await (const session of rows<{ id: string; project_id: string; project_name: string; node_id: string; kind: string; started_at: string }>(context.client,
+      for await (const session of rows<{ id: string; project_id: string; project_name: string; node_id: string | null; kind: string; started_at: string }>(context.client,
         `SELECT s.id, s.project_id, p.topic AS project_name, s.node_id, s.kind, ${iso('s.started_at')} AS started_at
          FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE p.account_id = $1 ORDER BY s.started_at, s.id`, [context.accountId])) {
         const entries = await conversationEntries(context.client, session.project_id, session.id);
