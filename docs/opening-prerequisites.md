@@ -9,7 +9,7 @@ knowledge:
 
 Fonte unica dei prerequisiti dichiarati prima di aprire Mentat ad altri learner (spec *Iterazione*, «Prerequisiti dichiarati prima
 dell’apertura ad altri learner»; §17.4). La pagina `/admin` mostra questa tabella in sola lettura, nella regione «Prerequisiti di
-apertura» (`GET /api/admin/opening-prerequisites`, solo amministratore). Non è un sistema di gestione: nessun comando, API o pulsante cambia
+apertura» (`GET /api/admin/opening-prerequisites`, SDK `getOpeningPrerequisites`, solo amministratore). Non è un sistema di gestione: nessun comando, API o pulsante cambia
 uno stato, e nulla nel prodotto legge questi stati per abilitare qualcosa.
 
 Nessuna soglia delle metriche abilita l’apertura: né i criteri operativi del Reviewer (100 risposte del dominio principale, QWK ≥ 0,70,

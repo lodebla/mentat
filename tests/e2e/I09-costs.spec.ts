@@ -114,8 +114,10 @@ test('the learner reads the consumption per session and role: the amount the pro
     await expect(panel).not.toContainText(/limite|allarme|tetto|soglia/i);
 
     // Every label of §Costi on one page: the same read with a mixed fixture (the server is where the real figures come from; this checks what is said of each case).
-    const group = (calls: number, extra: object) => ({ calls, byProvenance: { provider_reported: 0, catalog_estimate: 0, subscription_equivalent: 0, not_executed: 0, unavailable: 0, unknown: 0 }, knownTotalUsd: null, subscriptionEquivalentUsd: null, callsWithoutKnownCost: 0, tokens: { callsReporting: 0, input: null, output: null, cacheRead: null, cacheWrite: null }, roles: [], callList: [], ...extra });
-    const mixedRole = (role: string, extra: object) => ({ role, models: [{ model: 'gpt-x', piAiVersion: '1.5.2', accessMode: 'subscription', calls: 3 }], ...group(3, extra) });
+    // As the route builds them: a role carries the breakdown fields and its models; only a session or the outside group lists roles and calls.
+    const breakdown = (calls: number, extra: object) => ({ calls, byProvenance: { provider_reported: 0, catalog_estimate: 0, subscription_equivalent: 0, not_executed: 0, unavailable: 0, unknown: 0 }, knownTotalUsd: null, subscriptionEquivalentUsd: null, callsWithoutKnownCost: 0, tokens: { callsReporting: 0, input: null, output: null, cacheRead: null, cacheWrite: null }, ...extra });
+    const group = (calls: number, extra: object) => ({ roles: [], callList: [], ...breakdown(calls, extra) });
+    const mixedRole = (role: string, extra: object) => ({ role, models: [{ model: 'gpt-x', piAiVersion: '1.5.2', accessMode: 'subscription', calls: 3 }], ...breakdown(3, extra) });
     const mixed = {
       sessions: [{ sessionId, ...group(5, {
         byProvenance: { provider_reported: 0, catalog_estimate: 1, subscription_equivalent: 2, not_executed: 1, unavailable: 0, unknown: 1 }, knownTotalUsd: 0.5, subscriptionEquivalentUsd: 0.25, callsWithoutKnownCost: 1,

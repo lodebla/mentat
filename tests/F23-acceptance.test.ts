@@ -37,7 +37,6 @@ type Account = { email: string; password: string; cookie: string; client: Mentat
 type ContentRecord = { copyId: string; subject: string } & Record<string, unknown>;
 type Delivery = { path: string; body: string; status: number };
 type LogEntry = { entryId: string; kind: string; objectId: string; at: string };
-type TelemetryDeletion = { requestId: string; origin: string; requestedAt: string; local: string; remote: string };
 type Study = { projectId: string; sessionId: string };
 
 const DAY = 86_400_000;
@@ -221,11 +220,8 @@ const cancelDeletion = (account: Account, cancelCode?: string) => post('/api/acc
   cancelCode ? { identifier: account.email, cancelCode } : { identifier: account.email, password: account.password });
 const loginStatus = async (account: Account) => (await post('/api/auth/login', { identifier: account.email, password: account.password })).status;
 const deletionLog = async () => JSON.parse(await environment!.runCli(['deletion-log', '--json'])) as LogEntry[];
-const telemetryDeletions = async () => {
-  const response = await fetch(`${environment!.baseUrl}/api/admin/telemetry-deletions`, { headers: { cookie: admin.cookie } });
-  expect(response.status).toBe(200);
-  return await response.json() as TelemetryDeletion[];
-};
+// Through the SDK: the route's real answer passes the contract's schema.
+const telemetryDeletions = () => admin.client.getAdminTelemetryDeletions();
 
 /** Every table whose rows, cast to text, hold the needle: what an operator would still find in the database. */
 async function tablesHolding(needle: string): Promise<string[]> {

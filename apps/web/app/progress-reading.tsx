@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
-import type { PersonalProgressReading } from '@mentat/db';
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import type { PersonalProgressReading } from '@mentat/contract';
+import { MentatClient } from '@mentat/sdk';
 import { day, inProgressWords, medianWords, milestoneLines, uncountedMilestones, type UncountedMilestones, type Velocity } from './velocity-words';
 import { ProgressComparisonPanel } from './progress-comparison';
 import { Badge, Card, Disclosure, Spinner, type Tone } from './ui';
@@ -354,17 +355,17 @@ function retentionWords(window: RetentionWindow, bounds: readonly number[]): { r
  * snapshot and so the reading. The two presentations are the cheap prototype the author picks from on real data; they show the same measures.
  */
 export function ProgressReadingPanel({ projectId, topic, version }: { projectId: string; topic: string; version: number }) {
+  const client = useMemo(() => new MentatClient(), []);
   const [reading, setReading] = useState<PersonalProgressReading | null>(null);
   const [failed, setFailed] = useState(false);
   const [presentation, setPresentation] = useState<'words' | 'table'>('words');
   const narrow = useNarrow();
   useEffect(() => {
     let current = true;
-    void fetch(`/api/projects/${projectId}/progress-reading`, { credentials: 'same-origin' })
-      .then(async (response) => { if (!response.ok) throw new Error(String(response.status)); return await response.json() as PersonalProgressReading; })
+    void client.getProgressReading(projectId)
       .then((value) => { if (current) { setReading(value); setFailed(false); } }, () => { if (current) setFailed(true); });
     return () => { current = false; };
-  }, [projectId, version]);
+  }, [client, projectId, version]);
   // The bounds of every window: a delay is never shown on a bound it is not on.
   const bounds = reading?.retention.windows.flatMap(({ minDays, maxDays }) => [minDays, maxDays]) ?? [];
 

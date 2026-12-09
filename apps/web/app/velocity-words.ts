@@ -1,4 +1,4 @@
-import type { PersonalProgressReading } from '@mentat/db';
+import type { PersonalProgressReading } from '@mentat/contract';
 
 export const day = (iso: string) => new Date(iso).toLocaleDateString('it-IT', { timeZone: 'UTC' });
 export type Velocity = PersonalProgressReading['velocity'];

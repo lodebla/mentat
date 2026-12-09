@@ -109,7 +109,12 @@ test('the learner reads Esperienza, Reviewer, Affidabilità and the waits of a p
       },
       performance: {
         latencies: [{ phase: 'evaluation_wait', median: 1500, p95: 4000, sampleSize: 1000 }, { phase: 'tutor_turn_end', median: 2000, p95: 3000, sampleSize: 3 }],
-        costs: { calls: 5, callsWithoutKnownCost: 5, knownTotalUsd: null },
+        // The full totals the route returns (`summariseCalls`): five calls of unknown cost, no tokens reported, no role breakdown needed here.
+        costs: {
+          calls: 5, byProvenance: { provider_reported: 0, catalog_estimate: 0, subscription_equivalent: 0, not_executed: 0, unavailable: 0, unknown: 5 },
+          knownTotalUsd: null, subscriptionEquivalentUsd: null, callsWithoutKnownCost: 5,
+          tokens: { callsReporting: 0, input: null, output: null, cacheRead: null, cacheWrite: null }, roles: [],
+        },
       },
     };
     await page.route(dashboardUrl, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fixture) }));

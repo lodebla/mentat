@@ -1,23 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-
-/** The declared states of a prerequisite for opening Mentat to other learners (I24): declared, never computed from metrics. */
-export type OpeningPrerequisiteState = 'non verificato' | 'in verifica' | 'verificato';
-
-export interface OpeningPrerequisite {
-  readonly name: string;
-  readonly state: OpeningPrerequisiteState;
-  /** Material available in the repository: what the code does and what the tests check, never a verification. */
-  readonly evidence: string;
-  /** The recorded verification: `YYYY-MM-DD, who, docs/evidence/<file>`, or empty. */
-  readonly verification: string;
-  /** Why the declared state was not shown as written: a «verificato» without a recorded verification is read as «non verificato». */
-  readonly note: string | null;
-}
-
-export type OpeningPrerequisitesReading =
-  | { readonly available: true; readonly source: string; readonly prerequisites: readonly OpeningPrerequisite[] }
-  | { readonly available: false; readonly source: string };
+import type { OpeningPrerequisite, OpeningPrerequisiteState, OpeningPrerequisitesReading } from '../../contract/src/opening-prerequisites';
 
 const STATES: readonly OpeningPrerequisiteState[] = ['non verificato', 'in verifica', 'verificato'];
 const DEFAULT_FILE = join('docs', 'opening-prerequisites.md');

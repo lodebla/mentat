@@ -313,6 +313,18 @@ import {
   type RestoreAttachmentRequest,
   type RetryItemReplacementRequest,
   type SubmitExerciseAnswerRequest,
+  AdminTelemetryDeletionsSchema,
+  OpeningPrerequisitesReadingSchema,
+  PersonalDashboardViewSchema,
+  PersonalProgressReadingSchema,
+  ProgressComparisonSchema,
+  ProjectCostsSchema,
+  type AdminTelemetryDeletion,
+  type OpeningPrerequisitesReading,
+  type PersonalDashboardView,
+  type PersonalProgressReading,
+  type ProgressComparison,
+  type ProjectCosts,
 } from '@mentat/contract';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -798,6 +810,25 @@ export class MentatClient {
   async getProjectArchiveImpact(projectId: string): Promise<ProjectArchiveImpact> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/archive-impact`, { method: 'GET' }, ProjectArchiveImpactSchema);
   }
+  /** I09: what the project's sessions consumed, per session and role, with the provenance of every call (owner only). */
+  async getProjectCosts(projectId: string): Promise<ProjectCosts> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/costs`, { method: 'GET' }, ProjectCostsSchema);
+  }
+  /** I03: the learner's personal reading of the project, from `from` to `to` (by default from the project's creation to now). */
+  async getProgressReading(projectId: string, period: { readonly from?: string; readonly to?: string } = {}): Promise<PersonalProgressReading> {
+    const query = new URLSearchParams({ ...(period.from === undefined ? {} : { from: period.from }), ...(period.to === undefined ? {} : { to: period.to }) }).toString();
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/progress-reading${query ? `?${query}` : ''}`, { method: 'GET' }, PersonalProgressReadingSchema);
+  }
+  /** I24: two periods of the learner's readings side by side, of this project or of it and `secondProjectId`. */
+  async getProgressComparison(projectId: string, periods: {
+    readonly firstFrom: string; readonly firstTo: string; readonly secondFrom: string; readonly secondTo: string; readonly secondProjectId?: string;
+  }): Promise<ProgressComparison> {
+    const query = new URLSearchParams({
+      firstFrom: periods.firstFrom, firstTo: periods.firstTo, secondFrom: periods.secondFrom, secondTo: periods.secondTo,
+      ...(periods.secondProjectId === undefined ? {} : { secondProjectId: periods.secondProjectId }),
+    });
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/progress-comparison?${query.toString()}`, { method: 'GET' }, ProgressComparisonSchema);
+  }
   async listLocalRepositories(): Promise<{ repositories: string[] }> {
     return this.request('/api/repositories/local', { method: 'GET' }, LocalRepositoryListSchema);
   }
@@ -1162,6 +1193,12 @@ export class MentatClient {
     return this.request('/api/account/study-activity', { method: 'GET' }, StudyActivityViewSchema);
   }
 
+  /** I11: the learner's own dashboard, over all of the account's projects or the one in `projectId`. */
+  async getPersonalDashboard(options: { readonly projectId?: string } = {}): Promise<PersonalDashboardView> {
+    const query = options.projectId === undefined ? '' : `?projectId=${encodeURIComponent(options.projectId)}`;
+    return this.request(`/api/account/dashboard${query}`, { method: 'GET' }, PersonalDashboardViewSchema);
+  }
+
   /** TZ: the account's IANA time zone (review plan day and reminders); null until the browser or the learner sets it. */
   async getTimeZone(): Promise<AccountTimeZone> {
     return this.request('/api/account/time-zone', { method: 'GET' }, AccountTimeZoneSchema);
@@ -1254,6 +1291,16 @@ export class MentatClient {
   /** V06 Diagnostica: the optional services of the instance (administrator only). */
   async getAdminDiagnostics(): Promise<AdminDiagnostics> {
     return this.request('/api/admin/diagnostics', { method: 'GET' }, AdminDiagnosticsSchema);
+  }
+
+  /** I24: the declared prerequisites for opening the instance to other learners, read-only (administrator only). */
+  async getOpeningPrerequisites(): Promise<OpeningPrerequisitesReading> {
+    return this.request('/api/admin/opening-prerequisites', { method: 'GET' }, OpeningPrerequisitesReadingSchema);
+  }
+
+  /** F23: the state of the removal requests sent to the telemetry collector (self-hosted administrator only). */
+  async getAdminTelemetryDeletions(): Promise<readonly AdminTelemetryDeletion[]> {
+    return this.request('/api/admin/telemetry-deletions', { method: 'GET' }, AdminTelemetryDeletionsSchema);
   }
 
   /** V03: starts, or reopens, today's review of the project. */

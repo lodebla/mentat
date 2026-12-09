@@ -1,6 +1,7 @@
 import './formats';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
+import { CostTotalsSchema } from './project-costs';
 import { ExplainAgainOfferSchema, MemoryPolicyMigratedDataSchema, ReviewPlanVersionedDataSchema, ReviewReentryDistributedDataSchema, ReviewReentryRecordedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
 import { NextStepSchema, ProjectSessionFocusSchema, SessionClosureSchema } from './session-focus';
 import { StudyActivityRecordedDataSchema } from './study-activity';
@@ -1205,6 +1206,82 @@ export type OperationsTechnicalProblem = Static<typeof OperationsTechnicalProble
 export type OperationsInvocation = Static<typeof OperationsInvocationSchema>;
 export type OperationsLatency = Static<typeof OperationsLatencySchema>;
 
+const DashboardCount = Type.Integer({ minimum: 0 });
+const DashboardNode = { node: Type.Union([Type.String(), Type.Null()]), nodeId: Type.Union([Type.String(), Type.Null()]) };
+
+/**
+ * `GET /api/account/dashboard[?projectId]` (I11): the learner's own dashboard (Esperienza, Reviewer, Affidabilità, Prestazioni e costi) over all of the
+ * account's projects or one of them. Every list holds the most recent cases only; `limits.reached` says which cap was reached. No Elo, no prediction,
+ * no technical trace and no text of the learner or of a provider.
+ */
+export const PersonalDashboardViewSchema = Type.Object({
+  projects: Type.Array(Type.Object({ projectId: Type.String(), topic: Type.String(), archived: Type.Boolean() }, { additionalProperties: false })),
+  realSample: Type.Boolean(),
+  limits: Type.Object({
+    listEntries: DashboardCount,
+    samplesPerPhase: DashboardCount,
+    callsPerProject: DashboardCount,
+    reached: Type.Object({
+      unresolvedErrors: Type.Boolean(),
+      suspendedContents: Type.Boolean(),
+      artifacts: Type.Boolean(),
+      codeReferences: Type.Boolean(),
+      calls: Type.Boolean(),
+      phases: Type.Object({
+        tutor_first_token: Type.Boolean(), tutor_turn_end: Type.Boolean(), evaluation_wait: Type.Boolean(),
+        roadmap_generation: Type.Boolean(), pool_generation: Type.Boolean(), queue_wait: Type.Boolean(),
+      }, { additionalProperties: false }),
+    }, { additionalProperties: false }),
+  }, { additionalProperties: false }),
+  experience: Type.Object({
+    perceivedDifficulty: Type.Object({
+      easy: DashboardCount, effortful: DashboardCount, very_hard: DashboardCount, skipped: DashboardCount, sampleSize: DashboardCount,
+    }, { additionalProperties: false }),
+    interruptions: DashboardCount,
+    continueRequests: DashboardCount,
+    feedback: Type.Object({ rephrase: DashboardCount, reports: DashboardCount }, { additionalProperties: false }),
+  }, { additionalProperties: false }),
+  reviewer: Type.Object({
+    outcomes: Type.Object({ pass: DashboardCount, partial: DashboardCount, fail: DashboardCount }, { additionalProperties: false }),
+    contested: DashboardCount,
+    reviewerErrors: DashboardCount,
+    technicalFailures: DashboardCount,
+  }, { additionalProperties: false }),
+  reliability: Type.Object({
+    unresolvedErrors: Type.Array(Type.Object({
+      projectId: Type.String(),
+      exerciseId: Type.String(),
+      kind: Type.Union([Type.Literal('reviewer_error'), Type.Literal('technical'), Type.Literal('invalid_item')]),
+      ...DashboardNode,
+    }, { additionalProperties: false })),
+    suspendedContents: Type.Array(Type.Object({
+      projectId: Type.String(),
+      itemId: Type.String(),
+      reason: Type.String(),
+      retiredAt: Type.String(),
+      replacement: Type.Union([Type.Literal('pending'), Type.Literal('failed'), Type.Literal('none')]),
+      node: DashboardNode.node,
+    }, { additionalProperties: false })),
+    artifacts: Type.Array(Type.Object({
+      projectId: Type.String(),
+      artifactId: Type.String(),
+      type: Type.String(),
+      validity: Type.Union([
+        Type.Literal('valid'), Type.Literal('pending'), Type.Literal('not_prepared'), Type.Literal('reported'), Type.Literal('broken'), Type.Literal('retired'),
+      ]),
+      summary: Type.Union([Type.String(), Type.Null()]),
+      ...DashboardNode,
+    }, { additionalProperties: false })),
+    codeReferences: Type.Array(Type.Object({
+      projectId: Type.String(),
+      reference: Type.String(),
+      validity: Type.Union([Type.Literal('valid'), Type.Literal('moved'), Type.Literal('renamed'), Type.Literal('changed'), Type.Literal('deleted')]),
+    }, { additionalProperties: false })),
+  }, { additionalProperties: false }),
+  performance: Type.Object({ latencies: Type.Array(OperationsLatencySchema), costs: CostTotalsSchema }, { additionalProperties: false }),
+}, { additionalProperties: false });
+export type PersonalDashboardView = Static<typeof PersonalDashboardViewSchema>;
+
 /** I21: one step of a Tutor invocation in the turn trace, redacted on the server; texts never carry a secret, a solution before the answer, an answer or repository code. */
 export const TutorTraceStepSchema = Type.Object({
   kind: Type.Union([Type.Literal('prompt'), Type.Literal('tool_call'), Type.Literal('rejected_arguments'), Type.Literal('code_block'), Type.Literal('correction'), Type.Literal('raw_output')]),
@@ -2057,6 +2134,9 @@ export * from './data-export';
 export * from './telemetry-sent';
 export * from './account-deletion';
 export * from './operational-status';
+export * from './project-costs';
+export * from './progress-reading';
+export * from './opening-prerequisites';
 
 
 export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;
