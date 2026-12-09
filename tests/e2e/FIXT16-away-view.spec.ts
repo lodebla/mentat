@@ -56,6 +56,8 @@ test.beforeAll(async ({ baseURL }) => {
   const { credentialId } = await credential.json() as { credentialId: string };
   for (const role of ['roadmap_generator', 'tutor', 'artifact_generator'] as const) await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'browser-model', endpointCredentialId: credentialId, apiKeyCredentialId: null, parameters: {} });
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+  // The first telemetry choice is made here: the page never shows its gate, which appears only after the page has loaded.
+  await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: true, quality: false, content: false } });
 });
 
 test.afterAll(async () => { provider.closeAllConnections(); const closed = once(provider, 'close'); provider.close(); await closed; });
@@ -89,8 +91,6 @@ async function openChat(page: Page, topic: string): Promise<Locator> {
   const [name, ...value] = cookie.split('=');
   await page.context().addCookies([{ name: name!, value: value.join('='), url: new URL(origin).origin }]);
   await page.goto('/');
-  const telemetry = page.getByTestId('telemetry-choice-submit');
-  if (await telemetry.isVisible()) await telemetry.click();
   await openProject(page, topic);
   await page.getByRole('region', { name: topic, exact: true }).getByRole('button', { name: 'Apri conversazione' }).click();
   return page.getByRole('region', { name: 'Conversazione di studio' });

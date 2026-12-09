@@ -224,6 +224,7 @@ describe('ISO41: isolamento dei comandi di progetto', () => {
       retry_exercise_evaluation: { exerciseId },
       retry_item_replacement: { workId: preparation.workId },
       retry_tutor: activation,
+      send_preparation_message: { expectedActivationVersion: focus.activationVersion, text: 'Da dove conviene partire?' },
       send_tutor_message: { ...activation, text: 'Puoi spiegarmi il LEFT JOIN?' },
       set_search_exclusion: { excludeFromOtherProjectsSearch: true },
       start_quick_review: {},

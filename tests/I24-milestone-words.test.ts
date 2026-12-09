@@ -20,8 +20,8 @@ describe('I24: first milestones without a case are named', () => {
     const uncounted = uncountedMilestones(history, '2026-02-01T00:00:00.000Z', reading);
     expect(uncounted).toEqual({ demonstrated: ['d1'], path: ['t1'] });
     expect(milestoneLines(reading, uncounted)).toEqual([
-      '1 già dimostrato (target d1) in un pretest o in un test-out, senza tentativi misurabili, fuori dalla mediana.',
-      '1 prima milestone senza tentativi misurabili (target t1): la milestone resta, ma i suoi tentativi non si possono contare (x).',
+      '1 già dimostrato (obiettivi d1) in un pretest o in un test-out, senza tentativi misurabili, fuori dalla mediana.',
+      '1 prima milestone senza tentativi misurabili (obiettivi t1): la milestone resta, ma i suoi tentativi non si possono contare (x).',
     ]);
   });
 });

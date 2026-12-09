@@ -77,17 +77,20 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
           ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; targetRevision?: string; level?: number; difficultyBand?: string; draft?: object } : {};
         let output: unknown;
-        // The chain variant makes the pretest ask the dependent node first (equal scores go to the smaller ID): its ancestor is inferred.
+        // The chain variant: the pretest starts from the foundations, so it asks the independent root first (roadmap order breaks the
+        // tie) and never reaches «basics»; a later direct check on the dependent node is what infers its ancestor.
         if (name === 'propose_roadmap' && chainRoadmap) output = {
           version: '1', concepts: [
+            { id: 'aliases', title: 'Alias delle tabelle', estimatedMinutes: 30, prerequisiteIds: [] },
             { id: 'advanced', title: 'Join avanzate', estimatedMinutes: 30, prerequisiteIds: ['basics'] },
             { id: 'basics', title: 'Basi delle join', estimatedMinutes: 30, prerequisiteIds: [] },
           ],
           targets: [
+            { id: 'o1', conceptId: 'aliases', revision: '1', statement: 'Usare un alias', requiredLevel: 2 },
             { id: 'a1', conceptId: 'advanced', revision: '1', statement: 'Scegliere la join adatta', requiredLevel: 3 },
             { id: 'b1', conceptId: 'basics', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 },
           ],
-          performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['advanced', 'basics'] }],
+          performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['aliases', 'advanced', 'basics'] }],
         };
         else if (name === 'propose_roadmap') output = {
           version: '1', concepts: [
@@ -273,17 +276,19 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
       await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
       await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
       const running = await eventually(() => client.getProject(projectId), (snapshot) => Boolean(snapshot.pretest?.currentExerciseId), 'Pretest asked nothing.', 120_000);
-      expect(running.pretest!.currentTargetId).toBe('a1');
+      expect(running.pretest!.currentTargetId).toBe('o1');
       pretestExerciseId = running.pretest!.currentExerciseId!;
       await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: pretestExerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: pretestExerciseId, choice: 'easy' });
       await eventually(() => client.getExercise(projectId, pretestExerciseId), (view) => view.phase === 'evaluated', 'Pretest answer was not evaluated.');
       await client.stopPretest(projectId, { commandId: newCommandId() });
     } finally { chainRoadmap = false; }
-    const oriented = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications?.b1 === 'presumed_known', 'The ancestor was not inferred.');
-    expect(oriented.pretest!.classifications.a1).toBe('verified_l2');
     // Studying the dependent node: its access stays whatever the orientation becomes.
     const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'advanced', access: 'learner_request' })).refs.sessionId!;
+    // A right check after the pretest began is a direct observation of «advanced»: the never asked «basics» is inferred from it.
+    const firstCheck = await check(projectId, sessionId, 'a1', true);
+    const oriented = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications?.b1 === 'presumed_known', 'The ancestor was not inferred.');
+    expect(oriented.pretest!.classifications.a1).toBe('verified_l2');
     const before = await client.getProject(projectId);
 
     // A later wrong check on a1 prevails: the descendant needs a check and the inference on «basics» loses its support.
@@ -292,7 +297,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     expect(lost.pretest!.classifications.b1).not.toBe('presumed_known');
     expect(lost.pretest!.orientations.some((orientation) => orientation.origin === 'inferred')).toBe(false);
     const direct = lost.pretest!.orientations.find((orientation) => orientation.conceptId === 'advanced')!;
-    expect(direct.supersededResponses?.map(({ administrationId, source }) => [administrationId, source])).toEqual([[pretestExerciseId, 'pretest']]);
+    expect(direct.supersededResponses?.map(({ administrationId, source }) => [administrationId, source])).toEqual([[firstCheck, 'exercise']]);
     expect(lost.focus.access).toEqual(before.focus.access);
     expect(lost.focus.activeSessionId).toBe(sessionId);
     // needs_check adds no block: what was available stays available.
@@ -315,10 +320,12 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
        JOIN exercise_evidences e ON e.id = c.evidence_id JOIN exercise_evaluation_runs r ON r.id = e.evaluation_run_id JOIN work_items w ON w.id = r.work_id
        WHERE c.project_id = $1 ORDER BY w.completed_seq`, [projectId]);
     expect(pairings.map(({ target_id, target_revision, kind, orientation_status, observed_verdict }) => [target_id, target_revision, kind, orientation_status, observed_verdict])).toEqual([
+      ['a1', '1', 'unverified', null, 'pass'],
       ['a1', '1', 'direct', 'verified_l2', 'fail'],
       ['a1', '1', 'direct', 'needs_check', 'pass'],
       ['b1', '1', 'inferred', 'presumed_known', 'fail'],
     ]);
+    expect(pairings[0]!.exercise_id).toBe(firstCheck);
     expect(pairings.at(-1)!.exercise_id).toBe(basicsCheck);
     // The pretest answer itself is the orientation, not a pairing.
     expect(pairings.some(({ exercise_id }) => exercise_id === pretestExerciseId)).toBe(false);

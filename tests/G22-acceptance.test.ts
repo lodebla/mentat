@@ -506,7 +506,12 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
 
       // Attachment archive: open, read the notice, confirm, all from the keyboard; the new state is a word, the next action has a name.
-      const attachments = page.getByRole('region', { name: 'Allegati' });
+      // «Allegati» is in the side panel, over the conversation at 360 px: «Sezioni», then «Esercizi» open it.
+      await tabTo(page, `study-sections-${projectId}`);
+      await page.keyboard.press('Enter');
+      await tabTo(page, `study-side-toggle-${projectId}`);
+      await page.keyboard.press('Enter');
+      const attachments = page.getByRole('complementary', { name: 'Mappa ed esercizi' }).getByRole('region', { name: 'Allegati' });
       await tabTo(page, `attachment-archive-${attachment.attachmentId}`);
       await ui(page.getByTestId(`attachment-archive-${attachment.attachmentId}`)).toHaveAccessibleName('Archivia appunti.md');
       await page.keyboard.press('Enter');
@@ -521,7 +526,11 @@ describe('G22 acceptance: flussi accessibili su importazione, Annulla, Aggiorna,
       expect(await unnamedOrUntagged(page)).toEqual([]);
 
       // Report filter on the narrow screen, keyboard only, without horizontal scrolling of the page.
-      // The study is a modal dialog: back to the project from the keyboard, then to its Repository section (as in I20).
+      // The panel is closed, then «Roadmap» under «Sezioni» leaves the study (a modal dialog), then its Repository section (as in I20).
+      await tabTo(page, `study-side-close-${projectId}`);
+      await page.keyboard.press('Enter');
+      await tabTo(page, `study-sections-${projectId}`);
+      await page.keyboard.press('Enter');
       await tabTo(page, `study-back-${projectId}`);
       await page.keyboard.press('Enter');
       await expect.poll(() => page.locator('dialog[open]').count(), { timeout: 30_000 }).toBe(0);

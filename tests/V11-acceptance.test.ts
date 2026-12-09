@@ -356,7 +356,8 @@ describe('V11 acceptance: il rientro è un ripasso ordinario con il solo motivo 
     const open = today.getByRole('list', { name: 'Sessioni aperte o in pausa' });
     await open.waitFor({ timeout: 30_000 });
     expect(await open.innerText()).toContain(TOPIC);
-    const resume = open.getByRole('link', { name: /^Riprendi/ }).or(open.getByRole('button', { name: /^Riprendi/ })).first();
+    // The list also holds the active session on «Sharding» («Riprendi lo studio di …»): the paused one has its own name.
+    const resume = open.getByRole('button', { name: `Riprendi la sessione di studio di ${TOPIC}`, exact: true });
     await tabTo(page, resume);
     await page.keyboard.press('Enter');
     await page.waitForURL(new RegExp(`${projectId}:studio`), { timeout: 30_000 });

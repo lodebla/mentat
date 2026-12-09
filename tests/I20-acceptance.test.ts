@@ -256,12 +256,10 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       await ada.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Proponimi una prova' });
       await expect.poll(async () => (await ada.client.getProject(projectId)).exercises?.length ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
       const exerciseId = (await ada.client.getProject(projectId)).exercises![0]!.exerciseId;
-      // From «Oggi» the project opens from its row in «I tuoi progetti», then the study from «Apri conversazione»: both by keyboard.
+      // From «Oggi» the project's row in «I tuoi progetti» opens straight into its study, by keyboard.
       // The proposed exercise awaits the answer, so the conversation shows its answer field, not «Messaggio al
       // Tutor» (hidden while an exercise blocks). Ada's first study session asks the «se… allora» plan once (V10): «Non ora», by keyboard.
       await tabTo(page, `home-project-${projectId}`);
-      await page.keyboard.press('Enter');
-      await tabTo(page, `roadmap-open-conversation-${projectId}`);
       await page.keyboard.press('Enter');
       await expect.poll(() => page.getByTestId('exercise-open-answer').isVisible(), { timeout: 60_000 }).toBe(true);
       await expect.poll(() => page.getByTestId('return-plan-decline').isVisible(), { timeout: 60_000 }).toBe(true);
@@ -382,9 +380,12 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       expect(tree).toMatch(/Riallineamento/);
       expect(tree).toMatch(/\d+ voci/);
 
-      // G16 attachments live in the study's «Allegati» view: their state is read there, before leaving the study.
+      // G16 attachments live in the study's «Allegati», in the side panel beside the conversation: their state is read there, with the
+      // panel opened by «Esercizi» and closed again, before leaving the study.
       const attachment = (await ada.client.getProject(projectId)).attachments![0]!;
+      await page.getByTestId(`study-side-toggle-${projectId}`).click();
       expect(await page.getByTestId(`attachment-${attachment.attachmentId}`).textContent()).toMatch(/attivo|archiviato|cancellato/i);
+      await page.getByTestId(`study-side-close-${projectId}`).click();
 
       // Repository section of the dashboard (G05 import), `/#repository-<id>`: reached with the keyboard, with its own panel.
       // The study is a modal dialog that keeps the focus inside it: «Indietro al progetto» first, by keyboard too.
