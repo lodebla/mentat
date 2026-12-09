@@ -107,6 +107,13 @@ describe('checkChartRules: data, marks and style', () => {
     expect(fixed({ ...base, data: { values: rows } }).ok).toBe(true);
   });
 
+  it('accepts the official Vega-Lite schema declaration at the root, and no other address there or below', () => {
+    expect(fixed({ $schema: 'https://vega.github.io/schema/vega-lite/v5.json', ...base }).ok).toBe(true);
+    expect(fixed({ $schema: 'https://vega.github.io/schema/vega-lite/v5.21.0.json', ...base }).ok).toBe(true);
+    expect(codes(fixed({ $schema: 'https://evil.example/schema/vega-lite/v5.json', ...base }))).toContain('external_address');
+    expect(codes(fixed({ ...base, layer: [{ $schema: 'https://vega.github.io/schema/vega-lite/v5.json', mark: 'bar' }] }))).toContain('external_address');
+  });
+
   it.each([
     [{ ...base, mark: 'image' }, 'mark_not_allowed'],
     [{ ...base, mark: { type: 'image', url: 'x.png' } }, 'mark_not_allowed'],

@@ -116,6 +116,8 @@ const ALLOWED_TRANSFORMS = [
   'calculate', 'filter', 'aggregate', 'bin', 'timeUnit', 'fold', 'joinaggregate', 'window', 'stack', 'density', 'regression', 'loess', 'quantile', 'impute', 'extent',
 ] as const;
 const KNOWN_FORBIDDEN_TRANSFORMS = ['sample', 'flatten', 'pivot', 'lookup'] as const;
+/** The official Vega-Lite schema address, any version: the only address a specification may hold, and only as its root `$schema`. */
+const VEGA_LITE_SCHEMA = /^https:\/\/vega\.github\.io\/schema\/vega-lite\/v\d+(?:\.\d+){0,2}\.json$/;
 
 const ALLOWED_MARKS: Record<string, true> = {
   arc: true, area: true, bar: true, boxplot: true, circle: true, errorband: true, errorbar: true, line: true,
@@ -336,6 +338,8 @@ export function checkChartRules(input: ChartRulesInput, limits: ChartLimits = DE
     if (!isRecord(value)) return;
     for (const [name, child] of Object.entries(value)) {
       const at = path === '' ? name : `${path}.${name}`;
+      // The root's standard declaration of the Vega-Lite version: metadata the renderer never fetches, which models write by habit.
+      if (path === '' && name === '$schema' && typeof child === 'string' && VEGA_LITE_SCHEMA.test(child)) continue;
       if ((name === 'aggregate' && typeof child === 'string' || name === 'op') && (child === 'ci0' || child === 'ci1')) issues.push({ code: 'transform_not_allowed', path: at, message: 'Gli intervalli bootstrap casuali non sono ammessi.' });
       if (name === 'tooltip' && child !== null && child !== false) {
         const textTooltip = (tooltip: unknown): boolean => {
