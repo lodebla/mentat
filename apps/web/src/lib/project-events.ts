@@ -1,6 +1,7 @@
 import { Value } from '@sinclair/typebox/value';
 import {
   EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, ExerciseViewSchema, NodeAvailabilitySchema, ProjectEventSchema, RoadmapPatchViewSchema,
+  StaticArtifactSchema,
   type ProjectEvent,
 } from '@mentat/contract';
 
@@ -77,6 +78,8 @@ const isStoredObject = (value: unknown): value is StoredObject => value !== null
 const NODE_AVAILABILITY_FIELDS = new Set(Object.keys(NodeAvailabilitySchema.properties));
 const ROADMAP_PATCH_FIELDS = new Set(Object.keys(RoadmapPatchViewSchema.properties));
 const EXERCISE_VIEW_FIELDS = new Set(ExerciseViewSchema.anyOf.flatMap((branch) => Object.keys(branch.properties)));
+/** A static artifact's fields, plus the `requires` it held until the per-account provider information was removed. */
+const STATIC_ARTIFACT_FIELDS = new Set([...Object.keys(StaticArtifactSchema.properties), 'requires']);
 const holdsOnly = (object: StoredObject, fields: ReadonlySet<string>) => Object.keys(object).every((field) => fields.has(field));
 
 /**
@@ -89,12 +92,17 @@ const holdsOnly = (object: StoredObject, fields: ReadonlySet<string>) => Object.
  *   (revisions to reconfirm could already exist with R10, but the availability did not list them);
  * - a roadmap patch before R10 has no `appliedAt`/`appliedRoadmapVersion`: no patch could then be applied;
  * - an exercise view before E05 holds a numeric `targetRevision`: the same revision as text;
- * - an exercise error view before E10 holds `failure: { reason }`: the message and the retry label are the contract's fixed wording.
+ * - an exercise error view before E10 holds `failure: { reason }`: the message and the retry label are the contract's fixed wording;
+ * - a static artifact stored while every account had to read the provider information may hold `requires: 'provider_disclosure'` on
+ *   its fallback: that step is gone, the artifact is read without it (its note stays as written).
  */
 function inCurrentShape(object: StoredObject): StoredObject {
   let next = object;
   if ('conceptId' in next && 'isOpen' in next && 'availability' in next && !('reconfirmTargetIds' in next) && holdsOnly(next, NODE_AVAILABILITY_FIELDS)) {
     next = { ...next, reconfirmTargetIds: [] };
+  }
+  if ('artifactId' in next && 'note' in next && 'requires' in next && holdsOnly(next, STATIC_ARTIFACT_FIELDS)) {
+    next = Object.fromEntries(Object.entries(next).filter(([field]) => field !== 'requires'));
   }
   if ('workId' in next && 'baseVersion' in next && 'operations' in next && (!('appliedAt' in next) || !('appliedRoadmapVersion' in next))
     && holdsOnly(next, ROADMAP_PATCH_FIELDS)) {

@@ -1117,7 +1117,9 @@ async function performImport(
     if (importing.purpose === 'update' && !importing.reapply_exclusions && commit === importing.previous_commit) {
       return { status: 'up_to_date', reference: fullReference, commit };
     }
-    const tree = await loadRepositoryTree(repositoryDirectory, commit, environment);
+    // The fetch filtered the large blobs: reading their size makes Git fetch them lazily from the bridge, which since A-BRIDGE answers
+    // only requests carrying its secret, so the tree is read with the bridge's environment while the bridge is still open.
+    const tree = await loadRepositoryTree(repositoryDirectory, commit, bridgeEnvironment);
     const content = importRepositoryContent(tree, { excludedPaths: importing.excluded_paths ?? DEFAULT_REPOSITORY_EXCLUSIONS });
     if (content.counts.files > maximumRepositoryFiles || content.counts.bytes > maximumRepositoryTextBytes) {
       const folders = new Map<string, number>();
