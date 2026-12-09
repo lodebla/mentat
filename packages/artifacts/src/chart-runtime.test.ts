@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateFixedChart, checkCompiledChart, refusingLoader } from './chart-runtime';
+import { validateFixedChart, validateInteractiveChart, checkCompiledChart, refusingLoader } from './chart-runtime';
 
 const base = { data: { values: [2, 3, 3, 3, 4, 30, 2, 3, 4].map((y, index) => ({ x: index + 1, y, d: `2026-${String(index + 1).padStart(2, '0')}-01`, group: index < 6 ? 'A' : 'B' })) }, mark: 'point', encoding: { x: { field: 'x', type: 'quantitative' }, y: { field: 'y', type: 'quantitative' } } };
 
@@ -65,5 +65,30 @@ describe('fixed chart deterministic execution', () => {
   });
   it('rejects a calculated non-text tooltip', async () => {
     await expect(validateFixedChart({ ...base, transform: [{ calculate: '{secret: 1}', as: 'object' }], encoding: { ...base.encoding, tooltip: { field: 'object', type: 'nominal' } } })).rejects.toThrow('non_text_tooltip');
+  });
+  // Vega-Lite compiles a list of tooltip fields into one object of formatted texts, `{"Titolo": format(datum.x, "")}`.
+  it('accepts a tooltip listing several fields, each shown as text', async () => {
+    expect((await validateFixedChart({ ...base, encoding: { ...base.encoding, tooltip: [{ field: 'x', type: 'quantitative', title: 'Posizione' }, { field: 'group', type: 'nominal' }] } })).svg).toContain('<svg');
+  });
+  it('rejects a tooltip list with a calculated object among its fields', async () => {
+    await expect(validateFixedChart({ ...base, transform: [{ calculate: '{secret: 1}', as: 'object' }], encoding: { ...base.encoding, tooltip: [{ field: 'x', type: 'quantitative' }, { field: 'object', type: 'nominal' }] } })).rejects.toThrow('non_text_tooltip');
+  });
+  // The interactive chart a verification run wrote for the slider scenario (model_verification_runs 3a9f4f7c, artifact_generator).
+  it('accepts an interactive chart whose tooltip lists the slider-dependent fields', async () => {
+    const spec = {
+      $schema: 'https://vega.github.io/schema/vega-lite/v5.json',
+      title: { text: 'Ritardo di replica al variare del carico', subtitle: 'Simulazione illustrativa: dati sintetici, non misurazioni reali' },
+      width: 600, height: 340,
+      params: [{ name: 'carico', value: 1, bind: { input: 'range', min: 1, max: 5, step: 1, name: 'Carico (livello): ' } }],
+      data: { values: [8, 9, 10, 9, 11, 10, 12].map((ritardo, minuto) => ({ minuto, ritardo_base_ms: ritardo })) },
+      transform: [{ calculate: 'datum.ritardo_base_ms * carico * carico', as: 'ritardo_ms' }, { calculate: 'carico', as: 'livello_carico' }],
+      mark: { type: 'line', point: true },
+      encoding: {
+        x: { field: 'minuto', type: 'quantitative', title: 'Tempo (minuti)', scale: { domain: [0, 6] }, axis: { tickMinStep: 1 } },
+        y: { field: 'ritardo_ms', type: 'quantitative', title: 'Ritardo di replica (ms)', scale: { domain: [0, 300] } },
+        tooltip: [{ field: 'minuto', type: 'quantitative', title: 'Minuto' }, { field: 'livello_carico', type: 'quantitative', title: 'Livello di carico' }, { field: 'ritardo_ms', type: 'quantitative', title: 'Ritardo (ms)' }],
+      },
+    };
+    expect((await validateInteractiveChart(spec)).states).toBe(5);
   });
 });
