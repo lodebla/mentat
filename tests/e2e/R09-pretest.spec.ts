@@ -99,16 +99,21 @@ test('the single initial offer can be skipped: the available nodes are listed wi
   expect((await client.getProject(projectId)).exercises ?? []).toEqual([]);
 });
 
-test('a pretest from the menu shows its counter, can be stopped mid-way, and another node can be chosen without blame', async ({ page }) => {
+test('a pretest from the menu shows its counter, ends by itself past a missed foundation, can be stopped mid-way, and another node can be chosen without blame', async ({ page }) => {
   const pretest = page.getByRole('region', { name: 'Pretest' });
+  const outcomes = pretest.getByRole('list', { name: 'Esito del pretest' });
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
   await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 0 di 15');
   await answerWrong(pretest);
-  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 1 di 15');
+  // A wrong answer on the only foundation leaves nothing above it to ask: the pretest ends by itself.
+  await expect(pretest.getByText('Pretest concluso: per ora non ci sono altre domande utili. Risposte: 1 di 15.')).toBeVisible();
+  await expect(outcomes).toContainText('Riconoscere le join: da controllare');
+  await expect(outcomes).toContainText('Richiamare una sottoquery: materiale non valutato');
+  // Stopped mid-way: before any answer, whatever the first step shows.
+  await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
+  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 0 di 15');
   await pretest.getByRole('button', { name: 'Interrompi' }).click();
   await expect(pretest.getByText(/^Pretest interrotto\./)).toBeVisible();
-  await expect(pretest.getByRole('list', { name: 'Esito del pretest' })).toContainText('Riconoscere le join: da controllare');
-  await expect(pretest.getByRole('list', { name: 'Esito del pretest' })).toContainText('Richiamare una sottoquery: materiale non valutato');
   await expect(pretest.getByTestId('pretest-proposal')).toContainText('Join');
   await pretest.getByRole('list', { name: 'Altri nodi' }).getByRole('button', { name: 'Sottoquery' }).click();
   await expect.poll(async () => (await client.getProject(projectId)).pretest?.selectedConceptId).toBe('subqueries');
