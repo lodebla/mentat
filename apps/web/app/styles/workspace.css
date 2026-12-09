@@ -146,7 +146,7 @@
 .goal-turn[data-author="learner"] > strong { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* TUTORPREP: the conversation with the Tutor at the end of the preparation thread, drawn as the study conversation; once the roadmap is
    approved it stays readable at the top of the first study conversation, closed by a separator. */
-.preparation-conversation { display: grid; gap: 0.5rem; max-width: 50rem; }
+.preparation-conversation { display: grid; gap: 0.5rem; width: 100%; max-width: 50rem; }
 .preparation-hint { margin: 0; color: var(--muted); font-size: 0.9rem; }
 .preparation-history { display: grid; gap: 0.25rem; }
 
