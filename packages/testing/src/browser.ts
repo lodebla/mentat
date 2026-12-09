@@ -1,13 +1,56 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
+/** The page of a project («Roadmap»): the address its links name without the conversation they open (`:studio`). */
+async function projectPage(page: Page, link: Locator): Promise<void> {
+  const href = await link.getAttribute('href');
+  if (!href) throw new Error('The project link has no address.');
+  await page.goto(new URL(href.replace(/:studio$/, ''), page.url()).toString());
+}
+
 /**
- * Shows a project from the sidebar of the home page (only one project is shown at a time) and waits for its heading; with a tab name,
- * also opens that tab of the project workspace («Percorso», «Ripasso», «Progressi», «Obiettivi», «Repository», «Sessioni»).
+ * Shows the page of a project named in the sidebar (only one project is shown at a time) and waits for its heading; with a tab name,
+ * also opens that tab of the project workspace («Roadmap», «Ripasso», «Progressi», «Competenze», «Repository», «Sessioni»). The link
+ * itself opens the project's conversation: a spec that wants it clicks the link.
  */
 export async function openProject(page: Page, topic: string, tab?: string): Promise<void> {
-  await page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: topic, exact: true }).click();
+  await projectPage(page, page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: topic, exact: true }));
   await expect(page.getByRole('heading', { level: 2, name: topic, exact: true })).toBeVisible();
   if (tab !== undefined) await openTab(page, tab);
+}
+
+/**
+ * Loads the home page and shows the page of the account's only project, the one «I tuoi progetti» lists. The home page is «Oggi» and
+ * shows no project: a spec that needs the project page goes through here (or straight to `/#project-<id>`).
+ */
+export async function openOnlyProject(page: Page, home = '/'): Promise<void> {
+  await page.goto(home);
+  await projectPage(page, page.locator('[data-testid^="home-project-"]'));
+  await expect(page.locator('[data-testid^="project-workspace-"]')).toBeVisible();
+}
+
+/**
+ * Reloads the page and shows the study conversation of the account's only project. A reload keeps the view of the address: the study
+ * view comes back open; from the project page «Apri conversazione» opens it; from «Oggi» the project's link does.
+ */
+export async function reloadConversation(page: Page): Promise<void> {
+  const hash = new URL(page.url()).hash;
+  await page.reload();
+  if (!hash.endsWith(':studio')) {
+    if (hash.startsWith('#project-')) await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    else await page.locator('[data-testid^="home-project-"]').click();
+  }
+  await expect(page.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
+}
+
+/**
+ * A new project asks for its performance proposals by itself when its page opens. A spec that reads the project's sequence waits here
+ * until that work has ended (proposals arrived, or failed), so that its events are not counted as the spec's own.
+ */
+export async function proposalSettled(page: Page, projectId: string): Promise<void> {
+  await expect.poll(() => page.evaluate(async (id) => {
+    const project = await (await fetch(`/api/projects/${id}`)).json() as { performances?: { proposalStatus?: string } };
+    return project.performances?.proposalStatus === 'completed' || project.performances?.proposalStatus === 'failed';
+  }, projectId)).toBe(true);
 }
 
 /** Opens a tab of the project already shown and waits until it is selected; the tab lands in the address, so a reload keeps it. */

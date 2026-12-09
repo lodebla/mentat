@@ -257,110 +257,15 @@ describe('transactional contracts of evaluative work', () => {
     expect(result).toMatchObject({ targetRevision: 'r1', phase: 'evaluated', evidence: { outcome: 'pass' } });
   }, 60_000);
 
-  it('requires the current role disclosure before accepting an answer that will be sent to a provider', async () => {
+  it('accepts an open answer that goes to a provider without any confirmation of its information', async () => {
     const reviewer = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
     if (!reviewer) throw new Error('The reviewer provider disclosure was not published.');
     expect(reviewer.acknowledgedAt).toBeNull();
-
-    const projectId = await createReadyProject('Provider information preflight');
+    const projectId = await createReadyProject('No provider confirmation');
     const exerciseId = await seedExercise(projectId, openItem);
-    const commandId = newCommandId();
-    await expectApiError(
-      client.submitExerciseAnswer(projectId, { commandId, exerciseId, answer: openAnswer }),
-      428,
-      'provider_disclosure_required',
-    );
-    expect(providerRequests).toBe(0);
-    await expect(client.getExercise(projectId, exerciseId)).resolves.toMatchObject({ phase: 'awaiting_answer' });
-
-    await client.acknowledgeProviderDisclosure({ role: reviewer.role, disclosureId: reviewer.disclosureId });
-    await client.configureModel({
-      role: 'reviewer',
-      provider: 'openai-compatible',
-      api: 'openai-completions',
-      accessMode: 'local',
-      model: 'updated-local-test-model',
-      endpointCredentialId,
-      apiKeyCredentialId: null,
-      parameters: { reasoningEffort: 'high' },
-    });
-    const updatedReviewer = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
-    if (!updatedReviewer) throw new Error('The updated reviewer disclosure was not published.');
-    expect(updatedReviewer.disclosureId).not.toBe(reviewer.disclosureId);
-    expect(updatedReviewer.acknowledgedAt).toBeNull();
-    await expectApiError(
-      client.submitExerciseAnswer(projectId, { commandId, exerciseId, answer: openAnswer }),
-      428,
-      'provider_disclosure_required',
-    );
-    expect(providerRequests).toBe(0);
-    await client.acknowledgeProviderDisclosure({ role: updatedReviewer.role, disclosureId: updatedReviewer.disclosureId });
-    await expect(client.submitExerciseAnswer(projectId, { commandId, exerciseId, answer: openAnswer }))
+    await expect(client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer }))
       .resolves.toMatchObject({ status: 'accepted' });
-    await expect(client.getProviderDisclosures()).resolves.toEqual([
-      expect.objectContaining({ role: 'reviewer', acknowledgedAt: expect.any(String) }),
-    ]);
   }, 30_000);
-
-  it('requires the current disclosure when an accepted answer is evaluated or retried', async () => {
-    const projectId = await createReadyProject('Changed reviewer disclosure');
-    const exerciseId = await seedExercise(projectId, openItem);
-    const prior = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
-    if (!prior) throw new Error('Missing reviewer disclosure.');
-    await client.acknowledgeProviderDisclosure({ role: prior.role, disclosureId: prior.disclosureId });
-    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
-    await client.configureModel({
-      role: 'reviewer', provider: 'openai-compatible', api: 'openai-completions',
-      accessMode: 'local', model: 'different-reviewer', endpointCredentialId,
-      apiKeyCredentialId: null, parameters: { reasoningEffort: 'high' },
-    });
-    const current = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
-    if (!current) throw new Error('Missing changed reviewer disclosure.');
-    const requests = providerRequests;
-    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
-    await eventually(
-      () => client.getExercise(projectId, exerciseId),
-      (view) => view.phase === 'error',
-      'The evaluation did not stop for changed provider information.',
-    );
-    expect(providerRequests).toBe(requests);
-    await expectApiError(client.retryExerciseEvaluation(projectId, {
-      commandId: newCommandId(), exerciseId,
-    }), 428, 'provider_disclosure_required');
-    await client.acknowledgeProviderDisclosure({ role: current.role, disclosureId: current.disclosureId });
-    await client.retryExerciseEvaluation(projectId, { commandId: newCommandId(), exerciseId });
-    await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not resume.');
-  }, 90_000);
-
-  it('requires a new disclosure when an endpoint credential is redirected to another origin', async () => {
-    const before = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
-    if (!before) throw new Error('Missing reviewer disclosure.');
-    await client.acknowledgeProviderDisclosure({ role: before.role, disclosureId: before.disclosureId });
-    await environment.runCli(
-      ['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'],
-      'http://127.0.0.1:45678/v1\n',
-    );
-    const after = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
-    if (!after) throw new Error('Missing changed reviewer disclosure.');
-    expect(after.disclosureId).not.toBe(before.disclosureId);
-    expect(after.acknowledgedAt).toBeNull();
-    const projectId = await createReadyProject('Changed endpoint disclosure');
-    const exerciseId = await seedExercise(projectId, openItem);
-    await expectApiError(client.submitExerciseAnswer(projectId, {
-      commandId: newCommandId(), exerciseId, answer: openAnswer,
-    }), 428, 'provider_disclosure_required');
-    await environment.runCli(
-      ['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'],
-      `${providerAddress}\n`,
-    );
-    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
-    const endpoint = credentials.find((credential) => credential.kind === 'provider_endpoint');
-    if (!endpoint) throw new Error('The restored endpoint credential was not stored.');
-    endpointCredentialId = endpoint.credentialId;
-    const restored = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
-    if (!restored) throw new Error('Missing restored reviewer disclosure.');
-    await client.acknowledgeProviderDisclosure({ role: restored.role, disclosureId: restored.disclosureId });
-  }, 90_000);
 
   it('keeps the submitted answer immutable: repeats return one work item, a different answer conflicts', async () => {
     providerScript = [];

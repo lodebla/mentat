@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 // Node-detail test-out of a target: one open trial at a time, and a Reviewer wait that is shown while it lasts only.
@@ -102,8 +103,8 @@ test.afterAll(async () => {
 test.beforeEach(async ({ page, baseURL }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
-  await page.goto('/');
-  await page.getByRole('list', { name: 'Nodi del percorso' }).getByRole('button', { name: /^Join/ }).click();
+  await openOnlyProject(page);
+  await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: /^Join/ }).click();
 });
 
 const verifyTarget = (page: Page) => page.getByRole('button', { name: 'Verifica questo obiettivo: Spiegare il ritardo di replica' });

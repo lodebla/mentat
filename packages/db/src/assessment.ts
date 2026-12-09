@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { ExerciseItem } from '@mentat/engine';
 import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, type ExerciseSelectionRecord } from '@mentat/contract';
-import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
 import { recordStudyActivity } from './study-activity';
 import { readContestationReferenceStatus } from './reference-cases';
+import { afterClarificationNote, dontKnowLabel, MULTIPLE_ANSWERS_INSTRUCTION, OUTCOME_LABELS } from './model-read-texts';
 
 /**
  * Transactional contracts for evaluative work.
@@ -28,7 +28,6 @@ export type CommandOutcome =
   | { readonly kind: 'invalid_answer'; readonly message: string }
   | { readonly kind: 'invalid_request'; readonly message: string }
   | { readonly kind: 'attachment_refused'; readonly file: string; readonly reason: string; readonly message: string }
-  | { readonly kind: 'provider_disclosure_required'; readonly role: string; readonly disclosureId: string }
   | { readonly kind: 'command_id_reused' }
   | { readonly kind: 'not_found' }
   | { readonly kind: 'forbidden'; readonly message: string }
@@ -208,9 +207,6 @@ interface AdministrationRow {
   selection_decision?: (Record<string, unknown> & { notes?: string[] }) | null;
 }
 
-export const afterClarificationNote = 'Dopo un chiarimento: vale come pratica, non come prova';
-export const dontKnowLabel = 'Non risposta: hai scelto «Non lo so»';
-
 interface ClarificationRow {
   id: string; round: number; question: string; status: 'pending' | 'running' | 'explained' | 'failed';
   explanation: string | null; asked_at: Date; explained_at: Date | null;
@@ -275,7 +271,7 @@ export function learnerItem(item: ExerciseItem): JsonObject {
   const option = ({ id, text, codeRef }: { id: string; text: string; codeRef?: unknown }) => ({ id, text, ...(codeRef ? { codeRef } : {}) });
   if (item.type === 'multiple_choice' || item.type === 'true_false') return { ...common, options: item.options.map(option),
     ...(item.type === 'multiple_choice' ? item.options.filter((entry) => entry.correct).length > 1
-      ? { multiple: true, instruction: 'Seleziona tutte le risposte corrette' } : { multiple: false } : {}) };
+      ? { multiple: true, instruction: MULTIPLE_ANSWERS_INSTRUCTION } : { multiple: false } : {}) };
   if (item.type === 'matching') return { ...common, leftItems: item.leftItems.map(option), rightOptions: item.rightOptions.map(option) };
   if (item.type === 'completion') return { ...common, spaces: item.spaces.map(({ id, options }) => ({ id, ...(options ? { options: options.map(option) } : {}) })) };
   return common;
@@ -289,7 +285,9 @@ function selectionRecordView(decision: Record<string, unknown>): ExerciseSelecti
 }
 
 export async function buildExerciseView(client: Queryable, exerciseId: string): Promise<JsonObject | null> {
-  const found = await client.query<AdministrationRow>('SELECT * FROM exercise_administrations WHERE id = $1', [exerciseId]);
+  const found = await client.query<AdministrationRow & { administered_seq: string | number | null }>(
+    `SELECT a.*, (SELECT min(e.seq) FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text) AS administered_seq
+     FROM exercise_administrations a WHERE a.id = $1`, [exerciseId]);
   const row = found.rows[0];
   if (!row) return null;
   const clarifications = await clarificationViews(client, row.id);
@@ -300,6 +298,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     targetId: row.target_id,
     targetRevision: row.target_revision,
     version: row.version,
+    ...(row.administered_seq === null ? {} : { administeredSeq: Number(row.administered_seq) }),
     item: learnerItem(row.item as ExerciseItem),
     ...(clarifications.length > 0 ? { clarifications } : {}),
     ...(row.selection_decision?.notes?.includes('difficulty_band_unavailable') ? { difficultyNotice: 'band_unavailable' } : {}),
@@ -354,7 +353,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
       schedulerPolicyVersion: stored.scheduler_policy_version, engineVersion: stored.engine_version,
       closedScorerVersion: stored.closed_scorer_version, reviewerVersion: stored.reviewer_version,
       afterClarification: stored.after_clarification, ...(stored.snapshot_id ? { snapshotId: stored.snapshot_id } : {}),
-      label: row.answer.kind === 'dont_know' ? dontKnowLabel : ({ pass: 'Corretta', partial: 'In parte', fail: 'Errata' } as Record<string, string>)[stored.outcome],
+      label: row.answer.kind === 'dont_know' ? dontKnowLabel : OUTCOME_LABELS[stored.outcome],
       ...(stored.after_clarification ? { note: afterClarificationNote } : {}) } };
 }
 
@@ -506,23 +505,6 @@ export async function submitExerciseAnswer(
       }
       const invalid = input.validateAnswer(exercise.item);
       if (invalid) return { kind: 'invalid_answer', message: invalid };
-
-      if (
-        input.answer.kind !== 'dont_know' &&
-        typeof exercise.item === 'object' &&
-        exercise.item !== null &&
-        'type' in exercise.item &&
-        exercise.item.type === 'open_short'
-      ) {
-        const disclosure = await getCurrentProviderDisclosure(client, 'reviewer', true);
-        if (
-          disclosure &&
-          disclosure.verificationStatus !== 'unsuitable' &&
-          !await isProviderDisclosureAcknowledged(client, input.accountId, 'reviewer', disclosure.disclosureId)
-        ) {
-          return { kind: 'provider_disclosure_required', role: 'reviewer', disclosureId: disclosure.disclosureId };
-        }
-      }
 
       const { workId, runId, seq } = await recordExerciseAnswer(client, { exercise, projectId: input.projectId, accountId: input.accountId, commandId: input.commandId, answer: input.answer, now: input.now });
       const dontKnow = input.answer.kind === 'dont_know';
@@ -722,18 +704,6 @@ export async function retryExerciseEvaluation(
         await storeCommand(scope, receipt, start, run.workId);
         return { kind: 'accepted', receipt, queueWorkId: await pendingQueue(client, run.workId) };
       }
-      if (
-        exercise.answer.kind !== 'dont_know' &&
-        typeof exercise.item === 'object' && exercise.item !== null &&
-        'type' in exercise.item && exercise.item.type === 'open_short'
-      ) {
-        const disclosure = await getCurrentProviderDisclosure(client, 'reviewer', true);
-        if (disclosure && disclosure.verificationStatus !== 'unsuitable' &&
-            !await isProviderDisclosureAcknowledged(client, input.accountId, 'reviewer', disclosure.disclosureId)) {
-          return { kind: 'provider_disclosure_required', role: 'reviewer', disclosureId: disclosure.disclosureId };
-        }
-      }
-
 
       const cycle = await client.query<{ next: number }>(
         'SELECT COALESCE(max(cycle_number), 0) + 1 AS next FROM exercise_evaluation_runs WHERE work_id = $1',

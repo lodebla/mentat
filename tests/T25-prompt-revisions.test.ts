@@ -51,7 +51,8 @@ describe('T25 revisions of prompts and rules on stored configurations', () => {
 
     const database = createDatabase(environment.databaseUrl);
     const at = environment.clock.now();
-    const legacy = Object.fromEntries((['roadmap_generator', 'continuity_summary', 'reviewer'] as const).map((role) =>
+    // The artifact generator is the example of a role still at its first revision (the roadmap generator left it with its second prompt).
+    const legacy = Object.fromEntries((['artifact_generator', 'continuity_summary', 'reviewer'] as const).map((role) =>
       [role, createImmutableModelConfiguration(request(role), undefined, MODEL_VERIFICATION_PROMPT_VERSION).modelConfigId]));
     try {
       for (const [role, modelConfigId] of Object.entries(legacy)) {
@@ -75,7 +76,7 @@ describe('T25 revisions of prompts and rules on stored configurations', () => {
       await database.pool.end();
     }
 
-    // A release changes the prompts of the solver, of the summaries and of the Reviewer; the roadmap generator stays at its first revision.
+    // A release changes the prompts of the solver, of the summaries and of the Reviewer; the artifact generator stays at its first revision.
     await environment.restart({ promptRevisions: { solver: 'solver-t25-next', continuity_summary: 'continuity-t25-next', reviewer: 'reviewer-t25-next' } });
     // The restarted web listens on a new port.
     cookie = '';
@@ -86,8 +87,8 @@ describe('T25 revisions of prompts and rules on stored configurations', () => {
     expect(active.solver).toMatchObject({ verificationStatus: 'experimental', reverificationRequired: true });
     expect(active.solver!.modelConfigId).not.toBe(solver.modelConfigId);
     // Saved before T25, its role still at the first revision: new identity, same verification state.
-    expect(active.roadmap_generator).toMatchObject({ verificationStatus: 'verified' });
-    expect(active.roadmap_generator!.modelConfigId).not.toBe(legacy.roadmap_generator);
+    expect(active.artifact_generator).toMatchObject({ verificationStatus: 'verified' });
+    expect(active.artifact_generator!.modelConfigId).not.toBe(legacy.artifact_generator);
     // Saved before T25, its role at a later revision: its prompts changed since its verification.
     expect(active.continuity_summary).toMatchObject({ verificationStatus: 'experimental' });
     expect(active.continuity_summary!.modelConfigId).not.toBe(legacy.continuity_summary);

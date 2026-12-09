@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const prompt = 'Quale join conserva le righe a sinistra?';
@@ -83,10 +84,9 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await snapshot()).roadmap!.version });
     await expect.poll(async () => (await snapshot()).exercisePreparations?.some((entry) => entry.targetId === 'joins-target' && entry.level === 1 && entry.status === 'admitted'), { timeout: 60_000 }).toBe(true);
     const { refs: { sessionId } } = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await expect.poll(async () => (await snapshot()).conversation?.nextStep?.proposal.kind).toBe('recommended_nodes');
-    const screen = page.getByRole('dialog', { name: 'Vista del percorso' });
+    const screen = page.getByRole('dialog', { name: 'Vista della roadmap' });
     const next = screen.locator('header').getByRole('button', { name: 'Prossimo nodo' });
     await expect(next).toBeInViewport();
     await expect(screen.getByText('Puoi continuare con un nodo consigliato.')).toBeVisible();
@@ -120,8 +120,10 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
     await chooser.getByRole('button', { name: 'Torna alla conversazione' }).click();
     await expect.soft(draftAnswer).toBeChecked();
     expect((await snapshot()).exercises?.[0]?.exerciseId).toBe(exerciseId);
-    await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
-    await page.getByRole('list', { name: 'Nodi del percorso' }).getByRole('button', { name: 'Query: disponibile' }).click();
+    // On the phone the sections are a list under «Sezioni».
+    await screen.getByRole('button', { name: 'Sezioni', exact: true }).click();
+    await screen.getByRole('button', { name: 'Roadmap', exact: true }).click();
+    await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: 'Query: disponibile' }).click();
     await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(leaving.getByRole('button', { name: 'Rispondo “Non lo so” e cambio nodo' })).toBeVisible();
     expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ phase: 'awaiting_answer' });

@@ -57,16 +57,16 @@ test('a test learner reviews and explicitly approves a roadmap, then reconnects'
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Capire le join');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Scrivere query');
     await page.getByTestId('create-project').click();
-    const editor = page.getByRole('region', { name: 'Prestazioni target per SQL' });
-    await expect(editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true })).toBeVisible();
-    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-    const input = editor.getByLabel('Prestazione 1');
+    const editor = page.getByRole('region', { name: 'Competenze per SQL' });
+    await expect(editor.getByRole('button', { name: 'Aggiungi competenza', exact: true })).toBeVisible();
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    const input = editor.getByLabel('Competenza 1');
     performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
     await input.fill('Scrivere query');
-    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
-    await expect(page.getByText('Prestazioni confermate.')).toBeVisible();
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
+    await expect(page.getByText('Competenze confermate.')).toBeVisible();
     const review = page.getByRole('region', { name: 'Roadmap per SQL' });
-    await review.getByRole('button', { name: 'Genera roadmap' }).click();
+    await review.getByRole('button', { name: 'Crea la roadmap' }).click();
     await expect(review.getByRole('strong').filter({ hasText: 'Join SQL' })).toBeVisible();
     await expect(review.getByText('Durata totale: 30 minuti', { exact: false })).toBeVisible();
     await expect(review.getByText('Spiegare join — livello minimo L2')).toBeVisible();
@@ -83,9 +83,9 @@ test('a test learner reviews and explicitly approves a roadmap, then reconnects'
     await expect(review.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled();
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
-    await openTab(page, 'Obiettivi');
-    await expect(editor.getByRole('button', { name: 'Conferma prestazioni' })).toBeDisabled();
-    await openTab(page, 'Percorso');
+    await openTab(page, 'Competenze');
+    await expect(editor.getByRole('button', { name: 'Conferma competenze' })).toBeDisabled();
+    await openTab(page, 'Roadmap');
     await page.reload();
     await expect(page.getByRole('region', { name: 'Roadmap per SQL' }).getByText('Roadmap approvata', { exact: false })).toBeVisible();
   } finally {

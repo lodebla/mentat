@@ -29,15 +29,15 @@ test('a learner saves the cross-project search preference', async ({ page }) => 
   await page.getByTestId('create-project').click();
   const checkbox = page.getByRole('checkbox', { name: 'Escludi dalla ricerca dagli altri progetti' });
   await expect(checkbox).toBeVisible({ timeout: 25_000 });
-  const information = page.getByRole('region', { name: 'Informazioni sul percorso per SQL' });
+  const information = page.getByRole('region', { name: 'Informazioni sulla roadmap per SQL' });
   await expect(information.getByText('Proposta di partenza: non ancora disponibile.')).toBeVisible();
-  await expect(information.getByText('Patch pendenti: nessuna.')).toBeVisible();
+  await expect(information.getByText('Modifiche della roadmap in attesa: nessuna.')).toBeVisible();
   // I03: history and current mastery live in the personal reading; the information box no longer declares them unavailable.
   await expect(information.getByText(/Progresso storico e padronanza corrente/)).toHaveCount(0);
   await openTab(page, 'Progressi');
   await expect(page.getByRole('region', { name: 'Lettura personale per SQL' })).toBeVisible();
-  await openTab(page, 'Percorso');
-  await expect(information.getByText('Memoria e piano di review: non ancora disponibili.')).toBeVisible();
+  await openTab(page, 'Roadmap');
+  await expect(information.getByText('Memoria e piano di ripasso: non ancora disponibili.')).toBeVisible();
   await checkbox.click();
   await expect(checkbox).toBeChecked();
   await page.reload();

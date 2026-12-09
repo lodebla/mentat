@@ -18,12 +18,12 @@ test('learner text wraps on the project dashboard at mobile width', async ({ pag
   await page.getByLabel('Cosa ti aspetti di sapere?').fill(answer);
   await page.getByLabel('Cosa ti aspetti di saper fare?').fill(answer);
   await page.getByTestId('create-project').click();
-  await expect(page.getByRole('region', { name: `Prestazioni target per ${topic}` })).toBeVisible();
+  await expect(page.getByRole('region', { name: `Competenze per ${topic}` })).toBeVisible();
   const checkWidth = async () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   };
   await checkWidth();
   await page.reload();
-  await expect(page.getByRole('region', { name: `Roadmap per ${topic}` })).toBeVisible();
+  await expect(page.getByRole('region', { name: `Roadmap per ${topic}`, exact: true })).toBeVisible();
   await checkWidth();
 });

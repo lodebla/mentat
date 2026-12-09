@@ -86,7 +86,7 @@ export function TimeZoneSettings({ client }: { client: MentatClient }) {
     }
   }
 
-  const description = 'Il giorno del piano delle review e l’ora dei promemoria seguono questo fuso.';
+  const description = 'Il giorno del piano dei ripassi e l’ora dei promemoria seguono questo fuso.';
   if (saved === undefined) {
     return (
       <Card title="Fuso orario" label="Fuso orario" description={description}>

@@ -12,8 +12,8 @@
 //   Measure = { id, version, definition, value, denominator: { description, value }, sampleSize, unmeasured, period } (come I03);
 // - una «sessione» del ritorno è l'avvio di una sessione di studio («Parti da qui» / cambio nodo); la finestra va dal secondo al
 //   settimo giorno dalla prima, giorni interi in UTC;
-// - nella pagina la lettura ha la lista 'Piano di review per giorno' con un elemento `review-day-<planDay>` che dice in parole quante
-//   review sono state proposte, completate e non completate, e le misure «Adesione alle sessioni» e «Copertura del bisogno reale».
+// - nella pagina la lettura ha la lista 'Piano di ripasso per giorno' con un elemento `review-day-<planDay>` che dice in parole quanti
+//   ripassi sono stati proposti, completati e non completati, e le misure «Adesione alle sessioni» e «Copertura del bisogno reale».
 import { once } from 'node:events';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { chromium, type Browser } from '@playwright/test';
@@ -350,7 +350,7 @@ describe('I18 acceptance: adesione e copertura distinte sui piani storici, ritor
       const page = await context.newPage();
       await page.goto(`/#project-${projectId}-progressi`);
       const reading = page.getByRole('region', { name: `Lettura personale per ${TOPIC}` });
-      const dayItem = reading.getByRole('list', { name: 'Piano di review per giorno' }).getByTestId(`review-day-${plan.planDay}`);
+      const dayItem = reading.getByRole('list', { name: 'Piano di ripasso per giorno' }).getByTestId(`review-day-${plan.planDay}`);
       await dayItem.waitFor({ timeout: 60_000 });
       const dayText = await dayItem.innerText();
       expect(dayText).toMatch(/\b2\b[^.\d]*propost/i);

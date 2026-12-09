@@ -142,8 +142,8 @@ function artifactMarkdown(artifact: ShownArtifact, sessionId: string): string {
 }
 
 /** A session as a Markdown conversation: messages and the Tutor's contents in their order, the Tutor and the learner named, with the time of each turn. */
-async function* sessionMarkdown(client: PoolClient, session: { id: string; project_id: string; project_name: string; node_id: string; kind: string; started_at: string }, entries: readonly ShownEntry[]): AsyncIterable<string> {
-  yield `# Sessione ${session.id}\n\n- Progetto: ${session.project_name} (\`${session.project_id}\`)\n- Nodo: \`${session.node_id}\`\n- Tipo: ${session.kind === 'review' ? 'review' : 'studio'}\n- Iniziata: ${session.started_at}\n\n`;
+async function* sessionMarkdown(client: PoolClient, session: { id: string; project_id: string; project_name: string; node_id: string | null; kind: string; started_at: string }, entries: readonly ShownEntry[]): AsyncIterable<string> {
+  yield `# Sessione ${session.id}\n\n- Progetto: ${session.project_name} (\`${session.project_id}\`)\n${session.node_id === null ? '' : `- Nodo: \`${session.node_id}\`\n`}- Tipo: ${session.kind === 'review' ? 'ripasso' : session.kind === 'preparation' ? 'preparazione' : 'studio'}\n- Iniziata: ${session.started_at}\n\n`;
   const times = new Map((await client.query<{ id: string; at: string | null }>(
     `SELECT e.id, to_char(t.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at
      FROM tutor_entries e LEFT JOIN tutor_turns t ON t.id = e.turn_id WHERE e.session_id = $1 AND e.project_id = $2`, [session.id, session.project_id])).rows.map((row) => [row.id, row.at]));
@@ -178,7 +178,7 @@ const CATEGORIES: readonly DataExportCategory[] = [
   category({
     id: 'account', producer: 'fondamenta/account (F02)',
     description: 'Il tuo account: identificativo, email, nome utente, date di creazione e di verifica, anno di nascita, ruolo, vista tester, fuso orario, ed eventi di sicurezza (reset, cambi di password, chiusura degli accessi). Mai la password né i token di accesso.',
-    fields: [['accountId', 'identificativo stabile'], ['email', 'indirizzo'], ['username', 'nome utente o null'], ['createdAt', 'creazione'], ['emailVerifiedAt', 'verifica dell\'email o null'], ['birthYear', 'anno di nascita o null'], ['role', 'learner o amministratore'], ['testerView', 'vista tester abilitata e attiva'], ['timeZone', 'fuso orario (nome IANA) del piano delle review e dei promemoria, o null'], ['securityEvents', 'eventi di sicurezza con tipo e data']],
+    fields: [['accountId', 'identificativo stabile'], ['email', 'indirizzo'], ['username', 'nome utente o null'], ['createdAt', 'creazione'], ['emailVerifiedAt', 'verifica dell\'email o null'], ['birthYear', 'anno di nascita o null'], ['role', 'learner o amministratore'], ['testerView', 'vista tester abilitata e attiva'], ['timeZone', 'fuso orario (nome IANA) del piano dei ripassi e dei promemoria, o null'], ['securityEvents', 'eventi di sicurezza con tipo e data']],
     records: jsonRecords(`SELECT jsonb_build_object(
         'accountId', a.id, 'email', a.email, 'username', a.username, 'createdAt', ${iso('a.created_at')},
         'emailVerifiedAt', ${iso('a.email_verified_at')}, 'birthYear', a.birth_year, 'role', CASE WHEN a.is_admin THEN 'administrator' ELSE 'learner' END,
@@ -189,8 +189,8 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'projects', producer: 'roadmap (R01, R14)',
-    description: 'I tuoi progetti, anche archiviati: argomento, obiettivo, prestazioni confermate, stato (`active` o `archived`) e lo storico di archiviazioni e ripristini di progetto, nodi, fonti e allegati.',
-    fields: [['projectId', 'identificativo'], ['topic', 'argomento'], ['goal', 'obiettivo dichiarato'], ['status', '`active` o `archived`'], ['performances', 'prestazioni confermate'], ['excludeFromOtherProjectsSearch', 'preferenza di ricerca'], ['learnMentat', 'per il progetto «Impara Mentat»: se segue la versione installata; altrimenti null'], ['lifecycle', 'archiviazioni e ripristini con data'], ['createdAt', 'creazione']],
+    description: 'I tuoi progetti, anche archiviati: argomento, obiettivo, competenze confermate, stato (`active` o `archived`) e lo storico di archiviazioni e ripristini di progetto, nodi, fonti e allegati.',
+    fields: [['projectId', 'identificativo'], ['topic', 'argomento'], ['goal', 'obiettivo dichiarato'], ['status', '`active` o `archived`'], ['performances', 'competenze confermate'], ['excludeFromOtherProjectsSearch', 'preferenza di ricerca'], ['learnMentat', 'per il progetto «Impara Mentat»: se segue la versione installata; altrimenti null'], ['lifecycle', 'archiviazioni e ripristini con data'], ['createdAt', 'creazione']],
     records: jsonRecords(`SELECT jsonb_build_object(
         'projectId', p.id, 'topic', p.topic, 'goal', p.goal, 'createdAt', ${iso('p.created_at')}, 'updatedAt', ${iso('p.updated_at')},
         'learnMentat', (SELECT jsonb_build_object('followsInstalledVersion', m.follows_installed_version) FROM learn_mentat_projects m WHERE m.project_id = p.id),
@@ -204,8 +204,8 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'roadmap_revisions', producer: 'roadmap (R02, R05, R09)',
-    description: 'La roadmap approvata di ogni progetto e ogni sua revisione: le patch confermate con la richiesta, le operazioni, gli effetti, la roadmap precedente e quella risultante.',
-    fields: [['projectId', 'progetto'], ['kind', '`current` (roadmap attuale) o `patch` (revisione applicata)'], ['roadmap', 'concetti, target con revisione e enunciato, prestazioni'], ['request', 'la tua richiesta di modifica'], ['operations', 'operazioni della patch'], ['effects', 'effetti sui target (nuove revisioni)'], ['previousRoadmap', 'roadmap prima della patch'], ['appliedAt', 'data']],
+    description: 'La roadmap approvata di ogni progetto e ogni sua revisione: le modifiche della roadmap confermate con la richiesta, le operazioni, gli effetti, la roadmap precedente e quella risultante.',
+    fields: [['projectId', 'progetto'], ['kind', '`current` (roadmap attuale) o `patch` (modifica della roadmap applicata)'], ['roadmap', 'nodi, obiettivi con revisione e enunciato, competenze'], ['request', 'la tua richiesta di modifica'], ['operations', 'operazioni della modifica'], ['effects', 'effetti sugli obiettivi (nuove revisioni)'], ['previousRoadmap', 'roadmap prima della modifica'], ['appliedAt', 'data']],
     records: jsonRecords(`SELECT record FROM (
         SELECT 0 AS position, r.project_id, NULL::timestamptz AS at, jsonb_build_object('projectId', r.project_id, 'kind', 'current', 'status', r.status,
           'approvedAt', ${iso('r.approved_at')}, 'roadmap', r.proposal, 'approvedPerformances', r.approved_performances) AS record
@@ -219,13 +219,13 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'sessions', producer: 'tutor (T01, T05, T06, T08, T10, T13)',
-    description: 'Le tue sessioni di studio e di review. La conversazione è in `sessions/<projectId>/<sessionId>.md`, con i contenuti che il Tutor ti ha mostrato; i diagrammi e i grafici sono in `sessions/<projectId>/<sessionId>/<artifactId>.svg`; qui ci sono i dati di ogni sessione.',
-    fields: [['sessionId', 'identificativo'], ['projectId', 'progetto'], ['nodeId', 'nodo della roadmap'], ['kind', '`study` o `review`'], ['status', 'stato'], ['startedAt', 'inizio'], ['transcript', 'file Markdown della conversazione']],
+    description: 'Le tue sessioni di studio e di ripasso e la conversazione con il Tutor durante la preparazione del progetto. La conversazione è in `sessions/<projectId>/<sessionId>.md`, con i contenuti che il Tutor ti ha mostrato; i diagrammi e i grafici sono in `sessions/<projectId>/<sessionId>/<artifactId>.svg`; qui ci sono i dati di ogni sessione.',
+    fields: [['sessionId', 'identificativo'], ['projectId', 'progetto'], ['nodeId', 'nodo della roadmap (null per la preparazione)'], ['kind', '`study`, `review` o `preparation`'], ['status', 'stato'], ['startedAt', 'inizio'], ['transcript', 'file Markdown della conversazione']],
     records: jsonRecords(`SELECT jsonb_build_object('sessionId', s.id, 'projectId', s.project_id, 'nodeId', s.node_id, 'kind', s.kind, 'status', s.status,
         'startedAt', ${iso('s.started_at')}, 'suspendedAt', ${iso('s.suspended_at')}, 'transcript', 'sessions/' || s.project_id || '/' || s.id || '.md') AS record
       FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE p.account_id = $1 ORDER BY s.started_at, s.id`),
     async *files(context) {
-      for await (const session of rows<{ id: string; project_id: string; project_name: string; node_id: string; kind: string; started_at: string }>(context.client,
+      for await (const session of rows<{ id: string; project_id: string; project_name: string; node_id: string | null; kind: string; started_at: string }>(context.client,
         `SELECT s.id, s.project_id, p.topic AS project_name, s.node_id, s.kind, ${iso('s.started_at')} AS started_at
          FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE p.account_id = $1 ORDER BY s.started_at, s.id`, [context.accountId])) {
         const entries = await conversationEntries(context.client, session.project_id, session.id);
@@ -269,23 +269,23 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'concessions', producer: 'engine/progresso (F03, F07)',
-    description: 'Le concessioni storiche del tuo apprendimento (target iniziati, tentati, appresi, concetti appresi, accessi concessi), come registrate.',
-    fields: [['projectId', 'progetto'], ['factType', 'tipo di concessione'], ['factKey', 'chiave (target, concetto)'], ['fact', 'il fatto registrato']],
+    description: 'Le concessioni storiche del tuo apprendimento (obiettivi iniziati, tentati, appresi, nodi appresi, accessi concessi), come registrate.',
+    fields: [['projectId', 'progetto'], ['factType', 'tipo di concessione'], ['factKey', 'chiave (obiettivo, nodo)'], ['fact', 'il fatto registrato']],
     records: jsonRecords(`SELECT jsonb_build_object('projectId', c.project_id, 'factType', c.fact_type, 'factKey', c.fact_key, 'fact', c.fact) AS record
       FROM learning_concessions c WHERE c.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY c.project_id, c.fact_type, c.fact_key`),
   }),
   category({
     id: 'annotations', producer: 'esercizi/vista tester (E14)',
     description: 'Le tue annotazioni da tester: gli item che hai ritirato a mano, con la nota.',
-    fields: [['projectId', 'progetto'], ['itemId', 'item'], ['note', 'tua nota'], ['targetId', 'target'], ['targetRevision', 'revisione'], ['level', 'livello'], ['retiredAt', 'data']],
+    fields: [['projectId', 'progetto'], ['itemId', 'item'], ['note', 'tua nota'], ['targetId', 'obiettivo'], ['targetRevision', 'revisione'], ['level', 'livello'], ['retiredAt', 'data']],
     records: jsonRecords(`SELECT jsonb_build_object('projectId', r.project_id, 'itemId', r.item_id, 'note', r.note, 'targetId', r.target_id, 'targetRevision', r.target_revision,
         'level', r.level, 'retiredAt', ${iso('r.retired_at')}) AS record
       FROM exercise_item_retirements r WHERE r.reason = 'manual' AND r.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY r.retired_at, r.item_id`),
   }),
   category({
     id: 'review_plans', producer: 'review (V03, V04, V07, V09, V13)',
-    description: 'Ogni versione dei tuoi piani di review giornalieri, con budget, bisogni e motivo del ricalcolo, e per ciascuna le proposte per progetto (anche quelle superate da una versione successiva) e le sessioni che hai scelto: la review del piano (`ordinary`), la sessione lampo (`quick`) e «Ripassa ancora» (`voluntary`, con la review da cui prosegue).',
-    fields: [['planId', 'piano'], ['planDay', 'giorno'], ['version', 'versione'], ['trigger', 'motivo del ricalcolo'], ['budgetSeconds', 'budget'], ['need', 'review previste'], ['reentryId', 'rientro che ha prodotto la versione, o null'], ['reviews', 'proposte e sessioni: `reviewId`, `projectId`, `mode` (`ordinary`, `quick` o `voluntary`), `status`, `plannedItems`, `estimatedSeconds`, `parentReviewId`, `sessionId`, date']],
+    description: 'Ogni versione dei tuoi piani di ripasso giornalieri, con budget, bisogni e motivo del ricalcolo, e per ciascuna le proposte per progetto (anche quelle superate da una versione successiva) e le sessioni che hai scelto: il ripasso del piano (`ordinary`), la sessione lampo (`quick`) e «Ripassa ancora» (`voluntary`, con il ripasso da cui prosegue).',
+    fields: [['planId', 'piano'], ['planDay', 'giorno'], ['version', 'versione'], ['trigger', 'motivo del ricalcolo'], ['budgetSeconds', 'budget'], ['need', 'ripassi previsti'], ['reentryId', 'rientro che ha prodotto la versione, o null'], ['reviews', 'proposte e sessioni: `reviewId`, `projectId`, `mode` (`ordinary`, `quick` o `voluntary`), `status`, `plannedItems`, `estimatedSeconds`, `parentReviewId`, `sessionId`, date']],
     records: jsonRecords(`SELECT jsonb_build_object('planId', r.id, 'planDay', r.plan_day, 'version', r.version, 'timeZone', r.time_zone, 'budgetSeconds', r.budget_seconds,
         'availableSeconds', r.available_seconds, 'trigger', r.trigger, 'need', r.need, 'rulesVersion', r.rules_version, 'calculatedAt', ${iso('r.calculated_at')},
         'reentryId', r.reentry_id,
@@ -298,7 +298,7 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'review_budgets', producer: 'review/budget (F14, V03)',
-    description: 'Il tempo di review di ogni giorno e le sue prenotazioni per progetto.',
+    description: 'Il tempo per il ripasso di ogni giorno e le sue prenotazioni per progetto.',
     fields: [['budgetDay', 'giorno'], ['budgetSeconds', 'budget'], ['reservedSeconds', 'tempo prenotato'], ['reservations', 'prenotazioni con progetto, secondi e data']],
     records: jsonRecords(`SELECT jsonb_build_object('budgetDay', b.budget_day, 'budgetSeconds', b.budget_seconds, 'reservedSeconds', b.reserved_seconds,
         'reservations', COALESCE((SELECT jsonb_agg(jsonb_build_object('projectId', x.project_id, 'seconds', x.seconds, 'reservedAt', ${iso('x.reserved_at')}) ORDER BY x.reserved_at, x.id)
@@ -307,8 +307,8 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'review_reentries', producer: 'review (V07, V09)',
-    description: 'I tuoi rientri dopo una pausa: l\'attività di riferimento, il giorno del piano, i campioni chiesti e la distribuzione delle review residue nei giorni seguenti.',
-    fields: [['eventId', 'identificativo del rientro'], ['referenceProjectId', 'progetto di riferimento'], ['occurredAt', 'data'], ['planDay', 'giorno del piano'], ['samples', 'campioni chiesti a Esercizi'], ['distributions', 'review distribuite nei giorni seguenti, con le voci per target']],
+    description: 'I tuoi rientri dopo una pausa: l\'attività di riferimento, il giorno del piano, i campioni chiesti e la distribuzione dei ripassi residui nei giorni seguenti.',
+    fields: [['eventId', 'identificativo del rientro'], ['referenceProjectId', 'progetto di riferimento'], ['occurredAt', 'data'], ['planDay', 'giorno del piano'], ['samples', 'campioni chiesti a Esercizi'], ['distributions', 'ripassi distribuiti nei giorni seguenti, con le voci per obiettivo']],
     records: jsonRecords(`SELECT jsonb_build_object('eventId', r.id, 'referenceActivityId', r.reference_activity_id, 'referenceActivityAt', ${iso('r.reference_activity_at')},
         'referenceProjectId', r.reference_project_id, 'referenceNodeId', r.reference_node_id, 'occurredAt', ${iso('r.occurred_at')}, 'planId', r.plan_id, 'planDay', r.plan_day,
         'samples', COALESCE((SELECT jsonb_agg(jsonb_build_object('projectId', s.project_id, 'targetId', s.target_id, 'targetRevision', s.target_revision, 'level', s.level,
@@ -320,8 +320,8 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'memory_snapshots', producer: 'review/FSRS (V01, V02)',
-    description: 'Lo storico della tua memoria per target (FSRS): ogni istantanea con l\'evento che l\'ha prodotta e la politica applicata (la sua configurazione completa è in `data/review_policies.json`).',
-    fields: [['projectId', 'progetto'], ['eventId', 'evento che ha prodotto l\'istantanea'], ['eventSeq', 'posizione nello storico del progetto'], ['exerciseId', 'esercizio'], ['targetId', 'target'], ['targetRevision', 'revisione'], ['memory', 'stato FSRS'], ['policy', 'politica (versione, libreria, algoritmo, regola del richiamo)']],
+    description: 'Lo storico della tua memoria per obiettivo (FSRS): ogni istantanea con l\'evento che l\'ha prodotta e la politica applicata (la sua configurazione completa è in `data/review_policies.json`).',
+    fields: [['projectId', 'progetto'], ['eventId', 'evento che ha prodotto l\'istantanea'], ['eventSeq', 'posizione nello storico del progetto'], ['exerciseId', 'esercizio'], ['targetId', 'obiettivo'], ['targetRevision', 'revisione'], ['memory', 'stato FSRS'], ['policy', 'politica (versione, libreria, algoritmo, regola del richiamo)']],
     records: jsonRecords(`SELECT jsonb_build_object('projectId', m.project_id, 'eventId', m.event_id, 'eventSeq', m.event_seq, 'exerciseId', m.exercise_id,
         'targetId', m.target_id, 'targetRevision', m.target_revision, 'memory', m.memory, 'policy', m.policy - 'configuration', 'learning', m.learning) AS record
       FROM memory_snapshots m WHERE m.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY m.project_id, m.event_seq, m.target_id`),
@@ -349,8 +349,8 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'preferences', producer: 'review/promemoria (V04, V06, V08)',
-    description: 'Le tue preferenze: promemoria (attivo, canale, ora locale nel fuso dell’account), durata preferita delle review, iscrizione alle notifiche push (solo se presente, mai le chiavi).',
-    fields: [['reminders', 'promemoria'], ['reviewDurationMinutes', 'durata preferita delle review'], ['pushSubscribed', 'notifiche push attive']],
+    description: 'Le tue preferenze: promemoria (attivo, canale, ora locale nel fuso dell’account), durata preferita del ripasso, iscrizione alle notifiche push (solo se presente, mai le chiavi).',
+    fields: [['reminders', 'promemoria'], ['reviewDurationMinutes', 'durata preferita del ripasso'], ['pushSubscribed', 'notifiche push attive']],
     records: jsonRecords(`SELECT jsonb_build_object(
         'reminders', (SELECT jsonb_build_object('enabled', r.enabled, 'channel', r.channel, 'localTime', r.local_time, 'updatedAt', ${iso('r.updated_at')})
           FROM learner_reminder_preferences r WHERE r.account_id = a.id),
@@ -393,7 +393,7 @@ const CATEGORIES: readonly DataExportCategory[] = [
   category({
     id: 'study_activity', producer: 'review/attività (V06, T16)',
     description: 'La tua attività di studio effettiva (risposte, chiarimenti, interazioni con il Tutor e con gli artefatti) e le riprese delle sessioni dopo un\'assenza.',
-    fields: [['kind', '`activity` o `resumption`'], ['projectId', 'progetto'], ['data', 'attività con tipo, data e target'], ['sessionId', 'sessione ripresa'], ['suspendedAt', 'pausa'], ['resumedAt', 'ripresa']],
+    fields: [['kind', '`activity` o `resumption`'], ['projectId', 'progetto'], ['data', 'attività con tipo, data e obiettivo'], ['sessionId', 'sessione ripresa'], ['suspendedAt', 'pausa'], ['resumedAt', 'ripresa']],
     records: jsonRecords(`SELECT record FROM (
         SELECT e.occurred_at AS at, jsonb_build_object('kind', 'activity', 'projectId', e.project_id, 'sessionId', e.session_id, 'eventId', e.event_id, 'data', e.data) AS record
         FROM project_events e WHERE e.event_type = 'study_activity_recorded' AND e.project_id IN (${ACCOUNT_PROJECTS})
@@ -429,7 +429,7 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'assessments', producer: 'roadmap/pretest e test-out (R09)',
-    description: 'Il pretest proposto per ogni progetto (con la tua scelta) e i pretest e test-out svolti: tipo, concetto, stato, motivo della conclusione, punto di partenza proposto e scelto. Gli esercizi somministrati in ciascuno sono in `data/evidences.json` (`exerciseIds`).',
+    description: 'Il pretest proposto per ogni progetto (con la tua scelta) e i pretest e test-out svolti: tipo, nodo, stato, motivo della conclusione, punto di partenza proposto e scelto. Gli esercizi somministrati in ciascuno sono in `data/evidences.json` (`exerciseIds`).',
     fields: [['projectId', 'progetto'], ['pretestOffer', 'proposta del pretest: data, scelta (`start` o `skip`) e data della scelta, o null'], ['runs', 'pretest e test-out: `runId`, `kind` (`pretest` o `test_out`), `conceptId`, `status`, `startedAt`, `concludedAt`, `conclusionReason`, `proposal`, `selectedConceptId`, `selectedAt`, `exerciseIds`']],
     records: jsonRecords(`SELECT jsonb_build_object('projectId', p.id,
         'pretestOffer', (SELECT jsonb_build_object('offeredAt', ${iso('o.offered_at')}, 'choice', o.choice, 'chosenAt', ${iso('o.chosen_at')}) FROM project_pretest_offers o WHERE o.project_id = p.id),
@@ -444,8 +444,8 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'target_reviews', producer: 'esercizi (E18)',
-    description: 'I target segnati «da rivedere» dopo una contestazione accolta, con la catena delle evidenze che li ha prodotti.',
-    fields: [['projectId', 'progetto'], ['targetId', 'target'], ['targetRevision', 'revisione'], ['level', 'livello'], ['chain', 'evidenze coinvolte'], ['markedAt', 'data']],
+    description: 'Gli obiettivi segnati «da rivedere» dopo una contestazione accolta, con la catena delle evidenze che li ha prodotti.',
+    fields: [['projectId', 'progetto'], ['targetId', 'obiettivo'], ['targetRevision', 'revisione'], ['level', 'livello'], ['chain', 'evidenze coinvolte'], ['markedAt', 'data']],
     records: jsonRecords(`SELECT jsonb_build_object('projectId', t.project_id, 'targetId', t.target_id, 'targetRevision', t.target_revision, 'level', t.level, 'chain', t.chain,
         'eventId', t.event_id, 'markedAt', ${iso('t.marked_at')}) AS record
       FROM target_reviews t WHERE t.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY t.marked_at`),

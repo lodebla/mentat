@@ -7,7 +7,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
- * «Termina sessione» (T19). Like a node change, the continuity summary of the session left is written after the commit, never awaited;
+ * «Metti in pausa» (T19). Like a node change, the continuity summary of the session left is written after the commit, never awaited;
  * it stops when the runtime closes (the request stays and the Tutor that resumes writes it).
  */
 export async function POST(request: Request, context: { params: Promise<{ projectId: string }> }): Promise<Response> {

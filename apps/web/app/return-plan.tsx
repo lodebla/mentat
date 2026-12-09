@@ -53,7 +53,7 @@ function failure(error: unknown, fallback: string): string {
 }
 
 /**
- * The sentence «Quando ___, faccio le review» with the learner's completion in place of the blank. Every place that writes the plan
+ * The sentence «Quando ___, faccio il ripasso» with the learner's completion in place of the blank. Every place that writes the plan
  * uses this field, so the notice that the sentence goes into the reminders (push and email, also on a locked screen) is said once here.
  */
 function PlanField({ id, value, disabled, onChange, inputRef }: {
@@ -65,12 +65,12 @@ function PlanField({ id, value, disabled, onChange, inputRef }: {
 }) {
   return (
     <p>
-      <label htmlFor={id}>Quando ___, faccio le review</label>
+      <label htmlFor={id}>Quando ___, faccio il ripasso</label>
       <br />
       <span aria-hidden="true">Quando </span>
       <input id={id} data-testid="return-plan-field" ref={inputRef} type="text" value={value} maxLength={MAX_LENGTH} disabled={disabled} autoComplete="off"
         aria-describedby={`${id}-hint ${id}-reminders`} onChange={(event) => onChange(event.target.value)} />
-      <span aria-hidden="true">, faccio le review</span>
+      <span aria-hidden="true">, faccio il ripasso</span>
       <br />
       <small id={`${id}-hint`}>Completa la frase con un momento concreto della tua giornata.</small>
       <br />
@@ -122,7 +122,7 @@ export function useReturnPlanGate(client: MentatClient, sessionId: string | null
 }
 
 /**
- * V10, the «se… allora» box at the start of the learner's first study session: the field «Quando ___, faccio le review», two examples
+ * V10, the «se… allora» box at the start of the learner's first study session: the field «Quando ___, faccio il ripasso», two examples
  * that fill it, the optional «Ricordamelo alle [ora]» (off by default, one available channel), «Salva» and «Non ora». It is shown once,
  * when the gate finds the question due, and the Tutor's first turn waits for the choice. Nothing written in the chat becomes the plan.
  */
@@ -182,7 +182,7 @@ export function ReturnPlanPrompt({ client, gate }: { client: MentatClient; gate:
     event.preventDefault();
     const plan = text.trim();
     if (!plan) {
-      setMessage('Scrivi quando farai le review, oppure scegli «Non ora».');
+      setMessage('Scrivi quando farai il ripasso, oppure scegli «Non ora».');
       field.current?.focus();
       return;
     }
@@ -232,7 +232,7 @@ export function ReturnPlanPrompt({ client, gate }: { client: MentatClient; gate:
 
   return (
     <section aria-labelledby={`${fieldId}-title`} data-testid="return-plan-prompt">
-      <h3 id={`${fieldId}-title`}>Il tuo piano per le review</h3>
+      <h3 id={`${fieldId}-title`}>Il tuo piano per il ripasso</h3>
       {!done && (
         <form onSubmit={(event) => void save(event)}>
           <p>Fra qualche giorno ti proporrò dei ripassi brevi su quello che impari. Quando li farai?</p>
@@ -305,7 +305,7 @@ export function ReturnPlanEditor({ client, initial, submitLabel, onSaved, onCanc
     event.preventDefault();
     const plan = text.trim();
     if (!plan) {
-      setMessage('Scrivi quando farai le review.');
+      setMessage('Scrivi quando farai il ripasso.');
       field.current?.focus();
       return;
     }
@@ -345,14 +345,14 @@ export function ReturnPlanSettings({ client }: { client: MentatClient }) {
   }, [client]);
   useEffect(load, [load]);
   return (
-    <Card title="Piano per le review" label="Piano per le review" className="return-plan-settings"
-      description="Un momento concreto della giornata in cui fai le review. Facoltativo, si cambia quando vuoi."
+    <Card title="Piano per il ripasso" label="Piano per il ripasso" className="return-plan-settings"
+      description="Un momento concreto della giornata in cui fai il ripasso. Facoltativo, si cambia quando vuoi."
       actions={view && <Badge tone={view.returnPlan ? 'success' : 'neutral'} dot={!!view.returnPlan}>{view.returnPlan ? 'Piano salvato' : 'Nessun piano'}</Badge>}>
-      {failed && !view && <p role="alert">Il piano per le review non è disponibile.</p>}
+      {failed && !view && <p role="alert">Il piano per il ripasso non è disponibile.</p>}
       {!view && !failed && <p className="muted">Caricamento del piano…</p>}
       {view && (
         <>
-          <p className="return-plan-current">{view.returnPlan ? `Il tuo piano: «${returnPlanSentence(view.returnPlan.text)}».` : 'Nessun piano salvato. Se vuoi, scrivi quando farai le review.'}</p>
+          <p className="return-plan-current">{view.returnPlan ? `Il tuo piano: «${returnPlanSentence(view.returnPlan.text)}».` : 'Nessun piano salvato. Se vuoi, scrivi quando farai il ripasso.'}</p>
           <ReturnPlanEditor client={client} initial={view.returnPlan?.text ?? ''} submitLabel="Salva il piano"
             onSaved={(plan) => { setMessage(`Piano salvato: «${returnPlanSentence(plan)}».`); load(); }} />
         </>

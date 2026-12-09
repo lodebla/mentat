@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const prompt = 'Quale join conserva tutte le righe a sinistra?';
@@ -89,10 +90,9 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     const activeNodes = async () => (await client.getProject(projectId)).focus.sessions.filter((session) => session.status === 'active').map((session) => session.nodeId);
     const first = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const second = await page.context().newPage();
-    await page.reload();
-    await second.goto('/');
-    const tabs = [page, second];
-    for (const tab of tabs) await tab.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
+    await openOnlyProject(second);
+    await second.getByRole('button', { name: 'Apri conversazione' }).click();
     const chat1 = page.getByRole('region', { name: 'Conversazione di studio' });
     const chat2 = second.getByRole('region', { name: 'Conversazione di studio' });
     const chats = [chat1, chat2];
@@ -116,12 +116,12 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     await expect(chat2.getByText('in coda', { exact: true })).toBeVisible();
 
     // The second tab changes node: the first one says where the session went and stays on the node left, read-only.
-    await second.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await second.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await second.getByRole('button', { name: 'Subquery: disponibile' }).click();
-    await second.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Studia questo nodo' }).click();
+    await second.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect.poll(activeNodes).toEqual(['subquery']);
     // R13: «Studia questo nodo» opened the study view of the new node.
-    await second.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Indietro al progetto' }).click();
+    await second.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Roadmap', exact: true }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'La sessione è passata a Subquery in un’altra scheda.' })).toBeVisible();
     await expect(composer(page)).toBeDisabled();
     await expect(send(page)).toBeDisabled();
@@ -140,13 +140,13 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     await expect(composer(page)).toBeEnabled();
 
     // Resuming the node from the first tab: separator, one short Tutor turn that takes the queued message, and the other tab is told.
-    await page.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await page.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await page.getByRole('button', { name: /^Join: / }).click();
-    await page.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect.poll(activeNodes).toEqual(['joins']);
     // R13: the resumed node opens its study view at once.
     await expect.poll(async () => (await client.getProject(projectId)).focus.activeSessionId).toBe(first.refs.sessionId);
-    await expect(chat1.getByRole('separator')).toContainText(/^Ripresa · sospesa il /);
+    await expect(chat1.getByRole('separator')).toContainText(/^Ripresa · in pausa dal /);
     await expect(chat1.getByText('Riprendiamo da dove eravamo.', { exact: true })).toBeVisible();
     await expect(chat1.getByText('in coda', { exact: true })).toHaveCount(0);
     await expect(chat1.getByText('Risposta alla domanda.')).toHaveCount(0);
@@ -156,7 +156,7 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     // A tab that never heard of the change is refused by activation version: it says so and passes to the active session.
     const third = await page.context().newPage();
     await third.route(/\/events\?/, (route) => route.abort());
-    await third.goto('/');
+    await openOnlyProject(third);
     await third.getByRole('button', { name: 'Apri conversazione' }).click();
     await expect(third.getByText('Riprendiamo da dove eravamo.', { exact: true })).toBeVisible();
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'subquery', sessionId: (await client.getProject(projectId)).focus.sessions.find((session) => session.nodeId === 'subquery')!.sessionId });

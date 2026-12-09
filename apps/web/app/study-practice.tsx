@@ -1,0 +1,99 @@
+'use client';
+
+import { useState } from 'react';
+import type { ProjectSnapshot } from '@mentat/contract';
+import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
+import { ExercisePreparationStatus } from './exercise-preparation-status';
+import { Badge } from './ui';
+import { Icon } from './icons';
+
+/** What the learner can do with one goal of the node in study: an exercise is ready, one is being prepared, the last one failed, or none yet. */
+export interface PracticeTarget {
+  readonly targetId: string;
+  readonly statement: string;
+  /** The level the exercise is asked at: the level of the ready item, else the level the goal requires. */
+  readonly level: 1 | 2 | 3;
+  readonly state: 'ready' | 'preparing' | 'unavailable' | 'none';
+  /** How the learner's latest closed exercise on this goal went, in any session («Non lo so» included); absent before the first one. */
+  readonly lastOutcome?: 'pass' | 'partial' | 'fail' | 'dont_know';
+}
+
+/**
+ * The goals of a node as practice: «ready» is a validated exercise the learner has not seen yet. The panel used to list only what was
+ * being prepared or had failed, so a ready exercise made it disappear and nothing told the learner that it was there.
+ */
+export function practiceTargets(snapshot: ProjectSnapshot, conceptId: string | undefined): PracticeTarget[] {
+  const proposal = snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal : null;
+  if (!proposal || !conceptId) return [];
+  const seen = new Set((snapshot.exercises ?? []).flatMap((exercise) => (exercise.item ? [exercise.item.itemId] : [])));
+  for (const session of snapshot.focus.sessions) for (const activity of session.activities) if (activity.item) seen.add(activity.item.itemId);
+  // The latest closed exercise per goal, from the exercises the project shows: the goal's row says how it went, and a goal whose latest
+  // exercise was correct is not offered again unasked. «Non lo so» counts: after it the row must not go on saying «corretta».
+  const outcomes = new Map<string, { seq: number; outcome: 'pass' | 'partial' | 'fail' | 'dont_know' }>();
+  for (const exercise of [...snapshot.focus.sessions.flatMap((session) => session.activities), ...(snapshot.exercises ?? [])]) {
+    if (exercise.phase !== 'evaluated') continue;
+    const seq = exercise.administeredSeq ?? 0;
+    if (seq >= (outcomes.get(exercise.targetId)?.seq ?? -1)) outcomes.set(exercise.targetId, { seq, outcome: exercise.answer.kind === 'dont_know' ? 'dont_know' : exercise.evidence.outcome });
+  }
+  return proposal.targets.filter((target) => target.conceptId === conceptId).map((target) => {
+    const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => entry.targetId === target.id && entry.targetRevision === target.revision);
+    const ready = preparations.find((entry) => entry.status === 'admitted' && entry.itemId !== null && !entry.retirement && !seen.has(entry.itemId));
+    const latest = preparations.at(-1);
+    const state = ready ? 'ready' : preparations.some((entry) => entry.status === 'pending') ? 'preparing'
+      : latest && (latest.status === 'failed' || latest.status === 'hold') ? 'unavailable' : 'none';
+    const lastOutcome = outcomes.get(target.id)?.outcome;
+    return { targetId: target.id, statement: target.statement, level: ready?.level ?? (state === 'none' ? target.requiredLevel : latest?.level ?? target.requiredLevel), state, ...(lastOutcome ? { lastOutcome } : {}) };
+  });
+}
+
+/** Why an exercise did not start, in the learner's words. */
+export function practiceRefusal(error: unknown): string {
+  const conflict = error instanceof MentatApiError && error.details && 'conflictType' in error.details ? error.details.conflictType : null;
+  if (conflict === 'exercise_answer_required') return 'Hai già una prova aperta: rispondi prima a quella.';
+  if (conflict === 'tutor_turn_active') return 'Il Tutor sta rispondendo: riprova appena ha finito.';
+  if (conflict === 'review_in_progress') return 'Hai un ripasso in corso: finiscilo o riprendi lo studio per altri esercizi.';
+  return 'L’esercizio non è partito. Riprova.';
+}
+
+/**
+ * «Mettiti alla prova» beside the conversation: every goal of the node with its exercise, started by the learner. The exercise belongs to
+ * the study session (it opens in the conversation and counts in the session's summary); the Tutor starts exercises the same way.
+ */
+export function StudyPractice({ snapshot, conceptId, client, onReload, disabled }: {
+  snapshot: ProjectSnapshot; conceptId: string | undefined; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void;
+  /** An exercise is open or the session is read-only: nothing new starts. */
+  disabled: boolean;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
+  const targets = practiceTargets(snapshot, conceptId);
+  if (targets.length === 0) return null;
+  const start = (target: PracticeTarget) => {
+    setBusy(target.targetId);
+    setMessage('');
+    void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.targetId, level: target.level })
+      .then(() => client.getProject(snapshot.projectId)).then(onReload)
+      .then(() => { if (target.state !== 'ready') setMessage('Esercizio in preparazione: si apre nella conversazione appena è pronto, di solito entro un minuto.'); })
+      .catch((error: unknown) => setMessage(practiceRefusal(error)))
+      .finally(() => setBusy(null));
+  };
+  return <div className="study-side-card study-checks" data-testid="study-practice">
+    <h3><Icon name="target" />Mettiti alla prova</h3>
+    <p className="study-checks-lede">Un esercizio per obiettivo, quando vuoi: si apre nella conversazione. Anche il Tutor te ne propone.</p>
+    <ul className="study-practice-list">{targets.map((target) => <li key={target.targetId} className="study-check" data-state={target.state}>
+      <p className="study-check-target">{target.statement}</p>
+      {target.lastOutcome && <p className="study-check-last" data-outcome={target.lastOutcome}>Ultimo esito: {{ pass: 'corretta', partial: 'in parte', fail: 'errata', dont_know: 'non lo so' }[target.lastOutcome]}</p>}
+      <div className="study-check-action">
+        {target.state === 'ready' && <Badge tone="success" dot>Pronto</Badge>}
+        {target.state === 'preparing'
+          ? <span className="study-check-wait" role="status">In preparazione…</span>
+          : target.state !== 'unavailable' && <button type="button" className="small" data-testid={`practice-start-${target.targetId}`} disabled={disabled || busy !== null} aria-busy={busy === target.targetId}
+            aria-label={`${target.state === 'ready' ? 'Inizia l’esercizio' : 'Prepara un esercizio'}: ${target.statement}`} onClick={() => start(target)}>
+            {target.state === 'ready' ? target.lastOutcome ? 'Un altro' : 'Inizia' : 'Prepara un esercizio'}
+          </button>}
+      </div>
+      {target.state === 'unavailable' && <ExercisePreparationStatus snapshot={snapshot} targetId={target.targetId} level={target.level} client={client} onReload={onReload} />}
+    </li>)}</ul>
+    <p role="status" className="study-checks-status">{message}</p>
+  </div>;
+}

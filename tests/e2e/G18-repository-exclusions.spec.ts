@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
-import { openTab } from '../../packages/testing/src/browser';
+import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 
 let root = '';
 let repo = '';
@@ -62,7 +62,7 @@ test('Applica la bozza sul commit fissato, reincludendo il file senza riscrivere
   git('commit', '-m', 'tip advanced');
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: environment.baseUrl! }]);
-  await page.goto(environment.baseUrl!);
+  await openOnlyProject(page, environment.baseUrl!);
   await openTab(page, 'Repository');
   const section = page.getByTestId(`repository-update-${projectId}`);
   const editor = section.getByLabel('Percorsi da escludere');

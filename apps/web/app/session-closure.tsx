@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { SessionClosure } from '@mentat/contract';
+import { InlineMarkdown } from './tutor-markdown';
 
 /**
- * ⋯ in the header of the study session: the actions that leave it on purpose. Only «Termina sessione» lives here (T19); closing the tab
+ * ⋯ in the header of the study session: the actions that leave it on purpose. Only «Metti in pausa» lives here (T19); closing the tab
  * or the app never ends a session.
  */
 export function SessionMenu({ projectId, disabled, onEnd }: { projectId: string; disabled: boolean; onEnd: () => void }) {
@@ -21,38 +22,39 @@ export function SessionMenu({ projectId, disabled, onEnd }: { projectId: string;
   return <div className="session-menu" onKeyDown={keyDown}>
     <button ref={toggle} type="button" data-testid={`session-menu-${projectId}`} aria-label="Altre azioni della sessione" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((value) => !value)}><span aria-hidden="true">⋯</span></button>
     {open && <div role="group" aria-label="Altre azioni della sessione">
-      <button type="button" data-testid={`session-end-${projectId}`} disabled={disabled} onClick={() => { setOpen(false); toggle.current?.focus(); onEnd(); }}>Termina sessione</button>
+      <button type="button" data-testid={`session-end-${projectId}`} disabled={disabled} onClick={() => { setOpen(false); toggle.current?.focus(); onEnd(); }}>Metti in pausa</button>
     </div>}
   </div>;
 }
 
 function nextReviewWords(closure: SessionClosure): string {
   const next = closure.nextReview;
-  if (!next) return 'Nessuna review pianificata per ora.';
-  if (next.kind === 'today') return 'C’è una review di questo progetto nel piano di oggi.';
-  if (Date.parse(next.dueAt) <= Date.parse(closure.endedAt)) return 'Una review è già da fare: la trovi in «Oggi» appena c’è posto nel piano.';
-  return `Prossima review pianificata per ${new Date(next.dueAt).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })}.`;
+  if (!next) return 'Nessun ripasso pianificato per ora.';
+  if (next.kind === 'today') return 'C’è un ripasso di questo progetto nel piano di oggi.';
+  if (Date.parse(next.dueAt) <= Date.parse(closure.endedAt)) return 'Un ripasso è già da fare: lo trovi in «Oggi» appena c’è posto nel piano.';
+  return `Prossimo ripasso pianificato per ${new Date(next.dueAt).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })}.`;
 }
 
 /**
- * The closure card of a session ended with «Termina sessione», in words and without scores: what it addressed and learned, the questions
+ * The closure card of a session put in pause with «Metti in pausa», in words and without scores: what it addressed and learned, the questions
  * left open (found again next time) and the next planned review, with «Torna al progetto» and «Oggi». It takes the focus when shown.
  */
 export function SessionClosureCard({ closure, nodeTitle, onProject, onToday }: { closure: SessionClosure; nodeTitle: string; onProject: () => void; onToday: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
   return <section aria-labelledby="session-closure-title" data-testid="session-closure">
-    <h2 id="session-closure-title" ref={heading} tabIndex={-1}>Sessione su {nodeTitle} terminata</h2>
+    <h2 id="session-closure-title" ref={heading} tabIndex={-1}>Sessione su {nodeTitle} in pausa</h2>
     <h3>Cosa hai affrontato</h3>
     {closure.targets.length > 0 ? <ul>{closure.targets.map((target) => <li key={target.targetId}>
-      {target.statement}: {target.evaluationPending ? 'valutazione in corso, l’esito arriva anche a sessione chiusa.' : target.learned ? 'appreso in questa sessione.' : 'affrontato in questa sessione.'}
+      {/* A statement that ends with its own full stop does not get «.:» before its state. */}
+      {target.statement.replace(/[.:\s]+$/, '')}: {target.evaluationPending ? 'valutazione in corso, l’esito arriva anche a sessione in pausa.' : target.learned ? 'appreso in questa sessione.' : 'affrontato in questa sessione.'}
     </li>)}</ul> : <p>In questa sessione non hai ancora affrontato obiettivi con un esercizio.</p>}
     <h3>Domande aperte</h3>
     {closure.openQuestions.length > 0 ? <>
       <p>Le ritrovi la prossima volta, nella conversazione di questo nodo.</p>
-      <ul>{closure.openQuestions.map((question) => <li key={question.entryId}>{question.text}</li>)}</ul>
+      <ul>{closure.openQuestions.map((question) => <li key={question.entryId}><InlineMarkdown text={question.text} /></li>)}</ul>
     </> : <p>Nessuna domanda è rimasta aperta.</p>}
-    <h3>Prossima review</h3>
+    <h3>Prossimo ripasso</h3>
     <p>{nextReviewWords(closure)}</p>
     <div className="actions">
       <button type="button" data-testid={`session-closure-project-${closure.sessionId}`} onClick={onProject}>Torna al progetto</button>

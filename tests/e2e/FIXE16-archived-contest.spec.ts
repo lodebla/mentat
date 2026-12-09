@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 // FIXE16: the outcomes of an archived node stay consultable and contestable from «Archiviati», without reactivating the node.
@@ -88,7 +89,7 @@ test('an outcome of an archived node is opened from «Archiviati» and contested
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.proposal?.archivedConcepts?.map(({ concept }) => concept.id)).toEqual(['joins']);
     const focusBefore = (await client.getProject(projectId)).focus;
 
-    await page.reload();
+    await openOnlyProject(page);
     const archive = page.getByRole('region', { name: 'Archiviati' });
     await archive.getByRole('button', { name: /Apri l’esito/ }).click();
     await expect(page.getByRole('heading', { name: 'Esito di un nodo archiviato' })).toBeVisible();

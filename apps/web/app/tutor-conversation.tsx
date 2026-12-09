@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { Conversation, ProjectSnapshot, ProviderDisclosure, RephraseChoice, SendTutorMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
@@ -9,9 +9,12 @@ import { EntryArtifacts } from './tutor-block';
 import { ArtifactsReadOnly } from './artifact-read-only';
 import { CodeCitations } from './code-citations';
 import { RephraseControl, RephrasedFrom } from './rephrase-control';
-import { AttachmentsView, providerRecipients } from './attachments-view';
+import { providerRecipients } from './attachments-view';
 import { EmptyState } from './ui';
+import { TutorMarkdown } from './tutor-markdown';
+import { practiceRefusal, practiceTargets, type PracticeTarget } from './study-practice';
 import { Icon } from './icons';
+import { PreparationLog } from './preparation-conversation';
 
 function toBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -29,6 +32,18 @@ function sourceBeingRead(source: string): string {
   return source.startsWith('repository:') ? source.slice(11) : source.startsWith('storico:') ? source.slice(8) : `il nodo ${source}`;
 }
 
+/** Whether the log scrolls in its own box (the docked desktop layout) rather than with the screen (a phone). */
+function docked(log: HTMLElement): boolean {
+  return getComputedStyle(log).overflowY !== 'visible';
+}
+
+/** Shows the end of the log: its own scroll when docked, else the screen's, which keeps room for the composer. */
+function showEnd(log: HTMLElement | null, end: HTMLElement | null): void {
+  if (!log) return;
+  if (docked(log)) log.scrollTop = log.scrollHeight;
+  else end?.scrollIntoView({ block: 'end' });
+}
+
 /** A message that was not delivered, with the very command that failed. */
 interface UnsentMessage { command: SendTutorMessageRequest; retryable: boolean }
 
@@ -36,11 +51,22 @@ interface UnsentMessage { command: SendTutorMessageRequest; retryable: boolean }
 export interface AwayView { readonly sessionId: string; readonly nodeId: string; readonly conversation: NonNullable<ProjectSnapshot['conversation']> }
 
 /** `holdStart` keeps the Tutor's first turn from starting (V10: the «se… allora» box comes first when it is due). */
-export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, holdStart = false }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; away: AwayView | null; onFollow: (stale: boolean) => void; holdStart?: boolean }) {
+export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, holdStart = false, cards, start }: {
+  snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; away: AwayView | null; onFollow: (stale: boolean) => void; holdStart?: boolean;
+  /** The blocks of the thread that are not messages (today's review, the pretest, a change to the roadmap): at its end, above the composer. */
+  cards?: ReactNode;
+  /** What stands in the thread while no node is in study. */
+  start?: ReactNode;
+}) {
   // What is being written belongs to the active session, never to the one this tab keeps showing read-only.
   const provisionals = away ? [] : projectProvisionals;
   const client = useMemo(() => new MentatClient(), []);
-  const [text, setText] = useState('');
+  // The message being written survives leaving the conversation (the map, a node, a reload): it is kept per session in this tab.
+  const draftKey = `mentat-tutor-draft:${away?.sessionId ?? snapshot.focus.activeSessionId ?? ''}`;
+  const [text, setText] = useState(() => { try { return window.sessionStorage.getItem(draftKey) ?? ''; } catch { return ''; } });
+  useEffect(() => {
+    try { if (text) window.sessionStorage.setItem(draftKey, text); else window.sessionStorage.removeItem(draftKey); } catch { /* the draft stays only on screen */ }
+  }, [draftKey, text]);
   const composerText = useRef('');
   composerText.current = text;
   const [unsent, setUnsent] = useState<readonly UnsentMessage[]>([]);
@@ -68,6 +94,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const scroller = useRef<HTMLDivElement>(null);
   // Whether the learner is at the end of the log: only then does new content scroll it.
   const atEnd = useRef(true);
+  // The end of the log, and whether a session has just opened (its first measure shows the end whatever scrolled meanwhile).
+  const end = useRef<HTMLDivElement>(null);
+  const opening = useRef(false);
   const sessionId = away?.sessionId ?? snapshot.focus.activeSessionId;
   const shown = away ? away.conversation : snapshot.conversation;
   const conversation = shown?.sessionId === sessionId ? shown.entries : [];
@@ -89,6 +118,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // Earlier outcomes of the same conversation stay reachable, and contestable like the current one.
   const earlier = away ? [] : (snapshot.exercises ?? []).filter((entry) => (!entry.sessionId || entry.sessionId === sessionId) && entry.phase === 'evaluated' && entry.exerciseId !== exercise?.exerciseId);
   const exerciseBlocking = exercise !== undefined && exercise.phase !== 'evaluated' && exercise.phase !== 'error';
+  // The exercise the learner worked on while this conversation was open: its outcome takes the focus when it arrives. An outcome already
+  // there when the conversation opens is a record: its focus scrolled the log up to it, away from the last message, which then was not followed.
+  const [workedOn, setWorkedOn] = useState<string>();
+  if (exercise && exerciseBlocking && workedOn !== exercise.exerciseId) setWorkedOn(exercise.exerciseId);
   const latestTutorEntry = conversation.findLast((entry) => entry.author === 'tutor' && !entry.interrupted);
   useEffect(() => {
     if (waitingAfter !== null && (snapshot.conversation?.status === 'failed'
@@ -103,9 +136,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       .then((receipt) => { setWaitingAfter(receipt.seq); })
       .catch((error: unknown) => {
         if (error instanceof MentatApiError && error.code === 'conflict') return;
-        setMessage(error instanceof MentatApiError && error.code === 'provider_disclosure_required'
-          ? 'Prima di iniziare, leggi e conferma le informazioni sul provider nella pagina Account.'
-          : 'Non è stato possibile avviare il Tutor.');
+        setMessage('Non è stato possibile avviare il Tutor.');
       })
       .finally(() => setPending(false));
   }, [client, exerciseBlocking, holdStart, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId]);
@@ -145,6 +176,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   async function send(value: string, optionFor?: string) {
     if (exerciseBlocking || !sessionId || !value.trim()) return;
     const replyToEntryId = optionFor ?? replyTo?.entryId;
+    // The learner's own message is always followed, wherever the log was scrolled.
+    atEnd.current = true;
     setPending(true);
     setMessage('');
     const selected = files;
@@ -193,11 +226,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         composerText.current = value;
         setText(value);
       } else setUnsent((list) => [...list.filter((entry) => entry.command.commandId !== command.commandId), { command, retryable }]);
-      setMessage(error instanceof MentatApiError && error.code === 'attachment_refused'
-        ? error.message
-        : error instanceof MentatApiError && error.code === 'provider_disclosure_required'
-          ? 'Prima di iniziare, leggi e conferma le informazioni sul provider nella pagina Account.'
-          : 'Il messaggio non è stato inviato. Riprova.');
+      setMessage(error instanceof MentatApiError && error.code === 'attachment_refused' ? error.message : 'Il messaggio non è stato inviato. Riprova.');
     } finally { setPending(false); }
   }
   async function retryTurn() {
@@ -260,44 +289,111 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   }
   const composerId = `tutor-message-${snapshot.projectId}`;
   const fileInputId = `tutor-attachments-${snapshot.projectId}`;
-  // The log scrolls inside the docked layout: it follows new content while the learner is at its end, and stays put once they scroll up.
+  // The log follows new content while the learner is at its end, and stays put once they scroll up. Docked (desktop) it scrolls in its own
+  // box; on a phone it is part of the screen, which scrolls: there its end is brought above the composer (the screen's scroll padding).
   const lastEntry = items.at(-1)?.entry;
   const followKey = `${items.length}:${lastEntry?.entryId ?? ''}:${lastEntry?.text.length ?? 0}:${responding}:${provisionals.map((provisional) => `${provisional.state}:${provisional.text.length}`).join()}:${exercise?.exerciseId ?? ''}:${exercise?.phase ?? ''}`;
   useLayoutEffect(() => {
-    const element = scroller.current;
-    if (element && atEnd.current) element.scrollTop = element.scrollHeight;
+    if (atEnd.current) showEnd(scroller.current, end.current);
   }, [followKey]);
-  // The provider sentence is small print: two lines, the rest behind «Mostra tutto» only when it does not fit.
+  // Another session is another conversation: it opens on its last message too, wherever the one before was left.
+  useLayoutEffect(() => {
+    atEnd.current = true;
+    opening.current = true;
+    showEnd(scroller.current, end.current);
+  }, [sessionId]);
+  // The log gets its size when the study view opens, after the first render, and the view takes the focus at its top: the first measure
+  // after an opening always shows the end. An item can grow after it is shown (a diagram that arrives after its text): the log follows that too.
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (opening.current) atEnd.current = true;
+      opening.current = false;
+      if (atEnd.current) showEnd(element, end.current);
+    });
+    observer.observe(element);
+    for (const child of element.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [sessionId, followKey]);
+  // On a phone the screen scrolls, not the log: whether the learner is at the end is read from where the end of the log is on screen.
+  useEffect(() => {
+    const onScroll = () => {
+      const element = scroller.current;
+      const mark = end.current;
+      if (!element || !mark || docked(element)) return;
+      atEnd.current = mark.getBoundingClientRect().top - window.innerHeight < 80;
+    };
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => window.removeEventListener('scroll', onScroll, { capture: true });
+  }, []);
+  // An outcome stands where its exercise was given: what the Tutor and the learner write after it goes below it, at the end and in view.
+  // An exercise still to answer is the thing to do, so it closes the log.
+  const exercisePlace = exercise && !exerciseBlocking ? exercise.administeredSeq ?? Infinity : Infinity;
+  // A validated exercise of this node that the learner has not seen: offered at the end of the log, started by the learner. A goal whose
+  // last exercise was correct is not offered again unasked: «Mettiti alla prova» still has it.
+  const sessionNodeId = snapshot.focus.sessions.find((session) => session.sessionId === sessionId)?.nodeId;
+  const offer = away || exerciseBlocking || responding || pending ? undefined : practiceTargets(snapshot, sessionNodeId).find((target) => target.state === 'ready' && target.lastOutcome !== 'pass');
+  const [offerState, setOfferState] = useState<{ busy: boolean; message: string }>({ busy: false, message: '' });
+  const startOffer = (target: PracticeTarget) => {
+    setOfferState({ busy: true, message: '' });
+    void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.targetId, level: target.level })
+      .then(() => setOfferState({ busy: false, message: '' }), (error: unknown) => setOfferState({ busy: false, message: practiceRefusal(error) }));
+  };
+  const logOf = (shownItems: typeof items) => <div className="tutor-log" aria-live="polite" aria-relevant="additions text">
+    {shownItems.map(({ seq, entry, resumption }) => resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
+      {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}
+      {entry.author === 'tutor'
+        ? <div className="tutor-text"><strong>Tutor:</strong> <TutorMarkdown text={entry.text} /></div>
+        : <p className="tutor-text"><strong>Tu:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>}
+      {entry.interrupted && <p className="tutor-note" data-tone="danger">risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}
+      {entry.delivery === 'queued' && <p className="tutor-note">{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}
+      {entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}
+      {entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}
+      {entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" className="small" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}
+      {entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && !away && <RephraseControl entryId={entry.entryId} latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}
+    </div>)}
+  </div>;
+  const exerciseBlock = <>
+    {earlier.length > 0 && <section className="tutor-earlier" data-testid="exercise-history" aria-label="Esiti precedenti">
+      <button type="button" className="ghost small" data-testid="tutor-earlier-outcomes-toggle" aria-expanded={showEarlier} onClick={() => setShowEarlier(!showEarlier)}><Icon name="chevronRight" />Esiti precedenti ({earlier.length})</button>
+      {showEarlier && earlier.map((entry) => <ExercisePanel key={entry.exerciseId} exercise={entry} client={client} />)}
+    </section>}
+    {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} focusOnOpen={exerciseBlocking || workedOn === exercise.exerciseId}
+      providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />}
+  </>;
+  const itemsAfter = items.filter((item) => item.seq > exercisePlace);
+  // The provider sentence is small print, said once a file is chosen: two lines, the rest behind «Mostra tutto» only when it does not fit.
   const note = useRef<HTMLParagraphElement>(null);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteClamped, setNoteClamped] = useState(false);
-  const noteText = !exerciseBlocking && firstAttachment ? `Il contenuto verrà inviato a: ${disclosures === null ? 'informativa non disponibile' : providerRecipients(disclosures)}. Solo file di testo UTF-8: fino a 1 MB per file, 10 file per messaggio, 20 MB di allegati attivi nel progetto.` : '';
+  const noteText = !exerciseBlocking && firstAttachment && files.length > 0 ? `Il contenuto verrà inviato a: ${disclosures === null ? 'informativa non disponibile' : providerRecipients(disclosures)}. Solo file di testo UTF-8: fino a 1 MB per file, 10 file per messaggio, 20 MB di allegati attivi nel progetto.` : '';
   useLayoutEffect(() => {
     const element = note.current;
     setNoteClamped(element !== null && !noteOpen && element.scrollHeight > element.clientHeight + 1);
   }, [noteText, noteOpen]);
+  // TUTORPREP: once the roadmap is approved the preparation conversation stays readable at the top of the first study conversation (and
+  // where no node is in study yet), above the start of its log.
+  const firstStudySessionId = snapshot.focus.sessions.filter((session) => session.kind === 'study').sort((first, second) => first.startedAt.localeCompare(second.startedAt))[0]?.sessionId;
+  const preparationHistory = !away && snapshot.roadmap?.status === 'approved' && snapshot.preparation?.entries.length && (!sessionId || sessionId === firstStudySessionId)
+    ? <section className="preparation-history" aria-label="Conversazione della preparazione" data-testid="preparation-history">
+      <PreparationLog projectId={snapshot.projectId} conversation={snapshot.preparation} client={client} />
+      <p role="separator" className="tutor-separator"><em>Fine della preparazione · roadmap approvata</em></p>
+    </section> : null;
   return <section className="tutor-conversation" aria-label="Conversazione di studio">
-    <h2 className="tutor-heading"><Icon name="chat" />Conversazione</h2>
+    <h2 className="visually-hidden">Conversazione</h2>
     {away && <div role="alert" className="tutor-callout" data-tone="warning"><Icon name="alert" /><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" className="primary" data-testid="tutor-follow-active-session" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></div>}
     {!away && snapshot.conversation?.status === 'failed' && <div role="alert" className="tutor-callout" data-tone="danger"><Icon name="error" /><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account" data-testid="tutor-failure-account">Account</a></>}</p><button type="button" data-testid="tutor-retry-turn" disabled={pending || responding} aria-busy={pending} onClick={() => void retryTurn()}><Icon name="repeat" />Riprova</button></div>}
-    {!sessionId ? <EmptyState icon="map" title="Scegli un nodo dalla mappa per iniziare." /> : <>
+    {!sessionId ? <div className="tutor-scroll">{preparationHistory}{cards && <div className="tutor-cards">{cards}</div>}{start ?? <EmptyState icon="map" title="Scegli un nodo dalla mappa per iniziare." />}</div> : <>
       <div className="tutor-scroll" ref={scroller} onScroll={(event) => { const element = event.currentTarget; atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; }}>
-        {olderCursor !== undefined && <div className="tutor-older"><button type="button" className="ghost small" data-testid="tutor-show-older" disabled={loadingOlder} aria-busy={loadingOlder} onClick={() => void showOlder()}>Mostra messaggi precedenti</button></div>}
+        {olderCursor !== undefined ? <div className="tutor-older"><button type="button" className="ghost small" data-testid="tutor-show-older" disabled={loadingOlder} aria-busy={loadingOlder} onClick={() => void showOlder()}>Mostra messaggi precedenti</button></div> : preparationHistory}
         {items.length === 0 && olderCursor === undefined && !responding && provisionals.length === 0 && !exercise && !away && <EmptyState icon="chat" title="Nessun messaggio ancora">
           <p>Scrivi al Tutor cosa vuoi capire o da dove vuoi partire: ti segue su questo nodo e propone le prove quando sei pronto.</p>
         </EmptyState>}
-        <ArtifactsReadOnly.Provider value={away !== null}><div className="tutor-log" aria-live="polite" aria-relevant="additions text">
-          {items.map(({ seq, entry, resumption }) => resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · sospesa il {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
-            {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}
-            <p className="tutor-text"><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>
-            {entry.interrupted && <p className="tutor-note" data-tone="danger">risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}
-            {entry.delivery === 'queued' && <p className="tutor-note">{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}
-            {entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}
-            {entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}
-            {entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" className="small" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}
-            {entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && !away && <RephraseControl entryId={entry.entryId} latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}
-          </div>)}
-        </div></ArtifactsReadOnly.Provider>
+        <ArtifactsReadOnly.Provider value={away !== null}>
+          {logOf(itemsAfter.length > 0 ? items.filter((item) => item.seq <= exercisePlace) : items)}
+          {itemsAfter.length > 0 && <>{exerciseBlock}{logOf(itemsAfter)}</>}
+        </ArtifactsReadOnly.Provider>
         {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
           <summary data-testid={`tutor-reads-${read.turnId}`}>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
           <ul>{read.sources.map((source, index) => <li key={`${index}:${source}`}>{readSourceLabel(source)}</li>)}</ul>
@@ -309,15 +405,17 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           ? <p key={`${provisional.turnId}:busy`} role="status">{provisional.text}</p>
           : provisional.state === 'revising'
           ? <p key={provisional.turnId} role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta riformulando…</p>
-          : provisional.text ? <p key={provisional.turnId} className="tutor-provisional" aria-hidden="true"><strong>Tutor:</strong> {provisional.text}</p> : null)}
+          : provisional.text ? <div key={provisional.turnId} className="tutor-provisional" aria-hidden="true"><strong>Tutor:</strong> <TutorMarkdown text={provisional.text} /></div> : null)}
         {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && latest.options && <div className="tutor-options" aria-label="Opzioni di risposta">{latest.options.map((option, index) => <button key={option} type="button" data-testid={`tutor-option-${latest.entryId}-${index}`} onClick={() => void send(option, latest.entryId)}>{option}</button>)}</div>}
         {responding && <p role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta rispondendo…</p>}
-        {earlier.length > 0 && <section className="tutor-earlier" data-testid="exercise-history" aria-label="Esiti precedenti">
-          <button type="button" className="ghost small" data-testid="tutor-earlier-outcomes-toggle" aria-expanded={showEarlier} onClick={() => setShowEarlier(!showEarlier)}><Icon name="chevronRight" />Esiti precedenti ({earlier.length})</button>
-          {showEarlier && earlier.map((entry) => <ExercisePanel key={entry.exerciseId} exercise={entry} client={client} />)}
-        </section>}
-        {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client}
-          providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />}
+        {itemsAfter.length === 0 && exerciseBlock}
+        {offer && <div className="tutor-offer" data-testid="practice-offer">
+          <p><Icon name="target" /><span><strong>Esercizio pronto</strong> su: {offer.statement}</span></p>
+          <button type="button" data-testid="practice-offer-start" disabled={offerState.busy} aria-busy={offerState.busy} onClick={() => startOffer(offer)}>Inizia l’esercizio</button>
+          {offerState.message && <p role="alert" className="tutor-offer-alert">{offerState.message}</p>}
+        </div>}
+        {cards && !exercise && <div className="tutor-cards">{cards}</div>}
+        <div ref={end} className="tutor-end" aria-hidden="true" />
       </div>
       <div className="tutor-dock">
         {message && <p role="alert" className="tutor-composer-alert">{message} <a href="/account" data-testid="tutor-error-account">Controlla modelli e provider</a></p>}
@@ -347,11 +445,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
             <span style={{ whiteSpace: 'pre-wrap' }}>{entry.command.text}</span> <button type="button" className="small" data-testid={`tutor-resend-${entry.command.commandId}`} aria-label={`Reinvia il messaggio: ${entry.command.text}`} disabled={pending} onClick={() => void resend(entry)}><Icon name="repeat" />Reinvia</button>
           </li>)}</ul>}
         </fieldset></form>}
-        <div className="tutor-smallprint">
-          <AttachmentsView snapshot={snapshot} client={client} />
-          {noteText && <p ref={note} id={`${fileInputId}-note`} className="tutor-attach-note" data-open={noteOpen || undefined}>{noteText}</p>}
-          {noteText && (noteClamped || noteOpen) && <button type="button" className="ghost small tutor-note-toggle" data-testid="tutor-attach-note-toggle" aria-expanded={noteOpen} aria-controls={`${fileInputId}-note`} onClick={() => setNoteOpen((open) => !open)}>{noteOpen ? 'Mostra meno' : 'Mostra tutto'}</button>}
-        </div>
+        {noteText && <div className="tutor-smallprint">
+          <p ref={note} id={`${fileInputId}-note`} className="tutor-attach-note" data-open={noteOpen || undefined}>{noteText}</p>
+          {(noteClamped || noteOpen) && <button type="button" className="ghost small tutor-note-toggle" data-testid="tutor-attach-note-toggle" aria-expanded={noteOpen} aria-controls={`${fileInputId}-note`} onClick={() => setNoteOpen((open) => !open)}>{noteOpen ? 'Mostra meno' : 'Mostra tutto'}</button>}
+        </div>}
       </div>
     </>}
   </section>;

@@ -12,38 +12,40 @@
   .sidebar-head .theme-switch { margin-left: auto; }
 }
 
-/* ---------- Home band: «Oggi» beside «Inizia un progetto» ---------- */
+/* ---------- «Oggi»: what is due, the projects, and the composer under them. A project has its own page. ---------- */
 
 .workarea > main.workspace > * { max-width: 76rem; }
 
 .home-band {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(19rem, 1fr);
+  grid-template-areas: "today projects" "composer composer";
   gap: 1rem;
-  align-items: stretch;
+  align-items: start;
 }
-.home-band > .today { margin: 0; }
+.home-band > .today { grid-area: today; margin: 0; }
+.home-band > .composer { grid-area: composer; }
+.home-band > .home-projects { grid-area: projects; }
 @media (max-width: 1100px) {
-  .home-band { grid-template-columns: minmax(0, 1fr); }
+  .home-band { grid-template-columns: minmax(0, 1fr); grid-template-areas: "today" "projects" "composer"; }
 }
-/* Phones with a project open: the project comes first; the composer and the archive follow it (the drawer has «Nuovo progetto»).
-   «Oggi» stays above the project while something is due, and follows it when there is nothing to review. */
-@media (max-width: 860px) {
-  .workarea > main.workspace:has(> .project-workspace) { display: flex; flex-direction: column; }
-  .workarea > main.workspace:has(> .project-workspace) > .home-band { display: contents; }
-  .workarea > main.workspace:has(> .project-workspace) > .home-band > * { order: 1; margin-top: 1rem; }
-  .workarea > main.workspace:has(> .project-workspace) > .home-band > .today:not([data-compact], :has(.today-loading)) { order: -1; margin: 0 0 1.5rem; }
-  .workarea > main.workspace:has(> .project-workspace) > .home-band > .today[data-compact] { margin-top: 2rem; }
-  .workarea > main.workspace:has(> .project-workspace) > :not(.home-band, .project-workspace, .page-note, .chatgpt-missing) { order: 2; }
-  /* The missing ChatGPT link blocks every model call: it leads the page on phones too. */
-  .workarea > main.workspace:has(> .project-workspace) > .chatgpt-missing { order: -2; }
-  /* Nothing due, or «Oggi» still loading: the project opens the page, so the rule that separated it from «Oggi» goes.
-     Two rules because :has() cannot nest. */
-  .workarea > main.workspace:has(> .project-workspace):not(:has(> .home-band > .today:not([data-compact]))) > .project-workspace,
-  .workarea > main.workspace:has(> .home-band > .today .today-loading) > .project-workspace { margin-top: 0; padding-top: 0; border-top: 0; }
+.home-projects { padding: 1.1rem 0.6rem 0.6rem; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); min-width: 0; }
+.home-projects > h2 { margin: 0 0.65rem 0.5rem; font-size: 1rem; }
+.home-project-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.home-project { display: flex; align-items: center; gap: 0.75rem; min-height: 52px; padding: 0.5rem 0.65rem; border-radius: var(--r-inner); color: inherit; text-decoration: none; transition: background-color 120ms var(--ease-out); }
+.home-project:hover { background: var(--hover); }
+.home-project-main { display: grid; gap: 0.1rem; flex: 1 1 auto; min-width: 0; }
+.home-project-title { font-weight: 620; color: var(--fg-strong); overflow-wrap: anywhere; }
+.home-project-next { font-size: 0.86rem; color: var(--muted); }
+.home-project > .icon { flex: none; color: var(--muted); }
+@media (max-width: 520px) {
+  .home-project { flex-wrap: wrap; row-gap: 0.3rem; }
+  .home-project-main { flex-basis: calc(100% - 2rem); }
+  .home-project > .icon { order: 1; }
+  .home-project > .badge { order: 2; }
 }
 /* First run: nothing to review yet, so the composer is the page: one centred column, «Oggi» under it. */
-.workarea > main.workspace > .home-band[data-first-run] { grid-template-columns: minmax(0, 1fr); max-width: 42rem; margin: clamp(0rem, 4vh, 2.5rem) auto 0; }
+.workarea > main.workspace > .home-band[data-first-run] { grid-template-columns: minmax(0, 1fr); grid-template-areas: "composer" "today"; max-width: 42rem; margin: clamp(0rem, 4vh, 2.5rem) auto 0; }
 .home-band[data-first-run] .composer { padding: 1.5rem 1.6rem 1.6rem; }
 .home-band[data-first-run] .composer-head h2 { font-size: 1.3rem; letter-spacing: -0.015em; }
 .home-band[data-first-run] .composer-icon { width: 40px; height: 40px; }
@@ -87,12 +89,7 @@
 
 .workspace > .empty-state { margin-top: 1.5rem; }
 
-.project-workspace {
-  margin-top: 1.75rem;
-  padding-top: 1.5rem;
-  border-top: 1px solid var(--border);
-  scroll-margin-top: 1rem;
-}
+.project-workspace { scroll-margin-top: 1rem; }
 .project-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
 .project-head-main { display: grid; gap: 0.4rem; min-width: 0; }
 .project-head .project-title { margin: 0; font-size: 1.5rem; letter-spacing: -0.022em; overflow-wrap: anywhere; }
@@ -118,6 +115,9 @@
 .project-group { display: grid; gap: 1.25rem; min-width: 0; }
 .project-group + .project-group { margin-top: 2rem; }
 .project-group > * { margin-block: 0; min-width: 0; }
+/* The set-up is one column of steps in order: narrow enough to read, each step directly under the one before. */
+.project-group[data-setup] { max-width: 54rem; gap: 0.75rem; }
+.project-group[data-setup] + .project-group[data-setup] { margin-top: 0.75rem; }
 /* Views inside a tab: a segmented control, quieter than the tab strip above it. */
 .sub-tabs { display: inline-flex; width: fit-content; max-width: 100%; gap: 2px; padding: 3px; margin: 0; border: 0; border-radius: var(--r-inner); background: var(--surface-3); }
 .sub-tabs > [role="tab"] { min-height: 30px; padding: 0 0.8rem; border-radius: var(--r-control); }
@@ -137,14 +137,20 @@
 .focus-manual { margin: 1rem 0 0; }
 .focus-manual .focus-form { margin: 0.75rem 0 0; }
 
-/* «Obiettivi»: the starting conversation as chat turns. */
-.goal-chat { display: grid; gap: 0.5rem; max-width: 46rem; }
-.goal-turn { margin: 0; padding: 0.6rem 0.85rem; border-radius: var(--r-card); line-height: 1.5; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
-.goal-turn[data-author="mentat"] { background: var(--surface-2); border: 1px solid var(--border); border-bottom-left-radius: var(--r-control); }
-.goal-turn[data-author="learner"] { justify-self: end; background: var(--accent-soft); border: 1px solid var(--accent-line); border-bottom-right-radius: var(--r-control); }
-.goal-turn > strong { display: block; font-size: 0.78rem; font-weight: 640; color: var(--muted); }
+/* The starting conversation, drawn as the study conversation: Mentat's words as plain text, the learner's as a quiet bubble on the right. */
+.goal-chat { display: grid; gap: 0.35rem; max-width: 50rem; margin-bottom: 0.5rem; }
+.goal-turn { margin: 0; line-height: 1.55; width: fit-content; max-width: 100%; overflow-wrap: anywhere; color: var(--fg-strong); }
+.goal-turn[data-author="mentat"] { padding-block: 0.35rem; }
+.goal-turn[data-author="learner"] { justify-self: end; max-width: min(60ch, 85%); padding: 0.55rem 0.9rem; border-radius: var(--r-card) var(--r-card) 4px var(--r-card); background: var(--surface-3); }
+.goal-turn > strong { display: block; font-size: 0.74rem; font-weight: 620; color: var(--accent-text); }
+.goal-turn[data-author="learner"] > strong { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* TUTORPREP: the conversation with the Tutor at the end of the preparation thread, drawn as the study conversation; once the roadmap is
+   approved it stays readable at the top of the first study conversation, closed by a separator. */
+.preparation-conversation { display: grid; gap: 0.5rem; width: 100%; max-width: 50rem; }
+.preparation-hint { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.preparation-history { display: grid; gap: 0.25rem; }
 
-/* «Informazioni sul percorso»: three quiet facts, not a section of prose. */
+/* «Informazioni sulla roadmap»: three quiet facts, not a section of prose. */
 .path-facts { padding: 0.8rem 1rem; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface-2); font-size: 0.88rem; color: var(--muted); }
 .path-facts > h3 { display: flex; align-items: center; gap: 0.4rem; margin: 0 0 0.35rem; font-size: 0.86rem; font-weight: 620; color: var(--fg); }
 .path-facts > p { margin: 0.15rem 0 0; }
@@ -161,7 +167,6 @@
 .repository-card > section[aria-label="Cronologia importazioni"] ul { margin: 0; padding-left: 1.1rem; font-size: 0.9rem; }
 .repository-card code { font-size: 0.86em; }
 
-.group-title { margin: 0; font-size: 0.78rem; font-weight: 640; letter-spacing: 0.02em; color: var(--muted); }
 
 .workspace-loading { display: grid; gap: 0.75rem; margin-top: 1rem; }
 .workspace-loading .skeleton:nth-child(1) { height: 36px; width: 60%; }

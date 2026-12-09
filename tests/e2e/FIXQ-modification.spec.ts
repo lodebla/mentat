@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 import { newCommandId } from '../../packages/sdk/src/index';
 
 test('roadmap modifications reach the provider with one and two tabs and explain HTTP/1 saturation', async ({ page }) => {
@@ -63,16 +64,16 @@ test('roadmap modifications reach the provider with one and two tabs and explain
     const created = page.waitForResponse((response) => response.url().endsWith('/api/projects') && response.request().method() === 'POST');
     await page.getByTestId('create-project').click();
     const { projectId } = await (await created).json() as { projectId: string };
-    const editor = page.getByRole('region', { name: 'Prestazioni target per SQL' });
-    await expect(editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true })).toBeVisible();
-    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-    const input = editor.getByLabel('Prestazione 1');
+    const editor = page.getByRole('region', { name: 'Competenze per SQL' });
+    await expect(editor.getByRole('button', { name: 'Aggiungi competenza', exact: true })).toBeVisible();
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    const input = editor.getByLabel('Competenza 1');
     performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
     await input.fill('Scrivere query');
-    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
-    await expect(page.getByText('Prestazioni confermate.')).toBeVisible();
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
+    await expect(page.getByText('Competenze confermate.')).toBeVisible();
     const review = page.getByRole('region', { name: 'Roadmap per SQL' });
-    await review.getByRole('button', { name: 'Genera roadmap' }).click();
+    await review.getByRole('button', { name: 'Crea la roadmap' }).click();
     await expect(review.getByRole('strong').filter({ hasText: /^Join SQL$/ })).toBeVisible({ timeout: 60_000 });
     await expect(review.getByText('Durata totale: 30 minuti', { exact: false })).toBeVisible();
     await expect(review.getByText('Spiegare join — livello minimo L2')).toBeVisible();
@@ -84,7 +85,7 @@ test('roadmap modifications reach the provider with one and two tabs and explain
     await expect(review.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled({ timeout: 30_000 });
 
     const mirror = await page.context().newPage();
-    await mirror.goto('/');
+    await openOnlyProject(mirror);
     const mirrorReview = mirror.getByRole('region', { name: 'Roadmap per SQL' });
     await expect(mirrorReview.getByRole('strong').filter({ hasText: /^Join SQL$/ })).toBeVisible();
     await mirrorReview.getByLabel('Chiedi una modifica').fill('Aggiungi esercizi');

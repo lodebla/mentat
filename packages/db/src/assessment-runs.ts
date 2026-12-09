@@ -64,8 +64,11 @@ function sortedTargets(roadmap: ApprovedRoadmap, conceptId: string): ApprovedRoa
   return roadmap.targets.filter((target) => target.conceptId === conceptId).sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
 }
 
-/** The next target a run must observe: the rest of the current node first, then the next node to orient. */
-function nextTarget(run: RunRow, roadmap: ApprovedRoadmap, askedTargetIds: readonly string[]): ApprovedRoadmap['targets'][number] | null {
+/**
+ * The next target a run must observe: the rest of the current node first, then the next node to orient. A pretest climbs only past
+ * nodes whose targets were all passed in the run (`passedTargetIds`: evaluated `pass` outcomes only).
+ */
+function nextTarget(run: RunRow, roadmap: ApprovedRoadmap, askedTargetIds: readonly string[], passedTargetIds: readonly string[]): ApprovedRoadmap['targets'][number] | null {
   const asked = new Set(askedTargetIds);
   if (run.kind === 'test_out') return sortedTargets(roadmap, run.concept_id!).find((target) => !asked.has(target.id)) ?? null;
   const lastConcept = roadmap.targets.find((target) => target.id === askedTargetIds.at(-1))?.conceptId;
@@ -74,7 +77,7 @@ function nextTarget(run: RunRow, roadmap: ApprovedRoadmap, askedTargetIds: reado
   const oriented = roadmap.concepts
     .filter((concept) => sortedTargets(roadmap, concept.id).every((target) => asked.has(target.id)))
     .map(({ id }) => id);
-  const conceptId = selectPretestConcept(roadmap, oriented);
+  const conceptId = selectPretestConcept(roadmap, oriented, passedTargetIds);
   return conceptId ? sortedTargets(roadmap, conceptId).find((target) => !asked.has(target.id)) ?? null : null;
 }
 
@@ -87,7 +90,8 @@ async function readRunProgress(client: Queryable, run: RunRow) {
     ...preparations.filter((entry) => entry.status !== 'pending' && entry.status !== 'admitted').map(({ target_id }) => target_id)];
   if (preparing) asked.push(preparing.target_id);
   const answered = administrations.filter(({ answered }) => answered).length;
-  return { administrations, open, preparing, asked: [...new Set(asked)], answered };
+  const passed = administrations.filter(({ outcome }) => outcome === 'pass').map(({ target_id }) => target_id);
+  return { administrations, open, preparing, asked: [...new Set(asked)], answered, passed };
 }
 
 /** Per-target labels: a direct answer on the target wins, then the node's direct or inferred orientation. */
@@ -154,9 +158,11 @@ export async function readPretestView(client: Queryable, projectId: string, now:
     currentTargetId: null, preparing: false, conclusionReason: null, proposal: null, selectedConceptId: null, explainAgain: null };
   const progress = await readRunProgress(client, run);
   const last = run.status === 'running' ? progress.administrations.at(-1) ?? null : null;
-  const upcoming = run.status === 'running' && !progress.open && !progress.preparing ? nextTarget(run, roadmap.proposal, progress.asked) : null;
+  // A pretest that ends by itself (a wrong foundation, no node left, the limit) keeps its last question: the learner still reads its outcome.
+  const shown = last ?? (run.conclusion_reason !== 'stopped' ? progress.administrations.at(-1) ?? null : null);
+  const upcoming = run.status === 'running' && !progress.open && !progress.preparing ? nextTarget(run, roadmap.proposal, progress.asked, progress.passed) : null;
   return { ...base, status: run.status, runId: run.id, answered: progress.answered,
-    currentExerciseId: last?.id ?? null, currentTargetId: progress.preparing?.target_id ?? last?.target_id ?? null, preparing: Boolean(progress.preparing),
+    currentExerciseId: shown?.id ?? null, currentTargetId: progress.preparing?.target_id ?? last?.target_id ?? null, preparing: Boolean(progress.preparing),
     conclusionReason: run.conclusion_reason, proposal: run.proposal, selectedConceptId: run.selected_concept_id,
     explainAgain: upcoming ? await explainAgainOffer(client, projectId, upcoming, 2, now) : null };
 }
@@ -166,7 +172,7 @@ export async function readTestOutView(client: Queryable, projectId: string, now:
   const roadmap = await approvedRoadmap(client, projectId);
   if (!run || !roadmap) return null;
   const progress = await readRunProgress(client, run);
-  const upcoming = run.status === 'running' && !progress.open && !progress.preparing ? nextTarget(run, roadmap.proposal, progress.asked) : null;
+  const upcoming = run.status === 'running' && !progress.open && !progress.preparing ? nextTarget(run, roadmap.proposal, progress.asked, progress.passed) : null;
   const last = run.status === 'running' ? progress.administrations.at(-1) ?? null : null;
   return {
     runId: run.id, conceptId: run.concept_id, status: run.status, conclusionReason: run.conclusion_reason,
@@ -214,7 +220,7 @@ async function advance(scope: CommandScope, run: RunRow, eventType: string, stop
   }
   const asked = [...progress.asked];
   for (;;) {
-    const target = run.kind === 'pretest' && progress.answered >= pretestQuestionLimit ? null : nextTarget(run, roadmap.proposal, asked);
+    const target = run.kind === 'pretest' && progress.answered >= pretestQuestionLimit ? null : nextTarget(run, roadmap.proposal, asked, progress.passed);
     if (!target) {
       const reason = run.kind === 'pretest' && progress.answered >= pretestQuestionLimit ? 'limit' : 'exhausted';
       const seq = await conclude(scope.client, run, reason, scope.now, scope.commandId);
@@ -293,7 +299,7 @@ export async function requestTestOut(pool: Pool, input: { accountId: string; pro
   return runCommand(pool, { ...input, commandType: 'request_test_out', payload: { conceptId: input.conceptId, ...(input.next ? { next: true } : {}) } }, async (scope) => {
     const roadmap = await approvedRoadmap(scope.client, input.projectId);
     if (!roadmap || sortedTargets(roadmap.proposal, input.conceptId).length === 0) {
-      return { kind: 'conflict', conflictType: 'target_unavailable', factId: input.projectId, message: 'Scegli un nodo della roadmap approvata con almeno un target.' };
+      return { kind: 'conflict', conflictType: 'target_unavailable', factId: input.projectId, message: 'Scegli un nodo della roadmap approvata con almeno un obiettivo.' };
     }
     const running = await runningRun(scope.client, input.projectId);
     if (input.next) {
@@ -315,7 +321,7 @@ async function settleAssessmentRun(client: PoolClient, run: RunRow | undefined, 
   const roadmap = await approvedRoadmap(client, run.project_id);
   const progress = await readRunProgress(client, run);
   if (!roadmap || progress.open || progress.preparing) return;
-  const upcoming = run.kind === 'pretest' && progress.answered >= pretestQuestionLimit ? null : nextTarget(run, roadmap.proposal, progress.asked);
+  const upcoming = run.kind === 'pretest' && progress.answered >= pretestQuestionLimit ? null : nextTarget(run, roadmap.proposal, progress.asked, progress.passed);
   if (!upcoming) {
     await conclude(client, run, run.kind === 'pretest' && progress.answered >= pretestQuestionLimit ? 'limit' : 'exhausted', now, null);
   } else if (await explainAgainOffer(client, run.project_id, upcoming, run.kind === 'pretest' ? 2 : upcoming.requiredLevel, now)) {

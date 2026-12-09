@@ -1552,7 +1552,8 @@ export type AttachmentView = Static<typeof AttachmentViewSchema>;
 export const StartTutorRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   sessionId: UuidSchema,
-  expectedActivationVersion: Type.Integer({ minimum: 1 }),
+  // 0: a preparation conversation (TUTORPREP) retries and stops its turns before any node is opened.
+  expectedActivationVersion: Type.Integer({ minimum: 0 }),
 }, { additionalProperties: false });
 export type StartTutorRequest = Static<typeof StartTutorRequestSchema>;
 export const StopTutorRequestSchema = Type.Object({
@@ -1656,8 +1657,6 @@ export const StaticArtifactSchema = Type.Object({
   svg: Type.Optional(Type.String()),
   semanticSummary: Type.Optional(Type.String()),
   note: Type.String(),
-  /** A fallback that is not a failure: the learner must first read and acknowledge the generator's provider information. */
-  requires: Type.Optional(Type.Literal('provider_disclosure')),
   citations: Type.Optional(Type.Array(CodeCitationSchema)),
   /** Interactive charts: the sliders and menus that passed the checks. */
   controls: Type.Optional(Type.Array(ChartControlSchema)),
@@ -1777,6 +1776,16 @@ export const ConversationSchema = Type.Object({
   entries: Type.Array(ConversationEntrySchema),
 }, { additionalProperties: false });
 export type SendTutorMessageRequest = Static<typeof SendTutorMessageRequestSchema>;
+/**
+ * TUTORPREP: a message to the Tutor while the project is in preparation (roadmap not approved yet). It names no session: the first one
+ * opens the project's preparation conversation. The project's activation version is 0 until a node is first opened.
+ */
+export const SendPreparationMessageRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  expectedActivationVersion: Type.Integer({ minimum: 0 }),
+  text: Type.String({ minLength: 1, maxLength: 10000, pattern: '\\S' }),
+}, { additionalProperties: false });
+export type SendPreparationMessageRequest = Static<typeof SendPreparationMessageRequestSchema>;
 
 export const ProjectStateSchema = Type.Union([Type.Literal('creating'), Type.Literal('ready'), Type.Literal('failed')]);
 
@@ -1789,6 +1798,11 @@ export const ProjectSnapshotSchema = Type.Object(
     asOfSeq: Type.Integer({ minimum: 0 }),
     focus: ProjectSessionFocusSchema,
     conversation: Type.Optional(ConversationSchema),
+    /**
+     * TUTORPREP: the conversation with the Tutor written while the project was in preparation, once its first message opened it. Open
+     * until the roadmap is approved, then readable only.
+     */
+    preparation: Type.Optional(ConversationSchema),
     createdAt: IsoDateTimeSchema,
     updatedAt: IsoDateTimeSchema,
     repositorySource: Type.Union([RepositorySourceSchema, Type.Null()]),
@@ -1851,6 +1865,16 @@ export const TesterViewStateSchema = Type.Object(
 );
 export const SetTesterViewStateRequestSchema = Type.Object(
   { active: Type.Boolean() },
+  { additionalProperties: false },
+);
+/** How far the roadmap generation in progress has come (`GET /api/projects/:id/roadmap-progress`): what the waiting learner is told. */
+export const RoadmapProgressSchema = Type.Object(
+  {
+    elapsedSeconds: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
+    discarded: Type.Integer({ minimum: 0 }),
+    reads: Type.Integer({ minimum: 0 }),
+    issueCodes: Type.Array(Type.String()),
+  },
   { additionalProperties: false },
 );
 
@@ -2125,6 +2149,7 @@ export type ChangePasswordRequest = Static<typeof ChangePasswordRequestSchema>;
 export type AdminAccountUpdateRequest = Static<typeof AdminAccountUpdateRequestSchema>;
 export type TesterViewState = Static<typeof TesterViewStateSchema>;
 export type SetTesterViewStateRequest = Static<typeof SetTesterViewStateRequestSchema>;
+export type RoadmapProgress = Static<typeof RoadmapProgressSchema>;
 export type ErrorResponse = Static<typeof ErrorResponseSchema>;
 export type PublicAuthConfiguration = Static<typeof PublicAuthConfigurationSchema>;
 export type InstanceOrigin = Static<typeof InstanceOriginSchema>;

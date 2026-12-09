@@ -144,12 +144,12 @@ export async function startQuickReview(
     // V07: on the day of a return the quick session starts where the return's plan does, one recall per concept.
     const { items: queue } = await readReviewQueue(client, input.accountId, input.now, 'any', true);
     const picked = selectQuickReview(queue);
-    if (!queue.some((item) => item.projectId === input.projectId)) return noEligibleReview(scope, 'Per questo progetto non c’è nessuna review da fare ora: nessuna prova è stata creata.');
-    if (!picked) return noEligibleReview(scope, 'La prima review in coda richiede più di due minuti: la sessione lampo non parte e nessuna prova è stata creata.');
+    if (!queue.some((item) => item.projectId === input.projectId)) return noEligibleReview(scope, 'Per questo progetto non c’è nessun ripasso da fare ora: nessuna prova è stata creata.');
+    if (!picked) return noEligibleReview(scope, 'Il primo ripasso in coda richiede più di due minuti: la sessione lampo non parte e nessuna prova è stata creata.');
     if (picked.projectId !== input.projectId) return noEligibleReview(scope, 'La sessione lampo parte dal progetto in cima al piano: per questo progetto non parte nulla e nessuna prova è stata creata.');
     return openOfferedSession(scope, {
       mode: 'quick', selection: picked, budgetSeconds: QUICK_REVIEW_SECONDS, parent: null, dontKnowExerciseId: input.dontKnowExerciseId, settings: input.settings,
-      unavailable: 'Nessuna review idonea entra nei due minuti: nessuna prova è stata creata.',
+      unavailable: 'Nessun ripasso idoneo entra nei due minuti: nessuna prova è stata creata.',
     });
   });
 }
@@ -185,7 +185,7 @@ export async function continueReview(
     if (!picked) return noEligibleReview(scope, 'Per questo progetto non c’è altro da ripassare ora: nessuna prova è stata creata.');
     return openOfferedSession(scope, {
       mode: 'voluntary', selection: picked, budgetSeconds, parent, dontKnowExerciseId: input.dontKnowExerciseId, settings: input.settings,
-      unavailable: 'Nessuna review idonea è pronta ora: nessuna prova è stata creata.',
+      unavailable: 'Nessun ripasso idoneo è pronto ora: nessuna prova è stata creata.',
     });
   });
 }

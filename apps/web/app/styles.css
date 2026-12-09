@@ -544,7 +544,8 @@ dialog.palette::backdrop { background: light-dark(rgb(15 18 23 / 0.28), rgb(0 0 
 .palette-foot { margin: 0; max-width: none; display: flex; align-items: center; gap: 0.3rem; padding: 0.5rem 1rem; border-top: 1px solid var(--border); background: var(--surface-2); font-size: 0.75rem; color: var(--muted); }
 @media (max-width: 700px) { .palette-foot, .palette-esc { display: none; } dialog.palette { inset-block-start: 1rem; } }
 @media (max-width: 860px), (pointer: coarse) { .nav-search-kbd { display: none; } }
-.nav-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+/* One column that may shrink: a long title ends in «…» inside the sidebar instead of widening its row. */
+.nav-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .nav-list li { margin: 0; }
 .nav-row {
   display: flex;
@@ -574,6 +575,8 @@ dialog.palette::backdrop { background: light-dark(rgb(15 18 23 / 0.28), rgb(0 0 
 .status-dot[data-status="ready"] { background: var(--success); }
 .status-dot[data-status="creating"] { background: var(--warning); animation: pulse 1.4s ease-in-out infinite; }
 .status-dot[data-status="failed"] { background: var(--danger); }
+/* In the menu «ready» only means that the project exists: green there read as «ready to study» beside «In preparazione» on the page. */
+.nav-row .status-dot[data-status="ready"] { background: var(--border-strong); }
 @keyframes pulse { 50% { opacity: 0.35; } }
 
 .scrim { display: none; }

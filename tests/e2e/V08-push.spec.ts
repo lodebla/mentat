@@ -32,7 +32,7 @@ test('asks for the push permission on request, states a refusal, and offers push
   await expect.poll(preferences).toMatchObject({ availableChannels: [], push: { permission: 'default', subscribed: false } });
   await page.goto('/account');
   await page.getByRole('tab', { name: 'Promemoria e piano' }).click();
-  const reminder = page.getByRole('region', { name: 'Promemoria delle review' });
+  const reminder = page.getByRole('region', { name: 'Promemoria del ripasso' });
   const pushControl = reminder.getByRole('group', { name: 'Notifiche push' });
 
   // The learner refuses the prompt: stated, and nothing usable is stored.

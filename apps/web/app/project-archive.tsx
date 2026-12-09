@@ -125,8 +125,8 @@ function ArchivedProjectView({ snapshot }: { snapshot: ProjectSnapshot }) {
           <ul className="archive-view-list">{proposal.archivedConcepts!.map((entry) => <li key={entry.concept.id}>{entry.concept.title}</li>)}</ul>
         </>}
       </section>}
-      {patch && <section aria-label="Patch archiviata">
-        <h4>Ultima patch</h4>
+      {patch && <section aria-label="Modifica della roadmap archiviata">
+        <h4>Ultima modifica della roadmap</h4>
         <p>{patch.request} — {patch.status === 'applied' ? 'applicata' : patch.status === 'proposed' ? 'proposta, non confermata' : patch.status === 'failed' ? 'non riuscita' : 'interrotta dall’archiviazione'}</p>
       </section>}
     </div>

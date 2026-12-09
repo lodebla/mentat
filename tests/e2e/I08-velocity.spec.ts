@@ -70,8 +70,8 @@ test('learning speed keeps the target «in corso» with its real attempts, label
 
     // Before any attempt: the first target is «in corso», not started, and there is no median.
     const reading = page.getByRole('region', { name: 'Lettura personale per SQL lettura' });
-    await expect(reading.getByRole('list', { name: 'Target in corso' }).getByText('Target t1 (concetto joins, revisione 1, livello richiesto 2): in corso, non ancora iniziato, 0 tentativi reali.')).toBeVisible();
-    await expect(reading.getByTestId('velocity-median')).toContainText('Mediane non valutabili: nessun target appreso lungo il percorso con tentativi osservati. Numerosità: 0.');
+    await expect(reading.getByRole('list', { name: 'Obiettivi in corso' }).getByText('Obiettivo t1 (nodo joins, revisione 1, livello richiesto 2): in corso, da iniziare, 0 tentativi reali.')).toBeVisible();
+    await expect(reading.getByTestId('velocity-median')).toContainText('Mediane non valutabili: nessun obiettivo appreso lungo la roadmap con tentativi osservati. Numerosità: 0.');
     await expect(reading.getByTestId('velocity-time-label')).toContainText('Tempo di calendario');
     await expect(reading.getByTestId('velocity-time-label')).toContainText('Non è tempo di studio attivo');
     await expect(reading.getByTestId('velocity-perimeter')).toContainText('Confrontabile direttamente.');
@@ -86,10 +86,10 @@ test('learning speed keeps the target «in corso» with its real attempts, label
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('difficulty_pending');
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     // An L1 pass on a target that needs L2 is a real attempt of a target not learned yet: still «in corso», now with one attempt, still no median.
-    const inProgress = reading.getByRole('list', { name: 'Target in corso' });
-    await expect(inProgress.getByText(/Target t1 \(concetto joins, revisione 1, livello richiesto 2\): in corso, 1 tentativo reale, il primo il .*, .* di calendario trascorsi\./)).toBeVisible();
+    const inProgress = reading.getByRole('list', { name: 'Obiettivi in corso' });
+    await expect(inProgress.getByText(/Obiettivo t1 \(nodo joins, revisione 1, livello richiesto 2\): in corso, 1 tentativo reale, il primo il .*, .* di calendario trascorsi\./)).toBeVisible();
     await expect(reading.getByTestId('velocity-median')).toContainText('Mediane non valutabili');
-    await expect(reading.getByRole('list', { name: 'Apprendimenti per settimana' }).getByText(/: 0 target e 0 concetti appresi per la prima volta\./).first()).toBeVisible();
+    await expect(reading.getByRole('list', { name: 'Apprendimenti per settimana' }).getByText(/: 0 obiettivi e 0 nodi appresi per la prima volta\./).first()).toBeVisible();
 
     // The second presentation shows the weeks as a table.
     await reading.getByLabel('In tabella').check();

@@ -3,7 +3,7 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
-import { openTab } from '../../packages/testing/src/browser';
+import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { administeredExerciseId } from '../../packages/testing/src/exercises';
 test.describe.configure({ mode: 'serial' });
@@ -40,10 +40,10 @@ test.beforeAll(async ({ baseURL }) => {
       else if (input.model === 'tutor') { name = 'explain'; output = { conceptId: 'joins', intent: 'Rispondere', presentation: { message: 'Partiamo da qui.' } }; }
       else if (input.model === 'solver') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
       else if (input.model === 'generator') {
-        const preparation = JSON.parse(text) as { targetId: string; level: number; draft?: object };
+        const preparation = JSON.parse(text) as { targetId: string; level: number; difficultyBand?: string; draft?: object };
         name = names.find((tool) => tool === 'submit_exercise_draft' || tool === 'submit_exercise_decision')!;
         generated += 1;
-        const common = { itemId: `r13-${preparation.targetId}-${preparation.level}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: 'intermediate',
+        const common = { itemId: `r13-${preparation.targetId}-${preparation.level}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: preparation.difficultyBand ?? 'intermediate',
           level: preparation.level, estimatedDurationSeconds: 45, version: 1, status: 'draft' };
         output = name === 'submit_exercise_decision'
           ? { decision: 'keep', rationale: 'Esercizio determinabile.', unresolvedSubstantialIssue: false, item: preparation.draft }
@@ -94,7 +94,7 @@ test.afterAll(async () => {
 test.beforeEach(async ({ page, baseURL }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
-  await page.goto('/');
+  await openOnlyProject(page);
 });
 
 const snapshot = () => client.getProject(projectId);
@@ -102,8 +102,8 @@ const activeNode = async () => {
   const focus = (await snapshot()).focus;
   return focus.sessions.find((session) => session.sessionId === focus.activeSessionId)?.nodeId ?? null;
 };
-const screenOf = (page: Page) => page.getByRole('dialog', { name: 'Vista del percorso' });
-const nodeList = (page: Page) => page.getByRole('list', { name: 'Nodi del percorso' });
+const screenOf = (page: Page) => page.getByRole('dialog', { name: 'Vista della roadmap' });
+const nodeList = (page: Page) => page.getByRole('list', { name: 'Nodi della roadmap' });
 
 test('il pretest interrotto propone un nodo di partenza', async () => {
   await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
@@ -139,15 +139,15 @@ test('«Parti da qui» apre lo studio sul nodo proposto quando lo conferma il fl
   expect(focus.activationVersion).toBe(1);
   expect(focus.sessions).toHaveLength(1);
   sessions[start] = focus.activeSessionId!;
-  await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await screen.getByRole('button', { name: 'Roadmap', exact: true }).click();
   await openTab(page, 'Sessioni');
-  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo ${start}.`);
+  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo «${titles[start]}».`);
 });
 
-test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilità, aprono subito lo studio e riprendono la sessione sospesa', async ({ page }) => {
+test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilità, aprono subito lo studio e riprendono la sessione in pausa', async ({ page }) => {
   const screen = screenOf(page);
   // «Finestre» waits for «Query»: the detail offers only «Prosegui comunque», which opens it without touching the prerequisite.
-  await nodeList(page).getByRole('button', { name: 'Finestre: non ancora raccomandato' }).click();
+  await nodeList(page).getByRole('button', { name: 'Finestre: più avanti' }).click();
   await expect(screen.getByRole('button', { name: 'Studia questo nodo' })).toHaveCount(0);
   await screen.getByRole('button', { name: 'Prosegui comunque' }).click();
   await expect.poll(activeNode).toBe('windows');
@@ -157,11 +157,11 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   sessions.windows = opened.focus.activeSessionId!;
   // One click: the study view opens on the confirmed node and keeps the outcome of the change readable.
   await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Finestre');
-  await expect(screen.getByRole('status').filter({ hasText: 'sospesa' })).toHaveText(`Sessione su ${titles[start]} sospesa: la ritrovi dal suo nodo.`);
-  await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await expect(screen.getByRole('status').filter({ hasText: 'in pausa' })).toHaveText(`Sessione su ${titles[start]} in pausa: la ritrovi dal suo nodo.`);
+  await screen.getByRole('button', { name: 'Roadmap', exact: true }).click();
   await openTab(page, 'Sessioni');
-  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText('Sessione attiva sul nodo windows.');
-  await openTab(page, 'Percorso');
+  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText('Sessione attiva sul nodo «Finestre».');
+  await openTab(page, 'Roadmap');
 
   await nodeList(page).getByRole('button', { name: `${titles[other]}: disponibile` }).click();
   await expect(screen.getByRole('button', { name: 'Prosegui comunque' })).toHaveCount(0);
@@ -169,8 +169,8 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   await expect.poll(activeNode).toBe(other);
   sessions[other] = (await snapshot()).focus.activeSessionId!;
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[other]}`);
-  await expect(screen.getByRole('status').filter({ hasText: 'sospesa' })).toHaveText('Sessione su Finestre sospesa: la ritrovi dal suo nodo.');
-  await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await expect(screen.getByRole('status').filter({ hasText: 'in pausa' })).toHaveText('Sessione su Finestre in pausa: la ritrovi dal suo nodo.');
+  await screen.getByRole('button', { name: 'Roadmap', exact: true }).click();
 
   // The suspended session of the proposed node is resumed, not duplicated, and its study view opens at once.
   await nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile` }).click();
@@ -210,24 +210,25 @@ test('«Prossimo nodo» con la prova aperta: «Non lo so» al cambio e segno dis
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 30_000 }).toBe('evaluated');
   await expect.poll(async () => (await snapshot()).focus.sessions.find((session) => session.sessionId === sessions[start])?.outcomesToSee).toEqual([exerciseId]);
   expect((await snapshot()).focus.activeSessionId).toBe(sessions[other]);
+  await screen.getByRole('button', { name: 'Esercizi', exact: true }).click();
   const mini = screen.getByRole('region', { name: 'Mappa ridotta' });
   await expect(mini.getByRole('button', { name: new RegExp(`^${titles[start]}\\..*1 esito da vedere`) })).toBeVisible();
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[other]}`);
-  await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await screen.getByRole('button', { name: 'Roadmap', exact: true }).click();
   await expect(nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` })).toBeVisible();
 });
 
 test('dopo il ricaricamento lo snapshot mostra lo stesso nodo attivo e il segno sparisce alla ripresa', async ({ page }) => {
   const screen = screenOf(page);
   await openTab(page, 'Sessioni');
-  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo ${other}.`);
-  await openTab(page, 'Percorso');
+  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo «${titles[other]}».`);
+  await openTab(page, 'Roadmap');
   await expect(nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` })).toBeVisible();
   await nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` }).click();
   await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
   await expect.poll(async () => (await snapshot()).focus.activeSessionId).toBe(sessions[start]);
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[start]}`);
-  await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await screen.getByRole('button', { name: 'Roadmap', exact: true }).click();
   await expect(nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile`, exact: true })).toBeVisible();
 });
 
@@ -251,7 +252,7 @@ test('dopo «Torna all’esercizio» la richiesta di aprire lo studio cade: un c
   await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: other, sessionId: sessions[other]!, dontKnowExerciseId: openId });
   await expect.poll(activeNode).toBe(other);
   await openTab(page, 'Sessioni');
-  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo ${other}.`);
-  await openTab(page, 'Percorso');
+  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo «${titles[other]}».`);
+  await openTab(page, 'Roadmap');
   await expect(screen).toHaveCount(0);
 });

@@ -2,6 +2,7 @@
 
 import { useRef, useState, type KeyboardEvent } from 'react';
 import type { RephraseChoice } from '@mentat/contract';
+import { InlineMarkdown } from './tutor-markdown';
 
 const CHOICES: readonly { choice: RephraseChoice; label: string }[] = [
   { choice: 'shorter', label: 'più breve' },
@@ -38,5 +39,5 @@ export function RephraseControl({ entryId, latest, onChoose }: { entryId: string
 export function RephrasedFrom({ original }: { original: string | undefined }) {
   if (original === undefined) return <p><small>Riformulazione di un messaggio precedente</small></p>;
   const excerpt = original.length > 80 ? `${original.slice(0, 80).trimEnd()}…` : original;
-  return <p><small>Riformulazione di: «{excerpt}»</small></p>;
+  return <p><small>Riformulazione di: «<InlineMarkdown text={excerpt} />»</small></p>;
 }

@@ -12,8 +12,8 @@ const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 function archiveNotice(input: { readonly hasRepositoryCopy: boolean; readonly pendingWork: number }): string {
   return [
     'Archivia toglie il progetto dalle viste attive, senza cancellare nulla.',
-    `Restano conservati e consultabili nell’area «Progetti archiviati»: roadmap, patch, nodi archiviati, storico e risposte${input.hasRepositoryCopy ? ', insieme alla copia del repository' : ''}.`,
-    'Il progetto non riceve più nuove attività ordinarie: niente generazioni, patch, pretest, esercizi o sessioni di studio.',
+    `Restano conservati e consultabili nell’area «Progetti archiviati»: roadmap, modifiche della roadmap, nodi archiviati, storico e risposte${input.hasRepositoryCopy ? ', insieme alla copia del repository' : ''}.`,
+    'Il progetto non riceve più nuove attività ordinarie: niente generazioni, modifiche della roadmap, pretest, esercizi o sessioni di studio.',
     'Le sue fonti e il suo storico non entrano più nelle proposte, nelle letture e nelle ricerche degli altri progetti, senza altre conferme.',
     ...(input.pendingWork > 0 ? [`I lavori ancora in corso (${input.pendingWork}) non produrranno risultati.`] : []),
     'Scollegare una credenziale, escludere la fonte dalle ricerche e cancellare definitivamente sono azioni distinte.',

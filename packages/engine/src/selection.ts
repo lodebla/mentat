@@ -57,8 +57,10 @@ export interface ExerciseSelectionInput {
   readonly targetNeedsEvidence: boolean;
   /** Preparations the caller cannot queue (the last one for the combination ended in `hold` or failed). */
   readonly blockedPreparations: { readonly interactive: boolean; readonly bands: readonly ExerciseDifficultyBand[] };
-  /** The time left in a review session: an item estimated longer never fits, so a review never overruns in secret. */
+  /** The time left in a review session, or the length of a pretest question: an item estimated longer never fits, so a review never overruns in secret. */
   readonly maxDurationSeconds?: number;
+  /** A pretest question: a target with no valid trial starts from the easy band instead of the intermediate one. */
+  readonly pretest?: boolean;
 }
 
 export type ExerciseSelectionNote =
@@ -82,6 +84,7 @@ export type SelectionAvailability =
 
 export type SelectionRule =
   | 'initial_intermediate'
+  | 'initial_easy_pretest'
   | 'learner_more_challenge'
   | 'learner_consolidate'
   | 'learner_less_load'
@@ -310,8 +313,8 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     ruleApplied = 'persistent_error_after_help_keeps_band';
     notes.push('persistent_error_cleared_by_help');
   } else if (!latest) {
-    requestedBand = 'intermediate';
-    ruleApplied = 'initial_intermediate';
+    requestedBand = input.pretest ? 'easy' : 'intermediate';
+    ruleApplied = input.pretest ? 'initial_easy_pretest' : 'initial_intermediate';
   } else if (latest.verdict === 'pass' && latest.perceivedDifficulty === 'easy') {
     requestedBand = shiftBand(baseBand, 1);
     ruleApplied = 'easy_pass_increases_band';

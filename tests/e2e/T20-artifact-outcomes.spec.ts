@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
 import type { StaticArtifact } from '../../packages/contract/src/index';
@@ -103,7 +104,7 @@ test('Segnala un diagramma e sostituisce automaticamente un grafico che non può
       return parse(value, reviver);
     };
   }, chart.source);
-  await page.goto(environment.baseUrl!);
+  await openOnlyProject(page, environment.baseUrl!);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   const chat = page.getByRole('region', { name: 'Conversazione di studio' });
   await expect(chat.getByRole('img', { name: diagram.semanticSummary })).toBeVisible();

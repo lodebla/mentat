@@ -44,7 +44,7 @@ test('saves the browser time zone at first access and lets the learner change it
   expect(await timeZone()).toEqual({ timeZone: 'Asia/Tokyo' });
 
   await page.getByRole('tab', { name: 'Promemoria e piano' }).click();
-  await expect(page.getByRole('region', { name: 'Promemoria delle review' }).getByText('L’ora segue il fuso orario del profilo: Asia/Tokyo.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Promemoria del ripasso' }).getByText('L’ora segue il fuso orario del profilo: Asia/Tokyo.')).toBeVisible();
 
   // Two learners without a zone, whose browser's request never answers, or fails: the page waits at most 2 s, then loads the plan in
   // UTC; the zone stays unset and is sent again at the next access.

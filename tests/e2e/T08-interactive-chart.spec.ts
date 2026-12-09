@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 
 test('moves a slider and a menu with the keyboard, recomputes the chart in the browser without calling the model, and restores the values after a reload', async ({ page }, testInfo) => {
   let performanceId = '';
@@ -76,19 +77,19 @@ test('moves a slider and a menu with the keyboard, recomputes the chart in the b
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
     await page.getByTestId('create-project').click();
-    const editor = page.getByRole('region', { name: 'Prestazioni target per Grafici' });
-    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-    const input = editor.getByLabel('Prestazione 1');
+    const editor = page.getByRole('region', { name: 'Competenze per Grafici' });
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    const input = editor.getByLabel('Competenza 1');
     performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
     await input.fill('Risultato');
-    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
     const review = page.getByRole('region', { name: 'Roadmap per Grafici' });
-    await review.getByRole('button', { name: 'Genera roadmap' }).click();
+    await review.getByRole('button', { name: 'Crea la roadmap' }).click();
     await expect(review.getByRole('strong').filter({ hasText: 'Alfa' })).toBeVisible();
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Vista del percorso' });
+    const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
     const activation = page.waitForResponse((response) => response.url().endsWith('/commands/activate_session'));
     await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
     expect((await activation).status()).toBe(200);
@@ -142,8 +143,7 @@ test('moves a slider and a menu with the keyboard, recomputes the chart in the b
     await page.screenshot({ path: testInfo.outputPath('T08-desktop.png'), fullPage: true });
 
     // The values come back from the latest ArtifactEvent after a reload, without new calls to the generator.
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     const reloaded = page.getByRole('region', { name: 'Conversazione di studio' }).getByRole('figure', { name: chart.semanticSummary });
     await expect(reloaded.getByRole('slider', { name: /^carico/ })).toHaveValue('5');
     await expect(reloaded.getByRole('combobox', { name: 'modo' })).toHaveValue('1');

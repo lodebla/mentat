@@ -127,7 +127,7 @@ function PushChannelControl({ client, push, onChange }: {
 }
 
 /**
- * V06, «Promemoria delle review»: off by default; the learner opts in explicitly, chooses the hour and one available channel, and can
+ * V06, «Promemoria del ripasso»: off by default; the learner opts in explicitly, chooses the hour and one available channel, and can
  * turn it off. The hour is read in the learner's time zone (the browser's, UTC when unknown). Never a count, score or streak.
  */
 export function ReminderSettings({ client }: { client: MentatClient }) {
@@ -179,10 +179,10 @@ export function ReminderSettings({ client }: { client: MentatClient }) {
     }
   }
 
-  const description = 'Facoltativo: al massimo una volta al giorno, solo con review in scadenza, sul canale che scegli. Riceverlo non conta come studio.';
+  const description = 'Facoltativo: al massimo una volta al giorno, solo con ripassi in scadenza, sul canale che scegli. Riceverlo non conta come studio.';
   if (!preferences) {
     return (
-      <Card title="Promemoria delle review" label="Promemoria delle review" description={description}>
+      <Card title="Promemoria del ripasso" label="Promemoria del ripasso" description={description}>
         {notice ? <Feedback notice={notice} /> : <p role="status" className="muted">Caricamento…</p>}
       </Card>
     );
@@ -192,7 +192,7 @@ export function ReminderSettings({ client }: { client: MentatClient }) {
     ? <Badge tone="success" dot>Attivo alle {preferences.localTime} · {channelLabels[preferences.channel].toLowerCase()}</Badge>
     : <Badge>Disattivato</Badge>;
   return (
-    <Card title="Promemoria delle review" label="Promemoria delle review" description={description} actions={saved}>
+    <Card title="Promemoria del ripasso" label="Promemoria del ripasso" description={description} actions={saved}>
       {available.length === 0 && (
         <Callout tone="neutral">
           <p>Nessun canale disponibile: l’istanza non ha un servizio email o push configurato per il tuo account. Lo studio funziona comunque.</p>

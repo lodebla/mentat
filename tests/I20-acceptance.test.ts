@@ -256,9 +256,11 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       await ada.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Proponimi una prova' });
       await expect.poll(async () => (await ada.client.getProject(projectId)).exercises?.length ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
       const exerciseId = (await ada.client.getProject(projectId)).exercises![0]!.exerciseId;
-      // The study opens from «Oggi» itself (no hash: the screen comes from the open study, not from the address), with its «Apri
-      // conversazione», by keyboard. The proposed exercise awaits the answer, so the conversation shows its answer field, not «Messaggio al
+      // From «Oggi» the project opens from its row in «I tuoi progetti», then the study from «Apri conversazione»: both by keyboard.
+      // The proposed exercise awaits the answer, so the conversation shows its answer field, not «Messaggio al
       // Tutor» (hidden while an exercise blocks). Ada's first study session asks the «se… allora» plan once (V10): «Non ora», by keyboard.
+      await tabTo(page, `home-project-${projectId}`);
+      await page.keyboard.press('Enter');
       await tabTo(page, `roadmap-open-conversation-${projectId}`);
       await page.keyboard.press('Enter');
       await expect.poll(() => page.getByTestId('exercise-open-answer').isVisible(), { timeout: 60_000 }).toBe(true);
@@ -343,11 +345,8 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       await page.route('**/api/events?**', (route) => route.abort());
       await context.setOffline(false);
       // Neither offline emulation nor a route closes the stream already open (I20 run 7: `session_switched` still arrived and the composer
-      // turned read-only): the page is loaded again behind the route, so its stream never connects; the study reopens by keyboard.
+      // turned read-only): the page is loaded again behind the route, so its stream never connects; the address is the study's, which reopens.
       await page.reload();
-      await expect.poll(() => page.getByTestId(`roadmap-open-conversation-${projectId}`).isVisible(), { timeout: 60_000 }).toBe(true);
-      await tabTo(page, `roadmap-open-conversation-${projectId}`);
-      await page.keyboard.press('Enter');
       await expect.poll(() => page.getByLabel('Messaggio al Tutor').isEnabled(), { timeout: 60_000 }).toBe(true);
       const version = (await ada.client.getProject(projectId)).focus.activationVersion;
       await ada.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'subquery' });

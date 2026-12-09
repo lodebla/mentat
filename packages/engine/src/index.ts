@@ -8,6 +8,8 @@ export { composeReviewPlan, conceptPrerequisites, DEFAULT_REVIEW_DURATION_MINUTE
 export type { ComposedReviewPlan, ComposeReviewPlanInput, DistributedReview, DistributeReentryReviewsInput, ReentryDistribution, ReentryDistributionDay, ReentryDistributionOnDay, ReentrySampleOutcome, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason, ReviewReentryOrder, ReviewSampleWithoutItem, ReviewSelection } from './review-plan';
 export { reviewConversationScope } from './review-conversation';
 export type { PrerequisiteToRevisit, ReviewConversationInput, ReviewConversationScope } from './review-conversation';
+export { preparationContext } from './preparation-context';
+export type { PreparationContext, PreparationProjectFacts } from './preparation-context';
 export { calculateReturnPlan, classifyPause, RETURN_PLAN_VERSION } from './pause';
 export type {
   CalculateReturnPlanInput,
@@ -126,7 +128,7 @@ export type {
   RoadmapValidationOptions,
   RoadmapValidationResult,
 } from './roadmap';
-export { classifyPretest, selectPretestConcept } from './pretest';
+export { classifyPretest, PRETEST_MAX_DURATION_SECONDS, selectPretestConcept } from './pretest';
 export type { ClassifyPretestInput, PretestResponseObservation } from './pretest';
 export {
   CLOSED_SCORER_VERSION,

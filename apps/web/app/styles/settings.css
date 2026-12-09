@@ -87,7 +87,7 @@ fieldset:disabled .choice-option { opacity: 0.7; }
 
 .return-plan-current { font-weight: 540; color: var(--fg-strong); }
 .return-plan-settings form { margin: 0.5rem 0 0; }
-/* «Quando [___], faccio le review» as one sentence with the field in the middle; the label stays for assistive tech. */
+/* «Quando [___], faccio il ripasso» as one sentence with the field in the middle; the label stays for assistive tech. */
 .return-plan-settings form > p:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.45rem; margin: 0; justify-self: stretch; color: var(--fg-strong); }
 .return-plan-settings form > p:first-child > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .return-plan-settings form > p:first-child > br { display: none; }

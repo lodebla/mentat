@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const answer = 'Conserva le righe di sinistra anche senza corrispondenza, usando NULL a destra.';
@@ -76,8 +77,7 @@ test('an L3 open answer gets a reviewer outcome, with original text and didactic
       const result = await fetch('/api/models/configurations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: role, endpointCredentialId: credentialId, apiKeyCredentialId: null, parameters: {} }) });
       statuses.push(result.status);
     }
-    const disclosures: { role: string; disclosureId: string }[] = await (await fetch('/api/account/provider-disclosures')).json();
-    for (const disclosure of disclosures) await fetch('/api/account/provider-disclosures', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: disclosure.role, disclosureId: disclosure.disclosureId }) });
+    // Nobody confirms the providers' information here: an open answer goes to the reviewer at once.
     return statuses;
   }, endpoint);
   expect(configured).toEqual([201, 201, 201, 201, 201]);
@@ -96,8 +96,7 @@ test('an L3 open answer gets a reviewer outcome, with original text and didactic
     const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
     return preparations.some((entry) => entry.status === 'admitted' && entry.itemId === item.itemId) ? 'admitted' : JSON.stringify(preparations.map(({ status, level, failure }) => ({ status, level, failure })));
   }, { timeout: 30_000 }).toBe('admitted');
-  await page.reload();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   await expect(page.getByText('Ragioniamo sulle join.')).toBeVisible();
   await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 3 });
   const panel = page.getByTestId('exercise-panel');
@@ -113,7 +112,13 @@ test('an L3 open answer gets a reviewer outcome, with original text and didactic
   await expect(panel.getByRole('heading', { name: 'Corretta', exact: true })).toBeFocused();
   await expect(panel.getByText(`La tua risposta: ${answer}`, { exact: true })).toBeVisible();
   await expect(panel.getByText(/Soluzione:/)).toHaveCount(0);
-  await expect(panel.getByText(item.evaluation.criteria[0]!.text, { exact: true })).toHaveCount(0);
+  // The outcome says why: each criterion, met or not, with the words of the answer that meet it; the reference answer on request.
+  const criteria = panel.getByRole('list', { name: 'Criteri di valutazione' });
+  await expect(criteria.getByRole('listitem')).toHaveCount(2);
+  await expect(panel.getByTestId('exercise-criterion-c1')).toContainText('Soddisfatto: Conserva le righe di sinistra');
+  await expect(panel.getByTestId('exercise-criterion-c2')).toContainText('Nella tua risposta: «senza corrispondenza, usando NULL a destra»');
+  await panel.getByText('Risposta di riferimento', { exact: true }).click();
+  await expect(panel.getByText(item.referenceAnswer, { exact: true })).toBeVisible();
   expect(reviewerCalls).toBe(1);
   await page.getByLabel('Messaggio al Tutor').fill('Commenta la mia risposta.');
   await page.getByRole('button', { name: 'Invia', exact: true }).click();

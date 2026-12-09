@@ -2,10 +2,9 @@
 
 import { useState } from 'react';
 import { Icon, type IconName } from './icons';
+import { THEME_COOKIE } from './theme';
 
 export type ThemeChoice = 'system' | 'light' | 'dark';
-
-export const THEME_COOKIE = 'mentat-theme';
 
 const CHOICES: readonly { value: ThemeChoice; label: string; icon: IconName }[] = [
   { value: 'system', label: 'Tema del sistema', icon: 'monitor' },

@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { openTab } from '../../packages/testing/src/browser';
+import { openTab, reloadConversation } from '../../packages/testing/src/browser';
 
 const answer = 'Conserva le righe di sinistra anche senza corrispondenza, usando NULL a destra.';
 const item = {
@@ -106,8 +106,7 @@ test('a failed evaluation is not a grade, stays reachable from three places and 
     const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
     return preparations.some((entry) => entry.status === 'admitted' && entry.itemId === item.itemId) ? 'admitted' : JSON.stringify(preparations.map(({ status, level, failure }) => ({ status, level, failure })));
   }, { timeout: 30_000 }).toBe('admitted');
-  await page.reload();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   await expect(page.getByText('Ragioniamo sulle join.')).toBeVisible();
   const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 3 });
   const exerciseId = refs.exerciseId!;
@@ -130,18 +129,18 @@ test('a failed evaluation is not a grade, stays reachable from three places and 
   expect(tutorRequests.at(-1)).not.toContain('criterionVerdicts');
 
   // Session history, the «valutazioni da riprendere» card and the node detail open the same administration.
-  await page.getByRole('button', { name: 'Indietro al progetto' }).click();
+  await page.getByRole('button', { name: 'Roadmap', exact: true }).click();
   const resumed = page.getByRole('dialog').getByTestId('exercise-panel');
   await expect(page.getByRole('heading', { name: '1 valutazione da riprendere' })).toBeVisible();
   await page.getByTestId('evaluations-to-resume').getByTestId(`resume-evaluation-${exerciseId}`).click();
   await expect(resumed).toHaveAttribute('data-exercise-id', exerciseId);
   await page.getByRole('dialog').getByRole('button', { name: 'Indietro' }).click();
-  // The session history lives in «Sessioni»; resuming from it opens the administration back in «Percorso».
+  // The session history lives in «Sessioni»; resuming from it opens the administration back in «Roadmap».
   await openTab(page, 'Sessioni');
   await page.getByTestId(`session-resume-evaluation-${exerciseId}`).click();
   await expect(resumed).toHaveAttribute('data-exercise-id', exerciseId);
   await page.getByRole('dialog').getByRole('button', { name: 'Indietro' }).click();
-  await page.getByRole('list', { name: 'Nodi del percorso' }).getByRole('button', { name: /^Join/ }).click();
+  await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: /^Join/ }).click();
   await page.getByRole('dialog').getByTestId(`resume-evaluation-${exerciseId}`).click();
   await expect(resumed).toHaveAttribute('data-exercise-id', exerciseId);
 

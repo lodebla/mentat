@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test, type Locator } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 
 // V10: at the first study session the «se… allora» box asks once when the learner will review, and the Tutor's first turn waits for the
 // choice. An example fills the field without saving it; «Salva» keeps the plan and lets the Tutor start; «Oggi» shows it in one line
@@ -76,14 +77,14 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
   await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
   await page.getByTestId('create-project').click();
-  const editor = page.getByRole('region', { name: 'Prestazioni target per Piano' });
-  await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-  const performance = editor.getByLabel('Prestazione 1');
+  const editor = page.getByRole('region', { name: 'Competenze per Piano' });
+  await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+  const performance = editor.getByLabel('Competenza 1');
   performanceId = (await performance.getAttribute('data-testid'))!.replace('performance-statement-', '');
   await performance.fill('Risultato');
-  await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+  await editor.getByRole('button', { name: 'Conferma competenze' }).click();
   const review = page.getByRole('region', { name: 'Roadmap per Piano' });
-  await review.getByRole('button', { name: 'Genera roadmap' }).click();
+  await review.getByRole('button', { name: 'Crea la roadmap' }).click();
   await expect(review.getByRole('strong').filter({ hasText: 'Alfa' })).toBeVisible();
   await review.getByRole('button', { name: 'Approva roadmap' }).click();
   await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
@@ -95,13 +96,13 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   const tutorStarts: string[] = [];
   page.on('request', (request) => { if (request.url().endsWith('/commands/start_tutor')) tutorStarts.push(request.url()); });
   await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Vista del percorso' });
+  const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
   await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
   const conversation = page.getByRole('region', { name: 'Conversazione di studio' });
   const box = dialog.getByTestId('return-plan-prompt');
-  await expect(box.getByRole('heading', { name: 'Il tuo piano per le review' })).toBeVisible();
+  await expect(box.getByRole('heading', { name: 'Il tuo piano per il ripasso' })).toBeVisible();
   await expect(box).toContainText('Fra qualche giorno ti proporrò dei ripassi brevi su quello che impari. Quando li farai?');
-  const field = box.getByLabel('Quando ___, faccio le review');
+  const field = box.getByLabel('Quando ___, faccio il ripasso');
   await expectReminderNotice(field);
   await expect(field).toHaveValue('');
   // «Ricordamelo alle» is off by default; with no email or push service on this instance it cannot be turned on.
@@ -133,7 +134,7 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   // Enter in the field is «Salva»: the plan is confirmed on the server, then in words.
   await page.keyboard.press('Enter');
   await expect.poll(view).toMatchObject({ prompt: false, decision: 'saved', returnPlan: { text: 'apro il computer al mattino' } });
-  await expect(box.getByTestId('return-plan-status')).toHaveText('Piano salvato: «Quando apro il computer al mattino, faccio le review». Puoi cambiarlo da «Oggi» o da Account.');
+  await expect(box.getByTestId('return-plan-status')).toHaveText('Piano salvato: «Quando apro il computer al mattino, faccio il ripasso». Puoi cambiarlo da «Oggi» o da Account.');
   await expect(box.getByRole('button', { name: 'Salva', exact: true })).toHaveCount(0);
   // The choice made, the Tutor's first turn starts, once.
   await expect(conversation.getByText('Che cosa proveresti per primo?')).toBeVisible();
@@ -142,26 +143,27 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   // «Oggi» shows the plan in one line with «Modifica»; the change is read back from the profile.
   await page.goto('/');
   const today = page.getByRole('region', { name: 'Oggi', exact: true });
-  await expect(today.getByTestId('today-return-plan')).toHaveText('Il tuo piano: «Quando apro il computer al mattino, faccio le review». Modifica');
-  await today.getByRole('button', { name: 'Modifica il piano per le review' }).press('Enter');
-  const edit = today.getByLabel('Quando ___, faccio le review');
+  await expect(today.getByTestId('today-return-plan')).toHaveText('Il tuo piano: «Quando apro il computer al mattino, faccio il ripasso». Modifica');
+  await today.getByRole('button', { name: 'Modifica il piano per il ripasso' }).press('Enter');
+  const edit = today.getByLabel('Quando ___, faccio il ripasso');
   await expectReminderNotice(edit);
   await expect(edit).toBeFocused();
   await expect(edit).toHaveValue('apro il computer al mattino');
   await edit.fill('finisco di cenare');
   await edit.press('Enter');
   await expect.poll(view).toMatchObject({ prompt: false, decision: 'saved', returnPlan: { text: 'finisco di cenare' } });
-  await expect(today.getByTestId('today-status')).toHaveText('Piano aggiornato: «Quando finisco di cenare, faccio le review».');
-  await expect(today.getByTestId('today-return-plan')).toHaveText('Il tuo piano: «Quando finisco di cenare, faccio le review». Modifica');
-  await expect(today.getByRole('button', { name: 'Modifica il piano per le review' })).toBeFocused();
+  await expect(today.getByTestId('today-status')).toHaveText('Piano aggiornato: «Quando finisco di cenare, faccio il ripasso».');
+  await expect(today.getByTestId('today-return-plan')).toHaveText('Il tuo piano: «Quando finisco di cenare, faccio il ripasso». Modifica');
+  await expect(today.getByRole('button', { name: 'Modifica il piano per il ripasso' })).toBeFocused();
 
   // The question does not come back when the session is reopened; the settings show the same plan.
+  await openOnlyProject(page);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   await expect(page.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
   await expect(page.getByTestId('return-plan-prompt')).toHaveCount(0);
   await page.goto('/account');
   await page.getByRole('tab', { name: 'Promemoria e piano' }).click();
-  const settings = page.getByRole('region', { name: 'Piano per le review' });
-  await expect(settings).toContainText('Il tuo piano: «Quando finisco di cenare, faccio le review».');
-  await expectReminderNotice(settings.getByLabel('Quando ___, faccio le review'));
+  const settings = page.getByRole('region', { name: 'Piano per il ripasso' });
+  await expect(settings).toContainText('Il tuo piano: «Quando finisco di cenare, faccio il ripasso».');
+  await expectReminderNotice(settings.getByLabel('Quando ___, faccio il ripasso'));
 });

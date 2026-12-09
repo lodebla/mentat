@@ -197,7 +197,7 @@ export async function completeStart(scope: CommandScope, refs: Record<string, st
 }
 
 /**
- * «Inizia la review» of this project from today's plan, as one command: the atomic switch from the active session (its open exercise is
+ * «Inizia il ripasso» of this project from today's plan, as one command: the atomic switch from the active session (its open exercise is
  * left only through the explicit «Non lo so»), the reservation on the learner's day budget, a review session and its first planned item.
  * A review already started today is reopened, never duplicated; a completed one is not reopened.
  */

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
-import { appendProjectEvent, buildExerciseView, runCommand, storeCommand, type CommandOutcome } from './assessment';
+import { getCurrentProviderDisclosure } from './provider-disclosures';
+import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import { accountNow } from './test-qa';
 import type { CodeCitation } from '@mentat/contract';
@@ -11,13 +11,12 @@ import { isArchivedNode } from './learning-progress';
 import { reviewTrialOpen } from './review-explain-again';
 import { ARTIFACT_CONTENT_VERSION } from './tutor-artifact-reuse';
 import { artifactDataView, ARTIFACT_DATA_COLUMNS, ARTIFACT_DATA_REFRESH_JOIN, type ArtifactDataColumns } from './artifact-data';
+import { ARTIFACT_NOTES, interactiveChartNote, predictionSummary, resumptionLabel } from './model-read-texts';
 
 type Queryable = Pool | PoolClient;
 
 /** Identity of the target a learner asked to hear again; persisted with the learner message, never content. */
 export interface ExplainAgainIntent { readonly targetId: string; readonly targetRevision: string; readonly level: 1 | 2 | 3 }
-
-const resumptionDate = new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
 
 /** A «Riformula» choice: the Tutor entry to redo and the form asked for. */
 export interface RephraseRequest { readonly entryId: string; readonly choice: RephraseChoice }
@@ -151,18 +150,16 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(ready ? { artifactVersion: artifact.content_version, ...artifactDataView(artifact, active && !artifact.retired_at) } : {}),
       ...(artifact.replaces_artifact_id ? { replacesArtifactId: artifact.replaces_artifact_id } : {}),
       ...(artifact.citations.length ? { citations: artifact.citations } : {}),
-      // The state that asks the learner to read the generator's information first, distinct from a failed generation.
-      ...(artifact.status === 'fallback' && artifact.reason === 'provider_disclosure_required' ? { requires: 'provider_disclosure' } : {}),
       ...(ready ? { semanticSummary: artifact.semantic_summary, ...(active ? { source: artifact.source, svg: artifact.svg } : {}) } : {}),
       // Interactive charts claim only what the checks proved: the deterministic sample, never correctness.
       ...(interactive ? { controls: artifact.controls ?? [], sampledStates: artifact.sampled_states ?? 1, ...(artifact.value ? { values: artifact.value.values, version: artifact.version } : {}) } : {}),
-      note: artifact.retired_at ? 'Artefatto ritirato: si riferisce a una copia precedente del codice.'
-        : artifact.outcome === 'browser_failure' ? 'Il grafico non si è potuto mostrare.'
-        : artifact.outcome === 'report' ? 'Grazie, non lo userò più'
-        : interactive ? `Supera il campione deterministico di ${artifact.sampled_states ?? 1} stati: controllato che funzioni, non che sia corretto`
-        : ready ? (artifact.fixed_fallback ? 'Il grafico interattivo non è riuscito: ecco una versione fissa. Controllato che funzioni, non che sia corretto' : 'Controllato che funzioni, non che sia corretto')
-          : artifact.status === 'fallback' ? (artifact.reason === 'provider_disclosure_required' ? 'Per preparare questo artefatto devi prima leggere e confermare l’informativa del generatore di artefatti (Impostazioni dell’account), poi chiedilo di nuovo. Prosegui con il testo.' : artifact.type === 'interactive_chart' ? 'Non è stato possibile preparare il grafico, nemmeno in versione fissa. Prosegui con il testo.' : 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.')
-            : artifact.type === 'interactive_chart' ? 'Sto preparando il grafico interattivo…' : 'Sto preparando il diagramma…',
+      note: artifact.retired_at ? ARTIFACT_NOTES.retired
+        : artifact.outcome === 'browser_failure' ? ARTIFACT_NOTES.browserFailure
+        : artifact.outcome === 'report' ? ARTIFACT_NOTES.reported
+        : interactive ? interactiveChartNote(artifact.sampled_states ?? 1)
+        : ready ? (artifact.fixed_fallback ? ARTIFACT_NOTES.fixedFallback : ARTIFACT_NOTES.checked)
+          : artifact.status === 'fallback' ? (artifact.type === 'interactive_chart' ? ARTIFACT_NOTES.chartFailed : ARTIFACT_NOTES.artifactFailed)
+            : artifact.type === 'interactive_chart' ? ARTIFACT_NOTES.preparingChart : ARTIFACT_NOTES.preparingDiagram,
     };
   };
   // A block's state is its latest ArtifactEvent in this session: a block reused elsewhere starts untouched.
@@ -191,7 +188,7 @@ export async function readConversation(client: Queryable, projectId: string, req
     // The result, and the visuals prepared for it, leave the server only after the first choice.
     if (choice === undefined) return { ...base, question, options };
     return { ...base, question, options, choice, version: block.version,
-      semanticSummary: `${block.semantic_summary} Hai scelto: ${options[choice - 1]}. Risultato: ${reveal.text}`,
+      semanticSummary: predictionSummary(block.semantic_summary, options[choice - 1], reveal.text),
       reveal: { text: reveal.text, ...(belonging.length ? { artifacts: belonging.map(view) } : {}) } };
   };
   const attachments = sessionId ? await client.query<{ message_entry_id: string; ids: string[] }>(
@@ -227,7 +224,7 @@ export async function readConversation(client: Queryable, projectId: string, req
     ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}),
     ...(nextStep ? { nextStep } : {}),
     ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),
-    ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: `Ripresa · sospesa il ${resumptionDate.format(row.suspended_at)}` })) } : {}),
+    ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: resumptionLabel(row.suspended_at) })) } : {}),
     ...(hasOlder ? { olderCursor: Number(entries.rows[0]!.seq) } : {}),
     entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text,
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
@@ -313,29 +310,80 @@ export async function supersedeActiveTutorTurns(client: PoolClient, projectId: s
 }
 
 /**
- * Message and attachments are one command: they are accepted together in one transaction, also when the
- * message is queued behind a running turn, or refused together before anything is saved.
+ * TUTORPREP: the project's preparation session, the one learning session without a node. The first message written while the project is
+ * in preparation (ready, roadmap not approved) opens it; once closed it is never reopened, so a message after the approval is refused.
  */
-export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; expectedActivationVersion: number; text?: string; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; attachments?: readonly AttachmentFile[]; attachmentLimits?: AttachmentLimits; retry?: boolean; now: Date }): Promise<CommandOutcome> {
-  const { accountId, projectId, commandId, sessionId, expectedActivationVersion, explainAgain, rephrase, replyToEntryId, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, now } = input;
+async function openPreparationSession(client: PoolClient, input: { accountId: string; projectId: string; expectedActivationVersion: number; now: Date }): Promise<{ sessionId: string } | { outcome: CommandOutcome }> {
+  const project = await client.query<{ status: string; activation_version: number; roadmap: string | null }>(
+    'SELECT p.status, p.activation_version, r.status AS roadmap FROM projects p LEFT JOIN project_roadmaps r ON r.project_id = p.id WHERE p.id = $1', [input.projectId]);
+  const row = project.rows[0];
+  if (!row) return { outcome: { kind: 'not_found' } };
+  if (row.activation_version !== input.expectedActivationVersion) return { outcome: { kind: 'stale', currentVersion: row.activation_version } };
+  const closed: { outcome: CommandOutcome } = { outcome: { kind: 'conflict', conflictType: 'preparation_closed', factId: input.projectId, message: 'The project is not in preparation: write to the Tutor from the study conversation.' } };
+  if (row.status !== 'ready' || row.roadmap === 'approved') return closed;
+  const existing = await client.query<{ id: string; status: string }>("SELECT id, status FROM learning_sessions WHERE project_id = $1 AND kind = 'preparation'", [input.projectId]);
+  if (existing.rows[0]) return existing.rows[0].status === 'active' ? { sessionId: existing.rows[0].id } : closed;
+  // A node already opened (possible before the approval) ends the preparation conversation: it is never opened beside a study session.
+  const studying = await client.query("SELECT 1 FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
+  if (studying.rowCount) return closed;
+  const sessionId = randomUUID();
+  await client.query(
+    `INSERT INTO learning_sessions (id, account_id, project_id, node_id, status, activation_version, started_at, activated_at, kind)
+     VALUES ($1, $2, $3, NULL, 'active', $4, $5, $5, 'preparation')`, [sessionId, input.accountId, input.projectId, row.activation_version, input.now]);
+  return { sessionId };
+}
+
+/**
+ * TUTORPREP: the roadmap is approved, or a node is opened before it: the preparation conversation closes. It stays readable, suspended,
+ * and takes no new message; a Tutor turn still running can no longer commit. The caller holds the project in its command.
+ */
+export async function closePreparationSession(client: PoolClient, projectId: string, now: Date): Promise<void> {
+  const closed = await client.query<{ id: string }>(
+    "UPDATE learning_sessions SET status = 'suspended', suspended_at = $2 WHERE project_id = $1 AND kind = 'preparation' AND status = 'active' RETURNING id", [projectId, now]);
+  const sessionId = closed.rows[0]?.id;
+  if (!sessionId) return;
+  const turns = await client.query<{ id: string }>("UPDATE tutor_turns SET status = 'failed', completed_at = $2 WHERE session_id = $1 AND status IN ('accepted', 'running') RETURNING id", [sessionId, now]);
+  // A study session keeps its queued messages for the turn that resumes it; this one never resumes, so they are delivered now to the
+  // turn that held them (closed above, unanswered): the log shows them as written, not «in coda» forever.
+  await client.query("UPDATE tutor_entries SET delivery_status = 'delivered' WHERE session_id = $1 AND delivery_status = 'queued'", [sessionId]);
+  for (const turn of turns.rows) {
+    await appendProjectEvent(client, { projectId, sessionId, type: 'conversation_updated', now, refs: { projectId, sessionId, turnId: turn.id }, data: await readConversation(client, projectId, sessionId) });
+  }
+}
+
+/**
+ * Message and attachments are one command: they are accepted together in one transaction, also when the
+ * message is queued behind a running turn, or refused together before anything is saved. `preparation`: a message written while the
+ * project is in preparation (TUTORPREP), with no session in the request; the first one opens the project's preparation session.
+ */
+export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId?: string; preparation?: boolean; expectedActivationVersion: number; text?: string; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; attachments?: readonly AttachmentFile[]; attachmentLimits?: AttachmentLimits; retry?: boolean; now: Date }): Promise<CommandOutcome> {
+  const { accountId, projectId, commandId, preparation = false, expectedActivationVersion, explainAgain, rephrase, replyToEntryId, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, now } = input;
   // A «Riformula» choice is a learner message in the words of the button.
   const text = rephrase ? `↻ ${REPHRASE_LABELS[rephrase.choice]}` : input.text;
   // The command identity covers the files through their digests, not their contents.
-  const payload = { sessionId, expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}),
+  const payload = { ...(preparation ? {} : { sessionId: input.sessionId }), expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}),
     ...(attachments.length ? { attachments: attachments.map((file) => ({ name: file.name, byteSize: file.bytes.byteLength, sha256: createHash('sha256').update(file.bytes).digest('hex') })) } : {}) };
-  return runCommand(pool, { accountId, projectId, commandId, commandType: retry ? 'retry_tutor' : rephrase ? 'rephrase_tutor_entry' : text === undefined ? 'start_tutor' : 'send_tutor_message', payload, now }, async (scope) => {
+  const commandType = preparation ? 'send_preparation_message' : retry ? 'retry_tutor' : rephrase ? 'rephrase_tutor_entry' : text === undefined ? 'start_tutor' : 'send_tutor_message';
+  return runCommand(pool, { accountId, projectId, commandId, commandType, payload, now }, async (scope) => {
+    let sessionId = input.sessionId ?? '';
+    if (preparation) {
+      if (text === undefined || explainAgain || rephrase || replyToEntryId || retry || attachments.length) return { kind: 'invalid_request', message: 'A preparation message is text only.' };
+      const opened = await openPreparationSession(scope.client, { accountId, projectId, expectedActivationVersion, now });
+      if ('outcome' in opened) return opened.outcome;
+      sessionId = opened.sessionId;
+    }
     const exercise = await scope.client.query<{ id: string }>(
       `SELECT id FROM exercise_administrations WHERE project_id = $1 AND (session_id = $2 OR session_id IS NULL)
        AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC LIMIT 1`, [projectId, sessionId],
     );
     if (exercise.rows[0]) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: exercise.rows[0].id, message: 'The tutor cannot provide help during an exercise.' };
-    // T21: in a review session the learner may also ask to study; the kind of the session decides which words the code takes.
-    const kind = (await scope.client.query<{ kind: 'study' | 'review' }>('SELECT kind FROM learning_sessions WHERE id = $1 AND project_id = $2', [sessionId, projectId])).rows[0]?.kind ?? 'study';
-    const explicitlyMoving = text !== undefined && !replyToEntryId && !explainAgain && isExplicitSessionChangeRequest(text, kind);
+    // T21: in a review session the learner may also ask to study; the kind of the session decides which words the code takes. A message
+    // written in preparation never moves anywhere: there is no node yet.
+    const kind = (await scope.client.query<{ kind: 'study' | 'review' | 'preparation' }>('SELECT kind FROM learning_sessions WHERE id = $1 AND project_id = $2', [sessionId, projectId])).rows[0]?.kind ?? 'study';
+    const explicitlyMoving = kind !== 'preparation' && text !== undefined && !replyToEntryId && !explainAgain && isExplicitSessionChangeRequest(text, kind);
     if (!explicitlyMoving) {
       const disclosure = await getCurrentProviderDisclosure(scope.client, 'tutor', true);
       if (!disclosure) return { kind: 'invalid_request', message: 'Configure a tutor model first.' };
-      if (!await isProviderDisclosureAcknowledged(scope.client, accountId, 'tutor', disclosure.disclosureId)) return { kind: 'provider_disclosure_required', role: 'tutor', disclosureId: disclosure.disclosureId };
     }
     if (text !== undefined && new TextDecoder('utf-8', { fatal: true }).decode(new TextEncoder().encode(text)) !== text) return { kind: 'invalid_request', message: 'Text must be valid UTF-8.' };
     if (explainAgain) {
@@ -346,15 +394,16 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     const version = project.rows[0]?.activation_version;
     if (version === undefined) return { kind: 'not_found' };
     if (version !== expectedActivationVersion) return { kind: 'stale', currentVersion: version };
-    const session = await scope.client.query<{ node_id: string; kind: 'study' | 'review' }>("SELECT node_id, kind FROM learning_sessions WHERE id = $1 AND project_id = $2 AND account_id = $3 AND status = 'active'", [sessionId, projectId, accountId]);
+    const session = await scope.client.query<{ node_id: string | null; kind: 'study' | 'review' | 'preparation' }>("SELECT node_id, kind FROM learning_sessions WHERE id = $1 AND project_id = $2 AND account_id = $3 AND status = 'active'", [sessionId, projectId, accountId]);
     if (!session.rows[0]) return { kind: 'not_found' };
     // V05: a review session converses between its trials, never during one: until the learner closes its difficulty the trial is the plan's.
     if (session.rows[0].kind === 'review' && !explicitlyMoving && await reviewTrialOpen(scope.client, sessionId)) {
       return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'The tutor cannot provide help during a review trial.' };
     }
     // The conversation of an archived node stays readable; it takes no new turn.
-    if (await isArchivedNode(scope.client, projectId, session.rows[0].node_id)) {
-      return { kind: 'conflict', conflictType: 'node_archived', factId: session.rows[0].node_id, message: 'This node was archived by a roadmap patch: its conversation stays readable, new turns are not possible.' };
+    const nodeId = session.rows[0].node_id;
+    if (nodeId !== null && await isArchivedNode(scope.client, projectId, nodeId)) {
+      return { kind: 'conflict', conflictType: 'node_archived', factId: nodeId, message: 'This node was archived by a roadmap patch: its conversation stays readable, new turns are not possible.' };
     }
     if (replyToEntryId) {
       // Historical replies target an open question; a choice can also answer the current unanswered ask.
@@ -395,7 +444,8 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
         const refs = { projectId, sessionId, turnId: holdingTurn.id, entryId };
         const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
         // I23: the study activity is the learner's (pause, return, adherence): the account's time; the turn's instants stay the instance's.
-        await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now: await accountNow(scope.client, accountId, now) });
+        // A conversation in preparation is no study: there is nothing to study yet.
+        if (kind !== 'preparation') await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now: await accountNow(scope.client, accountId, now) });
         const receipt = { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };
         await storeCommand(scope, receipt, event.seq, null);
         return { kind: 'completed', receipt, queueWorkId: null };
@@ -433,8 +483,8 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     }
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
     const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
-    // A message to the Tutor is a didactic interaction; opening the conversation or retrying a failed turn is not.
-    if (entryId && !retry) await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now: await accountNow(scope.client, accountId, now) });
+    // A message to the Tutor is a didactic interaction; opening the conversation, retrying a failed turn or asking during the preparation is not.
+    if (entryId && !retry && kind !== 'preparation') await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now: await accountNow(scope.client, accountId, now) });
     const receipt = text === undefined
       ? { status: 'accepted', commandId, projectId, refs, workId: turnId, seq: event.seq, acceptedAt: now.toISOString() }
       : { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };
@@ -549,7 +599,7 @@ export async function startDeferredExerciseReturn(client: PoolClient, sessionId:
 
 /**
  * A suspended session is resumed (caller holds the project lock, the session is already active): the conversation gets the
- * «Ripresa · sospesa il …» point at its end and the Tutor's first short turn, which also takes the queued messages.
+ * «Ripresa · in pausa dal …» point at its end and the Tutor's first short turn, which also takes the queued messages.
  * What the learner left half done comes first: an exercise still open, or whose difficulty question is still open, holds the
  * turn until its outcome. Otherwise the oldest outcome that arrived while the learner was elsewhere is commented (the others
  * wait their turn) or, with none, the turn is a plain resumption. Without an acknowledged Tutor model no turn starts.
@@ -564,7 +614,7 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
   // A turn still running from before the break can no longer commit (the focus moved): it is closed so the first turn of the resumption can start.
   await supersedeActiveTutorTurns(client, projectId, now);
   const disclosure = await getCurrentProviderDisclosure(client, 'tutor', true);
-  if (!disclosure || !await isProviderDisclosureAcknowledged(client, accountId, 'tutor', disclosure.disclosureId)) return null;
+  if (!disclosure) return null;
   const open = await client.query(
     `SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR session_id IS NULL)
        AND (evaluation_status IN ('awaiting_answer','pending') OR (evaluation_status='evaluated' AND difficulty_status='pending'))`, [projectId, sessionId]);
@@ -646,19 +696,4 @@ export async function stopTutor(pool: Pool, input: { accountId: string; projectI
     await storeCommand(scope, receipt, seq, null);
     return { kind: 'completed', receipt, queueWorkId: null };
   });
-}
-
-/**
- * What the Tutor receives about a returned exercise, as a fact. An outcome carries what the reserved phases hid
- * (solution, criteria, citations, misconceptions); a failure carries only the state «non valutato», never the answer.
- */
-export async function readExerciseReturnFact(client: Queryable, exerciseId: string, kind: 'outcome' | 'failure'): Promise<Record<string, unknown> | null> {
-  const view = await buildExerciseView(client, exerciseId) as { phase: string; targetId: string; item: { level: number; prompt: string }; answer?: unknown; difficulty?: unknown; solution?: unknown;
-    evidence?: { outcome: string; label: string; criteria: unknown; detail: unknown; afterClarification: boolean } } | null;
-  if (!view) return null;
-  if (kind === 'failure') return { tipo: 'valutazione_non_riuscita', stato: 'non valutato', targetId: view.targetId, livello: view.item.level, domandaDellEsercizio: view.item.prompt };
-  if (view.phase !== 'evaluated' || !view.evidence) return null;
-  return { tipo: 'esito_esercizio', targetId: view.targetId, livello: view.item.level, esercizio: view.item, rispostaDelLearner: view.answer,
-    esito: { risultato: view.evidence.outcome, etichetta: view.evidence.label, criteri: view.evidence.criteria, dettaglio: view.evidence.detail, dopoChiarimento: view.evidence.afterClarification },
-    difficoltaPercepita: view.difficulty, rispostaDiRiferimento: view.solution };
 }

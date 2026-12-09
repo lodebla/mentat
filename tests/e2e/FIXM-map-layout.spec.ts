@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { openTab } from '../../packages/testing/src/browser';
 
-test('the study view splits chat and mini-map, centres the active node and opens a full-page detail on the phone', async ({ page }) => {
+test('the study view gives the sheet to the conversation, opens the reduced map beside it, centres the active node and opens a full-page detail on the phone', async ({ page }) => {
   let performanceId = '';
   const provider = createServer((_request, response) => {
     const concepts = [
@@ -53,30 +53,41 @@ test('the study view splits chat and mini-map, centres the active node and opens
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
     await page.getByTestId('create-project').click();
-    const editor = page.getByRole('region', { name: 'Prestazioni target per Mappe' });
-    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-    const input = editor.getByLabel('Prestazione 1');
+    const editor = page.getByRole('region', { name: 'Competenze per Mappe' });
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    const input = editor.getByLabel('Competenza 1');
     performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
     await input.fill('Risultato');
-    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
     const review = page.getByRole('region', { name: 'Roadmap per Mappe' });
-    await review.getByRole('button', { name: 'Genera roadmap' }).click();
+    await review.getByRole('button', { name: 'Crea la roadmap' }).click();
     await expect(review.getByRole('strong').filter({ hasText: 'Gamma' })).toBeVisible();
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.getByRole('button', { name: 'Beta: non ancora raccomandato' }).click();
-    const screen = page.getByRole('dialog', { name: 'Vista del percorso' });
+    await page.getByRole('button', { name: 'Beta: più avanti' }).click();
+    const screen = page.getByRole('dialog', { name: 'Vista della roadmap' });
     await screen.getByRole('button', { name: 'Prosegui comunque' }).click();
     // R13: «Prosegui comunque» opens the study view at once.
     await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
+    // The conversation has the sheet: more than half of the window, with the menu still beside it.
+    const conversation = screen.getByRole('region', { name: 'Conversazione di studio' });
+    const chat = await conversation.boundingBox();
+    expect(chat!.width * chat!.height / (1280 * 720)).toBeGreaterThan(0.55);
+    await expect(page.getByRole('navigation', { name: 'Navigazione principale' })).toBeVisible();
+    await page.screenshot({ path: '/workspace/headquarters/.artifacts/ux3/b1-studio-1280.png' });
+    // The reduced map and the exercises are a panel the learner opens: on this window it lies over the conversation, which keeps its width.
     const mini = screen.getByRole('region', { name: 'Mappa ridotta' });
+    await expect(mini).toHaveCount(0);
+    const toggle = screen.getByRole('button', { name: 'Esercizi', exact: true });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await expect(mini).toBeVisible();
-    const chat = await screen.locator('.roadmap-study > section').boundingBox();
-    const aside = await screen.locator('.roadmap-study > aside').boundingBox();
-    expect(chat && aside && chat.width / aside.width).toBeGreaterThan(1.8);
-    expect(chat && aside && chat.width / aside.width).toBeLessThan(2.2);
+    const aside = await screen.getByRole('complementary', { name: 'Mappa ed esercizi' }).boundingBox();
     expect(aside!.x).toBeGreaterThan(chat!.x);
+    expect((await conversation.boundingBox())!.width).toBe(chat!.width);
+    await page.screenshot({ path: '/workspace/headquarters/.artifacts/ux3/b2-studio-pannello-1280.png' });
     const viewport = mini.getByLabel('Area navigabile della mappa');
     const centred = await viewport.evaluate((element) => element.scrollTop);
     expect(centred).toBeGreaterThan(0);
@@ -90,10 +101,17 @@ test('the study view splits chat and mini-map, centres the active node and opens
     await page.mouse.up();
     await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(centred);
 
+    // Escape closes the panel first; the conversation stays.
+    await page.keyboard.press('Escape');
+    await expect(mini).toHaveCount(0);
+    await expect(conversation).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(mini).toBeHidden();
-    await screen.getByRole('button', { name: 'Percorso' }).click();
-    const map = screen.getByRole('region', { name: 'Mappa del percorso' });
+    await page.screenshot({ path: '/workspace/headquarters/.artifacts/ux3/b3-studio-390.png' });
+    // On the phone the sections of the project are a list under «Sezioni».
+    await screen.getByRole('button', { name: 'Sezioni' }).click();
+    await page.screenshot({ path: '/workspace/headquarters/.artifacts/ux3/b4-studio-sezioni-390.png' });
+    await screen.getByRole('button', { name: 'Mappa', exact: true }).click();
+    const map = screen.getByRole('region', { name: 'Mappa della roadmap' });
     const full = map.getByLabel('Area navigabile della mappa');
     const fullBox = await full.boundingBox();
     const betaFull = await map.getByRole('button', { name: /^Beta\./ }).boundingBox();
@@ -103,12 +121,18 @@ test('the study view splits chat and mini-map, centres the active node and opens
     await expect(screen.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
     expect(await screen.boundingBox()).toMatchObject({ x: 0, y: 0, width: 390, height: 844 });
     await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
-    await expect(screen.getByRole('heading', { name: 'Mappa del percorso' })).toBeVisible();
+    await expect(screen.getByRole('heading', { name: 'Mappa della roadmap' })).toBeVisible();
     // The focus panel lives in the «Sessioni» tab, which the study view covers: it is read once the page is back.
     await page.setViewportSize({ width: 1280, height: 720 });
+    // A reload opens the same view; the browser's Back then goes one level at a time: the study, the project page.
     await page.reload();
+    await expect(screen.getByRole('heading', { name: 'Mappa della roadmap' })).toBeVisible();
+    await page.goBack();
+    await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
+    await page.goBack();
+    await expect(screen).toHaveCount(0);
     await openTab(page, 'Sessioni');
-    await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo b.');
+    await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo «Beta».');
   } finally {
     const { promise, resolve } = Promise.withResolvers<void>();
     provider.close(() => resolve());

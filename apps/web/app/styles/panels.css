@@ -108,7 +108,7 @@ a.kpi:focus-visible, .kpi-chip:focus-visible { outline: 2px solid var(--accent);
   .chart-part, .chart-bar { transition: x 400ms var(--ease-out), y 400ms var(--ease-out), width 400ms var(--ease-out), height 400ms var(--ease-out); }
 }
 
-/* Project overview at the top of «Percorso»: progress, the next node with its one command, the review waiting. */
+/* Project overview at the top of «Roadmap»: progress, the next node with its one command, the review waiting. */
 .overview { display: grid; grid-template-columns: auto minmax(0, 1.4fr) minmax(0, 1fr); align-items: center; gap: 0.75rem 1.5rem; padding-block: 0.9rem; }
 /* Without a review waiting the next step takes the rest of the card, its command at the card's right edge. */
 .overview:not(:has(> .overview-review)) { grid-template-columns: auto minmax(0, 1fr); }
@@ -240,15 +240,19 @@ a.kpi:focus-visible, .kpi-chip:focus-visible { outline: 2px solid var(--accent);
 
 /* ── Setup steps: Prestazioni target and Roadmap ────────────────────────────────────── */
 .setup-step h3 { display: flex; align-items: center; gap: 0.55rem; }
+/* The step that waits for the learner carries the accent; a step already done is quiet and stays readable. */
+.setup-step[data-level="active"] { border-color: var(--accent-line); background: color-mix(in srgb, var(--accent-soft) 35%, var(--surface)); }
+.setup-step[data-level="done"] { border-color: transparent; background: var(--surface-2); }
+.setup-step[data-level="done"] .setup-step-number { background: var(--surface-3); color: var(--muted); }
 .setup-step-number { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); font-size: 0.78rem; font-weight: 680; font-variant-numeric: tabular-nums; }
-.setup-ask { display: grid; gap: 0.6rem; margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: var(--r-inner); background: var(--surface-2); }
+.setup-ask { display: grid; gap: 0.6rem; margin-top: 1rem; padding: 0.85rem 1rem; border-radius: var(--r-inner); background: var(--surface-2); }
 .setup-ask > * { margin: 0; }
 .setup-ask > .actions { margin-top: 0; }
 .setup-tutor-line { display: flex; align-items: flex-start; gap: 0.5rem; margin: 0; max-width: 72ch; }
 .setup-tutor-line > .icon { flex: none; margin-top: 0.2rem; color: var(--accent-text); }
 .setup-textarea { min-height: 4.5rem; resize: vertical; }
 .setup-inline-note { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.86rem; color: var(--muted); }
-.setup-proposals { display: grid; gap: 0.5rem; margin-top: 0.25rem; }
+.setup-proposals { display: grid; gap: 0.5rem; margin-top: 0.9rem; }
 .setup-proposals > * { margin: 0; }
 .setup-meta { margin: 0.5rem 0 0; font-size: 0.86rem; color: var(--muted); max-width: 72ch; }
 .setup-meta:empty { display: none; }
@@ -266,9 +270,11 @@ a.kpi:focus-visible, .kpi-chip:focus-visible { outline: 2px solid var(--accent);
 .setup-fieldset:disabled { opacity: 0.85; }
 .setup-empty { margin: 0; padding: 1rem; border: 1px dashed var(--border-strong); border-radius: var(--r-inner); color: var(--muted); text-align: center; }
 .setup-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
-.setup-row { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) auto auto; align-items: center; gap: 0.5rem; margin: 0; }
-.setup-row > label { font-size: 0.86rem; color: var(--muted); font-weight: 540; }
-.setup-row > input { width: 100%; min-width: 0; }
+.setup-row { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) auto; align-items: start; gap: 0.5rem; margin: 0; }
+.setup-row > label { padding-top: 0.5rem; font-size: 0.86rem; color: var(--muted); font-weight: 540; }
+/* A performance is a sentence: the field grows with it instead of cutting it at one line. */
+.setup-row > textarea { width: 100%; min-width: 0; min-height: 36px; max-height: 12rem; resize: none; }
+.setup-form + .setup-ask > .setup-tutor-line { max-width: none; }
 .setup-count { min-width: 4.5rem; text-align: end; font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; opacity: 0; transition: opacity 140ms var(--ease-out); }
 .setup-row:focus-within .setup-count, .setup-count[data-near] { opacity: 1; }
 .setup-count[data-near] { color: var(--warning); }
@@ -277,6 +283,11 @@ a.kpi:focus-visible, .kpi-chip:focus-visible { outline: 2px solid var(--accent);
 .setup-feedback { margin: 0.75rem 0 0; padding: 0.5rem 0.75rem; border-radius: var(--r-inner); background: var(--surface-2); font-size: 0.93rem; color: var(--fg); }
 .setup-progress { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.75rem; padding: 0.55rem 0.75rem; border-radius: var(--r-inner); background: var(--info-soft); color: var(--fg); font-size: 0.93rem; }
 .setup-progress > .spinner { color: var(--info); }
+/* The spinner is the sign of this line: the status pill's own icon would be a second one. */
+p[role="status"].setup-progress:not(:empty)::before { content: none; }
+.roadmap-wait-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; }
+.roadmap-wait-head > .setup-progress { margin: 0; }
+.roadmap-wait-time { font-size: 0.86rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .roadmap-summary { margin: 0 0 0.6rem; font-weight: 560; color: var(--fg-strong); }
 .roadmap-concepts > li { align-items: flex-start; }
@@ -289,9 +300,31 @@ a.kpi:focus-visible, .kpi-chip:focus-visible { outline: 2px solid var(--accent);
 .roadmap-path > li { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--surface-3); font-size: 0.82rem; color: var(--fg); }
 .roadmap-path > li + li::before { content: "→"; margin-inline: -0.15rem 0.35rem; color: var(--muted); }
 .roadmap-path > li[data-new] { background: var(--accent-soft); color: var(--accent-text); font-weight: 560; }
+.roadmap-change { display: grid; gap: 0.6rem; margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.roadmap-change > * { margin: 0; }
+.roadmap-change > .actions { margin-top: 0; }
 .roadmap-decide { display: grid; gap: 0.6rem; margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border); }
 .roadmap-decide > * { margin: 0; }
 .roadmap-decide > .actions { margin-top: 0; }
+.roadmap-decide .setup-feedback { flex: 1 1 14rem; margin: 0; }
+.roadmap-decide:not(:has(button, .setup-meta, .setup-feedback:not(:empty))) { display: none; }
+/* A proposal is long: its decision stays at the bottom of the window until the end of the card is reached. */
+.roadmap-decide[data-sticky] {
+  position: sticky; bottom: 0; z-index: 4;
+  margin-inline: -1.25rem; margin-bottom: -1.25rem; padding: 0.75rem 1.25rem calc(0.75rem + env(safe-area-inset-bottom));
+  border-radius: 0 0 var(--r-card) var(--r-card); background: var(--surface); box-shadow: 0 -10px 18px -16px rgb(0 0 0 / 0.35);
+}
+
+.roadmap-wait { display: grid; gap: 0.6rem; }
+.roadmap-wait > * { margin: 0; }
+.roadmap-wait-steps { display: grid; gap: 0.45rem; padding: 0; list-style: none; max-width: 72ch; }
+.roadmap-wait-steps > li { display: flex; align-items: baseline; gap: 0.6rem; margin: 0; color: var(--muted); }
+.roadmap-wait-steps > li::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--border-strong); transform: translateY(-1px); }
+.roadmap-wait-steps > li[data-state="done"] { color: var(--fg); }
+.roadmap-wait-steps > li[data-state="done"]::before { border-color: var(--success); background: var(--success); }
+.roadmap-wait-steps > li[data-state="now"] { color: var(--fg-strong); font-weight: 560; }
+.roadmap-wait-steps > li[data-state="now"]::before { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.roadmap-wait-note { padding: 0.55rem 0.75rem; border-radius: var(--r-inner); background: var(--warning-soft); color: var(--fg); font-size: 0.93rem; max-width: 72ch; }
 
 /* ── Patch of the roadmap (study view) ─────────────────────────────────────────────── */
 .patch-card { margin-top: 1rem; padding: 0.9rem 1rem; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface); }

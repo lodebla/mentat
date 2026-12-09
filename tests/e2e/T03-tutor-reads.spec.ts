@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 
 test('node reads remain visible and a failed turn can be retried', async ({ page }) => {
   let performanceId = '';
@@ -67,19 +68,19 @@ test('node reads remain visible and a failed turn can be retried', async ({ page
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
     await page.getByTestId('create-project').click();
-    const editor = page.getByRole('region', { name: 'Prestazioni target per Tutor' });
-    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-    const input = editor.getByLabel('Prestazione 1');
+    const editor = page.getByRole('region', { name: 'Competenze per Tutor' });
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    const input = editor.getByLabel('Competenza 1');
     performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
     await input.fill('Risultato');
-    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
     const review = page.getByRole('region', { name: 'Roadmap per Tutor' });
-    await review.getByRole('button', { name: 'Genera roadmap' }).click();
+    await review.getByRole('button', { name: 'Crea la roadmap' }).click();
     await expect(review.getByRole('strong').filter({ hasText: 'Alfa' })).toBeVisible();
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Vista del percorso' });
+    const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
     // R13: «Studia questo nodo» opens the study view, which starts the Tutor.
     const starting = page.waitForResponse((response) => response.url().endsWith('/commands/start_tutor'));
     await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
@@ -113,8 +114,7 @@ test('node reads remain visible and a failed turn can be retried', async ({ page
     await chat.getByRole('button', { name: 'Riprova', exact: true }).click();
     await expect(chat.getByText('Che cosa proveresti per primo?')).toHaveCount(2);
     await expect(chat.getByText('Un altro esempio')).toHaveCount(1);
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await expect(page.getByText('Ha letto 1 fonte')).toBeVisible();
   } finally {
     release.resolve();

@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { attachmentPlaceholder, historyExcerpt, searchTerms, summaryProse, type SummaryAttachment } from '@mentat/engine';
 import { readEntryAttachments } from './context-summaries';
+import { attachmentMention, foreignAttachment, foreignSource, HISTORY_TOOL_TEXTS, invalidDate, OUTCOME_LABELS, sourceKind } from './model-read-texts';
 
 type Queryable = Pool | PoolClient;
 
@@ -31,12 +32,12 @@ const NOT_ARCHIVED = `COALESCE((SELECT transition FROM object_lifecycle_events W
   ORDER BY transition_order DESC LIMIT 1), 'restored') <> 'archived'`;
 const VISIBLE_ENTRY = "e.delivery_status = 'delivered' AND NOT e.interrupted";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const UNAVAILABLE_SESSION: HistoryError = { error: 'Sessione non disponibile.' };
+const UNAVAILABLE_SESSION: HistoryError = { error: HISTORY_TOOL_TEXTS.unavailableSession };
 
 /** The projects a scope reaches: the current one always, the others of the same account only when neither archived nor excluded. */
 async function reachableProjects(client: Queryable, caller: HistoryCaller, scope: string | undefined): Promise<ProjectRef[] | HistoryError> {
   const requested = (scope ?? 'project').toLowerCase();
-  if (requested !== 'project' && requested !== 'all' && !UUID.test(requested)) return { error: 'Ambito non valido: usa «project», «all» o l’ID di un progetto.' };
+  if (requested !== 'project' && requested !== 'all' && !UUID.test(requested)) return { error: HISTORY_TOOL_TEXTS.invalidScope };
   const result = await client.query<ProjectRef>(
     `SELECT p.id, p.topic FROM projects p
      WHERE p.account_id = $1 AND ($2 = 'all' OR p.id::text = CASE WHEN $2 = 'project' THEN $3 ELSE $2 END)
@@ -44,7 +45,7 @@ async function reachableProjects(client: Queryable, caller: HistoryCaller, scope
      ORDER BY (p.id = $4) DESC, p.created_at, p.id`,
     [caller.accountId, requested, caller.projectId, caller.projectId],
   );
-  if (UUID.test(requested) && result.rows.length === 0) return { error: 'Progetto non disponibile.' };
+  if (UUID.test(requested) && result.rows.length === 0) return { error: HISTORY_TOOL_TEXTS.unavailableProject };
   return result.rows;
 }
 
@@ -56,18 +57,23 @@ const clamp = (requested: number | undefined, fallback: number, ceiling: number)
 function dayBound(value: string | undefined, upper: boolean): Date | null | HistoryError {
   if (value === undefined) return null;
   const date = new Date(value.length === 10 ? `${value}T00:00:00.000Z` : value);
-  if (Number.isNaN(date.getTime())) return { error: `Data non valida: ${value}.` };
+  if (Number.isNaN(date.getTime())) return { error: invalidDate(value) };
   if (upper && value.length === 10) date.setUTCDate(date.getUTCDate() + 1);
   return date;
 }
 
 const iso = (value: Date | null): string | null => (value ? value.toISOString() : null);
 
+/** A study session, a review, or the conversation written while the project was in preparation (TUTORPREP), the only one with no node. */
+type SessionKind = 'study' | 'review' | 'preparation';
+
 export interface ListedSession {
   readonly sessionId: string;
   readonly projectId: string;
   readonly project: string;
-  readonly nodeId: string;
+  /** Null for the conversation of the preparation (`kind: 'preparation'`, TUTORPREP): it has no node. */
+  readonly nodeId: string | null;
+  readonly kind: SessionKind;
   readonly startedAt: string;
   readonly endedAt: string | null;
   readonly active: boolean;
@@ -80,8 +86,8 @@ export async function listSessions(client: Queryable, caller: HistoryCaller, inp
   const projects = await reachableProjects(client, caller, input.scope);
   if (isError(projects)) return projects;
   const limit = clamp(input.limit, caller.limits.listSessionsDefault, caller.limits.listSessionsMax);
-  const rows = await client.query<{ id: string; project_id: string; topic: string; node_id: string; status: string; started_at: Date; suspended_at: Date | null; messages: string; recap: string | null }>(
-    `SELECT s.id, s.project_id, p.topic, s.node_id, s.status, s.started_at, s.suspended_at,
+  const rows = await client.query<{ id: string; project_id: string; topic: string; node_id: string | null; kind: SessionKind; status: string; started_at: Date; suspended_at: Date | null; messages: string; recap: string | null }>(
+    `SELECT s.id, s.project_id, p.topic, s.node_id, s.kind, s.status, s.started_at, s.suspended_at,
             (SELECT count(*) FROM tutor_entries e WHERE e.session_id = s.id AND ${VISIBLE_ENTRY}) AS messages,
             (SELECT c.text FROM context_summaries c
              WHERE c.session_id = s.id AND c.kind = 'continuity' AND c.invalidated_at IS NULL
@@ -94,7 +100,7 @@ export async function listSessions(client: Queryable, caller: HistoryCaller, inp
   );
   return {
     sessions: rows.rows.map((row) => ({
-      sessionId: row.id, projectId: row.project_id, project: row.topic, nodeId: row.node_id, startedAt: row.started_at.toISOString(), endedAt: iso(row.suspended_at),
+      sessionId: row.id, projectId: row.project_id, project: row.topic, nodeId: row.node_id, kind: row.kind, startedAt: row.started_at.toISOString(), endedAt: iso(row.suspended_at),
       active: row.status === 'active', messages: Number(row.messages), recap: row.recap === null ? null : summaryProse(row.recap),
     })),
   };
@@ -106,7 +112,8 @@ export interface SearchHit {
   readonly projectId: string;
   readonly project: string;
   readonly sessionId: string;
-  readonly nodeId: string;
+  readonly nodeId: string | null;
+  readonly kind: SessionKind;
   readonly at: string | null;
   readonly author: 'learner' | 'tutor';
   readonly excerpt: string;
@@ -121,8 +128,8 @@ export async function searchHistory(client: Queryable, caller: HistoryCaller, in
   const to = dayBound(input.to, true);
   if (to && 'error' in to) return to;
   const limit = clamp(input.limit, caller.limits.searchDefault, caller.limits.searchMax);
-  const rows = await client.query<{ id: string; seq: number; author: 'learner' | 'tutor'; text: string; session_id: string; project_id: string; node_id: string; topic: string; at: Date | null }>(
-    `SELECT e.id, e.seq, e.author, e.text, e.session_id, e.project_id, s.node_id, p.topic, ev.occurred_at AS at
+  const rows = await client.query<{ id: string; seq: number; author: 'learner' | 'tutor'; text: string; session_id: string; project_id: string; node_id: string | null; kind: SessionKind; topic: string; at: Date | null }>(
+    `SELECT e.id, e.seq, e.author, e.text, e.session_id, e.project_id, s.node_id, s.kind, p.topic, ev.occurred_at AS at
      FROM tutor_entries e
      JOIN learning_sessions s ON s.id = e.session_id
      JOIN projects p ON p.id = e.project_id
@@ -137,7 +144,7 @@ export async function searchHistory(client: Queryable, caller: HistoryCaller, in
   const terms = searchTerms(input.query);
   return {
     results: rows.rows.map((row) => ({
-      entryId: row.id, seq: Number(row.seq), projectId: row.project_id, project: row.topic, sessionId: row.session_id, nodeId: row.node_id,
+      entryId: row.id, seq: Number(row.seq), projectId: row.project_id, project: row.topic, sessionId: row.session_id, nodeId: row.node_id, kind: row.kind,
       at: iso(row.at), author: row.author, excerpt: historyExcerpt(row.text, terms, caller.limits.excerptCharacters),
     })),
   };
@@ -151,18 +158,13 @@ export interface HistoryItem {
 }
 
 export interface HistoryRead {
-  readonly session: { readonly sessionId: string; readonly projectId: string; readonly project: string; readonly nodeId: string; readonly startedAt: string; readonly endedAt: string | null };
+  readonly session: { readonly sessionId: string; readonly projectId: string; readonly project: string; readonly nodeId: string | null; readonly kind: SessionKind; readonly startedAt: string; readonly endedAt: string | null };
   readonly items: HistoryItem[];
   /** Pass as `before` to read the entries preceding these; absent when these start the session. */
   readonly earlier?: number;
   /** Pass as `after` to read the entries following these; absent when these end the session. */
   readonly later?: number;
 }
-
-/** Placeholder of a source another project holds: its content never leaves that project, only where it is. */
-const foreignSource = (project: string, nodeId: string, kind: string): string => `[fonte del progetto «${project}» (nodo ${nodeId}): ${kind}]`;
-const sourceKind = (source: string): 'repository' | 'allegato' | null =>
-  source.startsWith('repository:allegati/') ? 'allegato' : source.startsWith('repository:') ? 'repository' : null;
 
 /**
  * Reads the log of a session: the latest `limit` entries, or those just before (`before`) or after (`after`) the sequence of an
@@ -171,8 +173,8 @@ const sourceKind = (source: string): 'repository' | 'allegato' | null =>
  */
 export async function readHistory(client: Queryable, caller: HistoryCaller, input: { sessionId: string; before?: number; after?: number; limit?: number }): Promise<HistoryRead | HistoryError> {
   if (!UUID.test(input.sessionId)) return UNAVAILABLE_SESSION;
-  const session = await client.query<{ id: string; project_id: string; topic: string; node_id: string; started_at: Date; suspended_at: Date | null }>(
-    `SELECT s.id, s.project_id, p.topic, s.node_id, s.started_at, s.suspended_at
+  const session = await client.query<{ id: string; project_id: string; topic: string; node_id: string | null; kind: SessionKind; started_at: Date; suspended_at: Date | null }>(
+    `SELECT s.id, s.project_id, p.topic, s.node_id, s.kind, s.started_at, s.suspended_at
      FROM learning_sessions s JOIN projects p ON p.id = s.project_id
      WHERE s.id = $1 AND p.account_id = $2 AND (p.id = $3 OR (NOT p.exclude_from_other_projects_search AND ${NOT_ARCHIVED}))`,
     [input.sessionId, caller.accountId, caller.projectId],
@@ -210,10 +212,9 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
   const turns = messages.some((row) => row.turn_id) ? await client.query<{ id: string; read_sources: string[] }>(
     'SELECT id, read_sources FROM tutor_turns WHERE id = ANY($1::uuid[])', [messages.flatMap((row) => (row.turn_id ? [row.turn_id] : []))]) : { rows: [] };
   const reads = new Map(turns.rows.map((turn) => [turn.id, turn.read_sources]));
-  const placeholder = (attachment: SummaryAttachment): string => attachmentPlaceholder(attachment) ?? `[allegato: ${attachment.name}]`;
-  const labels: Record<string, string> = { pass: 'Corretta', partial: 'In parte', fail: 'Errata' };
+  const placeholder = (attachment: SummaryAttachment): string => attachmentPlaceholder(attachment) ?? attachmentMention(attachment.name);
   const items: HistoryItem[] = rows.map((row) => {
-    if (row.kind === 'outcome') return { kind: 'outcome', seq: Number(row.seq), at: iso(row.at), targetId: row.target_id, level: row.level, result: row.dont_know ? 'Non lo so' : labels[row.outcome ?? ''] ?? row.outcome };
+    if (row.kind === 'outcome') return { kind: 'outcome', seq: Number(row.seq), at: iso(row.at), targetId: row.target_id, level: row.level, result: row.dont_know ? HISTORY_TOOL_TEXTS.dontKnow : OUTCOME_LABELS[row.outcome ?? ''] ?? row.outcome };
     const sent = attachments.get(row.id) ?? [];
     const sources = row.turn_id && row.author === 'tutor' ? reads.get(row.turn_id) ?? [] : [];
     const foreignReads = sources.flatMap((source) => { const kind = sourceKind(source); return kind ? [foreignSource(found.topic, found.node_id, kind)] : []; });
@@ -221,7 +222,7 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
       kind: 'message', seq: Number(row.seq), at: iso(row.at), entryId: row.id, author: row.author, text: row.text,
       ...(row.action ? { action: row.action } : {}),
       ...(row.reply_to_entry_id ? { replyTo: row.reply_to_entry_id } : {}),
-      ...(sent.length ? { attachments: own ? sent.map(placeholder) : sent.map(() => foreignSource(found.topic, found.node_id, 'allegato')) } : {}),
+      ...(sent.length ? { attachments: own ? sent.map(placeholder) : sent.map(() => foreignAttachment(found.topic, found.node_id)) } : {}),
       ...(own ? (sources.length ? { sourcesRead: sources } : {}) : (foreignReads.length ? { sourcesRead: [...new Set(foreignReads)] } : {})),
     };
   });
@@ -230,10 +231,44 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
   const hasEarlier = backwards ? more : (first ? (await client.query(`SELECT 1 FROM (${log}) log WHERE seq < $2 LIMIT 1`, [found.id, first.seq])).rowCount === 1 : false);
   const hasLater = !backwards ? more : (last ? (await client.query(`SELECT 1 FROM (${log}) log WHERE seq > $2 LIMIT 1`, [found.id, last.seq])).rowCount === 1 : false);
   return {
-    session: { sessionId: found.id, projectId: found.project_id, project: found.topic, nodeId: found.node_id, startedAt: found.started_at.toISOString(), endedAt: iso(found.suspended_at) },
+    session: { sessionId: found.id, projectId: found.project_id, project: found.topic, nodeId: found.node_id, kind: found.kind, startedAt: found.started_at.toISOString(), endedAt: iso(found.suspended_at) },
     items,
     ...(first && hasEarlier ? { earlier: Number(first.seq) } : {}),
     ...(last && hasLater ? { later: Number(last.seq) } : {}),
+  };
+}
+
+export interface PretestQuestion {
+  readonly exerciseId: string;
+  readonly answeredAt: string;
+  readonly targetId: string;
+  readonly item: unknown;
+  readonly answer: unknown;
+  readonly outcome: string;
+  readonly criteria: unknown;
+  readonly detail: unknown;
+}
+
+/**
+ * The evaluated questions of this project's pretests, oldest first: item, answer and outcome as the learner saw them once evaluated
+ * (criteria and the reviewer's detail too). A pretest has no session and may span several nodes, so neither the session log nor a node read
+ * shows all of it. A question still open or being evaluated is left out: its solution must not reach the conversation before its outcome.
+ */
+export async function readPretest(client: Queryable, caller: HistoryCaller): Promise<{ questions: PretestQuestion[] }> {
+  const rows = await client.query<{ id: string; answered_at: Date; target_id: string; item: unknown; answer: unknown; outcome: string; criteria: unknown; detail: unknown }>(
+    `SELECT a.id, a.answered_at, a.target_id, a.item, a.answer, x.outcome, x.criteria, x.detail
+     FROM exercise_administrations a
+     JOIN assessment_runs r ON r.id = a.assessment_run_id AND r.kind = 'pretest'
+     JOIN LATERAL (SELECT outcome, criteria, detail FROM exercise_evidences WHERE exercise_id = a.id ORDER BY created_at DESC LIMIT 1) x ON true
+     WHERE a.project_id = $1 AND a.account_id = $2 AND a.evaluation_status = 'evaluated'
+     ORDER BY r.ordinal, a.answered_at, a.id`,
+    [caller.projectId, caller.accountId],
+  );
+  return {
+    questions: rows.rows.map((row) => ({
+      exerciseId: row.id, answeredAt: row.answered_at.toISOString(), targetId: row.target_id, item: row.item, answer: row.answer,
+      outcome: row.outcome, criteria: row.criteria, detail: row.detail,
+    })),
   };
 }
 

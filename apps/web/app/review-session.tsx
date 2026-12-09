@@ -28,8 +28,8 @@ const conceptList = (titles: readonly string[]): string => (titles.length === 1 
  */
 export function distributionSentences(comingTitles: readonly string[], deferredTitles: readonly string[]): string[] {
   return [
-    ...(comingTitles.length > 0 ? [`Le altre review di ${conceptList(comingTitles)} arrivano nei prossimi giorni, nel tempo che hai scelto per le review.`] : []),
-    ...(deferredTitles.length > 0 ? [`Altre review di ${conceptList(deferredTitles)} restano in coda e tornano quando c’è posto nel tempo per le review.`] : []),
+    ...(comingTitles.length > 0 ? [`Gli altri ripassi di ${conceptList(comingTitles)} arrivano nei prossimi giorni, nel tempo che hai scelto per il ripasso.`] : []),
+    ...(deferredTitles.length > 0 ? [`Altri ripassi di ${conceptList(deferredTitles)} restano in coda e tornano quando c’è posto nel tempo per il ripasso.`] : []),
   ];
 }
 
@@ -39,13 +39,13 @@ function refusal(error: unknown): { readonly code: string; readonly conflictType
   return { code: error.code, conflictType: typeof details.conflictType === 'string' ? details.conflictType : null, factId: typeof details.factId === 'string' ? details.factId : null };
 }
 
-const modeTitles = { ordinary: 'Review', quick: 'Sessione lampo', voluntary: 'Ripasso in più' } as const;
+const modeTitles = { ordinary: 'Ripasso', quick: 'Sessione lampo', voluntary: 'Ripasso in più' } as const;
 
 const refusalMessages: Record<string, string> = {
   exercise_difficulty_required: 'Chiudi la domanda sulla difficoltà prima di passare al prossimo ripasso.',
-  review_completed: 'La review di oggi di questo progetto è già fatta.',
-  review_budget_exceeded: 'Il tempo di review di oggi è esaurito.',
-  review_not_planned: 'Il piano di oggi non propone una review per questo progetto.',
+  review_completed: 'Il ripasso di oggi di questo progetto è già fatto.',
+  review_budget_exceeded: 'Il tempo per il ripasso di oggi è esaurito.',
+  review_not_planned: 'Il piano di oggi non propone un ripasso per questo progetto.',
 };
 
 export type ReviewPanel =
@@ -74,8 +74,8 @@ export function reviewPanel(input: {
 
 /**
  * V03: today's review of the project. Before the start it offers the plan's proposal; during the review it shows only
- * «Review · 2 di 4 · circa 4 min», the reduced map with the current concept, the current exercise and «Prossimo ripasso»; at the end
- * «Review di oggi fatte», in words. Every command carries its commandId and the state shown is the confirmed one, never assumed.
+ * «Ripasso · 2 di 4 · circa 4 min», the reduced map with the current node, the current exercise and «Prossimo ripasso»; at the end
+ * «Ripasso di oggi fatto», in words. Every command carries its commandId and the state shown is the confirmed one, never assumed.
  */
 export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose, notNow }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; focusPlan?: ReviewPlanView | undefined; onChoose?: ReviewNodeChoice | undefined; notNow?: ReadonlySet<string> | undefined }) {
   const projectId = snapshot.projectId;
@@ -141,7 +141,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
         return 'Hai un esercizio aperto nella sessione di studio: rispondi prima, oppure scegli «Non lo so».';
       }
       if (code === 'stale') return 'Il piano di oggi è cambiato: controlla la proposta aggiornata.';
-      return (conflictType && refusalMessages[conflictType]) ?? 'La review non è partita: riprova.';
+      return (conflictType && refusalMessages[conflictType]) ?? 'Il ripasso non è partito: riprova.';
     });
   };
 
@@ -149,7 +149,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
     (commandId) => client.nextReview(projectId, { commandId, reviewId: current.reviewId, expectedVersion: current.version }),
     (conflictType, _factId, code) => {
       if (conflictType === 'exercise_answer_required') return 'Rispondi al ripasso corrente, oppure scegli «Non lo so», prima di passare al prossimo.';
-      if (code === 'stale') return 'La review è già andata avanti in un’altra scheda.';
+      if (code === 'stale') return 'Il ripasso è già andato avanti in un’altra scheda.';
       return (conflictType && refusalMessages[conflictType]) ?? 'Il prossimo ripasso non è partito: riprova.';
     });
 
@@ -159,7 +159,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
     (conflictType, _factId, code) => {
       if (conflictType === 'exercise_answer_required') return 'Rispondi all’esercizio aperto, oppure scegli «Non lo so», prima di ripassare ancora.';
       if (conflictType === 'continuation_completed') return 'Hai già ripassato ancora da questa sessione: continua dall’ultima.';
-      if (code === 'not_found') return 'Questa sessione di review non c’è più.';
+      if (code === 'not_found') return 'Questa sessione di ripasso non c’è più.';
       return 'Il ripasso in più non è partito: riprova.';
     });
 
@@ -189,7 +189,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
   const shown = reviewPanel({ projectId, review, plan, activeSessionId: snapshot.focus.activeSessionId });
   const proposal = plan?.projects.find((entry) => entry.projectId === projectId) ?? null;
   const announcement = shown?.kind === 'in_progress' ? `Ripasso ${shown.review.position} di ${shown.review.items.length}.`
-    : shown?.kind === 'summary' ? 'Review di oggi fatte.' : '';
+    : shown?.kind === 'summary' ? 'Ripasso di oggi fatto.' : '';
   const notice = shown?.kind === 'in_progress' ? plan?.sessions.find((entry) => entry.sessionId === shown.review.sessionId)?.budgetNotice ?? null : null;
   let body: ReactNode = null;
   if (shown?.kind === 'in_progress') {
@@ -208,10 +208,10 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
           {activeReview?.resumeSession && <button type="button" className="ghost small" data-testid={`review-resume-session-${projectId}`} disabled={busy} aria-busy={busy && working === 'resume'} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button>}
           <progress className="review-progress" max={Math.max(1, inProgress.items.length)} value={inProgress.position} aria-hidden="true" />
         </div>
-        <ol className="review-steps" aria-label="Mappa ridotta della review">
+        <ol className="review-steps" aria-label="Mappa ridotta del ripasso">
           {[...new Set(inProgress.items.map((item) => item.conceptId))].map((conceptId) => (
             <li key={conceptId} aria-current={conceptId === highlighted?.conceptId ? 'step' : undefined}>
-              {conceptId === highlighted?.conceptId ? <strong>{title(conceptId)} (concetto in ripasso)</strong> : title(conceptId)}
+              {conceptId === highlighted?.conceptId ? <strong>{title(conceptId)} (nodo in ripasso)</strong> : title(conceptId)}
             </li>
           ))}
         </ol>
@@ -220,7 +220,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
       {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} />}
       {!trialOpen && <section className="review-between" aria-label="Conversazione fra le prove">
         {inProgress.explainAgain && <ExplainAgain offer={inProgress.explainAgain} snapshot={snapshot} client={client} onReload={onReload} showReply={false} ignore="passare al prossimo ripasso" />}
-        {conversation && conversation.entries.length > 0 && <ol className="review-chat" aria-label="Conversazione della review">
+        {conversation && conversation.entries.length > 0 && <ol className="review-chat" aria-label="Conversazione del ripasso">
           {conversation.entries.map((entry) => <li key={entry.entryId} data-author={entry.author}>
             <strong>{entry.author === 'tutor' ? 'Tutor' : 'Tu'}:</strong> {entry.text}
             {entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={projectId} />}
@@ -245,9 +245,9 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
       <span className="review-start-icon" aria-hidden="true"><Icon name="repeat" size={20} /></span>
       <div className="actions">
         <button type="button" className="primary large" data-testid={`review-start-${projectId}`} disabled={busy} aria-busy={busy && working === 'start'} onClick={() => start()}>
-          {proposal.status === 'started' ? 'Riprendi la review di oggi' : `Inizia la review · circa ${Math.max(1, Math.ceil(proposal.estimatedSeconds / 60))} min`}
+          {proposal.status === 'started' ? 'Riprendi il ripasso di oggi' : `Inizia il ripasso · circa ${Math.max(1, Math.ceil(proposal.estimatedSeconds / 60))} min`}
         </button>
-        {openExerciseId && <button type="button" className="large" data-testid={`review-start-dont-know-${projectId}`} disabled={busy} onClick={() => start(openExerciseId)}>Rispondo «Non lo so» e inizio la review</button>}
+        {openExerciseId && <button type="button" className="large" data-testid={`review-start-dont-know-${projectId}`} disabled={busy} onClick={() => start(openExerciseId)}>Rispondo «Non lo so» e inizio il ripasso</button>}
       </div>
     </div> : null;
     // V11: the other reviews of a return's concepts, spread by the graded samples (V09), said in words.
@@ -258,15 +258,15 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
       const group = (state: string) => summary.items.filter((item) => item.state === state);
       const groups = [['Verificati', group('verified'), 'success'], ['Non misurati', group('not_measured'), 'neutral'], ['Non fatti', group('not_done'), 'warning']] as const;
       body = <>
-        <section className="review-summary" aria-label="Review di oggi fatte">
-          <h3><Icon name="success" />Review di oggi fatte</h3>
+        <section className="review-summary" aria-label="Ripasso di oggi fatto">
+          <h3><Icon name="success" />Ripasso di oggi fatto</h3>
           <div className="review-groups">
             {groups.map(([label, items, tone]) => items.length > 0 && <div key={label} className="review-group">
               <h4><span className="status-dot" data-tone={tone} aria-hidden="true" />{label}</h4>
               <ul className="list-rows" aria-label={label}>{items.map((item) => <li key={item.targetId}>{statement(item.targetId)}</li>)}</ul>
             </div>)}
           </div>
-          {group('verified').length === 0 && <p className="muted">Nessun obiettivo verificato in questa review.</p>}
+          {group('verified').length === 0 && <p className="muted">Nessun obiettivo verificato in questo ripasso.</p>}
           {summary.mode === 'ordinary' && distribution.map((sentence) => <p key={sentence} className="review-distribution">{sentence}</p>)}
           <div className="actions">
             {activeReview?.resumeSession && (
@@ -274,14 +274,14 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
             )}
             <button type="button" data-testid={`review-more-${projectId}`} disabled={busy} aria-busy={busy && working === 'more'} aria-describedby={`review-more-note-${projectId}`} onClick={() => reviewMore(summary)}><Icon name="repeat" />Ripassa ancora</button>
           </div>
-          <p className="review-more-note" id={`review-more-note-${projectId}`}>Ripassare ancora supera il tempo di review di oggi: lo scegli tu, nulla parte da solo.</p>
+          <p className="review-more-note" id={`review-more-note-${projectId}`}>Ripassare ancora supera il tempo per il ripasso di oggi: lo scegli tu, nulla parte da solo.</p>
         </section>
         {summary.mode !== 'ordinary' && planStart}
       </>;
     } else if (planStart) {
       body = planStart;
     } else if (proposal?.status === 'completed') {
-      body = <p className="review-done"><Icon name="success" />Review di oggi fatte.</p>;
+      body = <p className="review-done"><Icon name="success" />Ripasso di oggi fatto.</p>;
     }
     // A sample graded late, on a day after the return's (after a Reviewer failure): the words come on the day of the distribution.
     if (shown?.kind !== 'summary' && !plan?.reentry && distribution.length > 0) {
@@ -290,10 +290,10 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
   }
   // Nothing due: a plain note (no region, id or test id), so the review section itself stays absent.
   if (!body && !message) return plan ? <div className="review-empty"><EmptyState icon="repeat" title="Niente da ripassare per questo progetto">
-    <p>Le review compaiono qui dopo che hai studiato dei nodi, quando arriva il momento di ripassarli.</p>
+    <p>I ripassi compaiono qui dopo che hai studiato dei nodi, quando arriva il momento di ripassarli.</p>
   </EmptyState></div> : null;
   return (
-    <section ref={panel} className="review-session" id={`review-${projectId}`} tabIndex={-1} aria-label={`Review di ${snapshot.topic}`} data-testid={`review-${projectId}`} data-review-running={shown?.kind === 'in_progress' || undefined}>
+    <section ref={panel} className="review-session" id={`review-${projectId}`} tabIndex={-1} aria-label={`Ripasso di ${snapshot.topic}`} data-testid={`review-${projectId}`} data-review-running={shown?.kind === 'in_progress' || undefined}>
       {body}
       {shown?.kind !== 'summary' && shown?.kind !== 'in_progress' && activeReview?.resumeSession && (
         <div className="actions"><button type="button" data-testid={`review-resume-session-${projectId}`} disabled={busy} aria-busy={busy && working === 'resume'} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button></div>

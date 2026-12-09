@@ -3,7 +3,6 @@ import { once } from 'node:events';
 import { expect, test, type BrowserContext, type Page, type Request, type Route } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { openTab } from '../../packages/testing/src/browser';
 
 // FIXV04: «Oggi» and the project panel after the V04 review. A completed quick session leaves the project's ordinary review startable
 // (finding 9); the second tab keeps the latest plan it read even when an older reading arrives late, and names «Riprendi» as it shows it
@@ -46,7 +45,7 @@ async function answer(exerciseId: string): Promise<void> {
 }
 
 const today = () => page.getByRole('region', { name: 'Oggi', exact: true });
-const review = () => page.getByRole('region', { name: 'Review di SQL ripasso' });
+const review = () => page.getByRole('region', { name: 'Ripasso di SQL ripasso' });
 
 test.beforeAll(async ({ browser }) => {
   provider = createServer((request, response) => {
@@ -156,8 +155,8 @@ test('after a quick session the project still offers its ordinary review, withou
   await expect.poll(async () => (await client.getReviewPlan()).projects.map(({ status, items }) => [status, items.map(({ targetId }) => targetId)])).toEqual([['proposed', ['t3']]]);
   const quickSessionId = (await client.getProject(projectId)).review!.sessionId;
   expect((await client.getProject(projectId)).focus.activeSessionId).toBe(quickSessionId);
-  await expect(review().getByRole('region', { name: 'Review di oggi fatte' })).toBeVisible();
-  await expect(review().getByRole('button', { name: 'Inizia la review · circa 1 min' })).toBeVisible();
+  await expect(review().getByRole('region', { name: 'Ripasso di oggi fatto' })).toBeVisible();
+  await expect(review().getByRole('button', { name: 'Inizia il ripasso · circa 1 min' })).toBeVisible();
 });
 
 test('the second tab keeps the latest plan it read and names «Riprendi» as it shows it (findings 10 and 11)', async () => {
@@ -180,13 +179,11 @@ test('the second tab keeps the latest plan it read and names «Riprendi» as it 
       return value;
     };
   });
+  // The second tab stays on «Oggi»: it has asked for the plan, and the reading is held.
   await other.goto('/');
-  await openTab(other, 'Ripasso');
   const otherToday = other.getByRole('region', { name: 'Oggi', exact: true });
-  // «Oggi» and the project's panel are both on the page: each has asked for the plan, and both readings are held.
   await expect(otherToday.getByRole('heading', { name: 'Oggi', exact: true })).toBeVisible();
-  await expect(other.getByRole('region', { name: 'Review di SQL ripasso' })).toBeVisible();
-  await expect.poll(() => held.length).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => held.length).toBeGreaterThanOrEqual(1);
   // Only «Oggi» reads the plan again when the page turns visible: one held reading is certainly its own.
   const heldBefore = held.length;
   await other.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -194,16 +191,16 @@ test('the second tab keeps the latest plan it read and names «Riprendi» as it 
 
   // From here every reading is answered at once: the one the start causes must not join the held ones.
   holding = false;
-  await review().getByRole('button', { name: 'Inizia la review · circa 1 min' }).click();
+  await review().getByRole('button', { name: 'Inizia il ripasso · circa 1 min' }).click();
   await expect.poll(async () => (await client.getProject(projectId)).review?.mode).toBe('ordinary');
-  const resume = otherToday.getByRole('button', { name: 'Riprendi la review di SQL ripasso' });
+  const resume = otherToday.getByRole('button', { name: 'Riprendi il ripasso di SQL ripasso' });
   await expect(resume).toHaveText('Riprendi');
 
   // The readings from before the start arrive now: the tab keeps the later one, never showing the older one even for a moment.
   await other.evaluate(() => {
     window.staleShown = false;
     new MutationObserver(() => {
-      if (document.querySelector('[aria-label="Inizia la review di SQL ripasso"]')) window.staleShown = true;
+      if (document.querySelector('[aria-label="Inizia il ripasso di SQL ripasso"]')) window.staleShown = true;
     }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
   });
   for (const { route, body, status, headers } of held) await route.fulfill({ body, status, headers: { ...headers, 'x-fixv04-held': '1' } });
@@ -211,7 +208,7 @@ test('the second tab keeps the latest plan it read and names «Riprendi» as it 
   await other.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect(await other.evaluate(() => window.staleShown)).toBe(false);
   await expect(resume).toHaveText('Riprendi');
-  await expect(otherToday.getByRole('button', { name: 'Inizia la review di SQL ripasso' })).toHaveCount(0);
+  await expect(otherToday.getByRole('button', { name: 'Inizia il ripasso di SQL ripasso' })).toHaveCount(0);
   await other.close();
 
   const ordinary = (await client.getProject(projectId)).review!;
@@ -232,8 +229,10 @@ test('a continuation left for the study session is resumed from «Oggi»: the sa
   const choices = async () => (await client.getReviewPlan()).sessions.filter(({ mode }) => mode === 'voluntary');
   expect(await choices()).toHaveLength(1);
 
-  const open = today().getByRole('list', { name: 'Sessioni aperte o sospese' });
-  await expect(open).toContainText('SQL ripasso — ripasso in più sospeso');
+  // «Oggi» is its own page: the tab leaves the project for it, and «Riprendi» brings it back to the project's session.
+  await page.goto('/');
+  const open = today().getByRole('list', { name: 'Sessioni aperte o in pausa' });
+  await expect(open).toContainText('SQL ripasso — ripasso in più in pausa');
   await open.getByRole('button', { name: 'Riprendi il ripasso in più di SQL ripasso' }).click();
   await expect.poll(async () => (await client.getProject(projectId)).focus.activeSessionId).toBe(continuation.sessionId);
   expect(await choices()).toEqual([expect.objectContaining({ sessionId: continuation.sessionId, status: 'active' })]);

@@ -2,6 +2,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, type Page } from '@playwright/test';
+import { reloadConversation } from '../../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../../packages/sdk/src/index';
 
 const item = { itemId: 'browser-e12', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: 'Quale join conserva tutte le righe a sinistra?', options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 45, version: 1, status: 'draft' };
@@ -63,8 +64,7 @@ export async function administered(page: Page, email: string): Promise<{ client:
   await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
   await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.[0]?.status).toBe('admitted');
-  await page.reload();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   await expect(page.getByLabel('Messaggio al Tutor')).toBeVisible();
   await expect(page.getByText('Parliamo delle join.')).toBeVisible();
   await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });

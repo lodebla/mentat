@@ -2,6 +2,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 
 let performanceId = '';
 const provider = createServer((request, response) => {
@@ -57,14 +58,14 @@ test('confirms the whole patch once from the main card and shows the removed nod
   await page.getByLabel('Cosa ti aspetti di sapere?').fill('Capire le join');
   await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Scrivere query');
   await page.getByTestId('create-project').click();
-  const editor = page.getByRole('region', { name: 'Prestazioni target per SQL' });
-  await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-  const input = editor.getByLabel('Prestazione 1');
+  const editor = page.getByRole('region', { name: 'Competenze per SQL' });
+  await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+  const input = editor.getByLabel('Competenza 1');
   performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
   await input.fill('Scrivere query');
-  await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+  await editor.getByRole('button', { name: 'Conferma competenze' }).click();
   const review = page.getByRole('region', { name: 'Roadmap per SQL' });
-  await review.getByRole('button', { name: 'Genera roadmap' }).click();
+  await review.getByRole('button', { name: 'Crea la roadmap' }).click();
   await review.getByRole('button', { name: 'Approva roadmap' }).click();
   await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
   const projectId = await page.evaluate(async () => ((await (await fetch('/api/projects')).json()) as { projectId: string }[])[0]!.projectId);
@@ -72,17 +73,18 @@ test('confirms the whole patch once from the main card and shows the removed nod
   const approvedVersion = (await roadmap()).roadmap.version;
 
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
-  await page.getByLabel('Modifica del percorso').fill('Aggiungi sottoquery e togli il vecchio nodo');
-  await page.getByRole('button', { name: 'Richiedi patch' }).click();
-  const card = page.getByRole('region', { name: 'Proposta di patch' });
+  await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
+  await page.getByLabel('Modifica della roadmap').fill('Aggiungi sottoquery e togli il vecchio nodo');
+  await page.getByRole('button', { name: 'Richiedi modifica' }).click();
+  const card = page.getByRole('region', { name: 'Modifica della roadmap', exact: true });
   await expect.poll(async () => (await roadmap()).roadmapPatch?.status).toBe('proposed');
   await expect(card.getByText('Archivia il nodo Vecchio nodo.', { exact: true })).toBeVisible();
   // Nothing changes before the confirmation.
   expect((await roadmap()).roadmap.version).toBe(approvedVersion);
   // A second tab on the same project, kept open without reloads, follows the confirmed facts over SSE.
   const other = await page.context().newPage();
-  await other.goto('/');
-  const otherNodes = other.getByRole('list', { name: 'Nodi del percorso' });
+  await openOnlyProject(other);
+  const otherNodes = other.getByRole('list', { name: 'Nodi della roadmap' });
   await expect(otherNodes.getByRole('button', { name: /^Vecchio nodo:/ })).toBeVisible();
   // Only the confirmed fact may realign it: snapshot reads from this tab are refused from now on.
   await other.route(/\/api\/projects\/[0-9a-f-]+(\?.*)?$/, (route) => route.abort());
@@ -90,15 +92,15 @@ test('confirms the whole patch once from the main card and shows the removed nod
   await card.getByRole('button', { name: 'Conferma', exact: true }).click();
   await expect.poll(async () => (await roadmap()).roadmap.version).toBe(approvedVersion + 1);
   expect((await roadmap()).roadmap.proposal.concepts.map(({ id }) => id).sort()).toEqual(['join', 'subquery']);
-  await expect(card.getByText(`Patch applicata: roadmap alla versione ${approvedVersion + 1}.`, { exact: false })).toBeVisible();
+  await expect(card.getByText(`Modifica applicata: roadmap alla versione ${approvedVersion + 1}.`, { exact: false })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Conferma', exact: true })).toHaveCount(0);
   await expect(otherNodes.getByRole('button', { name: /^Sottoquery:/ })).toBeVisible();
   await expect(otherNodes.getByRole('button', { name: /^Vecchio nodo:/ })).toHaveCount(0);
   await expect(other.getByRole('region', { name: 'Archiviati' }).getByText('Vecchio nodo', { exact: true })).toBeVisible();
   await other.close();
 
-  await page.getByRole('button', { name: 'Indietro al progetto' }).click();
-  const nodes = page.getByRole('list', { name: 'Nodi del percorso' });
+  await page.getByRole('button', { name: 'Roadmap', exact: true }).click();
+  const nodes = page.getByRole('list', { name: 'Nodi della roadmap' });
   await expect(nodes.getByRole('button', { name: /^Sottoquery:/ })).toBeVisible();
   await expect(nodes.getByRole('button', { name: /^Vecchio nodo:/ })).toHaveCount(0);
   const archive = page.getByRole('region', { name: 'Archiviati' });

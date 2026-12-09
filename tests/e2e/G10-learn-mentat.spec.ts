@@ -79,7 +79,7 @@ test('«Impara Mentat» creates the project on the installed commit with one act
     }, { timeout: 60_000 }).toBe('completed');
     // The created project is the one shown: its header carries title, status and the «follows the installed version» note.
     const [created] = await session.client.listProjects();
-    await expect(page.getByTestId(`project-workspace-${created!.projectId}`).locator('header.project-head').filter({ hasText: 'Segue la versione installata' })).toContainText(/Impara Mentat\s*Pronto/);
+    await expect(page.getByTestId(`project-workspace-${created!.projectId}`).locator('header.project-head').filter({ hasText: 'Segue la versione installata' })).toContainText(/Impara Mentat\s*In preparazione/);
   } finally { await session.environment.close(); }
 });
 
@@ -97,7 +97,7 @@ test('a build without a commit asks for URL and reference, proposing the version
     }, { timeout: 60_000 }).toBe('completed');
     const [summary] = await session.client.listProjects();
     await expect(session.client.getProject(summary!.projectId)).resolves.toMatchObject({ repositorySource: { ref: 'refs/tags/v1.2.3', snapshot: { commit } } });
-    await expect(page.getByTestId(`project-workspace-${summary!.projectId}`).locator('header.project-head').filter({ hasText: 'Segue la versione installata' })).toContainText(/Impara Mentat\s*Pronto/);
+    await expect(page.getByTestId(`project-workspace-${summary!.projectId}`).locator('header.project-head').filter({ hasText: 'Segue la versione installata' })).toContainText(/Impara Mentat\s*In preparazione/);
   } finally { await session.environment.close(); }
 });
 
@@ -132,6 +132,8 @@ test('G20: the notice is announced, leaving the installed version is said on the
     const project = () => session.client.getProject(projectId);
     await expect.poll(async () => (await project()).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
     await open(page, session);
+    // The project's page (its link opens the conversation, which covers the tabs). This test runs its own server: only the hash changes.
+    await page.evaluate((id) => { window.location.hash = `project-${id}`; }, projectId);
     await openTab(page, 'Repository');
     const view = page.getByTestId(`repository-update-${projectId}`);
 

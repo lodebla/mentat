@@ -6,6 +6,7 @@ import { MentatApiError, MentatClient, newCommandId, type ProjectsSubscription }
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
+import { PreparationConversation } from './preparation-conversation';
 import { learnerError } from './learner-error';
 import { RoadmapMap } from './roadmap-map';
 import type { AwayView } from './tutor-conversation';
@@ -35,15 +36,16 @@ import { ArchivedProjects, ArchiveProjectControl } from './project-archive';
 import { ProjectOverview } from './project-overview';
 import { QaSurface, useQaLog } from './qa-panel';
 import { announceCurrentNodes, announceCurrentProject, announceProjects } from './app-shell';
-import { Callout, Disclosure, Field, TabPanel, Tabs, type TabItem } from './ui';
+import { Badge, Callout, Disclosure, Field, TabPanel, Tabs, type TabItem } from './ui';
 import { Icon } from './icons';
-import { openWorkspace, type WorkspaceTab } from './workspace-nav';
+import { openWorkspace, projectHomeHash, workspaceHash, workspaceScreen, type WorkspaceTab } from './workspace-nav';
+import { projectState } from './project-state';
 
 const WORKSPACE_TABS: readonly TabItem[] = [
-  { id: 'percorso', label: 'Percorso', icon: 'map', testId: 'workspace-tab-percorso' },
+  { id: 'percorso', label: 'Roadmap', icon: 'map', testId: 'workspace-tab-percorso' },
   { id: 'ripasso', label: 'Ripasso', icon: 'repeat', testId: 'workspace-tab-ripasso' },
   { id: 'progressi', label: 'Progressi', icon: 'chart', testId: 'workspace-tab-progressi' },
-  { id: 'obiettivi', label: 'Obiettivi', icon: 'target', testId: 'workspace-tab-obiettivi' },
+  { id: 'obiettivi', label: 'Competenze', icon: 'target', testId: 'workspace-tab-obiettivi' },
   { id: 'repository', label: 'Repository', icon: 'branch', testId: 'workspace-tab-repository' },
   { id: 'sessioni', label: 'Sessioni', icon: 'clock', testId: 'workspace-tab-sessioni' },
 ];
@@ -60,7 +62,8 @@ function parseWorkspaceHash(hash: string): { projectId: string; tab: WorkspaceTa
   if (hash === '#new-project') return 'new-project';
   const repository = new RegExp(`^#repository-(${UUID})$`, 'i').exec(hash);
   if (repository) return { projectId: repository[1]!, tab: 'repository' };
-  const project = new RegExp(`^#project-(${UUID})(?:-(ripasso|progressi|esperienza|costi|obiettivi|sessioni))?$`, 'i').exec(hash);
+  // «Roadmap» may carry the view open over it (`:studio`, `:mappa`, `:nodo/<id>`): the map reads it, the page is the same.
+  const project = new RegExp(`^#project-(${UUID})(?:-(ripasso|progressi|esperienza|costi|obiettivi|sessioni)|:.*)?$`, 'i').exec(hash);
   if (project) return { projectId: project[1]!, tab: (project[2] as WorkspaceTab | undefined) ?? 'percorso' };
   return null;
 }
@@ -149,6 +152,12 @@ function summaryFromSnapshot(snapshot: ProjectSnapshot): ProjectSummary {
   };
 }
 
+/** A node as the learner knows it: its title in the roadmap. The identifier shows only when the roadmap has no node with it. */
+function nodeName(snapshot: ProjectSnapshot, nodeId: string | undefined): string {
+  const title = snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === nodeId)?.title;
+  return title ? `«${title}»` : nodeId ?? 'sconosciuto';
+}
+
 function providerDisclosureText(disclosures: readonly ProviderDisclosure[] | null): string {
   if (disclosures === null) return 'informativa non disponibile';
   if (disclosures.length === 0) return 'nessun provider configurato';
@@ -196,6 +205,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   // The workspace in view (project and tab) follows the address; the composer opens on demand once projects exist.
   const [view, setView] = useState<{ projectId: string | null; tab: WorkspaceTab }>({ projectId: null, tab: 'percorso' });
   const [composerOpen, setComposerOpen] = useState(false);
+  // The place of «Oggi» an address asked for: it takes the focus once the page shows it.
+  const [arrival, setArrival] = useState<{ place: 'today' | 'composer'; nonce: number } | null>(null);
   const [learnOpen, setLearnOpen] = useState(false);
   // One stream for every project of the page (HTTP/1.1 gives a page six connections per origin).
   const streams = useRef<ProjectsSubscription | null>(null);
@@ -272,11 +283,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     if (archivedProjects.current.has(snapshot.projectId)) return;
     if (snapshot.asOfSeq < (minimumSnapshotSeq.current.get(snapshot.projectId) ?? 0)) return;
     const summary = summaryFromSnapshot(snapshot);
+    // An update keeps the project where it is in the list: moved to the top, the menu changed order under the learner's finger.
     setProjects((current) => {
       const existing = current.find((project) => project.projectId === summary.projectId);
-      return existing && existing.asOfSeq > summary.asOfSeq
-        ? current
-        : [summary, ...current.filter((project) => project.projectId !== summary.projectId)];
+      if (!existing) return [summary, ...current];
+      return existing.asOfSeq > summary.asOfSeq ? current : current.map((project) => (project.projectId === summary.projectId ? summary : project));
     });
     setProjectSnapshots((current) => {
       const existing = current.get(snapshot.projectId);
@@ -446,27 +457,23 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       } else if (event.type === 'repository_reference_refresh_failed') {
         setMessage('Non è stato possibile verificare i nuovi riferimenti. Il resoconto della copia resta disponibile.');
       } else if (event.type === 'performances_confirmed') {
-        setMessage('Prestazioni confermate.');
-      } else if (event.type === 'performance_proposal_accepted') {
-        setMessage('Proposta di prestazioni in corso.');
-      } else if (event.type === 'performance_proposal_completed') {
-        setMessage('Il Tutor ha proposto le prestazioni.');
-      } else if (event.type === 'performance_proposal_failed') {
-        setMessage(chatGptMissingRef.current ? 'La proposta non è partita: collega il tuo account ChatGPT in Account › Modelli e provider.' : 'La proposta non è disponibile per un errore tecnico.');
-      } else if (event.type === 'roadmap_generation_accepted') {
-        setMessage('Generazione della roadmap in corso.');
-      } else if (event.type === 'roadmap_generation_completed') {
-        setMessage('La proposta di roadmap è pronta da esaminare.');
-      } else if (event.type === 'roadmap_generation_failed') {
-        setMessage(chatGptMissingRef.current ? 'La roadmap non è partita: collega il tuo account ChatGPT in Account › Modelli e provider.' : 'La generazione della roadmap non è riuscita.');
+        setMessage('Competenze confermate.');
       } else if (event.type === 'roadmap_approved') {
-        setMessage('Roadmap approvata e confermata.');
+        // The page changes from preparation to study: what the line said about a step of the preparation is no longer the news.
+        setMessage('');
+      } else if (event.type === 'performance_proposal_accepted' || event.type === 'performance_proposal_completed'
+        || event.type === 'roadmap_generation_accepted' || event.type === 'roadmap_generation_completed') {
+        // The step's own card says it, where the learner is looking: the page does not say it a second time.
+      } else if (event.type === 'performance_proposal_failed') {
+        if (chatGptMissingRef.current) setMessage('La proposta non è partita: collega il tuo account ChatGPT in Account › Modelli e provider.');
+      } else if (event.type === 'roadmap_generation_failed') {
+        if (chatGptMissingRef.current) setMessage('La roadmap non è partita: collega il tuo account ChatGPT in Account › Modelli e provider.');
       } else if (event.type === 'roadmap_patch_requested') {
-        setMessage('Proposta di patch in preparazione.');
+        setMessage('Modifica della roadmap in preparazione.');
       } else if (event.type === 'roadmap_patch_proposed') {
-        setMessage('La proposta di patch è pronta da esaminare.');
+        setMessage('La modifica della roadmap è pronta da esaminare.');
       } else if (event.type === 'roadmap_patch_failed') {
-        setMessage('La proposta di patch non è riuscita.');
+        setMessage('La modifica della roadmap non è riuscita.');
       } else if (event.type === 'project_search_exclusion_changed') {
         setMessage('Preferenza di ricerca salvata.');
       } else {
@@ -502,7 +509,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       setProjectSnapshots((current) => {
         const existing = current.get(event.projectId);
         if (!existing || existing.asOfSeq > event.seq) return current;
-        return new Map(current).set(event.projectId, { ...existing, ...(event.data.sessionId === existing.focus.activeSessionId ? { conversation: event.data } : {}), asOfSeq: event.seq });
+        // TUTORPREP: the preparation conversation is no session of the focus; its events update it on its own, the first one opens it.
+        const preparation = event.data.sessionId !== null && event.data.sessionId !== existing.focus.activeSessionId
+          && (event.data.sessionId === existing.preparation?.sessionId || (!existing.preparation && existing.roadmap?.status !== 'approved'));
+        return new Map(current).set(event.projectId, { ...existing, ...(event.data.sessionId === existing.focus.activeSessionId ? { conversation: event.data } : {}), ...(preparation ? { preparation: event.data } : {}), asOfSeq: event.seq });
       });
       if (event.refs.turnId && (event.data.status !== 'responding' || event.refs.nextTurnId || event.data.entries.some((entry) => entry.entryId === event.refs.entryId && entry.author === 'tutor'))) {
         const turnId = event.refs.turnId;
@@ -578,7 +588,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       const workId = event.refs.workId;
       if (workId) setProvisionalTurns((current) => clearWorkProvisional(current, event.projectId, workId));
     }
-    if (refreshesSnapshot(event.type)) refreshProject(event.projectId, 'L’attività è stata aggiornata; ricarica per riallineare la sessione sospesa.');
+    if (refreshesSnapshot(event.type)) refreshProject(event.projectId, 'L’attività è stata aggiornata; ricarica per riallineare la sessione in pausa.');
   }, [applySnapshot, client, forgetArchivedProject, refreshProject, reloadTesterReadings]);
   const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
     setProvisionalTurns((current) => applyProvisionalEvent(current, event));
@@ -647,12 +657,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       onClientOutdated: () => {
         if (active.current) setMessage('È disponibile una nuova versione. Ricarica la pagina per continuare.');
       },
-      onClosed: (event) => {
-        if (active.current) {
-          setMessage(event.reason === 'server_shutdown'
-            ? 'Il server si sta arrestando. Il flusso sarà riallineato al prossimo accesso.'
-            : 'L’account è in chiusura; il flusso è stato terminato.');
-        }
+      // A server shutdown never arrives here: the stream opens again by itself.
+      onClosed: () => {
+        if (active.current) setMessage('L’account è in chiusura; il flusso è stato terminato.');
       },
       onError: markStreamReconnecting,
     });
@@ -734,7 +741,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           commandId: newCommandId(), expectedActivationVersion: version, nodeId: destinationNodeId,
           ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
         },
-        confirmation: leftTitle ? `Sessione su ${leftTitle} sospesa: la ritrovi dal suo nodo.` : `Ora stai studiando «${titleOf(destinationNodeId)}».`,
+        confirmation: leftTitle ? `Sessione su ${leftTitle} in pausa: la ritrovi dal suo nodo.` : `Ora stai studiando «${titleOf(destinationNodeId)}».`,
         confirmed: false,
       };
     }
@@ -966,47 +973,50 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     }
   }
 
-  const rememberedKey = `mentat.current-project.${account.accountId}`;
-  // The project in view: the hash names it; without one, the last project this browser showed, else the newest.
-  const currentProject = projects.find((project) => project.projectId === view.projectId) ?? projects[0] ?? null;
+  // The page in view: an address that names a project shows that project alone; every other address is «Oggi», the home of all projects.
+  const currentProject = view.projectId === null ? null : projects.find((project) => project.projectId === view.projectId) ?? null;
   const firstRun = projects.length === 0;
-  // The page's status line sits where the work is: under the project header, or under the band before the first project.
+  // The page's status line sits where the work is: under the project header, or under the band of «Oggi».
   const statusLine = <p role="status" aria-live="polite" className="page-status">{message}</p>;
   const today = (
     <TodayPlan client={client} projects={projects} snapshots={projectSnapshots} onStarted={startedFromToday}
       notNow={notNow} onNotNow={(key) => setNotNow((current) => new Set(current).add(key))}
-      onResumeStudy={(projectId, nodeId, sessionId, onResumed) => {
-        // The project is shown only once the change is confirmed (also after «Non lo so» in the window of an open exercise).
-        void changeFocus(projectId, nodeId, sessionId, undefined, undefined, undefined, () => { window.location.hash = `project-${projectId}`; onResumed(); });
+      onResumeStudy={(projectId, nodeId, sessionId) => {
+        // The study is shown only once the change is confirmed (also after «Non lo so» in the window of an open exercise).
+        void changeFocus(projectId, nodeId, sessionId, undefined, undefined, undefined, () => { window.location.hash = `project-${projectId}:studio`; });
       }} />
   );
   const composerExpanded = composerOpen || firstRun || pending !== null
     || topic.trim() !== '' || expectedKnowledge !== '' || expectedCapabilities !== '';
 
+  // The status line speaks of the project in view («Ora stai studiando…»): it does not follow the learner to another page.
+  const shownProject = useRef<string | null>(null);
+  shownProject.current = view.projectId;
   useEffect(() => {
-    let remembered: string | null = null;
-    try { remembered = localStorage.getItem(rememberedKey); } catch { /* private mode: no memory, the newest project shows */ }
     const readView = () => {
       const parsed = parseWorkspaceHash(window.location.hash);
-      if (parsed === 'new-project') {
-        setComposerOpen(true);
-        window.requestAnimationFrame(() => {
-          document.getElementById('new-project')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-          document.getElementById('project-topic')?.focus({ preventScroll: true });
-        });
-        return;
-      }
-      if (parsed) {
+      const target = parsed !== null && parsed !== 'new-project' ? parsed.projectId : null;
+      if (shownProject.current !== null && shownProject.current !== target) setMessage('');
+      if (parsed !== null && parsed !== 'new-project') {
         setView((current) => {
-          if (current.projectId !== parsed.projectId) window.scrollTo({ top: 0 });
+          // A project opens from its top, and so does each of its tabs: the place reached in one tab means nothing in another. The
+          // readings inside «Progressi» are one tab: moving between them keeps the place.
+          const page = (tab: WorkspaceTab) => (tab === 'esperienza' || tab === 'costi' ? 'progressi' : tab);
+          if (current.projectId !== parsed.projectId || page(current.tab) !== page(parsed.tab)) window.scrollTo({ top: 0 });
           return parsed;
         });
-        remembered = parsed.projectId;
-        try { localStorage.setItem(rememberedKey, parsed.projectId); } catch { /* best effort */ }
+        setArrival(null);
         return;
       }
-      const fallback = remembered;
-      if (fallback) setView((current) => (current.projectId === null ? { projectId: fallback, tab: 'percorso' } : current));
+      setView((current) => {
+        if (current.projectId === null) return current;
+        // «Oggi» is a page of its own: it opens from its top, like a project does.
+        window.scrollTo({ top: 0 });
+        return { projectId: null, tab: 'percorso' };
+      });
+      if (parsed === 'new-project') setComposerOpen(true);
+      // «Nuovo progetto» and «Oggi» are places of the same page: the one the address asks for takes the focus.
+      setArrival(parsed === 'new-project' ? { place: 'composer', nonce: Date.now() } : window.location.hash === '#today' ? { place: 'today', nonce: Date.now() } : null);
     };
     readView();
     window.addEventListener('hashchange', readView);
@@ -1015,28 +1025,52 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       window.removeEventListener('hashchange', readView);
       window.removeEventListener('popstate', readView);
     };
-  }, [rememberedKey]);
+  }, []);
+  useEffect(() => {
+    if (!arrival || view.projectId !== null) return;
+    if (arrival.place === 'composer') {
+      document.getElementById('new-project')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      document.getElementById('project-topic')?.focus({ preventScroll: true });
+      return;
+    }
+    // «Oggi» is the top of its page. From the top nothing moves it while the plan and the sessions load: put on the heading, a phone
+    // was carried 700 px down, kept level with a lower row that the loading pushed away.
+    window.scrollTo({ top: 0 });
+    document.querySelector<HTMLElement>('[data-testid="today-plan"] h2')?.focus({ preventScroll: true });
+  }, [arrival, view.projectId]);
+  // The two questions open under the topic: the whole form, down to «Crea progetto», comes into view with them.
+  useEffect(() => {
+    if (composerOpen) document.getElementById('new-project')?.scrollIntoView({ block: 'nearest' });
+  }, [composerOpen]);
 
-  // Study, node and exercise requests open in «Percorso», where the study view lives; a review focus opens «Ripasso».
+  // Study, node and exercise requests open in «Roadmap», where the study view lives; a review focus opens «Ripasso».
+  // «Roadmap» already shown, even under a view such as `:nodo/<id>`, stays as it is: a new address would close that view.
   useEffect(() => {
     const target = studyRequest?.projectId ?? nodeRequest?.projectId ?? resumeRequest?.projectId;
-    if (target) openWorkspace(target, 'percorso');
+    if (!target || window.location.hash === workspaceHash(target) || workspaceScreen(target) !== '') return;
+    openWorkspace(target, 'percorso');
   }, [studyRequest, nodeRequest, resumeRequest]);
   useEffect(() => {
     if (reviewFocus) openWorkspace(reviewFocus.projectId, 'ripasso');
   }, [reviewFocus]);
   const currentProjectId = currentProject?.projectId ?? null;
   useEffect(() => { announceCurrentProject(currentProjectId); }, [currentProjectId]);
+  // The roadmap approved in this view turns the page into the study page: its first command, at the top, takes the focus.
+  const currentRoadmapStatus = currentProjectId ? projectSnapshots.get(currentProjectId)?.roadmap?.status ?? null : null;
+  const seenRoadmap = useRef<{ projectId: string | null; status: string | null }>({ projectId: null, status: null });
+  useEffect(() => {
+    const previous = seenRoadmap.current;
+    seenRoadmap.current = { projectId: currentProjectId, status: currentRoadmapStatus };
+    if (previous.projectId !== currentProjectId || previous.status !== 'proposed' || currentRoadmapStatus !== 'approved') return;
+    window.scrollTo({ top: 0 });
+    document.querySelector<HTMLElement>(`[data-testid="project-overview-study-${currentProjectId}"]`)?.focus({ preventScroll: true });
+  }, [currentProjectId, currentRoadmapStatus]);
   // The command palette lists the nodes of the project in view: titles only, read from the approved roadmap.
   const currentConcepts = currentProjectId ? projectSnapshots.get(currentProjectId)?.roadmap?.proposal?.concepts : undefined;
   const nodesSignature = currentConcepts?.map((concept) => `${concept.id}\u0000${concept.title}`).join('\u0001') ?? '';
   useEffect(() => {
     announceCurrentNodes(nodesSignature ? nodesSignature.split('\u0001').map((entry) => { const [nodeId, title] = entry.split('\u0000'); return { nodeId: nodeId!, title: title! }; }) : []);
   }, [nodesSignature]);
-  // The project shown without an address stays put while events reorder the list.
-  useEffect(() => {
-    if (view.projectId === null && currentProjectId) setView((current) => (current.projectId === null ? { projectId: currentProjectId, tab: 'percorso' } : current));
-  }, [view.projectId, currentProjectId]);
 
   return (
     <main className="dashboard workspace">
@@ -1055,6 +1089,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           I modelli di questa istanza usano l’abbonamento ChatGPT di chi li usa: finché non colleghi il tuo, Tutor, roadmap ed esercizi non possono partire.
         </Callout>
       )}
+      {currentProject === null && (
       <div className="home-band" data-first-run={firstRun || undefined}>
       {!firstRun && today}
 
@@ -1063,7 +1098,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           <span className="composer-icon" aria-hidden="true"><Icon name="plus" /></span>
           <div>
             <h2 id="new-project-title">Inizia un progetto</h2>
-            {composerExpanded && <p className="composer-lede">Un argomento e due risposte: Mentat prepara obiettivi, percorso ed esercizi.</p>}
+            {composerExpanded && <p className="composer-lede">Un argomento e due risposte: Mentat prepara competenze, roadmap ed esercizi.</p>}
           </div>
         </div>
         <form onSubmit={submit} noValidate={!composerExpanded}>
@@ -1138,7 +1173,30 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         )}
       </section>
       {firstRun && today}
+      {!firstRun && (
+        <section className="home-projects" aria-labelledby="home-projects-title">
+          <h2 id="home-projects-title">I tuoi progetti</h2>
+          <ul className="home-project-list">
+            {projects.map((project) => {
+              const state = projectState(project.status, projectSnapshots.get(project.projectId));
+              return (
+                <li key={project.projectId}>
+                  <a className="home-project" href={projectHomeHash(project.projectId)} data-testid={`home-project-${project.projectId}`}>
+                    <span className="home-project-main">
+                      <span className="home-project-title">{project.topic}</span>
+                      <span className="home-project-next">{state.next ?? 'Lavoro in corso: per ora non serve fare nulla.'}</span>
+                    </span>
+                    <Badge tone={state.tone} dot>{state.label}</Badge>
+                    <Icon name="chevronRight" />
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       </div>
+      )}
       {currentProject === null && statusLine}
       {currentProject !== null && (
         <>
@@ -1165,14 +1223,15 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                   <div className="project-head-main">
                     <h2 id={`project-title-${project.projectId}`} className="project-title">{project.topic}</h2>
                     <div className="project-meta-row">
-                      <span className="badge" data-status={project.status}><span className="badge-dot" aria-hidden="true" />{project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}</span>
+                      {(() => { const state = projectState(project.status, snapshot); return <Badge tone={state.tone} dot>{state.label}</Badge>; })()}
                       {snapshot?.learnMentat?.follow === 'installed_version' && <span className="project-meta">Segue la versione installata</span>}
                       {snapshot?.status === 'ready' && <a className="project-meta project-meta-link" href={`#repository-${project.projectId}`} data-testid={`repository-link-${project.projectId}`}><Icon name="branch" />Repository di {project.topic}</a>}
                     </div>
                   </div>
                   {project.status !== 'creating' && <div className="project-head-actions"><ArchiveProjectControl client={client} projectId={project.projectId} topic={project.topic} onArchived={forgetArchivedProject} /></div>}
                 </header>
-                {statusLine}
+                {/* With a view open over the project the message is said there (RoadmapMap `notice`), never twice. */}
+                {dialogProject !== project.projectId && statusLine}
                 {provisionals.filter(([, provisional]) => provisional.workId !== null).map(([key, provisional]) => (
                   <section key={key}
                     aria-label={provisional.workId ? `Stato del lavoro per ${project.topic}` : `Stato provvisorio del Tutor per ${project.topic}`}
@@ -1209,9 +1268,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       onChange={(next) => { setMessage(''); openWorkspace(project.projectId, next as WorkspaceTab); }} className="project-tabs" />
                     <TabPanel idBase={`project-${project.projectId}`} id={tab}>
                     {(tab === 'obiettivi' || (tab === 'percorso' && setup)) && (
-                    <div className="project-group" data-group="obiettivi">
-                    {setup && <h3 className="group-title">Obiettivi</h3>}
-                    <section className="goal-chat" aria-label={`Conversazione iniziale per ${snapshot.topic}`}>
+                    <div className="project-group" data-group="obiettivi" data-setup={setup || undefined}>
+                    {/* The preparation is a conversation: the questions and the learner's answers first, then each step as a card under them. */}
+                    <section className="goal-chat" aria-label={`Conversazione iniziale per ${snapshot.topic}`} data-testid={`goal-answers-${snapshot.projectId}`}>
                       <p className="goal-turn" data-author="mentat"><strong>Mentat:</strong> Cosa ti aspetti di sapere?</p>
                       <p className="goal-turn" data-author="learner"><strong>Tu:</strong> {snapshot.goal?.expectedKnowledge ?? 'Risposta non registrata.'}</p>
                       <p className="goal-turn" data-author="mentat"><strong>Mentat:</strong> Cosa ti aspetti di saper fare?</p>
@@ -1221,10 +1280,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </div>
                     )}
                     {tab === 'percorso' && (
-                    <div className="project-group" data-group="percorso">
-                    {setup && <h3 className="group-title">Percorso</h3>}
+                    <div className="project-group" data-group="percorso" data-setup={setup || undefined}>
                     {/* While the roadmap is being made it leads; once approved, the nodes to study come first and the roadmap follows as reference. */}
                     {setup && <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />}
+                    {/* TUTORPREP: at the end of the preparation thread the learner may write to the Tutor; the cards above keep the commands. A node
+                        opened before the approval (possible on a test account) ends that conversation. */}
+                    {setup && snapshot.status === 'ready' && (snapshot.preparation || snapshot.focus.sessions.length === 0) && <PreparationConversation snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} />}
                     {!setup && <ProjectOverview snapshot={snapshot} onReview={() => openWorkspace(snapshot.projectId, 'ripasso')} onStudy={(nodeId) => {
                       const { activationVersion, activeSessionId, sessions } = snapshot.focus;
                       // The node already being studied opens its study view; another one is activated first, then opened.
@@ -1245,7 +1306,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       if (startHere) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion + 1 });
                       return chooseNode(snapshot, nodeId, access, undefined, onConfirmation);
                     }} />
-                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null}
+                    <RoadmapMap snapshot={snapshot} notice={message} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null}
                       onResumeHandled={() => setResumeRequest(null)}
                       study={studyRequest?.projectId === snapshot.projectId ? studyRequest : null} onStudyHandled={() => setStudyRequest(null)}
                       open={nodeRequest?.projectId === snapshot.projectId ? nodeRequest : null} onOpenHandled={() => setNodeRequest(null)}
@@ -1253,20 +1314,16 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         // «Studia questo nodo» and «Prosegui comunque» open the study view once the change is confirmed; the «Prossimo nodo» chooser opens it itself.
                         if (!next) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: snapshot.focus.activationVersion + 1 });
                         return chooseNode(snapshot, nodeId, access, next, onConfirmation);
-                      }} onReview={setReviewFocus} closures={closures} onToday={() => {
-                        const heading = document.querySelector<HTMLElement>('[data-testid="today-plan"] h2');
-                        heading?.scrollIntoView({ block: 'start' });
-                        heading?.focus();
-                      }}
+                      }} onReview={setReviewFocus} closures={closures} onToday={() => { window.location.hash = 'today'; }}
                       qa={testerView?.active && dialogProject === snapshot.projectId ? <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={dialogProject} simulations={testerView.simulations === true} /> : null}
                       onDialogChange={(open) => setDialogProject((current) => open ? snapshot.projectId : current === snapshot.projectId ? null : current)} />
                     {!setup && <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />}
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
-                    <section className="path-facts" aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
-                      <h3><Icon name="info" />Informazioni sul percorso</h3>
+                    <section className="path-facts" aria-label={`Informazioni sulla roadmap per ${snapshot.topic}`}>
+                      <h3><Icon name="info" />Informazioni sulla roadmap</h3>
                       <p>Proposta di partenza: {snapshot.pretest?.proposal ? `${snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === snapshot.pretest!.proposal!.conceptId)?.title ?? snapshot.pretest.proposal.conceptId}. ${snapshot.pretest.proposal.reason}` : 'non ancora disponibile.'}</p>
-                      {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
-                      <p>Memoria e piano di review: non ancora disponibili.</p>
+                      {!snapshot.roadmapPatch && <p>Modifiche della roadmap in attesa: nessuna.</p>}
+                      <p>Memoria e piano di ripasso: non ancora disponibili.</p>
                     </section>
                     </div>
                     )}
@@ -1297,27 +1354,27 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       <div className="card-header">
                         <div className="card-heading">
                           <h3>Focus didattico</h3>
-                          <p className="card-description">Il nodo su cui stai studiando e le sessioni conservate. Di solito il nodo si sceglie dalla mappa in «Percorso».</p>
+                          <p className="card-description">Il nodo su cui stai studiando e le sessioni conservate. Di solito il nodo si sceglie dalla mappa in «Roadmap».</p>
                         </div>
                         <p className="focus-version">Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>
                       </div>
                       {snapshot.focus.activeSessionId ? (
                         <p className="focus-now" data-state="active" data-testid={`active-session-${snapshot.projectId}`}>
-                          Sessione attiva sul nodo {snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId ?? 'sconosciuto'}.
+                          Sessione attiva sul nodo {nodeName(snapshot, snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId)}.
                         </p>
                       ) : <p className="focus-now">Nessuna sessione didattica attiva.</p>}
                       {snapshot.focus.sessions.length > 0 && (
                         <ul className="list-rows focus-sessions" aria-label={`Sessioni didattiche per ${snapshot.topic}`}>
                           {snapshot.focus.sessions.map((learningSession) => (
                             <li key={learningSession.sessionId} data-testid={`learning-session-${learningSession.sessionId}`} data-status={learningSession.status}>
-                              <p><span className="status-dot" data-status={learningSession.status === 'active' ? 'ready' : 'idle'} aria-hidden="true" />{learningSession.status === 'active' ? 'Sessione attiva' : 'Sessione sospesa'} sul nodo {learningSession.nodeId}.</p>
+                              <p><span className="status-dot" data-status={learningSession.status === 'active' ? 'ready' : 'idle'} aria-hidden="true" />{learningSession.status === 'active' ? 'Sessione attiva' : 'Sessione in pausa'} sul nodo {nodeName(snapshot, learningSession.nodeId)}.</p>
                               {learningSession.status === 'suspended' && (
                                 <p aria-readonly="true" data-testid={`session-readonly-${learningSession.sessionId}`}>
-                                  Questa sessione è sospesa e in sola lettura.
+                                  Questa sessione è in pausa e in sola lettura.
                                 </p>
                               )}
                               {learningSession.activities.length > 0 && (
-                                <ul aria-label={`Attività conservate sul nodo ${learningSession.nodeId}`}>
+                                <ul aria-label={`Attività conservate sul nodo ${nodeName(snapshot, learningSession.nodeId)}`}>
                                   {learningSession.activities.map((activity) => (
                                     <li key={activity.exerciseId}>Esercizio {activity.exerciseId}: {activity.phase}.{activity.phase === 'error' && (
                                       <> <button type="button" data-testid={`session-resume-evaluation-${activity.exerciseId}`} onClick={() => setResumeRequest({ projectId: snapshot.projectId, exerciseId: activity.exerciseId, nonce: Date.now() })}>
@@ -1327,7 +1384,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                                   ))}
                                 </ul>
                               )}
-                              {/* A review session is reopened by «Riprendi la review di oggi», never as a node. */}
+                              {/* A review session is reopened by «Riprendi il ripasso di oggi», never as a node. */}
                               {learningSession.status === 'suspended' && learningSession.kind !== 'review' && (
                                 <button
                                   type="button"
@@ -1607,7 +1664,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           })}
         </>
       )}
-      <ArchivedProjects client={client} revision={archiveRevision} />
+      {/* The archive belongs to «Oggi», with the list of the projects: a project page shows only its project. */}
+      {currentProject === null && <ArchivedProjects client={client} revision={archiveRevision} />}
       {testerView && (
         <section aria-label="Vista tester" data-testid="tester-view-panel">
           <h2>Vista tester</h2>

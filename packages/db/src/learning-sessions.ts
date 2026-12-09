@@ -13,7 +13,7 @@ import {
 } from './assessment';
 import { calculateProjectLearning, isArchivedNode, persistProjectLearning, readPretestOrientations } from './learning-progress';
 import { recordAssessmentNodeChoice } from './assessment-runs';
-import { readOpenQuestions, resumeTutorSession } from './tutor-conversation';
+import { closePreparationSession, readOpenQuestions, resumeTutorSession } from './tutor-conversation';
 import { accountPlanDay } from './review-plan';
 
 type Queryable = Pool | PoolClient;
@@ -112,9 +112,10 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
   const activationVersion = project.rows[0]?.activation_version;
   if (activationVersion === undefined) throw new Error('The project focus version could not be read.');
 
+  // TUTORPREP: the preparation conversation is no session of the focus: it has no node and is read on its own (`snapshot.preparation`).
   const sessions = await client.query<LearningSessionRow>(
     `SELECT id, node_id, status, kind, activation_version, started_at, activated_at, suspended_at
-     FROM learning_sessions WHERE project_id = $1 ORDER BY started_at, id`,
+     FROM learning_sessions WHERE project_id = $1 AND kind <> 'preparation' ORDER BY started_at, id`,
     [projectId],
   );
   const views = [];
@@ -133,7 +134,7 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
     }
     // Outcomes concluded on the suspended session do not move the focus: its node shows them as «da vedere» until it is resumed.
     // «After the suspension» follows the order of the facts, not the clock: the suspension is the first fact that left the session
-    // after its latest activation, a switch to another session or «Termina sessione» (`session_ended`, T19). While that fact is being
+    // after its latest activation, a switch to another session or «Metti in pausa» (`session_ended`, T19). While that fact is being
     // written (this read inside its transaction) nothing is to see yet.
     const outcomesToSee = session.status === 'suspended' ? (await client.query<{ id: string }>(
       `WITH suspension AS (
@@ -217,7 +218,7 @@ export function requestNextNode(
 }
 
 /**
- * «Termina sessione» (T19): the active session is left on purpose, like a node change with no destination. It is suspended with
+ * «Metti in pausa» (T19): the active session is left on purpose, like a node change with no destination. It is suspended with
  * everything it holds (activities, evaluations still running, queued messages, open questions) and stays resumable with
  * the same identities; the project has no active session afterwards. It records no evidence and no didactic completion: the only fact
  * is `session_ended`, whose data is the closure card. An unanswered exercise holds it, unless the learner chose «Non lo so» on it.
@@ -388,6 +389,8 @@ export async function activateLearningSession(
         }
       }
 
+      // A node opened while the preparation conversation is still open (before the approval) ends that conversation.
+      await closePreparationSession(scope.client, input.projectId, input.now);
       const locked = await lockActiveSessionForSwitch(scope.client, input.projectId, input.dontKnowExerciseId);
       if ('conflict' in locked) return locked.conflict;
       const previousSessionId = locked.previous?.id;

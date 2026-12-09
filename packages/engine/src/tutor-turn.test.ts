@@ -83,6 +83,15 @@ describe('judgeTutorResponse', () => {
     expect(judgeTutorResponse(again, [action('explain')])).toMatchObject({ consecutiveOrdinaryExplains: 3 });
   });
 
+  it('answers in preparation with an explanation only: no question, block, trial or advancement, and no explain limit', () => {
+    const preparation = { ...study, mode: 'preparation' as const, consecutiveOrdinaryExplains: 3 };
+    expect(judgeTutorResponse(preparation, [action('explain')])).toMatchObject({ decision: 'confirm_action', action: 'explain', consecutiveOrdinaryExplains: 3 });
+    for (const name of ['ask', 'artifact', 'exercise', 'next'] as const) {
+      expect(judgeTutorResponse(preparation, [action(name)])).toMatchObject({ decision: 'reject', reason: 'blocked_in_preparation' });
+    }
+    expect(explainCountAfter(preparation, 'explain')).toBe(3);
+  });
+
   it('keeps trials and advancement out of the Tutor’s hands during a review', () => {
     const review = { ...study, mode: 'review' as const };
     for (const name of ['ask', 'explain', 'artifact'] as const) {

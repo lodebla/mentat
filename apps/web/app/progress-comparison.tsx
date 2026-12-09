@@ -25,8 +25,8 @@ function togetherWords(name: string, period: ComparedPeriod): string {
   const windows = recall.windows.map((window) => window.status === 'assessable'
     ? `a circa ${window.days} giorni ${window.successes} riusciti su ${window.denominator}`
     : `a circa ${window.days} giorni non valutabile`).join(', ');
-  return `${name} periodo, dal ${day(period.period.from)} al ${day(period.period.to)} (${period.domain}): velocità, ${velocity.firstMilestones} prime milestone, ${medians}, ${velocity.inProgress} target in corso;`
-    + ` ricordo osservato, ${recall.recalledTargets} target ricordati e ${recall.verifiedTargets} verificati su ${recall.learnedTargets} appresi; ritenzione ${windows}.`;
+  return `${name} periodo, dal ${day(period.period.from)} al ${day(period.period.to)} (${period.domain}): velocità, ${velocity.firstMilestones} prime milestone, ${medians}, ${velocity.inProgress} obiettivi in corso;`
+    + ` ricordo osservato, ${recall.recalledTargets} obiettivi ricordati e ${recall.verifiedTargets} verificati su ${recall.learnedTargets} appresi; ritenzione ${windows}.`;
 }
 
 /**

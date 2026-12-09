@@ -1,6 +1,7 @@
 // FIXTB: browser regressions of the interactive chart review (T08 findings 5 and 6): a change not yet saved when the chart
 // goes away is saved anyway, and two tabs end on the same values when one tab's save is still in flight while the other saves.
 import { expect, test, type Cookie, type Locator, type Page, type Route } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 import { artifactAnswer, countStreamFacts, factCount, openStudy, startProvider, type StudyProvider } from './support/fixtb-study';
 
 const chart = {
@@ -30,7 +31,7 @@ test.afterAll(async () => { await provider.close(); });
 const sliderOf = (page: Page): Locator => page.getByRole('region', { name: 'Conversazione di studio' }).getByRole('figure', { name: chart.semanticSummary }).getByRole('slider', { name: /^carico/ });
 
 async function openChart(page: Page): Promise<Locator> {
-  await page.goto('/');
+  await openOnlyProject(page);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   const slider = sliderOf(page);
   await expect(slider).toBeVisible();
@@ -107,7 +108,7 @@ test('saves a change that is still waiting for its delay when the learner leaves
     await page.keyboard.press('ArrowLeft');
     await expect(slider).toHaveValue('4');
     expect(saves).toEqual([]);
-    await page.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await page.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await expect.poll(() => saves.length).toBe(1);
     expect(saves[0]).toContain('"carico":4');
     await expect.poll(() => savedValue(page)).toBe(4);

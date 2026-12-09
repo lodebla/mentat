@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { PROVIDER_ROLE_NAMES, type ProjectSnapshot } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
 
-/** The worker's preparation failure codes, said in words; any other reason (a held item's explanation) is shown as written. */
+/** The worker's preparation failure codes, said in words. A held item carries a written explanation, shown as written; a failed one
+ * with any other reason carries the provider's own error text, which is replaced by what the learner can do. */
 const FAILURE_TEXT: Readonly<Record<string, string>> = {
   independent_models_required: `${PROVIDER_ROLE_NAMES.exercise_generator} e ${PROVIDER_ROLE_NAMES.solver} devono usare due modelli diversi: chiedi all’amministratore di configurarli in Amministrazione › Modelli.`,
   misconfigured: 'La configurazione del modello per gli esercizi non è valida: chiedi all’amministratore di controllarla.',
@@ -14,7 +15,9 @@ const FAILURE_TEXT: Readonly<Record<string, string>> = {
   invalid_decision: 'La decisione finale sull’esercizio non era valida.',
   invalid_final_item: 'L’esercizio finale non ha superato i controlli.',
   duplicate_item_id: 'L’esercizio generato ripeteva uno già presente nel progetto: preparane un altro.',
-  roadmap_changed: 'Il percorso è cambiato durante la preparazione: preparane un altro.',
+  roadmap_changed: 'La roadmap è cambiata durante la preparazione: preparane un altro.',
+  source_archived: 'Il materiale usato dall’esercizio è stato archiviato: preparane un altro.',
+  target_under_review: 'Questo obiettivo è in revisione: per ora non si preparano altri esercizi.',
 };
 
 export function ExercisePreparationStatus({ snapshot, targetId, level, client, onReload }: {
@@ -30,7 +33,8 @@ export function ExercisePreparationStatus({ snapshot, targetId, level, client, o
   if (!pending && !unavailable) return null;
   return <div className="exercise-preparation" data-state={pending ? 'pending' : 'unavailable'} aria-label={`Preparazione esercizio livello ${level}`}>
     <p role="status">{pending ? 'Preparazione della verifica in corso. Puoi continuare con la chat.' : 'Verifica non disponibile. Puoi continuare con la chat.'}</p>
-    {unavailable && <><p className="exercise-preparation-failure">{latest.failure ? FAILURE_TEXT[latest.failure] ?? latest.failure : 'L’esercizio è rimasto fuori dal pool dopo la validazione.'}</p><button type="button" className="small" data-testid={`exercise-prepare-${snapshot.projectId}-${targetId}-${level}`} disabled={busy} aria-busy={busy} onClick={() => {
+    {unavailable && <><p className="exercise-preparation-failure">{!latest.failure ? 'L’esercizio è rimasto fuori dal pool dopo la validazione.'
+      : FAILURE_TEXT[latest.failure] ?? (latest.status === 'hold' ? latest.failure : 'Il servizio del modello non ha completato la risposta. Di solito è un problema temporaneo: prepara un nuovo esercizio.')}</p><button type="button" className="small" data-testid={`exercise-prepare-${snapshot.projectId}-${targetId}-${level}`} disabled={busy} aria-busy={busy} onClick={() => {
       setBusy(true); setMessage('');
       void client.prepareExercise(snapshot.projectId, { commandId: newCommandId(), targetId, level })
         .then(() => client.getProject(snapshot.projectId)).then(onReload)

@@ -1,6 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import { ApproveRoadmapRequestSchema, type CompletedReceipt } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, createRepositoryReader, isProjectArchived, offerPretestInTransaction } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, closePreparationSession, createRepositoryReader, isProjectArchived, offerPretestInTransaction } from '@mentat/db';
 import { validateRoadmap } from '@mentat/engine';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, projectArchivedResponse, readJson } from '../../../../../../src/lib/http';
@@ -48,6 +48,8 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     }
     const now = state.clock.now();
     await client.query(`UPDATE project_roadmaps SET status = 'approved', approved_at = $2, approved_performances = $3::jsonb, approved_issues = $4::jsonb WHERE project_id = $1`, [projectId, now, JSON.stringify(snapshot.performances.confirmed), JSON.stringify(checked.issues)]);
+    // TUTORPREP: the preparation is over: its conversation stays readable, closed, and the study starts in its own sessions.
+    await closePreparationSession(client, projectId, now);
     const next = await readProjectSnapshot(client, session.accountId, projectId);
     if (!next) throw new Error('Project unavailable');
     const event = await appendProjectEvent(client, { projectId, type: 'roadmap_approved', now, causedBy: input.commandId, refs: { projectId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });

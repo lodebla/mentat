@@ -52,26 +52,32 @@ test('map navigation preserves the complete graph on desktop and phone', async (
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
     await page.getByTestId('create-project').click();
-    const editor = page.getByRole('region', { name: 'Prestazioni target per Mappe' });
-    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-    const input = editor.getByLabel('Prestazione 1');
+    const editor = page.getByRole('region', { name: 'Competenze per Mappe' });
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    const input = editor.getByLabel('Competenza 1');
     performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
     await input.fill('Risultato');
-    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
     const review = page.getByRole('region', { name: 'Roadmap per Mappe' });
-    await review.getByRole('button', { name: 'Genera roadmap' }).click();
+    await review.getByRole('button', { name: 'Crea la roadmap' }).click();
     await expect(review.getByRole('strong').filter({ hasText: 'Gamma' })).toBeVisible();
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
     const before = await page.evaluate(async () => { const projects = await (await fetch('/api/projects')).json(); const projectId = projects[0].projectId; return { projectId, snapshot: await (await fetch(`/api/projects/${projectId}`)).json() }; });
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    // The reduced map is in the panel beside the conversation; the full map is a section of the head.
+    await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Mappa ridotta' })).toBeVisible();
-    await page.getByRole('button', { name: 'Percorso' }).click();
-    const map = page.getByRole('region', { name: 'Mappa del percorso' });
+    await page.getByRole('button', { name: 'Mappa', exact: true }).click();
+    const map = page.getByRole('region', { name: 'Mappa della roadmap' });
     await expect(map.getByTestId('hidden-edge')).toHaveCount(0);
     await map.getByLabel('Mostra archi nascosti').check();
     await expect(map.getByTestId('hidden-edge')).toHaveCount(1);
+    // Keyboard order: the switch, the zoom group («−», «Adatta», «+»), the map area, then the nodes.
     await map.getByLabel('Mostra archi nascosti').focus();
+    await page.keyboard.press('Tab');
+    await expect(map.getByRole('group', { name: 'Zoom della mappa' }).getByRole('button').first()).toBeFocused();
+    await map.getByRole('button', { name: 'Ingrandisci la mappa' }).focus();
     await page.keyboard.press('Tab');
     await expect(map.getByLabel('Area navigabile della mappa')).toBeFocused();
     await page.keyboard.press('Tab');
@@ -90,10 +96,13 @@ test('map navigation preserves the complete graph on desktop and phone', async (
     await page.getByRole('button', { name: 'Indietro', exact: true }).click();
     await page.getByRole('button', { name: 'Indietro', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Mappa ridotta' })).toBeHidden();
-    await page.getByRole('button', { name: 'Percorso' }).click();
-    await expect(page.getByRole('heading', { name: 'Mappa del percorso' })).toBeVisible();
+    // On the phone the sections are a list under «Sezioni».
+    await page.getByRole('button', { name: 'Sezioni', exact: true }).click();
+    await page.getByRole('button', { name: 'Mappa', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Mappa della roadmap' })).toBeVisible();
     await page.getByRole('button', { name: 'Indietro', exact: true }).click();
-    await page.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await page.getByRole('button', { name: 'Sezioni', exact: true }).click();
+    await page.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await page.getByRole('button', { name: 'Apri mappa' }).click();
     await expect(page.getByRole('heading', { name: 'Legenda' })).toBeVisible();
     await expect(page.getByRole('dialog').getByRole('button', { name: /Approva/ })).toHaveCount(0);

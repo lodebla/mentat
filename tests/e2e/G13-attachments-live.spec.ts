@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test, type Cookie, type Page } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 
 let performanceId = '';
 let signedIn: Cookie[] | undefined;
@@ -61,19 +62,19 @@ async function openStudy(page: Page) {
   await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
   await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
   await page.getByTestId('create-project').click();
-  const editor = page.getByRole('region', { name: 'Prestazioni target per Allegati' });
-  await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-  const input = editor.getByLabel('Prestazione 1');
+  const editor = page.getByRole('region', { name: 'Competenze per Allegati' });
+  await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+  const input = editor.getByLabel('Competenza 1');
   performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
   await input.fill('Risultato');
-  await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+  await editor.getByRole('button', { name: 'Conferma competenze' }).click();
   const review = page.getByRole('region', { name: 'Roadmap per Allegati' });
-  await review.getByRole('button', { name: 'Genera roadmap' }).click();
+  await review.getByRole('button', { name: 'Crea la roadmap' }).click();
   await expect(review.getByRole('strong').filter({ hasText: 'Alfa' })).toBeVisible();
   await review.getByRole('button', { name: 'Approva roadmap' }).click();
   await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Vista del percorso' });
+  const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
   await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
   // R13: «Studia questo nodo» opens the study view at once.
   return page.getByRole('region', { name: 'Conversazione di studio' });
@@ -104,20 +105,23 @@ test('lists a confirmed upload in «Allegati» at once, in the sending tab and i
 
   const other = await page.context().newPage();
   await withoutExerciseEvents(other);
-  await other.goto('/');
+  await openOnlyProject(other);
   await other.getByRole('button', { name: 'Apri conversazione' }).click();
-  const otherChat = other.getByRole('region', { name: 'Conversazione di studio' });
-  await expect(otherChat.getByRole('region', { name: 'Allegati' }).getByText('Nessun allegato in questo progetto.')).toBeVisible();
+  // «Allegati» is in the side panel: the other tab keeps it open while the first one sends.
+  const panelOf = (tab: Page) => tab.getByRole('complementary', { name: 'Mappa ed esercizi' }).getByRole('region', { name: 'Allegati' });
+  await other.getByRole('button', { name: 'Esercizi', exact: true }).click();
+  await expect(panelOf(other).getByText('Nessun allegato in questo progetto.')).toBeVisible();
 
   await chat.getByLabel('Allega file di testo').setInputFiles([{ name: 'appunti.txt', mimeType: 'text/plain', buffer: Buffer.from('un appunto') }]);
   await chat.getByLabel('Messaggio al Tutor').fill('Ecco il mio appunto');
   await chat.getByRole('button', { name: 'Invia' }).click();
-  for (const view of [chat, otherChat]) {
-    const attachments = view.getByRole('region', { name: 'Allegati' });
+  await expect(chat.getByText('Ecco il mio appunto')).toBeVisible();
+  await expect(chat.getByText(/Il contenuto verrà inviato a:/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
+  for (const attachments of [panelOf(page), panelOf(other)]) {
     await expect(attachments.getByRole('listitem').filter({ hasText: 'allegati/appunti.txt · attivo' })).toHaveCount(1);
     await expect(attachments.getByText('Nessun allegato in questo progetto.')).toHaveCount(0);
   }
-  await expect(chat.getByText(/Il contenuto verrà inviato a:/)).toHaveCount(0);
 });
 
 test('retries a failed message with the file selected now: the same bytes keep the command, other bytes make a new one', async ({ browser }) => {
@@ -131,7 +135,7 @@ test('retries a failed message with the file selected now: the same bytes keep t
     if (sent.length <= 2) await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'unavailable', message: 'Temporarily unavailable.' }) });
     else await route.continue();
   });
-  await page.goto('/');
+  await openOnlyProject(page);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   const chat = page.getByRole('region', { name: 'Conversazione di studio' });
   const picker = chat.getByLabel('Allega file di testo');
@@ -151,7 +155,8 @@ test('retries a failed message with the file selected now: the same bytes keep t
   expect(sent[2]!.commandId).not.toBe(sent[0]!.commandId);
   expect(Buffer.from(sent[2]!.attachments[0]!.contentBase64, 'base64').toString('utf8')).toBe('seconda versione');
   await expect(chat.getByText('Ecco il ripasso')).toBeVisible();
-  const attachments = chat.getByRole('region', { name: 'Allegati' });
+  await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
+  const attachments = page.getByRole('complementary', { name: 'Mappa ed esercizi' }).getByRole('region', { name: 'Allegati' });
   await expect(attachments.getByRole('listitem').filter({ hasText: 'allegati/ripasso.txt · attivo' })).toHaveCount(1);
   await context.close();
 });

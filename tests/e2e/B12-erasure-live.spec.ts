@@ -37,7 +37,7 @@ test('an open dashboard removes a session erased by the operator', async ({ page
   const response = page.waitForResponse((item) => new URL(item.url()).pathname === '/api/projects' && item.request().method() === 'POST');
   await page.getByTestId('create-project').click();
   const receipt = await (await response).json() as { projectId: string };
-  await expect(page.getByTestId(`project-workspace-${receipt.projectId}`)).toContainText('Pronto', { timeout: 60_000 });
+  await expect(page.getByTestId(`project-workspace-${receipt.projectId}`)).toContainText('In preparazione', { timeout: 60_000 });
   await openTab(page, 'Sessioni');
   await page.getByLabel('ID del nodo per Cancellazione in diretta').fill('private-node');
   await page.getByTestId(`activate-node-${receipt.projectId}`).click();

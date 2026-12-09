@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const item = { itemId: 'browser-e15', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: 'Quale join conserva tutte le righe a sinistra?', options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 45, version: 1, status: 'draft' };
@@ -68,9 +69,9 @@ test('two tabs with different drafts: the first confirmed answer wins and the ot
       return preparations.some((entry) => entry.status === 'admitted' && entry.itemId === item.itemId) ? 'admitted' : JSON.stringify(preparations.map(({ status, level, failure }) => ({ status, level, failure })));
     }, { timeout: 30_000 }).toBe('admitted');
     const second = await page.context().newPage();
-    await page.reload();
-    await second.goto('/');
-    for (const tab of [page, second]) await tab.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
+    await openOnlyProject(second);
+    await second.getByRole('button', { name: 'Apri conversazione' }).click();
     await expect(page.getByText('Parliamo delle join.')).toBeVisible();
     await expect(second.getByText('Parliamo delle join.')).toBeVisible();
     await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });

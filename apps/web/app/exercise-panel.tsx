@@ -5,8 +5,9 @@ import type { ContestEvaluationRequest, ExerciseAnswer, ExerciseView, LearnerExe
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ExerciseItem } from '@mentat/engine';
 import { NumberedCode } from './code-citations';
-import { Spinner } from './ui';
+import { Disclosure, Spinner } from './ui';
 import { Icon } from './icons';
+import { InlineMarkdown, TutorMarkdown, leadParagraph } from './tutor-markdown';
 
 function answerText(item: LearnerExerciseItem, response: Record<string, unknown>): string {
   if (response.type === 'open_short') return String(response.text ?? '');
@@ -49,6 +50,17 @@ function elementResults(item: ExerciseItem, answer: ExerciseAnswer) {
   return [];
 }
 
+/** An open answer's criteria with the reviewer's verdict: met or not, and the words of the answer that meet it. */
+function openCriteria(item: ExerciseItem, evidence: { criteria: readonly { id: string; met: boolean }[]; detail?: Record<string, unknown> | undefined }) {
+  if (item.type !== 'open_short') return [];
+  const verdicts = Array.isArray(evidence.detail?.criterionVerdicts) ? evidence.detail.criterionVerdicts as { id?: unknown; quote?: unknown }[] : [];
+  return item.evaluation.criteria.map((criterion) => {
+    const quote = verdicts.find((verdict) => verdict.id === criterion.id)?.quote;
+    return { id: criterion.id, text: criterion.text, met: evidence.criteria.find((entry) => entry.id === criterion.id)?.met === true,
+      quote: typeof quote === 'string' && quote.trim() ? quote : null };
+  });
+}
+
 /** The draft kept by «La domanda non è chiara»: open text as is, closed selections as JSON. */
 function restoredDraft(exercise: ExerciseView): { selected: string[]; values: Record<string, string>; text: string } {
   const draft = exercise.phase === 'awaiting_answer' ? exercise.draft : undefined;
@@ -65,8 +77,13 @@ const stable = (value: unknown): string => JSON.stringify(value, (_key, entry: u
   entry && typeof entry === 'object' && !Array.isArray(entry) ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b))) : entry);
 const draftDiscarded = 'La tua bozza è stata scartata: un’altra scheda ha già confermato una risposta diversa, che resta quella valida.';
 
-/** `showQuestion`: the item's prompt is repeated above a verdict or the difficulty question (the resumed outcome, opened on its own). */
-export function ExercisePanel({ exercise, client, providerBusy, showQuestion = false }: { exercise: ExerciseView; client: MentatClient; providerBusy?: string | undefined; showQuestion?: boolean }) {
+/**
+ * `showQuestion`: the item's prompt is repeated above a verdict or the difficulty question (the resumed outcome, opened on its own).
+ * `focusOnOpen`: false for a past outcome listed in a page (the node's detail): it is a record, so it does not take the focus, and the
+ * page does not open scrolled to it. A change of phase still moves the focus.
+ * `onAnswered`: called once the answer is accepted, with the answer sent.
+ */
+export function ExercisePanel({ exercise, client, providerBusy, showQuestion = false, focusOnOpen = true, onAnswered }: { exercise: ExerciseView; client: MentatClient; providerBusy?: string | undefined; showQuestion?: boolean; focusOnOpen?: boolean; onAnswered?: (answer: ExerciseAnswer) => void }) {
   const item = exercise.item;
   const [initial] = useState(() => restoredDraft(exercise));
   const [selected, setSelected] = useState<string[]>(initial.selected);
@@ -90,7 +107,15 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const [reason, setReason] = useState('');
   const difficultyCommand = useRef<{ commandId: string; exerciseId: string; choice: PerceivedDifficultyChoice } | null>(null);
   const clarificationCommand = useRef<{ commandId: string; exerciseId: string; question: string; draft: string } | null>(null);
-  useEffect(() => { (exercise.phase === 'difficulty_pending' ? difficultyGroup : heading).current?.focus(); }, [exercise.phase]);
+  // Read when the panel opens only: what it is told later does not change whether its opening took the focus.
+  const [quietOpen] = useState(!focusOnOpen);
+  const opened = useRef(false);
+  useEffect(() => {
+    const first = !opened.current;
+    opened.current = true;
+    if (first && quietOpen) return;
+    (exercise.phase === 'difficulty_pending' ? difficultyGroup : heading).current?.focus();
+  }, [exercise.phase, quietOpen]);
   useEffect(() => {
     if (exercise.phase !== 'evaluating') return;
     const start = Date.now();
@@ -111,7 +136,7 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
     const command = answerCommand.current ?? { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer };
     answerCommand.current = command;
     submittedHere.current = true;
-    try { await client.submitExerciseAnswer(exercise.projectId, command); answerCommand.current = null; }
+    try { await client.submitExerciseAnswer(exercise.projectId, command); answerCommand.current = null; onAnswered?.(answer); }
     catch (error) {
       submittedHere.current = false;
       if (error instanceof MentatApiError && error.status < 500) answerCommand.current = null;
@@ -177,11 +202,16 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const resultTitle = exercise.phase === 'evaluated' ? exercise.evidence.label ?? (exercise.answer.kind === 'dont_know' ? 'Non risposta: hai scelto «Non lo so»' : { pass: 'Corretta', partial: 'In parte', fail: 'Errata' }[exercise.evidence.outcome]) : '';
   const solution = exercise.phase === 'evaluated' && exercise.solution ? exercise.solution as unknown as ExerciseItem : null;
   const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
+  // «Non lo so» was never sent to the reviewer: no verdicts to show, only the reference answer.
+  const criteria = exercise.phase === 'evaluated' && solution && exercise.answer.kind === 'answer' ? openCriteria(solution, exercise.evidence) : [];
   const clarifying = exercise.phase === 'awaiting_answer' && exercise.subphase === 'clarification';
   const outcome = exercise.phase === 'evaluated' ? exercise.answer.kind === 'dont_know' ? 'none' : exercise.evidence.outcome : undefined;
+  const prompt = leadParagraph(item.prompt);
   return <section className="exercise-panel" aria-label="Esercizio" data-testid="exercise-panel" data-exercise-id={exercise.exerciseId} data-phase={exercise.phase} data-outcome={outcome}>
-    {showQuestion && (exercise.phase === 'evaluated' || exercise.phase === 'difficulty_pending') && <p className="exercise-question">{item.prompt}</p>}
-    <h3 id={headingId} ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : item.prompt}</h3>
+    {showQuestion && (exercise.phase === 'evaluated' || exercise.phase === 'difficulty_pending') && <div className="exercise-question"><TutorMarkdown text={item.prompt} /></div>}
+    <h3 id={headingId} ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : prompt.lead ? <InlineMarkdown text={prompt.lead} /> : 'Domanda'}</h3>
+    {/* The question is the heading; the schema, the code or the list it comes with are blocks under it, not one bold paragraph. */}
+    {exercise.phase === 'awaiting_answer' && prompt.rest && <div className="exercise-prompt"><TutorMarkdown text={prompt.rest} /></div>}
     {exercise.phase === 'evaluated' && exercise.arrivedWhileAway && <p className="exercise-meta"><Icon name="clock" />Esito arrivato mentre eri altrove.</p>}
     <p role="status" className="visually-hidden" data-testid="exercise-announcement">{exercise.phase === 'evaluating' ? 'Valutazione in corso.' : exercise.phase === 'evaluated' ? 'Esito pronto.' : ''}</p>
     {exercise.difficultyNotice === 'band_unavailable' && <p className="exercise-meta"><Icon name="info" />Fascia richiesta non disponibile: viene usata quella idonea più vicina.</p>}
@@ -214,10 +244,10 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
         <fieldset className="exercise-answer" data-type={item.type} disabled={busy || clarifying} onClick={() => setPrepared(false)}>
           <legend>La tua risposta</legend>
           {(item.type === 'multiple_choice' || item.type === 'true_false') && item.options?.map((option) => <label key={option.id} className="exercise-option">
-            <input data-testid={`exercise-option-${option.id}`} type={item.type === 'true_false' || !item.multiple ? 'radio' : 'checkbox'} name={`exercise-${exercise.exerciseId}`} checked={selected.includes(option.id)} onChange={(event) => { setPrepared(false); setSelected(item.type === 'true_false' || !item.multiple ? [option.id] : event.target.checked ? [...selected, option.id] : selected.filter((id) => id !== option.id)); }} /> {option.text}
+            <input data-testid={`exercise-option-${option.id}`} type={item.type === 'true_false' || !item.multiple ? 'radio' : 'checkbox'} name={`exercise-${exercise.exerciseId}`} checked={selected.includes(option.id)} onChange={(event) => { setPrepared(false); setSelected(item.type === 'true_false' || !item.multiple ? [option.id] : event.target.checked ? [...selected, option.id] : selected.filter((id) => id !== option.id)); }} /> <span><InlineMarkdown text={option.text} /></span>
             {typeof option.codeRef?.path === 'string' && option.codeRef.path !== option.text && <> <code>{option.codeRef.path}{typeof option.codeRef.startLine === 'number' ? `:${option.codeRef.startLine}–${String(option.codeRef.endLine ?? option.codeRef.startLine)}` : ''}</code></>}
           </label>)}
-          {item.type === 'matching' && item.leftItems?.map((left) => <label key={left.id} className="exercise-pair">{left.text}<select aria-label={left.text} data-testid={`exercise-match-${left.id}`} value={values[left.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [left.id]: event.target.value }); }}><option value="">Scegli una corrispondenza</option>{item.rightOptions?.map((right) => <option key={right.id} value={right.id} disabled={Object.entries(values).some(([id, value]) => id !== left.id && value === right.id)}>{right.text}</option>)}</select></label>)}
+          {item.type === 'matching' && item.leftItems?.map((left) => <label key={left.id} className="exercise-pair"><span><InlineMarkdown text={left.text} /></span><select aria-label={left.text} data-testid={`exercise-match-${left.id}`} value={values[left.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [left.id]: event.target.value }); }}><option value="">Scegli una corrispondenza</option>{item.rightOptions?.map((right) => <option key={right.id} value={right.id} disabled={Object.entries(values).some(([id, value]) => id !== left.id && value === right.id)}>{right.text}</option>)}</select></label>)}
           {item.type === 'completion' && item.spaces?.map((space) => <label key={space.id} className="exercise-pair">Spazio {space.id}{space.options ? <select aria-label={`Spazio ${space.id}`} data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }}><option value="">Scegli una risposta</option>{space.options.map((option) => <option key={option.id} value={option.id}>{option.text}</option>)}</select> : <input data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }} />}</label>)}
           {item.type === 'open_short' && <label className="exercise-open">Risposta<textarea data-testid="exercise-open-answer" maxLength={10000} value={text} onChange={(event) => { setPrepared(false); setText(event.target.value); }} /></label>}
         </fieldset>
@@ -247,11 +277,18 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
         {elements.length > 0 ? <table className="exercise-element-results" aria-label="Risposte e soluzioni per elemento">
           <thead><tr><th scope="col">Elemento</th><th scope="col">La tua risposta</th><th scope="col">Soluzione</th></tr></thead>
           <tbody>{elements.map((element) => <tr key={element.id} data-testid={`exercise-result-${element.id}`}>
-            <th scope="row">{element.label}</th><td>{element.answer}</td><td>{element.solution}</td>
+            <th scope="row"><InlineMarkdown text={element.label} /></th><td>{element.answer}</td><td><InlineMarkdown text={element.solution} /></td>
           </tr>)}</tbody>
         </table> : <div className="exercise-answers">
           <p className="exercise-answer-line">La tua risposta: {exercise.answer.kind === 'dont_know' ? 'Non lo so' : answerText(item, exercise.answer.response)}</p>
-          {solution && solutionLines(solution).map((line, index) => <p key={index} className="exercise-answer-line" data-solution="">Soluzione: {line}</p>)}
+          {solution && solutionLines(solution).map((line, index) => <p key={index} className="exercise-answer-line" data-solution="">Soluzione: <InlineMarkdown text={line} /></p>)}
+          {criteria.length > 0 && <ul className="exercise-criteria" aria-label="Criteri di valutazione">{criteria.map((criterion) => (
+            <li key={criterion.id} data-met={criterion.met} data-testid={`exercise-criterion-${criterion.id}`}>
+              <Icon name={criterion.met ? 'check' : 'x'} />
+              <span><span className="visually-hidden">{criterion.met ? 'Soddisfatto: ' : 'Non soddisfatto: '}</span><InlineMarkdown text={criterion.text} />
+                {criterion.quote && <span className="exercise-criterion-quote">Nella tua risposta: «{criterion.quote}»</span>}</span>
+            </li>))}</ul>}
+          {solution?.type === 'open_short' && <Disclosure summary="Risposta di riferimento" testId="exercise-reference-answer"><TutorMarkdown text={solution.referenceAnswer} /></Disclosure>}
         </div>}
         {exercise.contestation
           ? <p className="exercise-contested" data-testid="exercise-contested">{exercise.contestation.message}{exercise.contestation.referenceStatusReason === 'copy_expired'

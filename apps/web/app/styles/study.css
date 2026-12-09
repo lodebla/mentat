@@ -8,9 +8,8 @@
 /* ---------- Availability colours: one dot per node, the same everywhere ---------- */
 .node-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 [data-availability="disponibile"] .node-dot, .node-dot[data-availability="disponibile"] { background: var(--success); }
-[data-availability="consigliabile con riserva"] .node-dot, .node-dot[data-availability="consigliabile con riserva"] { background: var(--warning); }
-[data-availability="aperto con riserva"] .node-dot, .node-dot[data-availability="aperto con riserva"] { background: var(--info); }
-[data-availability="non ancora raccomandato"] .node-dot, .node-dot[data-availability="non ancora raccomandato"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
+[data-availability="con riserva"] .node-dot, .node-dot[data-availability="con riserva"] { background: var(--warning); }
+[data-availability="più avanti"] .node-dot, .node-dot[data-availability="più avanti"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
 
 .node-tag { display: inline-flex; align-items: center; height: 18px; padding: 0 0.4rem; border-radius: 4px; font-size: 0.7rem; font-weight: 560; line-height: 1; white-space: nowrap; background: var(--surface-3); color: var(--fg); }
 .node-tag[data-tone="accent"] { background: var(--accent-soft); color: var(--accent-text); }
@@ -34,7 +33,7 @@
 .roadmap-node-row .row-meta { font-size: 0.82rem; color: var(--muted); }
 .roadmap-node-row-badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; }
 .roadmap-node-row > .icon { color: var(--muted); }
-.roadmap-node-row[data-availability="non ancora raccomandato"] .row-title { color: var(--fg); }
+.roadmap-node-row[data-availability="più avanti"] .row-title { color: var(--fg); }
 .roadmap-entry-section h3 { margin-top: 0.5rem; }
 .roadmap-resume-list > li > .icon { color: var(--warning); }
 .roadmap-resume-list > li > button { flex: 1; justify-content: flex-start; text-align: left; }
@@ -42,9 +41,17 @@
 .roadmap-archived-targets ul { list-style: none; padding: 0; margin: 0.25rem 0; }
 
 /* ---------- Full-screen dialog: study, map, detail, choice ---------- */
-.roadmap-screen { --sheet-pad: clamp(1rem, 3vw, 2.5rem); position: fixed; inset: 0; z-index: 30; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; border-radius: 0; box-shadow: none; overflow: auto; background: var(--surface); padding: 0 var(--sheet-pad) 2rem; }
+/* The views of a project over its page (the conversation, the map, a node): a sheet over the work area, with the menu still beside it.
+   It is not a modal: what it covers is taken out of sight and out of reach here, and the page under it does not scroll. */
+.roadmap-screen { --sheet-pad: clamp(1rem, 3vw, 2.5rem); position: fixed; inset: var(--gutter) var(--gutter) var(--gutter) var(--sidebar); z-index: 30; width: auto; height: auto; max-width: none; max-height: none; margin: 0; border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--shadow-raised); overflow: auto; background: var(--surface); padding: 0 var(--sheet-pad) 2rem; }
+main:has(.roadmap-screen[open]) { visibility: hidden; }
+.roadmap-screen[open], main:has(.roadmap-screen[open]) dialog[open] { visibility: visible; }
 .roadmap-screen[open] { animation: none; }
-.roadmap-screen::backdrop { background: var(--shell); }
+html:has(.roadmap-screen[open]) { overflow: hidden; }
+@media (max-width: 860px) {
+  /* The menu is a drawer here: the sheet takes the whole screen, and its own menu button opens the drawer. */
+  .roadmap-screen { inset: 0; border: 0; border-radius: 0; box-shadow: none; }
+}
 .roadmap-screen :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* A page spans the sheet: its bar runs edge to edge, its content sits in a centred column (narrower for the node detail). */
 .roadmap-screen-page { --page-width: 72rem; padding-bottom: 2rem; }
@@ -58,51 +65,87 @@
 
 /* Study view: a sticky header, the conversation, the reduced map beside it. */
 /* Opaque and full-bleed: scrolled content never shows through or beside it. */
-.roadmap-session-header { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding-block: 0.65rem; padding-inline: var(--sheet-pad); margin: 0 calc(-1 * var(--sheet-pad)) 1rem; border-bottom: 1px solid var(--border); background: var(--surface); }
+/* The head of the conversation: the project, the node in study, and under them the sections of the project, one command each. */
+.roadmap-session-header { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 1rem; padding-block: 0.6rem 0.4rem; padding-inline: var(--sheet-pad); margin: 0 calc(-1 * var(--sheet-pad)) 1rem; border-bottom: 1px solid var(--border); background: var(--surface); }
 .roadmap-session-header button { min-height: 36px; }
-.session-heading { flex: 1 1 16rem; min-width: 0; display: grid; gap: 0.3rem; }
-.session-node { margin: 0; display: flex; align-items: baseline; gap: 0.4rem; min-width: 0; font-size: 1rem; }
-.session-node-label { color: var(--muted); font-size: 0.82rem; font-weight: 500; }
-.session-node strong { color: var(--fg-strong); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-nav-toggle, .session-sections-toggle { display: none; }
+.session-heading { flex: 1 1 16rem; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 1rem; }
+.session-project { flex: 1 1 100%; min-width: 0; margin: 0; font-size: 1.05rem; font-weight: 650; letter-spacing: -0.01em; color: var(--fg-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-node { margin: 0; display: flex; align-items: baseline; gap: 0.4rem; min-width: 0; font-size: 0.86rem; }
+.session-node-label { color: var(--muted); font-size: 0.8rem; font-weight: 500; }
+.session-node strong { color: var(--fg-strong); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-progress { display: flex; align-items: center; gap: 0.6rem; font-size: 0.78rem; color: var(--muted); }
-.session-progress progress { width: 8rem; flex: none; height: 4px; }
+.session-progress progress { width: 6rem; flex: none; height: 4px; }
 .session-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.session-sections { flex: 1 1 100%; display: flex; align-items: center; gap: 2px; min-width: 0; margin-inline: -0.6rem; overflow-x: auto; scrollbar-width: none; }
+.session-sections > button { flex: none; min-height: 30px; height: 30px; padding: 0 0.6rem; border-color: transparent; border-radius: 999px; background: transparent; box-shadow: none; color: var(--muted); font-size: 0.84rem; font-weight: 520; }
+.session-sections > button:hover:not(:disabled) { background: var(--hover); color: var(--fg-strong); }
+.session-sections > button[aria-pressed] { margin-inline-start: auto; }
+.session-sections > button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
 .session-status { margin-block: 0 1rem; }
+@media (max-width: 860px) { .session-nav-toggle { display: inline-grid; } }
 .session-menu { position: relative; }
 .session-menu > button { min-width: 36px; }
 .session-menu [role="group"] { position: absolute; z-index: 4; inset-inline-end: 0; top: calc(100% + 4px); display: grid; gap: 2px; min-width: 14rem; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-inner); box-shadow: var(--shadow-float); white-space: nowrap; }
 .session-menu [role="group"] button { width: 100%; justify-content: flex-start; border-color: transparent; background: transparent; box-shadow: none; }
 .session-menu [role="group"] button:hover:not(:disabled) { background: var(--hover); }
 
-.roadmap-study { display: grid; grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 2rem; row-gap: 1rem; min-height: 80vh; max-width: 88rem; margin-inline: auto; }
-.roadmap-study-main { grid-column: 1; grid-row: 1 / span 2; min-width: 0; display: grid; align-content: start; gap: 1rem; }
-.roadmap-mini { grid-column: 2; grid-row: 1; min-width: 0; border-inline-start: 1px solid var(--border); padding-inline-start: 1.5rem; }
-.roadmap-mini .roadmap-viewport { height: min(46vh, 26rem); }
-.roadmap-study-side { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; display: grid; align-content: start; gap: 1rem; border-inline-start: 1px solid var(--border); padding-inline-start: 1.5rem; }
+/* The conversation takes the sheet. The panel beside it (reduced map, exercises, changes to the roadmap) is docked on a wide window and
+   lies over the conversation on a narrower one. */
+.roadmap-study { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 60vh; }
+.roadmap-study-main { min-width: 0; display: grid; align-content: start; gap: 1rem; }
+.study-panel { min-width: 0; display: grid; align-content: start; gap: 1rem; padding: 0 0 1rem 1.25rem; border-inline-start: 1px solid var(--border); background: var(--surface); }
+.study-panel-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding-block: 0.25rem; background: var(--surface); }
+.study-panel-head > h2 { margin: 0; font-size: 0.82rem; font-weight: 600; color: var(--muted); }
+.roadmap-mini { min-width: 0; }
+.roadmap-mini .roadmap-viewport { height: min(32vh, 18rem); }
+.roadmap-study-side { min-width: 0; display: grid; align-content: start; gap: 1rem; }
 .roadmap-study-side:empty { display: none; }
+@media (min-width: 1500px) {
+  .roadmap-study[data-side] { grid-template-columns: minmax(0, 1fr) 23rem; column-gap: 1.5rem; }
+  .study-panel { position: relative; }
+}
+@media (min-width: 701px) and (max-width: 1499.98px) {
+  .study-panel { position: absolute; inset-block: 0; inset-inline-end: calc(-1 * var(--sheet-pad)); z-index: 4; width: min(25rem, 100%); padding-inline-end: var(--sheet-pad); box-shadow: var(--shadow-float); }
+}
 .study-side-card { display: grid; gap: 0.6rem; padding: 0.9rem 1rem; border: 1px solid var(--border); border-radius: var(--r-card); }
 .study-side-card > h3 { display: flex; align-items: center; gap: 0.45rem; margin: 0; font-size: 0.88rem; }
 .study-side-card > h3 > .icon { color: var(--muted); }
-.study-check { display: grid; gap: 0.35rem; }
-.study-check-target { display: flex; align-items: baseline; gap: 0.4rem; margin: 0; font-size: 0.84rem; font-weight: 600; color: var(--fg-strong); }
-.study-check-target > .icon { flex: none; color: var(--muted); transform: translateY(2px); }
+.study-checks-lede { margin: 0; font-size: 0.82rem; color: var(--muted); }
+.study-practice-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.study-check { display: grid; gap: 0.35rem; margin: 0; padding-block: 0.6rem; border-top: 1px solid var(--border); }
+.study-check-target { margin: 0; font-size: 0.84rem; color: var(--fg-strong); overflow-wrap: anywhere; }
+.study-check-last { margin: 0; font-size: 0.78rem; color: var(--muted); }
+.study-check-last[data-outcome="pass"] { color: var(--success); }
+.study-check-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
+.study-check-action > button { margin-inline-start: auto; }
+.study-check-wait { font-size: 0.82rem; color: var(--muted); }
 .study-checks > p[role="status"] { margin: 0; }
+.node-checks-lede { margin: 0; font-size: 0.86rem; color: var(--muted); max-width: 72ch; }
 /* The patch card in the side column: no extra top space before its first field. */
 .roadmap-study-side > .patch-card { margin-top: 0; border-radius: var(--r-card); }
 .roadmap-study-side > .patch-card > .patch-request:first-child { margin-top: 0; }
+/* «Allegati» in the side column is a card like «Mettiti alla prova». */
+.roadmap-study-side > .attachments-view { padding: 0.9rem 1rem; border: 1px solid var(--border); border-radius: var(--r-card); }
+.roadmap-study-side > .attachments-view > h3 { font-size: 0.88rem; color: inherit; }
 /* Desktop: the study view fills the sheet; the log scrolls and the composer stays docked at the bottom of the conversation. */
 @media (min-width: 701px) {
-  .roadmap-study-view:not([hidden]) { display: flex; flex-direction: column; height: calc(100dvh - 2rem); }
-  .roadmap-study-view:not([hidden]) > .roadmap-session-header { margin-bottom: 0.75rem; }
-  .roadmap-study-view:not([hidden]) > .session-status { margin-block: 0 0.75rem; }
+  .roadmap-screen[data-view="study"] { padding-bottom: 0; }
+  .roadmap-study-view:not([hidden]) { display: flex; flex-direction: column; height: 100%; }
+  .roadmap-study-view:not([hidden]) > .roadmap-session-header { margin-bottom: 0; }
+  .roadmap-study-view:not([hidden]) > .session-status { margin-block: 0.75rem 0; }
   .roadmap-study { flex: 1; min-height: 0; width: 100%; }
-  .roadmap-study-main { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
-  .roadmap-study-main > :not(.tutor-conversation) { flex: none; }
-  .roadmap-study-main > .tutor-conversation { flex: 1 0 18rem; min-height: 18rem; display: flex; flex-direction: column; }
-  /* The top edge fades so a scrolled-away message never starts as a cut-off bubble right under the heading. */
-  .tutor-conversation > .tutor-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-block-start: 1.5rem; padding-inline-end: 0.5rem; scrollbar-width: thin; mask-image: linear-gradient(to bottom, transparent 0, transparent 0.75rem, #000 1.5rem); }
-  .tutor-conversation > .tutor-dock { flex: none; max-height: 55%; overflow-y: auto; padding-top: 0.75rem; border-top: 1px solid var(--border); }
-  .roadmap-study-side { overflow-y: auto; }
+  /* Each scrolling area is the containing block of what it scrolls: a visually hidden label inside a long log is absolutely positioned, and
+     without this it would be laid out against the sheet, which then scrolls over as much blank space as the log is long. */
+  :is(.roadmap-study-main, .tutor-scroll, .tutor-dock) { position: relative; }
+  .study-panel { overflow-y: auto; }
+  .roadmap-study-main { display: flex; flex-direction: column; gap: 0; min-height: 0; overflow: auto; }
+  /* One reading column in the middle of the sheet: the messages, the blocks between them and the composer share its edges. */
+  .roadmap-study-main > :not(.tutor-conversation), .tutor-conversation > .tutor-callout { flex: none; width: 100%; max-width: 50rem; margin-inline: auto; margin-block-start: 0.75rem; }
+  .roadmap-study-main > .tutor-conversation { flex: 1 0 18rem; min-height: 18rem; display: flex; flex-direction: column; gap: 0; }
+  /* The top edge fades so a scrolled-away message never starts cut off right under the head. */
+  .tutor-conversation > .tutor-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-block: 1.5rem 1rem; padding-inline: max(0.25rem, calc((100% - 50rem) / 2)); scrollbar-width: thin; mask-image: linear-gradient(to bottom, transparent 0, transparent 0.5rem, #000 1.25rem); }
+  .tutor-conversation > .tutor-dock { flex: none; max-height: 55%; overflow-y: auto; padding-block: 0.25rem 0.75rem; padding-inline: max(0.25rem, calc((100% - 50rem) / 2)); }
 }
 /* The reduced map scrolls sideways inside its column; the right edge fades to say there is more of it. */
 .roadmap-graph-compact { position: relative; }
@@ -110,7 +153,28 @@
 .roadmap-graph-compact .roadmap-viewport { scrollbar-width: thin; }
 .roadmap-graph-compact::after { content: ""; position: absolute; top: 1px; right: 1px; bottom: 1px; width: 2.5rem; border-radius: 0 var(--r-card) var(--r-card) 0; background: linear-gradient(to right, transparent, var(--surface-2)); pointer-events: none; }
 
-.next-step { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.6rem 0.75rem; border: 1px solid var(--accent-line); border-radius: var(--r-inner); background: var(--accent-soft); }
+/* The blocks of the thread that are not messages. Two weights only: a proposal (thin border, secondary command) and the one thing that
+   waits for the learner now (accent ground and border, primary command). */
+.tutor-cards { display: grid; gap: 0.6rem; min-width: 0; margin-top: 0.5rem; }
+.tutor-cards:empty { display: none; }
+.thread-card { display: flex; align-items: center; gap: 0.75rem; min-width: 0; padding: 0.6rem 0.85rem; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); }
+.thread-card > button { flex: none; margin: 0; }
+.thread-card-icon { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--surface-3); color: var(--muted); }
+.thread-card-body { flex: 1; min-width: 0; display: grid; gap: 0.15rem; }
+.thread-card-body > p { margin: 0; }
+.thread-card-kicker { font-size: 0.74rem; font-weight: 620; color: var(--accent-text); }
+.thread-card-title { font-size: 0.93rem; font-weight: 620; color: var(--fg-strong); }
+.thread-card-text { font-size: 0.84rem; color: var(--muted); }
+.thread-card[data-level="active"] { align-items: flex-start; padding: 1rem 1.1rem 1.1rem; border-color: var(--accent-line); background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface)); }
+.thread-card[data-level="active"] .thread-card-title { font-size: 1.08rem; }
+.thread-card-choices { list-style: none; margin: 0.5rem 0 0.25rem; padding: 0; display: grid; gap: 0.4rem; justify-items: start; }
+.thread-card-choices > li { margin: 0; max-width: 100%; }
+.thread-card-choices button { justify-content: space-between; min-width: min(100%, 20rem); max-width: 100%; height: auto; min-height: 40px; padding-block: 0.4rem; text-align: start; white-space: normal; }
+.thread-card .actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.thread-card .actions > button { margin: 0; }
+.tutor-cards .pretest-offer { border-color: var(--border); background: var(--surface); }
+.tutor-cards .pretest-offer-icon { background: var(--surface-3); color: var(--muted); }
+.next-step { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.75rem 0.9rem; border: 1px solid var(--accent-line); border-radius: var(--r-card); background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface)); }
 .next-step > p[role="status"] { margin: 0; flex: 1 1 16rem; padding: 0; background: transparent; animation: none; }
 
 /* Choice of the next node */
@@ -126,6 +190,13 @@
 .roadmap-graph-hint { margin: 0; font-size: 0.8rem; color: var(--muted); }
 .roadmap-graph-compact .roadmap-graph-hint { display: none; }
 .roadmap-hidden-toggle { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.86rem; font-weight: 500; }
+.roadmap-zoom { display: inline-flex; align-items: center; gap: 0.25rem; }
+.roadmap-zoom > button { margin: 0; }
+.roadmap-zoom > .icon-button { font-size: 1.1rem; line-height: 1; }
+.roadmap-zoom-value { min-width: 3.2rem; padding: 0; background: transparent; text-align: end; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.roadmap-zoom-value::before { content: none; }
+/* Smaller than its area, the graph sits in the middle of it. */
+.roadmap-canvas { margin: 0 auto; }
 .roadmap-viewport {
   position: relative;
   width: 100%;
@@ -165,13 +236,14 @@
 }
 .roadmap-node:hover:not(:disabled) { border-color: var(--accent); background: var(--surface); transform: translateY(-1px); }
 .roadmap-node[aria-pressed="true"] { border-color: var(--accent); background: var(--surface); color: var(--fg-strong); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), var(--shadow-raised); }
-.roadmap-node[data-availability="non ancora raccomandato"] { border-style: dashed; background: color-mix(in srgb, var(--surface) 70%, var(--surface-2)); }
-.roadmap-node[data-availability="consigliabile con riserva"] { border-color: color-mix(in srgb, var(--warning) 55%, var(--border-strong)); }
-.roadmap-node[data-availability="aperto con riserva"] { border-color: color-mix(in srgb, var(--info) 55%, var(--border-strong)); }
+.roadmap-node[data-availability="più avanti"] { border-style: dashed; background: color-mix(in srgb, var(--surface) 70%, var(--surface-2)); }
+.roadmap-node[data-availability="con riserva"] { border-color: color-mix(in srgb, var(--warning) 55%, var(--border-strong)); }
 .roadmap-node[data-progress="appreso"] { border-color: color-mix(in srgb, var(--success) 55%, var(--border-strong)); }
 .roadmap-node[data-change] { border-style: dashed; border-color: var(--warning); }
-.node-title { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
-.node-title strong { flex: 1; min-width: 0; font-size: 0.88rem; font-weight: 620; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The whole title, on up to three lines: a name cut at one line made two nodes look the same. */
+.node-title { display: flex; align-items: flex-start; gap: 0.45rem; min-width: 0; }
+.node-title > .node-dot { margin-top: 0.3rem; }
+.node-title strong { flex: 1; min-width: 0; font-size: 0.88rem; font-weight: 620; line-height: 1.25; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
 .node-title > .icon { color: var(--success); }
 .node-state { font-size: 0.74rem; color: var(--muted); line-height: 1.3; }
 .node-progress { display: flex; align-items: center; gap: 0.45rem; font-size: 0.7rem; color: var(--muted); }
@@ -228,14 +300,19 @@
 .tutor-callout[data-tone="warning"] { background: var(--warning-soft); } .tutor-callout[data-tone="warning"] > .icon { color: var(--warning); }
 .tutor-callout[data-tone="danger"] { background: var(--danger-soft); } .tutor-callout[data-tone="danger"] > .icon { color: var(--danger); }
 .tutor-older { display: flex; justify-content: center; }
+/* An empty thread is not a box: a quiet line where the first message will be. */
+.tutor-scroll > .empty-state { border: 0; padding-block: 1.5rem 0.5rem; }
+/* The end of the log, for scrolling to it: no height and no row gap of its own. */
+.tutor-end { height: 0; margin-top: -0.75rem; }
 .tutor-log { display: grid; gap: 0.25rem; }
-.tutor-entry { max-width: 72ch; padding-block: 0.35rem; }
-.tutor-entry[data-author="tutor"] > .tutor-text { padding: 0.65rem 0.9rem; border-radius: var(--r-card) var(--r-card) var(--r-card) 4px; background: var(--surface-2); color: var(--fg-strong); line-height: 1.6; width: fit-content; max-width: 100%; }
+/* The Tutor's words are the page itself: text with no box. The learner's are a quiet bubble on the right. */
+.tutor-entry { max-width: 72ch; padding-block: 0.5rem; }
+.tutor-entry[data-author="tutor"] > .tutor-text { color: var(--fg-strong); line-height: 1.6; max-width: 100%; }
 .tutor-entry[data-author="learner"] { margin: 0.35rem 0 0.5rem auto; width: fit-content; max-width: min(60ch, 85%); }
-.tutor-entry[data-author="learner"] > .tutor-text { padding: 0.55rem 0.9rem; border-radius: var(--r-card) var(--r-card) 4px var(--r-card); background: var(--accent-soft); color: var(--fg-strong); }
+.tutor-entry[data-author="learner"] > .tutor-text { padding: 0.55rem 0.9rem; border-radius: var(--r-card) var(--r-card) 4px var(--r-card); background: var(--surface-3); color: var(--fg-strong); }
 .tutor-text { margin: 0 0 0.25rem; }
 .tutor-text > strong:first-child { display: block; margin-bottom: 0.15rem; font-size: 0.74rem; font-weight: 620; color: var(--accent-text); }
-.tutor-entry[data-author="learner"] .tutor-text > strong:first-child { color: var(--muted); text-align: end; }
+.tutor-entry[data-author="learner"] .tutor-text > strong:first-child { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tutor-entry > :not(.tutor-text) { margin-block: 0.4rem; }
 .tutor-note { font-size: 0.78rem; color: var(--muted); margin: 0.15rem 0 0; }
 .tutor-note[data-tone="danger"] { color: var(--danger); }
@@ -252,6 +329,24 @@
 .tutor-reading > p { margin: 0; font-size: 0.84rem; color: var(--muted); }
 .tutor-provisional { max-width: 72ch; margin: 0; padding: 0.65rem 0.9rem; border-radius: var(--r-card) var(--r-card) var(--r-card) 4px; background: var(--surface-2); color: var(--fg); opacity: 0.8; width: fit-content; }
 .tutor-provisional > strong { display: block; font-size: 0.74rem; color: var(--accent-text); }
+/* The Tutor's light Markdown: paragraphs, lists, inline code and code blocks inside the bubble. */
+.tutor-markdown { display: grid; gap: 0.55rem; min-width: 0; overflow-wrap: anywhere; }
+.tutor-markdown > * { margin: 0; min-width: 0; }
+.tutor-markdown :is(p, li) { white-space: pre-wrap; }
+.tutor-markdown :is(ul, ol) { display: grid; gap: 0.25rem; padding-inline-start: 1.3rem; }
+.tutor-markdown li { margin: 0; }
+.tutor-markdown code { padding: 0.08em 0.32em; border-radius: 4px; background: var(--surface-3); font-family: var(--mono); font-size: 0.9em; }
+.tutor-markdown pre { max-width: 100%; overflow-x: auto; padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface); font-size: 0.86rem; line-height: 1.5; }
+.tutor-markdown pre > code { padding: 0; background: transparent; font-size: inherit; white-space: pre; }
+.tutor-markdown-heading { font-weight: 640; color: var(--fg-strong); }
+.tutor-markdown-table { max-width: 100%; overflow-x: auto; overflow-wrap: normal; }
+.tutor-markdown-table > table { width: auto; min-width: min(100%, 24rem); margin: 0; font-size: 0.88rem; }
+.tutor-markdown-table:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* A ready exercise, offered at the end of the log: one line and its command. */
+.tutor-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; max-width: 72ch; margin-top: 0.5rem; padding: 0.6rem 0.9rem; border: 1px solid var(--accent-line); border-radius: var(--r-inner); background: var(--accent-soft); }
+.tutor-offer > p { display: flex; align-items: baseline; gap: 0.5rem; flex: 1 1 16rem; margin: 0; font-size: 0.93rem; color: var(--fg-strong); }
+.tutor-offer > p > .icon { flex: none; color: var(--accent-text); transform: translateY(2px); }
+.tutor-offer > .tutor-offer-alert { flex: 1 1 100%; }
 /* The «sta rispondendo» line reads as a typing indicator, not as a tinted notice. */
 p[role="status"].tutor-typing:not(:empty) { display: inline-flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0; background: transparent; color: var(--muted); font-weight: 450; font-size: 0.86rem; }
 p[role="status"].tutor-typing:not(:empty)::before { content: none; }
@@ -278,9 +373,10 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 [role="separator"] { color: var(--muted); font-size: 0.86rem; text-align: center; }
 
 /* Composer */
-.tutor-composer { display: block; margin-top: 0.5rem; }
+/* The global form rule starts its items (block layout honours it too): the fields span the composer. */
+.tutor-composer { display: block; justify-items: stretch; margin-top: 0.5rem; }
 /* The global fieldset rule starts its items; the composer spans the whole conversation column. */
-.tutor-composer-fields { display: grid; justify-items: stretch; gap: 0.45rem; padding: 0; border: 0; }
+.tutor-composer-fields { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: stretch; gap: 0.45rem; min-width: 0; padding: 0; border: 0; }
 .tutor-composer-alert { margin: 0; }
 .tutor-reply-to { display: flex; align-items: center; gap: 0.5rem; margin: 0; padding: 0.35rem 0.4rem 0.35rem 0.7rem; border-radius: var(--r-inner); background: var(--warning-soft); font-size: 0.84rem; }
 .tutor-reply-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -307,12 +403,15 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 .tutor-files { list-style: none; margin: 0; padding: 0.2rem 0.3rem 0; display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .tutor-files > li { margin: 0; display: inline-flex; align-items: center; gap: 0.3rem; height: 26px; padding: 0 0.6rem; border-radius: 999px; background: var(--surface-3); font-family: var(--mono); font-size: 0.78rem; color: var(--fg-strong); }
 .tutor-files > li > .icon { color: var(--muted); }
-/* Small print under the composer: «Allegati» and the provider sentence, one quiet block. */
-.tutor-smallprint { display: grid; justify-items: start; gap: 0.15rem; min-width: 0; color: var(--muted); }
-.tutor-smallprint > .attachments-view { justify-self: stretch; }
-.tutor-smallprint .attachments-view > h3, .tutor-smallprint .attachments-view > p { font-size: 0.76rem; color: var(--muted); }
-.tutor-attach-note { margin: 0; max-width: 80ch; font-size: 0.72rem; line-height: 1.45; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-.tutor-attach-note[data-open] { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+/* Small print under the composer: the provider sentence, once a file is chosen; it opens with «Mostra tutto». */
+.tutor-smallprint { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.9rem; min-width: 0; color: var(--muted); }
+.tutor-attach-note { flex: 1 1 14rem; min-width: 0; margin: 0; font-size: 0.72rem; line-height: 1.45; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden; }
+/* On a short window the shortcuts leave the screen (they stay the composer's description): the conversation needs the line more. */
+@media (max-height: 820px) {
+  .tutor-composer-meta:not(:has(.tutor-composer-count)) { display: none; }
+  .tutor-composer-hint { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+.tutor-attach-note[data-open] { flex-basis: 100%; display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
 .tutor-note-toggle { min-height: 0; height: auto; padding: 0.1rem 0.3rem; margin-inline-start: -0.3rem; font-size: 0.72rem; }
 
 /* Attachments and code */
@@ -340,6 +439,9 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 /* ---------- Exercise ---------- */
 .exercise-panel { display: grid; gap: 0.75rem; margin-block: 0.5rem; padding: 1.25rem 1.25rem 1rem; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); box-shadow: var(--shadow-raised); }
 .exercise-panel > h3 { margin: 0; max-width: 70ch; font-size: 1.12rem; font-weight: 640; line-height: 1.45; color: var(--fg-strong); letter-spacing: -0.005em; }
+.exercise-panel :is(h3, .exercise-option > span, .exercise-pair > span, .exercise-answer-line, .exercise-element-results) code { padding: 0.08em 0.32em; border-radius: 4px; background: var(--surface-3); font-family: var(--mono); font-size: 0.9em; }
+/* What comes with the question (a schema, code, a list): body text under the heading. */
+.exercise-prompt { max-width: 70ch; color: var(--fg); }
 .exercise-question { margin: 0 0 -0.25rem; max-width: 70ch; font-size: 0.9rem; line-height: 1.5; color: var(--muted); }
 .exercise-panel > h3:focus-visible, .exercise-difficulty:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .exercise-panel > p { margin: 0; }
@@ -360,7 +462,8 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 .exercise-answer:disabled .exercise-option { cursor: not-allowed; opacity: 0.7; }
 .exercise-pair { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(10rem, 1.4fr); align-items: center; gap: 0.5rem 1rem; padding: 0.45rem 0; border-bottom: 1px solid var(--border); font-weight: 500; }
 .exercise-pair:last-child { border-bottom: 0; }
-.exercise-open { display: grid; gap: 0.35rem; font-size: 0.86rem; }
+/* The global fieldset rule starts its items: the answer field takes the whole width, empty or not. */
+.exercise-open { display: grid; justify-self: stretch; gap: 0.35rem; font-size: 0.86rem; }
 .exercise-open textarea { width: 100%; }
 .exercise-submit-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .exercise-submit-bar > button.large { min-height: 44px; min-width: 7rem; }
@@ -392,6 +495,11 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 .exercise-answers { display: grid; gap: 0.25rem; }
 .exercise-answer-line { margin: 0; color: var(--fg-strong); }
 .exercise-answer-line[data-solution] { color: var(--fg); }
+.exercise-criteria { display: grid; gap: 0.4rem; margin: 0.25rem 0 0; padding: 0; list-style: none; }
+.exercise-criteria li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.5rem; align-items: start; }
+.exercise-criteria li[data-met="true"] > svg { color: var(--success); }
+.exercise-criteria li[data-met="false"] > svg { color: var(--danger); }
+.exercise-criterion-quote { display: block; color: var(--muted); font-size: 0.88rem; }
 .exercise-element-results { table-layout: fixed; width: 100%; background: var(--surface); border-radius: var(--r-inner); }
 .exercise-element-results th, .exercise-element-results td { white-space: pre-wrap; }
 .exercise-contested { color: var(--fg); font-size: 0.88rem; }
@@ -524,18 +632,31 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 @media (max-width: 700px) {
   .roadmap-study { display: block; }
   .roadmap-mini { display: none; }
-  .roadmap-study-side { margin-top: 1.25rem; padding-inline-start: 0; border-inline-start: 0; }
-  /* One row: back, node title, then the actions as icon buttons (their names stay in visually hidden text). */
+  /* The panel is a screen of its own on a phone. */
+  .study-panel { position: fixed; inset: 0; z-index: 6; overflow-y: auto; padding: 0 var(--sheet-pad) 2rem; border: 0; }
+  .study-panel-head { padding-block: 0.5rem; }
+  .study-panel-head > button { min-width: 44px; min-height: 44px; }
+  /* One row: the menu, the project and its node, then the actions as icon buttons (their names stay in visually hidden text). The
+     sections open as a list under «Sezioni». */
   .roadmap-session-header { flex-wrap: nowrap; gap: 0.25rem; padding-block: 0.35rem; padding-inline: calc(var(--sheet-pad) - 0.5rem); }
   .roadmap-session-header > button, .session-actions > button, .session-menu > button { min-width: 44px; min-height: 44px; padding-inline: 0; justify-content: center; }
+  .session-actions > .session-sections-toggle { padding-inline: 0.6rem; gap: 0.25rem; font-size: 0.86rem; }
+  .session-sections-toggle { display: inline-flex; }
   .session-action-label, .session-node-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-  .session-heading { flex: 1 1 auto; }
+  .session-heading { flex: 1 1 auto; gap: 0; }
+  .session-project { font-size: 0.95rem; }
+  .session-node { font-size: 0.78rem; }
   .session-progress { display: none; }
   .session-actions { flex: none; flex-wrap: nowrap; gap: 0.25rem; margin-inline-start: 0; }
+  .session-sections { display: none; }
+  .session-sections[data-open] { position: absolute; top: calc(100% + 4px); inset-inline-end: 0.5rem; z-index: 5; display: grid; gap: 2px; min-width: 14rem; margin: 0; padding: 4px; overflow: visible; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface); box-shadow: var(--shadow-float); }
+  .session-sections[data-open] > button { width: 100%; height: auto; min-height: 44px; justify-content: flex-start; margin: 0; border-radius: var(--r-control); color: var(--fg-strong); font-size: 0.93rem; }
+  .thread-card { flex-wrap: wrap; }
   /* The composer stays at the bottom of the screen while the conversation is in view; what follows it stays in the flow. */
   .roadmap-screen { scroll-padding-block-end: 9rem; }
   .tutor-dock { display: contents; }
-  .tutor-composer { position: sticky; bottom: 0; z-index: 2; margin-inline: calc(-1 * var(--sheet-pad)); padding: 0.5rem var(--sheet-pad) calc(0.5rem + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border); background: var(--surface); }
+  /* The screen has 2rem of padding at its end, and a sticky box stops at the padding: the negative offset puts the composer on the screen's edge. */
+  .tutor-composer { position: sticky; bottom: -2rem; z-index: 2; margin-inline: calc(-1 * var(--sheet-pad)); padding: 0.5rem var(--sheet-pad) calc(0.5rem + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border); background: var(--surface); }
   .node-detail-cta { justify-items: stretch; flex-basis: 100%; }
   .node-detail-cta > button { width: 100%; }
   .exercise-panel { padding: 1rem; }
@@ -548,7 +669,13 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
   .tutor-entry[data-author="learner"] { max-width: 92%; }
   .tutor-composer-hint { white-space: normal; text-align: start; }
 }
-/* Touch screens have no shortcuts to show; the hint stays in the DOM as the composer's description. */
+/* Touch screens have no shortcuts to show; the hints stay in the DOM (the composer's is its description). The small commands of the
+   study screens and the theme icons get a finger-sized target. */
 @media (pointer: coarse) {
-  .tutor-composer-hint { display: none; }
+  .tutor-composer-hint, .exercise-hint { display: none; }
+  :is(.roadmap-zoom, .study-check-action, .open-question, .tutor-offer) > button, .theme-switch > .icon-button { min-height: 44px; min-width: 44px; }
+}
+/* No hover on a touch screen: «Riformula» shows under every answer, instead of an empty row that reacts to a tap. */
+@media (hover: none) {
+  .tutor-rephrase { opacity: 1; }
 }

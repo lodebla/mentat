@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { openTab } from '../../packages/testing/src/browser';
+import { openTab, reloadConversation } from '../../packages/testing/src/browser';
 
 const prompt = 'Quale join conserva tutte le righe a sinistra?';
 const itemFor = (itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt,
@@ -80,8 +80,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
     await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.level === 1 && entry.status === 'admitted'), { timeout: 60_000 }).toBe(true);
     // Opening the conversation starts the Tutor, which introduces an exercise nobody has answered.
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     const panel = page.getByTestId('exercise-panel');
     await expect(panel.getByText(prompt)).toBeVisible();
     const exerciseId = (await client.getProject(projectId)).exercises![0]!.exerciseId;
@@ -91,11 +90,11 @@ test('a node change meets an unanswered exercise: the window opens without recor
     const leave = page.getByRole('dialog', { name: 'Hai un esercizio senza risposta' });
     const askToChange = async () => {
       await page.getByRole('button', { name: 'Subquery: disponibile' }).click();
-      await page.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Studia questo nodo' }).click();
+      await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Studia questo nodo' }).click();
     };
 
     // Opening the window records nothing; «Torna all’esercizio» holds the focus and Esc leads to it.
-    await page.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await page.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await askToChange();
     await expect(leave).toBeVisible();
     await expect(leave.getByRole('button', { name: 'Torna all’esercizio' })).toBeFocused();
@@ -103,7 +102,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
     await page.keyboard.press('Escape');
     await expect(leave).toHaveCount(0);
     expect(await state()).toEqual({ phase: 'awaiting_answer', active: ['joins'] });
-    const screen = page.getByRole('dialog', { name: 'Vista del percorso' });
+    const screen = page.getByRole('dialog', { name: 'Vista della roadmap' });
     await expect(screen.getByText(prompt)).toBeVisible();
     await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
 
@@ -115,11 +114,12 @@ test('a node change meets an unanswered exercise: the window opens without recor
     const exercise = await client.getExercise(projectId, exerciseId);
     expect(exercise).toMatchObject({ answer: { kind: 'dont_know' } });
     expect(JSON.stringify(exercise)).not.toMatch(/perceivedDifficulty"\s*:\s*"(easy|right|hard)/);
-    await expect(page.getByText('Sessione su Join sospesa: la ritrovi dal suo nodo.').first()).toBeVisible();
+    await expect(page.getByText('Sessione su Join in pausa: la ritrovi dal suo nodo.').first()).toBeVisible();
     const joins = (await client.getProject(projectId)).focus.sessions.find((session) => session.sessionId === activation.refs.sessionId);
     expect(joins).toMatchObject({ status: 'suspended', nodeId: 'joins' });
 
-    if (await screen.isVisible()) await page.keyboard.press('Escape');
+    // «Roadmap» leads from the study of the new node back to the project page.
+    await screen.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await expect(screen).toBeHidden();
     const sentIds: string[] = [];
     let loseReply = true;
@@ -142,7 +142,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
     await expect.poll(async () => (await client.getProject(projectId)).focus.activationVersion).toBe(version + 1);
     await expect(page.getByTestId(`activation-version-${projectId}`)).toHaveText(String(version + 1));
     await expect(activate).toBeEnabled();
-    await expect.soft(page.getByText('Sessione su Subquery sospesa: la ritrovi dal suo nodo.').first()).toBeVisible();
+    await expect.soft(page.getByText('Sessione su Subquery in pausa: la ritrovi dal suo nodo.').first()).toBeVisible();
     await activate.click();
     await expect.poll(() => sentIds.length).toBe(2);
     await expect(activate).toBeEnabled();
@@ -175,11 +175,11 @@ test('a node change meets an unanswered exercise: the window opens without recor
       delayed.resolve(route.request().postDataJSON() as Parameters<MentatClient['activateSession']>[1]);
       await route.abort('failed');
     });
-    await openTab(page, 'Percorso');
+    await openTab(page, 'Roadmap');
     await askToChange();
     await expect(screen.getByRole('status').filter({ hasText: 'Il cambio non è stato confermato.' })).toBeVisible();
     await client.activateSession(projectId, await delayed.promise);
-    await expect(screen.getByRole('status').filter({ hasText: 'Sessione su Join sospesa: la ritrovi dal suo nodo.' })).toBeVisible();
+    await expect(screen.getByRole('status').filter({ hasText: 'Sessione su Join in pausa: la ritrovi dal suo nodo.' })).toBeVisible();
     await expect(screen.getByRole('status').filter({ hasText: 'Il cambio non è stato confermato.' })).toHaveCount(0);
   } finally {
     

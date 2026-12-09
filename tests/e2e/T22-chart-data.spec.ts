@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject } from '../../packages/testing/src/browser';
 import type { StaticArtifact } from '../../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
@@ -142,7 +143,7 @@ test('Mostra fonte e data dei dati e aggiorna il grafico solo a lavoro concluso'
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: environment.baseUrl! }]);
   const contacted = new Set<string>();
   page.on('request', (request) => contacted.add(new URL(request.url()).host));
-  await page.goto(environment.baseUrl!);
+  await openOnlyProject(page, environment.baseUrl!);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   const chat = page.getByRole('region', { name: 'Conversazione di studio' });
   await expect(chat.getByRole('img', { name: FIRST_SUMMARY }).first()).toBeVisible();

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const itemFor = (itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: `Domanda ${itemId}: quale join conserva tutte le righe a sinistra?`, options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 45, version: 1, status: 'draft',
@@ -79,8 +80,7 @@ test('a pass contested after a later review stays visible, is excluded from the 
       if (!('item' in administered) || !administered.item) throw new Error('The administered exercise carries no item.');
       ids.push(administered.item.itemId);
       if (round === 0) {
-        await page.reload();
-        await page.getByRole('button', { name: 'Apri conversazione' }).click();
+        await reloadConversation(page);
       }
       // The current exercise is the last panel; earlier outcomes sit in the collapsed history before it.
       const panel = page.getByTestId('exercise-panel').last();
@@ -117,8 +117,7 @@ test('a pass contested after a later review stays visible, is excluded from the 
     expect(JSON.stringify(after.learning?.concessions)).toBe(learnedBefore);
     expect(JSON.stringify(after.focus.access)).toBe(accessBefore);
     // A reload shows the contestation from the persisted facts.
-    await page.reload();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await reloadConversation(page);
     await page.getByTestId('exercise-history').getByRole('button', { name: /Esiti precedenti/ }).click();
     await expect(page.getByTestId('exercise-history').getByText('Contestato: non conta nelle stime')).toBeVisible();
   } finally {

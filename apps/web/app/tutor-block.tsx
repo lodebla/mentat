@@ -8,6 +8,7 @@ import { useArtifactState } from './artifact-state';
 import { CodeCitations } from './code-citations';
 import { ArtifactsReadOnly } from './artifact-read-only';
 import { ArtifactReport, useArtifactDisplayOutcome } from './artifact-outcome';
+import { TutorMarkdown } from './tutor-markdown';
 
 const BLOCK_LABELS = { steps: 'Spiegazione a passi', compare: 'Confronto', predict: 'Previsione' } as const;
 
@@ -105,7 +106,7 @@ function StepsBlock({ block, projectId }: { block: Extract<TutorBlock, { type: '
   };
   return <div role="group" data-testid={`tutor-steps-${block.artifactId}`} aria-roledescription="passi" aria-label={`Passo ${step} di ${total}`} tabIndex={0} onKeyDown={onKeyDown}>
     <p aria-live="polite"><strong>Passo {step} di {total}</strong></p>
-    <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{current.text}</p>
+    <TutorMarkdown text={current.text} />
     {current.citations && <CodeCitations citations={current.citations} projectId={projectId} scope={`${block.artifactId}-${step}`} />}
     <ArtifactsReadOnly.Provider value={readOnly || step !== (block.step ?? 1)}>
       {current.artifacts?.map((artifact) => <VisualWithCitations key={artifact.artifactId} artifact={artifact} projectId={projectId} />)}

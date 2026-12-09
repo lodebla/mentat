@@ -980,7 +980,7 @@ export async function setReviewDuration(
   });
 }
 
-const OVER_BUDGET_NOTICE = 'Questa prosecuzione supera il tempo di review di oggi: la scelgo io, non è parte del piano.';
+const OVER_BUDGET_NOTICE = 'Questa prosecuzione supera il tempo per il ripasso di oggi: la scelgo io, non è parte del piano.';
 
 /**
  * One review session as the plan lists it and its start fact records it: the mode, the time it was given and the one it was estimated,

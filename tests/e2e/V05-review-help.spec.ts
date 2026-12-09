@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { openTab } from '../../packages/testing/src/browser';
+import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 
 // V05: «Spiegami di nuovo questo» inside a review. After two non-pass outcomes on the planned target and level the offer stands before
 // the third trial, never beside an open one; choosing it reuses the conversation (the Tutor explains, nothing is graded); «Prossimo
@@ -109,11 +109,11 @@ test('offers «Spiegami di nuovo questo» before the third review trial, never b
     const evaluated = async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length;
     expect(await evaluated()).toBe(3);
 
-    await page.reload();
+    await openOnlyProject(page);
     await openTab(page, 'Ripasso');
-    const review = page.getByRole('region', { name: 'Review di SQL aiuto' });
+    const review = page.getByRole('region', { name: 'Ripasso di SQL aiuto' });
     const offer = review.getByRole('button', { name: 'Spiegami di nuovo questo' });
-    await review.getByRole('button', { name: 'Inizia la review · circa 1 min' }).click();
+    await review.getByRole('button', { name: 'Inizia il ripasso · circa 1 min' }).click();
     // The review stands before its third trial with the offer: no trial is open.
     await expect.poll(async () => (await client.getProject(projectId)).review?.explainAgain?.targetId ?? null).toBe('t1');
     const offered = (await client.getProject(projectId)).review!;
@@ -124,7 +124,7 @@ test('offers «Spiegami di nuovo questo» before the third review trial, never b
     // Choosing it: the Tutor explains in the review's conversation; nothing is administered, graded, skipped or completed.
     await offer.click();
     await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.some((entry) => entry.sessionId === offered.sessionId && entry.author === 'tutor' && entry.text === MESSAGE), { timeout: 30_000 }).toBe(true);
-    await expect(review.getByRole('list', { name: 'Conversazione della review' }).getByText(MESSAGE)).toBeVisible();
+    await expect(review.getByRole('list', { name: 'Conversazione del ripasso' }).getByText(MESSAGE)).toBeVisible();
     const explained = await client.getProject(projectId);
     expect(explained.conversation?.entries.filter((entry) => entry.author === 'tutor').map((entry) => entry.action)).toEqual(['explain']);
     expect(explained.review).toMatchObject({ reviewId: offered.reviewId, status: 'started', position: 0, currentExerciseId: null, explainAgain: { targetId: 't1' } });

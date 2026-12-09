@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test, type Page } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const matching = {
@@ -94,7 +95,8 @@ async function openExercise(page: Page, level: 1 | 2): Promise<void> {
   await page.goto('/');
   const telemetry = page.getByTestId('telemetry-choice-submit');
   if (await telemetry.isVisible()) await telemetry.click();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  // The project's link opens its conversation.
+  await page.locator('[data-testid^="home-project-"]').click();
   await expect(page.getByText(`Domanda del Tutor numero ${tutorAsks}.`)).toBeVisible();
   await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level });
 }
@@ -144,8 +146,7 @@ test('two consecutive clarification rounds bring back the question, the commands
   }
   expect(explanations).toBe(2);
   // The saved draft survives a reload too.
-  await page.reload();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   const reloaded = page.getByTestId('exercise-panel');
   await expect(reloaded.getByTestId('exercise-open-answer')).toHaveValue(answerDraft);
   await expect(reloaded.getByTestId('exercise-clarification-2')).toContainText('Chiarimento numero 2');

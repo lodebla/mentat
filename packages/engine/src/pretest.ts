@@ -248,35 +248,38 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
   return orientations;
 }
 
+/** A pretest question is short: an item estimated longer is never selected, and a preparation for the pretest asks for one that fits. */
+export const PRETEST_MAX_DURATION_SECONDS = 120;
+
+/**
+ * The next concept of a pretest: start from the foundations and climb only on correct answers. Candidates are the unoriented
+ * concepts whose direct prerequisites were all passed in this run (every target answered `pass`); roots always qualify. The
+ * candidate with the fewest transitive ancestors comes first, then the earliest in roadmap order. `null` when none qualifies.
+ */
 export function selectPretestConcept(
   roadmap: RoadmapStructure,
   orientedConceptIds: readonly string[],
+  passedTargetIds: readonly string[],
 ): string | null {
   const conceptsById = new Map(roadmap.concepts.map((concept) => [concept.id, concept]));
   const oriented = new Set(orientedConceptIds);
+  const passedTargets = new Set(passedTargetIds);
   const ancestorsByConcept = transitiveAncestorsByConcept(roadmap, conceptsById);
-
-  const unorientedDescendantCounts = new Map(roadmap.concepts.map(({ id }) => [id, 0]));
-  for (const concept of roadmap.concepts) {
-    if (oriented.has(concept.id)) continue;
-    for (const ancestorId of ancestorsByConcept.get(concept.id) ?? []) {
-      unorientedDescendantCounts.set(ancestorId, (unorientedDescendantCounts.get(ancestorId) ?? 0) + 1);
-    }
-  }
+  // A concept without targets cannot be answered: it counts as passed when its own prerequisites are (the graph is acyclic).
+  const passed = (conceptId: string): boolean => {
+    const targets = roadmap.targets.filter((target) => target.conceptId === conceptId);
+    if (targets.length === 0) return (conceptsById.get(conceptId)?.prerequisiteIds ?? []).every(passed);
+    return targets.every((target) => passedTargets.has(target.id));
+  };
 
   let selectedId: string | null = null;
-  let selectedScore = -1;
+  let selectedAncestors = Infinity;
   for (const concept of roadmap.concepts) {
-    if (oriented.has(concept.id)) continue;
-    const prerequisiteCount = ancestorsByConcept.get(concept.id)?.size ?? 0;
-    const descendantCount = unorientedDescendantCounts.get(concept.id) ?? 0;
-    const score = Math.min(prerequisiteCount, descendantCount);
-    if (
-      score > selectedScore ||
-      (score === selectedScore && selectedId !== null && concept.id < selectedId)
-    ) {
+    if (oriented.has(concept.id) || !concept.prerequisiteIds.every(passed)) continue;
+    const ancestorCount = ancestorsByConcept.get(concept.id)?.size ?? 0;
+    if (ancestorCount < selectedAncestors) {
       selectedId = concept.id;
-      selectedScore = score;
+      selectedAncestors = ancestorCount;
     }
   }
   return selectedId;

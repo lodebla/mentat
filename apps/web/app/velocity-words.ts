@@ -7,12 +7,12 @@ const attemptsWords = (count: number) => `${count} ${count === 1 ? 'tentativo re
 const daysWords = (value: number) => `${figure(value)} ${value === 1 ? 'giorno' : 'giorni'} di calendario`;
 /** The medians of the first milestone, or «non valutabile» without a completed case: neither zero nor a good result. */
 export const medianWords = ({ completed }: Velocity['firstMilestone']) => completed.sampleSize === 0
-  ? 'Mediane non valutabili: nessun target appreso lungo il percorso con tentativi osservati.'
+  ? 'Mediane non valutabili: nessun obiettivo appreso lungo la roadmap con tentativi osservati.'
   : `Mediana dei tentativi: ${figure(completed.medianAttempts!)}; mediana dei giorni di calendario dal primo tentativo alla prima milestone: ${figure(completed.medianCalendarDays!)}.`;
-export const caseWords = (entry: Velocity['firstMilestone']['completed']['cases'][number]) => `Target ${entry.targetId} (concetto ${entry.conceptId ?? '—'}, revisione ${entry.revision}, livello richiesto ${entry.requiredLevel ?? '—'}): appreso il ${day(entry.learnedAt)}`
+export const caseWords = (entry: Velocity['firstMilestone']['completed']['cases'][number]) => `Obiettivo ${entry.targetId} (nodo ${entry.conceptId ?? '—'}, revisione ${entry.revision}, livello richiesto ${entry.requiredLevel ?? '—'}): appreso il ${day(entry.learnedAt)}`
   + ` dopo ${attemptsWords(entry.attempts)} e ${daysWords(entry.calendarDays)}${entry.origin === 'demonstrated' ? ', già dimostrato in un pretest o in un test-out, fuori dalla mediana' : ''}.`;
-export const inProgressWords = (entry: Velocity['firstMilestone']['inProgress'][number]) => `Target ${entry.targetId} (concetto ${entry.conceptId ?? '—'}, revisione ${entry.revision}, livello richiesto ${entry.requiredLevel}): in corso, `
-  + (entry.faced ? `${attemptsWords(entry.attempts)}, il primo il ${day(entry.firstAttemptAt!)}, ${daysWords(entry.calendarDaysSoFar!)} trascorsi.` : 'non ancora iniziato, 0 tentativi reali.');
+export const inProgressWords = (entry: Velocity['firstMilestone']['inProgress'][number]) => `Obiettivo ${entry.targetId} (nodo ${entry.conceptId ?? '—'}, revisione ${entry.revision}, livello richiesto ${entry.requiredLevel}): in corso, `
+  + (entry.faced ? `${attemptsWords(entry.attempts)}, il primo il ${day(entry.firstAttemptAt!)}, ${daysWords(entry.calendarDaysSoFar!)} trascorsi.` : 'da iniziare, 0 tentativi reali.');
 
 
 /** The first milestones of the period with no measurable attempt, by origin, named so they stay readable after a contest or a patch (I24). */
@@ -33,7 +33,7 @@ export function uncountedMilestones(history: readonly { targetId: string; learne
   };
 }
 
-const named = (targetIds: readonly string[]) => targetIds.length === 0 ? '' : ` (target ${targetIds.join(', ')})`;
+const named = (targetIds: readonly string[]) => targetIds.length === 0 ? '' : ` (obiettivi ${targetIds.join(', ')})`;
 
 /**
  * The first milestones of the period in words: the cases whose attempts could be counted, then what could not be: a milestone stays a
@@ -41,7 +41,7 @@ const named = (targetIds: readonly string[]) => targetIds.length === 0 ? '' : ` 
  * «None» is said only when there is none. `uncounted` names the targets of the milestones without a case.
  */
 export function milestoneLines(completed: Velocity['firstMilestone']['completed'], uncounted: UncountedMilestones = { demonstrated: [], path: [] }): string[] {
-  if (completed.firstMilestones === 0) return ['Nessun target appreso per la prima volta nel periodo.'];
+  if (completed.firstMilestones === 0) return ['Nessun obiettivo appreso per la prima volta nel periodo.'];
   const lines = completed.cases.map(caseWords);
   const measured = completed.cases.filter(({ origin }) => origin === 'demonstrated').length;
   if (completed.demonstrated > measured) lines.push(`${completed.demonstrated - measured} già dimostrat${completed.demonstrated - measured === 1 ? 'o' : 'i'}${named(uncounted.demonstrated)} in un pretest o in un test-out, senza tentativi misurabili, fuori dalla mediana.`);

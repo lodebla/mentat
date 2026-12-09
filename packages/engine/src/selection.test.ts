@@ -129,6 +129,24 @@ describe('selectProductiveExercise', () => {
     });
   });
 
+  it('starts a pretest question with no history at the easy band, among items that fit its duration', () => {
+    const long = { ...item('long-easy', 'easy'), item: { ...item('long-easy', 'easy').item, estimatedDurationSeconds: 360 } };
+    const pretest = (items: ExerciseSelectionItem[]) => selectProductiveExercise(input({ source: 'code_selected', pretest: true, maxDurationSeconds: 120, items }));
+    expect(pretest([long, item('short-easy', 'easy'), item('middle', 'intermediate')])).toMatchObject({
+      status: 'selected',
+      candidate: { itemId: 'short-easy' },
+      requestedBand: 'easy',
+      selectedBand: 'easy',
+      ruleApplied: 'initial_easy_pretest',
+    });
+    // Only a long easy item: the pretest waits for a short easy one rather than serving it.
+    expect(pretest([long])).toMatchObject({
+      status: 'preparation_required',
+      requestedBand: 'easy',
+      preparation: { difficultyBand: 'easy', priority: 'interactive' },
+    });
+  });
+
   it('raises one band after a pass declared easy and only uses the item band as its base', () => {
     const result = selectProductiveExercise(input({
       items: [

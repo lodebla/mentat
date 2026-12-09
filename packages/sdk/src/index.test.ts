@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MentatClient, observeCommands, type CommandExchange, type ProjectSubscriptionHandlers } from './index';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { MentatClient, observeCommands, type CommandExchange, type ProjectSubscriptionHandlers, type ProjectsSubscriptionHandlers } from './index';
 
 class ControlledEventSource extends EventTarget {
   static instances: ControlledEventSource[] = [];
@@ -7,6 +7,8 @@ class ControlledEventSource extends EventTarget {
   readonly url: string;
   readonly withCredentials: boolean;
   closed = false;
+  // 0 connecting (the browser retries by itself), 1 open, 2 closed (the browser gave up).
+  readyState = 0;
   onopen: ((event: Event) => void) | null = null;
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: ((event: Event) => void) | null = null;
@@ -144,6 +146,79 @@ describe('project subscription transport', () => {
       requiredProtocol: 2,
     });
     expect(newerSource.closed).toBe(true);
+  });
+
+  // A deploy ends every stream with `closed: server_shutdown`, and a restart may answer the browser's retry with an HTTP error, after
+  // which an EventSource never retries. The page kept sending messages that it never saw until a reload: the stream must come back alone.
+  function followed(source: ControlledEventSource): string[] {
+    return new URL(source.url, 'http://localhost').searchParams.getAll('project');
+  }
+  function projectsHandlers(): ProjectsSubscriptionHandlers & { onError: Mock } {
+    return { onFact: vi.fn(), onProvisional: vi.fn(), onResync: vi.fn(), onClientOutdated: vi.fn(), onClosed: vi.fn(), onError: vi.fn() };
+  }
+
+  it('reopens the stream after a server shutdown, from the last fact each project received', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('EventSource', ControlledEventSource);
+      const callbacks = projectsHandlers();
+      const subscription = new MentatClient().subscribeProjects(callbacks);
+      subscription.follow(projectId, 0);
+      await Promise.resolve();
+      const first = ControlledEventSource.instances.at(-1)!;
+      first.emit('project_created', projectFact);
+      first.emit('closed', { v: 1, reason: 'server_shutdown' });
+      expect(first.closed).toBe(true);
+      expect(callbacks.onClosed).not.toHaveBeenCalled();
+      expect(callbacks.onError).toHaveBeenCalledWith([projectId], expect.anything());
+
+      await vi.advanceTimersByTimeAsync(3_000);
+      const reopened = ControlledEventSource.instances.at(-1)!;
+      expect(reopened).not.toBe(first);
+      expect(followed(reopened)).toEqual([`${projectId}:1`]);
+      reopened.emit('project_created', { ...projectFact, seq: 2 });
+      expect(callbacks.onFact).toHaveBeenLastCalledWith({ ...projectFact, seq: 2 });
+      subscription.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reopens a stream the browser gave up on, waiting longer each time, and leaves the browser its own retries', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('EventSource', ControlledEventSource);
+      const callbacks = projectsHandlers();
+      const subscription = new MentatClient().subscribeProjects(callbacks);
+      subscription.follow(projectId, 4);
+      await Promise.resolve();
+      const first = ControlledEventSource.instances.at(-1)!;
+
+      // Still connecting: the browser retries by itself, no second stream.
+      first.onerror?.(new Event('error'));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(ControlledEventSource.instances.at(-1)).toBe(first);
+
+      // An HTTP error closed it for good: the subscription opens it again.
+      first.readyState = 2;
+      first.onerror?.(new Event('error'));
+      await vi.advanceTimersByTimeAsync(3_000);
+      const second = ControlledEventSource.instances.at(-1)!;
+      expect(second).not.toBe(first);
+      expect(followed(second)).toEqual([`${projectId}:4`]);
+
+      // Refused again: the next attempt waits longer.
+      second.readyState = 2;
+      second.onerror?.(new Event('error'));
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(ControlledEventSource.instances.at(-1)).toBe(second);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(ControlledEventSource.instances.at(-1)).not.toBe(second);
+      subscription.close();
+      await vi.advanceTimersByTimeAsync(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

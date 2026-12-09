@@ -39,7 +39,7 @@ servite all’autore): non è ancora scelta con l’autore, che la confermerà o
 personale («In parole» e «In tabella», V10) restano entrambe disponibili e mostrano le stesse misure. La forma proposta di partenza è
 «In parole», con queste regole:
 
-- **Milestone e patch:** le prime milestone storiche restano elencate («Target appresi per la prima volta») anche dopo una patch; la
+- **Milestone e patch:** le prime milestone storiche restano elencate («Obiettivi appresi per la prima volta») anche dopo una patch; la
   «Padronanza corrente» segue la revisione corrente, per cui un target precisato da una patch è «da riconfermare» o «in corso», mai
   «padroneggiato» per eredità.
 - **Ricordo osservato e FSRS:** il ricordo osservato (richiami reali) ha la sua sezione; la «Stima FSRS» è separata e dichiara di essere

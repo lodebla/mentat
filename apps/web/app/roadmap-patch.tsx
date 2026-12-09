@@ -10,28 +10,28 @@ type Patch = NonNullable<ProjectSnapshot['roadmapPatch']>;
 
 function describeOperation(operation: Patch['operations'][number], name: (id: string) => string): string {
   switch (operation.type) {
-    case 'add_concept': return `Aggiungi il nodo ${operation.concept.title}, ${operation.concept.estimatedMinutes} minuti. Target: ${operation.targets.map((target) => `${target.statement} (livello ${target.requiredLevel})`).join('; ')}.`;
+    case 'add_concept': return `Aggiungi il nodo ${operation.concept.title}, ${operation.concept.estimatedMinutes} minuti. Obiettivi: ${operation.targets.map((target) => `${target.statement} (livello ${target.requiredLevel})`).join('; ')}.`;
     case 'remove_concept': return `Archivia il nodo ${name(operation.conceptId)}.`;
     case 'add_prerequisite': return `Aggiungi ${name(operation.prerequisiteId)} come prerequisito di ${name(operation.conceptId)}.`;
     case 'remove_prerequisite': return `Rimuovi ${name(operation.prerequisiteId)} dai prerequisiti di ${name(operation.conceptId)}.`;
-    case 'split_concept': return `Dividi ${name(operation.conceptId)} nei nodi ${operation.concepts.map((node) => node.title).join(', ')}. Distribuzione dei target: ${operation.targetAssignments.map((assignment) => `${name(assignment.targetId)} → ${name(assignment.conceptId)}`).join('; ')}.`;
+    case 'split_concept': return `Dividi ${name(operation.conceptId)} nei nodi ${operation.concepts.map((node) => node.title).join(', ')}. Distribuzione degli obiettivi: ${operation.targetAssignments.map((assignment) => `${name(assignment.targetId)} → ${name(assignment.conceptId)}`).join('; ')}.`;
     case 'merge_concepts': return `Unisci ${operation.conceptIds.map(name).join(', ')} nel nodo ${operation.concept.title}.`;
-    case 'update_target': return operation.change.kind === 'same_objective' ? `Rivedi il target ${name(operation.targetId)}: ${operation.change.statement}, livello ${operation.change.requiredLevel}.` : `Sostituisci il target ${name(operation.targetId)} con ${operation.change.target.statement}, livello ${operation.change.target.requiredLevel}.`;
-    case 'upsert_performance': return `Modifica la prestazione: ${operation.performance.description}.`;
-    case 'remove_performance': return `Rimuovi la prestazione ${name(operation.performanceId)}.`;
+    case 'update_target': return operation.change.kind === 'same_objective' ? `Rivedi l’obiettivo ${name(operation.targetId)}: ${operation.change.statement}, livello ${operation.change.requiredLevel}.` : `Sostituisci l’obiettivo ${name(operation.targetId)} con ${operation.change.target.statement}, livello ${operation.change.target.requiredLevel}.`;
+    case 'upsert_performance': return `Modifica la competenza: ${operation.performance.description}.`;
+    case 'remove_performance': return `Rimuovi la competenza ${name(operation.performanceId)}.`;
   }
 }
 
 function describeEffect(effect: Patch['effects'][number]): string {
   switch (effect.type) {
-    case 'concept_added': return `Nuovi target ${effect.targetIds.join(', ')} senza evidenze ereditate.`;
-    case 'concept_archived': return `Il nodo ${effect.conceptId} e i target ${effect.targetIds.join(', ')} saranno archiviati; evidenze, progresso storico e accessi restano conservati. Riferimenti rimossi: ${effect.removedReferences.map((ref) => `${ref.owner.kind} ${ref.owner.id} → ${ref.replacedConceptId}`).join(', ') || 'nessuno'}.`;
-    case 'concepts_split': return `I target ${effect.targetIds.join(', ')} mantengono gli ID; il progresso deriva dai target trasferiti. Riferimenti trasformati: ${effect.rewrittenReferences.map((ref) => `${ref.owner.id}: ${ref.replacedConceptId} → ${ref.replacementConceptIds.join(', ')}`).join('; ') || 'nessuno'}.`;
-    case 'concepts_merged': return `I target ${effect.targetIds.join(', ')} mantengono gli ID; il progresso deriva dai target trasferiti. Riferimenti trasformati: ${effect.rewrittenReferences.map((ref) => `${ref.owner.id}: ${ref.replacedConceptId} → ${ref.replacementConceptIds.join(', ')}`).join('; ') || 'nessuno'}.`;
+    case 'concept_added': return `Nuovi obiettivi ${effect.targetIds.join(', ')} senza evidenze ereditate.`;
+    case 'concept_archived': return `Il nodo ${effect.conceptId} e gli obiettivi ${effect.targetIds.join(', ')} saranno archiviati; evidenze, progresso storico e accessi restano conservati. Riferimenti rimossi: ${effect.removedReferences.map((ref) => `${ref.owner.kind} ${ref.owner.id} → ${ref.replacedConceptId}`).join(', ') || 'nessuno'}.`;
+    case 'concepts_split': return `Gli obiettivi ${effect.targetIds.join(', ')} mantengono gli ID; il progresso deriva dagli obiettivi trasferiti. Riferimenti trasformati: ${effect.rewrittenReferences.map((ref) => `${ref.owner.id}: ${ref.replacedConceptId} → ${ref.replacementConceptIds.join(', ')}`).join('; ') || 'nessuno'}.`;
+    case 'concepts_merged': return `Gli obiettivi ${effect.targetIds.join(', ')} mantengono gli ID; il progresso deriva dagli obiettivi trasferiti. Riferimenti trasformati: ${effect.rewrittenReferences.map((ref) => `${ref.owner.id}: ${ref.replacedConceptId} → ${ref.replacementConceptIds.join(', ')}`).join('; ') || 'nessuno'}.`;
     case 'prerequisite_changed': return `Dipendenza ${effect.action === 'added' ? 'aggiunta' : 'rimossa'}: ${effect.prerequisiteId} → ${effect.conceptId}; le evidenze restano invariate.`;
-    case 'target_revision_created': return `Il target ${effect.targetId} passa dalla revisione ${effect.previousRevision} alla ${effect.currentRevision}; le evidenze storiche restano e il target va riconfermato.`;
-    case 'target_replaced': return `Il target ${effect.oldTargetId} viene archiviato; il nuovo target ${effect.newTargetId} è senza evidenze ereditate.`;
-    case 'performance_changed': return `Prestazione ${effect.action === 'added' ? 'aggiunta' : effect.action === 'removed' ? 'rimossa' : 'modificata'}: ${effect.current?.description ?? effect.previous?.description ?? effect.performanceId}.`;
+    case 'target_revision_created': return `L’obiettivo ${effect.targetId} passa dalla revisione ${effect.previousRevision} alla ${effect.currentRevision}; le evidenze storiche restano e l’obiettivo va riconfermato.`;
+    case 'target_replaced': return `L’obiettivo ${effect.oldTargetId} viene archiviato; il nuovo obiettivo ${effect.newTargetId} è senza evidenze ereditate.`;
+    case 'performance_changed': return `Competenza ${effect.action === 'added' ? 'aggiunta' : effect.action === 'removed' ? 'rimossa' : 'modificata'}: ${effect.current?.description ?? effect.previous?.description ?? effect.performanceId}.`;
   }
 }
 
@@ -86,7 +86,7 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
       await client.confirmRoadmapPatch(snapshot.projectId, command);
       localStorage.removeItem(confirmKey);
       setPendingConfirm(null);
-      setMessage('Patch confermata: la roadmap è aggiornata.');
+      setMessage('Modifica della roadmap confermata: la roadmap è aggiornata.');
       onReload(await client.getProject(snapshot.projectId));
     } catch (error) {
       if (error instanceof MentatApiError && error.status === 409) {
@@ -108,10 +108,10 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
   const name = (id: string) => names.get(id) ?? id;
   const requestId = `patch-request-${snapshot.projectId}`;
   const requestHint = patch ? undefined : 'Descrivi che cosa cambiare: Mentat prepara un’anteprima, e nulla cambia finché non la confermi.';
-  return <section id={`patch-card-${snapshot.projectId}`} className="patch-card" aria-label={patch ? 'Proposta di patch' : 'Richiesta di patch'}>
+  return <section id={`patch-card-${snapshot.projectId}`} className="patch-card" aria-label={patch ? 'Modifica della roadmap' : 'Richiesta di modifica'}>
     {patch && <>
       <header className="patch-head">
-        <h3>Proposta {patch.version} di patch</h3>
+        <h3>Modifica della roadmap (proposta {patch.version})</h3>
         {patch.status === 'pending' ? <Badge tone="warning" dot>In preparazione</Badge>
           : patch.status === 'failed' ? <Badge tone="danger" dot>Non riuscita</Badge>
             : patch.status === 'proposed' ? <Badge tone="accent" dot>Da confermare</Badge>
@@ -126,7 +126,7 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
       {patch.status === 'proposed' && <>
         <Callout tone="neutral" icon="info">Questa è un'anteprima: nessuna modifica è stata applicata.</Callout>
         <h4>Operazioni</h4><ol className="patch-list">{patch.operations.map((operation, index) => <li key={index}>{describeOperation(operation, name)}</li>)}</ol>
-        <h4>Effetti su target, progresso ed evidenze</h4><ul className="patch-list">{patch.effects.map((effect, index) => <li key={index}>{describeEffect(effect)}</li>)}</ul>
+        <h4>Effetti su obiettivi, progresso ed evidenze</h4><ul className="patch-list">{patch.effects.map((effect, index) => <li key={index}>{describeEffect(effect)}</li>)}</ul>
         {patch.issues.length > 0 && <><h4>Controlli della struttura</h4><ul className="patch-list">{patch.issues.map((issue, index) => <li key={index} data-severity={issue.severity}><strong>{issue.severity === 'blocking' ? 'Impedimento' : 'Avviso'}:</strong> {issue.message}</li>)}</ul></>}
         <div className="actions">
           {blocking
@@ -136,16 +136,16 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
           {pendingConfirm && <button type="button" data-testid={`roadmap-patch-confirm-retry-${snapshot.projectId}`} disabled={busy !== null} aria-busy={busy === 'confirm'} onClick={() => void confirm(pendingConfirm)}>Riprova la conferma</button>}
         </div>
       </>}
-      {patch.status === 'applied' && <Callout tone="success">Patch applicata: roadmap alla versione {patch.appliedRoadmapVersion}. Le milestone e gli accessi precedenti restano invariati.</Callout>}
+      {patch.status === 'applied' && <Callout tone="success">Modifica applicata: roadmap alla versione {patch.appliedRoadmapVersion}. Le milestone e gli accessi precedenti restano invariati.</Callout>}
     </>}
     <div className="patch-request">
-      <Field id={requestId} label={patch ? 'Chiedi una modifica' : 'Modifica del percorso'} count={text.length} max={5000} hint={requestHint}>
+      <Field id={requestId} label={patch ? 'Chiedi una modifica' : 'Modifica della roadmap'} count={text.length} max={5000} hint={requestHint}>
         <textarea id={requestId} data-testid={`roadmap-patch-request-${snapshot.projectId}`} className="patch-textarea" value={text} onChange={(event) => setText(event.target.value)} maxLength={5000}
           aria-describedby={fieldHintIds(requestId, { hint: requestHint })} />
       </Field>
       <div className="actions">
         <button type="button" data-testid={`roadmap-patch-request-send-${snapshot.projectId}`} disabled={busy !== null || !!pending || !text.trim()} aria-busy={busy === 'request' && !pending}
-          onClick={requestPatch}>{patch ? 'Richiedi modifica' : 'Richiedi patch'}</button>
+          onClick={requestPatch}>Richiedi modifica</button>
         {pending && <button type="button" data-testid={`roadmap-patch-request-retry-${snapshot.projectId}`} disabled={busy !== null} aria-busy={busy === 'request'} onClick={() => void send(pending)}>Riprova invio precedente</button>}
       </div>
     </div>

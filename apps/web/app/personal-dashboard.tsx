@@ -88,7 +88,7 @@ export function PersonalDashboardPanel({ projectId, topic, version }: { projectI
           <div className="pnl-grid">
             <div className="pnl-block">
               <h4>Esperienza</h4>
-              <p className="pnl-lede">Segnali per migliorare il percorso: non tolgono nulla a te né ai tuoi progressi.</p>
+              <p className="pnl-lede">Segnali per migliorare lo studio: non tolgono nulla a te né ai tuoi progressi.</p>
               <ul className="pnl-list" aria-label="Esperienza" data-testid="dashboard-experience">
                 <li>Difficoltà percepita su {view.experience.perceivedDifficulty.sampleSize} risposte: facile {view.experience.perceivedDifficulty.easy}, impegnativo {view.experience.perceivedDifficulty.effortful}, molto difficile {view.experience.perceivedDifficulty.very_hard}. Non indicata per scelta: {view.experience.perceivedDifficulty.skipped} (le risposte «Non lo so» non la chiedono).</li>
                 <li>Risposte del Tutor che hai fermato: {view.experience.interruptions}.</li>

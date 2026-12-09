@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { answerReturnPlanForNewAccounts, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
 
@@ -81,7 +82,7 @@ test.afterAll(async () => {
 test('publishes numbered copy citations only after commit and opens the file reader', async ({ page }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: environment.baseUrl! }]);
-  await page.goto(environment.baseUrl!);
+  await openOnlyProject(page, environment.baseUrl!);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   const chat = page.getByRole('region', { name: 'Conversazione di studio' });
   await expect(chat.getByText('Il modello inventa return ms * 3;')).toBeVisible();
@@ -92,7 +93,7 @@ test('publishes numbered copy citations only after commit and opens the file rea
   await expect(citations.getByRole('listitem')).toHaveText(['export function replicaLag(ms: number) {', '  return ms * 2 + 4193;']);
   await expect(citations.locator('ol')).toHaveAttribute('start', '1');
   expect(await citations.textContent()).not.toMatch(/[\uFEFF\r]/);
-  await page.reload(); await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await reloadConversation(page);
   await expect(citations).toBeVisible();
   await citations.getByRole('link', { name: 'src/replica.ts:1–2' }).click();
   await expect(page.getByRole('heading', { name: 'src/replica.ts' })).toBeVisible();
