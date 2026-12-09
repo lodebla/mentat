@@ -14,6 +14,7 @@ import { EmptyState } from './ui';
 import { TutorMarkdown } from './tutor-markdown';
 import { practiceRefusal, practiceTargets, type PracticeTarget } from './study-practice';
 import { Icon } from './icons';
+import { PreparationLog } from './preparation-conversation';
 
 function toBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -371,13 +372,21 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     const element = note.current;
     setNoteClamped(element !== null && !noteOpen && element.scrollHeight > element.clientHeight + 1);
   }, [noteText, noteOpen]);
+  // TUTORPREP: once the roadmap is approved the preparation conversation stays readable at the top of the first study conversation (and
+  // where no node is in study yet), above the start of its log.
+  const firstStudySessionId = snapshot.focus.sessions.filter((session) => session.kind === 'study').sort((first, second) => first.startedAt.localeCompare(second.startedAt))[0]?.sessionId;
+  const preparationHistory = !away && snapshot.roadmap?.status === 'approved' && snapshot.preparation?.entries.length && (!sessionId || sessionId === firstStudySessionId)
+    ? <section className="preparation-history" aria-label="Conversazione della preparazione" data-testid="preparation-history">
+      <PreparationLog projectId={snapshot.projectId} conversation={snapshot.preparation} client={client} />
+      <p role="separator" className="tutor-separator"><em>Fine della preparazione · roadmap approvata</em></p>
+    </section> : null;
   return <section className="tutor-conversation" aria-label="Conversazione di studio">
     <h2 className="visually-hidden">Conversazione</h2>
     {away && <div role="alert" className="tutor-callout" data-tone="warning"><Icon name="alert" /><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" className="primary" data-testid="tutor-follow-active-session" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></div>}
     {!away && snapshot.conversation?.status === 'failed' && <div role="alert" className="tutor-callout" data-tone="danger"><Icon name="error" /><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account" data-testid="tutor-failure-account">Account</a></>}</p><button type="button" data-testid="tutor-retry-turn" disabled={pending || responding} aria-busy={pending} onClick={() => void retryTurn()}><Icon name="repeat" />Riprova</button></div>}
-    {!sessionId ? <div className="tutor-scroll">{cards && <div className="tutor-cards">{cards}</div>}{start ?? <EmptyState icon="map" title="Scegli un nodo dalla mappa per iniziare." />}</div> : <>
+    {!sessionId ? <div className="tutor-scroll">{preparationHistory}{cards && <div className="tutor-cards">{cards}</div>}{start ?? <EmptyState icon="map" title="Scegli un nodo dalla mappa per iniziare." />}</div> : <>
       <div className="tutor-scroll" ref={scroller} onScroll={(event) => { const element = event.currentTarget; atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; }}>
-        {olderCursor !== undefined && <div className="tutor-older"><button type="button" className="ghost small" data-testid="tutor-show-older" disabled={loadingOlder} aria-busy={loadingOlder} onClick={() => void showOlder()}>Mostra messaggi precedenti</button></div>}
+        {olderCursor !== undefined ? <div className="tutor-older"><button type="button" className="ghost small" data-testid="tutor-show-older" disabled={loadingOlder} aria-busy={loadingOlder} onClick={() => void showOlder()}>Mostra messaggi precedenti</button></div> : preparationHistory}
         {items.length === 0 && olderCursor === undefined && !responding && provisionals.length === 0 && !exercise && !away && <EmptyState icon="chat" title="Nessun messaggio ancora">
           <p>Scrivi al Tutor cosa vuoi capire o da dove vuoi partire: ti segue su questo nodo e propone le prove quando sei pronto.</p>
         </EmptyState>}

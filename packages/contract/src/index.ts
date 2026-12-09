@@ -1463,7 +1463,8 @@ export type AttachmentView = Static<typeof AttachmentViewSchema>;
 export const StartTutorRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   sessionId: UuidSchema,
-  expectedActivationVersion: Type.Integer({ minimum: 1 }),
+  // 0: a preparation conversation (TUTORPREP) retries and stops its turns before any node is opened.
+  expectedActivationVersion: Type.Integer({ minimum: 0 }),
 }, { additionalProperties: false });
 export type StartTutorRequest = Static<typeof StartTutorRequestSchema>;
 export const StopTutorRequestSchema = Type.Object({
@@ -1686,6 +1687,16 @@ export const ConversationSchema = Type.Object({
   entries: Type.Array(ConversationEntrySchema),
 }, { additionalProperties: false });
 export type SendTutorMessageRequest = Static<typeof SendTutorMessageRequestSchema>;
+/**
+ * TUTORPREP: a message to the Tutor while the project is in preparation (roadmap not approved yet). It names no session: the first one
+ * opens the project's preparation conversation. The project's activation version is 0 until a node is first opened.
+ */
+export const SendPreparationMessageRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  expectedActivationVersion: Type.Integer({ minimum: 0 }),
+  text: Type.String({ minLength: 1, maxLength: 10000, pattern: '\\S' }),
+}, { additionalProperties: false });
+export type SendPreparationMessageRequest = Static<typeof SendPreparationMessageRequestSchema>;
 
 export const ProjectStateSchema = Type.Union([Type.Literal('creating'), Type.Literal('ready'), Type.Literal('failed')]);
 
@@ -1698,6 +1709,11 @@ export const ProjectSnapshotSchema = Type.Object(
     asOfSeq: Type.Integer({ minimum: 0 }),
     focus: ProjectSessionFocusSchema,
     conversation: Type.Optional(ConversationSchema),
+    /**
+     * TUTORPREP: the conversation with the Tutor written while the project was in preparation, once its first message opened it. Open
+     * until the roadmap is approved, then readable only.
+     */
+    preparation: Type.Optional(ConversationSchema),
     createdAt: IsoDateTimeSchema,
     updatedAt: IsoDateTimeSchema,
     repositorySource: Type.Union([RepositorySourceSchema, Type.Null()]),

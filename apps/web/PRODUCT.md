@@ -50,6 +50,7 @@ No testimonials, metrics or marketing assets exist; none may be invented.
 4. The learner decides, Mentat prepares: proposals arrive ready and selected, and every one can be changed.
 5. Dense but calm: many controls, one clear hierarchy.
 6. Nothing hides the learner's own data: exports, archive and deletion stay reachable.
+7. The Tutor is reachable from the first screen: while the project is in preparation the learner can already write to it. It explains the competenze and the roadmap and points to the step to take; it never confirms, generates or approves anything from a message, the cards' buttons do.
 
 ## Accessibility & Inclusion
 

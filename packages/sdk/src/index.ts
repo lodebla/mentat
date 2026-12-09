@@ -98,6 +98,7 @@ import {
   ActivateSessionRequestSchema,
   NextNodeRequestSchema,
   EndSessionRequestSchema,
+  SendPreparationMessageRequestSchema,
   SendTutorMessageRequestSchema,
   RephraseTutorEntryRequestSchema,
   StartTutorRequestSchema,
@@ -186,6 +187,7 @@ import {
   type ActivateSessionRequest,
   type NextNodeRequest,
   type EndSessionRequest,
+  type SendPreparationMessageRequest,
   type SendTutorMessageRequest,
   type StartTutorRequest,
   type RephraseTutorEntryRequest,
@@ -894,6 +896,15 @@ export class MentatClient {
     if (!Value.Check(SendTutorMessageRequestSchema, input)) throw new TypeError('Invalid tutor message command.');
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/commands/send_tutor_message`,
+      { method: 'POST', body: JSON.stringify(input) },
+      CompletedReceiptSchema,
+    );
+  }
+  /** TUTORPREP: a message to the Tutor while the project is in preparation; the first one opens the preparation conversation. */
+  async sendPreparationMessage(projectId: string, input: SendPreparationMessageRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(SendPreparationMessageRequestSchema, input)) throw new TypeError('Invalid preparation message command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/send_preparation_message`,
       { method: 'POST', body: JSON.stringify(input) },
       CompletedReceiptSchema,
     );

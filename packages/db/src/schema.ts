@@ -262,19 +262,23 @@ export const learningSessions = pgTable(
     id: uuid('id').primaryKey(),
     accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
     projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
-    nodeId: text('node_id').notNull(),
+    /** Null only for a `preparation` session (TUTORPREP). */
+    nodeId: text('node_id'),
     status: text('status').notNull(),
     activationVersion: integer('activation_version').notNull(),
     startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }).notNull(),
     activatedAt: timestamp('activated_at', { withTimezone: true, mode: 'date' }).notNull(),
     suspendedAt: timestamp('suspended_at', { withTimezone: true, mode: 'date' }),
-    /** `review`: a session started by the day's review plan (V03). */
+    /** `review`: a session started by the day's review plan (V03). `preparation`: the Tutor conversation before the roadmap is approved. */
     kind: text('kind').notNull().default('study'),
   },
   (table) => [
     check('learning_sessions_status_check', sql`${table.status} in ('active', 'suspended')`),
-    check('learning_sessions_activation_version_check', sql`${table.activationVersion} >= 1`),
+    check('learning_sessions_activation_version_check', sql`${table.activationVersion} >= CASE WHEN ${table.kind} = 'preparation' THEN 0 ELSE 1 END`),
     check('learning_sessions_node_id_check', sql`length(btrim(${table.nodeId})) > 0 AND length(${table.nodeId}) <= 128`),
+    check('learning_sessions_kind_check', sql`${table.kind} in ('study', 'review', 'preparation')`),
+    check('learning_sessions_node_by_kind_check', sql`(${table.nodeId} IS NULL) = (${table.kind} = 'preparation')`),
+    uniqueIndex('learning_sessions_one_preparation_per_project_idx').on(table.projectId).where(sql`${table.kind} = 'preparation'`),
     uniqueIndex('learning_sessions_one_active_per_project_idx')
       .on(table.projectId)
       .where(sql`${table.status} = 'active'`),
