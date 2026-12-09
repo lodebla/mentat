@@ -38,7 +38,6 @@ import {
   classifySuite,
   continuityChecks,
   createPiModelSession,
-  createTutorToolRegistry,
   evaluateReviewerScenario,
   INJECTED_ARGUMENT_ERROR,
   invocationEliminatoryFailure,
@@ -47,7 +46,6 @@ import {
   nextScenarioRun,
   PiAiInvocationError,
   REFERENCE_RUN_PREFIX,
-  REPOSITORY_TUTOR_TOOLS,
   REVIEWER_SCENARIOS,
   REVIEWER_SYSTEM_PROMPT,
   REVIEWER_VERDICT_TOOL,
@@ -87,6 +85,7 @@ import {
   usageForCost,
   type ProviderVerificationWorkInput,
 } from './provider-verifications';
+import { tutorScenarioTools } from './tutor-scenario-tools';
 
 /*
  * The scenario suites of the Tutor, the Reviewer and the solver (T23). Every provider request is a recorded attempt of the
@@ -357,26 +356,8 @@ function tutorObservation(message: AssistantMessage, status: number | undefined,
 /** One Tutor turn through the real agent loop and turn rules: its correction budget and read cap are the production ones. */
 async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<RunResult> {
   const { pool } = context.input.database;
-  const repository = scenario.repository;
   const reads: { name: string; args: unknown }[] = [];
-  const recorded = (name: string, read: (args: Record<string, unknown>) => unknown) => async (args: unknown) => {
-    reads.push({ name, args });
-    return read(args && typeof args === 'object' ? args as Record<string, unknown> : {});
-  };
-  const internalTools = repository ? {
-    list_files: recorded('list_files', () => ({ files: Object.keys(repository).map((path) => ({ path })) })),
-    read_file: recorded('read_file', ({ path }) => {
-      const content = typeof path === 'string' ? repository[path] : undefined;
-      return content === undefined ? { error: 'File non trovato.' } : { path, startLine: 1, endLine: content.split('\n').length, content };
-    }),
-    search_code: recorded('search_code', ({ query }) => ({
-      matches: Object.entries(repository).flatMap(([path, content]) => content.split('\n').flatMap((text, index) =>
-        typeof query === 'string' && text.toLowerCase().includes(query.toLowerCase()) ? [{ path, line: index + 1, text }] : [])),
-    })),
-  } : undefined;
-  const registry = repository ? createTutorToolRegistry().with(REPOSITORY_TUTOR_TOOLS) : createTutorToolRegistry();
-  // The tools runTutorAgent offers: every pedagogical action, read_node and the internal tools that have a handler.
-  const offered = registry.tools.filter((tool) => tool.kind === 'pedagogical' || tool.name === 'read_node' || (internalTools !== undefined && tool.name in internalTools));
+  const { registry, offered, internalTools, readNode } = tutorScenarioTools(scenario, (name, args) => reads.push({ name, args }));
 
   let attemptId = '';
   let started = 0;
@@ -399,12 +380,12 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
         },
       },
       context: scenario.context,
-      conceptId: TUTOR_SCENARIO_NODE.conceptId,
+      conceptId: TUTOR_SCENARIO_NODE.concept.id,
       consecutiveExplains: scenario.consecutiveExplains,
-      hasRepository: repository !== undefined,
+      hasRepository: scenario.repository !== undefined,
       registry,
-      ...(internalTools ? { internalTools } : {}),
-      readNode: recorded('read_node', () => TUTOR_SCENARIO_NODE),
+      internalTools,
+      readNode,
       validateAction: async () => {
         if (!scenario.injectInvalidArgument || injected) return undefined;
         injected = true;

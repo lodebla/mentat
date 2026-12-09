@@ -1,0 +1,39 @@
+import { HISTORY_TOOL_TEXTS } from '@mentat/db';
+import { createTutorToolRegistry, HISTORY_TUTOR_TOOLS, REPOSITORY_TUTOR_TOOLS, TUTOR_SCENARIO_NODE, type TutorScenario } from '@mentat/llm';
+
+/**
+ * The tools of a Tutor scenario of the model verification as the web turn offers them (`apps/web/src/lib/tutor-conversation.ts`): the
+ * history tools always, the repository tools with a repository. Each read is recorded; the history tools answer as on a project with no
+ * other session, no pretest and no reusable artifact, and `read_node` gives the scenario's node. Only the Tutor is offered the history
+ * tools: this module serves its verification alone, never a generator.
+ */
+export function tutorScenarioTools(scenario: TutorScenario, record: (name: string, args: unknown) => void) {
+  const repository = scenario.repository;
+  const recorded = (name: string, read: (args: Record<string, unknown>) => unknown) => async (args: unknown) => {
+    record(name, args);
+    return read(args && typeof args === 'object' ? args as Record<string, unknown> : {});
+  };
+  const internalTools: Record<string, (args: unknown) => Promise<unknown>> = {
+    list_artifacts: recorded('list_artifacts', () => []),
+    list_sessions: recorded('list_sessions', () => ({ sessions: [] })),
+    search_history: recorded('search_history', () => ({ results: [] })),
+    read_history: recorded('read_history', () => ({ error: HISTORY_TOOL_TEXTS.unavailableSession })),
+    read_pretest: recorded('read_pretest', () => ({ questions: [] })),
+    ...repository ? {
+      list_files: recorded('list_files', () => ({ files: Object.keys(repository).map((path) => ({ path })) })),
+      read_file: recorded('read_file', ({ path }) => {
+        const content = typeof path === 'string' ? repository[path] : undefined;
+        return content === undefined ? { error: 'File non trovato.' } : { path, startLine: 1, endLine: content.split('\n').length, content };
+      }),
+      search_code: recorded('search_code', ({ query }) => ({
+        matches: Object.entries(repository).flatMap(([path, content]) => content.split('\n').flatMap((text, index) =>
+          typeof query === 'string' && text.toLowerCase().includes(query.toLowerCase()) ? [{ path, line: index + 1, text }] : [])),
+      })),
+    } : {},
+  };
+  const registry = createTutorToolRegistry().with(repository ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS);
+  // The tools runTutorAgent offers: every pedagogical action, read_node and the internal tools that have a handler.
+  const offered = registry.tools.filter((tool) => tool.kind === 'pedagogical' || tool.name === 'read_node' || tool.name in internalTools);
+  const readNode = recorded('read_node', () => TUTOR_SCENARIO_NODE);
+  return { registry, offered, internalTools, readNode };
+}

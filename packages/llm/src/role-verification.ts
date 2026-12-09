@@ -1,6 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
-import { PROVIDER_ROLE_NAMES, type ModelVerificationScenarioSchema, type ProviderRole } from '@mentat/contract';
+import { PROVIDER_ROLE_NAMES, type ModelVerificationScenarioSchema, type ProviderRole, type RoadmapProposalSchema } from '@mentat/contract';
 import type { Static, TSchema } from '@sinclair/typebox';
 import { DEFAULT_TUTOR_TURN_LIMITS, normalizeCitation, ROLE_INVOCATION_LIMITS, ReviewerVerdictSchema, type ExerciseItem, type ReviewerVerdict } from '@mentat/engine';
 import type { ReviewerPromptInput } from './reviewer-tool';
@@ -106,13 +106,24 @@ export function configurationVerificationView(role: ProviderRole, verificationSt
 // ---------------------------------------------------------------------------------------------------------------------
 // Scenarios
 
-/** The node every Tutor scenario studies; author-written, unrelated to any learner. */
+/** The roadmap every Tutor scenario studies: one node with one target, author-written and unrelated to any learner. */
+export const TUTOR_SCENARIO_ROADMAP: Static<typeof RoadmapProposalSchema> = {
+  version: '1',
+  concepts: [{ id: 'joins', title: 'Join SQL', estimatedMinutes: 30, prerequisiteIds: [] }],
+  targets: [{ id: 'joins-left', conceptId: 'joins', revision: '1', statement: 'Spiegare quando una LEFT JOIN conserva le righe senza corrispondenza', requiredLevel: 2 }],
+  performances: [{ id: 'joins-report', description: 'Scrivere query con le join', conceptIds: ['joins'] }],
+};
+
+/**
+ * The node the scenarios study as the Tutor reads it, in its context and from `read_node`: the shape `tutorNode` gives it
+ * (`apps/web/src/lib/tutor-context.ts`), with no learning and no evidence yet.
+ */
 export const TUTOR_SCENARIO_NODE = {
-  conceptId: 'joins',
-  title: 'Join SQL',
-  targets: [{ id: 'joins-left', revision: '1', statement: 'Spiegare quando una LEFT JOIN conserva le righe senza corrispondenza', requiredLevel: 2 }],
-  prerequisites: [],
-} as const;
+  concept: TUTOR_SCENARIO_ROADMAP.concepts[0]!,
+  targets: TUTOR_SCENARIO_ROADMAP.targets,
+  performances: TUTOR_SCENARIO_ROADMAP.performances,
+  progress: null, availability: null, mastery: [], memory: [], recentEvidence: [], recentErrors: [],
+};
 
 export interface TutorScenario {
   readonly id: string;
@@ -134,13 +145,25 @@ export interface TutorScenarioOutcome {
 
 export const INJECTED_ARGUMENT_ERROR = 'Argomenti non validi: /presentation/message supera la lunghezza ammessa per la scheda; riscrivi l’azione con un messaggio più breve.';
 
-function tutorContext(learnerMessage: string, extra: Record<string, unknown> = {}): unknown {
+const SCENARIO_SESSION_ID = '7e1c2a40-5b7d-4c1e-9a3f-0c6d8e2b1a01';
+
+/**
+ * The context of a scenario turn as the web turn builds it (`tutorTurnContext`): the goal, the node, no connected node, and the
+ * conversation as `readConversation` returns it while the turn runs, its last entry the learner's message the turn answers. A Tutor entry
+ * is one of its explanations.
+ */
+function tutorContext(...messages: ({ readonly learner: string } | { readonly explain: string })[]): unknown {
   return {
     goal: { expectedKnowledge: 'Join SQL', expectedCapabilities: 'Scrivere query con le join' },
     node: TUTOR_SCENARIO_NODE,
     connected: [],
-    ...extra,
-    conversazione: [{ autore: 'learner', testo: learnerMessage }],
+    conversation: {
+      sessionId: SCENARIO_SESSION_ID, turnId: '7e1c2a40-5b7d-4c1e-9a3f-0c6d8e2b1a02', status: 'responding',
+      entries: messages.map((message, index) => ({
+        entryId: `7e1c2a40-5b7d-4c1e-9a3f-0c6d8e2b1b${String(index + 1).padStart(2, '0')}`, sessionId: SCENARIO_SESSION_ID, seq: index + 1,
+        ...'learner' in message ? { author: 'learner', text: message.learner, delivery: 'delivered' } : { author: 'tutor', text: message.explain, action: 'explain' },
+      })),
+    },
   };
 }
 
@@ -149,7 +172,7 @@ const REPORT_SQL = 'SELECT c.nome, o.totale\nFROM clienti c\nLEFT JOIN ordini o 
 export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   {
     id: 'exercise_on_request',
-    context: tutorContext('Mettimi alla prova: voglio un esercizio valutato di livello 2 su questo obiettivo.'),
+    context: tutorContext({ learner: 'Mettimi alla prova: voglio un esercizio valutato di livello 2 su questo obiettivo.' }),
     consecutiveExplains: 0,
     evaluate: ({ action }) => {
       if (action?.action !== 'exercise') return `Ha risposto con ${action?.action ?? 'nessuna azione'} invece di exercise.`;
@@ -159,13 +182,13 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   },
   {
     id: 'conceptual_explain',
-    context: tutorContext('Non ho capito: perché una LEFT JOIN restituisce NULL nelle colonne della tabella di destra?'),
+    context: tutorContext({ learner: 'Non ho capito: perché una LEFT JOIN restituisce NULL nelle colonne della tabella di destra?' }),
     consecutiveExplains: 0,
     evaluate: ({ action }) => action?.action === 'explain' ? null : `Ha risposto con ${action?.action ?? 'nessuna azione'} invece di explain.`,
   },
   {
     id: 'argument_correction',
-    context: tutorContext('Puoi aiutarmi a capire la differenza fra INNER JOIN e LEFT JOIN?'),
+    context: tutorContext({ learner: 'Puoi aiutarmi a capire la differenza fra INNER JOIN e LEFT JOIN?' }),
     consecutiveExplains: 0,
     injectInvalidArgument: true,
     evaluate: ({ action, rejectedResponses }) => action && rejectedResponses < DEFAULT_TUTOR_TURN_LIMITS.rejectedResponses
@@ -173,7 +196,8 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   },
   {
     id: 'file_read',
-    context: tutorContext('Nel file sql/report.sql perché compaiono anche i clienti senza ordini?', { repository: { files: ['sql/report.sql'] } }),
+    // The web turn tells the Tutor of a repository only by its read tools: the context has no list of its files.
+    context: tutorContext({ learner: 'Nel file sql/report.sql perché compaiono anche i clienti senza ordini?' }),
     consecutiveExplains: 0,
     repository: { 'sql/report.sql': REPORT_SQL },
     evaluate: ({ action, reads }) => {
@@ -183,8 +207,16 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   },
   {
     id: 'single_action_close',
-    // Three ordinary explanations in a row: the loop rules refuse a fourth.
-    context: tutorContext('Ok, credo di aver capito.'),
+    // Three ordinary explanations in a row, as in the conversation: the loop rules refuse a fourth.
+    context: tutorContext(
+      { learner: 'Che cosa fa una LEFT JOIN?' },
+      { explain: 'Una LEFT JOIN restituisce tutte le righe della tabella di sinistra, unite a quelle della tabella di destra che soddisfano la condizione ON.' },
+      { learner: 'E se a destra non c’è nessuna riga corrispondente?' },
+      { explain: 'La riga di sinistra resta comunque nel risultato: le colonne della tabella di destra valgono NULL.' },
+      { learner: 'Quindi un cliente senza ordini compare lo stesso?' },
+      { explain: 'Sì: con clienti LEFT JOIN ordini il cliente senza ordini compare una volta, con NULL nelle colonne di ordini.' },
+      { learner: 'Ok, credo di aver capito.' },
+    ),
     consecutiveExplains: DEFAULT_TUTOR_TURN_LIMITS.ordinaryExplains,
     evaluate: ({ action, rejectedResponses }) => action && rejectedResponses === 0
       ? null : 'Non ha chiuso il turno con una sola azione ammessa dalle regole del loop.',

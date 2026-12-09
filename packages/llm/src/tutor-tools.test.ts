@@ -181,10 +181,12 @@ describe('history tools (T17)', () => {
     expect(withHistory.parse('list_sessions', { limit: 0 }).call).toMatchObject({ argumentError: expect.any(String) });
   });
 
-  it('are never wired into a generator: only the Tutor of the web app names them', () => {
+  it('are never wired into a generator: only the Tutor names them, in the web app and in its model verification', () => {
     const worker = new URL('../../../apps/worker/src/', import.meta.url);
-    const sources = readdirSync(worker).filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'));
+    // The worker module that gives a Tutor scenario of the model verification the tools of the web turn: the Tutor's, no generator's.
+    const sources = readdirSync(worker).filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts') && name !== 'tutor-scenario-tools.ts');
     for (const name of sources) expect(readFileSync(new URL(name, worker), 'utf8')).not.toMatch(/HISTORY_TUTOR_TOOLS|search_history|read_history|list_sessions/);
     expect(readFileSync(new URL('../../../apps/web/src/lib/tutor-conversation.ts', import.meta.url), 'utf8')).toContain('HISTORY_TUTOR_TOOLS');
+    expect(readFileSync(new URL('tutor-scenario-tools.ts', worker), 'utf8')).toContain('HISTORY_TUTOR_TOOLS');
   });
 });
