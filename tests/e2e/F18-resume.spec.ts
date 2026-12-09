@@ -169,7 +169,7 @@ test('an owner resumes an uncertain project command and persisted provider text'
     expect(resumedCommand.postDataJSON()).toMatchObject({ commandId: interruptedCommandIds[0] });
     expect(resumedReceipt.commandId).toBe(interruptedCommandIds[0]);
     await expect(page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: 'Progetto ripreso dopo arresto', exact: true })).toHaveCount(1);
-    await expect(page.getByTestId(`project-workspace-${resumedReceipt.projectId}`)).toContainText('Da preparare');
+    await expect(page.getByTestId(`project-workspace-${resumedReceipt.projectId}`)).toContainText('In preparazione');
     const resumedHistory = await page.evaluate(async (projectId) =>
       (await fetch(`/api/projects/${projectId}/events/history?limit=100`)).json() as Promise<{
         events: { type: string }[];

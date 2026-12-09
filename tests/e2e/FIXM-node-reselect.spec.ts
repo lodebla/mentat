@@ -53,14 +53,14 @@ test('reselecting the active node keeps its session even beside an older suspend
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
     await page.getByTestId('create-project').click();
-    const editor = page.getByRole('region', { name: 'Prestazioni target per Mappe' });
-    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-    const input = editor.getByLabel('Prestazione 1');
+    const editor = page.getByRole('region', { name: 'Competenze per Mappe' });
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    const input = editor.getByLabel('Competenza 1');
     performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
     await input.fill('Risultato');
-    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
     const review = page.getByRole('region', { name: 'Roadmap per Mappe' });
-    await review.getByRole('button', { name: 'Genera roadmap' }).click();
+    await review.getByRole('button', { name: 'Crea la roadmap' }).click();
     await expect(review.getByRole('strong').filter({ hasText: 'Gamma' })).toBeVisible();
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
@@ -69,24 +69,24 @@ test('reselecting the active node keeps its session even beside an older suspend
       const snapshot = await (await fetch(`/api/projects/${projects[0].projectId}`)).json();
       return { version: snapshot.focus.activationVersion as number, active: snapshot.focus.activeSessionId as string | null };
     });
-    const detail = page.getByRole('dialog', { name: 'Vista del percorso' });
+    const detail = page.getByRole('dialog', { name: 'Vista della roadmap' });
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
     await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect.poll(async () => (await version()).version).toBe(1);
     const first = await version();
     // R13: the first «Studia questo nodo» opens the study view at once.
     await expect(detail.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
-    await detail.getByRole('button', { name: 'Percorso', exact: true }).click();
+    await detail.getByRole('button', { name: 'Roadmap', exact: true }).click();
     // The focus panel lives in «Sessioni», behind the study view: it is read once the view is closed.
     await openTab(page, 'Sessioni');
     await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo «Alfa».');
-    await openTab(page, 'Percorso');
+    await openTab(page, 'Roadmap');
     // Choosing the node already being studied opens its study view without a second activation.
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
     await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(detail.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
     expect(await version()).toEqual(first);
-    await detail.getByRole('button', { name: 'Percorso', exact: true }).click();
+    await detail.getByRole('button', { name: 'Roadmap', exact: true }).click();
 
     // A second session on the same node, started from the generic focus form, suspends the first one.
     await openTab(page, 'Sessioni');
@@ -96,8 +96,8 @@ test('reselecting the active node keeps its session even beside an older suspend
     await expect.poll(async () => (await version()).version).toBe(2);
     const second = await version();
     expect(second.active).not.toBe(first.active);
-    await expect(page.getByText('Sessione sospesa sul nodo «Alfa».')).toBeVisible();
-    await openTab(page, 'Percorso');
+    await expect(page.getByText('Sessione in pausa sul nodo «Alfa».')).toBeVisible();
+    await openTab(page, 'Roadmap');
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
     await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(detail.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();

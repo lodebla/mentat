@@ -82,12 +82,12 @@ export async function POST(request: Request, context: { params: Promise<{ projec
   } finally { client.release(); }
 }
 
-/** The patch request text: which approved performances are added, changed or removed (with their IDs). */
+/** The text of the roadmap change request, shown to the learner as its «Richiesta»: which approved competences are added, changed or removed (with their IDs). */
 function performanceChangeRequest(before: readonly { id: string; statement: string }[], after: readonly { id: string; statement: string }[]): string {
   const lines = [
-    ...after.filter(({ id }) => !before.some((entry) => entry.id === id)).map(({ id, statement }) => `Aggiungi la prestazione ${id}: «${statement}». Collega i nodi necessari e aggiungi nodi e prerequisiti mancanti.`),
-    ...after.filter(({ id, statement }) => before.some((entry) => entry.id === id && entry.statement !== statement)).map(({ id, statement }) => `Modifica la prestazione ${id} in «${statement}» e aggiorna i nodi collegati.`),
-    ...before.filter(({ id }) => !after.some((entry) => entry.id === id)).map(({ id, statement }) => `Togli la prestazione ${id} («${statement}»). Mantieni i nodi utili ad altre prestazioni; proponi di archiviare quelli rimasti inutili.`),
+    ...after.filter(({ id }) => !before.some((entry) => entry.id === id)).map(({ id, statement }) => `Aggiungi la competenza ${id}: «${statement}». Collega i nodi necessari e aggiungi nodi e prerequisiti mancanti.`),
+    ...after.filter(({ id, statement }) => before.some((entry) => entry.id === id && entry.statement !== statement)).map(({ id, statement }) => `Modifica la competenza ${id} in «${statement}» e aggiorna i nodi collegati.`),
+    ...before.filter(({ id }) => !after.some((entry) => entry.id === id)).map(({ id, statement }) => `Togli la competenza ${id} («${statement}»). Mantieni i nodi utili ad altre competenze; proponi di archiviare quelli rimasti inutili.`),
   ];
-  return (lines.length ? lines : ['Conferma le prestazioni approvate senza cambiamenti.']).join('\n');
+  return (lines.length ? lines : ['Conferma le competenze approvate senza cambiamenti.']).join('\n');
 }

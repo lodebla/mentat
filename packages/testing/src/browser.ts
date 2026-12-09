@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-/** The page of a project («Percorso»): the address its links name without the conversation they open (`:studio`). */
+/** The page of a project («Roadmap»): the address its links name without the conversation they open (`:studio`). */
 async function projectPage(page: Page, link: Locator): Promise<void> {
   const href = await link.getAttribute('href');
   if (!href) throw new Error('The project link has no address.');
@@ -9,7 +9,7 @@ async function projectPage(page: Page, link: Locator): Promise<void> {
 
 /**
  * Shows the page of a project named in the sidebar (only one project is shown at a time) and waits for its heading; with a tab name,
- * also opens that tab of the project workspace («Percorso», «Ripasso», «Progressi», «Obiettivi», «Repository», «Sessioni»). The link
+ * also opens that tab of the project workspace («Roadmap», «Ripasso», «Progressi», «Competenze», «Repository», «Sessioni»). The link
  * itself opens the project's conversation: a spec that wants it clicks the link.
  */
 export async function openProject(page: Page, topic: string, tab?: string): Promise<void> {

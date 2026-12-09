@@ -5,15 +5,15 @@ import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 
-// V03: the review of today in the browser. The plan proposes the due recall targets of the project; «Inizia la review» opens one review
-// session that a second tab follows; the header shows only «Review · N di M · circa X min», the reduced map marks the current concept,
-// «Prossimo ripasso» follows the plan, «Review di oggi fatte» names the verified targets in words, and «Riprendi la sessione su Join»
+// V03: the review of today in the browser. The plan proposes the due recall targets of the project; «Inizia il ripasso» opens one review
+// session that a second tab follows; the header shows only «Ripasso · N di M · circa X min», the reduced map marks the current concept,
+// «Prossimo ripasso» follows the plan, «Ripasso di oggi fatto» names the verified targets in words, and «Riprendi la sessione su Join»
 // gives the study session back. The browser environment runs on a fixed clock: the fixture makes the recalls due by moving their
 // schedule back, as I07 moves answers back. Answers go through the API; every DOM check waits for the confirmed fact first.
 let generated = 0;
 const itemFor = (targetId: string, itemId: string) => ({ itemId, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate', level: 2, type: 'completion', prompt: `Domanda ${itemId}: quale join conserva tutte le righe a sinistra?`, ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }], estimatedDurationSeconds: 45, version: 1, status: 'draft' });
 
-test('starts today’s review from the plan, follows it to «Review di oggi fatte» in two tabs and gives the study session back', async ({ page, context }) => {
+test('starts today’s review from the plan, follows it to «Ripasso di oggi fatto» in two tabs and gives the study session back', async ({ page, context }) => {
   const performanceId = crypto.randomUUID();
   const provider = createServer((request, response) => {
     let body = '';
@@ -115,17 +115,17 @@ test('starts today’s review from the plan, follows it to «Review di oggi fatt
     const other = await context.newPage();
     await openOnlyProject(other);
     await openTab(other, 'Ripasso');
-    const review = page.getByRole('region', { name: 'Review di SQL ripasso' });
-    const otherReview = other.getByRole('region', { name: 'Review di SQL ripasso' });
-    await review.getByRole('button', { name: 'Inizia la review · circa 2 min' }).click();
+    const review = page.getByRole('region', { name: 'Ripasso di SQL ripasso' });
+    const otherReview = other.getByRole('region', { name: 'Ripasso di SQL ripasso' });
+    await review.getByRole('button', { name: 'Inizia il ripasso · circa 2 min' }).click();
     await expect.poll(async () => (await client.getProject(projectId)).review?.status).toBe('started');
     const started = (await client.getProject(projectId)).review!;
-    await expect(review.getByRole('heading', { name: 'Review · 1 di 2 · circa 2 min', exact: true })).toBeVisible();
-    await expect(review.getByRole('list', { name: 'Mappa ridotta della review' }).locator('[aria-current="step"]')).toHaveText('Join (concetto in ripasso)');
+    await expect(review.getByRole('heading', { name: 'Ripasso · 1 di 2 · circa 2 min', exact: true })).toBeVisible();
+    await expect(review.getByRole('list', { name: 'Mappa ridotta del ripasso' }).locator('[aria-current="step"]')).toHaveText('Join (nodo in ripasso)');
     // The review's own announcement (the exercise panel inside has its own status lines).
     await expect(review.getByTestId(`review-status-${projectId}`)).toHaveText('Ripasso 1 di 2.');
     // The second tab follows the same session through the project's facts.
-    await expect(otherReview.getByRole('heading', { name: 'Review · 1 di 2 · circa 2 min', exact: true })).toBeVisible();
+    await expect(otherReview.getByRole('heading', { name: 'Ripasso · 1 di 2 · circa 2 min', exact: true })).toBeVisible();
     expect((await client.getProject(projectId)).focus.sessions.filter((session) => session.kind === 'review')).toHaveLength(1);
 
     // «Prossimo ripasso» waits for the answer; then it moves to the next planned target, on its concept.
@@ -134,27 +134,27 @@ test('starts today’s review from the plan, follows it to «Review di oggi fatt
     await expect.poll(async () => (await client.getProject(projectId)).review?.items[0]?.state).toBe('verified');
     await review.getByRole('button', { name: 'Prossimo ripasso' }).click();
     await expect.poll(async () => (await client.getProject(projectId)).review?.position).toBe(2);
-    await expect(review.getByRole('heading', { name: 'Review · 2 di 2 · circa 1 min', exact: true })).toBeVisible();
-    await expect(review.getByRole('list', { name: 'Mappa ridotta della review' }).locator('[aria-current="step"]')).toHaveText('Sottoquery (concetto in ripasso)');
-    await expect(otherReview.getByRole('heading', { name: 'Review · 2 di 2 · circa 1 min', exact: true })).toBeVisible();
+    await expect(review.getByRole('heading', { name: 'Ripasso · 2 di 2 · circa 1 min', exact: true })).toBeVisible();
+    await expect(review.getByRole('list', { name: 'Mappa ridotta del ripasso' }).locator('[aria-current="step"]')).toHaveText('Sottoquery (nodo in ripasso)');
+    await expect(otherReview.getByRole('heading', { name: 'Ripasso · 2 di 2 · circa 1 min', exact: true })).toBeVisible();
 
     await answer((await client.getProject(projectId)).review!.currentExerciseId!);
     await expect.poll(async () => (await client.getProject(projectId)).review?.items[1]?.state).toBe('verified');
     await review.getByRole('button', { name: 'Prossimo ripasso' }).click();
     await expect.poll(async () => (await client.getProject(projectId)).review?.status).toBe('completed');
-    const done = review.getByRole('region', { name: 'Review di oggi fatte' });
+    const done = review.getByRole('region', { name: 'Ripasso di oggi fatto' });
     await expect(done.getByRole('list', { name: 'Verificati' }).getByRole('listitem')).toHaveText(['Riconoscere una LEFT JOIN', 'Leggere una sottoquery']);
     await expect(done).not.toContainText(/%|punt|\d/);
-    await expect(review.getByTestId(`review-status-${projectId}`)).toHaveText('Review di oggi fatte.');
+    await expect(review.getByTestId(`review-status-${projectId}`)).toHaveText('Ripasso di oggi fatto.');
 
     // A reload keeps the same review and its states.
     await page.reload();
-    await expect(review.getByRole('region', { name: 'Review di oggi fatte' }).getByRole('list', { name: 'Verificati' }).getByRole('listitem')).toHaveCount(2);
+    await expect(review.getByRole('region', { name: 'Ripasso di oggi fatto' }).getByRole('list', { name: 'Verificati' }).getByRole('listitem')).toHaveCount(2);
 
     await review.getByRole('button', { name: 'Riprendi la sessione su Join' }).click();
     await expect.poll(async () => (await client.getProject(projectId)).focus.activeSessionId).toBe(studySessionId);
     expect((await client.getProject(projectId)).review).toMatchObject({ reviewId: started.reviewId, status: 'completed' });
-    await expect(page.getByRole('region', { name: 'Review di SQL ripasso' })).toHaveText(/Review di oggi fatte\./);
+    await expect(page.getByRole('region', { name: 'Ripasso di SQL ripasso' })).toHaveText(/Ripasso di oggi fatto\./);
   } finally {
     const closed = once(provider, 'close'); provider.close(); await closed;
   }

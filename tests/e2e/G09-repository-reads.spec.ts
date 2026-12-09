@@ -112,7 +112,7 @@ test('shows the code the roadmap ties to a concept, in the roadmap and in the no
   await expect(references).toHaveCount(1);
   await expect(references.getByRole('link', { name: 'src/replica.ts:1–2' })).toHaveAttribute('href', /\/repository\?path=src%2Freplica\.ts#L1$/);
 
-  const dialog = page.getByRole('dialog', { name: 'Vista del percorso' });
+  const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
   await page.getByRole('button', { name: /^Replica: / }).click();
   await expect(dialog.getByRole('region', { name: 'Riferimenti al codice' }).getByRole('link', { name: 'src/replica.ts:1–2' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Indietro', exact: true }).click();

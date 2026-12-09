@@ -17,13 +17,13 @@ test('offers the reminder only on an available channel and explains in Diagnosti
   await expect.poll(preferences).toMatchObject({ enabled: false, availableChannels: [] });
   await page.goto('/account');
   await page.getByRole('tab', { name: 'Promemoria e piano' }).click();
-  const reminder = page.getByRole('region', { name: 'Promemoria delle review' });
+  const reminder = page.getByRole('region', { name: 'Promemoria del ripasso' });
   await expect(reminder.getByText('Nessun canale disponibile')).toBeVisible();
   await expect(reminder.getByRole('checkbox', { name: 'Ricordamelo alle' })).not.toBeChecked();
   await expect(reminder.getByRole('checkbox', { name: 'Ricordamelo alle' })).toBeDisabled();
   await expect(reminder.getByRole('radio', { name: 'Email (non disponibile)' })).toBeDisabled();
   await expect(reminder.getByRole('radio', { name: 'Notifica push (non disponibile)' })).toBeDisabled();
-  await expect(reminder).not.toContainText(/streak|punti|\d+\s+review/i);
+  await expect(reminder).not.toContainText(/streak|punti|\d+\s+(review|ripass)/i);
 
   const diagnostics = await page.evaluate(async () => (await fetch('/api/admin/diagnostics')).json() as Promise<{ reminders: { email: { available: boolean; reason: string | null } } }>);
   expect(diagnostics.reminders.email.available).toBe(false);

@@ -8,9 +8,8 @@
 /* ---------- Availability colours: one dot per node, the same everywhere ---------- */
 .node-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 [data-availability="disponibile"] .node-dot, .node-dot[data-availability="disponibile"] { background: var(--success); }
-[data-availability="consigliabile con riserva"] .node-dot, .node-dot[data-availability="consigliabile con riserva"] { background: var(--warning); }
-[data-availability="aperto con riserva"] .node-dot, .node-dot[data-availability="aperto con riserva"] { background: var(--info); }
-[data-availability="non ancora raccomandato"] .node-dot, .node-dot[data-availability="non ancora raccomandato"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
+[data-availability="con riserva"] .node-dot, .node-dot[data-availability="con riserva"] { background: var(--warning); }
+[data-availability="più avanti"] .node-dot, .node-dot[data-availability="più avanti"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
 
 .node-tag { display: inline-flex; align-items: center; height: 18px; padding: 0 0.4rem; border-radius: 4px; font-size: 0.7rem; font-weight: 560; line-height: 1; white-space: nowrap; background: var(--surface-3); color: var(--fg); }
 .node-tag[data-tone="accent"] { background: var(--accent-soft); color: var(--accent-text); }
@@ -34,7 +33,7 @@
 .roadmap-node-row .row-meta { font-size: 0.82rem; color: var(--muted); }
 .roadmap-node-row-badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; }
 .roadmap-node-row > .icon { color: var(--muted); }
-.roadmap-node-row[data-availability="non ancora raccomandato"] .row-title { color: var(--fg); }
+.roadmap-node-row[data-availability="più avanti"] .row-title { color: var(--fg); }
 .roadmap-entry-section h3 { margin-top: 0.5rem; }
 .roadmap-resume-list > li > .icon { color: var(--warning); }
 .roadmap-resume-list > li > button { flex: 1; justify-content: flex-start; text-align: left; }
@@ -237,9 +236,8 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 }
 .roadmap-node:hover:not(:disabled) { border-color: var(--accent); background: var(--surface); transform: translateY(-1px); }
 .roadmap-node[aria-pressed="true"] { border-color: var(--accent); background: var(--surface); color: var(--fg-strong); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), var(--shadow-raised); }
-.roadmap-node[data-availability="non ancora raccomandato"] { border-style: dashed; background: color-mix(in srgb, var(--surface) 70%, var(--surface-2)); }
-.roadmap-node[data-availability="consigliabile con riserva"] { border-color: color-mix(in srgb, var(--warning) 55%, var(--border-strong)); }
-.roadmap-node[data-availability="aperto con riserva"] { border-color: color-mix(in srgb, var(--info) 55%, var(--border-strong)); }
+.roadmap-node[data-availability="più avanti"] { border-style: dashed; background: color-mix(in srgb, var(--surface) 70%, var(--surface-2)); }
+.roadmap-node[data-availability="con riserva"] { border-color: color-mix(in srgb, var(--warning) 55%, var(--border-strong)); }
 .roadmap-node[data-progress="appreso"] { border-color: color-mix(in srgb, var(--success) 55%, var(--border-strong)); }
 .roadmap-node[data-change] { border-style: dashed; border-color: var(--warning); }
 /* The whole title, on up to three lines: a name cut at one line made two nodes look the same. */

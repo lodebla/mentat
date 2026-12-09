@@ -51,7 +51,7 @@ export function practiceRefusal(error: unknown): string {
   const conflict = error instanceof MentatApiError && error.details && 'conflictType' in error.details ? error.details.conflictType : null;
   if (conflict === 'exercise_answer_required') return 'Hai già una prova aperta: rispondi prima a quella.';
   if (conflict === 'tutor_turn_active') return 'Il Tutor sta rispondendo: riprova appena ha finito.';
-  if (conflict === 'review_in_progress') return 'Hai una review in corso: finiscila o riprendi lo studio per altri esercizi.';
+  if (conflict === 'review_in_progress') return 'Hai un ripasso in corso: finiscilo o riprendi lo studio per altri esercizi.';
   return 'L’esercizio non è partito. Riprova.';
 }
 

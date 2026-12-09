@@ -62,19 +62,19 @@ async function openStudy(page: Page) {
   await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
   await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
   await page.getByTestId('create-project').click();
-  const editor = page.getByRole('region', { name: 'Prestazioni target per Allegati' });
-  await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-  const input = editor.getByLabel('Prestazione 1');
+  const editor = page.getByRole('region', { name: 'Competenze per Allegati' });
+  await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+  const input = editor.getByLabel('Competenza 1');
   performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
   await input.fill('Risultato');
-  await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+  await editor.getByRole('button', { name: 'Conferma competenze' }).click();
   const review = page.getByRole('region', { name: 'Roadmap per Allegati' });
-  await review.getByRole('button', { name: 'Genera roadmap' }).click();
+  await review.getByRole('button', { name: 'Crea la roadmap' }).click();
   await expect(review.getByRole('strong').filter({ hasText: 'Alfa' })).toBeVisible();
   await review.getByRole('button', { name: 'Approva roadmap' }).click();
   await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Vista del percorso' });
+  const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
   await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
   // R13: «Studia questo nodo» opens the study view at once.
   return page.getByRole('region', { name: 'Conversazione di studio' });

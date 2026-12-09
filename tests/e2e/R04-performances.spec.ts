@@ -36,29 +36,29 @@ test('the learner reviews, changes and recovers target performances', async ({ p
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Capire le join.');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Interrogare i dati.');
     await page.getByTestId('create-project').click();
-    const editor = page.getByRole('region', { name: 'Prestazioni target per SQL' });
+    const editor = page.getByRole('region', { name: 'Competenze per SQL' });
     // The proposals arrive by themselves, already selected: there is nothing to ask for.
-    await expect(editor.getByLabel('Prestazione 1')).toHaveValue('Spiegare una join', { timeout: 30_000 });
-    await expect(editor.getByLabel('Prestazione 2')).toHaveValue('Scrivere una query con join');
+    await expect(editor.getByLabel('Competenza 1')).toHaveValue('Spiegare una join', { timeout: 30_000 });
+    await expect(editor.getByLabel('Competenza 2')).toHaveValue('Scrivere una query con join');
     // Asked again with the initial experience, the untouched proposals give way to the new ones.
-    const firstProposal = (await editor.getByLabel('Prestazione 1').getAttribute('data-testid'))!;
+    const firstProposal = (await editor.getByLabel('Competenza 1').getAttribute('data-testid'))!;
     await editor.getByLabel('Esperienza iniziale (facoltativa)').fill('Conosco SELECT.');
     await editor.getByRole('button', { name: 'Chiedi nuove proposte' }).click();
-    await expect(editor.getByLabel('Prestazione 1')).not.toHaveAttribute('data-testid', firstProposal);
-    await expect(editor.getByLabel('Prestazione 1')).toHaveValue('Spiegare una join');
-    await editor.getByLabel('Prestazione 1').fill('Spiegare una join esterna');
+    await expect(editor.getByLabel('Competenza 1')).not.toHaveAttribute('data-testid', firstProposal);
+    await expect(editor.getByLabel('Competenza 1')).toHaveValue('Spiegare una join');
+    await editor.getByLabel('Competenza 1').fill('Spiegare una join esterna');
     // A proposal taken off the list stays offered under it.
-    await editor.getByRole('button', { name: 'Rimuovi prestazione 2' }).click();
-    await expect(editor.getByRole('button', { name: 'Aggiungi questa prestazione' })).toHaveCount(1);
-    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-    await editor.getByLabel('Prestazione 2').fill('Leggere un piano SQL');
-    await editor.getByRole('button', { name: 'Rimuovi prestazione 2' }).click();
-    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
-    await expect(page.getByText('Prestazioni confermate.')).toBeVisible();
+    await editor.getByRole('button', { name: 'Rimuovi competenza 2' }).click();
+    await expect(editor.getByRole('button', { name: 'Aggiungi questa competenza' })).toHaveCount(1);
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    await editor.getByLabel('Competenza 2').fill('Leggere un piano SQL');
+    await editor.getByRole('button', { name: 'Rimuovi competenza 2' }).click();
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
+    await expect(page.getByText('Competenze confermate.')).toBeVisible();
     await page.reload();
     // Confirmed, the step is a short list; its editor opens again on request.
-    await expect(editor.getByRole('list', { name: 'Prestazioni confermate' })).toHaveText('Spiegare una join esterna');
-    await editor.getByRole('button', { name: 'Modifica prestazioni' }).click();
-    await expect(editor.getByLabel('Prestazione 1')).toHaveValue('Spiegare una join esterna');
+    await expect(editor.getByRole('list', { name: 'Competenze confermate' })).toHaveText('Spiegare una join esterna');
+    await editor.getByRole('button', { name: 'Modifica competenze' }).click();
+    await expect(editor.getByLabel('Competenza 1')).toHaveValue('Spiegare una join esterna');
   } finally { await new Promise<void>((resolve) => provider.close(() => resolve())); }
 });

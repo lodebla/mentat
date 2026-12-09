@@ -39,14 +39,14 @@ test('an exhausted roadmap generation explains the failure and recovery', async 
     const created = page.waitForResponse((response) => response.url().endsWith('/api/projects') && response.request().method() === 'POST');
     await page.getByTestId('create-project').click();
     const { projectId } = await (await created).json() as { projectId: string };
-    const editor = page.getByRole('region', { name: 'Prestazioni target per SQL' });
-    await expect(editor.getByRole('button', { name: 'Chiedi prestazioni al Tutor' })).toBeEnabled();
-    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-    await editor.getByLabel('Prestazione 1').fill('Scrivere query');
-    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
-    await expect(page.getByText('Prestazioni confermate.')).toBeVisible();
+    const editor = page.getByRole('region', { name: 'Competenze per SQL' });
+    await expect(editor.getByRole('button', { name: 'Chiedi competenze al Tutor' })).toBeEnabled();
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    await editor.getByLabel('Competenza 1').fill('Scrivere query');
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
+    await expect(page.getByText('Competenze confermate.')).toBeVisible();
     const roadmap = page.getByRole('region', { name: 'Roadmap per SQL' });
-    await roadmap.getByRole('button', { name: 'Genera roadmap' }).click();
+    await roadmap.getByRole('button', { name: 'Crea la roadmap' }).click();
     const alert = roadmap.getByRole('alert');
     await expect(alert).toContainText('tentativi');
     await expect(alert).toContainText('Riprova');
@@ -56,8 +56,8 @@ test('an exhausted roadmap generation explains the failure and recovery', async 
     const unknown = { error: 'unknown_internal_code', message: 'unknown_internal_code' };
     await page.route('**/commands/propose_performances', (route) => route.fulfill({ status: 500, json: unknown }));
     // The confirmed step is closed: its editor opens again to ask for proposals.
-    await editor.getByRole('button', { name: 'Modifica prestazioni' }).click();
-    await editor.getByRole('button', { name: 'Chiedi prestazioni al Tutor' }).click();
+    await editor.getByRole('button', { name: 'Modifica competenze' }).click();
+    await editor.getByRole('button', { name: 'Chiedi competenze al Tutor' }).click();
     await expect(editor.getByText('Si è verificato un errore. Riprova o contatta l’amministratore.')).toBeVisible();
     await page.route('**/commands/import_repository', (route) => route.fulfill({ status: 500, json: unknown }));
     await openTab(page, 'Repository');
@@ -72,7 +72,7 @@ test('an exhausted roadmap generation explains the failure and recovery', async 
       await route.fulfill({ response, json: snapshot });
     });
     await page.reload();
-    await openTab(page, 'Percorso');
+    await openTab(page, 'Roadmap');
     await expect(alert).toHaveText('Si è verificato un errore. Riprova o contatta l’amministratore.');
     await expect(page.getByText('unknown_internal_code')).toHaveCount(0);
   } finally {

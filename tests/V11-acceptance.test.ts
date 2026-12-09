@@ -3,20 +3,20 @@
 //
 // Reali (integration/mvp): GET /api/review-plan con `reentry { eventId, referenceProjectId, referenceNodeId, orderReason }`; fatti
 // `review_plan_versioned`, `review_reentry_distributed`, `review_session_started`; GET /api/projects/:id/memory?atSeq=; comandi di review;
-// CLI `create-test-account`; «Oggi» con region 'Oggi', lista 'Piano di oggi per progetto', region 'Review di <tema>', «Prossimo ripasso»,
-// region 'Review di oggi fatte' con lista 'Verificati' (V04/V07).
+// CLI `create-test-account`; «Oggi» con region 'Oggi', lista 'Piano di oggi per progetto', region 'Ripasso di <tema>', «Prossimo ripasso»,
+// region 'Ripasso di oggi fatto' con lista 'Verificati' (V04/V07).
 // API e pagina esercitate:
 // - nessun campo API nuovo: il piano del rientro ha le stesse chiavi del piano ordinario e nessun dato su assenza, perse o debito;
-// - la scheda di review del progetto è l'elemento della lista 'Piano di oggi per progetto' il cui titolo è
-//   `Review · <tema> · <n> concetti · ~<m> min` (n = concetti distinti del piano del progetto, m = minuti stimati per eccesso);
+// - la scheda di ripasso del progetto è l'elemento della lista 'Piano di oggi per progetto' il cui titolo è
+//   `Ripasso · <tema> · <n> nodi · ~<m> min` (n = nodi distinti del piano del progetto, m = minuti stimati per eccesso);
 //   l'unica altra riga di testo è `reentry.orderReason`; i comandi sono pulsanti il cui nome accessibile inizia per «Inizia»,
 //   «Sessione lampo» e «Non ora»;
 // - «Non ora» è uno stato della sola visita: nessun comando, nessun fatto; il focus resta su un elemento della pagina, un `role=status`
 //   lo dice in parole; un nuovo caricamento di «Oggi» è una nuova visita e la scheda torna;
-// - la lista 'Sessioni aperte o sospese' di «Oggi» ha un comando «Riprendi …» per la sessione di studio sospesa del progetto, che apre la
-//   vista di studio senza passare dalla review;
-// - la conclusione ('Review di oggi fatte') contiene una frase con «nei prossimi giorni» quando l'esito del campione ha distribuito altre
-//   review (fatto V09) e un comando «Riprendi la sessione su …»;
+// - la lista 'Sessioni aperte o in pausa' di «Oggi» ha un comando «Riprendi …» per la sessione di studio in pausa del progetto, che apre la
+//   vista di studio senza passare dal ripasso;
+// - la conclusione ('Ripasso di oggi fatto') contiene una frase con «nei prossimi giorni» quando l'esito del campione ha distribuito altri
+//   ripassi (fatto V09) e un comando «Riprendi la sessione su …»;
 // - il flusso browser è guidato da questo file con Chromium di @playwright/test contro web e worker reali, su un account di prova, con
 //   l'orologio iniettato spostato da `environment.restart()`: nessun ingresso di test nel worker, nessuna scrittura diretta nel database.
 // Fuori da questo file: la verifica con screen reader reale (NVDA o VoiceOver), da registrare in decisions/V11.md.
@@ -254,7 +254,7 @@ async function visitToday(): Promise<Page> {
 
 const textLines = async (locator: Locator) => (await locator.innerText()).split('\n').map((line) => line.trim()).filter(Boolean);
 
-describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo dell’ordine, «Non ora» non cambia nulla e lo studio resta raggiungibile', () => {
+describe('V11 acceptance: il rientro è un ripasso ordinario con il solo motivo dell’ordine, «Non ora» non cambia nulla e lo studio resta raggiungibile', () => {
   beforeAll(async () => {
     provider = providerServer;
     provider.listen(0, '127.0.0.1');
@@ -315,8 +315,9 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
     expect(again.version).toBe(plan.version);
     expect(again.reentry!.eventId).toBe(plan.reentry!.eventId);
     const items = planOf(plan, projectId)!.items;
-    const title = `Review · ${TOPIC} · ${new Set(items.map(({ conceptId }) => conceptId)).size} concetti · ~${Math.ceil(planOf(plan, projectId)!.estimatedSeconds / 60)} min`;
-    expect(title).toBe(`Review · ${TOPIC} · 2 concetti · ~2 min`);
+    const concepts = new Set(items.map(({ conceptId }) => conceptId)).size;
+    const title = `Ripasso · ${TOPIC} · ${concepts === 1 ? '1 nodo' : `${concepts} nodi`} · ~${Math.ceil(planOf(plan, projectId)!.estimatedSeconds / 60)} min`;
+    expect(title).toBe(`Ripasso · ${TOPIC} · 2 nodi · ~2 min`);
     const historyBefore = await historyOf(projectId);
     const memoryBefore = await memoryOf(projectId);
 
@@ -328,7 +329,7 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
     expect(await card.count()).toBe(1);
     const buttons = (await card.getByRole('button').allInnerTexts()).map((text) => text.trim());
     // The number of reviews stays in the card's body (V04), between the title and the reason.
-    expect((await textLines(card)).filter((line) => !buttons.includes(line))).toEqual([title, `${items.length} review`, plan.reentry!.orderReason]);
+    expect((await textLines(card)).filter((line) => !buttons.includes(line))).toEqual([title, items.length === 1 ? '1 ripasso' : `${items.length} ripassi`, plan.reentry!.orderReason]);
     for (const name of [/^Inizia/, /^Sessione lampo/, /^Non ora/]) expect(await card.getByRole('button', { name }).count()).toBe(1);
     expect(await card.innerText()).not.toMatch(ABSENCE);
     expect(await today.innerText()).not.toMatch(ABSENCE);
@@ -352,17 +353,17 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
     expect(await memoryOf(projectId)).toEqual(memoryBefore);
 
     // The suspended study session is still reachable, and opening it is not routed through the review.
-    const open = today.getByRole('list', { name: 'Sessioni aperte o sospese' });
+    const open = today.getByRole('list', { name: 'Sessioni aperte o in pausa' });
     await open.waitFor({ timeout: 30_000 });
     expect(await open.innerText()).toContain(TOPIC);
     const resume = open.getByRole('link', { name: /^Riprendi/ }).or(open.getByRole('button', { name: /^Riprendi/ })).first();
     await tabTo(page, resume);
     await page.keyboard.press('Enter');
     await page.waitForURL(new RegExp(`${projectId}:studio`), { timeout: 30_000 });
-    expect(await page.getByRole('region', { name: `Review di ${TOPIC}` }).count()).toBe(0);
+    expect(await page.getByRole('region', { name: `Ripasso di ${TOPIC}` }).count()).toBe(0);
     expect((await client.getProject(projectId)).focus.activeSessionId).toBe(studySessionId);
     // «Riprendi» lands in the study of the resumed session, and the keyboard focus is not lost: the study holds it.
-    await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('dialog[aria-label="Vista del percorso"]'))), { timeout: 30_000 }).toBe(true);
+    await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('dialog[aria-label="Vista della roadmap"]'))), { timeout: 30_000 }).toBe(true);
     expect((await historyOf(projectId)).filter(({ type }) => type === 'review_session_started')).toEqual([]);
 
     // A new visit of «Oggi» shows the same card again: «Non ora» hid it for the visit only.
@@ -377,8 +378,8 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
     await tabTo(page, begin);
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await client.getProject(projectId)).review?.status ?? null, { timeout: 60_000 }).toBe('started');
-    const review = page.getByRole('region', { name: `Review di ${TOPIC}` });
-    await review.getByRole('heading', { name: 'Review · 1 di 2 · circa 2 min', exact: true }).waitFor({ timeout: 60_000 });
+    const review = page.getByRole('region', { name: `Ripasso di ${TOPIC}` });
+    await review.getByRole('heading', { name: 'Ripasso · 1 di 2 · circa 2 min', exact: true }).waitFor({ timeout: 60_000 });
     expect(await review.innerText()).not.toMatch(ABSENCE);
 
     // Both samples answered; «Prossimo ripasso» by keyboard each time.
@@ -395,7 +396,7 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
     }
 
     // The conclusion: the verified targets in words, the other reviews «nei prossimi giorni», no concept declared remembered from a sample.
-    const done = review.getByRole('region', { name: 'Review di oggi fatte' });
+    const done = review.getByRole('region', { name: 'Ripasso di oggi fatto' });
     await done.waitFor({ timeout: 60_000 });
     expect((await done.getByRole('list', { name: 'Verificati' }).getByRole('listitem').allInnerTexts()).map((text) => text.trim()).sort()).toEqual(['Spiegare r1', 'Spiegare s1']);
     const conclusion = await done.innerText();

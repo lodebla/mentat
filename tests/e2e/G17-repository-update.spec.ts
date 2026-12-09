@@ -146,8 +146,8 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     expect((await client.getReviewPlan()).projects.some(({ projectId }) => projectId === id)).toBe(false);
     await open(page, id);
     await openTab(page, 'Ripasso');
-    const review = page.getByRole('region', { name: `Review di ${topic}` });
-    await expect(review.getByRole('button', { name: /Inizia la review/ })).toHaveCount(0);
+    const review = page.getByRole('region', { name: `Ripasso di ${topic}` });
+    await expect(review.getByRole('button', { name: /Inizia il ripasso/ })).toHaveCount(0);
     // A new commit renews the target even though its cited passage is identical.
     writeFileSync(join(repository, 'review-note.md'), 'Follow-up\n');
     git('add', 'review-note.md');
@@ -163,7 +163,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     { timeout: 15_000 }).toBe(true);
     await expect.poll(async () => (await client.getReviewPlan()).projects.some(({ projectId }) => projectId === id)).toBe(true);
     await openTab(page, 'Ripasso');
-    await expect(review.getByRole('button', { name: /Inizia la review/ })).toBeVisible();
+    await expect(review.getByRole('button', { name: /Inizia il ripasso/ })).toBeVisible();
   });
 
   test('«Aggiorna» answers «Già aggiornato» on the same commit, then shows the passage to the new one', async ({ page }) => {

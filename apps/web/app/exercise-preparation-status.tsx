@@ -15,7 +15,7 @@ const FAILURE_TEXT: Readonly<Record<string, string>> = {
   invalid_decision: 'La decisione finale sull’esercizio non era valida.',
   invalid_final_item: 'L’esercizio finale non ha superato i controlli.',
   duplicate_item_id: 'L’esercizio generato ripeteva uno già presente nel progetto: preparane un altro.',
-  roadmap_changed: 'Il percorso è cambiato durante la preparazione: preparane un altro.',
+  roadmap_changed: 'La roadmap è cambiata durante la preparazione: preparane un altro.',
   source_archived: 'Il materiale usato dall’esercizio è stato archiviato: preparane un altro.',
   target_under_review: 'Questo obiettivo è in revisione: per ora non si preparano altri esercizi.',
 };

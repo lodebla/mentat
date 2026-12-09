@@ -18,15 +18,16 @@ function nextStep(snapshot: ProjectSnapshot, concepts: readonly { readonly id: s
   const projection = (id: string) => focus.availability.find((entry) => entry.conceptId === id);
   const inOrder = concepts.map((concept) => ({ concept, entry: projection(concept.id) })).filter((item): item is { concept: typeof item.concept; entry: Availability } => item.entry !== undefined);
   const begun = inOrder.find(({ entry }) => entry.progress === 'learning' && entry.availability !== 'locked');
-  if (begun) return { nodeId: begun.concept.id, title: begun.concept.title, state: 'Iniziato, da completare', resume: true };
+  if (begun) return { nodeId: begun.concept.id, title: begun.concept.title, state: 'In corso', resume: true };
   const open = inOrder.find(({ entry }) => entry.progress === 'unseen' && entry.availability === 'available')
     ?? inOrder.find(({ entry }) => entry.progress !== 'learned' && entry.recommendation);
-  return open ? { nodeId: open.concept.id, title: open.concept.title, state: 'Pronto da cominciare', resume: false } : null;
+  return open ? { nodeId: open.concept.id, title: open.concept.title, state: 'Da iniziare', resume: false } : null;
 }
 
 /**
- * The project at a glance, at the top of «Percorso»: how much of the roadmap is learned, the next node to study with the one command that
- * opens it, and the review waiting for the project when there is one. Shown once the roadmap is approved; an archived project keeps the
+ * The project at a glance, at the top of «Roadmap»: how many nodes of the roadmap are learned, the next node to study with the one command
+ * that opens it, and the review waiting for the project when there is one. The count stands alone, never beside a percentage. Shown once
+ * the roadmap is approved; an archived project keeps the
  * figures and loses the commands. `reviewsDue` is the count of today's plan for this project when the caller has it.
  */
 export function ProjectOverview({ snapshot, onStudy, onReview, reviewsDue }: {
@@ -52,10 +53,10 @@ export function ProjectOverview({ snapshot, onStudy, onReview, reviewsDue }: {
   return (
     <section className="card overview" data-testid={`project-overview-${projectId}`}>
       <div className="overview-progress">
-        <RingChart ratio={learned / total} tone="success" showPercent label={`${learned} di ${total} concetti appresi, ${learnedTargets} di ${targets} obiettivi.`} />
+        <RingChart ratio={learned / total} tone="success" label={`${learned} di ${total} nodi appresi, ${learnedTargets} di ${targets} obiettivi appresi.`} />
         <p className="overview-figure">
           <span className="overview-number">{learned}<small> di {total}</small></span>
-          <span className="overview-caption">concetti appresi · {learnedTargets} di {targets} obiettivi</span>
+          <span className="overview-caption">nodi appresi · {learnedTargets} di {targets} obiettivi appresi</span>
           {reconfirm > 0 && <span className="overview-caption" data-tone="warning">{reconfirm} da riconfermare</span>}
         </p>
       </div>
@@ -66,22 +67,22 @@ export function ProjectOverview({ snapshot, onStudy, onReview, reviewsDue }: {
             <p className="overview-title"><strong>{step.title}</strong><span className="overview-state">{step.state}</span></p>
             {!readOnly && (
               <button type="button" className="primary" data-testid={`project-overview-study-${projectId}`} onClick={() => onStudy(step.nodeId)}>
-                {step.resume ? 'Continua lo studio' : 'Studia ora'}
+                {step.resume ? 'Riprendi' : 'Studia ora'}
               </button>
             )}
           </>
         ) : (
-          <p className="overview-title"><strong>Tutti i concetti appresi</strong><span className="overview-state">Le review tengono vivo il ricordo.</span></p>
+          <p className="overview-title"><strong>Tutti i nodi appresi</strong><span className="overview-state">I ripassi tengono vivo il ricordo.</span></p>
         )}
       </div>
       {(review || queued) && (
         <div className="overview-review">
-          <p className="overview-label">Review</p>
+          <p className="overview-label">Ripasso</p>
           <p className="overview-title">
             <strong>{review ? `In corso · ${Math.max(1, review.position)} di ${review.items.length}` : `${queued} in coda per oggi`}</strong>
           </p>
           {!readOnly && (
-            <button type="button" className="secondary" data-testid={`project-overview-review-${projectId}`} onClick={onReview}>Vai alla review</button>
+            <button type="button" className="secondary" data-testid={`project-overview-review-${projectId}`} onClick={onReview}>Vai al ripasso</button>
           )}
         </div>
       )}

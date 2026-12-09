@@ -104,7 +104,7 @@ test.beforeEach(async ({ page, baseURL }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
   await openOnlyProject(page);
-  await page.getByRole('list', { name: 'Nodi del percorso' }).getByRole('button', { name: /^Join/ }).click();
+  await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: /^Join/ }).click();
 });
 
 const verifyTarget = (page: Page) => page.getByRole('button', { name: 'Verifica questo obiettivo: Spiegare il ritardo di replica' });

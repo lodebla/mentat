@@ -52,7 +52,7 @@ export function ExplainAgain({ offer, snapshot, client, onReload, showReply = tr
         commandId: newCommandId(), sessionId: sessionId!, expectedActivationVersion: snapshot.focus.activationVersion,
         text: `${offer.label}: ${statement}`, explainAgain: offer,
       }), 'La richiesta non è stata inviata. Riprova.')}>{offer.label}</button>
-      {!sessionId && <p className="muted">Per parlare con il Tutor apri prima un nodo del percorso.</p>}
+      {!sessionId && <p className="muted">Per parlare con il Tutor apri prima un nodo della roadmap.</p>}
       {reply && sessionId && <div className="explain-again-reply">
         <p><strong>Tutor:</strong> {reply.text}</p>
         {reply.artifacts && <EntryArtifacts artifacts={reply.artifacts} projectId={snapshot.projectId} />}

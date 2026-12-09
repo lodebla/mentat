@@ -139,40 +139,40 @@ test.beforeAll(async () => {
   expect((await client.getReviewPlan()).projects).toEqual([]);
 });
 
-test('a ready item admitted after the page loaded brings «Inizia la review» without a reload or a change of focus (finding 12)', async ({ page, baseURL }) => {
+test('a ready item admitted after the page loaded brings «Inizia il ripasso» without a reload or a change of focus (finding 12)', async ({ page, baseURL }) => {
   await open(page, baseURL);
   await openTab(page, 'Sessioni');
   await expect(page.getByTestId(`project-focus-${projectId}`)).toBeVisible();
   await openTab(page, 'Ripasso');
-  const review = page.getByRole('region', { name: 'Review di SQL ripasso' });
+  const review = page.getByRole('region', { name: 'Ripasso di SQL ripasso' });
   await expect(review).toHaveCount(0);
   const { activationVersion } = (await client.getProject(projectId)).focus;
   refuseDrafts = false;
   await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
   await expect.poll(async () => (await client.getReviewPlan()).projects.map(({ status, items }) => [status, items.map(({ targetId }) => targetId)]))
     .toEqual([['proposed', ['t2']]]);
-  await expect(review.getByRole('button', { name: 'Inizia la review · circa 1 min' })).toBeVisible();
+  await expect(review.getByRole('button', { name: 'Inizia il ripasso · circa 1 min' })).toBeVisible();
   expect((await client.getProject(projectId)).focus.activationVersion).toBe(activationVersion);
 });
 
 test('today’s summary keeps its outcomes after «Riprendi la sessione su Join» (finding 11)', async ({ page, baseURL }) => {
   await open(page, baseURL);
   await openTab(page, 'Ripasso');
-  const review = page.getByRole('region', { name: 'Review di SQL ripasso' });
-  await review.getByRole('button', { name: 'Inizia la review · circa 1 min' }).click();
+  const review = page.getByRole('region', { name: 'Ripasso di SQL ripasso' });
+  await review.getByRole('button', { name: 'Inizia il ripasso · circa 1 min' }).click();
   await expect.poll(async () => (await client.getProject(projectId)).review?.status).toBe('started');
   await answer((await client.getProject(projectId)).review!.currentExerciseId!);
   await expect.poll(async () => (await client.getProject(projectId)).review?.items[0]?.state).toBe('verified');
   await review.getByRole('button', { name: 'Prossimo ripasso' }).click();
   await expect.poll(async () => (await client.getProject(projectId)).review?.status).toBe('completed');
-  const done = review.getByRole('region', { name: 'Review di oggi fatte' });
+  const done = review.getByRole('region', { name: 'Ripasso di oggi fatto' });
   await expect(done.getByRole('list', { name: 'Verificati' }).getByRole('listitem')).toHaveText(['Leggere una sottoquery']);
 
   await review.getByRole('button', { name: 'Riprendi la sessione su Join' }).click();
   await expect.poll(async () => (await client.getProject(projectId)).focus.activeSessionId).toBe(studySessionId);
   await expect(review.getByRole('button', { name: 'Riprendi la sessione su Join' })).toHaveCount(0);
   await expect(done.getByRole('list', { name: 'Verificati' }).getByRole('listitem')).toHaveText(['Leggere una sottoquery']);
-  await expect(review.getByTestId(`review-status-${projectId}`)).toHaveText('Review di oggi fatte.');
+  await expect(review.getByTestId(`review-status-${projectId}`)).toHaveText('Ripasso di oggi fatto.');
 });
 
 test('«Studia questo nodo» opens a study session past a suspended review, and resumes the study session suspended there (finding 10)', async ({ page, baseURL }) => {
@@ -185,9 +185,9 @@ test('«Studia questo nodo» opens a study session past a suspended review, and 
     return focus.sessions.find((session) => session.sessionId === focus.activeSessionId) ?? null;
   };
   await open(page, baseURL);
-  const detail = page.getByRole('dialog', { name: 'Vista del percorso' });
+  const detail = page.getByRole('dialog', { name: 'Vista della roadmap' });
   const study = async (node: RegExp) => {
-    await page.getByRole('list', { name: 'Nodi del percorso' }).getByRole('button', { name: node }).click();
+    await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: node }).click();
     await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
   };
 
@@ -197,11 +197,11 @@ test('«Studia questo nodo» opens a study session past a suspended review, and 
   expect(subqueryStudy).toMatchObject({ kind: 'study' });
   expect(subqueryStudy.sessionId).not.toBe(reviewSessionId);
 
-  // A confirmed change opens the study view; the project's node list is behind «Percorso».
-  await detail.getByRole('button', { name: 'Percorso', exact: true }).click();
+  // A confirmed change opens the study view; the project's node list is behind «Roadmap».
+  await detail.getByRole('button', { name: 'Roadmap', exact: true }).click();
   await study(/^Join: /);
   await expect.poll(async () => (await active())?.sessionId).toBe(studySessionId);
-  await detail.getByRole('button', { name: 'Percorso', exact: true }).click();
+  await detail.getByRole('button', { name: 'Roadmap', exact: true }).click();
   await study(/^Sottoquery: /);
   await expect.poll(async () => (await active())?.sessionId).toBe(subqueryStudy.sessionId);
   expect((await client.getProject(projectId)).focus.sessions.find((session) => session.sessionId === reviewSessionId)).toMatchObject({ status: 'suspended' });

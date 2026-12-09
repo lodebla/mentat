@@ -54,18 +54,18 @@ test('the node detail dialog shows why a node change was not applied', async ({ 
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
     await page.getByTestId('create-project').click();
-    const editor = page.getByRole('region', { name: 'Prestazioni target per Mappe' });
-    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-    const input = editor.getByLabel('Prestazione 1');
+    const editor = page.getByRole('region', { name: 'Competenze per Mappe' });
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    const input = editor.getByLabel('Competenza 1');
     performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
     await input.fill('Risultato');
-    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
     const review = page.getByRole('region', { name: 'Roadmap per Mappe' });
-    await review.getByRole('button', { name: 'Genera roadmap' }).click();
+    await review.getByRole('button', { name: 'Crea la roadmap' }).click();
     await expect(review.getByRole('strong').filter({ hasText: 'Gamma' })).toBeVisible();
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
-    const detail = page.getByRole('dialog', { name: 'Vista del percorso' });
+    const detail = page.getByRole('dialog', { name: 'Vista della roadmap' });
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
     await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
     // R13: «Studia questo nodo» opened the study view of the confirmed node. The focus panel lives in «Sessioni», behind the study view.
@@ -75,15 +75,15 @@ test('the node detail dialog shows why a node change was not applied', async ({ 
       const snapshot = await (await fetch(`/api/projects/${projects[0].projectId}`)).json();
       return { projectId: snapshot.projectId as string, sessionId: snapshot.focus.activeSessionId as string };
     });
-    await detail.getByRole('button', { name: 'Percorso', exact: true }).click();
+    await detail.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await expect(detail).toHaveCount(0);
     await openTab(page, 'Sessioni');
     await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo «Alfa».');
-    await openTab(page, 'Percorso');
+    await openTab(page, 'Roadmap');
 
     // A network failure while switching is explained inside the modal, which stays usable.
     await page.route('**/commands/activate_session', (route) => route.abort('failed'));
-    await page.getByRole('button', { name: 'Beta: non ancora raccomandato' }).click();
+    await page.getByRole('button', { name: 'Beta: più avanti' }).click();
     await detail.getByRole('button', { name: 'Prosegui comunque' }).click();
     await expect(detail.getByRole('status')).toHaveText('Il cambio non è stato confermato. Riprova lo stesso comando.');
     await expect(detail.getByRole('button', { name: 'Prosegui comunque' })).toBeEnabled();

@@ -388,9 +388,9 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
       // Milestones after a patch: current coverage on the new revision, the historical milestone still listed.
       const mastery = panel.getByRole('list', { name: 'Padronanza corrente' });
       // IPOTESI: dopo la patch t1 (nuova revisione) è «da riconfermare» o «in corso», mai «padroneggiato».
-      await expect(mastery.getByRole('listitem').filter({ hasText: `Target t1, revisione ${t1Revision}` })).toHaveText(/da riconfermare|in corso/);
+      await expect(mastery.getByRole('listitem').filter({ hasText: `Obiettivo t1, revisione ${t1Revision}` })).toHaveText(/da riconfermare|in corso/);
       if (reading.history.targets.some(({ targetId }) => targetId === 't1')) {
-        await expect(panel.getByRole('list', { name: 'Target appresi per la prima volta' })).toContainText('t1');
+        await expect(panel.getByRole('list', { name: 'Obiettivi appresi per la prima volta' })).toContainText('t1');
       }
       // Observed recall apart from the FSRS estimate (I03-reading.spec.ts:75,78), empty windows in words (I07-retention.spec.ts:90-91),
       // failures without a vote (I11-dashboard.spec.ts:119), unknown costs (I09-costs.spec.ts:108-109), prior and recalculation in the

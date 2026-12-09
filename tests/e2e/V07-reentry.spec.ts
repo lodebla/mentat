@@ -124,8 +124,8 @@ test('after a pause «Oggi» offers an ordinary review that starts from what Joi
     const today = page.getByRole('region', { name: 'Oggi', exact: true });
     const group = today.getByRole('list', { name: 'Piano di oggi per progetto' }).getByRole('listitem');
     await expect(group).toHaveCount(1);
-    await expect(group).toContainText('Review · SQL ripasso · 2 concetti · ~2 min');
-    await expect(group).toContainText('2 review');
+    await expect(group).toContainText('Ripasso · SQL ripasso · 2 nodi · ~2 min');
+    await expect(group).toContainText('2 ripassi');
     await expect(group.getByText('Partendo da ciò che serve per Join.', { exact: true })).toBeVisible();
     // An ordinary card: no label of its own, nothing about the absence, the missed reviews or the days gone.
     await expect(today).not.toContainText(/rientr|assenz|giorni|pers[ei]|arretrat|debito/i);
@@ -139,13 +139,13 @@ test('after a pause «Oggi» offers an ordinary review that starts from what Joi
     expect(again.reentry?.eventId).toBe(plan.reentry!.eventId);
 
     // «Inizia» by keyboard opens the review on the prerequisite first.
-    const begin = today.getByRole('button', { name: 'Inizia la review di SQL ripasso' });
+    const begin = today.getByRole('button', { name: 'Inizia il ripasso di SQL ripasso' });
     await begin.focus();
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await client.getProject(projectId)).review?.status).toBe('started');
     await expect.poll(async () => (await client.getProject(projectId)).exercises?.find((exercise) => exercise.phase === 'awaiting_answer')?.targetId).toBe('z1');
-    const review = page.getByRole('region', { name: 'Review di SQL ripasso' });
-    await expect(review.getByRole('heading', { name: 'Review · 1 di 2 · circa 2 min', exact: true })).toBeVisible();
+    const review = page.getByRole('region', { name: 'Ripasso di SQL ripasso' });
+    await expect(review.getByRole('heading', { name: 'Ripasso · 1 di 2 · circa 2 min', exact: true })).toBeVisible();
     await expect(review).not.toContainText(/rientr|assenz|giorni|pers[ei]/i);
     const history = await client.getProjectEventHistory(projectId, undefined, 100);
     expect(history.events.filter(({ type }) => type === 'review_reentry_recorded')).toHaveLength(1);

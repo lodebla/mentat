@@ -40,10 +40,10 @@ describe('the sessions «Oggi» lists', () => {
 // V11: the review card of «Oggi» has the ordinary title on every day, a return's included.
 describe('the title of a review card', () => {
   const item = (targetId: string, conceptId: string) => ({ targetId, targetRevision: '1', conceptId, level: 2 as const, reason: 'due' as const, estimatedDurationSeconds: 45 });
-  it('counts distinct concepts and rounds the estimate up', () => {
-    expect(reviewCardTitle('System Design', { items: [item('r1', 'replicas'), item('s1', 'sharding')], estimatedSeconds: 90 })).toBe('Review · System Design · 2 concetti · ~2 min');
-    expect(reviewCardTitle('SQL', { items: [item('t1', 'joins'), item('t2', 'joins')], estimatedSeconds: 61 })).toBe('Review · SQL · 1 concetto · ~2 min');
-    expect(reviewCardTitle('SQL', { items: [item('t1', 'joins')], estimatedSeconds: 45 })).toBe('Review · SQL · 1 concetto · ~1 min');
+  it('counts distinct nodes and rounds the estimate up', () => {
+    expect(reviewCardTitle('System Design', { items: [item('r1', 'replicas'), item('s1', 'sharding')], estimatedSeconds: 90 })).toBe('Ripasso · System Design · 2 nodi · ~2 min');
+    expect(reviewCardTitle('SQL', { items: [item('t1', 'joins'), item('t2', 'joins')], estimatedSeconds: 61 })).toBe('Ripasso · SQL · 1 nodo · ~2 min');
+    expect(reviewCardTitle('SQL', { items: [item('t1', 'joins')], estimatedSeconds: 45 })).toBe('Ripasso · SQL · 1 nodo · ~1 min');
   });
 });
 
@@ -51,7 +51,7 @@ describe('the title of a review card', () => {
 describe('the control of a study session in «Oggi»', () => {
   it('resumes a suspended session and opens an active one', () => {
     expect(studySessionControl({ topic: 'SQL ripasso', status: 'suspended' })).toEqual({ kind: 'resume', label: 'Riprendi la sessione di studio di SQL ripasso' });
-    expect(studySessionControl({ topic: 'SQL ripasso', status: 'active' })).toEqual({ kind: 'open', label: 'Apri SQL ripasso' });
+    expect(studySessionControl({ topic: 'SQL ripasso', status: 'active' })).toEqual({ kind: 'open', label: 'Riprendi lo studio di SQL ripasso' });
   });
 });
 

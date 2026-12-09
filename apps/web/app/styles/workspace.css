@@ -145,7 +145,7 @@
 .goal-turn > strong { display: block; font-size: 0.74rem; font-weight: 620; color: var(--accent-text); }
 .goal-turn[data-author="learner"] > strong { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* «Informazioni sul percorso»: three quiet facts, not a section of prose. */
+/* «Informazioni sulla roadmap»: three quiet facts, not a section of prose. */
 .path-facts { padding: 0.8rem 1rem; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface-2); font-size: 0.88rem; color: var(--muted); }
 .path-facts > h3 { display: flex; align-items: center; gap: 0.4rem; margin: 0 0 0.35rem; font-size: 0.86rem; font-weight: 620; color: var(--fg); }
 .path-facts > p { margin: 0.15rem 0 0; }

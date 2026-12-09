@@ -11,7 +11,7 @@ import { Badge, Callout, Field, fieldHintIds, Spinner, Stat } from './ui';
 
 type Pending = { kind: 'generate'; commandId: string; expectedPerformanceVersion: number; expectedRoadmapVersion?: number; modification?: string } | { kind: 'approve'; commandId: string; expectedVersion: number };
 const SENDING = 'Invio della richiesta in corso.';
-const GENERATE_PENDING = 'Generazione richiesta; attendo il risultato confermato.';
+const GENERATE_PENDING = 'Creazione richiesta; attendo il risultato confermato.';
 const APPROVE_PENDING = 'Approvazione inviata; attendo lo stato confermato.';
 const SLOW = 'La richiesta sta impiegando più tempo del previsto. Le connessioni potrebbero essere occupate: chiudi le altre schede di Mentat o chiedi all’amministratore di abilitare HTTP/2.';
 /** Lines that only say «waiting»: shown until the roadmap they wait for moves, never under the result. */
@@ -19,11 +19,11 @@ const WAITING_LINES = new Set([SENDING, GENERATE_PENDING, APPROVE_PENDING, SLOW]
 
 /** The validator's findings in the learner's language; an unknown code keeps the validator's own sentence. */
 const ISSUE_TEXT: Readonly<Record<string, string>> = {
-  target_count_outside_recommended_range: 'Obiettivi per concetto fuori dall’intervallo consigliato (3–7)',
+  target_count_outside_recommended_range: 'Obiettivi per nodo fuori dall’intervallo consigliato (3–7)',
   duration_outside_recommended_range: 'Durata fuori dall’intervallo consigliato (20–45 minuti)',
-  unused_concept: 'Concetto che non serve a nessuna prestazione',
-  performance_without_required_concepts: 'Prestazione non coperta da alcun concetto',
-  duplicate_normalized_title: 'Titoli di concetto quasi identici',
+  unused_concept: 'Nodo che non serve a nessuna competenza',
+  performance_without_required_concepts: 'Competenza non coperta da alcun nodo',
+  duplicate_normalized_title: 'Titoli di nodo quasi identici',
   unverified_code_reference: 'Riferimento al codice rimosso: non verificato nel repository',
   ambiguous_code_reference_verification: 'Riferimento al codice rimosso: verifica ambigua nel repository',
   invalid_code_reference: 'Riferimento al codice rimosso: il repository non lo conferma',
@@ -80,14 +80,14 @@ function RoadmapWait({ projectId, performances, client }: { projectId: string; p
   return <div className="roadmap-wait" data-testid={`roadmap-wait-${projectId}`}>
     {/* The time ticks beside the status, not inside it: a live region that changes every second would be read aloud every second. */}
     <div className="roadmap-wait-head">
-      <p className="setup-progress" role="status"><Spinner />Sto costruendo il percorso.</p>
+      <p className="setup-progress" role="status"><Spinner />Sto creando la roadmap.</p>
       {elapsed !== null && <span className="roadmap-wait-time" data-testid={`roadmap-wait-time-${projectId}`}>In corso da {elapsedWords(elapsed)}</span>}
     </div>
     <ol className="roadmap-wait-steps">
-      <li data-state="done">Richiesta accettata: {performances === 1 ? 'parto dalla prestazione confermata' : `parto dalle ${performances} prestazioni confermate`}.</li>
-      {(progress?.reads ?? 0) > 0 && <li data-state="done">Repository: {progress!.reads === 1 ? '1 lettura' : `${progress!.reads} letture`} per ancorare i concetti al codice.</li>}
-      <li data-state="now">Scrivo {discarded === 0 ? 'la bozza' : `la bozza ${discarded + 1}`}: concetti, obiettivi e prerequisiti.</li>
-      <li data-state="next">Controlli automatici: ogni prestazione coperta, nessun ciclo, obiettivi nel numero giusto.</li>
+      <li data-state="done">Richiesta accettata: {performances === 1 ? 'parto dalla competenza confermata' : `parto dalle ${performances} competenze confermate`}.</li>
+      {(progress?.reads ?? 0) > 0 && <li data-state="done">Repository: {progress!.reads === 1 ? '1 lettura' : `${progress!.reads} letture`} per ancorare i nodi al codice.</li>}
+      <li data-state="now">Scrivo {discarded === 0 ? 'la bozza' : `la bozza ${discarded + 1}`}: nodi, obiettivi e prerequisiti.</li>
+      <li data-state="next">Controlli automatici: ogni competenza coperta, nessun ciclo, obiettivi nel numero giusto.</li>
       <li data-state="next">Poi tocca a te: leggi la proposta e approvala.</li>
     </ol>
     {discarded > 0 && <p className="roadmap-wait-note">
@@ -191,12 +191,13 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
     <header className="card-header">
       <div className="card-heading">
         <h3><span className="setup-step-number" aria-hidden="true">2</span>Roadmap</h3>
-        {!roadmap && <p className="card-description">Il percorso: i concetti da imparare, in ordine, per arrivare alle prestazioni scelte.</p>}
-        {proposed && <p className="card-description">Controlla concetti e obiettivi, poi approva o chiedi una modifica.</p>}
+        {!roadmap && <p className="card-description">La roadmap: i nodi da imparare, in ordine, per arrivare alle competenze scelte.</p>}
+        {proposed && <p className="card-description">Controlla nodi e obiettivi, poi approva o chiedi una modifica.</p>}
       </div>
       <div className="card-actions">
-        {!roadmap ? <Badge>Da generare</Badge>
-          : roadmap.status === 'pending' ? <Badge tone="warning" dot>In generazione</Badge>
+        {/* With the title «Roadmap» the badge reads as the step: «Roadmap: da creare», «in creazione», «da approvare». */}
+        {!roadmap ? <Badge>Da creare</Badge>
+          : roadmap.status === 'pending' ? <Badge tone="warning" dot>In creazione</Badge>
             : roadmap.status === 'failed' ? <Badge tone="danger" dot>Non riuscita</Badge>
               : proposed ? <Badge tone="accent" dot>Da approvare</Badge>
                 : <Badge tone="success" dot>Approvata</Badge>}
@@ -205,29 +206,29 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
     {roadmap?.status === 'pending' && <RoadmapWait projectId={snapshot.projectId} performances={snapshot.performances?.confirmed.length ?? 0} client={client} />}
     {roadmap?.status === 'failed' && <p role="alert">{learnerError(roadmap.failure)}</p>}
     {roadmap && proposal && <>
-      <p className="roadmap-summary">{approved ? 'Roadmap approvata' : 'Proposta da approvare'}. Durata totale: {proposal.concepts.reduce((sum, node) => sum + node.estimatedMinutes, 0)} minuti.</p>
+      <p className="roadmap-summary">{approved ? 'Roadmap approvata' : 'Roadmap da approvare'}. Durata totale: {proposal.concepts.reduce((sum, node) => sum + node.estimatedMinutes, 0)} minuti.</p>
       <div className="stat-grid">
         <Stat label="Nodi" value={proposal.concepts.length} />
-        <Stat label="Target" value={proposal.targets.length} />
-        <Stat label="Prestazioni coperte" value={`${coverage.filter(({ conceptIds }) => conceptIds.length > 0).length} su ${coverage.length}`} />
+        <Stat label="Obiettivi" value={proposal.targets.length} />
+        <Stat label="Competenze coperte" value={`${coverage.filter(({ conceptIds }) => conceptIds.length > 0).length} su ${coverage.length}`} />
       </div>
       {roadmap.issues.length > 0 && <Callout tone="warning" role="status" title="Avvisi"><ul>{groupedIssues(roadmap.issues, new Map(proposal.concepts.map((concept) => [concept.id, concept.title]))).map(({ key, text }) => <li key={key}>{text}</li>)}</ul></Callout>}
-      <h4>Nodi e target</h4>
-      {/* The key comes before the list it explains: every target names its level. */}
+      <h4>Nodi e obiettivi</h4>
+      {/* The key comes before the list it explains: every objective names its level. */}
       <p className="setup-meta">Livello 2: richiamo e spiegazione diretta. Livello 3: applicazione o rielaborazione.</p>
       {concepts}
-      <h4>Copertura delle prestazioni</h4>
+      <h4>Copertura delle competenze</h4>
       <ul className="list-rows roadmap-coverage">{coverage.map(({ performance, conceptIds }) => <li key={performance.id}>
         <div className="row-main">
           <span className="row-title">{performance.description}</span>
           {conceptIds.length > 0 && <ol className="roadmap-path">{conceptIds.map((id) => <li key={id} data-new={addedConcepts.has(id) || undefined}>{titleOf(id)}{addedConcepts.has(id) ? ' (nuovo nodo)' : ''}</li>)}</ol>}
         </div>
         <span className="row-actions">
-          {conceptIds.length ? <Badge tone="success">{`${conceptIds.length} nodi necessari`}</Badge> : <Badge tone="warning">prestazione non coperta</Badge>}
+          {conceptIds.length ? <Badge tone="success">{`${conceptIds.length} nodi necessari`}</Badge> : <Badge tone="warning">competenza non coperta</Badge>}
           {addedPerformances.has(performance.id) && <Badge tone="accent">nuova copertura</Badge>}
         </span>
       </li>)}</ul>
-      {applied && <Callout tone="success">Copertura aggiornata dalla patch confermata (roadmap versione {applied.appliedRoadmapVersion}). Milestone e accessi già ottenuti restano invariati; i nuovi nodi partono senza evidenze ereditate.</Callout>}
+      {applied && <Callout tone="success">Copertura aggiornata dalla modifica della roadmap confermata (roadmap versione {applied.appliedRoadmapVersion}). Milestone e accessi già ottenuti restano invariati; i nuovi nodi partono senza evidenze ereditate.</Callout>}
     </>}
     {proposed && <div className="roadmap-change">
       <Field id={modificationId} label="Chiedi una modifica" count={modification.length} max={5000} hint="Descrivi che cosa cambiare: il Tutor propone una nuova versione.">
@@ -252,11 +253,11 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
           }}>Voglio cambiare qualcosa</button>
         </>}
         {(!roadmap || roadmap.status === 'failed') && <button type="button" className="primary" data-testid={`roadmap-generate-${snapshot.projectId}`} disabled={busy !== null || !hasPerformances}
-          aria-busy={busy === 'generate'} onClick={() => void issue('generate')}>Genera roadmap</button>}
-        {pending && <button type="button" data-testid={`roadmap-retry-${snapshot.projectId}`} disabled={busy !== null} onClick={() => void send(pending)}>Ripeti {pending.kind === 'approve' ? 'approvazione' : 'richiesta di generazione'} non confermata</button>}
+          aria-busy={busy === 'generate'} onClick={() => void issue('generate')}>Crea la roadmap</button>}
+        {pending && <button type="button" data-testid={`roadmap-retry-${snapshot.projectId}`} disabled={busy !== null} onClick={() => void send(pending)}>Ripeti {pending.kind === 'approve' ? 'approvazione' : 'richiesta di creazione'} non confermata</button>}
         <p className="setup-feedback" aria-live="polite">{feedback}</p>
       </div>
-      {!approved && !hasPerformances && <p className="setup-meta">Serve almeno una prestazione confermata per generare la roadmap.</p>}
+      {!approved && !hasPerformances && <p className="setup-meta">Serve almeno una competenza confermata per creare la roadmap.</p>}
       {proposed && blocking && <p className="setup-meta">L’approvazione sarà possibile quando la proposta non avrà impedimenti: chiedi una modifica.</p>}
     </div>
   </section>;

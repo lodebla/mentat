@@ -7,7 +7,7 @@ import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 const prompt = 'Quale join conserva le righe a sinistra?';
 const question = 'Quando useresti una join esterna?';
 
-test('«Termina sessione» dal menu ⋯ chiede la scelta sull’esercizio aperto e mostra la scheda di chiusura senza punteggi', async ({ page }) => {
+test('«Metti in pausa» dal menu ⋯ chiede la scelta sull’esercizio aperto e mostra la scheda di chiusura senza punteggi', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 720 });
   const performanceId = crypto.randomUUID();
   const server = createServer((request, response) => {
@@ -87,13 +87,13 @@ test('«Termina sessione» dal menu ⋯ chiede la scelta sull’esercizio aperto
     await reloadConversation(page);
     expect((await snapshot()).focus.activeSessionId).toBe(sessionId);
     expect(await endedFacts()).toHaveLength(0);
-    const screen = page.getByRole('dialog', { name: 'Vista del percorso' });
+    const screen = page.getByRole('dialog', { name: 'Vista della roadmap' });
     await expect(screen.getByText(prompt, { exact: true })).toBeVisible();
 
     const menu = screen.locator('header').getByRole('button', { name: 'Altre azioni della sessione' });
     await expect(menu).toBeInViewport();
     await menu.click();
-    await screen.getByRole('button', { name: 'Termina sessione' }).click();
+    await screen.getByRole('button', { name: 'Metti in pausa' }).click();
     const leaving = page.getByRole('dialog', { name: 'Hai un esercizio senza risposta' });
     await expect(leaving.getByRole('button', { name: 'Torna all’esercizio' })).toBeFocused();
     await page.keyboard.press('Escape');
@@ -103,8 +103,8 @@ test('«Termina sessione» dal menu ⋯ chiede la scelta sull’esercizio aperto
     expect(await endedFacts()).toHaveLength(0);
 
     await menu.click();
-    await screen.getByRole('button', { name: 'Termina sessione' }).click();
-    await leaving.getByRole('button', { name: 'Rispondo “Non lo so” e termino' }).click();
+    await screen.getByRole('button', { name: 'Metti in pausa' }).click();
+    await leaving.getByRole('button', { name: 'Rispondo “Non lo so” e metto in pausa' }).click();
     await expect.poll(async () => (await snapshot()).focus.activeSessionId, { timeout: 30_000 }).toBeNull();
     const answered = await client.getExercise(projectId, exerciseId);
     expect(answered).toMatchObject({ answer: { kind: 'dont_know' } });
@@ -112,11 +112,11 @@ test('«Termina sessione» dal menu ⋯ chiede la scelta sull’esercizio aperto
     expect(await endedFacts()).toHaveLength(1);
 
     const card = screen.getByTestId('session-closure');
-    await expect(card.getByRole('heading', { name: 'Sessione su Join terminata' })).toBeFocused();
+    await expect(card.getByRole('heading', { name: 'Sessione su Join in pausa' })).toBeFocused();
     await expect(card.getByText('Spiegare le join esterne', { exact: false })).toBeVisible();
     await expect(card.getByRole('listitem').filter({ hasText: question }).first()).toBeVisible();
     await expect(card.getByText('Le ritrovi la prossima volta, nella conversazione di questo nodo.')).toBeVisible();
-    await expect(card.getByText('Nessuna review pianificata per ora.')).toBeVisible();
+    await expect(card.getByText('Nessun ripasso pianificato per ora.')).toBeVisible();
     await expect(card).not.toContainText(/punteggio|punti|%|voto/i);
     await expect(card.getByRole('button', { name: 'Torna al progetto' })).toBeVisible();
     await card.getByRole('button', { name: 'Oggi' }).click();

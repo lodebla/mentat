@@ -79,7 +79,7 @@ test('«Impara Mentat» creates the project on the installed commit with one act
     }, { timeout: 60_000 }).toBe('completed');
     // The created project is the one shown: its header carries title, status and the «follows the installed version» note.
     const [created] = await session.client.listProjects();
-    await expect(page.getByTestId(`project-workspace-${created!.projectId}`).locator('header.project-head').filter({ hasText: 'Segue la versione installata' })).toContainText(/Impara Mentat\s*Da preparare/);
+    await expect(page.getByTestId(`project-workspace-${created!.projectId}`).locator('header.project-head').filter({ hasText: 'Segue la versione installata' })).toContainText(/Impara Mentat\s*In preparazione/);
   } finally { await session.environment.close(); }
 });
 
@@ -97,7 +97,7 @@ test('a build without a commit asks for URL and reference, proposing the version
     }, { timeout: 60_000 }).toBe('completed');
     const [summary] = await session.client.listProjects();
     await expect(session.client.getProject(summary!.projectId)).resolves.toMatchObject({ repositorySource: { ref: 'refs/tags/v1.2.3', snapshot: { commit } } });
-    await expect(page.getByTestId(`project-workspace-${summary!.projectId}`).locator('header.project-head').filter({ hasText: 'Segue la versione installata' })).toContainText(/Impara Mentat\s*Da preparare/);
+    await expect(page.getByTestId(`project-workspace-${summary!.projectId}`).locator('header.project-head').filter({ hasText: 'Segue la versione installata' })).toContainText(/Impara Mentat\s*In preparazione/);
   } finally { await session.environment.close(); }
 });
 

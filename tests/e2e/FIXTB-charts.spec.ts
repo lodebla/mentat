@@ -108,7 +108,7 @@ test('saves a change that is still waiting for its delay when the learner leaves
     await page.keyboard.press('ArrowLeft');
     await expect(slider).toHaveValue('4');
     expect(saves).toEqual([]);
-    await page.getByRole('button', { name: 'Percorso', exact: true }).click();
+    await page.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await expect.poll(() => saves.length).toBe(1);
     expect(saves[0]).toContain('"carico":4');
     await expect.poll(() => savedValue(page)).toBe(4);

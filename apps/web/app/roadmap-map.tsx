@@ -26,7 +26,7 @@ import { openNavigation } from './app-shell';
 const STUDY_SECTIONS: readonly { readonly tab: WorkspaceTab; readonly label: string; readonly icon: IconName }[] = [
   { tab: 'ripasso', label: 'Ripasso', icon: 'repeat' },
   { tab: 'progressi', label: 'Progressi', icon: 'chart' },
-  { tab: 'obiettivi', label: 'Obiettivi', icon: 'target' },
+  { tab: 'obiettivi', label: 'Competenze', icon: 'target' },
   { tab: 'repository', label: 'Repository', icon: 'branch' },
   { tab: 'sessioni', label: 'Sessioni', icon: 'clock' },
 ];
@@ -42,7 +42,7 @@ function subscribeWideWindow(notify: () => void): () => void {
 }
 
 type Proposal = NonNullable<NonNullable<ProjectSnapshot['roadmap']>['proposal']>;
-export type NodeState = { progress: 'non iniziato' | 'in corso' | 'appreso'; availability: 'disponibile' | 'non ancora raccomandato' | 'consigliabile con riserva' | 'aperto con riserva'; mastery: 'non disponibile' | 'da riconfermare' | 'consolidata'; memory: 'non disponibile' | 'da ripassare' | 'consolidata'; recommended: boolean; learnedTargets: number; totalTargets: number };
+export type NodeState = { progress: 'da iniziare' | 'in corso' | 'appreso'; availability: 'disponibile' | 'più avanti' | 'con riserva'; mastery: 'non disponibile' | 'da riconfermare' | 'consolidata'; memory: 'non disponibile' | 'da ripassare' | 'consolidata'; recommended: boolean; learnedTargets: number; totalTargets: number };
 
 export function describeMapState(state: NodeState): string {
   return `Progresso storico: ${state.progress}, ${state.learnedTargets} di ${state.totalTargets} obiettivi appresi. Disponibilità: ${state.availability}. Padronanza corrente: ${state.mastery}. Memoria: ${state.memory}. ${state.recommended ? 'Consigliato.' : 'Non consigliato.'}`;
@@ -66,9 +66,9 @@ type NodeProjection = NonNullable<ProjectSnapshot['focus']>['availability'][numb
 /** The state shown for a node, from the learning projection the backend calculated: the UI repeats no rule of its own. */
 export function nodeState(projection: NodeProjection | undefined, totalTargets: number): NodeState {
   return {
-    progress: projection?.progress === 'learned' ? 'appreso' : projection?.progress === 'learning' ? 'in corso' : 'non iniziato',
-    availability: projection?.availability === 'available' ? 'disponibile' : projection?.availability === 'available_relaxed'
-      ? projection.isOpen ? 'aperto con riserva' : 'consigliabile con riserva' : 'non ancora raccomandato',
+    progress: projection?.progress === 'learned' ? 'appreso' : projection?.progress === 'learning' ? 'in corso' : 'da iniziare',
+    // A node open with reserve and one advisable with reserve read the same: «con riserva»; the reasons are in the node's detail.
+    availability: projection?.availability === 'available' ? 'disponibile' : projection?.availability === 'available_relaxed' ? 'con riserva' : 'più avanti',
     mastery: (projection?.reconfirmTargetIds.length ?? 0) > 0 ? 'da riconfermare' : 'non disponibile', memory: 'non disponibile',
     // «Consigliato» is the engine's recommendation (standard or with reserve) of a node still to learn: the same nodes «Prossimo nodo» lists.
     recommended: Boolean(projection?.recommendation) && projection?.progress !== 'learned',
@@ -84,7 +84,7 @@ export function archivedTargetStatement(proposal: Pick<Proposal, 'targets' | 'ar
 
 /** The tone of each availability: the same colour on the node's dot, in the node list and in the legend. */
 export const AVAILABILITY_TONE: Record<NodeState['availability'], Tone> = {
-  disponibile: 'success', 'consigliabile con riserva': 'warning', 'aperto con riserva': 'info', 'non ancora raccomandato': 'neutral',
+  disponibile: 'success', 'con riserva': 'warning', 'più avanti': 'neutral',
 };
 
 const stateTone = (value: string): Tone | undefined => value === 'consolidata' ? 'success' : value === 'da riconfermare' || value === 'da ripassare' ? 'warning' : undefined;
@@ -142,7 +142,7 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
     if (node) { element.scrollLeft = (node.row * 230 + 100) * scale - element.clientWidth / 2; element.scrollTop = (node.level * 240 + 90) * scale - element.clientHeight / 2; }
   }, [graph, selected, scale]);
   const positions = new Map(graph.nodes.map((node) => [node.id, { x: node.row * 230 + 110, y: node.level * 240 + 100 }]));
-  return <section className={compact ? 'roadmap-graph roadmap-graph-compact' : 'roadmap-graph'} aria-label={compact ? 'Mappa ridotta' : 'Mappa del percorso'}>
+  return <section className={compact ? 'roadmap-graph roadmap-graph-compact' : 'roadmap-graph'} aria-label={compact ? 'Mappa ridotta' : 'Mappa della roadmap'}>
     <div className="roadmap-graph-bar">
       {!compact && <label className="roadmap-hidden-toggle"><input type="checkbox" className="switch" data-testid="roadmap-show-hidden-edges" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} /> Mostra archi nascosti</label>}
       {!compact && <div className="roadmap-zoom" role="group" aria-label="Zoom della mappa">
@@ -278,7 +278,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   }, [lastLearnerSeq, nextStatus]);
   const nextCommand = useRef<NextNodeRequest>(undefined);
   const inNextChoice = view === 'next' || (origin === 'next' && (view === 'map' || (view === 'detail' && detailBack === 'map')));
-  // T19: «Termina sessione». The command is sent again with the same commandId while its answer is unknown; the card comes from the
+  // T19: «Metti in pausa». The command is sent again with the same commandId while its answer is unknown; the card comes from the
   // stream (`session_ended`), so every tab showing the session turns into the same card.
   const endCommand = useRef<EndSessionRequest>(undefined);
   const [leaveToEnd, setLeaveToEnd] = useState<string>();
@@ -480,7 +480,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
       await client.endSession(snapshot.projectId, command);
       if (endCommand.current !== command) return;
       endCommand.current = undefined;
-      setNextStatus({ busy: false, message: 'Sessione terminata.' });
+      setNextStatus({ busy: false, message: 'Sessione in pausa.' });
     } catch (error) {
       if (endCommand.current !== command) return;
       if (error instanceof MentatApiError && error.status < 500) endCommand.current = undefined;
@@ -492,8 +492,8 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         setLeaveToEnd(conflict.factId);
         setNextStatus({ busy: false, message: '' });
       } else if (conflict?.conflictType === 'session_not_active') {
-        setNextStatus({ busy: false, message: 'Questa sessione non è più attiva: è stata terminata o lasciata in un’altra scheda.' });
-      } else setNextStatus({ busy: false, message: 'Non è stato possibile terminare la sessione. Riprova.' });
+        setNextStatus({ busy: false, message: 'Questa sessione non è più attiva: è stata messa in pausa o lasciata in un’altra scheda.' });
+      } else setNextStatus({ busy: false, message: 'Non è stato possibile mettere in pausa la sessione. Riprova.' });
     }
   }
   async function requestNext(confirmed?: NextChoice) {
@@ -533,7 +533,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
       const plan = await client.getReviewPlan();
       const proposed = plan.projects.find((project) => project.status === 'proposed');
       if (!proposed) {
-        setNextStatus({ busy: false, message: 'Il piano di oggi non propone più review da iniziare.' });
+        setNextStatus({ busy: false, message: 'Il piano di oggi non propone più ripassi da iniziare.' });
         return;
       }
       setNextStatus({ busy: false, message: '' });
@@ -581,12 +581,12 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
       onDontKnow={() => { const confirmed = leaveToChoose; setLeaveToChoose(undefined); void requestNext(confirmed); }} />}
     {view === 'project' && <div className="roadmap-entry">
       <div className="roadmap-entry-bar">
-        {/* The overview above carries the one primary action («Studia ora» / «Continua lo studio»): these are the quieter ways in. */}
+        {/* The overview above carries the one primary action («Studia ora» / «Riprendi»): these are the quieter ways in. */}
         <button type="button" data-testid={`roadmap-open-conversation-${snapshot.projectId}`} onClick={() => setView('study')}><Icon name="chat" />Apri conversazione</button>
         <button type="button" data-testid={`roadmap-open-map-${snapshot.projectId}`} onClick={() => openMap('project')}><Icon name="map" />Apri mappa</button>
-        {snapshot.roadmapPatch && <button type="button" className="roadmap-patch-open" data-testid={`roadmap-open-patch-${snapshot.projectId}`} onClick={() => { chooseSide(true); setView('study'); }}><Icon name="bell" />Patch in attesa — apri la proposta {snapshot.roadmapPatch.version}</button>}
+        {snapshot.roadmapPatch && <button type="button" className="roadmap-patch-open" data-testid={`roadmap-open-patch-${snapshot.projectId}`} onClick={() => { chooseSide(true); setView('study'); }}><Icon name="bell" />Modifica della roadmap in attesa — apri la proposta {snapshot.roadmapPatch.version}</button>}
       </div>
-      <ul className="roadmap-node-list" aria-label="Nodi del percorso">{proposal.concepts.map((item) => {
+      <ul className="roadmap-node-list" aria-label="Nodi della roadmap">{proposal.concepts.map((item) => {
         const state = states[item.id]!;
         const mark = marks[item.id];
         return <li key={item.id}><button type="button" className="roadmap-node-row" data-availability={state.availability} data-testid={`roadmap-node-detail-${snapshot.projectId}-${item.id}`}
@@ -602,7 +602,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         </button></li>;
       })}</ul>
       {resumable.length > 0 && <section className="roadmap-entry-section" aria-label="Valutazioni da riprendere" data-testid="evaluations-to-resume"><h3>{resumable.length} {resumable.length === 1 ? 'valutazione' : 'valutazioni'} da riprendere</h3>{resumeList(resumable, 'project')}</section>}
-      {(snapshot.roadmap?.proposal?.archivedConcepts?.length ?? 0) > 0 && <section className="roadmap-entry-section roadmap-archived" aria-label="Archiviati"><h3>Archiviati</h3><p className="muted">Nodi tolti dal percorso attivo: restano consultabili con i loro obiettivi e le prove già fatte, ma non entrano nelle nuove attività.</p><ul className="list-rows">{snapshot.roadmap!.proposal!.archivedConcepts!.map((entry) => <li key={entry.concept.id}><div className="row-main"><span className="row-title"><strong>{entry.concept.title}</strong> <span className="row-meta">(archiviato il {new Date(entry.archivedAt).toLocaleDateString('it-IT')})</span></span><ul className="roadmap-archived-targets">{entry.targetIds.map((targetId) => {
+      {(snapshot.roadmap?.proposal?.archivedConcepts?.length ?? 0) > 0 && <section className="roadmap-entry-section roadmap-archived" aria-label="Archiviati"><h3>Archiviati</h3><p className="muted">Nodi tolti dalla roadmap attiva: restano consultabili con i loro obiettivi e le prove già fatte, ma non entrano nelle nuove attività.</p><ul className="list-rows">{snapshot.roadmap!.proposal!.archivedConcepts!.map((entry) => <li key={entry.concept.id}><div className="row-main"><span className="row-title"><strong>{entry.concept.title}</strong> <span className="row-meta">(archiviato il {new Date(entry.archivedAt).toLocaleDateString('it-IT')})</span></span><ul className="roadmap-archived-targets">{entry.targetIds.map((targetId) => {
         // Outcomes of archived nodes stay consultable and contestable through the same panel; no new activity starts here.
         const trials = (snapshot.exercises ?? []).filter((exercise) => exercise.targetId === targetId && exercise.phase === 'evaluated');
         return <li key={targetId}>{archivedTargetStatement(snapshot.roadmap!.proposal!, targetId)}: {trials.length === 1 ? '1 prova valutata' : `${trials.length} prove valutate`}{trials.length > 0 && <ul>{trials.map((exercise) => <li key={exercise.exerciseId}>
@@ -610,7 +610,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         </li>)}</ul>}</li>;
       })}</ul></div></li>)}</ul></section>}
     </div>}
-    {view !== 'project' && <dialog ref={dialog} className="roadmap-screen" aria-label="Vista del percorso" data-view={view}
+    {view !== 'project' && <dialog ref={dialog} className="roadmap-screen" aria-label="Vista della roadmap" data-view={view}
       onKeyDown={(event) => {
         // Escape goes one step back, as it did when this view was a modal: first out of what is open over the conversation.
         if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -628,7 +628,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
           <div className="roadmap-screen-bar">{backButton(`roadmap-resume-back-${snapshot.projectId}`, () => setView(resuming?.back ?? 'project'))}<h2>{resuming?.archived ? 'Esito di un nodo archiviato' : graded ? 'Esito della prova' : 'Valutazione da riprendere'}</h2>
             {toStudy && <button type="button" className="primary roadmap-screen-bar-action" data-testid={`roadmap-resume-study-${snapshot.projectId}`} disabled={choice.busy} aria-busy={choice.busy} onClick={() => {
               if (toStudy === active) { setView('study'); return; }
-              pickNode(toStudy, states[toStudy]!.availability === 'non ancora raccomandato' ? 'learner_request' : 'recommendation');
+              pickNode(toStudy, states[toStudy]!.availability === 'più avanti' ? 'learner_request' : 'recommendation');
             }}><Icon name="chat" />Torna alla conversazione</button>}</div>
           {resumed
             ? <ExercisePanel key={resumed.exerciseId} exercise={resumed} client={client} showQuestion providerBusy={providerBusyNotice(provisionals, 'workId' in resumed ? resumed.workId : undefined)} />
@@ -651,7 +651,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
           </div>
           {/* The sections of the project, one command each: a row on a wide window, a list under «Sezioni» on a phone. */}
           <nav id={sectionsId} className="session-sections" aria-label="Sezioni del progetto" data-open={sectionsOpen || undefined}>
-            <button type="button" data-testid={`study-back-${snapshot.projectId}`} onClick={fromHead(leaveStudy)}><Icon name="map" />Percorso</button>
+            <button type="button" data-testid={`study-back-${snapshot.projectId}`} onClick={fromHead(leaveStudy)}><Icon name="map" />Roadmap</button>
             <button type="button" data-testid={`study-open-map-${snapshot.projectId}`} onClick={fromHead(() => openMap('study'))}><Icon name="external" />Mappa</button>
             <button type="button" data-testid={`study-side-toggle-${snapshot.projectId}`} aria-pressed={sideShown} onClick={() => { setSectionsOpen(false); chooseSide(!sideShown); }}><Icon name="bolt" />Esercizi</button>
             {STUDY_SECTIONS.map((section) => <button key={section.tab} type="button" data-testid={`study-section-${section.tab}-${snapshot.projectId}`} onClick={fromHead(() => openWorkspace(snapshot.projectId, section.tab))}><Icon name={section.icon} />{section.label}</button>)}
@@ -671,10 +671,10 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
                 setView('project');
                 onReview({ projectId: snapshot.projectId, plan });
               }} />}
-              {!sideShown && snapshot.roadmapPatch && snapshot.roadmapPatch.status !== 'applied' && <section className="thread-card" data-level="proposal" aria-label="Modifica del percorso in attesa" data-testid="study-patch-card">
+              {!sideShown && snapshot.roadmapPatch && snapshot.roadmapPatch.status !== 'applied' && <section className="thread-card" data-level="proposal" aria-label="Modifica della roadmap in attesa" data-testid="study-patch-card">
                 <span className="thread-card-icon" aria-hidden="true"><Icon name="bell" /></span>
                 <div className="thread-card-body">
-                  <p className="thread-card-title">Modifica del percorso: proposta {snapshot.roadmapPatch.version}</p>
+                  <p className="thread-card-title">Modifica della roadmap (proposta {snapshot.roadmapPatch.version})</p>
                   <p className="thread-card-text">{snapshot.roadmapPatch.status === 'proposed' ? 'Da confermare: nulla cambia finché non la confermi.' : snapshot.roadmapPatch.status === 'pending' ? 'In preparazione.' : 'Non riuscita: puoi chiederne un’altra.'}</p>
                 </div>
                 <button type="button" data-testid={`study-patch-open-${snapshot.projectId}`} onClick={() => chooseSide(true)}>Apri la proposta</button>
@@ -682,10 +682,10 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
               {!away && snapshot.pretest && (snapshot.pretest.status === 'offered' || snapshot.pretest.status === 'running' || (snapshot.pretest.status === 'concluded' && !active)) && <PretestPanel snapshot={snapshot} provisionals={provisionals} client={client} onReload={onReload}
                 onChoose={(nodeId, access, _startHere, onConfirmation) => onChoose(nodeId, access, undefined, onConfirmation)} />}
               {nextStep && <section className="next-step" aria-label="Passo proposto">
-                <p role="status">{nextStep.kind === 'review' ? 'Hai review in scadenza nel budget di oggi.'
+                <p role="status">{nextStep.kind === 'review' ? 'Hai ripassi in scadenza nel tempo di oggi.'
                   : nextStep.kind === 'optional_recap' ? 'Se vuoi, puoi chiedere al Tutor un breve ripasso prima di proseguire.'
                   : nextStep.kind === 'choose_node' ? 'Scegli su quale nodo proseguire.' : 'Puoi continuare con un nodo consigliato.'}</p>
-                {nextStep.kind === 'review' && <button type="button" className="primary" data-testid={`study-show-review-${snapshot.projectId}`} disabled={nextStatus.busy} aria-busy={nextStatus.busy} onClick={() => void showReview()}><Icon name="repeat" />Vedi le review di oggi</button>}
+                {nextStep.kind === 'review' && <button type="button" className="primary" data-testid={`study-show-review-${snapshot.projectId}`} disabled={nextStatus.busy} aria-busy={nextStatus.busy} onClick={() => void showReview()}><Icon name="repeat" />Vedi i ripassi di oggi</button>}
                 {(nextStep.kind === 'recommended_nodes' || nextStep.kind === 'choose_node') && <button type="button" className="primary" data-testid={`study-choose-node-${snapshot.projectId}`} disabled={nextStatus.busy} aria-busy={nextStatus.busy} onClick={() => void requestNext()}><Icon name="arrowRight" />Scegli un nodo</button>}
               </section>}
             </>} />
@@ -713,8 +713,8 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         <p role="status">{choice.busy ? 'Cambio del nodo in corso…' : choice.message}</p>
       </section>}
       {view === 'map' && <div className="roadmap-screen-page">
-        <div className="roadmap-screen-bar">{backButton(`roadmap-map-back-${snapshot.projectId}`, () => setView(origin))}<h2>Mappa del percorso</h2></div>
-        {preview && <Callout tone="warning">Anteprima della patch: le modifiche non sono applicate alla roadmap.</Callout>}
+        <div className="roadmap-screen-bar">{backButton(`roadmap-map-back-${snapshot.projectId}`, () => setView(origin))}<h2>Mappa della roadmap</h2></div>
+        {preview && <Callout tone="warning">Anteprima della modifica: le modifiche non sono applicate alla roadmap.</Callout>}
         <div className="roadmap-map-layout">
           <Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); setDetailBack('map'); setView('detail'); }} states={states} changes={changes} outcomes={marks} />
           <section className="roadmap-legend"><h3>Legenda</h3>
@@ -724,13 +724,13 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
               <li><span className="node-tag" data-tone="info">esiti</span> esiti da vedere</li>
               <li><svg className="roadmap-legend-edge" aria-hidden="true" width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" stroke="currentColor" strokeWidth="1.25" strokeDasharray="5 4" /></svg> arco nascosto</li>
             </ul>
-            <Disclosure summary="Come leggere la mappa"><p>Il pallino colorato e il bordo indicano la disponibilità; il testo distingue progresso storico e stato attuale. L’etichetta «Consigliato» segnala il nodo consigliato. Le linee tratteggiate sono archi nascosti. L’etichetta «esiti da vedere» segnala valutazioni concluse su una sessione sospesa: le trovi riprendendo il nodo.</p></Disclosure>
+            <Disclosure summary="Come leggere la mappa"><p>Il pallino colorato e il bordo indicano la disponibilità; il testo distingue progresso storico e stato attuale. L’etichetta «Consigliato» segnala il nodo consigliato. Le linee tratteggiate sono archi nascosti. L’etichetta «esiti da vedere» segnala valutazioni concluse su una sessione in pausa: le trovi riprendendo il nodo.</p></Disclosure>
           </section>
         </div>
       </div>}
       {view === 'detail' && <div className="roadmap-screen-page roadmap-detail-page">
         <div className="roadmap-screen-bar">{backButton(`roadmap-detail-back-${snapshot.projectId}`, () => setView(detailBack))}<h2>Dettaglio del nodo</h2></div>
-        {preview && <Callout tone="warning">Anteprima della patch: le modifiche non sono applicate alla roadmap.</Callout>}
+        {preview && <Callout tone="warning">Anteprima della modifica: le modifiche non sono applicate alla roadmap.</Callout>}
         {node && <div className="node-detail">
           <section className="node-detail-head" data-availability={states[node.id]?.availability}>
             <div className="node-detail-title">
@@ -749,8 +749,8 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
             {activeNode && <div className="node-detail-cta">
               <button type="button" className="primary large" data-testid={`study-node-${node.id}`} disabled={choice.busy} aria-busy={choice.busy && verifying === undefined} onClick={() => {
                 if (node.id === active) { if (inNextChoice) leaveNextChoice(); else setView('study'); return; }
-                pickNode(node.id, states[node.id]!.availability === 'non ancora raccomandato' ? 'learner_request' : 'recommendation');
-              }}><Icon name={states[node.id]!.availability === 'non ancora raccomandato' ? 'arrowRight' : 'book'} />{states[node.id]!.availability === 'non ancora raccomandato' ? 'Prosegui comunque' : 'Studia questo nodo'}</button>
+                pickNode(node.id, states[node.id]!.availability === 'più avanti' ? 'learner_request' : 'recommendation');
+              }}><Icon name={states[node.id]!.availability === 'più avanti' ? 'arrowRight' : 'book'} />{states[node.id]!.availability === 'più avanti' ? 'Prosegui comunque' : 'Studia questo nodo'}</button>
               <p role="status" aria-live="polite">{choice.busy ? 'Cambio del nodo in corso…' : choice.message}</p>
             </div>}
           </section>
@@ -766,7 +766,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
                 const prerequisite = snapshot.focus.availability.find((item) => item.conceptId === node.id)?.prerequisites.find((item) => item.conceptId === id);
                 return <li key={id}><div className="row-main"><span className="row-title">{displayed.concepts.find((item) => item.id === id)?.title ?? id}</span>{prerequisite && <>
                   <progress max={Math.max(1, prerequisite.requiredLearnedTargetCount)} value={Math.min(prerequisite.learnedTargetCount, prerequisite.requiredLearnedTargetCount)} aria-hidden="true" />
-                  <p className="row-meta">{prerequisite.targetCount} target totali; {prerequisite.attemptedTargetCount} distinti affrontati; {prerequisite.learnedTargetCount} appresi; soglia richiesta: {prerequisite.requiredLearnedTargetCount}.{prerequisite.pretestClassification && ` Pretest: ${prerequisite.pretestClassification}.`}</p>
+                  <p className="row-meta">{prerequisite.targetCount} obiettivi totali; {prerequisite.attemptedTargetCount} distinti affrontati; {prerequisite.learnedTargetCount} appresi; soglia richiesta: {prerequisite.requiredLearnedTargetCount}.{prerequisite.pretestClassification && ` Pretest: ${prerequisite.pretestClassification}.`}</p>
                 </>}</div></li>;
               })}</ul> : <p className="muted">Nessun prerequisito.</p>}
             </section>

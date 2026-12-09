@@ -12,7 +12,7 @@ The owner and a few people close to them (family, friends), each with their own 
 
 ## Product Purpose
 
-Mentat is a persistent learning environment. A learner starts a project on a topic, states what they expect to know and to be able to do, and Mentat builds a roadmap of concepts, tutors each concept in conversation, prepares exercises, schedules reviews and reports progress. Success is that the learner returns day after day and knows what to do next without thinking about the tool.
+Mentat is a persistent learning environment. A learner starts a project on a topic, states what they expect to know and to be able to do, and Mentat builds a roadmap of nodes, tutors each node in conversation, prepares exercises, schedules reviews and reports progress. Success is that the learner returns day after day and knows what to do next without thinking about the tool.
 
 ## Positioning
 
@@ -31,6 +31,21 @@ Learning state is durable and owned: every project keeps its roadmap, conversati
 - Stack: Next.js app router with React 19, one global stylesheet; strict CSP with per-request nonces.
 - End-to-end tests address the interface by accessible role, label and `data-testid`; redesigns must keep names, roles and test ids unique and intact.
 - No external font or asset hosts at runtime (CSP and LAN use).
+
+## Vocabulary
+
+One thing, one Italian word, everywhere the learner reads it (labels, messages, accessible names, e-mails, exports). Code identifiers, routes, test ids and API fields keep their English names.
+
+- The project plan is the «Roadmap»; «Mappa» is only its graph view. Never «Percorso».
+- A unit of the roadmap is a «nodo» (masculine): «2 di 5 nodi appresi». Never «concetto» or «tappa».
+- The project-level goals the learner confirms at the start are the «Competenze».
+- A node's objectives are its «Obiettivi»: «0 di 3 obiettivi appresi».
+- Scheduled review is «Ripasso»: «Ripasso · System Design · 4 nodi». Never «review».
+- Leaving a session is «Metti in pausa»; the session is then «In pausa». Returning to it is always «Riprendi».
+- A project not ready yet has one badge, «In preparazione»; its step is said apart: «Competenze: da confermare», «Roadmap: in creazione», «Roadmap: da approvare». A proposed roadmap is a «Roadmap da approvare».
+- Node availability: «Consigliato», «Disponibile», «Più avanti», «Con riserva». Node progress: «Da iniziare», «In corso», «Appreso». A count never carries a percentage beside it.
+- A change to an approved roadmap is a «Modifica della roadmap» («proposta N»); the word «patch» never reaches the learner.
+- «Pretest» stays «Pretest».
 
 ## Brand Commitments
 

@@ -7,18 +7,18 @@ import { ProgressComparisonPanel } from './progress-comparison';
 import { Badge, Card, Disclosure, Spinner, type Tone } from './ui';
 
 const measureNames: Record<string, string> = {
-  learned_targets: 'Target appresi per la prima volta',
-  learned_concepts: 'Concetti appresi per la prima volta',
+  learned_targets: 'Obiettivi appresi per la prima volta',
+  learned_concepts: 'Nodi appresi per la prima volta',
   reconfirmations: 'Riconferme su revisioni nuove',
   observed_recall: 'Ricordo osservato',
 };
-const masteryWords = { mastered: 'padroneggiato', to_reconfirm: 'da riconfermare', learning: 'in corso', unseen: 'non iniziato' } as const;
+const masteryWords = { mastered: 'padroneggiato', to_reconfirm: 'da riconfermare', learning: 'in corso', unseen: 'da iniziare' } as const;
 const masteryTones: Record<keyof typeof masteryWords, Tone> = { mastered: 'success', to_reconfirm: 'warning', learning: 'info', unseen: 'neutral' };
 /** The parts of a measure in words: first-time learning along the path apart from knowledge already demonstrated (pretest or test-out). */
 const breakdownWords: Record<string, (breakdown: Readonly<Record<string, number>>) => string> = {
-  learned_targets: (breakdown) => `Di cui ${breakdown.path} nel percorso e ${breakdown.demonstrated} già dimostrati (pretest o test-out); in totale ${breakdown.total} alla fine del periodo.`,
+  learned_targets: (breakdown) => `Di cui ${breakdown.path} lungo la roadmap e ${breakdown.demonstrated} già dimostrati (pretest o test-out); in totale ${breakdown.total} alla fine del periodo.`,
   learned_concepts: (breakdown) => `In totale ${breakdown.total} alla fine del periodo.`,
-  observed_recall: (breakdown) => `Richiami non riusciti: ${breakdown.failed}. Target non ancora appresi con un richiamo, fuori dal conteggio: ${breakdown.notLearned}.`,
+  observed_recall: (breakdown) => `Richiami non riusciti: ${breakdown.failed}. Obiettivi non ancora appresi con un richiamo, fuori dal conteggio: ${breakdown.notLearned}.`,
 };
 
 /** The element id of a section or row of the reading, for the in-page index and the stat tiles: scoped to the project, never in the URL hash. */
@@ -196,8 +196,8 @@ function VelocitySection({ velocity, presentation, uncounted, anchor }: { veloci
       <div className="reading-grid">
         <div>
           <p className="reading-caption">Ancora in corso</p>
-          <ul className="reading-list reading-scroll" aria-label="Target in corso">
-            {inProgress.length === 0 && <li>Nessun target in corso.</li>}
+          <ul className="reading-list reading-scroll" aria-label="Obiettivi in corso">
+            {inProgress.length === 0 && <li>Nessun obiettivo in corso.</li>}
             {inProgress.map((entry) => <li key={entry.targetId}>{inProgressWords(entry)}</li>)}
           </ul>
         </div>
@@ -206,18 +206,18 @@ function VelocitySection({ velocity, presentation, uncounted, anchor }: { veloci
           {velocity.weeks.length < 2 ? <p className="chart-note">{WEEKS_NOTE}</p> : (() => {
             const recent = velocity.weeks.slice(-12);
             return (
-              <ColumnsChart label={`Target appresi per la prima volta, ultime ${recent.length} settimane: ${recent.map((week) => `settimana dal ${day(`${week.weekStart}T00:00:00.000Z`)}, ${week.learnedTargets}`).join('; ')}.`}
+              <ColumnsChart label={`Obiettivi appresi per la prima volta, ultime ${recent.length} settimane: ${recent.map((week) => `settimana dal ${day(`${week.weekStart}T00:00:00.000Z`)}, ${week.learnedTargets}`).join('; ')}.`}
                 columns={recent.map((week) => ({ key: week.weekStart, value: week.learnedTargets, display: String(week.learnedTargets), caption: shortDay(week.weekStart) }))} />
             );
           })()}
           {presentation === 'words' ? (
             <ul className="reading-list reading-weeks reading-scroll" aria-label="Apprendimenti per settimana">
-              {velocity.weeks.map((week) => <li key={week.weekStart}>Settimana dal {day(`${week.weekStart}T00:00:00.000Z`)}: {week.learnedTargets} target e {week.learnedConcepts} concetti appresi per la prima volta.</li>)}
+              {velocity.weeks.map((week) => <li key={week.weekStart}>Settimana dal {day(`${week.weekStart}T00:00:00.000Z`)}: {week.learnedTargets} obiettivi e {week.learnedConcepts} nodi appresi per la prima volta.</li>)}
             </ul>
           ) : (
             <div className="table-scroll reading-scroll">
               <table aria-label="Apprendimenti per settimana">
-                <thead><tr><th scope="col">Settimana dal</th><th scope="col">Target appresi</th><th scope="col">Concetti appresi</th></tr></thead>
+                <thead><tr><th scope="col">Settimana dal</th><th scope="col">Obiettivi appresi</th><th scope="col">Nodi appresi</th></tr></thead>
                 <tbody>{velocity.weeks.map((week) => <tr key={week.weekStart}><th scope="row">{day(`${week.weekStart}T00:00:00.000Z`)}</th><td>{week.learnedTargets}</td><td>{week.learnedConcepts}</td></tr>)}</tbody>
               </table>
             </div>
@@ -226,7 +226,7 @@ function VelocitySection({ velocity, presentation, uncounted, anchor }: { veloci
       </div>
       <div>
         <p className="reading-caption">Prime milestone raggiunte</p>
-        <ul className="reading-list reading-scroll" aria-label="Target appresi per la prima volta">
+        <ul className="reading-list reading-scroll" aria-label="Obiettivi appresi per la prima volta">
           {milestoneLines(completed, uncounted).map((line) => <li key={line}>{line}</li>)}
         </ul>
       </div>
@@ -248,8 +248,8 @@ type Reviews = NonNullable<PersonalProgressReading['reviews']>;
 type ReviewMeasure = Reviews['adherence'];
 const reviewMeasureNames: Record<string, string> = { review_adherence: 'Adesione alle sessioni', review_coverage: 'Copertura del bisogno reale' };
 const notAssessableWords: Record<string, string> = {
-  review_adherence: 'nel periodo nessuna review proposta è già osservabile',
-  review_coverage: 'nel periodo nessun target è scaduto o da riconfermare',
+  review_adherence: 'nel periodo nessun ripasso proposto è già osservabile',
+  review_coverage: 'nel periodo nessun obiettivo è scaduto o da riconfermare',
 };
 /** A description inside a sentence: only its first letter lowered, so «FSRS» stays as it is. */
 const clause = (text: string) => text.replace(/\.$/, '').replace(/^./, (first) => first.toLowerCase());
@@ -272,13 +272,13 @@ function reviewMeasureWords(measure: ReviewMeasure): { readonly headline: string
 function planDayWords(entry: Reviews['days'][number]): string {
   const evaluating = entry.evaluatingTargetIds.length > 0 ? `, ${entry.evaluatingTargetIds.length} ancora in valutazione` : '';
   const open = entry.notYetObservableTargetIds.length > 0 ? `, ${entry.notYetObservableTargetIds.length} ancora da fare oggi (non ancora osservabili)` : '';
-  return `Giorno ${day(`${entry.planDay}T00:00:00.000Z`)}, piano versione ${entry.planVersion}: ${counted(entry.proposedTargetIds.length, 'review proposta', 'review proposte')}, `
-    + `${counted(entry.completedTargetIds.length, 'completata', 'completate')}, ${counted(entry.notCompletedTargetIds.length, 'non completata', 'non completate')}${evaluating}${open}.`
-    + ` Proposte: ${entry.proposedTargetIds.join(', ')}; completate: ${entry.completedTargetIds.join(', ') || 'nessuna'}; non completate: ${entry.notCompletedTargetIds.join(', ') || 'nessuna'}.`;
+  return `Giorno ${day(`${entry.planDay}T00:00:00.000Z`)}, piano versione ${entry.planVersion}: ${counted(entry.proposedTargetIds.length, 'ripasso proposto', 'ripassi proposti')}, `
+    + `${counted(entry.completedTargetIds.length, 'completato', 'completati')}, ${counted(entry.notCompletedTargetIds.length, 'non completato', 'non completati')}${evaluating}${open}.`
+    + ` Proposti: ${entry.proposedTargetIds.join(', ')}; completati: ${entry.completedTargetIds.join(', ') || 'nessuno'}; non completati: ${entry.notCompletedTargetIds.join(', ') || 'nessuno'}.`;
 }
 const returnAnswers = { yes: 'sì', no: 'no', not_yet_observable: 'non ancora osservabile, la prima settimana non è finita', no_sessions: 'nessuna sessione ancora' } as const;
 const uncoveredWords = (coverage: Reviews['coverage']) => `Verificati: ${coverage.verifiedTargetIds.join(', ') || 'nessuno'}. Ancora scoperti (anche se verificati prima in questo periodo): ${coverage.notVerifiedTargetIds.join(', ') || 'nessuno'}.`;
-const REVIEWS_UNAVAILABLE = 'Adesione alle review, copertura del bisogno reale e ritorno non sono disponibili ora: il resto della lettura è completo.';
+const REVIEWS_UNAVAILABLE = 'Adesione ai ripassi, copertura del bisogno reale e ritorno non sono disponibili ora: il resto della lettura è completo.';
 
 /**
  * Return, historical daily plans: adherence and coverage are in the measures; here the days as they were planned (scrolling when long)
@@ -289,13 +289,13 @@ function ReviewsSection({ reviews, anchors }: { reviews: Reviews; anchors: { rea
   return (
     <div className="reading-grid reading-grid-wide">
       <div className="reading-block">
-        <h4 id={anchors.plan} tabIndex={-1}>Piano di review per giorno</h4>
-        <ul className="reading-list reading-scroll" aria-label="Piano di review per giorno">
-          {reviews.days.length === 0 && <li>Nessun piano di review nel periodo.</li>}
+        <h4 id={anchors.plan} tabIndex={-1}>Piano di ripasso per giorno</h4>
+        <ul className="reading-list reading-scroll" aria-label="Piano di ripasso per giorno">
+          {reviews.days.length === 0 && <li>Nessun piano di ripasso nel periodo.</li>}
           {reviews.days.map((entry) => <li key={entry.planDay} data-testid={`review-day-${entry.planDay}`}>{planDayWords(entry)}</li>)}
         </ul>
         <Disclosure summary="Come leggere i giorni">
-          <p>Ogni giorno resta com’era stato pianificato: una ripianificazione successiva non lo riscrive. Una review non completata non dice nulla sul ricordo, e la scadenza stimata da FSRS non è il piano.</p>
+          <p>Ogni giorno resta com’era stato pianificato: una ripianificazione successiva non lo riscrive. Un ripasso non completato non dice nulla sul ricordo, e la scadenza stimata da FSRS non è il piano.</p>
         </Disclosure>
       </div>
       <div className="reading-block">
@@ -342,7 +342,7 @@ function retentionWords(window: RetentionWindow, bounds: readonly number[]): { r
     : `non valutabile, né zero né superata: nel periodo non c’è alcun richiamo idoneo con un ritardo fra ${window.minDays} e ${window.maxDays} giorni.`;
   return {
     headline: `Ritenzione a circa ${window.days} giorni (ritardo fra ${window.minDays} e ${window.maxDays} giorni): ${result}`,
-    detail: ` Target osservati da meno di ${window.minDays} giorni, non ancora osservabili: ${window.notYetObservable}.`
+    detail: ` Obiettivi osservati da meno di ${window.minDays} giorni, non ancora osservabili: ${window.notYetObservable}.`
       + ` Fuori dal conteggio a questo ritardo: ${excludedWords(window)}.`
       + ` Numerosità: ${window.sampleSize}. ${definitionWords(window)}`,
   };
@@ -429,11 +429,11 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
                 chart={tile.ratio === null ? undefined : <RingChart ratio={tile.ratio} showPercent label={`${tile.label}: ${tile.value}.`} />}
                 link={{ href: `#${anchor(tile.target)}`, testId: `reading-stat-${tile.id}-${projectId}`, name: `${tile.label}: ${tile.value}`, onClick: jump }} />
             ))}
-            <KpiTile label="Velocità" value={String(learnedInWeeks)} detail={weeks.length === 1 ? 'target in 1 settimana' : `target in ${weeks.length} settimane`}
+            <KpiTile label="Velocità" value={String(learnedInWeeks)} detail={weeks.length === 1 ? 'obiettivi in 1 settimana' : `obiettivi in ${weeks.length} settimane`}
               caption={weeks.length < 2 ? WEEKS_NOTE : reading.velocity.firstMilestone.inProgress.length > 0 ? `${reading.velocity.firstMilestone.inProgress.length} ancora in corso` : undefined}
               chart={weeks.length < 2 ? undefined : <SparkChart values={weeks.slice(-12).map((week) => week.learnedTargets)}
-                label={`Target appresi per la prima volta per settimana: ${weeks.slice(-12).map((week) => week.learnedTargets).join(', ')}.`} />}
-              link={{ href: `#${anchor('velocita')}`, testId: `reading-stat-velocity-${projectId}`, name: `Velocità: ${learnedInWeeks} target appresi per la prima volta in ${weeks.length} settimane`, onClick: jump }} />
+                label={`Obiettivi appresi per la prima volta per settimana: ${weeks.slice(-12).map((week) => week.learnedTargets).join(', ')}.`} />}
+              link={{ href: `#${anchor('velocita')}`, testId: `reading-stat-velocity-${projectId}`, name: `Velocità: ${learnedInWeeks} obiettivi appresi per la prima volta in ${weeks.length} settimane`, onClick: jump }} />
           </div>
           {secondary.length > 0 && (
             <ul className="kpi-chips" aria-label="Altri indicatori in breve">
@@ -475,7 +475,7 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
             ) : (
               <div className="table-scroll">
                 <table aria-label="Misure">
-                  <thead><tr><th scope="col">Misura</th><th scope="col">Valore</th><th scope="col">Denominatore</th><th scope="col">Non misurati</th><th scope="col">Numerosità</th><th scope="col">Versione</th><th scope="col">Nel percorso</th><th scope="col">Già dimostrati</th></tr></thead>
+                  <thead><tr><th scope="col">Misura</th><th scope="col">Valore</th><th scope="col">Denominatore</th><th scope="col">Non misurati</th><th scope="col">Numerosità</th><th scope="col">Versione</th><th scope="col">Lungo la roadmap</th><th scope="col">Già dimostrati</th></tr></thead>
                   <tbody>
                     {reading.measures.map((measure) => (
                       <tr key={measure.id}>
@@ -506,7 +506,7 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
                 return (
                   <div className="chart-block">
                     <StackChart parts={counts.map(({ state, value }) => ({ value, tone: tones[state] }))}
-                      label={`Padronanza corrente su ${reading.currentMastery.length} target: ${counts.map(({ state, value }) => `${masteryWords[state]} ${value}`).join(', ')}.`} />
+                      label={`Padronanza corrente su ${reading.currentMastery.length} obiettivi: ${counts.map(({ state, value }) => `${masteryWords[state]} ${value}`).join(', ')}.`} />
                     <p className="chart-legend" aria-hidden="true">
                       {counts.filter(({ value }) => value > 0).map(({ state, value }) => <span key={state} data-tone={tones[state]}>{masteryWords[state]} {value}</span>)}
                     </p>
@@ -515,22 +515,22 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
               })()}
               <ul className="reading-list reading-scroll" aria-label="Padronanza corrente">
                 {reading.currentMastery.map((target) => (
-                  <li key={target.targetId}>Target {target.targetId}, revisione {target.revision}: <Badge tone={masteryTones[target.state]}>{masteryWords[target.state]}</Badge>.</li>
+                  <li key={target.targetId}>Obiettivo {target.targetId}, revisione {target.revision}: <Badge tone={masteryTones[target.state]}>{masteryWords[target.state]}</Badge>.</li>
                 ))}
               </ul>
             </div>
             <div className="reading-block">
               <h4 id={anchor('ricordo')} tabIndex={-1}>Ricordo osservato</h4>
-              <ul className="reading-list reading-scroll" aria-label="Ricordo osservato per concetto">
+              <ul className="reading-list reading-scroll" aria-label="Ricordo osservato per nodo">
                 {reading.observedRecall.byConcept.map((concept) => (
                   <li key={concept.conceptId}>
-                    <span className="reading-headline">Concetto {concept.conceptId}: {concept.verifiedTargets.length} target verificati su {concept.learnedTargets} appresi{concept.partial ? ' (copertura parziale)' : ''}.</span>
+                    <span className="reading-headline">Nodo {concept.conceptId}: {concept.verifiedTargets.length} obiettivi verificati su {concept.learnedTargets} appresi{concept.partial ? ' (copertura parziale)' : ''}.</span>
                     <span className="reading-meta">{concept.verifiedTargets.map((target) => ` ${target.targetId}: ${target.success ? 'ricordato' : 'non ricordato'} il ${day(target.at)}.`).join('')}</span>
                   </li>
                 ))}
               </ul>
               {reading.observedRecall.notLearned.length > 0 && (
-                <p className="reading-lede">Richiami su target non ancora appresi, fuori dal conteggio:{reading.observedRecall.notLearned.map((target) => ` ${target.targetId} ${target.success ? 'ricordato' : 'non ricordato'} il ${day(target.at)}.`).join('')}</p>
+                <p className="reading-lede">Richiami su obiettivi non ancora appresi, fuori dal conteggio:{reading.observedRecall.notLearned.map((target) => ` ${target.targetId} ${target.success ? 'ricordato' : 'non ricordato'} il ${day(target.at)}.`).join('')}</p>
               )}
             </div>
           </div>
@@ -582,7 +582,7 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
             <p className="reading-lede">È una stima del modello di memoria, non un ricordo osservato.</p>
             <ul className="reading-list reading-scroll reading-columns" aria-label="Stima FSRS">
               {reading.fsrs.length === 0 && <li>Nessuna stima: memoria sconosciuta.</li>}
-              {reading.fsrs.map((memory) => <li key={`${memory.targetId}-${memory.targetRevision}`}>Target {memory.targetId}, revisione {memory.targetRevision}: {memory.dueAt ? `prossimo ripasso stimato il ${day(memory.dueAt)}` : 'memoria sconosciuta'}.</li>)}
+              {reading.fsrs.map((memory) => <li key={`${memory.targetId}-${memory.targetRevision}`}>Obiettivo {memory.targetId}, revisione {memory.targetRevision}: {memory.dueAt ? `prossimo ripasso stimato il ${day(memory.dueAt)}` : 'memoria sconosciuta'}.</li>)}
             </ul>
           </div>
         </>

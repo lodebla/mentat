@@ -133,7 +133,7 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
     }
     // Outcomes concluded on the suspended session do not move the focus: its node shows them as «da vedere» until it is resumed.
     // «After the suspension» follows the order of the facts, not the clock: the suspension is the first fact that left the session
-    // after its latest activation, a switch to another session or «Termina sessione» (`session_ended`, T19). While that fact is being
+    // after its latest activation, a switch to another session or «Metti in pausa» (`session_ended`, T19). While that fact is being
     // written (this read inside its transaction) nothing is to see yet.
     const outcomesToSee = session.status === 'suspended' ? (await client.query<{ id: string }>(
       `WITH suspension AS (
@@ -217,7 +217,7 @@ export function requestNextNode(
 }
 
 /**
- * «Termina sessione» (T19): the active session is left on purpose, like a node change with no destination. It is suspended with
+ * «Metti in pausa» (T19): the active session is left on purpose, like a node change with no destination. It is suspended with
  * everything it holds (activities, evaluations still running, queued messages, open questions) and stays resumable with
  * the same identities; the project has no active session afterwards. It records no evidence and no didactic completion: the only fact
  * is `session_ended`, whose data is the closure card. An unanswered exercise holds it, unless the learner chose «Non lo so» on it.

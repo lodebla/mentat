@@ -33,12 +33,12 @@ export interface OpenSession {
 const minutes = (seconds: number): number => Math.max(1, Math.ceil(seconds / 60));
 
 /**
- * V11: the ordinary title of a project's review card, «Review · System Design · 4 concetti · ~8 min», the same on a day after a pause:
+ * V11: the ordinary title of a project's review card, «Ripasso · System Design · 4 nodi · ~8 min», the same on a day after a pause:
  * the distinct concepts of the plan's items and the estimate rounded up. No days, missed reviews or backlog.
  */
 export function reviewCardTitle(topic: string, entry: Pick<ReviewPlanView['projects'][number], 'items' | 'estimatedSeconds'>): string {
   const concepts = new Set(entry.items.map(({ conceptId }) => conceptId)).size;
-  return `Review · ${topic} · ${concepts === 1 ? '1 concetto' : `${concepts} concetti`} · ~${minutes(entry.estimatedSeconds)} min`;
+  return `Ripasso · ${topic} · ${concepts === 1 ? '1 nodo' : `${concepts} nodi`} · ~${minutes(entry.estimatedSeconds)} min`;
 }
 
 /** V11: «Non ora» hides a project's review of the plan day for this visit of the page only: no command, no fact, nothing stored. */
@@ -62,18 +62,18 @@ export function todayCards(plan: ReviewPlanView, notNow: ReadonlySet<string>): {
   };
 }
 
-/** V11: a suspended study session is resumed from «Oggi»; an active one has nothing to resume and is opened in its project. */
+/** V11: a study session in pause is resumed from «Oggi»; an active one has nothing to resume and is reached in its project. */
 export function studySessionControl(session: Pick<OpenSession, 'topic' | 'status'>): { readonly kind: 'resume' | 'open'; readonly label: string } {
   return session.status === 'suspended'
     ? { kind: 'resume', label: `Riprendi la sessione di studio di ${session.topic}` }
-    : { kind: 'open', label: `Apri ${session.topic}` };
+    : { kind: 'open', label: `Riprendi lo studio di ${session.topic}` };
 }
 
 /** How a review session of each mode is named in the list of open sessions, and in the name of its «Riprendi». */
 const modeNames: Record<ReviewMode, { readonly noun: string; readonly suspended: string; readonly active: string; readonly resume: string }> = {
-  ordinary: { noun: 'review', active: 'attiva', suspended: 'sospesa', resume: 'la review sospesa' },
-  quick: { noun: 'sessione lampo', active: 'attiva', suspended: 'sospesa', resume: 'la sessione lampo' },
-  voluntary: { noun: 'ripasso in più', active: 'attivo', suspended: 'sospeso', resume: 'il ripasso in più' },
+  ordinary: { noun: 'ripasso', active: 'attivo', suspended: 'in pausa', resume: 'il ripasso in pausa' },
+  quick: { noun: 'sessione lampo', active: 'attiva', suspended: 'in pausa', resume: 'la sessione lampo' },
+  voluntary: { noun: 'ripasso in più', active: 'attivo', suspended: 'in pausa', resume: 'il ripasso in più' },
 };
 
 function refusal(error: unknown): { readonly code: string; readonly conflictType: string | null; readonly factId: string | null } | null {
@@ -106,7 +106,7 @@ export function openSessions(snapshots: Iterable<Pick<ProjectSnapshot, 'projectI
 
 /**
  * V04, «Oggi»: the plan of the day within the budget, grouped by project in the plan's order. V11: each proposal is an ordinary card,
- * on a return's day too: the title «Review · <tema> · <n> concetti · ~<m> min», the number of reviews, at most the reason of the order,
+ * on a return's day too: the title «Ripasso · <tema> · <n> nodi · ~<m> min», the number of reviews, at most the reason of the order,
  * then «Inizia», «Sessione lampo» (head project) and «Non ora», which hides it for this visit only. The quick session of two minutes on
  * the project at the head of the queue; the sessions open or suspended, reachable, a suspended review session resumed by the command
  * of its mode and a suspended study session by «Riprendi»; the empty queue, the reviews longer than the day's time and the missing
@@ -180,7 +180,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
       const receipt = await send(projectId, command, commandId, dontKnowExerciseId);
       pending.current = null;
       setOpenExercise(null);
-      if (receipt.outcome === 'no_eligible_review') setMessage(receipt.message ?? 'Nessuna review da fare ora.');
+      if (receipt.outcome === 'no_eligible_review') setMessage(receipt.message ?? 'Nessun ripasso da fare ora.');
       else await onStarted(projectId);
     } catch (error) {
       const outcome = refusal(error);
@@ -189,7 +189,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
         setOpenExercise({ projectId, exerciseId: outcome.factId, command });
         setMessage('Hai un esercizio aperto nella sessione di studio: rispondi prima, oppure scegli «Non lo so».');
       } else if (outcome?.code === 'stale') setMessage('Il piano di oggi è cambiato: controlla la proposta aggiornata.');
-      else if (outcome) setMessage('La review non è partita: riprova.');
+      else if (outcome) setMessage('Il ripasso non è partito: riprova.');
       else setMessage('Comando non confermato: riprova.');
     } finally {
       setBusy(false);
@@ -204,7 +204,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
   const todayHeading = useRef<HTMLHeadingElement>(null);
   const notNowFor = (projectId: string) => {
     onNotNow(notNowKey(plan!.planDay, projectId));
-    setMessage(`Review di ${topicOf(projectId)} nascosta: torna alla prossima apertura di «Oggi». Il resto del tuo studio resta qui.`);
+    setMessage(`Ripasso di ${topicOf(projectId)} nascosto: torna alla prossima apertura di «Oggi». Il resto del tuo studio resta qui.`);
     // The card and its buttons leave the page: the focus stays in «Oggi», on its heading.
     todayHeading.current?.focus();
   };
@@ -227,7 +227,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
     ? 'Gli esercizi si preparano mentre studi: ricontrolla più tardi.'
     : plan?.emptyReason === 'over_budget'
       ? 'Se hai due minuti, una sessione lampo prende uno o due ripassi.'
-      : 'Studia un nodo del percorso: i ripassi compaiono qui quando servono.';
+      : 'Studia un nodo della roadmap: i ripassi compaiono qui quando servono.';
 
   return (
     <section id="today" className="card today" aria-label="Oggi" data-testid="today-plan" data-compact={compact || undefined}>
@@ -235,7 +235,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
         <div className="card-heading">
           <h2 ref={todayHeading} tabIndex={-1}>Oggi</h2>
           {plan && plan.projects.length > 0 && shown!.cards.length > 0 && (
-            <p className="card-description">{`Piano di oggi: circa ${minutes(shown!.estimatedSeconds)} min su ${minutes(plan.budgetSeconds)} min di tempo per le review.`}</p>
+            <p className="card-description">{`Piano di oggi: circa ${minutes(shown!.estimatedSeconds)} min su ${minutes(plan.budgetSeconds)} min di tempo per il ripasso.`}</p>
           )}
         </div>
       </header>
@@ -248,7 +248,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
       {plan && (
         <>
           {plan.returnPlan && (editingPlan ? (
-            <section className="today-return-editor" aria-label="Modifica il piano per le review">
+            <section className="today-return-editor" aria-label="Modifica il piano per il ripasso">
               <ReturnPlanEditor client={client} initial={plan.returnPlan.text} submitLabel="Salva"
                 onSaved={(text) => { setEditingPlan(false); setMessage(`Piano aggiornato: «${returnPlanSentence(text)}».`); load(); }}
                 onCancel={() => setEditingPlan(false)} />
@@ -257,7 +257,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
             <p className="today-return-plan" data-testid="today-return-plan">
               <Icon name="repeat" />
               <span className="today-return-text">{`Il tuo piano: «${returnPlanSentence(plan.returnPlan.text)}». `}</span>
-              <button ref={editPlanButton} type="button" className="ghost small" data-testid="today-plan-edit-return-plan" aria-label="Modifica il piano per le review" onClick={() => setEditingPlan(true)}>Modifica</button>
+              <button ref={editPlanButton} type="button" className="ghost small" data-testid="today-plan-edit-return-plan" aria-label="Modifica il piano per il ripasso" onClick={() => setEditingPlan(true)}>Modifica</button>
             </p>
           ))}
           {plan.projects.length === 0 ? (
@@ -266,10 +266,10 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
               <strong className="today-empty-title">Niente da ripassare adesso</strong>{' '}
               <span className="today-empty-reason" data-testid="today-empty">
                 {plan.emptyReason === 'no_exercises'
-                  ? 'Oggi nessuna review è pronta: mancano esercizi per gli obiettivi da ripassare.'
+                  ? 'Oggi nessun ripasso è pronto: mancano esercizi per gli obiettivi da ripassare.'
                   : plan.emptyReason === 'over_budget'
-                    ? 'Oggi nessuna review entra nel tempo che hai scelto per le review.'
-                    : 'Oggi non c’è nessuna review da fare: la coda è vuota.'}
+                    ? 'Oggi nessun ripasso entra nel tempo che hai scelto per il ripasso.'
+                    : 'Oggi non c’è nessun ripasso da fare: la coda è vuota.'}
               </span>
             </p>
           ) : (
@@ -281,7 +281,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
                     return (
                       <li key={entry.projectId} className="today-item" data-state="done" data-testid={`today-project-${entry.projectId}`}>
                         <span className="today-item-icon"><Icon name="check" /></span>
-                        <span className="today-item-done"><strong>{topic}</strong> — review di oggi fatte</span>
+                        <span className="today-item-done"><strong>{topic}</strong> — ripasso di oggi fatto</span>
                       </li>
                     );
                   }
@@ -294,7 +294,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
                       <span className="today-item-icon"><Icon name="repeat" /></span>
                       <div className="today-item-main">
                         <h3><DotSeparated text={reviewCardTitle(topic, entry)} /></h3>
-                        <p className="today-item-meta">{`${entry.items.length} review`}{going && <span className="today-item-live"> · in corso</span>}</p>
+                        <p className="today-item-meta">{entry.items.length === 1 ? '1 ripasso' : `${entry.items.length} ripassi`}{going && <span className="today-item-live"> · in corso</span>}</p>
                         {/* V07: the plan after a pause looks like any other; only the reason of its order is said. */}
                         {!going && plan.reentry?.orderReason && plan.reentry.referenceProjectId === entry.projectId && (
                           <p className="today-item-reason" data-testid={`today-order-reason-${entry.projectId}`}>{plan.reentry.orderReason}</p>
@@ -302,7 +302,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
                       </div>
                       <div className="today-card-actions">
                         <button type="button" className={going ? 'secondary' : 'primary'} data-testid={`today-plan-start-${entry.projectId}`} disabled={busy} aria-busy={inFlight(`start:${entry.projectId}`)}
-                          aria-label={`${verb} la review di ${topic}`} onClick={() => void run(entry.projectId, { kind: 'start' })}>
+                          aria-label={`${verb} il ripasso di ${topic}`} onClick={() => void run(entry.projectId, { kind: 'start' })}>
                           {verb}
                         </button>
                         {!going && shown!.quickInCard === entry.projectId && (
@@ -310,7 +310,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
                             onClick={() => void run(entry.projectId, { kind: 'quick' })}>Sessione lampo · 2 min</button>
                         )}
                         {!going && entry.status === 'proposed' && (
-                          <button type="button" className="ghost" data-testid={`today-plan-not-now-${entry.projectId}`} aria-label={`Non ora: nascondi la review di ${topic} fino alla prossima apertura di «Oggi»`} onClick={() => notNowFor(entry.projectId)}>
+                          <button type="button" className="ghost" data-testid={`today-plan-not-now-${entry.projectId}`} aria-label={`Non ora: nascondi il ripasso di ${topic} fino alla prossima apertura di «Oggi»`} onClick={() => notNowFor(entry.projectId)}>
                             Non ora
                           </button>
                         )}
@@ -333,7 +333,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
             <div className="actions">
               <button type="button" className="primary" data-testid={`today-plan-dont-know-${openExercise.exerciseId}`} disabled={busy} aria-busy={inFlight('dont-know')}
                 onClick={() => void run(openExercise.projectId, openExercise.command, openExercise.exerciseId)}>
-                Rispondo «Non lo so» e inizio la review
+                Rispondo «Non lo so» e inizio il ripasso
               </button>
             </div>
           )}
@@ -342,12 +342,12 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
             // else open the block is read the same way.
             <div className={open.every(shownTwice) ? 'today-sessions visually-hidden' : 'today-sessions'}>
               <h3>Sessioni aperte</h3>
-              <ul className="list-rows" aria-label="Sessioni aperte o sospese">
+              <ul className="list-rows" aria-label="Sessioni aperte o in pausa">
                 {open.map((session) => {
                   const names = session.mode ? modeNames[session.mode] : null;
                   const described = names
                     ? `${names.noun} ${session.status === 'active' ? names.active : names.suspended}`
-                    : `sessione di studio ${session.status === 'active' ? 'attiva' : 'sospesa'}`;
+                    : `sessione di studio ${session.status === 'active' ? 'attiva' : 'in pausa'}`;
                   const command = session.status === 'suspended' ? session.command : null;
                   if (shownTwice(session)) {
                     return (
@@ -366,13 +366,13 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
                         ? <button type="button" className="small" data-testid={`today-session-resume-${session.sessionId}`} disabled={busy} aria-busy={inFlight(`${command.kind}:${session.projectId}`)}
                           aria-label={`Riprendi ${names.resume} di ${session.topic}`} onClick={() => void run(session.projectId, command)}>Riprendi</button>
                         : names
-                          ? <a className="today-link-button" href={`#project-${session.projectId}`} data-testid={`today-session-open-${session.sessionId}`} aria-label={`Apri ${session.topic}`}>Apri</a>
-                          // V11: a suspended study session is resumed from «Oggi», never through the review; an active one is opened.
+                          ? <a className="today-link-button" href={`#project-${session.projectId}`} data-testid={`today-session-open-${session.sessionId}`} aria-label={`Riprendi ${session.topic}`}>Riprendi</a>
+                          // V11: a study session in pause is resumed from «Oggi», never through the review; an active one is reached.
                           // Both land in the study itself, which takes the focus.
                           : studySessionControl(session).kind === 'resume'
                             ? <button type="button" className="small" data-testid={`today-session-resume-${session.sessionId}`} disabled={busy} aria-label={studySessionControl(session).label}
                               onClick={() => onResumeStudy(session.projectId, session.nodeId, session.sessionId)}>Riprendi</button>
-                            : <a className="today-link-button" href={`#project-${session.projectId}:studio`} data-testid={`today-session-open-${session.sessionId}`} aria-label={studySessionControl(session).label}>Apri</a>}
+                            : <a className="today-link-button" href={`#project-${session.projectId}:studio`} data-testid={`today-session-open-${session.sessionId}`} aria-label={studySessionControl(session).label}>Riprendi</a>}
                     </li>
                   );
                 })}

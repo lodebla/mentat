@@ -79,7 +79,7 @@ test.beforeEach(async ({ page, baseURL }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
   await openOnlyProject(page);
-  await page.getByRole('button', { name: 'Sottoquery: non ancora raccomandato', exact: true }).click();
+  await page.getByRole('button', { name: 'Sottoquery: più avanti', exact: true }).click();
 });
 
 test('missing test-out fails visibly without a session or synthetic outcome and survives reload', async ({ page }) => {

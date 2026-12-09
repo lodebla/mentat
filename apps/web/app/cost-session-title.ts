@@ -8,5 +8,5 @@ export function costSessionTitle(sessions: ProjectSnapshot['focus']['sessions'],
   const session = sessions.find((entry) => entry.sessionId === sessionId);
   if (!session) return `Sessione non più in elenco (${sessionId.slice(0, 8)})`;
   const started = new Date(session.startedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC' });
-  return `Sessione di ${session.kind === 'review' ? 'review' : 'studio'} sul nodo ${session.nodeId}, iniziata il ${started} UTC, ${session.status === 'active' ? 'attiva' : 'sospesa'}`;
+  return `Sessione di ${session.kind === 'review' ? 'ripasso' : 'studio'} sul nodo ${session.nodeId}, iniziata il ${started} UTC, ${session.status === 'active' ? 'attiva' : 'in pausa'}`;
 }

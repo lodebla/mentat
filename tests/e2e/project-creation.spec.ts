@@ -162,7 +162,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByRole('status').filter({ hasText: 'Progetto creato: Progetto Playwright.' })).toContainText('Progetto creato: Progetto Playwright.');
     // The checks read the workspace of this project: its header (status) and the initial conversation (goals).
     const workspace = page.getByTestId(`project-workspace-${receipt.projectId}`);
-    await expect(workspace).toContainText('Da preparare');
+    await expect(workspace).toContainText('In preparazione');
     await expect(workspace).toContainText('Come un log replicato resta coerente.');
     await expect(workspace).toContainText('Diagnosticare uno split brain.');
     const movedRepositoryUrl = 'https://new-host.example.test/group/repository.git';
@@ -221,7 +221,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     // The second tab is on «Oggi», where the new project is a row of «I tuoi progetti»: it opens from there.
     await mirrorPage.getByTestId(`home-project-${receipt.projectId}`).click();
     const mirrorWorkspace = mirrorPage.getByTestId(`project-workspace-${receipt.projectId}`);
-    await expect(mirrorWorkspace).toContainText('Da preparare');
+    await expect(mirrorWorkspace).toContainText('In preparazione');
     await expect(mirrorWorkspace).toContainText('Come un log replicato resta coerente.');
     await expect(mirrorWorkspace).toContainText('Diagnosticare uno split brain.');
     await openTab(mirrorPage, 'Sessioni');
@@ -278,8 +278,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     expect(originalSessionTestId).toMatch(/^session-readonly-/);
     const originalSessionId = originalSessionTestId?.replace('session-readonly-', '');
     if (!originalSessionId) throw new Error('The previous session ID was not shown as suspended.');
-    await expect(page.getByTestId(originalSessionTestId!)).toHaveText('Questa sessione è sospesa e in sola lettura.');
-    await expect(mirrorPage.getByTestId(`session-readonly-${originalSessionId}`)).toHaveText('Questa sessione è sospesa e in sola lettura.');
+    await expect(page.getByTestId(originalSessionTestId!)).toHaveText('Questa sessione è in pausa e in sola lettura.');
+    await expect(mirrorPage.getByTestId(`session-readonly-${originalSessionId}`)).toHaveText('Questa sessione è in pausa e in sola lettura.');
     await expect(page.getByTestId(`learning-session-${originalSessionId}`)).toContainText('node-base');
     await expect(mirrorPage.getByTestId(`learning-session-${originalSessionId}`)).toContainText('node-base');
 

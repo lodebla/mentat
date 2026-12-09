@@ -95,15 +95,15 @@ test('words and table separate first-time learning along the path from knowledge
 
     const reading = page.getByRole('region', { name: 'Lettura personale per SQL origini' });
     const measures = reading.getByRole('list', { name: 'Misure' });
-    await expect(measures.getByTestId('measure-learned_targets')).toContainText('Target appresi per la prima volta: 2 su 2 (target della roadmap nel periodo). Di cui 1 nel percorso e 1 già dimostrati (pretest o test-out); in totale 2 alla fine del periodo.');
+    await expect(measures.getByTestId('measure-learned_targets')).toContainText('Obiettivi appresi per la prima volta: 2 su 2 (target della roadmap nel periodo). Di cui 1 lungo la roadmap e 1 già dimostrati (pretest o test-out); in totale 2 alla fine del periodo.');
     // Reconfirmations stay a quantity of their own.
     await expect(measures.getByTestId('measure-reconfirmations')).toContainText('Riconferme su revisioni nuove: 0 su 0');
 
     await reading.getByLabel('In tabella').check();
     const table = reading.getByRole('table', { name: 'Misure' });
-    await expect(table.getByRole('columnheader', { name: 'Nel percorso' })).toBeVisible();
+    await expect(table.getByRole('columnheader', { name: 'Lungo la roadmap' })).toBeVisible();
     await expect(table.getByRole('columnheader', { name: 'Già dimostrati' })).toBeVisible();
-    await expect(table.getByRole('row', { name: 'Target appresi per la prima volta 2 2 0 2 learned-targets-v1 1 1' })).toBeVisible();
+    await expect(table.getByRole('row', { name: 'Obiettivi appresi per la prima volta 2 2 0 2 learned-targets-v1 1 1' })).toBeVisible();
     await expect(table.getByRole('row', { name: /^Riconferme su revisioni nuove 0 0 0 0 reconfirmations-v1/ })).toBeVisible();
   } finally {
     const closed = once(provider, 'close'); provider.close(); await closed;

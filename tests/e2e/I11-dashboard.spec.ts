@@ -82,7 +82,7 @@ test('the learner reads Esperienza, Reviewer, Affidabilità and the waits of a p
     const panel = page.getByTestId(`personal-dashboard-${projectId}`);
     await expect(panel).toBeVisible();
     await expect(page.getByTestId('dashboard-experience')).toContainText('Risposte del Tutor che hai fermato: 0.');
-    await expect(panel).toContainText('Segnali per migliorare il percorso: non tolgono nulla a te né ai tuoi progressi.');
+    await expect(panel).toContainText('Segnali per migliorare lo studio: non tolgono nulla a te né ai tuoi progressi.');
     await expect(page.getByTestId('dashboard-unresolved')).toContainText('Nessuna valutazione in errore.');
     await expect(page.getByTestId('dashboard-latency-tutor_turn_end')).toContainText(`su ${turnEnd.sampleSize} ${turnEnd.sampleSize === 1 ? 'osservazione' : 'osservazioni'}`);
     await expect(page.getByTestId('dashboard-latency-evaluation_wait')).toContainText('nessuna osservazione, non valutabile.');
@@ -146,7 +146,7 @@ test('the learner reads Esperienza, Reviewer, Affidabilità and the waits of a p
     // The reload keeps the node's detail open (it has its address); Back returns to the project page.
     await expect(detail.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
     await page.goBack();
-    // «vai al nodo» moved the view to «Percorso» (#project-<id>): the dashboard is back in «Progressi».
+    // «vai al nodo» moved the view to «Roadmap» (#project-<id>): the dashboard is back in «Progressi».
     await openTab(page, 'Progressi');
     await openTab(page, 'Esperienza e affidabilità');
     await expect(page.getByTestId(`personal-dashboard-${projectId}`)).toContainText('Progetto archiviato: in sola lettura, nulla si può riprovare.');

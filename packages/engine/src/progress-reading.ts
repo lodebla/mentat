@@ -404,7 +404,7 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
         return measure(definition, {
           value: inRange.length, denominator: periodTargetIds.length, sampleSize: periodTargetIds.length,
           unmeasured: periodTargetIds.filter((targetId) => !firstFaced.has(targetId)).length,
-          unmeasuredDescription: 'Target mai affrontati entro la fine del periodo: non ancora osservabili.',
+          unmeasuredDescription: 'Obiettivi mai affrontati entro la fine del periodo: non ancora osservabili.',
           breakdown: { path: inRange.filter(({ origin }) => origin === 'path').length, demonstrated: inRange.filter(({ origin }) => origin === 'demonstrated').length, total: history.targets.length },
         });
       }
@@ -413,7 +413,7 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
         return measure(definition, {
           value: inRange.length, denominator: periodConceptIds.length, sampleSize: periodConceptIds.length,
           unmeasured: periodConceptIds.filter((conceptId) => !touchedConcepts.has(conceptId)).length,
-          unmeasuredDescription: 'Concetti senza alcun target affrontato entro la fine del periodo.',
+          unmeasuredDescription: 'Nodi senza alcun obiettivo affrontato entro la fine del periodo.',
           breakdown: { total: history.concepts.length },
         });
       }
@@ -421,7 +421,7 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
         const inRange = [...reconfirmedAt.values()].filter((at) => measurable(definition, at));
         return measure(definition, {
           value: inRange.length, denominator: reconfirmable.length, sampleSize: reconfirmable.length,
-          unmeasured: reconfirmable.length - reconfirmedAt.size, unmeasuredDescription: 'Target ancora da riconfermare sulla revisione in vigore a fine periodo.',
+          unmeasured: reconfirmable.length - reconfirmedAt.size, unmeasuredDescription: 'Obiettivi ancora da riconfermare sulla revisione in vigore a fine periodo.',
         });
       }
       case 'observed_recall': {
@@ -430,7 +430,7 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
         return measure(definition, {
           value: observedRecalls.filter(({ success }) => success).length, denominator: recallPopulation.length, sampleSize: observedRecalls.length,
           unmeasured: recallPopulation.length - observedRecalls.length,
-          unmeasuredDescription: 'Target appresi senza un richiamo differito nel periodo sulla revisione in vigore: non valutabili, non falliti.',
+          unmeasuredDescription: 'Obiettivi appresi senza un richiamo differito nel periodo sulla revisione in vigore: non valutabili, non falliti.',
           breakdown: { failed: observedRecalls.filter(({ success }) => !success).length, notLearned: [...window.keys()].filter((targetId) => !learnedTarget.has(targetId)).length },
         });
       }
@@ -654,8 +654,8 @@ function learningSpeed(args: {
     perimeter: {
       directlyComparable, roadmapVersions, addedTargetIds, removedTargetIds,
       note: directlyComparable
-        ? 'Nel periodo i concetti e i target della roadmap sono gli stessi: i conteggi sono confrontabili direttamente.'
-        : `Nel periodo la roadmap è cambiata (versioni ${roadmapVersions.join(', ')}): target aggiunti ${addedTargetIds.length}, tolti ${removedTargetIds.length}. Una suddivisione dei concetti o più target non dimostrano maggiore velocità: i conteggi non sono confrontabili direttamente.`,
+        ? 'Nel periodo i nodi e gli obiettivi della roadmap sono gli stessi: i conteggi sono confrontabili direttamente.'
+        : `Nel periodo la roadmap è cambiata (versioni ${roadmapVersions.join(', ')}): obiettivi aggiunti ${addedTargetIds.length}, tolti ${removedTargetIds.length}. Una suddivisione dei nodi o più obiettivi non dimostrano maggiore velocità: i conteggi non sono confrontabili direttamente.`,
     },
     timeLabel: TIME_LABEL,
   };

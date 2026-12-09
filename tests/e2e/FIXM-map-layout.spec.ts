@@ -53,20 +53,20 @@ test('the study view gives the sheet to the conversation, opens the reduced map 
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
     await page.getByTestId('create-project').click();
-    const editor = page.getByRole('region', { name: 'Prestazioni target per Mappe' });
-    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-    const input = editor.getByLabel('Prestazione 1');
+    const editor = page.getByRole('region', { name: 'Competenze per Mappe' });
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    const input = editor.getByLabel('Competenza 1');
     performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
     await input.fill('Risultato');
-    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
     const review = page.getByRole('region', { name: 'Roadmap per Mappe' });
-    await review.getByRole('button', { name: 'Genera roadmap' }).click();
+    await review.getByRole('button', { name: 'Crea la roadmap' }).click();
     await expect(review.getByRole('strong').filter({ hasText: 'Gamma' })).toBeVisible();
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.getByRole('button', { name: 'Beta: non ancora raccomandato' }).click();
-    const screen = page.getByRole('dialog', { name: 'Vista del percorso' });
+    await page.getByRole('button', { name: 'Beta: più avanti' }).click();
+    const screen = page.getByRole('dialog', { name: 'Vista della roadmap' });
     await screen.getByRole('button', { name: 'Prosegui comunque' }).click();
     // R13: «Prosegui comunque» opens the study view at once.
     await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
@@ -111,7 +111,7 @@ test('the study view gives the sheet to the conversation, opens the reduced map 
     await screen.getByRole('button', { name: 'Sezioni' }).click();
     await page.screenshot({ path: '/workspace/headquarters/.artifacts/ux3/b4-studio-sezioni-390.png' });
     await screen.getByRole('button', { name: 'Mappa', exact: true }).click();
-    const map = screen.getByRole('region', { name: 'Mappa del percorso' });
+    const map = screen.getByRole('region', { name: 'Mappa della roadmap' });
     const full = map.getByLabel('Area navigabile della mappa');
     const fullBox = await full.boundingBox();
     const betaFull = await map.getByRole('button', { name: /^Beta\./ }).boundingBox();
@@ -121,12 +121,12 @@ test('the study view gives the sheet to the conversation, opens the reduced map 
     await expect(screen.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
     expect(await screen.boundingBox()).toMatchObject({ x: 0, y: 0, width: 390, height: 844 });
     await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
-    await expect(screen.getByRole('heading', { name: 'Mappa del percorso' })).toBeVisible();
+    await expect(screen.getByRole('heading', { name: 'Mappa della roadmap' })).toBeVisible();
     // The focus panel lives in the «Sessioni» tab, which the study view covers: it is read once the page is back.
     await page.setViewportSize({ width: 1280, height: 720 });
     // A reload opens the same view; the browser's Back then goes one level at a time: the study, the project page.
     await page.reload();
-    await expect(screen.getByRole('heading', { name: 'Mappa del percorso' })).toBeVisible();
+    await expect(screen.getByRole('heading', { name: 'Mappa della roadmap' })).toBeVisible();
     await page.goBack();
     await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
     await page.goBack();

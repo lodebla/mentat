@@ -7,7 +7,7 @@ import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 
 // T21: between two review trials the learner talks with the Tutor (it explains, nothing is graded or administered); during a trial the
 // conversation is not there. Asking in words to study the node takes the code's choice, not the Tutor: «Studia questo nodo» switches to
-// a study session through the usual switch, and the remaining review stays not completed («Riprendi la review di oggi»). The browser
+// a study session through the usual switch, and the remaining review stays not completed («Riprendi il ripasso di oggi»). The browser
 // environment runs on a fixed clock: the fixture makes both recalls due by moving their schedule back, as V03 and V05 do. Every DOM
 // check waits for the confirmed server state first.
 const MESSAGE = 'La LEFT JOIN conserva anche le righe di sinistra senza corrispondenza.';
@@ -113,9 +113,9 @@ test('talks with the Tutor between two review trials, then a request to study sw
 
     await openOnlyProject(page);
     await openTab(page, 'Ripasso');
-    const review = page.getByRole('region', { name: 'Review di SQL prove' });
+    const review = page.getByRole('region', { name: 'Ripasso di SQL prove' });
     const between = review.getByRole('region', { name: 'Conversazione fra le prove' });
-    await review.getByRole('button', { name: /^Inizia la review/ }).click();
+    await review.getByRole('button', { name: /^Inizia il ripasso/ }).click();
     // During the first trial: the trial alone, no conversation and no Tutor turn.
     await expect.poll(async () => (await client.getProject(projectId)).review?.currentExerciseId ?? null).not.toBeNull();
     const started = (await client.getProject(projectId)).review!;
@@ -132,7 +132,7 @@ test('talks with the Tutor between two review trials, then a request to study sw
     await between.getByLabel('Chiedi al Tutor').fill('Perché proprio la LEFT JOIN?');
     await between.getByRole('button', { name: 'Invia' }).click();
     await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.some((entry) => entry.sessionId === started.sessionId && entry.author === 'tutor' && entry.text === MESSAGE), { timeout: 30_000 }).toBe(true);
-    await expect(between.getByRole('list', { name: 'Conversazione della review' }).getByText(MESSAGE)).toBeVisible();
+    await expect(between.getByRole('list', { name: 'Conversazione del ripasso' }).getByText(MESSAGE)).toBeVisible();
     const explained = await client.getProject(projectId);
     expect(explained.review).toMatchObject({ reviewId: started.reviewId, status: 'started', position: 1, currentExerciseId: started.currentExerciseId });
     expect((explained.exercises ?? []).length).toBe(evaluatedBefore);
@@ -154,11 +154,11 @@ test('talks with the Tutor between two review trials, then a request to study sw
     expect(switched.review).toMatchObject({ reviewId: started.reviewId, status: 'started', endReason: null });
     expect(switched.review!.items.filter((item) => item.state === 'pending')).toHaveLength(1);
     expect((await client.getReviewPlan()).projects.find((entry) => entry.projectId === projectId)?.status).toBe('started');
-    // The study view opens on the node; the review waits for «Riprendi la review di oggi», with no new trial.
+    // The study view opens on the node; the review waits for «Riprendi il ripasso di oggi», with no new trial.
     await expect(page.getByTestId('study-active-node')).toHaveText('Nodo attivo: Join');
-    await page.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Percorso', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Roadmap', exact: true }).click();
     await openTab(page, 'Ripasso');
-    await expect(review.getByRole('button', { name: 'Riprendi la review di oggi' })).toBeAttached();
+    await expect(review.getByRole('button', { name: 'Riprendi il ripasso di oggi' })).toBeAttached();
     expect((switched.exercises ?? []).length).toBe(evaluatedBefore);
   } finally {
     const closed = once(provider, 'close'); provider.close(); await closed;

@@ -93,9 +93,9 @@ export function decideReminder(input: ReminderInput, now: Date, limits: Reminder
   return { send: true, channel: input.channel, localDate: local.date };
 }
 
-/** V10: the learner's plan is the completion of «Quando ___, faccio le review»; this is the whole sentence, as reminders and «Oggi» show it. */
+/** V10: the learner's plan is the completion of «Quando ___, faccio il ripasso»; this is the whole sentence, as reminders and «Oggi» show it. */
 export function returnPlanSentence(text: string): string {
-  return `Quando ${text}, faccio le review`;
+  return `Quando ${text}, faccio il ripasso`;
 }
 
 export interface ReminderMessageInput {
@@ -110,9 +110,9 @@ export interface ReminderMessageInput {
  * change it. Never points, streaks, the number of reviews or a backlog.
  */
 export function reminderMessage(input: ReminderMessageInput): { readonly subject: string; readonly text: string } {
-  const lines = ['Ci sono delle review pronte per te su Mentat: bastano pochi minuti.'];
+  const lines = ['Ci sono dei ripassi pronti per te su Mentat: bastano pochi minuti.'];
   if (input.returnPlan) lines.push('', `Il tuo piano: ${input.returnPlan}`);
   if (input.appUrl) lines.push('', `Apri Mentat: ${input.appUrl}`);
   lines.push('', "Hai scelto tu questo promemoria: puoi cambiarne l'ora o disattivarlo dalle impostazioni dell'account.");
-  return { subject: 'Le tue review su Mentat', text: `${lines.join('\n')}\n` };
+  return { subject: 'I tuoi ripassi su Mentat', text: `${lines.join('\n')}\n` };
 }

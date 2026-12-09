@@ -10,7 +10,7 @@ export type ReviewNodeChoice = (nodeId: string, access: 'recommendation' | 'lear
 /**
  * T21: between two trials the learner asked, in so many words, to study or to change node. The code answered with the choice (no Tutor
  * turn): the node of the review itself or a recommended one, through the same `next_node` and session switch as in a study session.
- * The remaining reviews stay not completed: «Riprendi la review di oggi» finds them again, with the same session and activities.
+ * The remaining reviews stay not completed: «Riprendi il ripasso di oggi» finds them again, with the same session and activities.
  */
 export function ReviewNextStep({ snapshot, review, client, title, onChoose }: {
   snapshot: ProjectSnapshot; review: ReviewSessionView; client: MentatClient; title: (conceptId: string) => string; onChoose: ReviewNodeChoice;
@@ -46,7 +46,7 @@ export function ReviewNextStep({ snapshot, review, client, title, onChoose }: {
   };
   return (
     <section aria-label="Passo richiesto">
-      <p>Le review rimaste restano da fare: le ritrovi con «Riprendi la review di oggi».</p>
+      <p>I ripassi rimasti restano da fare: li ritrovi con «Riprendi il ripasso di oggi».</p>
       <ul>{nodes.map(({ conceptId, access }) => <li key={conceptId}>
         <button type="button" data-testid={`review-next-step-${snapshot.projectId}-${conceptId}`} disabled={busy} onClick={() => void choose(conceptId, access)}>
           {conceptId === reviewNode ? `Studia questo nodo: ${title(conceptId)}` : `Passa a ${title(conceptId)}`}

@@ -102,7 +102,7 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     if (sessionId && !input.review) {
       const kind = sessionId === session.rows[0]?.id ? session.rows[0].kind : (await client.query<{ kind: string }>('SELECT kind FROM learning_sessions WHERE id = $1', [sessionId])).rows[0]?.kind;
       if (kind === 'review') {
-        return { conflict: { kind: 'conflict', conflictType: 'review_in_progress', factId: sessionId, message: 'La review propone solo i ripassi del suo piano: riprendi una sessione di studio per altri esercizi.' } satisfies CommandOutcome };
+        return { conflict: { kind: 'conflict', conflictType: 'review_in_progress', factId: sessionId, message: 'Il ripasso propone solo gli esercizi del suo piano: riprendi una sessione di studio per altri esercizi.' } satisfies CommandOutcome };
       }
     }
     const level = input.testOut ? target.requiredLevel : input.level;
@@ -172,7 +172,7 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     const { roadmapVersion, target, sessionId, level, ratingState, decision, preparationMaxDurationSeconds } = decided;
     // A review never waits for a preparation: without a ready item that fits, the planned item is left undone.
     if (input.review && decision.status !== 'selected') {
-      return { kind: 'conflict', conflictType: 'exercise_unavailable', factId: input.projectId, message: 'Nessun esercizio pronto entra nel tempo rimasto della review.' };
+      return { kind: 'conflict', conflictType: 'exercise_unavailable', factId: input.projectId, message: 'Nessun esercizio pronto entra nel tempo rimasto del ripasso.' };
     }
     let preparationWorkId: string | null = null;
     if (decision.status !== 'blocked' && decision.preparation && !input.preparationCompleted) {

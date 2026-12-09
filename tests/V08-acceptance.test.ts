@@ -404,8 +404,8 @@ describe('V08 acceptance: push reminders for a learner without a usable email', 
     expect(first.encoding).toBe('aes128gcm');
     expect(first.authorization).toMatch(new RegExp(`^vapid t=[^,]+, k=${keys.publicKey}$`));
     const notification = JSON.parse(browser.decrypt(first.body)) as { title: string; body: string; url: string | null };
-    expect(notification.title).toBe('Le tue review su Mentat');
-    expect(notification.body).toMatch(/review/i);
+    expect(notification.title).toBe('I tuoi ripassi su Mentat');
+    expect(notification.body).toMatch(/ripass/i);
     expect(`${notification.title} ${notification.body}`).not.toMatch(/\b\d+\s+(review|ripass|eserciz|arretrat)|streak|\bpunti\b|\bpunteggio\b/i);
 
     // Receiving the push and opening it are not study.

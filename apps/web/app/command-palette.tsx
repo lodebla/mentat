@@ -24,12 +24,12 @@ interface Command {
 }
 
 const TABS: readonly { tab: WorkspaceTab; label: string; icon: IconName }[] = [
-  { tab: 'percorso', label: 'Percorso', icon: 'map' },
+  { tab: 'percorso', label: 'Roadmap', icon: 'map' },
   { tab: 'ripasso', label: 'Ripasso', icon: 'repeat' },
   { tab: 'progressi', label: 'Progressi · Lettura', icon: 'chart' },
   { tab: 'esperienza', label: 'Progressi · Esperienza e affidabilità', icon: 'pulse' },
   { tab: 'costi', label: 'Progressi · Consumi', icon: 'bolt' },
-  { tab: 'obiettivi', label: 'Obiettivi', icon: 'target' },
+  { tab: 'obiettivi', label: 'Competenze', icon: 'target' },
   { tab: 'repository', label: 'Repository', icon: 'branch' },
   { tab: 'sessioni', label: 'Sessioni', icon: 'clock' },
 ];

@@ -137,7 +137,7 @@ test('in the pretest «Spiegami di nuovo questo» appears before a third trial, 
 
 test('a node test-out gives real trials without a learning session, and offers «Spiegami di nuovo questo» before the third', async ({ page }) => {
   const sessionsBefore = (await client.getProject(projectId)).focus.sessions.length;
-  await page.getByRole('list', { name: 'Nodi del percorso' }).getByRole('button', { name: /^Sottoquery:/ }).click();
+  await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: /^Sottoquery:/ }).click();
   const testOut = page.getByRole('dialog').getByRole('region', { name: 'Test-out del nodo' });
   for (let attempt = 0; attempt < 3; attempt++) {
     await testOut.getByRole('button', { name: 'Test-out del nodo' }).click();

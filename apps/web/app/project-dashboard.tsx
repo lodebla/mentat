@@ -41,10 +41,10 @@ import { openWorkspace, projectHomeHash, workspaceHash, workspaceScreen, type Wo
 import { projectState } from './project-state';
 
 const WORKSPACE_TABS: readonly TabItem[] = [
-  { id: 'percorso', label: 'Percorso', icon: 'map', testId: 'workspace-tab-percorso' },
+  { id: 'percorso', label: 'Roadmap', icon: 'map', testId: 'workspace-tab-percorso' },
   { id: 'ripasso', label: 'Ripasso', icon: 'repeat', testId: 'workspace-tab-ripasso' },
   { id: 'progressi', label: 'Progressi', icon: 'chart', testId: 'workspace-tab-progressi' },
-  { id: 'obiettivi', label: 'Obiettivi', icon: 'target', testId: 'workspace-tab-obiettivi' },
+  { id: 'obiettivi', label: 'Competenze', icon: 'target', testId: 'workspace-tab-obiettivi' },
   { id: 'repository', label: 'Repository', icon: 'branch', testId: 'workspace-tab-repository' },
   { id: 'sessioni', label: 'Sessioni', icon: 'clock', testId: 'workspace-tab-sessioni' },
 ];
@@ -61,7 +61,7 @@ function parseWorkspaceHash(hash: string): { projectId: string; tab: WorkspaceTa
   if (hash === '#new-project') return 'new-project';
   const repository = new RegExp(`^#repository-(${UUID})$`, 'i').exec(hash);
   if (repository) return { projectId: repository[1]!, tab: 'repository' };
-  // «Percorso» may carry the view open over it (`:studio`, `:mappa`, `:nodo/<id>`): the map reads it, the page is the same.
+  // «Roadmap» may carry the view open over it (`:studio`, `:mappa`, `:nodo/<id>`): the map reads it, the page is the same.
   const project = new RegExp(`^#project-(${UUID})(?:-(ripasso|progressi|esperienza|costi|obiettivi|sessioni)|:.*)?$`, 'i').exec(hash);
   if (project) return { projectId: project[1]!, tab: (project[2] as WorkspaceTab | undefined) ?? 'percorso' };
   return null;
@@ -456,7 +456,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       } else if (event.type === 'repository_reference_refresh_failed') {
         setMessage('Non è stato possibile verificare i nuovi riferimenti. Il resoconto della copia resta disponibile.');
       } else if (event.type === 'performances_confirmed') {
-        setMessage('Prestazioni confermate.');
+        setMessage('Competenze confermate.');
       } else if (event.type === 'roadmap_approved') {
         // The page changes from preparation to study: what the line said about a step of the preparation is no longer the news.
         setMessage('');
@@ -468,11 +468,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       } else if (event.type === 'roadmap_generation_failed') {
         if (chatGptMissingRef.current) setMessage('La roadmap non è partita: collega il tuo account ChatGPT in Account › Modelli e provider.');
       } else if (event.type === 'roadmap_patch_requested') {
-        setMessage('Proposta di patch in preparazione.');
+        setMessage('Modifica della roadmap in preparazione.');
       } else if (event.type === 'roadmap_patch_proposed') {
-        setMessage('La proposta di patch è pronta da esaminare.');
+        setMessage('La modifica della roadmap è pronta da esaminare.');
       } else if (event.type === 'roadmap_patch_failed') {
-        setMessage('La proposta di patch non è riuscita.');
+        setMessage('La modifica della roadmap non è riuscita.');
       } else if (event.type === 'project_search_exclusion_changed') {
         setMessage('Preferenza di ricerca salvata.');
       } else {
@@ -584,7 +584,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       const workId = event.refs.workId;
       if (workId) setProvisionalTurns((current) => clearWorkProvisional(current, event.projectId, workId));
     }
-    if (refreshesSnapshot(event.type)) refreshProject(event.projectId, 'L’attività è stata aggiornata; ricarica per riallineare la sessione sospesa.');
+    if (refreshesSnapshot(event.type)) refreshProject(event.projectId, 'L’attività è stata aggiornata; ricarica per riallineare la sessione in pausa.');
   }, [applySnapshot, client, forgetArchivedProject, refreshProject, reloadTesterReadings]);
   const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
     setProvisionalTurns((current) => applyProvisionalEvent(current, event));
@@ -737,7 +737,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           commandId: newCommandId(), expectedActivationVersion: version, nodeId: destinationNodeId,
           ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
         },
-        confirmation: leftTitle ? `Sessione su ${leftTitle} sospesa: la ritrovi dal suo nodo.` : `Ora stai studiando «${titleOf(destinationNodeId)}».`,
+        confirmation: leftTitle ? `Sessione su ${leftTitle} in pausa: la ritrovi dal suo nodo.` : `Ora stai studiando «${titleOf(destinationNodeId)}».`,
         confirmed: false,
       };
     }
@@ -1039,8 +1039,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     if (composerOpen) document.getElementById('new-project')?.scrollIntoView({ block: 'nearest' });
   }, [composerOpen]);
 
-  // Study, node and exercise requests open in «Percorso», where the study view lives; a review focus opens «Ripasso».
-  // «Percorso» already shown, even under a view such as `:nodo/<id>`, stays as it is: a new address would close that view.
+  // Study, node and exercise requests open in «Roadmap», where the study view lives; a review focus opens «Ripasso».
+  // «Roadmap» already shown, even under a view such as `:nodo/<id>`, stays as it is: a new address would close that view.
   useEffect(() => {
     const target = studyRequest?.projectId ?? nodeRequest?.projectId ?? resumeRequest?.projectId;
     if (!target || window.location.hash === workspaceHash(target) || workspaceScreen(target) !== '') return;
@@ -1094,7 +1094,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           <span className="composer-icon" aria-hidden="true"><Icon name="plus" /></span>
           <div>
             <h2 id="new-project-title">Inizia un progetto</h2>
-            {composerExpanded && <p className="composer-lede">Un argomento e due risposte: Mentat prepara obiettivi, percorso ed esercizi.</p>}
+            {composerExpanded && <p className="composer-lede">Un argomento e due risposte: Mentat prepara competenze, roadmap ed esercizi.</p>}
           </div>
         </div>
         <form onSubmit={submit} noValidate={!composerExpanded}>
@@ -1312,11 +1312,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       onDialogChange={(open) => setDialogProject((current) => open ? snapshot.projectId : current === snapshot.projectId ? null : current)} />
                     {!setup && <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />}
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
-                    <section className="path-facts" aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
-                      <h3><Icon name="info" />Informazioni sul percorso</h3>
+                    <section className="path-facts" aria-label={`Informazioni sulla roadmap per ${snapshot.topic}`}>
+                      <h3><Icon name="info" />Informazioni sulla roadmap</h3>
                       <p>Proposta di partenza: {snapshot.pretest?.proposal ? `${snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === snapshot.pretest!.proposal!.conceptId)?.title ?? snapshot.pretest.proposal.conceptId}. ${snapshot.pretest.proposal.reason}` : 'non ancora disponibile.'}</p>
-                      {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
-                      <p>Memoria e piano di review: non ancora disponibili.</p>
+                      {!snapshot.roadmapPatch && <p>Modifiche della roadmap in attesa: nessuna.</p>}
+                      <p>Memoria e piano di ripasso: non ancora disponibili.</p>
                     </section>
                     </div>
                     )}
@@ -1347,7 +1347,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       <div className="card-header">
                         <div className="card-heading">
                           <h3>Focus didattico</h3>
-                          <p className="card-description">Il nodo su cui stai studiando e le sessioni conservate. Di solito il nodo si sceglie dalla mappa in «Percorso».</p>
+                          <p className="card-description">Il nodo su cui stai studiando e le sessioni conservate. Di solito il nodo si sceglie dalla mappa in «Roadmap».</p>
                         </div>
                         <p className="focus-version">Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>
                       </div>
@@ -1360,10 +1360,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         <ul className="list-rows focus-sessions" aria-label={`Sessioni didattiche per ${snapshot.topic}`}>
                           {snapshot.focus.sessions.map((learningSession) => (
                             <li key={learningSession.sessionId} data-testid={`learning-session-${learningSession.sessionId}`} data-status={learningSession.status}>
-                              <p><span className="status-dot" data-status={learningSession.status === 'active' ? 'ready' : 'idle'} aria-hidden="true" />{learningSession.status === 'active' ? 'Sessione attiva' : 'Sessione sospesa'} sul nodo {nodeName(snapshot, learningSession.nodeId)}.</p>
+                              <p><span className="status-dot" data-status={learningSession.status === 'active' ? 'ready' : 'idle'} aria-hidden="true" />{learningSession.status === 'active' ? 'Sessione attiva' : 'Sessione in pausa'} sul nodo {nodeName(snapshot, learningSession.nodeId)}.</p>
                               {learningSession.status === 'suspended' && (
                                 <p aria-readonly="true" data-testid={`session-readonly-${learningSession.sessionId}`}>
-                                  Questa sessione è sospesa e in sola lettura.
+                                  Questa sessione è in pausa e in sola lettura.
                                 </p>
                               )}
                               {learningSession.activities.length > 0 && (
@@ -1377,7 +1377,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                                   ))}
                                 </ul>
                               )}
-                              {/* A review session is reopened by «Riprendi la review di oggi», never as a node. */}
+                              {/* A review session is reopened by «Riprendi il ripasso di oggi», never as a node. */}
                               {learningSession.status === 'suspended' && learningSession.kind !== 'review' && (
                                 <button
                                   type="button"

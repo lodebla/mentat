@@ -299,7 +299,7 @@ export async function requestTestOut(pool: Pool, input: { accountId: string; pro
   return runCommand(pool, { ...input, commandType: 'request_test_out', payload: { conceptId: input.conceptId, ...(input.next ? { next: true } : {}) } }, async (scope) => {
     const roadmap = await approvedRoadmap(scope.client, input.projectId);
     if (!roadmap || sortedTargets(roadmap.proposal, input.conceptId).length === 0) {
-      return { kind: 'conflict', conflictType: 'target_unavailable', factId: input.projectId, message: 'Scegli un nodo della roadmap approvata con almeno un target.' };
+      return { kind: 'conflict', conflictType: 'target_unavailable', factId: input.projectId, message: 'Scegli un nodo della roadmap approvata con almeno un obiettivo.' };
     }
     const running = await runningRun(scope.client, input.projectId);
     if (input.next) {

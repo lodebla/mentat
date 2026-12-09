@@ -15,14 +15,14 @@ describe('costSessionTitle', () => {
     const titles = [first, second].map((entry) => costSessionTitle(sessions, entry.sessionId));
     expect(new Set(titles).size).toBe(2);
     expect(titles[0]).toContain('sul nodo joins');
-    expect(titles[0]).toContain('sospesa');
+    expect(titles[0]).toContain('in pausa');
     expect(titles[1]).toContain('sul nodo joins');
     expect(titles[1]).toContain('attiva');
     expect(titles[1]).toContain('11:30:15');
   });
 
   it('names a review session as such, and a session that is no longer listed by the start of its id', () => {
-    expect(costSessionTitle(sessions, review.sessionId)).toContain('Sessione di review sul nodo joins');
+    expect(costSessionTitle(sessions, review.sessionId)).toContain('Sessione di ripasso sul nodo joins');
     expect(costSessionTitle(sessions, '44444444-4444-4444-8444-444444444444')).toBe('Sessione non più in elenco (44444444)');
   });
 });

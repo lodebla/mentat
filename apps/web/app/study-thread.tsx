@@ -31,7 +31,7 @@ export function StudyReviewCard({ snapshot, client, busy, onOpen }: {
       <p className="thread-card-title">{started ? 'Ripasso in corso' : 'Ripasso di oggi'}</p>
       <p className="thread-card-text">{started
         ? `Sei a ${Math.max(1, started.position)} di ${started.items.length}.`
-        : `${concepts === 1 ? '1 concetto' : `${concepts} concetti`} da ripassare · circa ${Math.max(1, Math.round(proposed!.estimatedSeconds / 60))} min`}</p>
+        : `${concepts === 1 ? '1 nodo' : `${concepts} nodi`} da ripassare · circa ${Math.max(1, Math.round(proposed!.estimatedSeconds / 60))} min`}</p>
     </div>
     <button type="button" data-testid={`study-review-open-${snapshot.projectId}`} disabled={busy} onClick={() => onOpen(started ? null : plan)}>{started ? 'Riprendi il ripasso' : 'Ripassa'}</button>
   </section>;

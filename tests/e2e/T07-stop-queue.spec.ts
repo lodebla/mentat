@@ -61,26 +61,27 @@ test('stops from the keyboard, preserves read text and queues shortcuts even whi
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
     await page.getByTestId('create-project').click();
-    const editor = page.getByRole('region', { name: 'Prestazioni target per Stop e coda' });
-    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-    const input = editor.getByLabel('Prestazione 1');
+    const editor = page.getByRole('region', { name: 'Competenze per Stop e coda' });
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    const input = editor.getByLabel('Competenza 1');
     performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
     await input.fill('Risultato');
-    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
     const review = page.getByRole('region', { name: 'Roadmap per Stop e coda' });
-    await review.getByRole('button', { name: 'Genera roadmap' }).click();
+    await review.getByRole('button', { name: 'Crea la roadmap' }).click();
     await expect(review.getByRole('strong').filter({ hasText: 'Alfa' })).toBeVisible();
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Vista del percorso' });
+    const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
     await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
     // R13: «Studia questo nodo» opens the study view at once.
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     const composer = chat.getByLabel('Messaggio al Tutor');
     await expect(chat.getByText('Questo testo resta', { exact: false })).toBeVisible();
     await expect(chat.getByRole('button', { name: 'Ferma', exact: true })).toHaveAttribute('aria-keyshortcuts', 'Alt+.');
-    await expect(chat.getByText(/Alt\+\./)).toBeVisible();
+    // The shortcut is the composer's description; a short window keeps it off the screen, not out of the description.
+    await expect(composer).toHaveAccessibleDescription(/Alt\+\./);
     await composer.focus();
     await composer.press('Alt+.');
     await expect(chat.getByText('risposta interrotta · fermata da te', { exact: true })).toBeVisible();

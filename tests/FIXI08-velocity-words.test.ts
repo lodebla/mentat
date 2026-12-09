@@ -9,18 +9,18 @@ const completed = (overrides: object) => ({
 
 describe('FIXI08: first milestones in words', () => {
   it('says there is none only when there is none', () => {
-    expect(milestoneLines(completed({}))).toEqual(['Nessun target appreso per la prima volta nel periodo.']);
+    expect(milestoneLines(completed({}))).toEqual(['Nessun obiettivo appreso per la prima volta nel periodo.']);
   });
 
   it('does not contradict the weekly count when the only pass was contested: the milestone stays, its attempts cannot be counted', () => {
     const lines = milestoneLines(completed({ firstMilestones: 1, unmeasured: { count: 1, description: 'x' } }));
-    expect(lines.join('\n')).not.toMatch(/Nessun target appreso/);
+    expect(lines.join('\n')).not.toMatch(/Nessun obiettivo appreso/);
     expect(lines.join('\n')).toMatch(/1 prima milestone senza tentativi misurabili/);
   });
 
   it('counts the demonstrations apart, also with no measurable attempt', () => {
     const lines = milestoneLines(completed({ firstMilestones: 1, demonstrated: 1 }));
-    expect(lines.join('\n')).not.toMatch(/Nessun target appreso/);
+    expect(lines.join('\n')).not.toMatch(/Nessun obiettivo appreso/);
     expect(lines.join('\n')).toMatch(/1 già dimostrat/);
   });
 

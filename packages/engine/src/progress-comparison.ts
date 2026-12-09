@@ -110,13 +110,13 @@ export function compareProgressReadings(first: ProgressReading, second: Progress
   if (revisions.changed.length > 0) {
     const words = (values: Map<string, string[]>) => revisions.changed.flatMap((targetId) => values.get(targetId)!.map((revision) => `${targetId} revisione ${revision}`));
     add('revision', words(revisions.left), words(revisions.right),
-      `Revisioni diverse degli stessi target: primo periodo ${list(words(revisions.left))}; secondo periodo ${list(words(revisions.right))}.`);
+      `Revisioni diverse degli stessi obiettivi: primo periodo ${list(words(revisions.left))}; secondo periodo ${list(words(revisions.right))}.`);
   }
   const levels = perTarget(left, right, (entry) => String(entry.requiredLevel));
   if (levels.changed.length > 0) {
     const words = (values: Map<string, string[]>) => levels.changed.flatMap((targetId) => values.get(targetId)!.map((level) => `${targetId} livello ${level}`));
     add('requiredLevel', words(levels.left), words(levels.right),
-      `Livello richiesto diverso per gli stessi target: primo periodo ${list(words(levels.left))}; secondo periodo ${list(words(levels.right))}.`);
+      `Livello richiesto diverso per gli stessi obiettivi: primo periodo ${list(words(levels.left))}; secondo periodo ${list(words(levels.right))}.`);
   }
 
   const firstTargets = sorted(left.targetRevisions.map(({ targetId }) => targetId));
@@ -124,9 +124,9 @@ export function compareProgressReadings(first: ProgressReading, second: Progress
   const onlyFirst = firstTargets.filter((targetId) => !secondTargets.includes(targetId));
   const onlySecond = secondTargets.filter((targetId) => !firstTargets.includes(targetId));
   const inside = ([['primo', first], ['secondo', second]] as const).filter(([, reading]) => !reading.velocity.perimeter.directlyComparable)
-    .map(([name, reading]) => ` Il perimetro cambia anche dentro il ${name} periodo (target aggiunti: ${list(reading.velocity.perimeter.addedTargetIds)}; tolti: ${list(reading.velocity.perimeter.removedTargetIds)}).`);
+    .map(([name, reading]) => ` Il perimetro cambia anche dentro il ${name} periodo (obiettivi aggiunti: ${list(reading.velocity.perimeter.addedTargetIds)}; tolti: ${list(reading.velocity.perimeter.removedTargetIds)}).`);
   if (onlyFirst.length > 0 || onlySecond.length > 0 || inside.length > 0) {
-    add('perimeter', onlyFirst, onlySecond, `Perimetro diverso: target solo nel primo periodo ${list(onlyFirst)}; solo nel secondo ${list(onlySecond)}.${inside.join('')}`);
+    add('perimeter', onlyFirst, onlySecond, `Perimetro diverso: obiettivi solo nel primo periodo ${list(onlyFirst)}; solo nel secondo ${list(onlySecond)}.${inside.join('')}`);
   }
 
   if (!sameSet(left.exerciseTypes, right.exerciseTypes)) {

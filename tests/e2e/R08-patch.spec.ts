@@ -57,23 +57,23 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Capire le join');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Scrivere query');
     await page.getByTestId('create-project').click();
-    const editor = page.getByRole('region', { name: 'Prestazioni target per SQL' });
-    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
-    const input = editor.getByLabel('Prestazione 1');
+    const editor = page.getByRole('region', { name: 'Competenze per SQL' });
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    const input = editor.getByLabel('Competenza 1');
     performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
     await input.fill('Scrivere query');
-    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
     const review = page.getByRole('region', { name: 'Roadmap per SQL' });
-    await review.getByRole('button', { name: 'Genera roadmap' }).click();
+    await review.getByRole('button', { name: 'Crea la roadmap' }).click();
     await expect(review.getByRole('strong').filter({ hasText: 'Join SQL' })).toBeVisible();
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
     // The request of a change lives in the panel beside the conversation.
     await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
-    await page.getByLabel('Modifica del percorso').fill('Aggiungi sottoquery');
-    await page.getByRole('button', { name: 'Richiedi patch' }).click();
-    const card = page.getByRole('region', { name: 'Proposta di patch' });
+    await page.getByLabel('Modifica della roadmap', { exact: true }).fill('Aggiungi sottoquery');
+    await page.getByRole('button', { name: 'Richiedi modifica' }).click();
+    const card = page.getByRole('region', { name: 'Modifica della roadmap', exact: true });
     await expect(card.getByText('Sottoquery', { exact: false }).first()).toBeVisible();
     await expect(card.getByText('senza evidenze ereditate', { exact: false })).toBeVisible();
     await expect(card.getByText('Archivia il nodo Vecchio nodo.', { exact: true })).toBeVisible();
@@ -81,10 +81,10 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
     // R10: the main card now offers the single «Conferma»; the full-screen map never does.
     await expect(card.getByRole('button', { name: 'Conferma', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Mappa', exact: true }).click();
-    await expect(page.getByRole('region', { name: 'Mappa del percorso' }).getByText('Sottoquery', { exact: false }).first()).toBeVisible();
-    await expect(page.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Conferma', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Mappa del percorso' }).getByRole('button', { name: /Join SQL.*nodo modificato/ })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Mappa del percorso' }).getByRole('button', { name: /Vecchio nodo.*nodo archiviato/ })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Mappa della roadmap' }).getByText('Sottoquery', { exact: false }).first()).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Conferma', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Mappa della roadmap' }).getByRole('button', { name: /Join SQL.*nodo modificato/ })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Mappa della roadmap' }).getByRole('button', { name: /Vecchio nodo.*nodo archiviato/ })).toBeVisible();
     await page.getByRole('button', { name: 'Indietro', exact: true }).click();
     await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
     await card.getByLabel('Chiedi una modifica').fill('Mostra più esempi e crea un ciclo');
@@ -92,15 +92,15 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
     await page.keyboard.press('Tab');
     await expect(card.getByRole('button', { name: 'Richiedi modifica' })).toBeFocused();
     await card.getByRole('button', { name: 'Richiedi modifica' }).click();
-    await expect(card.getByText('Proposta 2', { exact: false })).toBeVisible();
+    await expect(card.getByText('(proposta 2)', { exact: false })).toBeVisible();
     await expect(card.getByText('Impedimento:', { exact: false })).toBeVisible();
     await expect(card.getByRole('button', { name: 'Conferma', exact: true })).toHaveCount(0);
-    // The reload opens the study again: the conversation says a proposal waits, and opens it; from the project page the pending patch
+    // The reload opens the study again: the conversation says a proposal waits, and opens it; from the project page the pending change
     // is one click away too.
     await page.reload();
-    await page.getByRole('region', { name: 'Modifica del percorso in attesa' }).getByRole('button', { name: 'Apri la proposta' }).click();
-    await expect(page.getByRole('region', { name: 'Proposta di patch' }).getByText('Proposta 2', { exact: false })).toBeVisible();
-    await page.getByRole('button', { name: 'Percorso', exact: true }).click();
-    await page.getByRole('button', { name: /Patch in attesa — apri la proposta 2/ }).click();
-    await expect(page.getByRole('region', { name: 'Proposta di patch' }).getByText('Proposta 2', { exact: false })).toBeVisible();
+    await page.getByRole('region', { name: 'Modifica della roadmap in attesa' }).getByRole('button', { name: 'Apri la proposta' }).click();
+    await expect(page.getByRole('region', { name: 'Modifica della roadmap', exact: true }).getByText('(proposta 2)', { exact: false })).toBeVisible();
+    await page.getByRole('button', { name: 'Roadmap', exact: true }).click();
+    await page.getByRole('button', { name: /Modifica della roadmap in attesa — apri la proposta 2/ }).click();
+    await expect(page.getByRole('region', { name: 'Modifica della roadmap', exact: true }).getByText('(proposta 2)', { exact: false })).toBeVisible();
 });

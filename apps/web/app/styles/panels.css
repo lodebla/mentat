@@ -108,7 +108,7 @@ a.kpi:focus-visible, .kpi-chip:focus-visible { outline: 2px solid var(--accent);
   .chart-part, .chart-bar { transition: x 400ms var(--ease-out), y 400ms var(--ease-out), width 400ms var(--ease-out), height 400ms var(--ease-out); }
 }
 
-/* Project overview at the top of «Percorso»: progress, the next node with its one command, the review waiting. */
+/* Project overview at the top of «Roadmap»: progress, the next node with its one command, the review waiting. */
 .overview { display: grid; grid-template-columns: auto minmax(0, 1.4fr) minmax(0, 1fr); align-items: center; gap: 0.75rem 1.5rem; padding-block: 0.9rem; }
 /* Without a review waiting the next step takes the rest of the card, its command at the card's right edge. */
 .overview:not(:has(> .overview-review)) { grid-template-columns: auto minmax(0, 1fr); }

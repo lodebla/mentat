@@ -348,11 +348,11 @@ describe('T16 acceptance: resuming a node brings back what was left half done, a
     // A normal reload of the active session adds no separator.
     expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('Ripresa');
 
-    // Resuming A: same session, a «Ripresa · sospesa il …» separator, the interrupted difficulty first, no new administration.
+    // Resuming A: same session, a «Ripresa · in pausa dal …» separator, the interrupted difficulty first, no new administration.
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'joins', sessionId });
     const resumed = await client.getProject(id);
     expect(resumed.focus.activeSessionId).toBe(sessionId);
-    await expect.poll(async () => JSON.stringify((await client.getProject(id)).conversation), { timeout: 120_000 }).toContain('Ripresa · sospesa il');
+    await expect.poll(async () => JSON.stringify((await client.getProject(id)).conversation), { timeout: 120_000 }).toContain('Ripresa · in pausa dal');
     expect((await client.getExercise(id, exercise.exerciseId)).phase).toBe('difficulty_pending');
     expect(resumed.exercises?.filter((entry) => entry.exerciseId !== exercise.exerciseId) ?? []).toHaveLength(0);
     expect(JSON.stringify(await client.getExercise(id, exercise.exerciseId))).not.toMatch(/"outcome"\s*:\s*"(correct|incorrect)/);
@@ -432,7 +432,7 @@ describe('T16: resuming a node', () => {
 
     const conversation = (await client.getProject(id)).conversation!;
     const separator = conversation.resumptions!.at(-1)!;
-    expect(separator.label).toMatch(/^Ripresa · sospesa il /);
+    expect(separator.label).toMatch(/^Ripresa · in pausa dal /);
     // The separator opens the resumption: after everything said before the break, before the first turn that follows it.
     const before = conversation.entries.filter((entry) => entry.seq < separator.seq).map((entry) => entry.text);
     expect(before).toContain('Primo messaggio');

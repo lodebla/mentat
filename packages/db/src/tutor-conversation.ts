@@ -225,7 +225,7 @@ export async function readConversation(client: Queryable, projectId: string, req
     ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}),
     ...(nextStep ? { nextStep } : {}),
     ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),
-    ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: `Ripresa · sospesa il ${resumptionDate.format(row.suspended_at)}` })) } : {}),
+    ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: `Ripresa · in pausa dal ${resumptionDate.format(row.suspended_at)}` })) } : {}),
     ...(hasOlder ? { olderCursor: Number(entries.rows[0]!.seq) } : {}),
     entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text,
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
@@ -546,7 +546,7 @@ export async function startDeferredExerciseReturn(client: PoolClient, sessionId:
 
 /**
  * A suspended session is resumed (caller holds the project lock, the session is already active): the conversation gets the
- * «Ripresa · sospesa il …» point at its end and the Tutor's first short turn, which also takes the queued messages.
+ * «Ripresa · in pausa dal …» point at its end and the Tutor's first short turn, which also takes the queued messages.
  * What the learner left half done comes first: an exercise still open, or whose difficulty question is still open, holds the
  * turn until its outcome. Otherwise the oldest outcome that arrived while the learner was elsewhere is commented (the others
  * wait their turn) or, with none, the turn is a plain resumption. Without an acknowledged Tutor model no turn starts.

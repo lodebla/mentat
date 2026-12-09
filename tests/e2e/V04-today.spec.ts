@@ -127,28 +127,28 @@ test('manages the plan from «Oggi»: starts the review, follows it in two tabs,
     await expect(today.getByRole('heading', { name: 'Oggi', exact: true })).toBeVisible();
     const group = today.getByRole('list', { name: 'Piano di oggi per progetto' }).getByRole('listitem');
     await expect(group).toHaveCount(1);
-    await expect(group).toContainText('Review · SQL ripasso · 1 concetto · ~1 min');
-    await expect(group).toContainText('1 review');
+    await expect(group).toContainText('Ripasso · SQL ripasso · 1 nodo · ~1 min');
+    await expect(group).toContainText('1 ripasso');
     await expect(today).not.toContainText(/arretrat|debito|punteggio|streak|serie/i);
     // No horizontal scrolling at 390 × 844.
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 
     // «Inizia» by keyboard: focus, Enter. The session opens in the project (its page takes the place of «Oggi») and the focus goes there.
-    const begin = today.getByRole('button', { name: 'Inizia la review di SQL ripasso' });
+    const begin = today.getByRole('button', { name: 'Inizia il ripasso di SQL ripasso' });
     await expect(begin).toHaveText('Inizia');
     await begin.focus();
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await client.getProject(projectId)).review?.status).toBe('started');
-    const review = page.getByRole('region', { name: 'Review di SQL ripasso' });
-    const otherReview = other.getByRole('region', { name: 'Review di SQL ripasso' });
+    const review = page.getByRole('region', { name: 'Ripasso di SQL ripasso' });
+    const otherReview = other.getByRole('region', { name: 'Ripasso di SQL ripasso' });
     // The focus goes to the session in the project: on its section, or on what the exercise inside it takes first.
     await expect.poll(() => page.evaluate((id) => document.getElementById(`review-${id}`)?.contains(document.activeElement) ?? false, projectId)).toBe(true);
-    await expect(review.getByRole('heading', { name: 'Review · 1 di 1 · circa 1 min', exact: true })).toBeVisible();
+    await expect(review.getByRole('heading', { name: 'Ripasso · 1 di 1 · circa 1 min', exact: true })).toBeVisible();
     // The second tab follows the same session; «Oggi» in the third offers to resume it instead of a second start.
-    await expect(otherReview.getByRole('heading', { name: 'Review · 1 di 1 · circa 1 min', exact: true })).toBeVisible();
-    await expect(otherToday.getByRole('button', { name: 'Riprendi la review di SQL ripasso', exact: true })).toHaveText('Riprendi');
+    await expect(otherReview.getByRole('heading', { name: 'Ripasso · 1 di 1 · circa 1 min', exact: true })).toBeVisible();
+    await expect(otherToday.getByRole('button', { name: 'Riprendi il ripasso di SQL ripasso', exact: true })).toHaveText('Riprendi');
     expect((await client.getProject(projectId)).focus.sessions.filter((session) => session.kind === 'review')).toHaveLength(1);
-    await expect(otherToday.getByRole('list', { name: 'Sessioni aperte o sospese' })).toContainText('SQL ripasso — review attiva');
+    await expect(otherToday.getByRole('list', { name: 'Sessioni aperte o in pausa' })).toContainText('SQL ripasso — ripasso attivo');
 
     const started = (await client.getProject(projectId)).review!;
     await expect(review.getByRole('button', { name: 'Prossimo ripasso' })).toBeDisabled();
@@ -156,10 +156,10 @@ test('manages the plan from «Oggi»: starts the review, follows it in two tabs,
     await expect.poll(async () => (await client.getProject(projectId)).review?.items[0]?.state).toBe('verified');
     await review.getByRole('button', { name: 'Prossimo ripasso' }).click();
     await expect.poll(async () => (await client.getProject(projectId)).review?.status).toBe('completed');
-    const done = review.getByRole('region', { name: 'Review di oggi fatte' });
+    const done = review.getByRole('region', { name: 'Ripasso di oggi fatto' });
     await expect(done.getByRole('list', { name: 'Verificati' }).getByRole('listitem')).toHaveText(['Riconoscere una LEFT JOIN']);
-    await expect(review.getByTestId(`review-status-${projectId}`)).toHaveText('Review di oggi fatte.');
-    await expect(otherToday.getByRole('list', { name: 'Piano di oggi per progetto' })).toContainText('SQL ripasso — review di oggi fatte');
+    await expect(review.getByTestId(`review-status-${projectId}`)).toHaveText('Ripasso di oggi fatto.');
+    await expect(otherToday.getByRole('list', { name: 'Piano di oggi per progetto' })).toContainText('SQL ripasso — ripasso di oggi fatto');
     // The plan within the budget is done: nothing else started by itself.
     expect((await client.getReviewPlan()).sessions.map(({ mode, status }) => [mode, status])).toEqual([['ordinary', 'completed']]);
 
@@ -175,12 +175,12 @@ test('manages the plan from «Oggi»: starts the review, follows it in two tabs,
     await answer((await client.getProject(projectId)).review!.currentExerciseId!);
     await review.getByRole('button', { name: 'Prossimo ripasso' }).click();
     await expect.poll(async () => (await client.getProject(projectId)).review?.status).toBe('completed');
-    await expect(review.getByRole('region', { name: 'Review di oggi fatte' }).getByRole('list', { name: 'Verificati' }).getByRole('listitem')).toHaveCount(2);
+    await expect(review.getByRole('region', { name: 'Ripasso di oggi fatto' }).getByRole('list', { name: 'Verificati' }).getByRole('listitem')).toHaveCount(2);
 
     // «Ripassa ancora» only on an explicit click, and with nothing left it says so in words and creates nothing.
     const exercisesBefore = (await client.getProject(projectId)).exercises?.length ?? 0;
     const more = review.getByRole('button', { name: 'Ripassa ancora' });
-    await expect(more).toHaveAccessibleDescription(/supera il tempo di review di oggi/);
+    await expect(more).toHaveAccessibleDescription(/supera il tempo per il ripasso di oggi/);
     // The summary can show while «Prossimo ripasso» is still settling (the panel is busy and its buttons disabled): focus() does not wait.
     await expect(more).toBeEnabled();
     await more.focus();
@@ -191,7 +191,7 @@ test('manages the plan from «Oggi»: starts the review, follows it in two tabs,
     // The empty queue is said in words in «Oggi»; the quick session stays available and explains itself.
     await home.goto('/');
     await otherToday.getByRole('button', { name: 'Sessione lampo · 2 min' }).click();
-    await expect(otherToday.getByTestId('today-status')).toHaveText(/nessuna review da fare ora/);
+    await expect(otherToday.getByTestId('today-status')).toHaveText(/nessun ripasso da fare ora/);
     expect((await client.getProject(projectId)).exercises?.length ?? 0).toBe(exercisesBefore);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   } finally {

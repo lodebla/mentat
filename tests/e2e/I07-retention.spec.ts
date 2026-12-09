@@ -88,7 +88,7 @@ test('words and table show each retention window with its counts and real delays
     // Without any recall both windows are «non valutabile», never a 0% retention and never passed.
     const reading = page.getByRole('region', { name: 'Lettura personale per SQL ritenzione' });
     const windows = reading.getByRole('list', { name: 'Ritenzione' });
-    await expect(windows.getByTestId('retention-7')).toContainText('Ritenzione a circa 7 giorni (ritardo fra 5 e 9 giorni): non valutabile, né zero né superata: nel periodo non c’è alcun richiamo idoneo con un ritardo fra 5 e 9 giorni. Target osservati da meno di 5 giorni, non ancora osservabili: 0.');
+    await expect(windows.getByTestId('retention-7')).toContainText('Ritenzione a circa 7 giorni (ritardo fra 5 e 9 giorni): non valutabile, né zero né superata: nel periodo non c’è alcun richiamo idoneo con un ritardo fra 5 e 9 giorni. Obiettivi osservati da meno di 5 giorni, non ancora osservabili: 0.');
     await expect(windows.getByTestId('retention-30')).toContainText('Ritenzione a circa 30 giorni (ritardo fra 25 e 35 giorni): non valutabile, né zero né superata: nel periodo non c’è alcun richiamo idoneo con un ritardo fra 25 e 35 giorni.');
     await reading.getByLabel('In tabella').check();
     const table = reading.getByRole('table', { name: 'Ritenzione' });
@@ -135,8 +135,8 @@ test('words and table show each retention window with its counts and real delays
     await answer('t2', 'INNER JOIN'); // 30 days later: not remembered
     await page.reload();
 
-    await expect(windows.getByTestId('retention-7')).toContainText('Ritenzione a circa 7 giorni (ritardo fra 5 e 9 giorni): riusciti 1 e non riusciti 0 su 1 (richiami idonei con un ritardo fra 5 e 9 giorni nel periodo), quota 100%. Ritardi effettivi: 7 giorni. Target osservati da meno di 5 giorni, non ancora osservabili: 2. Fuori dal conteggio a questo ritardo: 0 su una revisione diversa, 0 non idonee (non misurano il ricordo o dopo un chiarimento), 0 contestate o invalidate. Numerosità: 1. Definizione retention-7d-v1');
-    await expect(windows.getByTestId('retention-30')).toContainText('Ritenzione a circa 30 giorni (ritardo fra 25 e 35 giorni): riusciti 0 e non riusciti 1 su 1 (richiami idonei con un ritardo fra 25 e 35 giorni nel periodo), quota 0%. Ritardi effettivi: 30 giorni. Target osservati da meno di 25 giorni, non ancora osservabili: 2.');
+    await expect(windows.getByTestId('retention-7')).toContainText('Ritenzione a circa 7 giorni (ritardo fra 5 e 9 giorni): riusciti 1 e non riusciti 0 su 1 (richiami idonei con un ritardo fra 5 e 9 giorni nel periodo), quota 100%. Ritardi effettivi: 7 giorni. Obiettivi osservati da meno di 5 giorni, non ancora osservabili: 2. Fuori dal conteggio a questo ritardo: 0 su una revisione diversa, 0 non idonee (non misurano il ricordo o dopo un chiarimento), 0 contestate o invalidate. Numerosità: 1. Definizione retention-7d-v1');
+    await expect(windows.getByTestId('retention-30')).toContainText('Ritenzione a circa 30 giorni (ritardo fra 25 e 35 giorni): riusciti 0 e non riusciti 1 su 1 (richiami idonei con un ritardo fra 25 e 35 giorni nel periodo), quota 0%. Ritardi effettivi: 30 giorni. Obiettivi osservati da meno di 25 giorni, non ancora osservabili: 2.');
     await expect(reading.getByTestId('retention-outside')).toHaveText('Richiami fuori da entrambe le finestre, riportati a parte: 0 (ritardi: nessuno).');
 
     await reading.getByLabel('In tabella').check();
