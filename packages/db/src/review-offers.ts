@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { reviewPlanDay, selectContinuationReview, selectQuickReview, QUICK_REVIEW_SECONDS, type ReviewPlanItem, type ReviewSelection } from '@mentat/engine';
+import { selectContinuationReview, selectQuickReview, QUICK_REVIEW_SECONDS, type ReviewPlanItem, type ReviewSelection } from '@mentat/engine';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { answerDontKnowForSwitch, lockActiveSessionForSwitch, readProjectSessionFocus, suspendLearningSession } from './learning-sessions';
-import { ensureReviewPlanInTransaction, publishReviewPlanFacts, readDayReviewBudgetSeconds, readReviewQueue, reviewSessionSummary, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
+import { accountPlanDay, ensureReviewPlanInTransaction, publishReviewPlanFacts, readDayReviewBudgetSeconds, readReviewQueue, reviewSessionSummary, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
 import { appendReviewEvent, appendReviewSessionFact, beginReview, completeStart, lockReview, reopenReview, reviewColumns, type ReviewRow } from './review-sessions';
 
 type Queryable = Pool | PoolClient;
@@ -72,7 +72,7 @@ async function openOfferedSession(scope: CommandScope, offer: SessionOffer): Pro
     [sessionId, scope.accountId, scope.projectId, first.conceptId, activationVersion, scope.now],
   );
   await client.query('UPDATE projects SET activation_version = $2 WHERE id = $1', [scope.projectId, activationVersion]);
-  const { planDay } = reviewPlanDay(scope.now, null);
+  const { planDay } = await accountPlanDay(client, scope.accountId, scope.now);
   // The session belongs to the day's plan; a day not planned yet is planned now, for a session that starts.
   const todayPlan = 'SELECT id FROM review_plans WHERE account_id = $1 AND plan_day = $2::date ORDER BY version DESC LIMIT 1';
   let planId = (await client.query<{ id: string }>(todayPlan, [scope.accountId, planDay])).rows[0]?.id;
@@ -135,7 +135,7 @@ export async function startQuickReview(
   const payload = input.dontKnowExerciseId ? { dontKnowExerciseId: input.dontKnowExerciseId } : {};
   return runOffer(pool, input, 'start_quick_review', payload, async (scope) => {
     const { client } = scope;
-    const { planDay } = reviewPlanDay(input.now, null);
+    const { planDay } = await accountPlanDay(client, input.accountId, input.now);
     const open = (await client.query<ReviewRow>(
       `SELECT ${reviewColumns} FROM reviews WHERE project_id = $1 AND plan_day = $2::date AND mode = 'quick' AND status = 'started' AND session_id IS NOT NULL
        ORDER BY started_at DESC, id DESC LIMIT 1 FOR UPDATE`, [input.projectId, planDay],
@@ -173,7 +173,7 @@ export async function continueReview(
     const child = (await client.query<ReviewRow>(`SELECT ${reviewColumns} FROM reviews WHERE parent_review_id = $1 AND mode = 'voluntary' FOR UPDATE`, [parent.id])).rows[0];
     if (child?.status === 'started') return reopenReview(scope, child, child.session_id!, input.dontKnowExerciseId, await startedFields(client, child.id));
     if (child) return { kind: 'conflict', conflictType: 'continuation_completed', factId: child.id, message: 'This continuation was already done: continue from it to review more.' };
-    const { planDay } = reviewPlanDay(input.now, null);
+    const { planDay } = await accountPlanDay(client, input.accountId, input.now);
     const done = await client.query<{ target_id: string }>(
       `SELECT DISTINCT a.target_id FROM exercise_administrations a JOIN reviews r ON r.session_id = a.session_id
        WHERE r.project_id = $1 AND r.plan_day = $2::date`, [input.projectId, planDay],

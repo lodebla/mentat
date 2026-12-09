@@ -32,6 +32,12 @@ describe('decideReminder', () => {
     expect(decideReminder({ ...base, timeZone: 'America/Los_Angeles' }, due)).toEqual({ send: false, reason: 'before_chosen_time' });
   });
 
+  it('counts a zone the runtime does not know as UTC instead of failing every check (TZ)', () => {
+    // 18:30 UTC: due in UTC, not yet at 17:30Z, whatever the stored name.
+    expect(decideReminder({ ...base, timeZone: 'Not/AZone' }, at('2026-11-12T18:29:00Z'))).toEqual({ send: false, reason: 'before_chosen_time' });
+    expect(decideReminder({ ...base, timeZone: 'Not/AZone' }, at('2026-11-12T18:30:00Z'))).toEqual({ send: true, channel: 'email', localDate: '2026-11-12' });
+  });
+
   it.each<[Partial<ReminderInput>, string]>([
     [{ accountActive: false }, 'account_inactive'],
     [{ optedIn: false }, 'not_opted_in'],

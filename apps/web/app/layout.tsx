@@ -12,6 +12,7 @@ import { AppShell, type ShellAccount, type ShellProject } from './app-shell';
 import type { ThemeChoice } from './theme-switch';
 import { THEME_COOKIE } from './theme';
 import { Icon } from './icons';
+import { readAccountTimeZone } from '@mentat/db';
 import { authenticatedSession } from '../src/lib/auth';
 import { listProjectSummaries } from '../src/lib/projects';
 import { getRuntime } from '../src/lib/runtime';
@@ -42,7 +43,7 @@ async function shellState(): Promise<{ account: ShellAccount; projects: ShellPro
     if (!session) return null;
     const projects = await listProjectSummaries(runtime.database, session.accountId);
     return {
-      account: { email: session.email, isAdmin: session.isAdmin, isTestAccount: session.isTestAccount },
+      account: { email: session.email, isAdmin: session.isAdmin, isTestAccount: session.isTestAccount, timeZone: await readAccountTimeZone(runtime.database.pool, session.accountId) },
       projects: projects.map(({ projectId, topic, status }) => ({ projectId, topic, status })),
     };
   } catch {

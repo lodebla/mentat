@@ -1,6 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
-import type { ModelVerificationScenarioSchema, ProviderRole } from '@mentat/contract';
+import { PROVIDER_ROLE_NAMES, type ModelVerificationScenarioSchema, type ProviderRole } from '@mentat/contract';
 import type { Static, TSchema } from '@sinclair/typebox';
 import { DEFAULT_TUTOR_TURN_LIMITS, normalizeCitation, ROLE_INVOCATION_LIMITS, ReviewerVerdictSchema, type ExerciseItem, type ReviewerVerdict } from '@mentat/engine';
 import type { ReviewerPromptInput } from './reviewer-tool';
@@ -46,28 +46,8 @@ const REQUIREMENT_REASONS: Readonly<Record<EliminatoryRequirement, string>> = {
   sdk_retries: 'ripete da sé le richieste: i retry dell’SDK non sono disattivati',
 };
 
-const ROLE_NAMES: Readonly<Record<ProviderRole, string>> = {
-  tutor: 'del Tutor',
-  reviewer: 'del Reviewer',
-  solver: 'del risolutore',
-  exercise_generator: 'del generatore di esercizi',
-  roadmap_generator: 'del generatore della roadmap',
-  artifact_generator: 'del generatore di artefatti',
-  continuity_summary: 'del riassunto di continuità',
-};
-
-const ROLE_LABELS: Readonly<Record<ProviderRole, string>> = {
-  tutor: 'Tutor',
-  reviewer: 'Reviewer',
-  solver: 'risolutore',
-  exercise_generator: 'generatore di esercizi',
-  roadmap_generator: 'generatore della roadmap',
-  artifact_generator: 'generatore di artefatti',
-  continuity_summary: 'riassunto di continuità',
-};
-
 export function unsuitableReason(role: ProviderRole, requirement: EliminatoryRequirement): string {
-  return `Il modello ${ROLE_NAMES[role]} non è adatto: ${REQUIREMENT_REASONS[requirement]}.`;
+  return `Il modello del ${PROVIDER_ROLE_NAMES[role]} non è adatto: ${REQUIREMENT_REASONS[requirement]}.`;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -107,7 +87,7 @@ export function configurationVerificationView(role: ProviderRole, verificationSt
     case 'limited':
       return {
         reverificationRequired: false,
-        warning: `Il ruolo ${ROLE_LABELS[role]} è limitato: è usabile, ma ${failedScenarios.length > 0 ? `non ha superato gli scenari ${failedScenarios.join(', ')}` : 'non ha superato tutti gli scenari'}.`,
+        warning: `Il ruolo ${PROVIDER_ROLE_NAMES[role]} è limitato: è usabile, ma ${failedScenarios.length > 0 ? `non ha superato gli scenari ${failedScenarios.join(', ')}` : 'non ha superato tutti gli scenari'}.`,
         blockedReason: null,
         failedScenarios,
       };
@@ -116,7 +96,7 @@ export function configurationVerificationView(role: ProviderRole, verificationSt
     default:
       return {
         reverificationRequired: true,
-        warning: `Configurazione mai verificata: il ruolo ${ROLE_LABELS[role]} è usato in via sperimentale finché non approvi la sua verifica.`,
+        warning: `Configurazione mai verificata: il ruolo ${PROVIDER_ROLE_NAMES[role]} è usato in via sperimentale finché non approvi la sua verifica.`,
         blockedReason: null,
         failedScenarios: [],
       };

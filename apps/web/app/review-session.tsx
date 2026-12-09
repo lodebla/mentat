@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ProjectSnapshot, ReviewPlanView, ReviewSessionView } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { ExplainAgain } from './assessment-panels';
@@ -10,6 +10,7 @@ import { ReviewNextStep, type ReviewNodeChoice } from './review-next-step';
 import { DotSeparated, EmptyState } from './ui';
 import { Icon } from './icons';
 import { notNowKey } from './today-plan';
+import { BrowserTimeZoneSaved } from './time-zone-settings';
 
 /** «circa N min»: the estimate of the planned items still ahead, the current one included. */
 function remainingMinutes(review: ReviewSessionView): number {
@@ -93,12 +94,14 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
   // Any confirmed fact may change the plan (an admission, an evaluation, a switch): the plan is read again at every snapshot, and the
   // answer of an earlier reading never replaces a later one.
   const planReading = useRef(0);
+  // TZ: at the account's first access the plan waits for the browser's zone, so it is dated in the learner's zone.
+  const zoneSaved = useContext(BrowserTimeZoneSaved);
   const loadPlan = useCallback(() => {
     const reading = ++planReading.current;
-    void client.getReviewPlan()
+    void zoneSaved.then(() => client.getReviewPlan())
       .then((loaded) => { if (reading === planReading.current) setPlan(loaded); })
       .catch(() => { if (reading === planReading.current) setPlan(null); });
-  }, [client]);
+  }, [client, zoneSaved]);
   useEffect(loadPlan, [loadPlan, snapshot.asOfSeq]);
   useEffect(() => { if (focusPlan) setPlan(focusPlan); }, [focusPlan]);
   useEffect(() => { if (focusPlan && plan === focusPlan) panel.current?.focus(); }, [focusPlan, plan]);

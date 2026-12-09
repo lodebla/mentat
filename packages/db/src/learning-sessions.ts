@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { EndSessionRequest, NextNodeRequest } from '@mentat/contract';
-import { reviewPlanDay } from '@mentat/engine';
 import {
   appendProjectEvent,
   buildExerciseView,
@@ -15,6 +14,7 @@ import {
 import { calculateProjectLearning, isArchivedNode, persistProjectLearning, readPretestOrientations } from './learning-progress';
 import { recordAssessmentNodeChoice } from './assessment-runs';
 import { closePreparationSession, readOpenQuestions, resumeTutorSession } from './tutor-conversation';
+import { accountPlanDay } from './review-plan';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
@@ -292,7 +292,7 @@ async function readSessionClosure(
     evaluationPending: row.pending,
   }));
 
-  const { planDay } = reviewPlanDay(input.now, null);
+  const { planDay } = await accountPlanDay(client, input.accountId, input.now);
   const today = await client.query(
     `SELECT 1 FROM reviews r
      WHERE r.account_id = $1 AND r.project_id = $2 AND r.plan_day = $3::date AND r.mode = 'ordinary'

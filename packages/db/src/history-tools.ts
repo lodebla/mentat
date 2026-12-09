@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { attachmentPlaceholder, historyExcerpt, searchTerms, summaryProse, type SummaryAttachment } from '@mentat/engine';
 import { readEntryAttachments } from './context-summaries';
+import { attachmentMention, foreignAttachment, foreignSource, HISTORY_TOOL_TEXTS, invalidDate, OUTCOME_LABELS, sourceKind } from './model-read-texts';
 
 type Queryable = Pool | PoolClient;
 
@@ -31,12 +32,12 @@ const NOT_ARCHIVED = `COALESCE((SELECT transition FROM object_lifecycle_events W
   ORDER BY transition_order DESC LIMIT 1), 'restored') <> 'archived'`;
 const VISIBLE_ENTRY = "e.delivery_status = 'delivered' AND NOT e.interrupted";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const UNAVAILABLE_SESSION: HistoryError = { error: 'Sessione non disponibile.' };
+const UNAVAILABLE_SESSION: HistoryError = { error: HISTORY_TOOL_TEXTS.unavailableSession };
 
 /** The projects a scope reaches: the current one always, the others of the same account only when neither archived nor excluded. */
 async function reachableProjects(client: Queryable, caller: HistoryCaller, scope: string | undefined): Promise<ProjectRef[] | HistoryError> {
   const requested = (scope ?? 'project').toLowerCase();
-  if (requested !== 'project' && requested !== 'all' && !UUID.test(requested)) return { error: 'Ambito non valido: usa «project», «all» o l’ID di un progetto.' };
+  if (requested !== 'project' && requested !== 'all' && !UUID.test(requested)) return { error: HISTORY_TOOL_TEXTS.invalidScope };
   const result = await client.query<ProjectRef>(
     `SELECT p.id, p.topic FROM projects p
      WHERE p.account_id = $1 AND ($2 = 'all' OR p.id::text = CASE WHEN $2 = 'project' THEN $3 ELSE $2 END)
@@ -44,7 +45,7 @@ async function reachableProjects(client: Queryable, caller: HistoryCaller, scope
      ORDER BY (p.id = $4) DESC, p.created_at, p.id`,
     [caller.accountId, requested, caller.projectId, caller.projectId],
   );
-  if (UUID.test(requested) && result.rows.length === 0) return { error: 'Progetto non disponibile.' };
+  if (UUID.test(requested) && result.rows.length === 0) return { error: HISTORY_TOOL_TEXTS.unavailableProject };
   return result.rows;
 }
 
@@ -56,7 +57,7 @@ const clamp = (requested: number | undefined, fallback: number, ceiling: number)
 function dayBound(value: string | undefined, upper: boolean): Date | null | HistoryError {
   if (value === undefined) return null;
   const date = new Date(value.length === 10 ? `${value}T00:00:00.000Z` : value);
-  if (Number.isNaN(date.getTime())) return { error: `Data non valida: ${value}.` };
+  if (Number.isNaN(date.getTime())) return { error: invalidDate(value) };
   if (upper && value.length === 10) date.setUTCDate(date.getUTCDate() + 1);
   return date;
 }
@@ -165,11 +166,6 @@ export interface HistoryRead {
   readonly later?: number;
 }
 
-/** Placeholder of a source another project holds: its content never leaves that project, only where it is. */
-const foreignSource = (project: string, nodeId: string | null, kind: string): string => `[fonte del progetto «${project}» (${nodeId === null ? 'preparazione' : `nodo ${nodeId}`}): ${kind}]`;
-const sourceKind = (source: string): 'repository' | 'allegato' | null =>
-  source.startsWith('repository:allegati/') ? 'allegato' : source.startsWith('repository:') ? 'repository' : null;
-
 /**
  * Reads the log of a session: the latest `limit` entries, or those just before (`before`) or after (`after`) the sequence of an
  * entry. Within the current project attachments keep their name (or their archived/deleted placeholder) and sources their path;
@@ -216,10 +212,9 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
   const turns = messages.some((row) => row.turn_id) ? await client.query<{ id: string; read_sources: string[] }>(
     'SELECT id, read_sources FROM tutor_turns WHERE id = ANY($1::uuid[])', [messages.flatMap((row) => (row.turn_id ? [row.turn_id] : []))]) : { rows: [] };
   const reads = new Map(turns.rows.map((turn) => [turn.id, turn.read_sources]));
-  const placeholder = (attachment: SummaryAttachment): string => attachmentPlaceholder(attachment) ?? `[allegato: ${attachment.name}]`;
-  const labels: Record<string, string> = { pass: 'Corretta', partial: 'In parte', fail: 'Errata' };
+  const placeholder = (attachment: SummaryAttachment): string => attachmentPlaceholder(attachment) ?? attachmentMention(attachment.name);
   const items: HistoryItem[] = rows.map((row) => {
-    if (row.kind === 'outcome') return { kind: 'outcome', seq: Number(row.seq), at: iso(row.at), targetId: row.target_id, level: row.level, result: row.dont_know ? 'Non lo so' : labels[row.outcome ?? ''] ?? row.outcome };
+    if (row.kind === 'outcome') return { kind: 'outcome', seq: Number(row.seq), at: iso(row.at), targetId: row.target_id, level: row.level, result: row.dont_know ? HISTORY_TOOL_TEXTS.dontKnow : OUTCOME_LABELS[row.outcome ?? ''] ?? row.outcome };
     const sent = attachments.get(row.id) ?? [];
     const sources = row.turn_id && row.author === 'tutor' ? reads.get(row.turn_id) ?? [] : [];
     const foreignReads = sources.flatMap((source) => { const kind = sourceKind(source); return kind ? [foreignSource(found.topic, found.node_id, kind)] : []; });
@@ -227,7 +222,7 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
       kind: 'message', seq: Number(row.seq), at: iso(row.at), entryId: row.id, author: row.author, text: row.text,
       ...(row.action ? { action: row.action } : {}),
       ...(row.reply_to_entry_id ? { replyTo: row.reply_to_entry_id } : {}),
-      ...(sent.length ? { attachments: own ? sent.map(placeholder) : sent.map(() => foreignSource(found.topic, found.node_id, 'allegato')) } : {}),
+      ...(sent.length ? { attachments: own ? sent.map(placeholder) : sent.map(() => foreignAttachment(found.topic, found.node_id)) } : {}),
       ...(own ? (sources.length ? { sourcesRead: sources } : {}) : (foreignReads.length ? { sourcesRead: [...new Set(foreignReads)] } : {})),
     };
   });

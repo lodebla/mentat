@@ -98,7 +98,7 @@ test('refuses a message with a non-text file, then lists accepted attachments in
     { name: 'valido.md', mimeType: 'text/markdown', buffer: Buffer.from('# ok') },
     { name: 'binario.txt', mimeType: 'text/plain', buffer: Buffer.from([0x61, 0x00, 0x62]) },
   ]);
-  await expect(chat.getByText(/Il contenuto verrà inviato a: .*openai-compatible \(tutor\)/)).toBeVisible();
+  await expect(chat.getByText(/Il contenuto verrà inviato a: .*openai-compatible \(Tutor\)/)).toBeVisible();
   await chat.getByLabel('Messaggio al Tutor').fill('Messaggio da rifiutare');
   await chat.getByRole('button', { name: 'Invia' }).click();
   await expect(chat.getByRole('alert')).toContainText('«binario.txt» contiene byte nulli');

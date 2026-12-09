@@ -134,11 +134,23 @@ export const AdminAccountUpdateRequestSchema = Type.Object(
   { additionalProperties: false, minProperties: 1 },
 );
 
+/**
+ * ORIGIN: the origins the server accepts as its own on the requests that change data, as it computes them for the request that read
+ * them (its Host, in http and https, and the origin of `MENTAT_PUBLIC_URL`); `publicUrl` is that origin, or null when the accepted ones
+ * come from the request alone.
+ */
+export const InstanceOriginSchema = Type.Object({
+  accepted: Type.Array(Type.String()),
+  publicUrl: Type.Union([Type.String(), Type.Null()]),
+}, { additionalProperties: false });
+
 export const PublicAuthConfigurationSchema = Type.Object({
   deploymentMode: Type.Union([Type.Literal('self-hosted'), Type.Literal('managed')]),
   emailEnabled: Type.Boolean(),
   usernameLoginEnabled: Type.Boolean(),
   registrationOpen: Type.Boolean(),
+  /** Absent from a server older than ORIGIN. */
+  origin: Type.Optional(InstanceOriginSchema),
 });
 
 export const ManagedRegistrationRequestSchema = Type.Object(
@@ -2060,6 +2072,7 @@ export type SetTesterViewStateRequest = Static<typeof SetTesterViewStateRequestS
 export type RoadmapProgress = Static<typeof RoadmapProgressSchema>;
 export type ErrorResponse = Static<typeof ErrorResponseSchema>;
 export type PublicAuthConfiguration = Static<typeof PublicAuthConfigurationSchema>;
+export type InstanceOrigin = Static<typeof InstanceOriginSchema>;
 export type BootstrapResponse = Static<typeof BootstrapResponseSchema>;
 export type ManagedRegistrationRequest = Static<typeof ManagedRegistrationRequestSchema>;
 export type CreateAccountRequest = Static<typeof CreateAccountRequestSchema>;

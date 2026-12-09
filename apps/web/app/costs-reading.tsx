@@ -2,16 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import type { CostBreakdown, CostProvenance, ModelUse, ProjectCosts, RoleCost, SessionCost } from '@mentat/engine';
-import type { ProjectSnapshot } from '@mentat/contract';
+import { PROVIDER_ROLE_NAMES, type ProjectSnapshot } from '@mentat/contract';
 import { costSessionTitle } from './cost-session-title';
 import { Icon } from './icons';
 import { Card, Badge, Disclosure, Spinner } from './ui';
 import { KpiTile, RingChart, StackChart, type ChartTone } from './progress-reading';
 
-const roleNames: Record<string, string> = {
-  tutor: 'Tutor', reviewer: 'Reviewer', solver: 'Solver', exercise_generator: 'Generatore di esercizi', roadmap_generator: 'Generatore della roadmap',
-  artifact_generator: 'Generatore di artefatti', continuity_summary: 'Riassunto di continuità',
-};
 const provenanceWords: Record<CostProvenance, string> = {
   provider_reported: 'importo comunicato dal provider', catalog_estimate: 'stima da catalogo', subscription_equivalent: 'equivalente a consumo',
   not_executed: 'non eseguita', unavailable: 'non disponibile', unknown: 'non noto',
@@ -58,7 +54,7 @@ const modelWords = (use: ModelUse) => `${use.model ?? 'modello sconosciuto'} (pi
 function RoleLine({ scope, role }: { scope: string; role: RoleCost }) {
   return (
     <li data-testid={`cost-role-${scope}-${role.role}`}>
-      <strong>{roleNames[role.role] ?? role.role}</strong>: {calls(role.calls)} ({provenanceCounts(role)}). {totalWords(role)}{subscriptionWords(role)} {tokenWords(role)} Modelli: {role.models.map(modelWords).join('; ')}.
+      <strong>{PROVIDER_ROLE_NAMES[role.role]}</strong>: {calls(role.calls)} ({provenanceCounts(role)}). {totalWords(role)}{subscriptionWords(role)} {tokenWords(role)} Modelli: {role.models.map(modelWords).join('; ')}.
     </li>
   );
 }
@@ -73,7 +69,7 @@ function CallDetail({ scope, session }: { scope: string; session: SessionCost })
           <tbody>
             {session.callList.map((call) => (
               <tr key={call.callId}>
-                <th scope="row">{roleNames[call.role] ?? call.role}</th>
+                <th scope="row">{PROVIDER_ROLE_NAMES[call.role]}</th>
                 <td>{call.model ?? '—'}{call.piAiVersion ? ` (pi-ai ${call.piAiVersion})` : ''}</td>
                 <td>{call.status}</td>
                 <td>{provenanceWords[call.provenance]}</td>

@@ -1,13 +1,8 @@
 import type { PoolClient } from 'pg';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import * as schema from './schema';
 import { evaluateExerciseWorkType } from './assessment';
 import { exerciseEvaluationQueue } from './evaluation-runs';
 
-export { schema };
-export type { NodePgDatabase };
 export type DatabaseEventListener = PoolClient;
 export const projectCreationQueue = 'project.create';
 export const repositoryImportQueue = 'repository.import';
@@ -22,7 +17,6 @@ export const secretRotationQueue = 'secret.rotate';
 /** Background jobs that evaluate and deliver one learner's review reminder (V06): never an interactive slot. */
 export const reviewReminderQueue = 'review.reminder';
 export interface DatabaseConnection {
-  readonly db: NodePgDatabase<typeof schema>;
   readonly pool: Pool;
 }
 
@@ -32,7 +26,7 @@ export function createDatabase(connectionString = process.env.DATABASE_URL, maxC
   }
 
   const pool = new Pool({ connectionString, max: maxConnections, application_name: 'mentat' });
-  return { db: drizzle(pool, { schema }), pool };
+  return { pool };
 }
 export * from './provider-verifications';
 export * from './instance-identity';
@@ -53,6 +47,7 @@ export * from './review-offers';
 export * from './review-plan';
 export * from './review-sessions';
 export * from './study-activity';
+export * from './account-time-zone';
 export * from './reminders';
 export * from './return-plans';
 export * from './data-exports';
@@ -71,6 +66,7 @@ export * from './attachments';
 export * from './static-artifacts';
 export * from './tutor-artifact-reuse';
 export * from './artifact-data';
+export * from './model-read-texts';
 export * from './tutor-blocks';
 export * from './context-summaries';
 export * from './evaluation-runs';

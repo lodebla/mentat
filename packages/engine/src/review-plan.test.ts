@@ -105,6 +105,40 @@ describe('composeReviewPlan', () => {
   });
 });
 
+describe('reviewPlanDay across a change of time zone (TZ)', () => {
+  const day = (iso: string, timeZone: string | null, published: { planDay: string; timeZone: string } | null) => reviewPlanDay(new Date(iso), timeZone, published).planDay;
+
+  it('eastward: the plan of the old zone lasts until its midnight, then the new zone is on the next date, never a second plan or a gap', () => {
+    // New York → Rome at 20:00 in New York (02:00 of 3 January in Rome), with the plan of 2 January in New York.
+    const plan = { planDay: '2026-01-02', timeZone: 'America/New_York' };
+    expect(reviewPlanDay(new Date('2026-01-03T01:00:00.000Z'), 'Europe/Rome', plan)).toEqual({ planDay: '2026-01-02', timeZone: 'America/New_York' });
+    expect(day('2026-01-03T04:59:59.999Z', 'Europe/Rome', plan)).toBe('2026-01-02');
+    expect(reviewPlanDay(new Date('2026-01-03T05:00:00.000Z'), 'Europe/Rome', plan)).toEqual({ planDay: '2026-01-03', timeZone: 'Europe/Rome' });
+  });
+
+  it('westward: the plan lasts until midnight of the new zone, never repeating its date', () => {
+    // Rome → New York at 23:30 in Rome (17:30 in New York), with the plan of 2 January in Rome.
+    const plan = { planDay: '2026-01-02', timeZone: 'Europe/Rome' };
+    expect(reviewPlanDay(new Date('2026-01-02T22:30:00.000Z'), 'America/New_York', plan)).toEqual({ planDay: '2026-01-02', timeZone: 'Europe/Rome' });
+    // Past midnight in Rome, still 2 January in New York: the same plan, not a second one for 2 January.
+    expect(day('2026-01-03T01:00:00.000Z', 'America/New_York', plan)).toBe('2026-01-02');
+    expect(day('2026-01-03T04:59:59.999Z', 'America/New_York', plan)).toBe('2026-01-02');
+    expect(reviewPlanDay(new Date('2026-01-03T05:00:00.000Z'), 'America/New_York', plan)).toEqual({ planDay: '2026-01-03', timeZone: 'America/New_York' });
+  });
+
+  it('skips a date only between zones more than 24 hours apart, never repeats one, and leaves the plain day without a change', () => {
+    // Pago Pago (UTC−11) → Kiritimati (UTC+14): when 2 January ends in Pago Pago it is already 01:00 of 4 January in Kiritimati.
+    expect(day('2026-01-03T10:59:00.000Z', 'Pacific/Kiritimati', { planDay: '2026-01-02', timeZone: 'Pacific/Pago_Pago' })).toBe('2026-01-02');
+    expect(day('2026-01-03T11:00:00.000Z', 'Pacific/Kiritimati', { planDay: '2026-01-02', timeZone: 'Pacific/Pago_Pago' })).toBe('2026-01-04');
+    // Back the other way the plan of 4 January waits until 4 January ends in Pago Pago, 25 hours later than in Kiritimati.
+    expect(day('2026-01-04T10:00:00.000Z', 'Pacific/Pago_Pago', { planDay: '2026-01-04', timeZone: 'Pacific/Kiritimati' })).toBe('2026-01-04');
+    expect(day('2026-01-05T11:00:00.000Z', 'Pacific/Pago_Pago', { planDay: '2026-01-04', timeZone: 'Pacific/Kiritimati' })).toBe('2026-01-05');
+    // No change: the plain calendar day; a clock set back before the plan's day gets its own date.
+    expect(day('2026-01-03T00:30:00.000Z', 'Europe/Rome', { planDay: '2026-01-02', timeZone: 'Europe/Rome' })).toBe('2026-01-03');
+    expect(day('2026-01-01T12:00:00.000Z', null, { planDay: '2026-01-03', timeZone: 'UTC' })).toBe('2026-01-01');
+  });
+});
+
 function queued(projectId: string, targetId: string, seconds = 60): ReviewPlanItem {
   return { projectId, targetId, targetRevision: '1', conceptId: `${targetId}-concept`, level: 2, recallOnly: true, reason: 'due', estimatedDurationSeconds: seconds };
 }

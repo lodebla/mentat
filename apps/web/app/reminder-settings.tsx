@@ -9,14 +9,6 @@ import { Feedback, failed, ok, type Notice } from './settings-kit';
 
 export const channelLabels: Record<ReminderChannel, string> = { email: 'Email', push: 'Notifica push' };
 
-export function browserTimeZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  } catch {
-    return 'UTC';
-  }
-}
-
 function pushSupported(): boolean {
   return typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 }
@@ -165,8 +157,8 @@ export function ReminderSettings({ client }: { client: MentatClient }) {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!preferences) return;
-    const timeZone = enabled ? browserTimeZone() : preferences.timeZone;
-    const input = { enabled, channel: enabled ? channel : preferences.channel, localTime: enabled ? localTime : preferences.localTime, timeZone };
+    // TZ: the hour is in the account's time zone, the profile's; the reminder never sends a zone of its own.
+    const input = { enabled, channel: enabled ? channel : preferences.channel, localTime: enabled ? localTime : preferences.localTime };
     // A retry of the same choice reuses its commandId, so a lost response never applies the choice twice.
     const key = JSON.stringify(input);
     const commandId = pending.current?.key === key ? pending.current.commandId : newCommandId();
@@ -176,8 +168,9 @@ export function ReminderSettings({ client }: { client: MentatClient }) {
     try {
       await client.setReminderPreferences({ commandId, ...input });
       pending.current = null;
-      adopt(await client.getReminderPreferences());
-      setNotice(ok(enabled ? `Promemoria attivo alle ${localTime} (${timeZone}) via ${channelLabels[channel ?? 'email'].toLowerCase()}.` : 'Promemoria disattivato.'));
+      const view = await client.getReminderPreferences();
+      adopt(view);
+      setNotice(ok(enabled ? `Promemoria attivo alle ${localTime} (${view.timeZone}) via ${channelLabels[channel ?? 'email'].toLowerCase()}.` : 'Promemoria disattivato.'));
     } catch (error) {
       pending.current = null;
       setNotice(failed(error instanceof MentatApiError ? error.message : 'Impossibile salvare il promemoria.'));
@@ -218,6 +211,7 @@ export function ReminderSettings({ client }: { client: MentatClient }) {
           <label htmlFor="reminder-time" className="visually-hidden">Ora del promemoria</label>
           <input id="reminder-time" data-testid="reminder-time" type="time" value={localTime} required disabled={busy || !enabled} onChange={(event) => setLocalTime(event.target.value)} />
         </div>
+        <p className="field-hint" data-testid="reminder-time-zone">L’ora segue il fuso orario del profilo: {preferences.timeZone}.</p>
         <fieldset className="choice-group" disabled={busy || !enabled}>
           <legend>Canale</legend>
           {(['email', 'push'] as const).map((option) => (

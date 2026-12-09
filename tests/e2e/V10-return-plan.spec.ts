@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { openOnlyProject } from '../../packages/testing/src/browser';
 
 // V10: at the first study session the «se… allora» box asks once when the learner will review, and the Tutor's first turn waits for the
@@ -36,6 +36,13 @@ test.afterAll(async () => {
 });
 
 type View = { prompt: boolean; decision: string | null; returnPlan: { text: string } | null };
+
+// PUSHWARN: the sentence is sent in the reminders, so wherever it is written the field says so, under it and in its description.
+const REMINDER_NOTICE = 'Questa frase comparirà nei promemoria, anche a schermo bloccato.';
+async function expectReminderNotice(field: Locator) {
+  await expect(field.locator('xpath=..').getByText(REMINDER_NOTICE, { exact: true })).toBeVisible();
+  await expect(field).toHaveAccessibleDescription(new RegExp(REMINDER_NOTICE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+}
 
 test('the «se… allora» box: an example fills the field, «Salva» keeps the plan, «Oggi» shows it with «Modifica»', async ({ page }) => {
   const address = provider.address();
@@ -96,6 +103,7 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   await expect(box.getByRole('heading', { name: 'Il tuo piano per il ripasso' })).toBeVisible();
   await expect(box).toContainText('Fra qualche giorno ti proporrò dei ripassi brevi su quello che impari. Quando li farai?');
   const field = box.getByLabel('Quando ___, faccio il ripasso');
+  await expectReminderNotice(field);
   await expect(field).toHaveValue('');
   // «Ricordamelo alle» is off by default; with no email or push service on this instance it cannot be turned on.
   const remind = box.getByRole('checkbox', { name: 'Ricordamelo alle' });
@@ -138,6 +146,7 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   await expect(today.getByTestId('today-return-plan')).toHaveText('Il tuo piano: «Quando apro il computer al mattino, faccio il ripasso». Modifica');
   await today.getByRole('button', { name: 'Modifica il piano per il ripasso' }).press('Enter');
   const edit = today.getByLabel('Quando ___, faccio il ripasso');
+  await expectReminderNotice(edit);
   await expect(edit).toBeFocused();
   await expect(edit).toHaveValue('apro il computer al mattino');
   await edit.fill('finisco di cenare');
@@ -154,5 +163,7 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   await expect(page.getByTestId('return-plan-prompt')).toHaveCount(0);
   await page.goto('/account');
   await page.getByRole('tab', { name: 'Promemoria e piano' }).click();
-  await expect(page.getByRole('region', { name: 'Piano per il ripasso' })).toContainText('Il tuo piano: «Quando finisco di cenare, faccio il ripasso».');
+  const settings = page.getByRole('region', { name: 'Piano per il ripasso' });
+  await expect(settings).toContainText('Il tuo piano: «Quando finisco di cenare, faccio il ripasso».');
+  await expectReminderNotice(settings.getByLabel('Quando ___, faccio il ripasso'));
 });

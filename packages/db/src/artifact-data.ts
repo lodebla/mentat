@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { dataSourceLabel } from './model-read-texts';
 
 /** Columns of `static_artifacts s` and of its latest «Aggiorna dati» `r`, for the conversation view. */
 export const ARTIFACT_DATA_COLUMNS = `s.content_version, s.data_source, s.data_retrieved_at,
@@ -16,11 +17,6 @@ export interface ArtifactDataColumns {
   refresh_message: string | null;
 }
 
-/** «2 gennaio 2026»: the day the copy shown was downloaded. */
-export function dataDate(date: Date): string {
-  return new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(date);
-}
-
 /**
  * Source and date of the downloaded copy, shown under the chart, and the latest «Aggiorna dati». A refresh is `running`
  * from its acceptance until the worker publishes its outcome: the client never presents it as done before that.
@@ -28,7 +24,7 @@ export function dataDate(date: Date): string {
 export function artifactDataView(row: ArtifactDataColumns, refreshable: boolean) {
   if (!row.data_source || !row.data_retrieved_at) return {};
   return {
-    dataSource: { url: row.data_source.url, retrievedAt: row.data_retrieved_at.toISOString(), label: `Dati del ${dataDate(row.data_retrieved_at)} · Fonte` },
+    dataSource: { url: row.data_source.url, retrievedAt: row.data_retrieved_at.toISOString(), label: dataSourceLabel(row.data_retrieved_at) },
     ...(refreshable && row.refresh_work_id && row.refresh_status ? {
       refresh: {
         workId: row.refresh_work_id,
@@ -74,6 +70,6 @@ export async function readArtifactVersion(client: Pick<Pool | PoolClient, 'query
   return {
     artifactId: input.artifactId, artifactVersion: input.version, type, source: row.source, svg: row.svg, semanticSummary: row.semantic_summary,
     ...(type === 'interactive_chart' && row.controls ? { controls: row.controls, sampledStates: row.sampled_states ?? 1 } : {}),
-    ...(row.data_source && row.data_retrieved_at ? { dataSource: { url: row.data_source.url, retrievedAt: row.data_retrieved_at.toISOString(), label: `Dati del ${dataDate(row.data_retrieved_at)} · Fonte` } } : {}),
+    ...(row.data_source && row.data_retrieved_at ? { dataSource: { url: row.data_source.url, retrievedAt: row.data_retrieved_at.toISOString(), label: dataSourceLabel(row.data_retrieved_at) } } : {}),
   };
 }

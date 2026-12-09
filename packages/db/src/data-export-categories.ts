@@ -177,12 +177,12 @@ const iso = (column: string) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-
 const CATEGORIES: readonly DataExportCategory[] = [
   category({
     id: 'account', producer: 'fondamenta/account (F02)',
-    description: 'Il tuo account: identificativo, email, nome utente, date di creazione e di verifica, anno di nascita, ruolo, vista tester, ed eventi di sicurezza (reset, cambi di password, chiusura degli accessi). Mai la password né i token di accesso.',
-    fields: [['accountId', 'identificativo stabile'], ['email', 'indirizzo'], ['username', 'nome utente o null'], ['createdAt', 'creazione'], ['emailVerifiedAt', 'verifica dell\'email o null'], ['birthYear', 'anno di nascita o null'], ['role', 'learner o amministratore'], ['testerView', 'vista tester abilitata e attiva'], ['securityEvents', 'eventi di sicurezza con tipo e data']],
+    description: 'Il tuo account: identificativo, email, nome utente, date di creazione e di verifica, anno di nascita, ruolo, vista tester, fuso orario, ed eventi di sicurezza (reset, cambi di password, chiusura degli accessi). Mai la password né i token di accesso.',
+    fields: [['accountId', 'identificativo stabile'], ['email', 'indirizzo'], ['username', 'nome utente o null'], ['createdAt', 'creazione'], ['emailVerifiedAt', 'verifica dell\'email o null'], ['birthYear', 'anno di nascita o null'], ['role', 'learner o amministratore'], ['testerView', 'vista tester abilitata e attiva'], ['timeZone', 'fuso orario (nome IANA) del piano dei ripassi e dei promemoria, o null'], ['securityEvents', 'eventi di sicurezza con tipo e data']],
     records: jsonRecords(`SELECT jsonb_build_object(
         'accountId', a.id, 'email', a.email, 'username', a.username, 'createdAt', ${iso('a.created_at')},
         'emailVerifiedAt', ${iso('a.email_verified_at')}, 'birthYear', a.birth_year, 'role', CASE WHEN a.is_admin THEN 'administrator' ELSE 'learner' END,
-        'testerView', jsonb_build_object('enabled', a.tester_view_enabled, 'active', a.tester_view_active),
+        'testerView', jsonb_build_object('enabled', a.tester_view_enabled, 'active', a.tester_view_active), 'timeZone', a.time_zone,
         'securityEvents', COALESCE((SELECT jsonb_agg(jsonb_build_object('type', s.event_type, 'occurredAt', ${iso('s.occurred_at')}) ORDER BY s.occurred_at)
           FROM account_security_events s WHERE s.account_id = a.id), '[]'::jsonb)) AS record
       FROM accounts a WHERE a.id = $1`),
@@ -349,10 +349,10 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'preferences', producer: 'review/promemoria (V04, V06, V08)',
-    description: 'Le tue preferenze: promemoria (attivo, canale, ora locale, fuso), durata preferita del ripasso, iscrizione alle notifiche push (solo se presente, mai le chiavi).',
+    description: 'Le tue preferenze: promemoria (attivo, canale, ora locale nel fuso dell’account), durata preferita del ripasso, iscrizione alle notifiche push (solo se presente, mai le chiavi).',
     fields: [['reminders', 'promemoria'], ['reviewDurationMinutes', 'durata preferita del ripasso'], ['pushSubscribed', 'notifiche push attive']],
     records: jsonRecords(`SELECT jsonb_build_object(
-        'reminders', (SELECT jsonb_build_object('enabled', r.enabled, 'channel', r.channel, 'localTime', r.local_time, 'timeZone', r.time_zone, 'updatedAt', ${iso('r.updated_at')})
+        'reminders', (SELECT jsonb_build_object('enabled', r.enabled, 'channel', r.channel, 'localTime', r.local_time, 'updatedAt', ${iso('r.updated_at')})
           FROM learner_reminder_preferences r WHERE r.account_id = a.id),
         'reviewDurationMinutes', (SELECT d.duration_minutes FROM learner_review_preferences d WHERE d.account_id = a.id),
         'pushSubscribed', EXISTS (SELECT 1 FROM learner_push_subscriptions s WHERE s.account_id = a.id)) AS record

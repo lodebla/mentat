@@ -1,3 +1,6 @@
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { REVIEWER_PROMPT_VERSION, REVIEWER_VERDICT_TOOL, ROLE_PROMPT_REVISIONS, TUTOR_RULES_REVISION } from '../packages/llm/src/index';
@@ -17,8 +20,12 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // artifact and continuity generators, and read_pretest added a Tutor-only history tool to packages/llm/src/tutor-tools.ts, which the
 // exercise and roadmap generators share but are never offered: what those models read is the same. Their hashes were recorded again.
 // TUTORPREP added the preparation mode: tutor-prompt-v3 is v2 with its section, tutor-rules-v2 the rules that allow only `explain` in it.
+// FPRINT added the builders of the Tutor's turn context (apps/web/src/lib/tutor-context.ts, with the preparation turn and what read_pretest
+// returns, and packages/engine/src/preparation-context.ts) and the fixed texts the database readers and tools put into what the Tutor reads
+// (packages/db/src/model-read-texts.ts, packages/engine/src/context-summary.ts) to the Tutor's material: tutor-prompt-v4. On its branch,
+// never released, that revision was called tutor-prompt-v2, a name main had already given to the read_pretest revision.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
-  tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'e2d6b0116fb84218', 'tutor-prompt-v3': 'a19d52a765096703' },
+  tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'e2d6b0116fb84218', 'tutor-prompt-v3': 'a19d52a765096703', 'tutor-prompt-v4': '2201bde51486bc26' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea' },
   exercise_generator: { 'exercise-generator-prompt-v1': '183e828432a6eca6', 'exercise-generator-prompt-v2': 'f43bbda5e6f0d848' },
   roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9', 'roadmap-generator-prompt-v2': 'da74e505ac36d584' },
@@ -53,5 +60,37 @@ describe('T25 revisions of prompts and rules', () => {
     parameters.properties.criteria.description = 'Un criterio per voce.';
     expect(PROMPT_TOOLS.reviewer).toContain(REVIEWER_VERDICT_TOOL);
     expect(promptMaterialHash(root, 'reviewer', [{ ...REVIEWER_VERDICT_TOOL, parameters }])).not.toBe(promptMaterialHash(root, 'reviewer'));
+  });
+
+  // FPRINT: the builder of the Tutor's turn context counts whole (a key is an identifier, not a text, and it changes what the Tutor reads);
+  // the fixed texts of the database readers count by their texts.
+  it.each([
+    { what: 'the builder of the Tutor context', path: 'apps/web/src/lib/tutor-context.ts', from: 'ripresa: { sospesaIl', to: 'ripresa_nodo: { sospesaIl' },
+    { what: 'a chart note of the conversation', path: 'packages/db/src/model-read-texts.ts', from: 'Il grafico non si è potuto mostrare.', to: 'Il grafico non è stato mostrato.' },
+    { what: 'the step of the preparation block', path: 'packages/engine/src/preparation-context.ts', from: "'Generare la roadmap.'", to: "'Crea la roadmap.'" },
+    { what: 'the refusal of an artifact in preparation', path: 'apps/web/src/lib/tutor-context.ts', from: 'In preparazione rispondi solo con il messaggio', to: 'In preparazione rispondi solo a parole' },
+  ])('sees a change to $what in the Tutor fingerprint and in no other', ({ path: changedPath, from, to }) => {
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    const keys = Object.keys(PROMPT_SOURCES) as (keyof typeof PROMPT_SOURCES)[];
+    expect(PROMPT_SOURCES.tutor).toContain(changedPath);
+    const copy = mkdtempSync(join(tmpdir(), 'fprint-'));
+    try {
+      for (const path of new Set(keys.flatMap((key) => PROMPT_SOURCES[key]))) {
+        mkdirSync(dirname(join(copy, path)), { recursive: true });
+        copyFileSync(join(root, path), join(copy, path));
+      }
+      const hashes = (at: string) => Object.fromEntries(keys.map((key) => [key, promptMaterialHash(at, key)]));
+      const before = hashes(root);
+      expect(hashes(copy)).toEqual(before);
+      const source = readFileSync(join(copy, changedPath), 'utf8');
+      const changed = source.replace(from, to);
+      expect(changed).not.toBe(source);
+      writeFileSync(join(copy, changedPath), changed);
+      const { tutor, ...others } = hashes(copy);
+      expect(tutor).not.toBe(before.tutor);
+      expect(others).toEqual(Object.fromEntries(keys.filter((key) => key !== 'tutor').map((key) => [key, before[key]])));
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
   });
 });

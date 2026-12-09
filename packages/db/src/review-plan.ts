@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { classifyPause, composeReviewPlan, conceptPrerequisites, distributeReentryReviews, planDayAfter, reentryDistributionOnDay, reviewPlanDay, type DistributedReview, type ExerciseItem, type ReconstructedMemoryState, type ReentryDistribution, type ReentryDistributionOnDay, type ReentrySampleOutcome, type ReviewNeedFact, type ReviewPlanCandidate, type ReviewPlanItem, type ReviewReason, type ReviewReentryOrder } from '@mentat/engine';
+import { readAccountTimeZone } from './account-time-zone';
 import { appendProjectEvent, canonicalJson } from './assessment';
 import { isTargetUnderReview, requestExercisePreparation } from './exercise-preparations';
 import { calculateProjectLearning } from './learning-progress';
@@ -158,7 +159,7 @@ async function heldReviewTargets(client: Queryable, accountId: string, planDay: 
  * distribution moves the plan only: what it places on later days, or beyond the horizon, stays in this queue.
  */
 export async function readReviewQueue(client: Queryable, accountId: string, now: Date, heldBy: 'any' | 'ordinary' = 'any', dayOrder = false): Promise<{ items: readonly ReviewPlanItem[]; need: readonly ReviewNeedFact[]; firstLiveProjectId: string | null }> {
-  const { planDay } = reviewPlanDay(now, null);
+  const { planDay, timeZone } = await accountPlanDay(client, accountId, now);
   const held = await heldReviewTargets(client, accountId, planDay, heldBy);
   const distribution = dayOrder ? await dayDistribution(client, accountId, planDay) : null;
   const projects = await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id', [accountId]);
@@ -173,7 +174,7 @@ export async function readReviewQueue(client: Queryable, accountId: string, now:
   }
   const reentry = dayOrder ? await recordedDayReentry(client, accountId, planDay) : null;
   const { items, need } = composeReviewPlan({
-    now, timeZone: null, budgetSeconds: Number.MAX_SAFE_INTEGER, reservedSeconds: 0, candidates, ...(reentry ? { reentry: reentry.order } : {}),
+    now, timeZone, budgetSeconds: Number.MAX_SAFE_INTEGER, reservedSeconds: 0, candidates, ...(reentry ? { reentry: reentry.order } : {}),
     ...(distribution ? { priorityConcepts: distribution.onDay.priorityConcepts } : {}),
   });
   return { items, need, firstLiveProjectId };
@@ -208,6 +209,15 @@ export async function readCurrentReviewPlan(client: Queryable, accountId: string
 }
 
 /**
+ * TZ: the learner's plan day of `now`, the one every reader and writer of the day's plan uses: the calendar day in the account's zone
+ * (UTC without one), the latest plan's day kept across a change of zone until it is over in both zones (`reviewPlanDay`).
+ */
+export async function accountPlanDay(client: Queryable, accountId: string, now: Date): Promise<{ readonly planDay: string; readonly timeZone: string }> {
+  const current = await currentPlanRow(client, accountId);
+  return reviewPlanDay(now, await readAccountTimeZone(client, accountId), current ? { planDay: current.plan_day, timeZone: current.time_zone } : null);
+}
+
+/**
  * Brings the learner's plan up to date with the current facts, in the caller's transaction: a new version only when the day, the budget
  * or the proposals change. Lock order: the account row (shared, already held by a command), the learner, then the day's proposals; never
  * a project row. Returns the current version.
@@ -232,7 +242,7 @@ export async function ensureReviewPlanInTransaction(
   // Taken here first, the plan waits for that commit instead of holding the lock it needs.
   await client.query('SELECT 1 FROM projects WHERE account_id = $1 ORDER BY id FOR KEY SHARE', [input.accountId]);
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-plan:${input.accountId}`]);
-  const { planDay, timeZone } = reviewPlanDay(input.now, null);
+  const { planDay, timeZone } = await accountPlanDay(client, input.accountId, input.now);
   // A request that read the clock before a later day was published (one held before this lock at midnight) changes nothing: the plan
   // never goes back a day, and an earlier day's proposals are never rewritten.
   const published = await currentPlanRow(client, input.accountId);
@@ -435,12 +445,11 @@ export async function distributeReentryResiduals(client: PoolClient, input: { re
   const accountId = found.account_id;
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-plan:${accountId}`]);
   // Only the learner's latest return is distributed: a newer one has samples of its own.
-  const latest = await client.query<{ id: string; plan_day: string; time_zone: string }>(
-    `SELECT re.id, re.plan_day::text AS plan_day, rp.time_zone FROM review_reentries re JOIN review_plans rp ON rp.id = re.plan_id
+  const latest = await client.query<{ id: string; plan_day: string }>(
+    `SELECT re.id, re.plan_day::text AS plan_day FROM review_reentries re
      WHERE re.account_id = $1 ORDER BY re.plan_day DESC, re.occurred_at DESC LIMIT 1`, [accountId],
   );
   if (latest.rows[0]?.id !== found.reentry_id) return;
-  const timeZone = latest.rows[0].time_zone;
   const reviews = await client.query<{ project_id: string; session_id: string; items: StoredReviewItem[] }>(
     `SELECT project_id, session_id, items FROM reviews
      WHERE account_id = $1 AND plan_day = $2::date AND mode = 'ordinary' AND session_id IS NOT NULL AND status IN ('started', 'completed') ORDER BY project_id`,
@@ -458,7 +467,7 @@ export async function distributeReentryResiduals(client: PoolClient, input: { re
         outcome: outcome !== undefined && SAMPLE_OUTCOMES.includes(outcome) ? outcome as 'pass' | 'fail' | 'partial' : null });
     }
   }
-  const { planDay } = reviewPlanDay(input.now, timeZone);
+  const { planDay, timeZone } = await accountPlanDay(client, accountId, input.now);
   const held = await heldReviewTargets(client, accountId, planDay);
   // Every live project: the ordinary reviews of all of them take their place in each day.
   const candidates: ReviewPlanCandidate[] = [];
@@ -473,7 +482,7 @@ export async function distributeReentryResiduals(client: PoolClient, input: { re
   const distribution = distributeReentryReviews({
     now: input.now, timeZone, horizonDays: input.settings.reentryHorizonDays ?? 7,
     // A late grade on a day the previous version covers starts from that day: it never takes back the day's residuals or priority.
-    ...(previousRow && previousRow.first_day <= planDay && planDay <= previousRow.last_day ? { firstDay: planDay } : {}),
+    firstDay: previousRow && previousRow.first_day <= planDay && planDay <= previousRow.last_day ? planDay : planDayAfter(planDay, 1),
     budgetSeconds: await readReviewBudgetSeconds(client, accountId, input.settings), candidates, samples,
   });
   const fingerprint = ({ days, deferred, priorityConcepts }: ReentryDistribution) => JSON.stringify([
@@ -698,7 +707,7 @@ async function publishReentries(pool: Pool, accountId: string, now: Date): Promi
  * Requests of an earlier day are dropped: that return's plan is over.
  */
 async function requestReentryPreparations(pool: Pool, accountId: string, now: Date): Promise<void> {
-  const { planDay } = reviewPlanDay(now, null);
+  const { planDay } = await accountPlanDay(pool, accountId, now);
   await pool.query(
     `UPDATE review_reentry_preparations q SET requested_at = $3 FROM review_reentries r
      WHERE r.id = q.reentry_id AND r.account_id = $1 AND r.plan_day < $2::date AND q.requested_at IS NULL`, [accountId, planDay, now],
@@ -735,7 +744,7 @@ async function requestReentryPreparations(pool: Pool, accountId: string, now: Da
 
 /** Read-only lookup, safe under the project lock; callers refresh the plan before opening that transaction. */
 export async function hasPlannedReview(client: Queryable, accountId: string, now: Date): Promise<boolean> {
-  const { planDay } = reviewPlanDay(now, null);
+  const { planDay } = await accountPlanDay(client, accountId, now);
   const proposed = await client.query(
     `SELECT 1 FROM reviews r JOIN review_plans p ON p.id=r.plan_id
      WHERE p.account_id=$1 AND p.version=(SELECT max(version) FROM review_plans WHERE account_id=$1)

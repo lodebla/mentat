@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { PoolClient } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
-import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, preparationContext, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationContext, type PreparationProjectFacts } from '@mentat/engine';
+import { administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, latestUsableSummary, listSessions, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
+import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationProjectFacts } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiAiInvocationError, PREPARATION_CONCEPT_ID, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
@@ -13,37 +13,37 @@ import { learnerNow } from './account-clock';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readPretest, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
 import { accountNow, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
-import { REPHRASE_LABELS, reviewConversationScope, type RephraseChoice } from '@mentat/engine';
+import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
-import { tutorConversationContext, withoutInactiveSources } from './tutor-context';
+import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, NODE_UNAVAILABLE, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, REPOSITORY_READ_SOURCES, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow } from './tutor-context';
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
 import type { ProviderSimulationOutcome } from '@mentat/contract';
 import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
 
-/** What the Tutor is told when the code refuses an `exercise` action: the reason, and what it may do instead. */
-const EXERCISE_REFUSALS: Record<string, string> = {
-  persistent_error: 'Due prove consecutive su questo target e livello non sono state superate: l’azione exercise è bloccata. Scegli explain o artifact; una nuova prova torna possibile dopo, oppure se il learner la chiede esplicitamente in un suo messaggio (learnerRequest con le sue parole esatte).',
-  no_new_item: 'Non ci sono item nuovi per questo target e livello e il target ha già le evidenze richieste: scegli un altro target, ask o explain.',
-  history_item_missing: 'Verifica non disponibile: l’item dell’ultima prova non è più nel pool. Scegli ask o explain.',
-  exercise_preparation_in_progress: 'Lo stesso esercizio è già in preparazione per un’altra richiesta (non quella che hai citato): l’azione exercise non può partire ora. Scegli ask o explain; l’esercizio già richiesto arriverà quando sarà pronto.',
-  verification_unavailable: 'Verifica non disponibile per questo target e livello. Scegli ask o explain; solo il learner può richiedere esplicitamente un nuovo esercizio.',
-};
+/**
+ * A structured value the Tutor is about to receive, with the text of every excerpt or citation of an attachment that is no longer active replaced by its
+ * placeholder. It walks the whole value, not a known field: citations also live inside blocks (`artifacts[].steps[].citations`), in the fact of an exercise
+ * returning, in evidence items and in reads kept from an earlier attempt. The stored data is never changed; what the learner reads stays as it was.
+ */
+async function withoutInactiveSources<T>(pool: Pool, projectId: string, value: T): Promise<T> {
+  return withoutInactiveSourceContent(value, await inactiveSourcePlaceholders(pool, projectId, value));
+}
 
 /** `node_id`: the session's node; for a `preparation` session, which has none, {@link PREPARATION_CONCEPT_ID}, the concept its actions name. */
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review' | 'preparation'; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
 
-/** TUTORPREP: the preparation as the cards show it to the learner: goal, competenze, the roadmap and its proposal. */
-async function readPreparationFacts(pool: WebRuntime['database']['pool'], projectId: string): Promise<PreparationContext> {
+/** TUTORPREP: the preparation as the cards show it to the learner: goal, competenze, the roadmap and its proposal (`tutorPreparationContext` builds what the Tutor reads of it). */
+async function readPreparationFacts(pool: WebRuntime['database']['pool'], projectId: string): Promise<PreparationProjectFacts> {
   const row = (await pool.query<{ goal: PreparationProjectFacts['goal']; confirmed: { statement: string }[] | null; proposed: { statement: string }[] | null;
     proposal_status: 'pending' | 'completed' | 'failed' | null; roadmap_status: NonNullable<PreparationProjectFacts['roadmap']>['status'] | null; proposal: RoadmapProposal | null }>(
     `SELECT p.goal, s.confirmed, s.proposed, s.proposal_status, r.status AS roadmap_status, r.proposal
      FROM projects p LEFT JOIN project_performance_selections s ON s.project_id = p.id LEFT JOIN project_roadmaps r ON r.project_id = p.id
      WHERE p.id = $1`, [projectId])).rows[0];
-  return preparationContext({
+  return {
     goal: row?.goal ?? null,
     ...(row?.confirmed ? { performances: { confirmed: row.confirmed, ...(row.proposal_status ? { proposed: row.proposed ?? [], proposalStatus: row.proposal_status } : {}) } } : {}),
     ...(row?.roadmap_status ? { roadmap: { status: row.roadmap_status, proposal: row.proposal } } : {}),
-  });
+  };
 }
 
 export async function processTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
@@ -198,15 +198,12 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // I23: what the Tutor reads of the learning (progress, memory, the review) is as of the account's time (its test clock, if any).
     const learnerTime = await learnerNow(runtime, turn.account_id);
     const learning = await calculateProjectLearning(pool, turn.project_id, learnerTime);
+    // What the Tutor reads of a node is built by `tutorNode`; here only what it is built from is read.
     const readNode = async (conceptId: string): Promise<unknown> => {
       const concept = roadmap?.concepts.find((item) => item.id === conceptId);
-      if (!concept) return 'Nodo non disponibile';
-      const targets = roadmap?.targets.filter((target) => target.conceptId === conceptId) ?? [];
-      const ids = new Set(targets.map((target) => target.id));
-      const evidence = await pool.query<{
-        id: string; target_id: string; outcome: string; answered_at: Date; item: unknown; answer: unknown;
-        criteria: unknown; detail: unknown; reviewer_version: string | null; engine_version: string; closed_scorer_version: string | null;
-      }>(
+      if (!roadmap || !concept) return NODE_UNAVAILABLE;
+      const ids = new Set(roadmap.targets.filter((target) => target.conceptId === conceptId).map((target) => target.id));
+      const evidence = await pool.query<NodeEvidenceRow>(
         `SELECT e.id, e.target_id, e.outcome, e.answered_at, e.criteria, e.detail,
                 e.reviewer_version, e.engine_version, e.closed_scorer_version, a.item, a.answer
          FROM exercise_evidences e JOIN exercise_administrations a ON a.id=e.exercise_id
@@ -214,22 +211,10 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
          ORDER BY e.answered_at DESC, e.id DESC LIMIT 10`, [turn.project_id, turn.account_id, [...ids]],
       );
       const inactive = await inactiveSourcePlaceholders(pool, turn.project_id, evidence.rows.map((row) => row.item));
-      return { concept, targets, performances: roadmap?.performances.filter((performance) => performance.conceptIds.includes(conceptId)),
-        progress: learning?.projections.concepts.find((item) => item.conceptId === conceptId) ?? null,
-        availability: learning?.projections.availability.find((item) => item.conceptId === conceptId) ?? null,
-        mastery: learning?.projections.mastery.filter((item) => ids.has(item.targetId)) ?? [],
-        memory: learning?.projections.memory.filter((item) => ids.has(item.targetId)) ?? [],
-        recentEvidence: evidence.rows.map((row) => ({
-          evidenceId: row.id, targetId: row.target_id, outcome: row.outcome, answeredAt: row.answered_at.toISOString(),
-          item: withoutInactiveSourceContent(row.item, inactive), answer: row.answer, criteria: row.criteria, detail: row.detail,
-          reviewerVersion: row.reviewer_version, engineVersion: row.engine_version, closedScorerVersion: row.closed_scorer_version,
-        })),
-        recentErrors: evidence.rows.filter((row) => row.outcome !== 'pass').map((row) => ({ targetId: row.target_id, outcome: row.outcome })) };
+      return tutorNode({ roadmap, concept, learning, evidence: evidence.rows, inactive });
     };
-    const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
-    const connected = roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(turn.node_id)) ?? [];
     // The exercise may have been opened before its source was archived: the fact carries the item, whose excerpts are not handed to the Tutor again.
-    const returnFact = turn.exercise_id ? await withoutInactiveSources(pool, turn.project_id, await readExerciseReturnFact(pool, turn.exercise_id, exerciseReturnKind(turn.trigger_key))) : null;
+    const returnFact = turn.exercise_id ? await withoutInactiveSources(pool, turn.project_id, exerciseReturnFact(await buildExerciseView(pool, turn.exercise_id), exerciseReturnKind(turn.trigger_key))) : null;
     // The learner just resumed this node: the first message is short and picks the thread up where it was left.
     const resumed = await pool.query<{ suspended_at: Date }>(
       `SELECT suspended_at FROM tutor_resumptions WHERE session_id=$1
@@ -239,7 +224,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const attachments = await repository.activeAttachments();
     const rephrase = await readRephraseIntent(pool, turn.session_id);
     const rephraseDays = readLimits().rephraseWindowDays;
-    const rephraseCounts = Object.entries(await readRephraseCounts(pool, turn.account_id, runtime.clock.now(), rephraseDays)).map(([choice, count]) => [REPHRASE_LABELS[choice as RephraseChoice], count]);
+    const rephraseCounts = await readRephraseCounts(pool, turn.account_id, runtime.clock.now(), rephraseDays);
     const artifactOutcomes = await readTutorArtifactOutcomes(pool, turn.project_id, turn.session_id);
     const explainAgain = await readExplainAgainIntent(pool, turn.session_id);
     // V05: between the trials of a review the Tutor knows the review and the learned prerequisites to revisit, and may address them; the
@@ -251,13 +236,21 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       targets: learning.projections.targets, memory: learning.projections.memory, now: learnerTime,
     }) : null;
     const otherConceptIds = review ? [...reviewScope?.conceptIds ?? [], ...roadmap?.targets.filter((target) => target.id === explainAgain?.targetId).map((target) => target.conceptId) ?? []] : [];
+    const entries = tutorContextEntries(conversation, compaction.summary);
+    const conversationContext = tutorConversationContext({
+      conversation, entries, compaction: compaction.summary, continuity,
+      attachments: await readEntryAttachments(pool, entries.flatMap((entry) => entry.attachmentIds ? [entry.entryId] : [])),
+      // A passage cited before its source was archived stays readable in the chat, but is not handed to the model again: wherever the entry carries it.
+      inactive: await inactiveSourcePlaceholders(pool, turn.project_id, entries),
+      chat: await latestUsableSummary(pool, { projectId: turn.project_id, kind: 'chat', sessionId: null, now: runtime.clock.now() }),
+    });
     // TUTORPREP: in preparation there is no node: the Tutor reads the preparation as the learner sees it, and the conversation.
-    const context = turn.kind === 'preparation' ? { preparazione: await readPreparationFacts(pool, turn.project_id), ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, continuity, projectId: turn.project_id, now: runtime.clock.now() }) } : { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}), ...(returnFact ? { evento: returnFact } : {}), ...(resumed.rows[0] ? { ripresa: { sospesaIl: resumed.rows[0].suspended_at.toISOString() } } : {}),
-      ...(rephrase ? { richiesta_riformulazione: { scelta: REPHRASE_LABELS[rephrase.choice], messaggioOriginale: rephrase.originalText } } : {}),
-      ...(rephraseCounts.length ? { riformulazioni_recenti: { giorni: rephraseDays, scelte: Object.fromEntries(rephraseCounts) } } : {}),
-      ...(artifactOutcomes.length ? { esiti_artefatti: artifactOutcomes } : {}),
-      ...(review ? { review, prerequisiti_da_ripassare: reviewScope?.prerequisites ?? [] } : {}),
-      ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, continuity, projectId: turn.project_id, now: runtime.clock.now() }) };
+    const context = turn.kind === 'preparation'
+      ? tutorPreparationContext({ preparation: await readPreparationFacts(pool, turn.project_id), conversation: conversationContext })
+      : tutorTurnContext({
+        roadmap, nodeId: turn.node_id, goal: project.rows[0]?.goal, node: await readNode(turn.node_id), attachments, returnFact, suspendedAt: resumed.rows[0]?.suspended_at ?? null,
+        rephrase, rephraseDays, rephraseCounts, artifactOutcomes, review, reviewPrerequisites: reviewScope?.prerequisites, conversation: conversationContext,
+      });
     // Reads kept by an earlier attempt are made again against the current rules: an archiving in between takes the text out of them.
     const confirmedReads = await withoutInactiveSources(pool, turn.project_id, turn.confirmed_reads);
     let internalReads = confirmedReads.length;
@@ -297,30 +290,28 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       search_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'search_history', args as SearchHistoryArgs), () => searchHistory(pool, historyCaller, args as SearchHistoryArgs), false),
       read_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'read_history', args as ReadHistoryArgs), () => readHistory(pool, historyCaller, args as ReadHistoryArgs), false),
       // The pretest has no session and spans the roadmap: each question says its node, and archived sources stay placeholders as in read_node.
-      read_pretest: () => recordRead('storico:le domande del pretest', async () => {
+      read_pretest: () => recordRead(PRETEST_READ_SOURCE, async () => {
         const { questions } = await readPretest(pool, historyCaller);
-        const inactive = await inactiveSourcePlaceholders(pool, turn.project_id, questions.map((question) => question.item));
-        return { questions: questions.map((question) => ({ ...question, conceptId: roadmap?.targets.find((target) => target.id === question.targetId)?.conceptId ?? null,
-          item: withoutInactiveSourceContent(question.item, inactive) })) };
+        return tutorPretestRead({ questions, roadmap, inactive: await inactiveSourcePlaceholders(pool, turn.project_id, questions.map((question) => question.item)) });
       }, false),
     };
     const internalTools = hasSources ? {
       ...historyTools,
-      list_files: (args: unknown) => recordRead(`repository:Elenco ${(args as ListFilesArgs).path || '/'}`, () => repository.listFiles(args as ListFilesArgs)),
-      read_file: (args: unknown) => recordRead(`repository:${(args as ReadFileArgs).path}`, () => repository.readFile(args as ReadFileArgs)),
-      search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
+      list_files: (args: unknown) => recordRead(REPOSITORY_READ_SOURCES.list((args as ListFilesArgs).path), () => repository.listFiles(args as ListFilesArgs)),
+      read_file: (args: unknown) => recordRead(REPOSITORY_READ_SOURCES.file((args as ReadFileArgs).path), () => repository.readFile(args as ReadFileArgs)),
+      search_code: (args: unknown) => recordRead(REPOSITORY_READ_SOURCES.search((args as SearchCodeArgs).query), () => repository.searchCode(args as SearchCodeArgs)),
     } : historyTools;
     const validateAction = async (args: Exclude<TutorAgentAction, { action: 'next' }>['args']) => {
       // The words of the preparation mode are the Tutor's only: no diagram or chart is drawn before the roadmap is approved.
-      if (turn.kind === 'preparation' && args.presentation.artifacts?.length) return 'In preparazione rispondi solo con il messaggio, senza artefatti.';
+      if (turn.kind === 'preparation' && args.presentation.artifacts?.length) return PREPARATION_ARTIFACT_REFUSAL;
       if ('artifact' in args && 'artifactId' in args.artifact && !await canReuseTutorArtifact(pool, { ...artifactScope, conceptId: args.conceptId }, args.artifact)) {
-        return 'L’artefatto o la versione non sono riutilizzabili in questo nodo. Usa list_artifacts oppure richiedi un nuovo artefatto.';
+        return ARTIFACT_NOT_REUSABLE;
       }
       const referenceError = (await repository.resolveReferences(args)).error;
       if (referenceError) return referenceError;
       if ('knowledgeTarget' in args && 'level' in args) {
         const targets = roadmap?.targets.filter((target) => target.conceptId === turn.node_id) ?? [];
-        if (!targets.some((target) => target.id === args.knowledgeTarget)) return `Il target «${args.knowledgeTarget}» non esiste nel nodo attivo. Target disponibili: ${targets.map((target) => target.id).join(', ') || 'nessuno'}.`;
+        if (!targets.some((target) => target.id === args.knowledgeTarget)) return unknownTargetRefusal(args.knowledgeTarget, targets.map((target) => target.id));
         const availability = await probeExerciseAdministration(pool, { accountId: turn.account_id, projectId: turn.project_id, targetId: args.knowledgeTarget, level: args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: await learnerNow(runtime, turn.account_id), ...('learnerRequest' in args && args.learnerRequest ? { learnerRequest: args.learnerRequest } : {}) });
         if (!availability.available) return EXERCISE_REFUSALS[availability.reason] ?? EXERCISE_REFUSALS.verification_unavailable!;
       }

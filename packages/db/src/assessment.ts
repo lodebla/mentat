@@ -5,6 +5,7 @@ import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LA
 import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
 import { recordStudyActivity } from './study-activity';
 import { readContestationReferenceStatus } from './reference-cases';
+import { afterClarificationNote, dontKnowLabel, MULTIPLE_ANSWERS_INSTRUCTION, OUTCOME_LABELS } from './model-read-texts';
 
 /**
  * Transactional contracts for evaluative work.
@@ -206,9 +207,6 @@ interface AdministrationRow {
   selection_decision?: (Record<string, unknown> & { notes?: string[] }) | null;
 }
 
-export const afterClarificationNote = 'Dopo un chiarimento: vale come pratica, non come prova';
-export const dontKnowLabel = 'Non risposta: hai scelto «Non lo so»';
-
 interface ClarificationRow {
   id: string; round: number; question: string; status: 'pending' | 'running' | 'explained' | 'failed';
   explanation: string | null; asked_at: Date; explained_at: Date | null;
@@ -273,7 +271,7 @@ export function learnerItem(item: ExerciseItem): JsonObject {
   const option = ({ id, text, codeRef }: { id: string; text: string; codeRef?: unknown }) => ({ id, text, ...(codeRef ? { codeRef } : {}) });
   if (item.type === 'multiple_choice' || item.type === 'true_false') return { ...common, options: item.options.map(option),
     ...(item.type === 'multiple_choice' ? item.options.filter((entry) => entry.correct).length > 1
-      ? { multiple: true, instruction: 'Seleziona tutte le risposte corrette' } : { multiple: false } : {}) };
+      ? { multiple: true, instruction: MULTIPLE_ANSWERS_INSTRUCTION } : { multiple: false } : {}) };
   if (item.type === 'matching') return { ...common, leftItems: item.leftItems.map(option), rightOptions: item.rightOptions.map(option) };
   if (item.type === 'completion') return { ...common, spaces: item.spaces.map(({ id, options }) => ({ id, ...(options ? { options: options.map(option) } : {}) })) };
   return common;
@@ -355,7 +353,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
       schedulerPolicyVersion: stored.scheduler_policy_version, engineVersion: stored.engine_version,
       closedScorerVersion: stored.closed_scorer_version, reviewerVersion: stored.reviewer_version,
       afterClarification: stored.after_clarification, ...(stored.snapshot_id ? { snapshotId: stored.snapshot_id } : {}),
-      label: row.answer.kind === 'dont_know' ? dontKnowLabel : ({ pass: 'Corretta', partial: 'In parte', fail: 'Errata' } as Record<string, string>)[stored.outcome],
+      label: row.answer.kind === 'dont_know' ? dontKnowLabel : OUTCOME_LABELS[stored.outcome],
       ...(stored.after_clarification ? { note: afterClarificationNote } : {}) } };
 }
 

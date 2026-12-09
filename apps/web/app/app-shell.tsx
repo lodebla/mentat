@@ -6,6 +6,7 @@ import { CommandPalette, type PaletteNode } from './command-palette';
 import { Icon } from './icons';
 import { ThemeSwitch, type ThemeChoice } from './theme-switch';
 import { projectHomeHash } from './workspace-nav';
+import { BrowserTimeZoneSaved, saveBrowserTimeZone } from './time-zone-settings';
 
 export interface ShellProject {
   readonly projectId: string;
@@ -17,6 +18,8 @@ export interface ShellAccount {
   readonly email: string;
   readonly isAdmin: boolean;
   readonly isTestAccount: boolean;
+  /** TZ: the account's time zone; null until the browser's is saved at first access or the learner chooses one in the profile. */
+  readonly timeZone: string | null;
 }
 
 /** The dashboard announces its live project list, so the sidebar follows creations and archivings without a reload. */
@@ -69,6 +72,9 @@ export function AppShell({ account, projects: initialProjects, theme, children }
   const [shortcut, setShortcut] = useState('Ctrl K');
   // Read after hydration: the server cannot know the platform. Apple keyboards say ⌘K.
   useEffect(() => { if (/Mac|iPhone|iPad/.test(navigator.platform)) setShortcut('⌘K'); }, []);
+  // TZ: an account without a time zone takes the browser's, once and without asking (`saveBrowserTimeZone`). Sent while the shell first
+  // renders in the browser, before any child's effect, and handed to the page: what reads the plan at load waits for it.
+  const [zoneSaved] = useState(() => (account.timeZone === null && typeof window !== 'undefined' ? saveBrowserTimeZone() : Promise.resolve()));
 
   useEffect(() => {
     const onProjects = (event: Event) => setProjects((event as CustomEvent<readonly ShellProject[]>).detail);
@@ -153,7 +159,7 @@ export function AppShell({ account, projects: initialProjects, theme, children }
         </p>
       </nav>
       <div className="scrim" aria-hidden="true" onClick={close} />
-      <div className="workarea">{children}</div>
+      <div className="workarea"><BrowserTimeZoneSaved.Provider value={zoneSaved}>{children}</BrowserTimeZoneSaved.Provider></div>
       {paletteOpen && (
         <CommandPalette isAdmin={account.isAdmin} projects={projects} currentProjectId={pathname === '/' ? currentProjectId : null}
           nodes={pathname === '/' ? nodes : []} onClose={() => setPaletteOpen(false)} />
