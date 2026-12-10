@@ -655,8 +655,10 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
   /* The composer stays at the bottom of the screen while the conversation is in view; what follows it stays in the flow. */
   .roadmap-screen { scroll-padding-block-end: 9rem; }
   .tutor-dock { display: contents; }
-  /* The screen has 2rem of padding at its end, and a sticky box stops at the padding: the negative offset puts the composer on the screen's edge. */
-  .tutor-composer { position: sticky; bottom: -2rem; z-index: 2; margin-inline: calc(-1 * var(--sheet-pad)); padding: 0.5rem var(--sheet-pad) calc(0.5rem + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border); background: var(--surface); }
+  /* The composer is the last box of the study view: with no space after it (no end padding of the screen, no margin of the form), where it
+     sticks while scrolling and where it rests at the end are the same edge, so it never rises over a blank band before stopping. */
+  .roadmap-screen[data-view="study"] { padding-bottom: 0; }
+  .tutor-composer { position: sticky; bottom: 0; z-index: 2; margin-inline: calc(-1 * var(--sheet-pad)); margin-bottom: 0; padding: 0.5rem var(--sheet-pad) calc(0.5rem + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border); background: var(--surface); }
   .node-detail-cta { justify-items: stretch; flex-basis: 100%; }
   .node-detail-cta > button { width: 100%; }
   .exercise-panel { padding: 1rem; }
