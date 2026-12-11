@@ -1,4 +1,4 @@
-import { attachmentPlaceholder, preparationContext, REPHRASE_LABELS, type LearningResult, type PreparationProjectFacts, type PrerequisiteToRevisit, type RephraseChoice, type RoadmapProposal, type SummaryAttachment } from '@mentat/engine';
+import { attachmentPlaceholder, preparationContext, REPHRASE_LABELS, type LearningResult, type PreparationProjectFacts, type PrerequisiteToRevisit, type RephraseChoice, type RoadmapProposal, type SummaryAttachment, type TargetExerciseState } from '@mentat/engine';
 import { dataDate, withoutInactiveSourceContent, type PretestQuestion, type StoredSummary } from '@mentat/db';
 
 /*
@@ -15,6 +15,7 @@ export const EXERCISE_REFUSALS: Record<string, string> = {
   history_item_missing: 'Verifica non disponibile: l’item dell’ultima prova non è più nel pool. Scegli ask o explain.',
   exercise_preparation_in_progress: 'Lo stesso esercizio è già in preparazione per un’altra richiesta (non quella che hai citato): l’azione exercise non può partire ora. Scegli ask o explain; l’esercizio già richiesto arriverà quando sarà pronto.',
   verification_unavailable: 'Verifica non disponibile per questo target e livello. Scegli ask o explain; solo il learner può richiedere esplicitamente un nuovo esercizio.',
+  target_not_covered: 'Questo target non è ancora coperto (exercises[].covered è false): nessuna tua spiegazione lo ha dichiarato e il learner non lo ha superato. Prima spiegalo con explain, ask o artifact indicando il suo id in targetIds; oppure, se il learner ha scritto di saperlo già, ripeti exercise con alreadyKnown e le sue parole esatte.',
 };
 
 /** What the Tutor is told when it names an artifact, or a version of it, that this node cannot reuse. */
@@ -159,12 +160,13 @@ export function tutorConversationContext(input: {
 }
 
 /**
- * The context of a Tutor turn, in the order the Tutor reads it: the goal, the node (`tutorNode`) and the nodes it is connected to by a
- * prerequisite, the active attachments, the returned exercise (`evento`), the resumption, the «Riformula» choice being answered and those
- * of the recent window, the outcomes of the artifacts, the review with the prerequisites to revisit, and the conversation.
+ * The context of a Tutor turn, in the order the Tutor reads it: the goal, the node (`tutorNode`), the exercises of each of its targets
+ * (`exercises`, TAUGHT: covered, the next level, a ready item, the highest pass, the last outcome and its origin) and the nodes it is
+ * connected to by a prerequisite, the active attachments, the returned exercise (`evento`), the resumption, the «Riformula» choice being
+ * answered and those of the recent window, the outcomes of the artifacts, the review with the prerequisites to revisit, and the conversation.
  */
 export function tutorTurnContext(input: {
-  roadmap: RoadmapProposal | null | undefined; nodeId: string; goal: unknown; node: unknown; attachments: readonly unknown[];
+  roadmap: RoadmapProposal | null | undefined; nodeId: string; goal: unknown; node: unknown; exercises: readonly TargetExerciseState[]; attachments: readonly unknown[];
   returnFact: Record<string, unknown> | null; suspendedAt: Date | null;
   rephrase: { readonly choice: RephraseChoice; readonly originalText: string } | null; rephraseDays: number; rephraseCounts: Partial<Record<RephraseChoice, number>>;
   artifactOutcomes: readonly unknown[]; review: unknown; reviewPrerequisites: readonly PrerequisiteToRevisit[] | undefined; conversation: TutorConversationContext;
@@ -172,7 +174,7 @@ export function tutorTurnContext(input: {
   const concept = input.roadmap?.concepts.find((item) => item.id === input.nodeId);
   const connected = input.roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(input.nodeId)) ?? [];
   const rephraseCounts = Object.entries(input.rephraseCounts).map(([choice, count]) => [REPHRASE_LABELS[choice as RephraseChoice], count]);
-  return { goal: input.goal, node: input.node, connected, ...(input.attachments.length > 0 ? { attachments: input.attachments } : {}), ...(input.returnFact ? { evento: input.returnFact } : {}), ...(input.suspendedAt ? { ripresa: { sospesaIl: input.suspendedAt.toISOString() } } : {}),
+  return { goal: input.goal, node: input.node, exercises: input.exercises, connected, ...(input.attachments.length > 0 ? { attachments: input.attachments } : {}), ...(input.returnFact ? { evento: input.returnFact } : {}), ...(input.suspendedAt ? { ripresa: { sospesaIl: input.suspendedAt.toISOString() } } : {}),
     ...(input.rephrase ? { richiesta_riformulazione: { scelta: REPHRASE_LABELS[input.rephrase.choice], messaggioOriginale: input.rephrase.originalText } } : {}),
     ...(rephraseCounts.length ? { riformulazioni_recenti: { giorni: input.rephraseDays, scelte: Object.fromEntries(rephraseCounts) } } : {}),
     ...(input.artifactOutcomes.length ? { esiti_artefatti: input.artifactOutcomes } : {}),

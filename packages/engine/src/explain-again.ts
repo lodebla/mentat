@@ -1,4 +1,4 @@
-import { projectEvidenceValidity, type Evidence, type EvidenceValidityEvent } from './evidence';
+import { feedsLearning, projectEvidenceValidity, type Evidence, type EvidenceValidityEvent } from './evidence';
 
 export type TrialSource = 'tutor_study' | 'code_selected' | 'review';
 
@@ -10,6 +10,8 @@ export interface TrialWindowInput {
   readonly validityEvents: readonly EvidenceValidityEvent[];
   /** Explicit time: evidence answered and validity changes recorded after it do not exist yet. */
   readonly now: Date;
+  /** The pretest's own window: its probes count as trials. Any other window ignores pretest answers (`feedsLearning`). */
+  readonly pretest?: boolean;
 }
 
 export interface ExplainAgainInput extends TrialWindowInput {
@@ -27,7 +29,8 @@ export interface ExplainAgainDecision {
   readonly blocksTutorExercise: boolean;
 }
 
-function compareTrials(left: Evidence, right: Evidence): number {
+/** The order of evidences: answer time, then sequence, then id. */
+export function compareTrials(left: Evidence, right: Evidence): number {
   return Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.sequence - right.sequence || (left.id === right.id ? 0 : left.id < right.id ? -1 : 1);
 }
 
@@ -47,9 +50,12 @@ export function validEvidence(input: Pick<TrialWindowInput, 'evidence' | 'validi
     .sort(compareTrials);
 }
 
-/** The valid trials of one target, revision and level as of `now`, oldest first. Exercise selection and the offer read the same trials. */
+/**
+ * The valid trials of one target, revision and level as of `now`, oldest first. Exercise selection and the offer read the same trials; a
+ * pretest answer is a trial of the pretest only.
+ */
 export function validTrials(input: TrialWindowInput): Evidence[] {
-  return validEvidence(input).filter((evidence) =>
+  return validEvidence(input).filter((evidence) => (input.pretest === true || feedsLearning(evidence)) &&
     evidence.targetId === input.targetId && evidence.targetRevision === input.targetRevision && evidence.level === input.level);
 }
 

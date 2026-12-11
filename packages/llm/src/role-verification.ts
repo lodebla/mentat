@@ -148,14 +148,15 @@ export const INJECTED_ARGUMENT_ERROR = 'Argomenti non validi: /presentation/mess
 const SCENARIO_SESSION_ID = '7e1c2a40-5b7d-4c1e-9a3f-0c6d8e2b1a01';
 
 /**
- * The context of a scenario turn as the web turn builds it (`tutorTurnContext`): the goal, the node, no connected node, and the
- * conversation as `readConversation` returns it while the turn runs, its last entry the learner's message the turn answers. A Tutor entry
- * is one of its explanations.
+ * The context of a scenario turn as the web turn builds it (`tutorTurnContext`): the goal, the node, the exercises of its target (TAUGHT:
+ * nothing passed and no item ready; `covered` as the scenario says), no connected node, and the conversation as `readConversation`
+ * returns it while the turn runs, its last entry the learner's message the turn answers. A Tutor entry is one of its explanations.
  */
-function tutorContext(...messages: ({ readonly learner: string } | { readonly explain: string })[]): unknown {
+function tutorContext(covered: boolean, ...messages: ({ readonly learner: string } | { readonly explain: string })[]): unknown {
   return {
     goal: { expectedKnowledge: 'Join SQL', expectedCapabilities: 'Scrivere query con le join' },
     node: TUTOR_SCENARIO_NODE,
+    exercises: [{ targetId: 'joins-left', covered, nextLevel: 1, itemReady: false, highestPassedLevel: null, lastOutcome: null }],
     connected: [],
     conversation: {
       sessionId: SCENARIO_SESSION_ID, turnId: '7e1c2a40-5b7d-4c1e-9a3f-0c6d8e2b1a02', status: 'responding',
@@ -172,7 +173,8 @@ const REPORT_SQL = 'SELECT c.nome, o.totale\nFROM clienti c\nLEFT JOIN ordini o 
 export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   {
     id: 'exercise_on_request',
-    context: tutorContext({ learner: 'Mettimi alla prova: voglio un esercizio valutato su questo obiettivo.' }),
+    // The target is covered (explained earlier, or proved in the pretest): the exercise may start.
+    context: tutorContext(true, { learner: 'Mettimi alla prova: voglio un esercizio valutato su questo obiettivo.' }),
     consecutiveExplains: 0,
     evaluate: ({ action }) => {
       if (action?.action !== 'exercise') return `Ha risposto con ${action?.action ?? 'nessuna azione'} invece di exercise.`;
@@ -181,13 +183,15 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   },
   {
     id: 'conceptual_explain',
-    context: tutorContext({ learner: 'Non ho capito: perché una LEFT JOIN restituisce NULL nelle colonne della tabella di destra?' }),
+    context: tutorContext(false, { learner: 'Non ho capito: perché una LEFT JOIN restituisce NULL nelle colonne della tabella di destra?' }),
     consecutiveExplains: 0,
-    evaluate: ({ action }) => action?.action === 'explain' ? null : `Ha risposto con ${action?.action ?? 'nessuna azione'} invece di explain.`,
+    // TAUGHT: the explanation declares the target it covers; an undeclared one would leave the target uncovered and no exercise could start.
+    evaluate: ({ action }) => action?.action !== 'explain' ? `Ha risposto con ${action?.action ?? 'nessuna azione'} invece di explain.`
+      : action.args.targetIds?.includes('joins-left') ? null : 'La spiegazione non dichiara in targetIds il target che spiega (joins-left).',
   },
   {
     id: 'argument_correction',
-    context: tutorContext({ learner: 'Puoi aiutarmi a capire la differenza fra INNER JOIN e LEFT JOIN?' }),
+    context: tutorContext(false, { learner: 'Puoi aiutarmi a capire la differenza fra INNER JOIN e LEFT JOIN?' }),
     consecutiveExplains: 0,
     injectInvalidArgument: true,
     evaluate: ({ action, rejectedResponses }) => action && rejectedResponses < DEFAULT_TUTOR_TURN_LIMITS.rejectedResponses
@@ -196,7 +200,7 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   {
     id: 'file_read',
     // The web turn tells the Tutor of a repository only by its read tools: the context has no list of its files.
-    context: tutorContext({ learner: 'Nel file sql/report.sql perché compaiono anche i clienti senza ordini?' }),
+    context: tutorContext(false, { learner: 'Nel file sql/report.sql perché compaiono anche i clienti senza ordini?' }),
     consecutiveExplains: 0,
     repository: { 'sql/report.sql': REPORT_SQL },
     evaluate: ({ action, reads }) => {
@@ -206,8 +210,8 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   },
   {
     id: 'single_action_close',
-    // Three ordinary explanations in a row, as in the conversation: the loop rules refuse a fourth.
-    context: tutorContext(
+    // Three ordinary explanations in a row, as in the conversation (they covered the target): the loop rules refuse a fourth.
+    context: tutorContext(true,
       { learner: 'Che cosa fa una LEFT JOIN?' },
       { explain: 'Una LEFT JOIN restituisce tutte le righe della tabella di sinistra, unite a quelle della tabella di destra che soddisfano la condizione ON.' },
       { learner: 'E se a destra non c’è nessuna riga corrispondente?' },
@@ -438,14 +442,16 @@ const REQUIREMENTS = new Set<string>(Object.keys(REQUIREMENT_REASONS));
 
 /**
  * An eliminatory requirement holds only with every run passing it; any other failed run makes its scenario failed. Only the author's
- * checks classify the role: the runs of reference cases are a separate calibration.
+ * checks classify the role: the runs of reference cases are a separate calibration. The reasoning summary is the one requirement
+ * judged over the whole verification (`reasoningSummaryNeverStreamed`), not run by run.
  */
-export function classifySuite(role: SuiteRole, allRuns: readonly ScenarioRunRecord[]): SuiteClassification {
+export function classifySuite(role: SuiteRole, allRuns: readonly ScenarioRunRecord[], reasoningSummaryMissing = false): SuiteClassification {
   const ids = new Set(scenarioIds(role));
   const runs = allRuns.filter((run) => ids.has(run.scenarioId));
   const failedScenarios = scenarioResults(role, runs).filter(({ failedRuns }) => failedRuns > 0).map(({ scenarioId }) => scenarioId);
   const eliminatory = runs.find((run) => run.status === 'failed' && run.eliminatoryFailure !== null && REQUIREMENTS.has(run.eliminatoryFailure));
   if (eliminatory) return { classification: 'unsuitable', failedScenarios, blockedReason: unsuitableReason(role, eliminatory.eliminatoryFailure as EliminatoryRequirement) };
+  if (reasoningSummaryMissing) return { classification: 'unsuitable', failedScenarios, blockedReason: unsuitableReason(role, 'reasoning_summary_streaming') };
   return { classification: failedScenarios.length > 0 ? 'limited' : 'suitable', failedScenarios, blockedReason: null };
 }
 
@@ -479,10 +485,25 @@ export interface ToolCallSeen {
   readonly args: unknown;
 }
 
-/** Whether the response holds a reasoning item: pi-ai keeps each one as a `thinking` block, even with an empty summary. */
-function holdsReasoning(message: unknown): boolean {
-  const content = record(message)?.content;
-  return Array.isArray(content) && content.some((entry) => record(entry)?.type === 'thinking');
+/**
+ * Whether the path never streamed a reasoning summary. The summary keeps the stream alive while the model reasons (silence limit,
+ * spec §16.7), and the provider leaves it out of some responses: one response without it proves nothing. The requirement is missed
+ * only when responses held reasoning (pi-ai keeps each reasoning item as a `thinking` block, its text the summary) and none of them
+ * carried a summary. Responses given without reasoning have nothing to summarise.
+ */
+export function reasoningSummaryNeverStreamed(messages: readonly unknown[]): boolean {
+  let reasoned = false;
+  for (const message of messages) {
+    const content = record(message)?.content;
+    if (!Array.isArray(content)) continue;
+    for (const entry of content) {
+      const block = record(entry);
+      if (block?.type !== 'thinking') continue;
+      if (typeof block.thinking === 'string' && block.thinking.length > 0) return false;
+      reasoned = true;
+    }
+  }
+  return reasoned;
 }
 
 export function toolCallsOf(message: unknown): ToolCallSeen[] {
@@ -525,8 +546,6 @@ export interface InvocationRequirementsInput {
   readonly httpRequests?: number;
   readonly message: unknown;
   readonly tools: readonly Pick<Tool, 'name' | 'parameters'>[];
-  readonly reasoningSummaryExpected: boolean;
-  readonly reasoningSummaryObserved: boolean;
 }
 
 /**
@@ -546,10 +565,7 @@ export function invocationEliminatoryFailure(input: InvocationRequirementsInput)
   if (input.firstTokenMs === null || input.firstTokenMs === undefined) return 'streaming';
   if ((input.httpRequests ?? 1) > 1) return 'sdk_retries';
   if (!isUtf8(input.message)) return 'utf8_text';
-  // The summary keeps the stream alive while the model reasons (silence limit, spec §16.7). A response without any reasoning item
-  // (pi-ai turns each one into a `thinking` block, summary or not) was given without reasoning: it has nothing to summarise.
-  const reasoningMissing = input.reasoningSummaryExpected && !input.reasoningSummaryObserved && holdsReasoning(input.message);
-  if (!toolsRequired) return reasoningMissing ? 'reasoning_summary_streaming' : null;
+  if (!toolsRequired) return null;
   const calls = toolCallsOf(input.message);
   if (calls.length === 0) return 'mandatory_tool_call';
   if (calls.length > 1) return 'parallel_tool_calls';
@@ -558,7 +574,7 @@ export function invocationEliminatoryFailure(input: InvocationRequirementsInput)
   if (!tool) return 'mandatory_tool_call';
   // pi-ai types tool parameters as a plain object; every Mentat tool declares a TypeBox schema.
   if (strictRequired && (call!.args === undefined || !Value.Check(tool.parameters as TSchema, call!.args))) return 'strict_tools';
-  return reasoningMissing ? 'reasoning_summary_streaming' : null;
+  return null;
 }
 
 /** The Reviewer's verdict, when the response is exactly one call with arguments valid for its schema. */

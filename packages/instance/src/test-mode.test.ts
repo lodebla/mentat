@@ -6,7 +6,7 @@ import { rolePromptRevisions } from '../../llm/src/prompt-revisions';
 import { readTestMode, testModeStartupLine, testModeStatus } from './test-mode';
 
 const root = resolve(import.meta.dirname, '../../..');
-const PRODUCT_SWITCHES = ['PROMPT_REVISIONS', 'RULE_REVISION', 'REVIEWER_PROMPT_VERSION', 'MEMORY_POLICY', 'TELEMETRY_INFORMATION_VERSION', 'ARTIFACT_CHECKER'];
+const PRODUCT_SWITCHES = ['PROMPT_REVISIONS', 'RULE_REVISION', 'REVIEWER_PROMPT_VERSION', 'MEMORY_POLICY', 'TELEMETRY_INFORMATION_VERSION', 'ARTIFACT_CHECKER', 'TARGETS_COVERED'];
 
 function productSources(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -45,6 +45,12 @@ describe('B-TESTMODE: the test-mode switches', () => {
     // Without MENTAT_TEST_MODE=1 a switch has no effect and is not active.
     const ignored = readTestMode({ MENTAT_TEST_REVIEWER_PROMPT_VERSION: 'reviewer-x', MENTAT_TEST_MEMORY_POLICY: '{"libraryVersion":"9.9.9"}' });
     expect(ignored).toMatchObject({ enabled: false, switches: [], reviewerPromptVersion: undefined, memoryPolicy: undefined });
+  });
+
+  it('count every target as covered only in test mode, named among the switches (TAUGHT)', () => {
+    expect(readTestMode({ MENTAT_TEST_TARGETS_COVERED: 'all' })).toMatchObject({ enabled: false, targetsCovered: false, switches: [] });
+    expect(readTestMode({ MENTAT_TEST_MODE: '1', MENTAT_TEST_TARGETS_COVERED: 'all' })).toMatchObject({ targetsCovered: true, switches: ['MENTAT_TEST_TARGETS_COVERED'] });
+    expect(readTestMode({ MENTAT_TEST_MODE: '1', MENTAT_TEST_TARGETS_COVERED: 'recorded' })).toMatchObject({ targetsCovered: false, switches: [] });
   });
 
   it('are named at start without their values, and make a production instance degraded', () => {

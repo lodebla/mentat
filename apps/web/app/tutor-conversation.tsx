@@ -12,7 +12,6 @@ import { RephraseControl, RephrasedFrom } from './rephrase-control';
 import { providerRecipients } from './attachments-view';
 import { EmptyState } from './ui';
 import { TutorMarkdown } from './tutor-markdown';
-import { practiceRefusal, practiceTargets, type PracticeTarget } from './study-practice';
 import { Icon } from './icons';
 import { PreparationLog } from './preparation-conversation';
 
@@ -195,6 +194,15 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     }
     await deliver(command, value, selected.length > 0, optionFor === undefined);
   }
+  /** TAUGHT: the exercise request is a message of its own: the draft, its files and the question being answered stay as they are. */
+  async function askExercise() {
+    if (exerciseBlocking || !sessionId) return;
+    atEnd.current = true;
+    setPending(true);
+    setMessage('');
+    const value = 'Vorrei fare un esercizio.';
+    await deliver({ commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value }, value, false, false);
+  }
   async function resend(entry: UnsentMessage) {
     if (exerciseBlocking) return;
     setPending(true);
@@ -330,16 +338,6 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // An outcome stands where its exercise was given: what the Tutor and the learner write after it goes below it, at the end and in view.
   // An exercise still to answer is the thing to do, so it closes the log.
   const exercisePlace = exercise && !exerciseBlocking ? exercise.administeredSeq ?? Infinity : Infinity;
-  // A validated exercise of this node that the learner has not seen: offered at the end of the log, started by the learner. A goal whose
-  // last exercise was correct is not offered again unasked: «Mettiti alla prova» still has it.
-  const sessionNodeId = snapshot.focus.sessions.find((session) => session.sessionId === sessionId)?.nodeId;
-  const offer = away || exerciseBlocking || responding || pending ? undefined : practiceTargets(snapshot, sessionNodeId).find((target) => target.state === 'ready' && target.lastOutcome !== 'pass');
-  const [offerState, setOfferState] = useState<{ busy: boolean; message: string }>({ busy: false, message: '' });
-  const startOffer = (target: PracticeTarget) => {
-    setOfferState({ busy: true, message: '' });
-    void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.targetId })
-      .then(() => setOfferState({ busy: false, message: '' }), (error: unknown) => setOfferState({ busy: false, message: practiceRefusal(error) }));
-  };
   const logOf = (shownItems: typeof items) => <div className="tutor-log" aria-live="polite" aria-relevant="additions text">
     {shownItems.map(({ seq, entry, resumption }) => resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
       {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}
@@ -409,11 +407,6 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && latest.options && <div className="tutor-options" aria-label="Opzioni di risposta">{latest.options.map((option, index) => <button key={option} type="button" data-testid={`tutor-option-${latest.entryId}-${index}`} onClick={() => void send(option, latest.entryId)}>{option}</button>)}</div>}
         {responding && <p role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta rispondendo…</p>}
         {itemsAfter.length === 0 && exerciseBlock}
-        {offer && <div className="tutor-offer" data-testid="practice-offer">
-          <p><Icon name="target" /><span><strong>Esercizio pronto</strong> su: {offer.statement}</span></p>
-          <button type="button" data-testid="practice-offer-start" disabled={offerState.busy} aria-busy={offerState.busy} onClick={() => startOffer(offer)}>Inizia l’esercizio</button>
-          {offerState.message && <p role="alert" className="tutor-offer-alert">{offerState.message}</p>}
-        </div>}
         {cards && !exercise && <div className="tutor-cards">{cards}</div>}
         <div ref={end} className="tutor-end" aria-hidden="true" />
       </div>
@@ -431,6 +424,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
                 <input ref={fileInput} id={fileInputId} className="visually-hidden" data-testid="tutor-attachments" type="file" multiple onChange={(event) => setFiles([...(event.target.files ?? [])])} />
                 <label htmlFor={fileInputId} className="tutor-attach-button" title="Allega file di testo"><Icon name="link" /><span className="visually-hidden">Allega file di testo</span></label>
               </div>
+              {/* TAUGHT: asking for an exercise is an ordinary message of the learner; the Tutor answers it (explaining first a target not covered yet). */}
+              {/* While the Tutor comments an outcome the next exercise waits for it (TAUGHT): the button says so instead of asking. */}
+              <button type="button" className="tutor-exercise-button" data-testid="tutor-ask-exercise" title={shown?.commentingExercise ? 'Il Tutor sta commentando la tua risposta.' : 'Chiedi un esercizio'} disabled={pending || shown?.commentingExercise === true} onClick={() => void askExercise()}><Icon name="target" /><span className="visually-hidden">{shown?.commentingExercise ? 'Chiedi un esercizio: il Tutor sta commentando la tua risposta' : 'Chiedi un esercizio'}</span></button>
               <div className="tutor-composer-actions">
                 {responding && !away && <button type="button" className="ghost" data-testid="tutor-stop" aria-keyshortcuts="Alt+." disabled={stopping} aria-busy={stopping} onClick={() => void stopTurn()}><Icon name="x" />Ferma</button>}
                 <button type="submit" className="tutor-send" data-testid="tutor-send" disabled={!text.trim()} aria-busy={pending && text === ''}><Icon name="arrowRight" />Invia</button>

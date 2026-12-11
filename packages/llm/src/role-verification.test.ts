@@ -10,6 +10,7 @@ import {
   nextReferenceRun,
   nextScenarioRun,
   REFERENCE_RUN_PREFIX,
+  reasoningSummaryNeverStreamed,
   REVIEWER_SCENARIOS,
   evaluateReviewerScenario,
   roleBlockedReason,
@@ -62,7 +63,7 @@ describe('role verification suites', () => {
   });
 
   it('judges the eliminatory requirements of each received response', () => {
-    const base = { role: 'tutor' as const, capabilities: allowed, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL], reasoningSummaryExpected: false, reasoningSummaryObserved: false };
+    const base = { role: 'tutor' as const, capabilities: allowed, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL] };
     expect(invocationEliminatoryFailure(base)).toBeNull();
     expect(invocationEliminatoryFailure({ ...base, capabilities: { ...allowed, strictTools: false } })).toBe('strict_tools');
     expect(invocationEliminatoryFailure({ ...base, capabilities: { ...allowed, parallelToolCallsDisabled: false } })).toBe('parallel_tool_calls');
@@ -73,11 +74,22 @@ describe('role verification suites', () => {
     expect(invocationEliminatoryFailure({ ...base, message: twoCalls })).toBe('parallel_tool_calls');
     expect(invocationEliminatoryFailure({ ...base, capabilities: { ...allowed, namespacedTools: true } })).toBe('tool_namespace');
     expect(invocationEliminatoryFailure({ ...base, capabilities: { ...allowed, disallowedParameters: ['temperature'] } })).toBe('disallowed_parameters');
-    const reasoned = { role: 'assistant', content: [{ type: 'thinking', thinking: '', thinkingSignature: '{"type":"reasoning"}' }, ...solverMessage(feedback).content] };
-    expect(invocationEliminatoryFailure({ ...base, message: reasoned, reasoningSummaryExpected: true })).toBe('reasoning_summary_streaming');
-    expect(invocationEliminatoryFailure({ ...base, message: reasoned, reasoningSummaryExpected: true, reasoningSummaryObserved: true })).toBeNull();
-    // A response the model gave without reasoning has no summary to stream, and no silence to cover: it does not miss the requirement.
-    expect(invocationEliminatoryFailure({ ...base, reasoningSummaryExpected: true })).toBeNull();
+  });
+
+  it('judges the reasoning summary over the whole verification: only a path that never streams it is unsuitable', () => {
+    const reasoning = (summary: string) => ({ role: 'assistant', content: [{ type: 'thinking', thinking: summary, thinkingSignature: '{"type":"reasoning"}' }, ...solverMessage(feedback).content] });
+    const base = { role: 'tutor' as const, capabilities: allowed, firstTokenMs: 10, tools: [SOLVER_FEEDBACK_TOOL] };
+    // One response that reasoned without a summary is what the provider does now and then: alone it fails nothing.
+    expect(invocationEliminatoryFailure({ ...base, message: reasoning('') })).toBeNull();
+    expect(reasoningSummaryNeverStreamed([reasoning(''), reasoning('Confronto le due opzioni.'), reasoning('')])).toBe(false);
+    expect(reasoningSummaryNeverStreamed([reasoning(''), solverMessage(feedback), reasoning('')])).toBe(true);
+    // Responses given without reasoning have nothing to summarise; stored outputs that are not messages are skipped.
+    expect(reasoningSummaryNeverStreamed([solverMessage(feedback), null, {}])).toBe(false);
+    const passed = runs('solver', () => 'passed');
+    expect(classifySuite('solver', passed, false).classification).toBe('suitable');
+    const unsuitable = classifySuite('solver', passed, true);
+    expect(unsuitable.classification).toBe('unsuitable');
+    expect(unsuitable.blockedReason).toMatch(/riassunto del ragionamento/);
   });
 
   it('checks a ChatGPT request as sent for namespaced tools and refused parameters', () => {
@@ -130,7 +142,7 @@ describe('role verification suites', () => {
   it('does not make strict tools eliminatory for the solver, which the spec leaves out (Anthropic has no strict mode)', () => {
     const { capabilities } = applyModelVerificationPayloadPolicy({ tools: [{ name: SOLVER_FEEDBACK_TOOL.name }] }, 'anthropic-messages', 'solver');
     expect(capabilities).toEqual({ strictTools: false, parallelToolCallsDisabled: true });
-    const base = { capabilities, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL], reasoningSummaryExpected: false, reasoningSummaryObserved: false };
+    const base = { capabilities, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL] };
     expect(invocationEliminatoryFailure({ ...base, role: 'solver' })).toBeNull();
     // Arguments outside the schema make the scenario fail, not the role unsuitable.
     expect(invocationEliminatoryFailure({ ...base, role: 'solver', message: solverMessage({ answer: 'LEFT JOIN' }) })).toBeNull();
@@ -166,7 +178,7 @@ describe('role verification suites', () => {
   });
 
   it('holds every suite role to disabled SDK retries, and the continuity summary only to streaming, retries and UTF-8 (T24)', () => {
-    const base = { capabilities: allowed, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL], reasoningSummaryExpected: false, reasoningSummaryObserved: false };
+    const base = { capabilities: allowed, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL] };
     expect(invocationEliminatoryFailure({ ...base, role: 'roadmap_generator', httpRequests: 1 })).toBeNull();
     expect(invocationEliminatoryFailure({ ...base, role: 'roadmap_generator', httpRequests: 2 })).toBe('sdk_retries');
     expect(invocationEliminatoryFailure({ ...base, role: 'exercise_generator', message: solverMessage({ answer: 'LEFT JOIN' }) })).toBe('strict_tools');

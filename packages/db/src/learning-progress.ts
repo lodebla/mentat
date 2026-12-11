@@ -113,6 +113,12 @@ export async function readPretestOrientations(client: Queryable, projectId: stri
   });
 }
 
+/** The concepts the pretest oriented as `verified_l2`: the ladder starts their targets at level 2. */
+export async function readPretestVerifiedConcepts(client: Queryable, projectId: string, now: Date): Promise<Set<string>> {
+  const orientations = await readPretestOrientations(client, projectId, now);
+  return new Set(orientations.filter(({ origin, status }) => origin === 'direct' && status === 'verified_l2').map(({ conceptId }) => conceptId));
+}
+
 /** The contestations of a project as validity events: validity is a projection of these, never a rewrite of the evidence. */
 export async function readEvidenceValidityEvents(client: Queryable, projectId: string): Promise<EvidenceValidityEvent[]> {
   const rows = await client.query<{ event_id: string; evidence_id: string; seq: number; contested_at: Date; reason: string | null }>(

@@ -68,10 +68,15 @@ export const ArtifactSpecSchema = Type.Union([
 ]);
 
 const base = { conceptId: Text, intent: Text, presentation: PresentationSchema };
+/** TAUGHT: the targets of the node the turn explains or demonstrates; the code records them and gives an exercise only on a covered target. */
+const taught = {
+  targetIds: Type.Optional(Type.Array(Text, { description: 'Gli id dei target del nodo (node.targets[].id) che questo messaggio spiega o mostra; lista vuota se non ne copre nessuno.' })),
+};
 
 export const AskArgsSchema = Type.Object(
   {
     ...base,
+    ...taught,
     response: Type.Union([
       Type.Object({ kind: Type.Literal('free_text') }, { additionalProperties: false }),
       Type.Object({ kind: Type.Literal('choice'), options: Type.Array(Text, { minItems: 2 }) }, { additionalProperties: false }),
@@ -79,16 +84,18 @@ export const AskArgsSchema = Type.Object(
   },
   { additionalProperties: false },
 );
-export const ExplainArgsSchema = Type.Object(base, { additionalProperties: false });
+export const ExplainArgsSchema = Type.Object({ ...base, ...taught }, { additionalProperties: false });
 const ReusableArtifactSchema = Type.Object({ artifactId: UuidSchema, version: Type.Integer({ minimum: 1 }) }, { additionalProperties: false });
-export const ArtifactArgsSchema = Type.Object({ ...base, artifact: Type.Union([ArtifactSpecSchema, ReusableArtifactSchema]) }, { additionalProperties: false });
+export const ArtifactArgsSchema = Type.Object({ ...base, ...taught, artifact: Type.Union([ArtifactSpecSchema, ReusableArtifactSchema]) }, { additionalProperties: false });
 /** A request of the learner the exercise answers: one kind and the exact words, which the code checks against the learner's messages. */
 export const LearnerRequestSchema = Type.Object(
   { kind: Type.Union([Type.Literal('more_challenge'), Type.Literal('consolidate'), Type.Literal('less_load')]), quote: Text },
   { additionalProperties: false },
 );
+/** The learner says they already know the target: their exact words, which the code checks against the learner's messages. */
+export const AlreadyKnownSchema = Type.Object({ quote: Text }, { additionalProperties: false });
 export const ExerciseArgsSchema = Type.Object(
-  { ...base, knowledgeTarget: Text, learnerRequest: Type.Optional(LearnerRequestSchema) },
+  { ...base, knowledgeTarget: Text, learnerRequest: Type.Optional(LearnerRequestSchema), alreadyKnown: Type.Optional(AlreadyKnownSchema) },
   { additionalProperties: false },
 );
 export const NextArgsSchema = Type.Object(
@@ -204,10 +211,10 @@ function refinePresented(args: { presentation: Presentation; artifact?: Artifact
 
 /** The five pedagogical actions and the two internal tools every project has. */
 export const CORE_TUTOR_TOOLS: readonly TutorToolDefinition[] = [
-  { name: 'ask', kind: 'pedagogical', description: 'Fai una domanda non valutata al learner.', parameters: AskArgsSchema, refine: refinePresented },
-  { name: 'explain', kind: 'pedagogical', description: 'Spiega; il learner prosegue scrivendo in chat.', parameters: ExplainArgsSchema, refine: refinePresented },
-  { name: 'artifact', kind: 'pedagogical', description: 'Mostra un blocco interattivo oppure riusa un artefatto esatto con artifactId e version da list_artifacts.', parameters: ArtifactArgsSchema, refine: refinePresented },
-  { name: 'exercise', kind: 'pedagogical', description: 'Proponi un esercizio valutato su un target; il livello e l’esercizio li sceglie il sistema. Se il learner ha chiesto più sfida, consolidamento o meno carico in un suo messaggio dopo l’ultimo esercizio, indica un solo learnerRequest con il tipo e le sue parole esatte.', parameters: ExerciseArgsSchema, refine: refinePresented },
+  { name: 'ask', kind: 'pedagogical', description: 'Fai una domanda non valutata al learner; in targetIds gli id dei target che la domanda spiega o mostra.', parameters: AskArgsSchema, refine: refinePresented },
+  { name: 'explain', kind: 'pedagogical', description: 'Spiega; il learner prosegue scrivendo in chat. In targetIds gli id dei target che la spiegazione copre.', parameters: ExplainArgsSchema, refine: refinePresented },
+  { name: 'artifact', kind: 'pedagogical', description: 'Mostra un blocco interattivo oppure riusa un artefatto esatto con artifactId e version da list_artifacts; in targetIds gli id dei target che il blocco mostra.', parameters: ArtifactArgsSchema, refine: refinePresented },
+  { name: 'exercise', kind: 'pedagogical', description: 'Proponi un esercizio valutato su un target già coperto; il livello e l’esercizio li sceglie il sistema. Se il learner ha chiesto più sfida, consolidamento o meno carico in un suo messaggio dopo l’ultimo esercizio, indica un solo learnerRequest con il tipo e le sue parole esatte. Su un target non coperto l’esercizio parte solo se il learner dice di saperlo già: indica alreadyKnown con le sue parole esatte.', parameters: ExerciseArgsSchema, refine: refinePresented },
   { name: 'next', kind: 'pedagogical', description: 'Segnala la fine dell’attività; il passo successivo lo decide il codice.', parameters: NextArgsSchema },
   { name: 'read_node', kind: 'internal', description: 'Leggi target, stato e prerequisiti di un nodo della roadmap.', parameters: ReadNodeArgsSchema },
   { name: 'list_artifacts', kind: 'internal', description: 'Elenca gli artefatti già validati di un nodo.', parameters: ListArtifactsArgsSchema },

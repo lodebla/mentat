@@ -9,7 +9,7 @@ export type EvidenceVerdict =
   | 'off_topic'
   | 'technical_failure';
 
-/** `pretest`: the answer to a pretest probe, a hint that never makes a target learned nor raises its study level. */
+/** `pretest`: the answer to a pretest probe, a hint that orients its concept and feeds nothing else (`feedsLearning`). */
 export type EvidenceAdministrationType = 'exercise' | 'deferred_review' | 'pretest';
 export type PerceivedDifficulty = 'easy' | 'effortful' | 'very_hard' | null;
 
@@ -33,6 +33,15 @@ export interface Evidence {
   readonly reviewerVersion: string | null;
   readonly engineVersion: string;
   readonly policyVersion: string;
+}
+
+/**
+ * Whether an evidence feeds the learner's state beyond the pretest orientation. A pretest answer stays in history and orients its concept;
+ * it feeds nothing else: no concession of any kind (started, attempted, learned, access support), no ladder level, no FSRS memory or due
+ * review, no Elo update, no trial of the difficulty selection or of the persistent-error gate, no coverage.
+ */
+export function feedsLearning(evidence: Pick<Evidence, 'administrationType'>): boolean {
+  return evidence.administrationType !== 'pretest';
 }
 
 export interface EvidenceValidityEvent {

@@ -16,6 +16,8 @@ export interface PracticeTarget {
   readonly state: 'ready' | 'preparing' | 'unavailable' | 'none';
   /** How the learner's latest closed exercise on this goal went, in any session («Non lo so» included); absent before the first one. */
   readonly lastOutcome?: 'pass' | 'partial' | 'fail' | 'dont_know';
+  /** TAUGHT: the Tutor explained it, or the learner passed it or proved it in the pretest (`snapshot.coveredTargets`); otherwise the explanation comes first. */
+  readonly covered: boolean;
 }
 
 /**
@@ -45,7 +47,7 @@ export function practiceTargets(snapshot: ProjectSnapshot, conceptId: string | u
     const state = ready ? 'ready' : preparations.some((entry) => entry.status === 'pending') ? 'preparing'
       : latest && (latest.status === 'failed' || latest.status === 'hold') ? 'unavailable' : 'none';
     const lastOutcome = outcomes.get(target.id)?.outcome;
-    return { targetId: target.id, statement: target.statement, level, state, ...(lastOutcome ? { lastOutcome } : {}) };
+    return { targetId: target.id, statement: target.statement, level, state, covered: snapshot.coveredTargets?.includes(target.id) ?? false, ...(lastOutcome ? { lastOutcome } : {}) };
   });
 }
 
@@ -55,12 +57,15 @@ export function practiceRefusal(error: unknown): string {
   if (conflict === 'exercise_answer_required') return 'Hai già una prova aperta: rispondi prima a quella.';
   if (conflict === 'tutor_turn_active') return 'Il Tutor sta rispondendo: riprova appena ha finito.';
   if (conflict === 'review_in_progress') return 'Hai un ripasso in corso: finiscilo o riprendi lo studio per altri esercizi.';
+  if (conflict === 'target_not_covered') return 'Prima la spiegazione: chiedi al Tutor di spiegarti questo obiettivo.';
   return 'L’esercizio non è partito. Riprova.';
 }
 
 /**
  * «Mettiti alla prova» beside the conversation: every goal of the node with its exercise, started by the learner. The exercise belongs to
- * the study session (it opens in the conversation and counts in the session's summary); the Tutor starts exercises the same way.
+ * the study session (it opens in the conversation, the Tutor comments its outcome, and it counts in the session's summary); the Tutor
+ * starts exercises the same way. A goal not covered yet (TAUGHT) has no exercise to start: the explanation comes first, unless the learner
+ * says they already know it («Lo so già»).
  */
 export function StudyPractice({ snapshot, conceptId, client, onReload, disabled }: {
   snapshot: ProjectSnapshot; conceptId: string | undefined; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void;
@@ -71,10 +76,13 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled 
   const [message, setMessage] = useState('');
   const targets = practiceTargets(snapshot, conceptId);
   if (targets.length === 0) return null;
-  const start = (target: PracticeTarget) => {
+  // TAUGHT: the Tutor comments an outcome before the next exercise; meanwhile nothing starts, and the panel says why.
+  const commenting = snapshot.conversation?.commentingExercise === true;
+  const locked = disabled || commenting || busy !== null;
+  const start = (target: PracticeTarget, alreadyKnown = false) => {
     setBusy(target.targetId);
     setMessage('');
-    void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.targetId })
+    void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.targetId, ...(alreadyKnown ? { alreadyKnown: true as const } : {}) })
       .then(() => client.getProject(snapshot.projectId)).then(onReload)
       .then(() => { if (target.state !== 'ready') setMessage('Esercizio in preparazione: si apre nella conversazione appena è pronto, di solito entro un minuto.'); })
       .catch((error: unknown) => setMessage(practiceRefusal(error)))
@@ -87,16 +95,23 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled 
       <p className="study-check-target">{target.statement}</p>
       {target.lastOutcome && <p className="study-check-last" data-outcome={target.lastOutcome}>Ultimo esito: {{ pass: 'corretta', partial: 'in parte', fail: 'errata', dont_know: 'non lo so' }[target.lastOutcome]}</p>}
       <div className="study-check-action">
-        {target.state === 'ready' && <Badge tone="success" dot>Pronto</Badge>}
-        {target.state === 'preparing'
+        {target.covered && target.state === 'ready' && <Badge tone="success" dot>Pronto</Badge>}
+        {/* An uncovered goal shows its notice and «Lo so già» whatever the pool is doing: the request can take over a preparation. */}
+        {!target.covered
+          ? <>
+            <span className="study-check-wait">Prima la spiegazione: chiedila al Tutor.</span>
+            <button type="button" className="small ghost" data-testid={`practice-known-${target.targetId}`} disabled={locked} aria-busy={busy === target.targetId}
+              aria-label={`Lo so già, mettimi alla prova: ${target.statement}`} onClick={() => start(target, true)}>Lo so già</button>
+          </>
+          : target.state === 'preparing'
           ? <span className="study-check-wait" role="status">In preparazione…</span>
-          : target.state !== 'unavailable' && <button type="button" className="small" data-testid={`practice-start-${target.targetId}`} disabled={disabled || busy !== null} aria-busy={busy === target.targetId}
+          : target.state !== 'unavailable' && <button type="button" className="small" data-testid={`practice-start-${target.targetId}`} disabled={locked} aria-busy={busy === target.targetId}
             aria-label={`${target.state === 'ready' ? 'Inizia l’esercizio' : 'Prepara un esercizio'}: ${target.statement}`} onClick={() => start(target)}>
             {target.state === 'ready' ? target.lastOutcome ? 'Un altro' : 'Inizia' : 'Prepara un esercizio'}
           </button>}
       </div>
       {target.state === 'unavailable' && <ExercisePreparationStatus snapshot={snapshot} targetId={target.targetId} level={target.level} client={client} onReload={onReload} />}
     </li>)}</ul>
-    <p role="status" className="study-checks-status">{message}</p>
+    <p role="status" className="study-checks-status">{commenting ? 'Il Tutor sta commentando la tua risposta.' : message}</p>
   </div>;
 }

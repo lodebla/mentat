@@ -46,6 +46,7 @@ import {
   nextScenarioRun,
   PiAiInvocationError,
   REFERENCE_RUN_PREFIX,
+  reasoningSummaryNeverStreamed,
   REVIEWER_SCENARIOS,
   REVIEWER_SYSTEM_PROMPT,
   REVIEWER_VERDICT_TOOL,
@@ -239,7 +240,7 @@ async function startAttempt(context: RunContext): Promise<string> {
   return attemptId;
 }
 
-/** Sign in with ChatGPT with a reasoning effort: the reasoning summary must stream (pi-ai asks for it). */
+/** Sign in with ChatGPT with a reasoning effort: the path must be able to stream the reasoning summary (pi-ai asks for it). */
 function reasoningSummaryExpected(configuration: ModelConfigurationRequest): boolean {
   return configuration.accessMode === 'subscription' && configuration.parameters.reasoningEffort !== undefined;
 }
@@ -253,7 +254,6 @@ type Invocation = { readonly kind: 'received'; readonly message: unknown } | { r
 async function invokeOnce(context: RunContext, tool: Tool, systemPrompt: string, userMessage: string): Promise<Invocation> {
   const attemptId = await startAttempt(context);
   let capabilities: ProviderRequestCapabilities | null = null;
-  let reasoningObserved = false;
   let httpRequests = 0;
   try {
     const result = await invokePiAi({
@@ -273,13 +273,9 @@ async function invokeOnce(context: RunContext, tool: Tool, systemPrompt: string,
         await recordProviderAttemptRequestCapabilities(context.input.database.pool, attemptId, capabilities);
         return requestPayload;
       },
-      onEvent: (event) => {
-        if (event.type === 'thinking_delta') reasoningObserved = true;
-      },
     });
     const eliminatory = invocationEliminatoryFailure({
       role: context.role, capabilities, firstTokenMs: result.firstTokenMs, httpRequests, message: result.message, tools: [tool],
-      reasoningSummaryExpected: reasoningSummaryExpected(context.configuration), reasoningSummaryObserved: reasoningObserved,
     });
     await recordReceived(context, attemptId, {
       message: result.message, usage: result.observedUsage, reportedUsd: result.providerReportedUsd,
@@ -363,7 +359,6 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
   let started = 0;
   let firstTokenMs: number | undefined;
   let capabilities: ProviderRequestCapabilities | null = null;
-  let reasoningObserved = false;
   let eliminatory: EliminatoryRequirement | null = null;
   let providerFailure: RunResult | null = null;
   let rejectedResponses = 0;
@@ -399,13 +394,9 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
         started = performance.now();
         firstTokenMs = undefined;
         capabilities = null;
-        reasoningObserved = false;
       },
       onFirstToken: async () => {
         firstTokenMs = performance.now() - started;
-      },
-      onReasoningDelta: () => {
-        reasoningObserved = true;
       },
       onMessage: async (message, usage, reportedUsd, _accepted, status, retryAfterMs, rejectionReason, transportErrorCode) => {
         if (capabilities) await recordProviderAttemptRequestCapabilities(pool, attemptId, capabilities);
@@ -424,10 +415,7 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
           });
           return;
         }
-        const missed = invocationEliminatoryFailure({
-          role: context.role, capabilities, firstTokenMs, message, tools: offered,
-          reasoningSummaryExpected: reasoningSummaryExpected(context.configuration), reasoningSummaryObserved: reasoningObserved,
-        });
+        const missed = invocationEliminatoryFailure({ role: context.role, capabilities, firstTokenMs, message, tools: offered });
         eliminatory ??= missed;
         if (rejectionReason !== undefined) rejectedResponses += 1;
         await recordReceived(context, attemptId, { message, usage, reportedUsd, durationMs, firstTokenMs, status: status ?? null }, missed);
@@ -504,10 +492,14 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
     now: input.now(),
     reviewerPromptVersion: reviewerPromptVersion(),
   });
+  // The reasoning summary is judged over every response of the verification: the provider leaves it out of some of them.
+  const classify = async (runs: Parameters<typeof classifySuite>[1]) => classifySuite(role, runs,
+    reasoningSummaryExpected(asConfiguration(verification))
+      && reasoningSummaryNeverStreamed((await listProviderAttempts(pool, verificationId)).map(({ rawOutput }) => rawOutput)));
   // The author's checks alone classify the role; the reference cases are a separate measure that never changes it.
   const conclude = async () => {
     const runs = await listModelVerificationRuns(pool, verificationId);
-    const classification = classifySuite(role, runs);
+    const classification = await classify(runs);
     // The continuity summary reports its two applicable checks like the technical outcome (T24).
     await finish(classification.classification === 'suitable' ? 'passed' : classification.classification,
       { ...classification, ...(role === 'continuity_summary' ? { checks: continuityChecks(runs) } : {}) });
@@ -533,7 +525,7 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
     let reference: ReferenceCaseInput | undefined;
     if (next.kind === 'complete') {
       const set = role === 'reviewer' && verification.referenceSet ? verification.referenceSet : null;
-      if (!set || classifySuite(role, runs).classification === 'unsuitable') {
+      if (!set || (await classify(runs)).classification === 'unsuitable') {
         await conclude();
         return;
       }

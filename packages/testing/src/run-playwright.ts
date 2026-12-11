@@ -4,9 +4,11 @@ import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { answerReturnPlanForNewAccounts, createBootstrapCode, createTestEnvironment, createTestWebBuild, vapidKeys, type TestEnvironmentOptions } from './index.js';
 
-/** Specs that need an optional service of the instance configured; every other spec runs without them. */
+/** Specs that need an optional service of the instance configured, or the real coverage of targets (TAUGHT); every other spec runs without them. */
 const specEnvironments: Readonly<Record<string, TestEnvironmentOptions>> = {
   'V08-push.spec.ts': { push: { ...vapidKeys(), subject: 'mailto:operator@example.test', endpointOrigins: [] } },
+  'T09-exercise-return.spec.ts': { coverage: 'recorded' },
+  'TAUGHT-practice.spec.ts': { coverage: 'recorded' },
 };
 
 /** Specs that meet the V10 «se… allora» box: in every other spec each new account has already answered «Non ora», so the Tutor starts at once. */

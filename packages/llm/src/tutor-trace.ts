@@ -16,10 +16,10 @@ const ARGUMENT_REFUSALS: Readonly<Record<string, true>> = { invalid_arguments: t
  */
 export const TRACE_FIELDS: Readonly<Record<string, 'keep' | 'text' | 'learner' | 'solution' | 'criterion'>> = {
   conceptId: 'keep', knowledgeTarget: 'keep', type: 'keep', kind: 'keep', reason: 'keep', scope: 'keep', path: 'keep', from: 'keep', to: 'keep',
-  artifactId: 'keep', sessionId: 'keep',
+  artifactId: 'keep', sessionId: 'keep', targetIds: 'keep',
   intent: 'text', message: 'text', goal: 'text', options: 'text', text: 'text', alternatives: 'text', cells: 'text', question: 'text',
   pattern: 'text', query: 'text',
-  quote: 'learner', learnerRequest: 'learner',
+  quote: 'learner', learnerRequest: 'learner', alreadyKnown: 'learner',
   criteria: 'criterion', rubric: 'criterion',
   solution: 'solution', referenceAnswer: 'solution', acceptedAnswers: 'solution', correct: 'solution', correctOptionId: 'solution', distractorRationale: 'solution',
 };

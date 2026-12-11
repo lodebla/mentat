@@ -3,8 +3,9 @@ import { instanceKind } from './instance-kind';
 /**
  * B-TESTMODE (review B7): the only reader of the test switches that change product behaviour. With MENTAT_TEST_MODE=1, and only then,
  * a test environment may stand in other prompt and rule revisions (T25), another Reviewer prompt version (I17), another FSRS policy (V14),
- * another telemetry information text, or a missing artifact check (T24), as a change to the build would. The allowed seams (clock,
- * DNS, egress) keep their own readers.
+ * another telemetry information text, a missing artifact check (T24), or every target of the approved roadmap counted as covered (TAUGHT:
+ * the harness default, so a test that is not about the gate of study exercises needs no Tutor explanation first), as a change to the
+ * build would. The allowed seams (clock, DNS, egress) keep their own readers.
  *
  * Every call reads the environment it is given (`process.env` by default) at that moment: callers pass their own environment, and tests
  * change `process.env` between cases. Nothing here parses a value: the two JSON overrides are passed on as they are (unset or empty means
@@ -23,6 +24,8 @@ export interface TestMode {
   readonly memoryPolicy: string | undefined;
   readonly telemetryInformationVersion: string | undefined;
   readonly artifactCheckerUnavailable: boolean;
+  /** MENTAT_TEST_TARGETS_COVERED=all: every target of the approved roadmap counts as covered, so the gate of study exercises never refuses. */
+  readonly targetsCovered: boolean;
 }
 
 export const TEST_MODE_REASON = 'modalità di test attiva';
@@ -37,6 +40,7 @@ export function readTestMode(environment: Readonly<Record<string, string | undef
   const memoryPolicy = asSet('MENTAT_TEST_MEMORY_POLICY');
   const telemetryInformationVersion = trimmed('MENTAT_TEST_TELEMETRY_INFORMATION_VERSION');
   const artifactCheckerUnavailable = enabled && environment.MENTAT_TEST_ARTIFACT_CHECKER === 'unavailable';
+  const targetsCovered = enabled && environment.MENTAT_TEST_TARGETS_COVERED === 'all';
   const inEffect: Record<string, boolean> = {
     MENTAT_TEST_PROMPT_REVISIONS: !!promptRevisions,
     MENTAT_TEST_RULE_REVISION: !!ruleRevision,
@@ -44,6 +48,7 @@ export function readTestMode(environment: Readonly<Record<string, string | undef
     MENTAT_TEST_MEMORY_POLICY: !!memoryPolicy,
     MENTAT_TEST_TELEMETRY_INFORMATION_VERSION: !!telemetryInformationVersion,
     MENTAT_TEST_ARTIFACT_CHECKER: artifactCheckerUnavailable,
+    MENTAT_TEST_TARGETS_COVERED: targetsCovered,
   };
   return {
     enabled,
@@ -54,6 +59,7 @@ export function readTestMode(environment: Readonly<Record<string, string | undef
     memoryPolicy,
     telemetryInformationVersion,
     artifactCheckerUnavailable,
+    targetsCovered,
   };
 }
 

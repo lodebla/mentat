@@ -1,10 +1,11 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { calculateEloPrediction, recordSelection, recordSelectionBlock, selectProductiveExercise, studyExerciseLevel, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
+import { calculateEloPrediction, learnerClaimVerified, recordSelection, recordSelectionBlock, selectProductiveExercise, studyExerciseLevel, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { readCurrentEloState } from './elo-state';
-import { calculateProjectLearning, readEvidenceValidityEvents, readPretestOrientations, readProjectEvidence, readTargetMemory } from './learning-progress';
+import { calculateProjectLearning, readEvidenceValidityEvents, readPretestVerifiedConcepts, readProjectEvidence, readTargetMemory } from './learning-progress';
 import { blockedPreparations, requestExercisePreparation } from './exercise-preparations';
+import { readCoveredTargetIds } from './target-coverage';
 
 function shuffled<T>(values: readonly T[]): T[] {
   const result = [...values];
@@ -35,6 +36,12 @@ interface AdministrationInput {
   learnerRequest?: { kind: 'more_challenge' | 'consolidate' | 'less_load'; quote: string };
   /** The next planned item of a review session (V03): a ready item of the planned revision that fits the time left, never a preparation to wait for. */
   review?: { maxDurationSeconds: number; targetRevision: string };
+  /**
+   * TAUGHT: the learner says they already know the target, so a study exercise starts on it even if nothing covered it. `true`: the
+   * learner's own command (the side panel's «Lo so già»); a quote: the words the Tutor's `exercise` action passed, checked like a learner
+   * request against the learner's messages since the last exercise.
+   */
+  alreadyKnown?: true | { quote: string };
 }
 
 /** The project's last exercise, as the selection reads it: Exercises never administers its item twice in a row. */
@@ -44,12 +51,6 @@ export async function readLastExercise(client: CommandScope['client'] | Pool, pr
      FROM exercise_administrations a WHERE a.project_id = $1 ORDER BY 2 DESC NULLS LAST, a.shown_at DESC LIMIT 1`, [projectId],
   );
   return previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: Number(previous.rows[0].seq ?? 0) } : null;
-}
-
-/** The concepts the pretest oriented as `verified_l2`: the ladder starts their targets at level 2. */
-async function readPretestVerifiedConcepts(client: Pool | PoolClient, projectId: string, now: Date): Promise<Set<string>> {
-  const orientations = await readPretestOrientations(client, projectId, now);
-  return new Set(orientations.filter(({ origin, status }) => origin === 'direct' && status === 'verified_l2').map(({ conceptId }) => conceptId));
 }
 
 /** The level the next study exercise of each target of the approved roadmap is asked at, as `administerExercise` chooses it. */
@@ -74,7 +75,7 @@ function continuationIntent(request: ContinuationIntent): string {
 }
 
 export async function administerExercise(pool: Pool, input: AdministrationInput): Promise<CommandOutcome> {
-  const payload = { targetId: input.targetId, ...(input.level === undefined ? {} : { level: input.level }), ...(input.testOut ? { testOut: true } : {}) };
+  const payload = { targetId: input.targetId, ...(input.level === undefined ? {} : { level: input.level }), ...(input.testOut ? { testOut: true } : {}), ...(input.alreadyKnown === true ? { alreadyKnown: true } : {}) };
   return runCommand(pool, { ...input, commandType: 'administer_exercise', payload }, async (scope) => {
     const activeTurn = await scope.client.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id = $1 AND status IN ('accepted', 'running') LIMIT 1", [input.projectId]);
     if (activeTurn.rows[0]) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: activeTurn.rows[0].id, message: 'Wait for the tutor turn to finish before starting an exercise.' };
@@ -87,7 +88,8 @@ export async function administerExercise(pool: Pool, input: AdministrationInput)
   });
 }
 
-interface DecisionInput extends AdministrationInput { conceptId?: string; sessionId?: string | null }
+/** `preparationCompleted`: the continuation of a preparation, which delivers what was admitted when it was asked for (the gate is not asked again). */
+interface DecisionInput extends AdministrationInput { conceptId?: string; sessionId?: string | null; preparationCompleted?: boolean }
 
 /**
  * The explanations and artifacts the Tutor gave on the node of the target after each of its evidence, in any session. Only these count as help:
@@ -108,6 +110,19 @@ async function readHelpSinceEvidence(client: Pool | PoolClient, projectId: strin
     if (after) help.push({ targetId: target.id, kind: after.action, afterEvidenceId: fact.id });
   }
   return help;
+}
+
+/** Only what the learner wrote after the last exercise can carry a request or a claim the Tutor quotes; the engine checks the quote against these. */
+async function learnerMessagesSince(client: Pool | PoolClient, projectId: string, lastExercise: { sequence: number } | null) {
+  const rows = await client.query<{ seq: number; text: string }>("SELECT seq, text FROM tutor_entries WHERE project_id = $1 AND author = 'learner' AND delivery_status = 'delivered' AND seq > $2 ORDER BY seq", [projectId, lastExercise?.sequence ?? 0]);
+  return rows.rows.map((row) => ({ role: 'learner' as const, content: row.text, sequence: Number(row.seq) }));
+}
+
+/** TAUGHT: the learner says they already know the target: their own command, or their words as the Tutor quoted them. */
+async function learnerClaimHolds(client: Pool | PoolClient, input: Pick<AdministrationInput, 'projectId' | 'alreadyKnown'>, lastExercise: { sequence: number } | null): Promise<boolean> {
+  if (input.alreadyKnown === undefined) return false;
+  if (input.alreadyKnown === true) return true;
+  return learnerClaimVerified(input.alreadyKnown.quote, await learnerMessagesSince(client, input.projectId, lastExercise), lastExercise);
 }
 
 /** Reads only: target, session, level and the engine's selection for this request. */
@@ -142,12 +157,14 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
        FROM exercise_preparations p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL`, [input.projectId],
     );
     const lastExercise = await readLastExercise(client, input.projectId);
+    // TAUGHT, one gate for every origin of a study exercise (side panel, the Tutor's action): its target is covered (explained by the
+    // Tutor, passed, verified in the pretest), or the learner says they already know it. Pretest, test-out and review are not gated.
+    const study = !input.testOut && input.assessmentRunId === undefined && !input.review && !input.preparationCompleted;
+    if (study && !(await readCoveredTargetIds(client, input.projectId, input.now)).has(target.id) && !await learnerClaimHolds(client, input, lastExercise)) {
+      return { conflict: { kind: 'conflict', conflictType: 'target_not_covered', factId: input.projectId, message: 'Prima la spiegazione: questo obiettivo non è ancora stato spiegato.' } satisfies CommandOutcome };
+    }
     const seen = await client.query<{ item_id: string }>('SELECT DISTINCT item->>\'itemId\' AS item_id FROM exercise_administrations WHERE project_id = $1', [input.projectId]);
-    // Only what the learner wrote after the last exercise can carry a request; the engine checks the quote against these.
-    const learnerMessages = input.learnerRequest
-      ? (await client.query<{ seq: number; text: string }>("SELECT seq, text FROM tutor_entries WHERE project_id = $1 AND author = 'learner' AND delivery_status = 'delivered' AND seq > $2 ORDER BY seq", [input.projectId, lastExercise?.sequence ?? 0]))
-        .rows.map((row) => ({ role: 'learner' as const, content: row.text, sequence: Number(row.seq) }))
-      : [];
+    const learnerMessages = input.learnerRequest ? await learnerMessagesSince(client, input.projectId, lastExercise) : [];
     const ratingState = await readCurrentEloState(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level });
     const memory = await readTargetMemory(client, input.projectId, target.id, target.revision);
     const learning = await calculateProjectLearning(client, input.projectId, input.now);

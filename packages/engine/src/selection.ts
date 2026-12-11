@@ -1,7 +1,7 @@
 import { hasPersistentError, validEvidence, validTrials } from './explain-again';
 import { normalizeCitation } from './exercises';
 import type { ExerciseDifficultyBand, ExerciseItem } from './exercises';
-import type { Evidence, EvidenceValidityEvent } from './evidence';
+import { feedsLearning, type Evidence, type EvidenceValidityEvent } from './evidence';
 import type { MemorySnapshot } from './progress';
 
 export const PRODUCTIVE_DIFFICULTY_POLICY_VERSION = 'productive-difficulty-v4';
@@ -25,13 +25,13 @@ export interface StudyLevelInput {
  */
 export function studyExerciseLevel(input: StudyLevelInput): 1 | 2 | 3 {
   const top = Math.max(input.pretestVerified ? 1 : 0, ...validEvidence(input)
-    .filter((evidence) => evidence.administrationType !== 'pretest' && evidence.targetId === input.targetId && evidence.targetRevision === input.targetRevision && evidence.verdict === 'pass')
+    .filter((evidence) => feedsLearning(evidence) && evidence.targetId === input.targetId && evidence.targetRevision === input.targetRevision && evidence.verdict === 'pass')
     .map((evidence) => evidence.level));
   return Math.min(top + 1, input.requiredLevel) as 1 | 2 | 3;
 }
 
-/** The items whose latest valid evidence is a pass, whatever administered them. */
-function passedItemIds(input: ExerciseSelectionInput): Set<string> {
+/** The items whose latest valid evidence is a pass, whatever administered them: a study exercise never serves them again. */
+export function passedItemIds(input: Pick<ExerciseSelectionInput, 'evidence' | 'validityEvents' | 'now'>): Set<string> {
   const latest = new Map<string, Evidence>();
   for (const evidence of validEvidence(input)) latest.set(evidence.poolItemId, evidence);
   return new Set([...latest.values()].filter((evidence) => evidence.verdict === 'pass').map((evidence) => evidence.poolItemId));

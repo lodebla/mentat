@@ -3,7 +3,8 @@
 // resumption with its continuity summary, and a compaction summary; and for a turn while the project is in preparation (TUTORPREP), with
 // competenze confirmed and a roadmap to approve. Written before the builder moved into a pure module (`apps/web/src/lib/tutor-context.ts`)
 // and unchanged after it: the move did not change a byte of what is sent. The fixtures were recorded on main (tutor-prompt-v3, the
-// context built inline in `tutor-conversation.ts`) and the merged builder sends the same bytes.
+// context built inline in `tutor-conversation.ts`) and the merged builder sends the same bytes. TAUGHT added the exercises of each target
+// of the node (`exercises`): the fixtures were recorded again, with coverage read from the facts (the explanations declare `t1`).
 // Seam: API, with a controlled OpenAI-compatible provider that records the requests. The clock is fixed, so the dates in the context are
 // too; the identifiers are random, so they are numbered in order of first appearance.
 import { once } from 'node:events';
@@ -23,7 +24,7 @@ const poolItem = {
   estimatedDurationSeconds: 45, version: 1, status: 'draft',
 };
 interface Call { name: string; args: object }
-const explain = (message: string): Call => ({ name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message } } });
+const explain = (message: string): Call => ({ name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message }, targetIds: ['t1'] } });
 
 let environment: TestEnvironment;
 let server: Server;
@@ -116,7 +117,7 @@ beforeAll(async () => {
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Provider not listening');
 
-  environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => NOW }, compactionThresholdEntries: 4 });
+  environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => NOW }, compactionThresholdEntries: 4, coverage: 'recorded' });
   database = createDatabase(environment.databaseUrl);
   client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   await client.bootstrap({ code: await createBootstrapCode(environment), email: 'fprint@example.test', password: 'a-long-fprint-password', birthYear: 1990 });

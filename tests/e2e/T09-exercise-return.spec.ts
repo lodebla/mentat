@@ -2,12 +2,15 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { reloadConversation } from '../../packages/testing/src/browser';
+import { tutorRequestContext } from '../../packages/testing/src/tutor-requests';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const prompt = 'Quale join conserva tutte le righe a sinistra?';
 const itemFor = (itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt,
   options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 60, version: 1, status: 'draft' });
 
+// Runs with coverage read from the facts (`specEnvironments` in packages/testing/src/run-playwright.ts): the Tutor first explains t1 and
+// declares it, then the learner asks for an exercise with the composer button (TAUGHT).
 test('a message written while the Tutor introduces an exercise waits «arriverà dopo l’esercizio» and returns with the Tutor comment on the outcome', async ({ page }) => {
   const performanceId = crypto.randomUUID();
   const tutorBodies: string[] = [];
@@ -23,6 +26,9 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
       if (names.includes('ask')) {
         tutorBodies.push(body);
         if (tutorBodies.length === 1) {
+          name = 'explain';
+          args = { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Una LEFT JOIN conserva tutte le righe a sinistra.' }, targetIds: ['t1'] };
+        } else if (tutorBodies.length === 2) {
           await gate.promise;
           name = 'exercise';
           args = { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare senza aiuti', presentation: { message: 'Facciamo una prova.' } };
@@ -80,15 +86,22 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
     await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.level === 1 && entry.status === 'admitted'), { timeout: 60_000 }).toBe(true);
-    // Opening the conversation starts the Tutor; its first answer is held at the provider.
+    // Opening the conversation starts the Tutor, which explains t1 and declares it.
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     await reloadConversation(page);
-    await expect.poll(() => tutorBodies.length).toBe(1);
+    const chat = page.getByRole('region', { name: 'Conversazione di studio' });
+    await expect(chat.getByText('Una LEFT JOIN conserva tutte le righe a sinistra.')).toBeVisible();
 
+    // The composer button asks for an exercise with an ordinary message; the Tutor's answer is held at the provider.
+    const askExercise = page.getByRole('button', { name: 'Chiedi un esercizio', exact: true });
+    await askExercise.focus();
+    await page.keyboard.press('Enter');
+    await expect(chat.getByText('Vorrei fare un esercizio.', { exact: true })).toBeVisible();
+    await expect.poll(() => tutorBodies.length).toBe(2);
+    expect(tutorBodies[1]).toContain('Vorrei fare un esercizio.');
     const composer = page.getByLabel('Messaggio al Tutor');
     await composer.fill('Una domanda per dopo la prova');
     await composer.press('Enter');
-    const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     await expect(chat.getByText('Una domanda per dopo la prova')).toBeVisible();
     gate.resolve();
 
@@ -99,7 +112,7 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
     await expect(chat.getByText('arriverà dopo l’esercizio', { exact: true })).toBeVisible();
     await reloadConversation(page);
     await expect(chat.getByText('arriverà dopo l’esercizio', { exact: true })).toBeVisible();
-    expect(tutorBodies).toHaveLength(1);
+    expect(tutorBodies).toHaveLength(2);
 
     await panel.getByLabel('INNER JOIN', { exact: true }).check();
     await panel.getByRole('button', { name: 'Invia', exact: true }).click();
@@ -110,9 +123,9 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
     await expect(chat.getByText('Commento del Tutor sull’esito della prova.')).toBeVisible();
     await expect(chat.getByText('arriverà dopo l’esercizio', { exact: true })).toHaveCount(0);
     await expect(page.getByLabel('Messaggio al Tutor')).toBeVisible();
-    expect(tutorBodies).toHaveLength(2);
-    expect(tutorBodies[1]).toContain('esito_esercizio');
-    expect(tutorBodies[1]).toContain('Una domanda per dopo la prova');
+    expect(tutorBodies).toHaveLength(3);
+    expect(tutorRequestContext(tutorBodies[2]!).evento).toMatchObject({ tipo: 'esito_esercizio', targetId: 't1', esercizio: { prompt }, esito: { risultato: 'fail' } });
+    expect(tutorBodies[2]).toContain('Una domanda per dopo la prova');
   } finally {
     gate.resolve();
     provider.closeAllConnections();

@@ -1,4 +1,4 @@
-import { projectEvidenceValidity } from './evidence';
+import { feedsLearning, projectEvidenceValidity } from './evidence';
 import type {
   Evidence,
   EvidenceValidity,
@@ -544,8 +544,9 @@ export function calculateLearningState(input: LearningInput): LearningResult {
   const validityById = new Map(evidenceValidity.map(({ evidenceId, validity }) => [evidenceId, validity]));
   const evidenceById = new Map(evidences.map((evidence) => [evidence.id, evidence]));
   const targetsById = new Map(roadmap.targets.map((target) => [target.id, target]));
+  // Only evidence that feeds learning grants anything: a pretest answer orients its concept (the orientation facts) and nothing else.
   const evidencesByTarget = new Map<string, Evidence[]>();
-  for (const evidence of evidences) {
+  for (const evidence of evidences.filter(feedsLearning)) {
     const targetEvidence = evidencesByTarget.get(evidence.targetId);
     if (targetEvidence) targetEvidence.push(evidence);
     else evidencesByTarget.set(evidence.targetId, [evidence]);
@@ -624,7 +625,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
     }
 
     // New accesses need an unaided, uncontested attempt; TargetAttempted stays as recorded history.
-    const supportsAccess = (evidence: Evidence) => !evidence.afterClarification && validityById.get(evidence.id) === 'active';
+    const supportsAccess = (evidence: Evidence) => feedsLearning(evidence) && !evidence.afterClarification && validityById.get(evidence.id) === 'active';
     const recordedAttempt = attemptedByTarget.get(target.id);
     const recordedEvidence = recordedAttempt ? evidenceById.get(recordedAttempt.firstEvidenceId) : undefined;
     if (recordedAttempt && (!recordedEvidence || supportsAccess(recordedEvidence))) {
@@ -636,10 +637,8 @@ export function calculateLearningState(input: LearningInput): LearningResult {
       if (unaidedAttempt) accessAttemptEvidenceIdByTarget.set(target.id, unaidedAttempt.id);
     }
 
-    // A pretest answer is a hint, never a proof: it orients the concept and never makes a target learned.
     const qualifyingEvidence = targetEvidence.filter(
       (evidence) =>
-        evidence.administrationType !== 'pretest' &&
         evidence.verdict === 'pass' &&
         validityById.get(evidence.id) === 'active' &&
         !evidence.afterClarification &&
