@@ -80,8 +80,7 @@ const provider = createServer((request, response) => {
       roleRequests.push({ role: 'roadmap', readTools, body });
       call = { name: 'propose_roadmap', args: {
         version: '1', concepts: [{ id: 'replica', title: 'Replica', estimatedMinutes: 30, prerequisiteIds: [] }],
-        // Required level 1: the controlled generator writes multiple choice items, a level-1 format, so every study exercise stays at level 1.
-        targets: [{ id: 't1', conceptId: 'replica', revision: '1', statement: 'Orientarsi nel calcolo del ritardo', requiredLevel: 1 }],
+        targets: [{ id: 't1', conceptId: 'replica', revision: '1', statement: 'Orientarsi nel calcolo del ritardo', requiredLevel: 2 }],
         performances: [{ id: performanceId, description: 'Leggere gli appunti', conceptIds: ['replica'] }],
       } };
     } else if (offered.includes('propose_roadmap_patch')) {

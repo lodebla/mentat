@@ -89,8 +89,7 @@ const provider = createServer((request, response) => {
     let call: { name: string; args: object };
     if (offered.includes('propose_roadmap')) call = { name: 'propose_roadmap', args: {
       version: '1', concepts: [{ id: 'replica', title: 'Replica', estimatedMinutes: 30, prerequisiteIds: [] }],
-      // Required level 1: «Dove succede?» and the quoted items are multiple choice, a level-1 format, so every study exercise stays at level 1.
-      targets: [{ id: 't1', conceptId: 'replica', revision: '1', statement: `Orientarsi nel calcolo del ritardo [${roadmapScenario}]`, requiredLevel: 1 }],
+      targets: [{ id: 't1', conceptId: 'replica', revision: '1', statement: `Orientarsi nel calcolo del ritardo [${roadmapScenario}]`, requiredLevel: 2 }],
       performances: [{ id: performanceId, description: 'Leggere il codice', conceptIds: ['replica'] }],
     } };
     else if (offered.includes('submit_exercise_draft')) {
@@ -207,16 +206,17 @@ describe('G11 exercises on the code', () => {
     expect(references).toHaveLength(3);
     expect(references).toEqual(expect.arrayContaining([{ path: 'README.md' }, { path: 'docs' }, { path: 'src/replica.ts', startLine: 1, endLine: 3 }]));
     expect(JSON.stringify(exercise)).not.toMatch(/"correct"/);
-    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    // Corrected by code, wrong first: a pass would move the next study exercise to level 2, where «Dove succede?» (multiple choice) does not exist.
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o3'] } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
-    expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ evidence: { outcome: 'pass', closedScorerVersion: expect.any(String) } });
+    expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ evidence: { outcome: 'fail', closedScorerVersion: expect.any(String) } });
 
-    const wrong = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
-    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: wrong, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o3'] } } });
-    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: wrong, choice: 'easy' });
-    await expect.poll(async () => (await client.getExercise(projectId, wrong)).phase, { timeout: 60_000 }).toBe('evaluated');
-    expect(await client.getExercise(projectId, wrong)).toMatchObject({ evidence: { outcome: 'fail' } });
+    const right = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: right, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: right, choice: 'easy' });
+    await expect.poll(async () => (await client.getExercise(projectId, right)).phase, { timeout: 60_000 }).toBe('evaluated');
+    expect(await client.getExercise(projectId, right)).toMatchObject({ evidence: { outcome: 'pass', closedScorerVersion: expect.any(String) } });
   }, 300_000);
 
   it('never admits «Dove succede?» without a repository or with an option the copy does not contain', async () => {
