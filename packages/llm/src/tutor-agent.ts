@@ -58,8 +58,6 @@ export async function runTutorAgent(input: {
   readonly onInvocationStart?: () => Promise<void>;
   readonly onProvisional?: (text: string) => Promise<void>;
   readonly onFirstToken?: () => Promise<void>;
-  /** A streamed delta of the reasoning summary (the ChatGPT verification checks it arrives). */
-  readonly onReasoningDelta?: () => void;
   /** The HTTP client of the provider calls; defaults to the global fetch. */
   readonly fetch?: typeof fetch;
   /** `refusal`: on a refused response, its reason and whether a correction follows (the limit not reached). */
@@ -204,7 +202,6 @@ export async function runTutorAgent(input: {
     if (event.type === 'message_update') {
       armSilence();
       const update = event.assistantMessageEvent;
-      if (update.type === 'thinking_delta') input.onReasoningDelta?.();
       if (!receivedToken && ['text_delta', 'thinking_delta', 'toolcall_delta'].includes(update.type)) {
         receivedToken = true;
         await input.onFirstToken?.();
