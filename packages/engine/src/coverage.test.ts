@@ -87,4 +87,13 @@ describe('TAUGHT: the exercises of each target in the Tutor’s context', () => 
     const [state] = targetExerciseStates({ targets: [{ id: 't1', revision: '1', requiredLevel: 2 }], covered: new Set(), evidence: facts, validityEvents: [], origins: new Map(), now, lastItemId: null, poolItems: [] });
     expect(state).toMatchObject({ highestPassedLevel: 1, lastOutcome: { outcome: 'fail', answeredAt: '2026-12-10T12:00:00.000Z' } });
   });
+
+  it('two outcomes answered at the same time: the later in sequence is the last, whatever order they come in', () => {
+    const at = '2026-12-10T10:00:00.000Z';
+    const facts = [evidence({ id: 'e9', administrationId: 'a2', verdict: 'pass', sequence: 2, answeredAt: at }), evidence({ id: 'e1', administrationId: 'a1', verdict: 'fail', sequence: 1, answeredAt: at })];
+    for (const order of [facts, [...facts].reverse()]) {
+      const [state] = targetExerciseStates({ targets: [{ id: 't1', revision: '1', requiredLevel: 2 }], covered: new Set(), evidence: order, validityEvents: [], origins: new Map(), now, lastItemId: null, poolItems: [] });
+      expect(state!.lastOutcome).toMatchObject({ outcome: 'pass' });
+    }
+  });
 });

@@ -27,7 +27,8 @@ export interface ExplainAgainDecision {
   readonly blocksTutorExercise: boolean;
 }
 
-function compareTrials(left: Evidence, right: Evidence): number {
+/** The order of evidences: answer time, then sequence, then id. */
+export function compareTrials(left: Evidence, right: Evidence): number {
   return Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.sequence - right.sequence || (left.id === right.id ? 0 : left.id < right.id ? -1 : 1);
 }
 

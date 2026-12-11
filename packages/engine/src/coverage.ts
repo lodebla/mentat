@@ -1,4 +1,4 @@
-import { validEvidence } from './explain-again';
+import { compareTrials, validEvidence } from './explain-again';
 import { passedItemIds, studyExerciseLevel } from './selection';
 import { normalizeCitation } from './exercises';
 import type { Evidence, EvidenceValidityEvent } from './evidence';
@@ -74,7 +74,7 @@ export function targetExerciseStates(input: Pick<CoverageInput, 'evidence' | 'va
     const nextLevel = studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence: input.evidence, validityEvents: input.validityEvents, now: input.now });
     const passed = valid.filter((evidence) => evidence.targetId === target.id && evidence.targetRevision === target.revision && evidence.verdict === 'pass').map((evidence) => evidence.level);
     const last = input.evidence.filter((evidence) => evidence.targetId === target.id && Date.parse(evidence.answeredAt) <= time)
-      .reduce<Evidence | undefined>((latest, evidence) => !latest || Date.parse(evidence.answeredAt) >= Date.parse(latest.answeredAt) ? evidence : latest, undefined);
+      .reduce<Evidence | undefined>((latest, evidence) => !latest || compareTrials(evidence, latest) > 0 ? evidence : latest, undefined);
     return {
       targetId: target.id, covered: input.covered.has(target.id), nextLevel,
       itemReady: input.poolItems.some((item) => item.targetId === target.id && item.targetRevision === target.revision && item.level === nextLevel
