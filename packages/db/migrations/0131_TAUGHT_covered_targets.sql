@@ -3,4 +3,4 @@
 -- exercise on a target that nothing covered is not administered. Entries written before have none.
 ALTER TABLE tutor_entries ADD COLUMN covered_target_ids text[] NOT NULL DEFAULT '{}';
 ALTER TABLE tutor_entries ADD CONSTRAINT tutor_entries_covered_targets_check
-  CHECK (cardinality(covered_target_ids) = 0 OR (author = 'tutor' AND action IN ('ask', 'explain', 'artifact')));
+  CHECK (cardinality(covered_target_ids) = 0 OR (author = 'tutor' AND action IS NOT NULL AND action IN ('ask', 'explain', 'artifact')));
