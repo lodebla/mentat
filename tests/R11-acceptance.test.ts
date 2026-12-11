@@ -267,13 +267,15 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     expect((applied.data as { pretest?: { classifications?: Record<string, string> } }).pretest?.classifications?.t1).toBe('unassessed');
     // The old observation stays in the history, tied to revision 1.
     expect(await client.getExercise(projectId, pretestExerciseId)).toMatchObject({ targetId: 't1', targetRevision: '1', phase: 'evaluated' });
-    // Re-examination adds no block and closes nothing: focus, sessions, accesses and milestones are unchanged.
+    // Re-examination closes nothing: focus, sessions, accesses and milestones are unchanged.
     expect(after.focus.sessions).toEqual(before.focus.sessions);
     expect(after.focus.access).toEqual(before.focus.access);
     expect(after.focus.availability.find((entry) => entry.conceptId === 'joins')!.learnedTargetCount)
       .toBe(before.focus.availability.find((entry) => entry.conceptId === 'joins')!.learnedTargetCount);
-    expect(after.focus.availability.find((entry) => entry.conceptId === 'subqueries')!.availability)
-      .toBe(before.focus.availability.find((entry) => entry.conceptId === 'subqueries')!.availability);
+    // The pretest pass is a hint, not a proof (PRETEST): subqueries opened with reservation only through the orientation of joins, so the
+    // reservation goes with that orientation; nothing was learned, and no access granted earlier is closed.
+    expect(before.focus.availability.find((entry) => entry.conceptId === 'subqueries')!.availability).toBe('available_relaxed');
+    expect(after.focus.availability.find((entry) => entry.conceptId === 'subqueries')!.availability).toBe('locked');
   }, 400_000);
 
   it('a lost support re-examines the dependent inference and a new direct support rebuilds it, keeping accesses; every pairing is kept for Iterazione', async () => {

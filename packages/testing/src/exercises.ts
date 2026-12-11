@@ -39,7 +39,8 @@ export interface StudyPassSeed {
  * Records a valid study pass of the learner on a target's current revision, as an evaluated exercise of the active study session would
  * leave it (a closed level-1 item by default). The code chooses the level of a study exercise one step above the highest valid pass, so a
  * test that needs the learner on a level-2 exercise seeds the level-1 pass instead of answering one. Returns the exercise id, or null
- * when the target already has a pass at that level or above on its current revision (nothing is recorded).
+ * when the target already has a pass at that level or above on its current revision outside the pretest (nothing is recorded): a pretest
+ * pass never counts in the ladder.
  */
 export async function seedStudyPass(databaseUrl: string, seed: StudyPassSeed): Promise<string | null> {
   const level = seed.level ?? 1;
@@ -51,6 +52,7 @@ export async function seedStudyPass(databaseUrl: string, seed: StudyPassSeed): P
               (SELECT s.id FROM learning_sessions s WHERE s.project_id = p.id AND s.status = 'active' AND s.kind = 'study') AS session_id,
               EXISTS (SELECT 1 FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id
                       WHERE e.project_id = p.id AND e.target_id = $2 AND e.outcome = 'pass' AND NOT e.after_clarification AND (a.item->>'level')::int >= $3
+                        AND NOT EXISTS (SELECT 1 FROM assessment_runs ar WHERE ar.id = a.assessment_run_id AND ar.kind = 'pretest')
                         AND e.target_revision = (SELECT t->>'revision' FROM project_roadmaps r, jsonb_array_elements(r.proposal->'targets') t WHERE r.project_id = p.id AND r.status = 'approved' AND t->>'id' = $2)) AS passed
        FROM projects p WHERE p.id = $1`, [seed.projectId, seed.targetId, level])).rows[0];
     if (!project?.revision) throw new Error(`No approved target ${seed.targetId} in project ${seed.projectId}.`);
