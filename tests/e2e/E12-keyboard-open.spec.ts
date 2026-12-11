@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { seedStudyPass } from '../../packages/testing/src/index';
 
 const item = {
   itemId: 'e12-browser-open', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
@@ -84,6 +85,8 @@ test('open format: Shift+Enter breaks the line, Enter prepares, writing or click
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
   await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+  // The code serves level 3 only after a level-2 pass, seeded before the server's fixed clock so it stays behind the exercise served next.
+  await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId: 't1', level: 2, at: new Date('2026-01-02T03:00:00.000Z') });
   await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 3 });
   // The worker fills the pool on its own too, and the provider drafts one item id: which preparation admits it depends on their order.
   await expect.poll(async () => {

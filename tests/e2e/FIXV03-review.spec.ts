@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
+import { seedStudyPass } from '../../packages/testing/src/index';
 
 // FIXV03, the browser's findings of the V03 review: the plan offer follows a fact that makes a review possible (12), today's summary
 // stays after going back to studying (11), and the map never tries to resume a review session as a study session (10).
@@ -106,10 +107,15 @@ test.beforeAll(async () => {
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
   studySessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
   // One recall check per target, t2 last: its only ready item is the project's last exercise, which Exercises does not repeat.
+  // The code serves the level-2 recall check only after a level-1 pass on the target, seeded before the server's fixed clock.
+  for (const targetId of ['t1', 't2']) await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId, at: new Date('2026-01-02T03:00:00.000Z') });
+  let last = '';
   for (const targetId of ['t1', 't2']) {
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId });
     await expect.poll(async () => (await client.getProject(projectId)).exercises?.find((exercise) => exercise.targetId === targetId && exercise.phase === 'awaiting_answer')?.exerciseId).toBeTruthy();
-    await answer((await client.getProject(projectId)).exercises!.find((exercise) => exercise.targetId === targetId && exercise.phase === 'awaiting_answer')!.exerciseId);
+    const exerciseId = (await client.getProject(projectId)).exercises!.find((exercise) => exercise.targetId === targetId && exercise.phase === 'awaiting_answer')!.exerciseId;
+    last = (await client.getExercise(projectId, exerciseId)).item!.itemId;
+    await answer(exerciseId);
   }
   // t2 falls due: its schedule moves back by one interval, so the due date is the moment of the recall.
   const { pool } = createDatabase(process.env.DATABASE_URL);
@@ -124,8 +130,6 @@ test.beforeAll(async () => {
     // its only ready item is the last exercise.
     await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).every(({ status }) => status !== 'pending'), { timeout: 60_000 }).toBe(true);
     refuseDrafts = true;
-    const last = (await pool.query<{ item_id: string }>(
-      "SELECT item->>'itemId' AS item_id FROM exercise_administrations WHERE project_id = $1 ORDER BY shown_at DESC LIMIT 1", [projectId])).rows[0]!.item_id;
     const self = (await client.listAccounts()).find((account) => account.email === 'fixv03-browser@example.test')!;
     await client.updateAccount(self.accountId, { testerViewEnabled: true });
     await client.setTesterView({ active: true });

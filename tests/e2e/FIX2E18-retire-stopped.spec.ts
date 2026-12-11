@@ -86,25 +86,27 @@ test('the tester pool announces a replacement only when the retirement queued on
     await expect.poll(async () => (await replacementOf(ordinary))?.status, { timeout: 30_000 }).toBe('admitted');
 
     // Two consecutive contestations in one lineage put the key under review.
-    const answered = async (): Promise<{ exerciseId: string; itemId: string }> => {
+    // With `onlyPass`, the learner answers correctly only that item: only a valid pass would move the study ladder to level 2.
+    const answered = async (onlyPass?: string): Promise<{ exerciseId: string; itemId: string }> => {
       const before = new Set(((await client.getProject(projectId)).exercises ?? []).map((exercise) => exercise.exerciseId));
       await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
       await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).some((exercise) => !before.has(exercise.exerciseId))).toBe(true);
       const exerciseId = (await client.getProject(projectId)).exercises!.find((exercise) => !before.has(exercise.exerciseId))!.exerciseId;
-      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['left'] } } });
+      const itemId = (await client.getExercise(projectId, exerciseId)).item!.itemId;
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: [onlyPass === undefined || itemId === onlyPass ? 'left' : 'inner'] } } });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('difficulty_pending');
       // «effortful» keeps the band: the selection asks no band refill the provider (always intermediate) could not make.
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
-      return { exerciseId, itemId: (await client.getExercise(projectId, exerciseId)).item!.itemId };
+      return { exerciseId, itemId };
     };
     const contested = await answered();
     await client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: contested.exerciseId });
     await expect.poll(async () => (await replacementOf(contested.itemId))?.status, { timeout: 30_000 }).toBe('admitted');
     const lineage = (await replacementOf(contested.itemId))!.itemId!;
-    // The pool decides which ready item is administered: the others are passed on the way to the replacement.
-    let next = await answered();
-    for (let attempt = 0; next.itemId !== lineage && attempt < 4; attempt += 1) next = await answered();
+    // The pool decides which ready item is administered: the others are answered wrongly on the way to the replacement, so the level stays 1.
+    let next = await answered(lineage);
+    for (let attempt = 0; next.itemId !== lineage && attempt < 4; attempt += 1) next = await answered(lineage);
     expect(next.itemId).toBe(lineage);
     await client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: next.exerciseId });
     await expect.poll(async () => (await client.getProject(projectId)).targetReviews?.length).toBe(1);

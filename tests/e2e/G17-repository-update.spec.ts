@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { RepositoryUpdateState } from '../../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../../packages/testing/src/index';
 import { openProject, openTab } from '../../packages/testing/src/browser';
 
 // G17 in the browser: «Aggiorna» on the repository view of a project imported from a local Git folder. Setup through the API; every
@@ -137,6 +137,8 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     await client.prepareExercise(id, { commandId: newCommandId(), targetId: 'lag', level: 2 });
     await expect.poll(async () => (await client.getProject(id)).exercisePreparations?.some(({ level, status }) => level === 2 && status === 'admitted')).toBe(true);
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
+    // The code serves the level-2 recall check only after a level-1 pass on the target, seeded before the server's fixed clock.
+    await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 'lag', at: new Date('2026-01-02T03:00:00.000Z') });
     const exercise = await client.administerExercise(id, { commandId: newCommandId(), targetId: 'lag' });
     const exerciseId = exercise.refs.exerciseId!;
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'lag' }] } } });

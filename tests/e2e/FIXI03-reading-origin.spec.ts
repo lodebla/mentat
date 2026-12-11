@@ -76,20 +76,25 @@ test('words and table separate first-time learning along the path from knowledge
       return ['t1', 't2'].every((targetId) => preparations.some((entry) => entry.targetId === targetId && entry.level === 2 && entry.status === 'admitted'));
     }).toBe(true);
 
-    /** Answers the target's open exercise correctly and waits for its evaluation. */
+    /** Answers the target's open exercise correctly (a level-1 multiple choice or a level-2 completion) and waits for its evaluation. */
     const pass = async (targetId: string) => {
       await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).some((entry) => entry.targetId === targetId && entry.phase === 'awaiting_answer')).toBe(true);
       const exerciseId = (await client.getProject(projectId)).exercises!.find((entry) => entry.targetId === targetId && entry.phase === 'awaiting_answer')!.exerciseId;
-      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
+      const response = (await client.getExercise(projectId, exerciseId)).item?.type === 'multiple_choice'
+        ? { type: 'multiple_choice', selectedOptionIds: ['left'] }
+        : { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] };
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response } });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('difficulty_pending');
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
     };
-    // t1 already known: a direct test-out. t2 learned along the path.
+    // t1 already known: a direct test-out at the required level. t2 learned along the path: level 1, then the level 2 the code serves next.
     await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', testOut: true });
     await pass('t1');
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2' });
-    await pass('t2');
+    for (let step = 0; step < 2; step += 1) {
+      await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2' });
+      await pass('t2');
+    }
     await page.reload();
     await openProject(page, 'SQL origini', 'Progressi');
 

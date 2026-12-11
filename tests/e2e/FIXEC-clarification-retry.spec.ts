@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { seedStudyPass } from '../../packages/testing/src/index';
 
 const open = {
   itemId: 'fixec-open', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate',
@@ -64,6 +65,8 @@ test.beforeAll(async ({ baseURL }) => {
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
   await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+  // The code serves level 2 only after a level-1 pass, seeded before the server's fixed clock so it stays behind the exercise served next.
+  await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId: 't1', at: new Date('2026-01-02T03:00:00.000Z') });
   await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
   await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.filter((entry) => entry.status === 'admitted').length).toBe(1);
   const focus = (await client.getProject(projectId)).focus;

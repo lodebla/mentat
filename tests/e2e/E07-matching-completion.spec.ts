@@ -82,7 +82,7 @@ test.beforeAll(async ({ baseURL }) => {
 });
 test.afterAll(async () => { const closed = once(provider, 'close'); provider.close(); await closed; });
 
-async function openExercise(page: Page, level: 1 | 2) {
+async function openExercise(page: Page) {
   const url = new URL(origin);
   const [name, ...value] = cookie.split('=');
   await page.context().addCookies([{ name: name!, value: value.join('='), url: url.origin }]);
@@ -92,12 +92,25 @@ async function openExercise(page: Page, level: 1 | 2) {
   // The project's link opens its conversation.
   await page.locator('[data-testid^="home-project-"]').click();
   await expect(page.getByText('Parliamo delle join.')).toBeVisible();
-  const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level });
+  const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
   return receipt.refs.exerciseId!;
 }
 
+/** The code serves level 2 only after a level-1 pass: the learner answers the next level-1 exercise correctly. */
+async function passLevelOne(): Promise<void> {
+  const exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' })).refs.exerciseId!;
+  const view = await client.getExercise(projectId, exerciseId);
+  const response = view.item?.itemId === matching.itemId
+    ? { type: 'matching', pairs: matching.leftItems.map(({ id, correctOptionId }) => ({ leftId: id, rightId: correctOptionId })) }
+    : { type: 'completion', answers: [{ spaceId: 's1', value: 'o1' }, { spaceId: 's2', value: 'o4' }] };
+  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response } });
+  await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('difficulty_pending');
+  await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+  await expect.poll(async () => { const evaluated = await client.getExercise(projectId, exerciseId); return evaluated.phase === 'evaluated' ? evaluated.evidence?.outcome : evaluated.phase; }).toBe('pass');
+}
+
 test('matching enforces one-to-one selection and shows every solution next to the partial answer', async ({ page }) => {
-  await openExercise(page, 1);
+  await openExercise(page);
   const panel = page.getByTestId('exercise-panel');
   await expect(panel.getByText(matching.prompt)).toBeVisible();
   await expect(panel.getByTestId('exercise-submit')).toBeDisabled();
@@ -114,7 +127,7 @@ test('matching enforces one-to-one selection and shows every solution next to th
 });
 
 test('completion options keep the shown order across reload and accept an omitted space', async ({ page }) => {
-  const exerciseId = await openExercise(page, 1);
+  const exerciseId = await openExercise(page);
   const panel = page.getByTestId('exercise-panel');
   await expect(panel.getByText(options.prompt)).toBeVisible();
   const order = await panel.getByTestId('exercise-space-s1').locator('option').allTextContents();
@@ -133,7 +146,8 @@ test('completion options keep the shown order across reload and accept an omitte
 
 test('option-free recall preserves the original answer and shows solutions for omitted spaces', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const exerciseId = await openExercise(page, 2);
+  await passLevelOne();
+  const exerciseId = await openExercise(page);
   const panel = page.getByTestId('exercise-panel');
   await expect(panel.getByText(recall.prompt)).toBeVisible();
   await panel.getByLabel('Spazio s1').fill('   ');

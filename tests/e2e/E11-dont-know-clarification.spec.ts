@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { expect, test, type Page } from '@playwright/test';
 import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { seedStudyPass } from '../../packages/testing/src/index';
 
 const matching = {
   itemId: 'e11-browser-matching', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
@@ -88,7 +89,7 @@ test.beforeAll(async ({ baseURL }) => {
 });
 test.afterAll(async () => { const closed = once(provider, 'close'); provider.close(); await closed; });
 
-async function openExercise(page: Page, level: 1 | 2): Promise<void> {
+async function openExercise(page: Page): Promise<void> {
   const url = new URL(origin);
   const [name, ...value] = cookie.split('=');
   await page.context().addCookies([{ name: name!, value: value.join('='), url: url.origin }]);
@@ -98,11 +99,11 @@ async function openExercise(page: Page, level: 1 | 2): Promise<void> {
   // The project's link opens its conversation.
   await page.locator('[data-testid^="home-project-"]').click();
   await expect(page.getByText(`Domanda del Tutor numero ${tutorAsks}.`)).toBeVisible();
-  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level });
+  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
 }
 
 test('«Non lo so» skips the difficulty question and the reviewer, shows the solution per element, and the session resumes', async ({ page }) => {
-  await openExercise(page, 1);
+  await openExercise(page);
   const panel = page.getByTestId('exercise-panel');
   await expect(panel.getByRole('heading', { name: matching.prompt })).toBeFocused();
   await panel.getByRole('button', { name: 'Non lo so', exact: true }).click();
@@ -124,7 +125,10 @@ test('«Non lo so» skips the difficulty question and the reviewer, shows the so
 });
 
 test('two consecutive clarification rounds bring back the question, the commands and the intact draft; the answer counts as practice', async ({ page }) => {
-  await openExercise(page, 2);
+  // The code serves level 2 only after a level-1 pass (the «Non lo so» above is none), seeded before the server's fixed clock so it
+  // stays behind the exercise served next.
+  await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId: 't1', at: new Date('2026-01-02T03:00:00.000Z') });
+  await openExercise(page);
   const panel = page.getByTestId('exercise-panel');
   await expect(panel.getByRole('heading', { name: open.prompt })).toBeFocused();
   const answerDraft = 'Le righe di sinistra restano';

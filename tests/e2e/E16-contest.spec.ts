@@ -4,7 +4,11 @@ import { expect, test } from '@playwright/test';
 import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
-const itemFor = (itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: `Domanda ${itemId}: quale join conserva tutte le righe a sinistra?`, options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 45, version: 1, status: 'draft',
+// Level 1 is closed (a multiple choice); after a level-1 pass the code serves level 2, here a completion without options.
+const itemFor = (itemId: string, level: number) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level, prompt: `Domanda ${itemId}: quale join conserva tutte le righe a sinistra?`, estimatedDurationSeconds: 45, version: 1, status: 'draft',
+  ...(level === 1
+    ? { type: 'multiple_choice', options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }] }
+    : { type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'] }] }),
   artifacts: [{ type: 'diagram', goal: 'Mostrare le due tabelle', source: 'flowchart LR\n  Cliente --> Ordine', semanticSummary: 'Due tabelle collegate.' }] });
 
 test('a pass contested after a later review stays visible, is excluded from the estimates and is replaced, without revoking anything', async ({ page }) => {
@@ -18,10 +22,10 @@ test('a pass contested after a later review stays visible, is excluded from the 
       const name = names.includes('ask') ? 'ask' : names[0]!;
       const content = input.messages.findLast((entry) => entry.role === 'user')?.content ?? '';
       const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; draft?: object } : {} as { itemId?: string; draft?: object };
+        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; level?: number; draft?: object } : {} as { itemId?: string; level?: number; draft?: object };
       const args = name === 'propose_roadmap' ? { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] }
         : name === 'ask' ? { conceptId: 'joins', intent: 'Ragionare', presentation: { message: 'Parliamo delle join.' }, response: { kind: 'free_text' } }
-        : name === 'submit_exercise_draft' ? { item: itemFor(preparation.itemId!) }
+        : name === 'submit_exercise_draft' ? { item: itemFor(preparation.itemId!, preparation.level ?? 1) }
         : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
         : { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item: preparation.draft };
       response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -66,12 +70,13 @@ test('a pass contested after a later review stays visible, is excluded from the 
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
-    // Two passes on the same target: the first is contested after the second.
+    // Two passes on the same target (level 1, then the level 2 the code serves next): the first is contested after the second.
     const ids: string[] = [];
     for (let round = 0; round < 2; round += 1) {
-      await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+      const level = round === 0 ? 1 : 2;
+      await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level });
       // Fixed diagrams are checked in an isolated renderer for both draft and decision.
-      await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => !ids.includes(entry.itemId ?? '')).map((entry) => entry.status),
+      await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => entry.level === level && !ids.includes(entry.itemId ?? '')).map((entry) => entry.status),
         { timeout: 15_000 }).toContain('admitted');
       await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
       // The pool decides which ready item is administered: the item is read from the exercise itself.
@@ -89,7 +94,8 @@ test('a pass contested after a later review stays visible, is excluded from the 
       await expect(panel.getByRole('button', { name: 'La domanda non è chiara', exact: true })).toBeVisible();
       await expect(panel.getByRole('button', { name: 'Segnala', exact: true })).toHaveCount(0);
       await expect(panel.getByRole('button', { name: 'Aggiorna dati', exact: true })).toHaveCount(0);
-      await panel.getByLabel('LEFT JOIN', { exact: true }).check();
+      if (level === 1) await panel.getByLabel('LEFT JOIN', { exact: true }).check();
+      else await panel.getByLabel('Spazio s1').fill('LEFT JOIN');
       await panel.getByRole('button', { name: 'Invia', exact: true }).click();
       await panel.getByRole('button', { name: 'Non so dirlo', exact: true }).click();
       await expect(panel.getByText('Corretta', { exact: true })).toBeVisible();

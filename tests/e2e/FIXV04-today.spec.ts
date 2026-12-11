@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { expect, test, type BrowserContext, type Page, type Request, type Route } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { seedStudyPass } from '../../packages/testing/src/index';
 
 // FIXV04: «Oggi» and the project panel after the V04 review. A completed quick session leaves the project's ordinary review startable
 // (finding 9); the second tab keeps the latest plan it read even when an older reading arrives late, and names «Riprendi» as it shows it
@@ -114,6 +115,8 @@ test.beforeAll(async ({ browser }) => {
     return TARGETS.every(({ id }) => preparations.filter((entry) => entry.targetId === id && entry.status === 'admitted').length >= 2);
   }).toBe(true);
   studySessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+  // The code serves the level-2 recall check only after a level-1 pass on the target, seeded before the server's fixed clock.
+  for (const { id } of TARGETS) await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId: id, at: new Date('2026-01-02T03:00:00.000Z') });
   for (const { id } of TARGETS) {
     const exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: id })).refs.exerciseId!;
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
