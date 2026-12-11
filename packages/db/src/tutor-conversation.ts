@@ -109,8 +109,9 @@ export async function readConversation(client: Queryable, projectId: string, req
     `SELECT a.id FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id WHERE a.session_id = $1 AND ${OPEN_QUESTION}`, [sessionId],
   ) : { rows: [] };
   const openAsks = new Set(open.rows.map((row) => row.id));
-  const latest = sessionId ? await client.query<{ id: string; status: string; stopped_by_learner: boolean; unavailability: string | null; retry_after_ms: number | null; completed_at: Date | null }>(
-    `SELECT t.id, t.status, t.stopped_by_learner, COALESCE(t.failure_unavailability, attempt.unavailability) AS unavailability, attempt.retry_after_ms, attempt.completed_at
+  const latest = sessionId ? await client.query<{ id: string; status: string; stopped_by_learner: boolean; unavailability: string | null; retry_after_ms: number | null; completed_at: Date | null; comments_exercise: boolean }>(
+    `SELECT t.id, t.status, t.stopped_by_learner, COALESCE(t.failure_unavailability, attempt.unavailability) AS unavailability, attempt.retry_after_ms, attempt.completed_at,
+       t.exercise_id IS NOT NULL AS comments_exercise
      FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
      LEFT JOIN LATERAL (SELECT unavailability, retry_after_ms, completed_at FROM provider_attempts
        WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
@@ -221,6 +222,8 @@ export async function readConversation(client: Queryable, projectId: string, req
   )).rows[0]?.data : undefined;
   return { sessionId, ...(latest.rows[0] ? { turnId: latest.rows[0].id } : {}),
     status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle',
+    // TAUGHT: the Tutor comments an exercise's outcome before the next exercise; the side panel and the composer say so meanwhile.
+    ...((status === 'accepted' || status === 'running') && latest.rows[0]?.comments_exercise ? { commentingExercise: true as const } : {}),
     ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}),
     ...(nextStep ? { nextStep } : {}),
     ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),

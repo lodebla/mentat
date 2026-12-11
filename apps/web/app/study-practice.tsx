@@ -76,6 +76,9 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled 
   const [message, setMessage] = useState('');
   const targets = practiceTargets(snapshot, conceptId);
   if (targets.length === 0) return null;
+  // TAUGHT: the Tutor comments an outcome before the next exercise; meanwhile nothing starts, and the panel says why.
+  const commenting = snapshot.conversation?.commentingExercise === true;
+  const locked = disabled || commenting || busy !== null;
   const start = (target: PracticeTarget, alreadyKnown = false) => {
     setBusy(target.targetId);
     setMessage('');
@@ -98,16 +101,16 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled 
           : !target.covered
           ? <>
             <span className="study-check-wait">Prima la spiegazione: chiedila al Tutor.</span>
-            <button type="button" className="small ghost" data-testid={`practice-known-${target.targetId}`} disabled={disabled || busy !== null} aria-busy={busy === target.targetId}
+            <button type="button" className="small ghost" data-testid={`practice-known-${target.targetId}`} disabled={locked} aria-busy={busy === target.targetId}
               aria-label={`Lo so già, mettimi alla prova: ${target.statement}`} onClick={() => start(target, true)}>Lo so già</button>
           </>
-          : target.state !== 'unavailable' && <button type="button" className="small" data-testid={`practice-start-${target.targetId}`} disabled={disabled || busy !== null} aria-busy={busy === target.targetId}
+          : target.state !== 'unavailable' && <button type="button" className="small" data-testid={`practice-start-${target.targetId}`} disabled={locked} aria-busy={busy === target.targetId}
             aria-label={`${target.state === 'ready' ? 'Inizia l’esercizio' : 'Prepara un esercizio'}: ${target.statement}`} onClick={() => start(target)}>
             {target.state === 'ready' ? target.lastOutcome ? 'Un altro' : 'Inizia' : 'Prepara un esercizio'}
           </button>}
       </div>
       {target.state === 'unavailable' && <ExercisePreparationStatus snapshot={snapshot} targetId={target.targetId} level={target.level} client={client} onReload={onReload} />}
     </li>)}</ul>
-    <p role="status" className="study-checks-status">{message}</p>
+    <p role="status" className="study-checks-status">{commenting ? 'Il Tutor sta commentando la tua risposta.' : message}</p>
   </div>;
 }

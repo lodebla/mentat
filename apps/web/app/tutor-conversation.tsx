@@ -416,7 +416,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
                 <label htmlFor={fileInputId} className="tutor-attach-button" title="Allega file di testo"><Icon name="link" /><span className="visually-hidden">Allega file di testo</span></label>
               </div>
               {/* TAUGHT: asking for an exercise is an ordinary message of the learner; the Tutor answers it (explaining first a target not covered yet). */}
-              <button type="button" className="tutor-exercise-button" data-testid="tutor-ask-exercise" title="Chiedi un esercizio" disabled={pending} onClick={() => void send('Vorrei fare un esercizio.')}><Icon name="target" /><span className="visually-hidden">Chiedi un esercizio</span></button>
+              {/* While the Tutor comments an outcome the next exercise waits for it (TAUGHT): the button says so instead of asking. */}
+              <button type="button" className="tutor-exercise-button" data-testid="tutor-ask-exercise" title={shown?.commentingExercise ? 'Il Tutor sta commentando la tua risposta.' : 'Chiedi un esercizio'} disabled={pending || shown?.commentingExercise === true} onClick={() => void send('Vorrei fare un esercizio.')}><Icon name="target" /><span className="visually-hidden">{shown?.commentingExercise ? 'Chiedi un esercizio: il Tutor sta commentando la tua risposta' : 'Chiedi un esercizio'}</span></button>
               <div className="tutor-composer-actions">
                 {responding && !away && <button type="button" className="ghost" data-testid="tutor-stop" aria-keyshortcuts="Alt+." disabled={stopping} aria-busy={stopping} onClick={() => void stopTurn()}><Icon name="x" />Ferma</button>}
                 <button type="submit" className="tutor-send" data-testid="tutor-send" disabled={!text.trim()} aria-busy={pending && text === ''}><Icon name="arrowRight" />Invia</button>

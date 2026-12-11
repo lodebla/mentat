@@ -1769,6 +1769,8 @@ export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),
   status: Type.Union([Type.Literal('idle'), Type.Literal('responding'), Type.Literal('failed')]),
   turnId: Type.Optional(UuidSchema),
+  /** TAUGHT: the active turn comments the outcome of an exercise; no new exercise starts until it ends. */
+  commentingExercise: Type.Optional(Type.Literal(true)),
   unavailability: Type.Optional(Type.Union([Type.Literal('provider_busy'), Type.Literal('quota_exhausted'), Type.Literal('reconnect_required')])),
   message: Type.Optional(Type.String()),
   nextStep: Type.Optional(NextStepSchema),

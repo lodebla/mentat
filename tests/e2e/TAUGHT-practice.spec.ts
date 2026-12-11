@@ -1,0 +1,131 @@
+// TAUGHT in the browser, with coverage read from the facts (`specEnvironments` in packages/testing/src/run-playwright.ts): a target the
+// Tutor has not explained has no «Inizia» in «Mettiti alla prova», which says the explanation comes first and offers «Lo so già»; the
+// exercise started that way gets the Tutor's comment, during which nothing new starts and the panel and the composer button say why; the
+// old «Esercizio pronto» card is gone; on a phone the composer button keeps the send button in its row.
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { expect, test } from '@playwright/test';
+import { reloadConversation } from '../../packages/testing/src/browser';
+import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+
+const prompt = 'Quale join conserva tutte le righe a sinistra?';
+const itemFor = (itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt,
+  options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 60, version: 1, status: 'draft' });
+
+test('«Lo so già» starts an exercise on a target not explained yet; the Tutor comments its outcome before the next one', async ({ page }) => {
+  const performanceId = crypto.randomUUID();
+  const tutorBodies: string[] = [];
+  const commentGate = Promise.withResolvers<void>();
+  const provider = createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
+    request.on('end', async () => {
+      const input = JSON.parse(body) as { tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
+      const names = input.tools.map((tool) => tool.function.name);
+      let name = names[0]!;
+      let args: unknown;
+      if (names.includes('ask')) {
+        tutorBodies.push(body);
+        // The opening explains without covering t1; the second turn is the comment of the outcome, held at the provider.
+        if (tutorBodies.length === 2) await commentGate.promise;
+        name = 'explain';
+        args = { conceptId: 'joins', intent: 'Spiegare', presentation: { message: tutorBodies.length === 1 ? 'Benvenuto: parliamo di join.' : 'Commento del Tutor sull’esito della prova.' }, targetIds: [] };
+      } else if (name === 'propose_roadmap') args = { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] };
+      else {
+        const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
+        const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
+        if (name === 'submit_exercise_draft') args = { item: itemFor((JSON.parse(text) as { itemId: string }).itemId) };
+        else if (name === 'submit_solver_feedback') args = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+        else { const draft = (JSON.parse(text) as { draft: object }).draft; args = { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item: draft }; }
+      }
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.write(`data: ${JSON.stringify({ id: 'taught', object: 'chat.completion.chunk', created: 1, model: 'taught', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: null }] })}\n\n`);
+      response.write('data: {"id":"taught","object":"chat.completion.chunk","created":1,"model":"taught","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+      response.end('data: [DONE]\n\n');
+    });
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  try {
+    const address = provider.address();
+    if (!address || typeof address === 'string') throw new Error('Provider unavailable');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/bootstrap');
+    await page.getByLabel('Codice monouso').fill(process.env.MENTAT_E2E_BOOTSTRAP_TOKEN!);
+    await page.getByLabel('Email').fill('taught-browser@example.test');
+    await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1990');
+    await page.getByLabel('Password (almeno 12 caratteri)').fill('a-taught-browser-password');
+    await page.getByTestId('bootstrap-submit').click();
+    await page.waitForURL('/');
+    await page.getByTestId('telemetry-choice-submit').click();
+    await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
+    const configured = await page.evaluate(async (endpoint) => {
+      const credential = await fetch('/api/admin/credentials', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'provider_endpoint', provider: 'openai-compatible', value: endpoint }) });
+      const { credentialId } = await credential.json() as { credentialId: string };
+      const statuses: number[] = [];
+      for (const role of ['roadmap_generator', 'exercise_generator', 'solver', 'tutor']) {
+        const result = await fetch('/api/models/configurations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: role, endpointCredentialId: credentialId, apiKeyCredentialId: null, parameters: {} }) });
+        statuses.push(result.status);
+      }
+      const disclosures = await (await fetch('/api/account/provider-disclosures')).json() as { role: string; disclosureId: string }[];
+      for (const disclosure of disclosures) await fetch('/api/account/provider-disclosures', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: disclosure.role, disclosureId: disclosure.disclosureId }) });
+      return statuses;
+    }, `http://127.0.0.1:${address.port}/v1`);
+    expect(configured).toEqual([201, 201, 201, 201]);
+    const cookie = (await page.context().cookies()).map((entry) => `${entry.name}=${entry.value}`).join('; ');
+    const client = new MentatClient({ baseUrl: new URL(page.url()).origin, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
+    const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'SQL prima la spiegazione', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
+    await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
+    await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+    await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
+    await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.level === 1 && entry.status === 'admitted'), { timeout: 60_000 }).toBe(true);
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+    await reloadConversation(page);
+    const chat = page.getByRole('region', { name: 'Conversazione di studio' });
+    await expect(chat.getByText('Benvenuto: parliamo di join.')).toBeVisible();
+
+    // A target nothing covered: no main action, the explanation comes first, «Lo so già» is the secondary way.
+    const practice = page.getByTestId('study-practice');
+    await expect(practice.getByText('Prima la spiegazione: chiedila al Tutor.')).toBeVisible();
+    await expect(practice.getByTestId('practice-start-t1')).toHaveCount(0);
+    await expect(page.getByTestId('practice-offer')).toHaveCount(0);
+    await practice.getByRole('button', { name: 'Lo so già, mettimi alla prova: Riconoscere le join' }).click();
+
+    const panel = page.getByTestId('exercise-panel');
+    await expect(panel.getByText(prompt)).toBeVisible();
+    await panel.getByLabel('LEFT JOIN', { exact: true }).check();
+    await panel.getByRole('button', { name: 'Invia', exact: true }).click();
+    await panel.getByRole('button', { name: 'Non so dirlo', exact: true }).click();
+    await expect(panel.getByText('Corretta', { exact: true })).toBeVisible();
+
+    // The Tutor comments the outcome: meanwhile no new exercise starts, and the panel and the composer button say why.
+    await expect.poll(() => tutorBodies.length, { timeout: 60_000 }).toBe(2);
+    expect(tutorBodies[1]).toContain('esito_esercizio');
+    await expect(practice.getByRole('status').filter({ hasText: 'Il Tutor sta commentando la tua risposta.' })).toBeVisible();
+    // The pass covered t1: its main action is back, but waits for the comment.
+    await expect(practice.getByTestId('practice-start-t1')).toBeDisabled();
+    await expect(page.getByTestId('tutor-ask-exercise')).toBeDisabled();
+    await expect(page.getByTestId('tutor-ask-exercise')).toHaveAccessibleName('Chiedi un esercizio: il Tutor sta commentando la tua risposta');
+    commentGate.resolve();
+    await expect(chat.getByText('Commento del Tutor sull’esito della prova.')).toBeVisible();
+    await expect(practice.getByText('Il Tutor sta commentando la tua risposta.')).toHaveCount(0);
+    await expect(page.getByTestId('tutor-ask-exercise')).toBeEnabled();
+    // The pass covers t1: the main action is offered again.
+    await expect(practice.getByTestId('practice-start-t1')).toBeEnabled();
+    expect(tutorBodies).toHaveLength(2);
+
+    // On a phone the composer button sits in the row with the send button, which stays visible.
+    await page.setViewportSize({ width: 360, height: 740 });
+    const ask = await page.getByTestId('tutor-ask-exercise').boundingBox();
+    const send = await page.getByTestId('tutor-send').boundingBox();
+    expect(ask && send).toBeTruthy();
+    expect(send!.x + send!.width).toBeLessThanOrEqual(360);
+    expect(Math.abs((ask!.y + ask!.height) - (send!.y + send!.height))).toBeLessThan(12);
+  } finally {
+    commentGate.resolve();
+    provider.closeAllConnections();
+    const closed = once(provider, 'close'); provider.close(); await closed;
+  }
+});
