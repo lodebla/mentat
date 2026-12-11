@@ -101,7 +101,11 @@ async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<boolea
       "SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND validation='accepted' AND raw_output IS NOT NULL ORDER BY attempt_number DESC LIMIT 1", [turnId],
     );
     if (saved.rows[0]) {
-      await completeTutorTurn(runtime, turnId, turn, saved.rows[0].raw_output);
+      // A saved action the code no longer admits (an erased quote, a changed gate) ends the turn as a live refusal does.
+      try { await completeTutorTurn(runtime, turnId, turn, saved.rows[0].raw_output); } catch {
+        console.error('Recovered Tutor turn refused.');
+        await failTutorTurn(runtime, turnId, turn, null);
+      }
       return true;
     }
     // A sent invocation with no durable output has an uncertain outcome: only an explicit new command may resend.
@@ -459,16 +463,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   } catch (error) {
     console.error('Tutor turn failed.');
     if (attemptId) await pool.query("UPDATE provider_attempts SET status='failed', attempt_class='failed', completed_at=$2 WHERE id=$1 AND status='sending'", [attemptId, runtime.clock.now()]);
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
-      const failed = await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2, failure_unavailability=$3 WHERE id=$1 AND status='running' RETURNING id", [turnId, runtime.clock.now(), configurationPending ? configurationUnavailability(error) : null]);
-      if (failed.rowCount) {
-        await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: await readConversation(client, turn.project_id, turn.session_id) });
-      }
-      await client.query('COMMIT');
-    } catch (failure) { await client.query('ROLLBACK'); throw failure; } finally { client.release(); }
+    await failTutorTurn(runtime, turnId, turn, configurationPending ? configurationUnavailability(error) : null);
   } finally {
     await releaseDisclosure();
     clearInterval(partialSaveTimer);
@@ -485,6 +480,24 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     if (technical.knownCost) measurements.push({ metric: 'cost.usd', value: technical.usd });
     runtime.diagnostics.enqueue(turnId, measurements);
   }
+}
+
+/**
+ * The terminal failure of a running turn. A return that waited for it starts now (TAUGHT: an outcome is commented before the next
+ * exercise, whatever ended the turn before it); the learner's queued messages otherwise wait for a new message or «Riprova».
+ */
+async function failTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, unavailability: string | null): Promise<void> {
+  const client = await runtime.database.pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
+    const failed = await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2, failure_unavailability=$3 WHERE id=$1 AND status='running' RETURNING id", [turnId, runtime.clock.now(), unavailability]);
+    if (failed.rowCount) {
+      const nextTurnId = await startDeferredExerciseReturn(client, turn.session_id, runtime.clock.now());
+      await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, ...(nextTurnId ? { nextTurnId } : {}) }, data: await readConversation(client, turn.project_id, turn.session_id) });
+    }
+    await client.query('COMMIT');
+  } catch (failure) { await client.query('ROLLBACK'); throw failure; } finally { client.release(); }
 }
 
 async function nextStep(client: PoolClient, turn: TutorTurn, reason: NextStep['reason'], now: Date, reviewAvailable: boolean): Promise<NextStep> {
