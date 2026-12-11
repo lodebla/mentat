@@ -4,9 +4,17 @@ type NextNodeCandidate = {
   readonly progress?: 'unseen' | 'learning' | 'learned' | undefined;
 };
 
-/** An already open node is not necessarily recommended; finished nodes remain reachable from the map. */
+/**
+ * «Consigliato»: the engine recommends the node (standard or with reserve) and the learner has not learned it yet. The one decision behind
+ * the badge of the map, the «Prossimo nodo» chooser and the Tutor's `next` proposal.
+ */
+export function isRecommendedNode(node: NextNodeCandidate): boolean {
+  return Boolean(node.recommendation) && node.progress !== 'learned';
+}
+
+/** The recommended nodes but the current one: an already open node is not necessarily recommended; finished nodes remain reachable from the map. */
 export function recommendedNextNodes(currentNodeId: string, candidates: readonly NextNodeCandidate[]) {
-  return candidates.filter((node) => node.conceptId !== currentNodeId && node.recommendation && node.progress !== 'learned')
+  return candidates.filter((node) => node.conceptId !== currentNodeId && isRecommendedNode(node))
     .map(({ conceptId }) => ({ conceptId, access: 'recommendation' as const }));
 }
 

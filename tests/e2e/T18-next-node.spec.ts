@@ -123,7 +123,11 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
     // On the phone the sections are a list under «Sezioni».
     await screen.getByRole('button', { name: 'Sezioni', exact: true }).click();
     await screen.getByRole('button', { name: 'Roadmap', exact: true }).click();
-    await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: 'Query: disponibile' }).click();
+    const nodes = page.getByRole('list', { name: 'Nodi della roadmap' });
+    // CLEAR1: the roadmap shows «Consigliato» on the nodes the chooser listed (Query) and on no node it left out (Join avanzate).
+    await expect(nodes.getByRole('button', { name: 'Query: disponibile' })).toContainText('Consigliato');
+    await expect(nodes.getByRole('button', { name: 'Join avanzate: più avanti' })).not.toContainText('Consigliato');
+    await nodes.getByRole('button', { name: 'Query: disponibile' }).click();
     await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(leaving.getByRole('button', { name: 'Rispondo “Non lo so” e cambio nodo' })).toBeVisible();
     expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ phase: 'awaiting_answer' });

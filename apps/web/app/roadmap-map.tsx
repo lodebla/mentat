@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { EndSessionRequest, ExerciseView, NextNodeRequest, ProjectSnapshot, ReviewPlanView, SessionClosure } from '@mentat/contract';
-import { layoutRoadmapMap, recommendedNextNodes } from '@mentat/engine';
+import { isRecommendedNode, layoutRoadmapMap, recommendedNextNodes } from '@mentat/engine';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { openWorkspace, screenTrail, workspaceHash, workspaceScreen, workspaceScreenUrl, type WorkspaceTab } from './workspace-nav';
 import { RoadmapPatchCard } from './roadmap-patch';
@@ -70,8 +70,8 @@ export function nodeState(projection: NodeProjection | undefined, totalTargets: 
     // A node open with reserve and one advisable with reserve read the same: «con riserva»; the reasons are in the node's detail.
     availability: projection?.availability === 'available' ? 'disponibile' : projection?.availability === 'available_relaxed' ? 'con riserva' : 'più avanti',
     mastery: (projection?.reconfirmTargetIds.length ?? 0) > 0 ? 'da riconfermare' : 'non disponibile', memory: 'non disponibile',
-    // «Consigliato» is the engine's recommendation (standard or with reserve) of a node still to learn: the same nodes «Prossimo nodo» lists.
-    recommended: Boolean(projection?.recommendation) && projection?.progress !== 'learned',
+    // «Consigliato» is the engine's one decision (isRecommendedNode): «Prossimo nodo» lists the same nodes, the one in study aside.
+    recommended: projection ? isRecommendedNode(projection) : false,
     learnedTargets: projection?.learnedTargetCount ?? 0, totalTargets: projection?.targetCount ?? totalTargets,
   };
 }
