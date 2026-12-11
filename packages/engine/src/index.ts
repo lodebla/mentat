@@ -166,7 +166,7 @@ export type {
 } from './exercises';
 export { retirementsForRoadmapEffects } from './item-retirement';
 export type { ItemRetirementReason, RetirablePoolItem, RevisionRetirement } from './item-retirement';
-export { PRODUCTIVE_DIFFICULTY_POLICY_VERSION, recordSelection, recordSelectionBlock, selectProductiveExercise } from './selection';
+export { PRODUCTIVE_DIFFICULTY_POLICY_VERSION, recordSelection, recordSelectionBlock, selectProductiveExercise, studyExerciseLevel } from './selection';
 export type {
   ExerciseSelectionBlockRecord,
   ExerciseSelectionDecision,
@@ -180,6 +180,7 @@ export type {
   SelectionAvailability,
   SelectionHelp,
   SelectionRule,
+  StudyLevelInput,
 } from './selection';
 export type { ExerciseDifficultyBand } from './exercises';
 export type { PerceivedDifficulty } from './evidence';

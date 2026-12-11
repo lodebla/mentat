@@ -32,10 +32,10 @@ function compareTrials(left: Evidence, right: Evidence): number {
 }
 
 /**
- * The valid trials of one target, revision and level as of `now`, oldest first: active evidence only (a contestation or an invalidation
- * removes it), no technical failure, no answer given after a clarification. Exercise selection and the offer read the same trials.
+ * The learner's valid evidence as of `now`, oldest first: active evidence only (a contestation or an invalidation removes it), no
+ * technical failure, no answer given after a clarification.
  */
-export function validTrials(input: TrialWindowInput): Evidence[] {
+export function validEvidence(input: Pick<TrialWindowInput, 'evidence' | 'validityEvents' | 'now'>): Evidence[] {
   const time = input.now.getTime();
   const known = input.evidence.filter((evidence) => Date.parse(evidence.answeredAt) <= time);
   const validity = new Map(
@@ -43,14 +43,14 @@ export function validTrials(input: TrialWindowInput): Evidence[] {
       .map(({ evidenceId, validity: state }) => [evidenceId, state]),
   );
   return known
-    .filter((evidence) =>
-      evidence.targetId === input.targetId &&
-      evidence.targetRevision === input.targetRevision &&
-      evidence.level === input.level &&
-      validity.get(evidence.id) === 'active' &&
-      !evidence.afterClarification &&
-      evidence.verdict !== 'technical_failure')
+    .filter((evidence) => validity.get(evidence.id) === 'active' && !evidence.afterClarification && evidence.verdict !== 'technical_failure')
     .sort(compareTrials);
+}
+
+/** The valid trials of one target, revision and level as of `now`, oldest first. Exercise selection and the offer read the same trials. */
+export function validTrials(input: TrialWindowInput): Evidence[] {
+  return validEvidence(input).filter((evidence) =>
+    evidence.targetId === input.targetId && evidence.targetRevision === input.targetRevision && evidence.level === input.level);
 }
 
 /** Whether the latest two valid trials were both not passed. */

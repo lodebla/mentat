@@ -1,10 +1,38 @@
-import { hasPersistentError, validTrials } from './explain-again';
+import { hasPersistentError, validEvidence, validTrials } from './explain-again';
 import { normalizeCitation } from './exercises';
 import type { ExerciseDifficultyBand, ExerciseItem } from './exercises';
 import type { Evidence, EvidenceValidityEvent } from './evidence';
 import type { MemorySnapshot } from './progress';
 
-export const PRODUCTIVE_DIFFICULTY_POLICY_VERSION = 'productive-difficulty-v2';
+export const PRODUCTIVE_DIFFICULTY_POLICY_VERSION = 'productive-difficulty-v3';
+
+export interface StudyLevelInput {
+  readonly targetId: string;
+  readonly targetRevision: string;
+  readonly requiredLevel: 1 | 2 | 3;
+  /** The learner's evidence of any origin: study, pretest, test-out, review. */
+  readonly evidence: readonly Evidence[];
+  readonly validityEvents: readonly EvidenceValidityEvent[];
+  readonly now: Date;
+}
+
+/**
+ * The level of the next study exercise of a target: one above the highest level with a valid pass of the current revision (level 1 with
+ * none), never above the level the target requires. A non-pass never lowers it; a target passed at its required level is practised there.
+ */
+export function studyExerciseLevel(input: StudyLevelInput): 1 | 2 | 3 {
+  const top = Math.max(0, ...validEvidence(input)
+    .filter((evidence) => evidence.targetId === input.targetId && evidence.targetRevision === input.targetRevision && evidence.verdict === 'pass')
+    .map((evidence) => evidence.level));
+  return Math.min(top + 1, input.requiredLevel) as 1 | 2 | 3;
+}
+
+/** The items whose latest valid evidence is a pass, whatever administered them. */
+function passedItemIds(input: ExerciseSelectionInput): Set<string> {
+  const latest = new Map<string, Evidence>();
+  for (const evidence of validEvidence(input)) latest.set(evidence.poolItemId, evidence);
+  return new Set([...latest.values()].filter((evidence) => evidence.verdict === 'pass').map((evidence) => evidence.poolItemId));
+}
 
 export type LearnerRequestKind = 'more_challenge' | 'consolidate' | 'less_load';
 
@@ -329,12 +357,15 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
   const reviewDue = isReviewDue(input);
   if (reviewDue && input.level !== 2) notes.push('recall_due_ignored_for_level');
 
+  // A passed item does not come back, whatever administered it; a review may ask it again: a spaced recall of the same item is legitimate.
+  const passed = input.source === 'review' ? new Set<string>() : passedItemIds(input);
   let candidates = input.items.filter(({ item }) =>
     item.knowledgeTarget === input.targetId &&
     String(item.targetRevision) === input.targetRevision &&
     item.level === input.level &&
     item.status === 'validated' &&
     item.itemId !== input.lastExercise?.itemId &&
+    !passed.has(item.itemId) &&
     (input.maxDurationSeconds === undefined || item.estimatedDurationSeconds <= input.maxDurationSeconds),
   );
 

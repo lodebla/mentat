@@ -4,6 +4,7 @@ import {
   PRODUCTIVE_DIFFICULTY_POLICY_VERSION,
   recordSelectionBlock,
   selectProductiveExercise,
+  studyExerciseLevel,
 } from './index.js';
 import type {
   ExerciseItem,
@@ -529,9 +530,9 @@ describe('selectProductiveExercise', () => {
 
     it('counts an item shown without an outcome as seen', () => {
       const result = selectProductiveExercise(input({
-        items: [item('hard-shown', 'hard'), item('middle', 'intermediate')],
-        evidence: [evidence({ id: 'pass-middle', poolItemId: 'middle', verdict: 'pass', perceivedDifficulty: 'easy' })],
-        seenItemIds: ['middle', 'hard-shown'],
+        items: [item('hard-shown', 'hard'), item('middle-passed', 'intermediate'), item('middle', 'intermediate')],
+        evidence: [evidence({ id: 'pass-middle', poolItemId: 'middle-passed', verdict: 'pass', perceivedDifficulty: 'easy' })],
+        seenItemIds: ['middle-passed', 'hard-shown'],
       }));
       expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'middle' }, availability: 'band_unavailable', preparation: { difficultyBand: 'hard' } });
     });
@@ -661,5 +662,94 @@ describe('selectProductiveExercise for a review chosen by the plan (V03)', () =>
       ],
     }));
     expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'recall-middle' } });
+  });
+});
+
+describe('studyExerciseLevel', () => {
+  const ladder = (requiredLevel: 2 | 3, facts: readonly Evidence[], validityEvents: ExerciseSelectionInput['validityEvents'] = []) =>
+    studyExerciseLevel({ targetId: 'target-1', targetRevision: '1', requiredLevel, evidence: facts, validityEvents, now });
+  const pass = (id: string, level: 1 | 2 | 3, overrides: Partial<Evidence> = {}) => evidence({ id, level, verdict: 'pass', ...overrides });
+
+  it('starts at level 1 and climbs one level per valid pass up to the required level', () => {
+    expect(ladder(3, [])).toBe(1);
+    expect(ladder(3, [pass('p1', 1)])).toBe(2);
+    expect(ladder(3, [pass('p1', 1), pass('p2', 2)])).toBe(3);
+    expect(ladder(2, [pass('p1', 1), pass('p2', 2)])).toBe(2);
+    expect(ladder(3, [pass('p1', 1), pass('p2', 2), pass('p3', 3)])).toBe(3);
+  });
+
+  it('starts above a pass at level 2 that skipped level 1 (a pretest answer), of any administration type', () => {
+    expect(ladder(3, [pass('pretest', 2)])).toBe(3);
+    expect(ladder(2, [pass('pretest', 2)])).toBe(2);
+    expect(ladder(3, [pass('deferred', 2, { administrationType: 'deferred_review' })])).toBe(3);
+  });
+
+  it('never goes down after a non-pass', () => {
+    expect(ladder(3, [pass('p1', 1), evidence({ id: 'f2', level: 2, verdict: 'fail', sequence: 2 }), evidence({ id: 'f3', level: 2, verdict: 'partial', sequence: 3 })])).toBe(2);
+  });
+
+  it('ignores passes that are not valid: another target or revision, after a clarification, contested, not yet answered', () => {
+    expect(ladder(3, [
+      pass('other-target', 2, { targetId: 'target-2' }),
+      pass('old-revision', 2, { targetRevision: '0' }),
+      pass('clarified', 2, { afterClarification: true }),
+      pass('contested', 2),
+      pass('future', 2, { answeredAt: '2026-11-13T12:00:00.000Z' }),
+    ], [{ eventId: 'v1', evidenceId: 'contested', sequence: 9, occurredAt: '2026-11-11T13:00:00.000Z', type: 'contested', reason: 'learner' }])).toBe(1);
+  });
+});
+
+describe('passed items', () => {
+  it('never come back: the latest valid evidence of an item being a pass excludes it, whatever administered it', () => {
+    const result = selectProductiveExercise(input({
+      source: 'code_selected',
+      items: [item('passed-pretest', 'intermediate'), item('passed-study', 'intermediate'), item('failed', 'intermediate')],
+      evidence: [
+        evidence({ id: 'e1', poolItemId: 'passed-pretest', verdict: 'pass', sequence: 1 }),
+        evidence({ id: 'e2', poolItemId: 'passed-study', verdict: 'fail', sequence: 2 }),
+        evidence({ id: 'e3', poolItemId: 'passed-study', verdict: 'pass', sequence: 3 }),
+        evidence({ id: 'e4', poolItemId: 'failed', verdict: 'fail', sequence: 4 }),
+      ],
+    }));
+    expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'failed' } });
+  });
+
+  it('come back once a later valid evidence is not a pass, after the unseen ones', () => {
+    const history = [
+      evidence({ id: 'e1', poolItemId: 'retried', verdict: 'pass', sequence: 1 }),
+      evidence({ id: 'e2', poolItemId: 'retried', verdict: 'partial', sequence: 2 }),
+    ];
+    expect(selectProductiveExercise(input({ source: 'code_selected', items: [item('retried', 'intermediate'), item('unseen', 'intermediate')], evidence: history })))
+      .toMatchObject({ status: 'selected', candidate: { itemId: 'unseen' } });
+    expect(selectProductiveExercise(input({ source: 'code_selected', items: [item('retried', 'intermediate')], evidence: history })))
+      .toMatchObject({ status: 'selected', candidate: { itemId: 'retried' } });
+  });
+
+  it('leave the request as one with no candidate when every candidate was passed', () => {
+    const result = selectProductiveExercise(input({
+      source: 'code_selected',
+      items: [item('passed', 'intermediate')],
+      evidence: [evidence({ id: 'e1', poolItemId: 'passed', verdict: 'pass' })],
+    }));
+    expect(result).toMatchObject({ status: 'preparation_required', reason: 'no_eligible_item' });
+  });
+
+  it('are not excluded by a pass that is no longer valid', () => {
+    const result = selectProductiveExercise(input({
+      source: 'code_selected',
+      items: [item('contested', 'intermediate')],
+      evidence: [evidence({ id: 'e1', poolItemId: 'contested', verdict: 'pass' })],
+      validityEvents: [{ eventId: 'v1', evidenceId: 'e1', sequence: 9, occurredAt: '2026-11-11T13:00:00.000Z', type: 'contested', reason: 'learner' }],
+    }));
+    expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'contested' } });
+  });
+
+  it('stay eligible for a review: a spaced recall of the same item is legitimate', () => {
+    const result = selectProductiveExercise(input({
+      source: 'review',
+      items: [item('passed', 'intermediate')],
+      evidence: [evidence({ id: 'e1', poolItemId: 'passed', verdict: 'pass' })],
+    }));
+    expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'passed' } });
   });
 });
