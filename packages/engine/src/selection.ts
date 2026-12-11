@@ -27,8 +27,8 @@ export function studyExerciseLevel(input: StudyLevelInput): 1 | 2 | 3 {
   return Math.min(top + 1, input.requiredLevel) as 1 | 2 | 3;
 }
 
-/** The items whose latest valid evidence is a pass, whatever administered them. */
-function passedItemIds(input: ExerciseSelectionInput): Set<string> {
+/** The items whose latest valid evidence is a pass, whatever administered them: a study exercise never serves them again. */
+export function passedItemIds(input: Pick<ExerciseSelectionInput, 'evidence' | 'validityEvents' | 'now'>): Set<string> {
   const latest = new Map<string, Evidence>();
   for (const evidence of validEvidence(input)) latest.set(evidence.poolItemId, evidence);
   return new Set([...latest.values()].filter((evidence) => evidence.verdict === 'pass').map((evidence) => evidence.poolItemId));

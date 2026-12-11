@@ -23,7 +23,7 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
       const covered = new Set(exercises.filter((entry) => entry.covered).map((entry) => entry.targetId));
       const expected = tutorTurnContext({
         roadmap: TUTOR_SCENARIO_ROADMAP, nodeId: concept.id, goal, node, attachments: [], returnFact: null, suspendedAt: null, rephrase: null,
-        exercises: targetExerciseStates({ targets: TUTOR_SCENARIO_ROADMAP.targets, covered, evidence: [], validityEvents: [], origins: new Map(), readyItems: [], now: new Date('2026-12-10T00:00:00.000Z') }),
+        exercises: targetExerciseStates({ targets: TUTOR_SCENARIO_ROADMAP.targets, covered, evidence: [], validityEvents: [], origins: new Map(), poolItems: [], lastItemId: null, now: new Date('2026-12-10T00:00:00.000Z') }),
         rephraseDays: 30, rephraseCounts: {}, artifactOutcomes: [], review: null, reviewPrerequisites: undefined,
         conversation: tutorConversationContext({ conversation, entries: tutorContextEntries(conversation, null), attachments: new Map(), inactive: new Map(), compaction: null, chat: null, continuity: null }),
       });

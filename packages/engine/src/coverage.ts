@@ -1,5 +1,5 @@
 import { validEvidence } from './explain-again';
-import { studyExerciseLevel } from './selection';
+import { passedItemIds, studyExerciseLevel } from './selection';
 import { normalizeCitation } from './exercises';
 import type { Evidence, EvidenceValidityEvent } from './evidence';
 import type { LearnerMessage } from './selection';
@@ -50,11 +50,11 @@ export interface TargetExerciseState {
   readonly covered: boolean;
   /** The level the ladder serves the next study exercise at (`studyExerciseLevel`). */
   readonly nextLevel: 1 | 2 | 3;
-  /** A validated item at that level and the target's current revision, never shown to the learner, is in the pool. */
+  /** The study selector could serve an item at that level and the target's current revision now: validated, unretired, not passed, not the item just served. */
   readonly itemReady: boolean;
   /** The highest level of a valid pass of the current revision, of any origin; null without one. */
   readonly highestPassedLevel: 1 | 2 | 3 | null;
-  /** The latest valid outcome on the target, with the level and where it comes from. */
+  /** The latest evaluated outcome on the target, valid or not (one after a clarification too), with the level and where it comes from. */
   readonly lastOutcome: { readonly outcome: Evidence['verdict']; readonly level: 1 | 2 | 3; readonly origin: EvidenceOrigin; readonly answeredAt: string } | null;
 }
 
@@ -62,18 +62,23 @@ export function targetExerciseStates(input: Pick<CoverageInput, 'evidence' | 'va
   readonly targets: readonly { readonly id: string; readonly revision: string; readonly requiredLevel: 1 | 2 | 3 }[];
   /** The covered targets (`coveredTargetIds`, or every target under the test switch `MENTAT_TEST_TARGETS_COVERED`). */
   readonly covered: ReadonlySet<string>;
-  /** Validated, unretired items of the pool the learner was never shown. */
-  readonly readyItems: readonly { readonly targetId: string; readonly targetRevision: string; readonly level: number }[];
+  /** Validated, unretired items of the pool. */
+  readonly poolItems: readonly { readonly itemId: string; readonly targetId: string; readonly targetRevision: string; readonly level: number }[];
+  /** The item of the project's last exercise: the selection never serves it twice in a row. */
+  readonly lastItemId: string | null;
 }): TargetExerciseState[] {
   const valid = validEvidence(input);
+  const passedItems = passedItemIds(input);
+  const time = input.now.getTime();
   return input.targets.map((target) => {
     const nextLevel = studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence: input.evidence, validityEvents: input.validityEvents, now: input.now });
-    const own = valid.filter((evidence) => evidence.targetId === target.id);
-    const passed = own.filter((evidence) => evidence.targetRevision === target.revision && evidence.verdict === 'pass').map((evidence) => evidence.level);
-    const last = own.at(-1);
+    const passed = valid.filter((evidence) => evidence.targetId === target.id && evidence.targetRevision === target.revision && evidence.verdict === 'pass').map((evidence) => evidence.level);
+    const last = input.evidence.filter((evidence) => evidence.targetId === target.id && Date.parse(evidence.answeredAt) <= time)
+      .reduce<Evidence | undefined>((latest, evidence) => !latest || Date.parse(evidence.answeredAt) >= Date.parse(latest.answeredAt) ? evidence : latest, undefined);
     return {
       targetId: target.id, covered: input.covered.has(target.id), nextLevel,
-      itemReady: input.readyItems.some((item) => item.targetId === target.id && item.targetRevision === target.revision && item.level === nextLevel),
+      itemReady: input.poolItems.some((item) => item.targetId === target.id && item.targetRevision === target.revision && item.level === nextLevel
+        && item.itemId !== input.lastItemId && !passedItems.has(item.itemId)),
       highestPassedLevel: passed.length ? Math.max(...passed) as 1 | 2 | 3 : null,
       lastOutcome: last ? { outcome: last.verdict, level: last.level, origin: input.origins.get(last.administrationId) ?? 'study', answeredAt: last.answeredAt } : null,
     };

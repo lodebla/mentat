@@ -2,6 +2,7 @@ import { coveredTargetIds, targetExerciseStates, type EvidenceOrigin, type Targe
 import type { Pool, PoolClient } from 'pg';
 import { readTestMode } from '../../instance/src/test-mode';
 import { readEvidenceValidityEvents, readPretestOrientations, readProjectEvidence } from './learning-progress';
+import { readLastExercise } from './exercise-administration';
 
 type Queryable = Pool | PoolClient;
 type RoadmapTarget = { id: string; conceptId: string; revision: string; requiredLevel: 1 | 2 | 3 };
@@ -42,11 +43,11 @@ export async function readCoveredTargetIds(client: Queryable, projectId: string,
 /** D8: the exercises of each target of a node, as the Tutor reads them in every turn of that node (`targetExerciseStates`). */
 export async function readTargetExerciseStates(client: Queryable, projectId: string, conceptId: string, now: Date): Promise<TargetExerciseState[]> {
   const { targets, evidence, validityEvents, origins, covered } = await readCoverage(client, projectId, now);
-  const ready = await client.query<{ target_id: string; target_revision: string; level: number }>(
-    `SELECT p.target_id, p.target_revision, p.level FROM exercise_preparations p
+  const pool = await client.query<{ item_id: string; target_id: string; target_revision: string; level: number }>(
+    `SELECT p.item_id, p.target_id, p.target_revision, p.level FROM exercise_preparations p
      WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL
-       AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)
-       AND NOT EXISTS (SELECT 1 FROM exercise_administrations a WHERE a.project_id = p.project_id AND a.item->>'itemId' = p.item_id)`, [projectId]);
+       AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)`, [projectId]);
   return targetExerciseStates({ targets: targets.filter((target) => target.conceptId === conceptId), covered, evidence, validityEvents, origins, now,
-    readyItems: ready.rows.map((row) => ({ targetId: row.target_id, targetRevision: row.target_revision, level: Number(row.level) })) });
+    poolItems: pool.rows.map((row) => ({ itemId: row.item_id, targetId: row.target_id, targetRevision: row.target_revision, level: Number(row.level) })),
+    lastItemId: (await readLastExercise(client, projectId))?.itemId ?? null });
 }

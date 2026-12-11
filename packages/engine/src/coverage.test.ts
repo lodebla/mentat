@@ -62,11 +62,29 @@ describe('TAUGHT: the exercises of each target in the Tutor’s context', () => 
     const facts = [evidence({ id: 'e1', administrationId: 'pretest', targetId: 't1', level: 2, verdict: 'pass', sequence: 1 }),
       evidence({ id: 'e2', administrationId: 'study', targetId: 't1', level: 3, verdict: 'fail', sequence: 2, answeredAt: '2026-12-10T11:00:00.000Z' })];
     const states = targetExerciseStates({ targets: [{ id: 't1', revision: '1', requiredLevel: 3 }, { id: 't2', revision: '1', requiredLevel: 2 }], covered: new Set(['t2']),
-      evidence: facts, validityEvents: [], origins: new Map([['pretest', 'pretest' as const]]), now,
-      readyItems: [{ targetId: 't1', targetRevision: '1', level: 3 }, { targetId: 't2', targetRevision: '1', level: 2 }] });
+      evidence: facts, validityEvents: [], origins: new Map([['pretest', 'pretest' as const]]), now, lastItemId: null,
+      poolItems: [{ itemId: 'i-t1', targetId: 't1', targetRevision: '1', level: 3 }, { itemId: 'i-t2', targetId: 't2', targetRevision: '1', level: 2 }] });
     expect(states).toEqual([
       { targetId: 't1', covered: false, nextLevel: 3, itemReady: true, highestPassedLevel: 2, lastOutcome: { outcome: 'fail', level: 3, origin: 'study', answeredAt: '2026-12-10T11:00:00.000Z' } },
       { targetId: 't2', covered: true, nextLevel: 1, itemReady: false, highestPassedLevel: null, lastOutcome: null },
     ]);
+  });
+
+  it('an item is ready as the selector serves it: a failed item comes back, the item just served and a passed item do not', () => {
+    const target = { id: 't1', revision: '1', requiredLevel: 1 as const };
+    const failed = [evidence({ id: 'e1', administrationId: 'a1', poolItemId: 'failed', verdict: 'fail' })];
+    const ready = (lastItemId: string | null, facts: Evidence[], itemId: string) => targetExerciseStates({ targets: [target], covered: new Set(), evidence: facts, validityEvents: [], origins: new Map(), now,
+      lastItemId, poolItems: [{ itemId, targetId: 't1', targetRevision: '1', level: 1 }] })[0]!.itemReady;
+    expect(ready('other', failed, 'failed')).toBe(true);
+    expect(ready('failed', failed, 'failed')).toBe(false);
+    expect(ready('other', [evidence({ id: 'e1', poolItemId: 'passed', level: 1 }), evidence({ id: 'e2', administrationId: 'a2', poolItemId: 'x', targetId: 't9' })], 'passed')).toBe(false);
+  });
+
+  it('the last outcome is the latest one, even when it is no valid evidence; coverage and the highest pass keep only valid ones', () => {
+    const facts = [evidence({ id: 'e1', administrationId: 'a1', verdict: 'pass', level: 1, answeredAt: '2026-12-10T10:00:00.000Z' }),
+      evidence({ id: 'e2', administrationId: 'a2', verdict: 'fail', level: 1, afterClarification: true, sequence: 2, answeredAt: '2026-12-10T12:00:00.000Z' }),
+      evidence({ id: 'e3', administrationId: 'a3', verdict: 'pass', level: 2, afterClarification: true, sequence: 3, answeredAt: '2026-12-10T11:00:00.000Z' })];
+    const [state] = targetExerciseStates({ targets: [{ id: 't1', revision: '1', requiredLevel: 2 }], covered: new Set(), evidence: facts, validityEvents: [], origins: new Map(), now, lastItemId: null, poolItems: [] });
+    expect(state).toMatchObject({ highestPassedLevel: 1, lastOutcome: { outcome: 'fail', answeredAt: '2026-12-10T12:00:00.000Z' } });
   });
 });
