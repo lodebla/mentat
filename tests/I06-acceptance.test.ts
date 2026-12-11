@@ -41,6 +41,12 @@ const poolItem = {
   options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }],
   estimatedDurationSeconds: 45, version: 1, status: 'draft',
 };
+// At level 2 (multiple choice is a level-1 format) the controlled generator writes a completion without options on the same question.
+const level2Item = {
+  itemId: 'e15-item-l2', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
+  level: 2, type: 'completion', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'] }],
+  estimatedDurationSeconds: 45, version: 1, status: 'draft',
+};
 
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 60_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -84,7 +90,7 @@ describe('I06 acceptance: the tester reads why a challenge was raised, kept or l
         let name = input.tools[0]!.function.name;
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; draft?: object } : {};
+          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; level?: number; draft?: object } : {};
         let output: unknown;
         if (name === 'propose_roadmap') output = {
           version: '1',
@@ -100,7 +106,8 @@ describe('I06 acceptance: the tester reads why a challenge was raised, kept or l
           name = (next as { name: string }).name;
           output = (next as { args: object }).args;
         }
-        else if (name === 'submit_exercise_draft') output = { item: { ...poolItem, itemId: preparation.itemId } };
+        // An item at the level asked for: after a pass the code serves the next level of the target.
+        else if (name === 'submit_exercise_draft') output = { item: { ...(preparation.level === 2 ? level2Item : poolItem), itemId: preparation.itemId } };
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -141,11 +148,14 @@ describe('I06 acceptance: the tester reads why a challenge was raised, kept or l
     const known = new Set(((await client.getProject(id)).exercises ?? []).map(({ exerciseId }) => exerciseId));
     script.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Un’altra prova.' }, ...(learnerRequest ? { learnerRequest } : {}) } });
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
-    const shown = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId)), 'The Tutor did not administer a new exercise.');
+    const shown = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId)), 'The Tutor did not administer a new exercise.', 120_000);
     return shown.exercises!.find((entry) => !known.has(entry.exerciseId))!.exerciseId;
   }
   async function answerEasily(id: string, exerciseId: string) {
-    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    const response = (await client.getExercise(id, exerciseId)).item?.type === 'completion'
+      ? { type: 'completion' as const, answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] }
+      : { type: 'multiple_choice' as const, selectedOptionIds: ['o1'] };
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response } });
     await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'difficulty_pending', 'Difficulty phase missing.');
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');

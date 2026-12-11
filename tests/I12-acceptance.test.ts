@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type ScriptedCall = { name: string; args: object };
 type TutorStep = { kind: 'rate_limit' } | { kind: 'silent' } | ({ kind: 'call' } & ScriptedCall);
@@ -231,12 +231,15 @@ describe('I12 acceptance: diagnostica operativa osservativa di lavori, invocazio
     roadmapFailures = 1;
     const projectId = await approvedProject('Diagnostica operativa');
     const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+    // The exercise is an open L2 answer: the L1 pass is seeded, so the Tutor's exercise on t1 is at level 2.
+    const seeded = await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1' });
 
     // A frequency refusal, then the exercise.
     tutorSteps.push({ kind: 'rate_limit' }, { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
-    await expect.poll(async () => (await client.getProject(projectId)).exercises?.length ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
-    const exerciseId = (await client.getProject(projectId)).exercises![0]!.exerciseId;
+    const administered = async () => (await client.getProject(projectId)).exercises?.find((entry) => entry.exerciseId !== seeded)?.exerciseId;
+    await expect.poll(administered, { timeout: 60_000 }).toBeTruthy();
+    const exerciseId = (await administered())!;
 
     // Quota not executed, failure, uncertain invocation, then a verdict: each «Riprova» is a new cycle of the same administration.
     // A failed or uncertain invocation of the Reviewer is repeated once in its cycle (decision ticket 20): those cycles get two of them.

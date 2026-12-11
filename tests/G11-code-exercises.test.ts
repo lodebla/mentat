@@ -89,7 +89,8 @@ const provider = createServer((request, response) => {
     let call: { name: string; args: object };
     if (offered.includes('propose_roadmap')) call = { name: 'propose_roadmap', args: {
       version: '1', concepts: [{ id: 'replica', title: 'Replica', estimatedMinutes: 30, prerequisiteIds: [] }],
-      targets: [{ id: 't1', conceptId: 'replica', revision: '1', statement: `Orientarsi nel calcolo del ritardo [${roadmapScenario}]`, requiredLevel: 2 }],
+      // Required level 1: «Dove succede?» and the quoted items are multiple choice, a level-1 format, so every study exercise stays at level 1.
+      targets: [{ id: 't1', conceptId: 'replica', revision: '1', statement: `Orientarsi nel calcolo del ritardo [${roadmapScenario}]`, requiredLevel: 1 }],
       performances: [{ id: performanceId, description: 'Leggere il codice', conceptIds: ['replica'] }],
     } };
     else if (offered.includes('submit_exercise_draft')) {
@@ -199,7 +200,7 @@ describe('G11 exercises on the code', () => {
     const admittedOffers = preparations.filter((entry) => entry.status === 'admitted').map((entry) => generatorReadOffers.get(entry.itemId!));
     expect(admittedOffers.every((count) => count === 15)).toBe(true);
 
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     const exercise = await client.getExercise(projectId, exerciseId);
     expect(exercise.item?.snapshotId).toEqual(expect.any(String));
     const references = exercise.item?.options?.map((option) => option.codeRef);
@@ -211,7 +212,7 @@ describe('G11 exercises on the code', () => {
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
     expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ evidence: { outcome: 'pass', closedScorerVersion: expect.any(String) } });
 
-    const wrong = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const wrong = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: wrong, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o3'] } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: wrong, choice: 'easy' });
     await expect.poll(async () => (await client.getExercise(projectId, wrong)).phase, { timeout: 60_000 }).toBe('evaluated');
@@ -255,7 +256,7 @@ describe('G11 exercises on the code', () => {
     // its reads, and so did a solver of this scenario (the quoted prompt exists only in this project).
     expect(preparations.some((entry) => entry.status === 'admitted' && generatorReadSource.has(entry.itemId!))).toBe(true);
     expect(solverRequests.some((request) => request.prompt === QUOTE_PROMPT && JSON.stringify(request.repositoryReads ?? []).includes(SOURCE_MARKER))).toBe(true);
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     const before = await client.getExercise(projectId, exerciseId);
     // The learner can answer without opening the repository: the cited line is part of the exercise.
     expect(before.item?.codeExcerpts).toEqual([{ path: 'src/replica.ts', startLine: 2, endLine: 2, content: `  ${SECOND_LINE}` }]);
@@ -285,7 +286,7 @@ describe('G11 exercises on the code', () => {
     // The Tutor turn of that message closes before a new exercise can start.
     await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation?.entries ?? []), { timeout: 60_000 }).toContain('Ricevuto.');
     // Items prepared earlier and administered now still carry their original text, excerpt and version.
-    const next = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const next = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     const later = await client.getExercise(projectId, next);
     expect(later.item).toMatchObject({ version: 1, prompt: before.item?.prompt, snapshotId: before.item?.snapshotId, codeExcerpts: before.item?.codeExcerpts });
     expect(JSON.stringify(later)).not.toContain(ATTACHMENT_MARKER);
@@ -302,7 +303,7 @@ describe('G11 exercises on the code', () => {
         { path: 'README.md' }, { path: 'src/http.ts', startLine: 1, endLine: 1 }, { path: 'src/jobs.ts', startLine: 1, endLine: 1 }]);
       expect(JSON.stringify(request)).not.toMatch(/"correct"/);
     }
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
@@ -312,7 +313,7 @@ describe('G11 exercises on the code', () => {
   it('admits «Dove succede?» whose options are repository folders under allegati/, keeping their own path and snapshot', async () => {
     const projectId = await approvedProject('Cartelle sotto allegati', true, 'where-allegati');
     await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.status === 'admitted'), { timeout: 120_000 }).toBe(true);
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     const exercise = await client.getExercise(projectId, exerciseId);
     expect(exercise.item?.snapshotId).toEqual(expect.any(String));
     expect(exercise.item?.options?.map((option) => option.codeRef)).toEqual(expect.arrayContaining([{ path: 'allegati/esempi' }, { path: 'allegati/altri' }, { path: 'allegati/vari' }]));

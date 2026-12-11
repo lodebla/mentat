@@ -144,11 +144,14 @@ describe('I08: learning speed keeps the hard cases and does not read a fragmenta
     return await response.json() as PersonalProgressReading;
   }
 
-  /** Answers the open exercise on the target, closes its perceived difficulty, waits for the evaluation and returns the exercise. */
+  /** Answers the open exercise on the target (L1 multiple choice or L2 completion), closes its perceived difficulty, waits for the evaluation and returns the exercise. */
   async function answer(id: string, targetId: string, correct: boolean): Promise<string> {
     const snapshot = await eventually(() => client.getProject(id), (value) => (value.exercises ?? []).some((entry) => entry.targetId === targetId && entry.phase === 'awaiting_answer'), `No open exercise on ${targetId}.`, 120_000);
     const exerciseId = snapshot.exercises!.find((entry) => entry.targetId === targetId && entry.phase === 'awaiting_answer')!.exerciseId;
-    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: correct ? 'LEFT JOIN' : 'INNER JOIN' }] } } });
+    const response = (await client.getExercise(id, exerciseId)).item?.type === 'multiple_choice'
+      ? { type: 'multiple_choice' as const, selectedOptionIds: [correct ? 'o1' : 'o2'] }
+      : { type: 'completion' as const, answers: [{ spaceId: 's1', value: correct ? 'LEFT JOIN' : 'INNER JOIN' }] };
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response } });
     await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'difficulty_pending', `The answer on ${targetId} was not accepted.`);
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     const evaluated = await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', `The answer on ${targetId} was not evaluated.`);
@@ -166,21 +169,23 @@ describe('I08: learning speed keeps the hard cases and does not read a fragmenta
     await travel(1);
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
     await eventually(() => client.getProject(projectId), (snapshot) => ['t1', 't2'].every((targetId) => (snapshot.exercisePreparations ?? []).some((entry) => entry.targetId === targetId && entry.level === 2 && entry.status === 'admitted')), 'L2 items were not prepared.', 120_000);
-    // t1 is learned at the first attempt; t2 fails.
-    await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    await answer(projectId, 't1', true);
-    await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
+    // t1 is learned without a miss: a pass at level 1, then at its required level 2; t2 fails.
+    for (let step = 0; step < 2; step += 1) {
+      await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
+      await answer(projectId, 't1', true);
+    }
+    await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't2' });
     await answer(projectId, 't2', false);
   }, 400_000);
 
   it('keeps the easy target as a completed case and the hard one «in corso» with its real attempts, then the patch changes neither', async () => {
     // Two days later t2 fails again: two real attempts, still not learned.
     await travel(2);
-    await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
+    await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't2' });
     await answer(projectId, 't2', false);
     const { velocity } = await reading(projectId);
-    expect(velocity.firstMilestone.completed).toMatchObject({ sampleSize: 1, medianAttempts: 1, medianCalendarDays: 0, demonstrated: 0 });
-    expect(velocity.firstMilestone.completed.cases).toMatchObject([{ targetId: 't1', attempts: 1, requiredLevel: 2, revision: '1', origin: 'path' }]);
+    expect(velocity.firstMilestone.completed).toMatchObject({ sampleSize: 1, medianAttempts: 2, medianCalendarDays: 0, demonstrated: 0 });
+    expect(velocity.firstMilestone.completed.cases).toMatchObject([{ targetId: 't1', attempts: 2, requiredLevel: 2, revision: '1', origin: 'path' }]);
     expect(velocity.firstMilestone.inProgress).toMatchObject([{ targetId: 't2', attempts: 2, faced: true, requiredLevel: 2, revision: '1' }]);
     expect(velocity.firstMilestone.inProgress[0]!.calendarDaysSoFar).toBeGreaterThanOrEqual(2);
     expect(velocity.weeks.reduce((total, week) => total + week.learnedTargets, 0)).toBe(1);
@@ -209,7 +214,7 @@ describe('I08: learning speed keeps the hard cases and does not read a fragmenta
     expect(velocity.firstMilestone.inProgress.map(({ targetId, attempts, conceptId }) => ({ targetId, attempts, conceptId }))).toEqual([
       { targetId: 't2', attempts: 2, conceptId: 'joins-b' }, { targetId: 't3', attempts: 0, conceptId: 'extra' }, { targetId: 't4', attempts: 0, conceptId: 'extra' },
     ]);
-    expect(velocity.firstMilestone.completed).toMatchObject({ sampleSize: 1, medianAttempts: 1, medianCalendarDays: 0 });
+    expect(velocity.firstMilestone.completed).toMatchObject({ sampleSize: 1, medianAttempts: 2, medianCalendarDays: 0 });
     // The easy target was learned on the concept it belonged to then, before the split moved it.
     expect(velocity.firstMilestone.completed.cases).toMatchObject([{ targetId: 't1', conceptId: 'joins' }]);
     expect(velocity.weeks.reduce((total, week) => total + week.learnedTargets, 0)).toBe(1);

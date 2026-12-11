@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type Account = { email: string; password: string; cookie: string; client: MentatClient; accountId?: string };
 type Study = { projectId: string; sessionId: string };
@@ -141,6 +141,8 @@ async function study(owner: Account, topic: string): Promise<Study> {
     return preparations.length > 0 && preparations.every((entry) => entry.status !== 'pending');
   }, { timeout: 90_000 }).toBe(true);
   const sessionId = (await owner.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+  // The cases are open L2 answers: the L1 pass is seeded, so the Tutor's exercise on t1 is at level 2.
+  await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1' });
   return { projectId, sessionId };
 }
 

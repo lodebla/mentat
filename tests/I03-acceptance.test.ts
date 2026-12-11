@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, readProgressReading, type DatabaseConnection } from '../packages/db/src/index';
 import type { ProgressReading } from '../packages/engine/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type Measure = { id: string; value: number; version: string | number; introducedAt: string; definition: string; denominator: unknown; sampleSize: number; unmeasured: unknown; period: unknown };
 type Reading = { measures: Measure[]; observedRecall: unknown; fsrs: unknown };
@@ -147,11 +147,14 @@ async function reading(id: string, query = ''): Promise<ProgressReading> {
 }
 const measure = (value: ProgressReading, id: string) => value.measures.find((entry) => entry.id === id)!;
 
-/** Answers the open exercise on the target (L2 completion), closes its perceived difficulty, waits for the evaluation and returns the exercise. */
+/** Answers the open exercise on the target (L1 multiple choice or L2 completion), closes its perceived difficulty, waits for the evaluation and returns the exercise. */
 async function answer(id: string, targetId: string, correct: boolean): Promise<string> {
   const snapshot = await eventually(() => client.getProject(id), (value) => (value.exercises ?? []).some((entry) => entry.targetId === targetId && entry.phase === 'awaiting_answer'), `No open exercise on ${targetId}.`, 120_000);
   const exerciseId = snapshot.exercises!.find((entry) => entry.targetId === targetId && entry.phase === 'awaiting_answer')!.exerciseId;
-  await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: correct ? 'LEFT JOIN' : 'INNER JOIN' }] } } });
+  const response = (await client.getExercise(id, exerciseId)).item?.type === 'multiple_choice'
+    ? { type: 'multiple_choice' as const, selectedOptionIds: [correct ? 'o1' : 'o2'] }
+    : { type: 'completion' as const, answers: [{ spaceId: 's1', value: correct ? 'LEFT JOIN' : 'INNER JOIN' }] };
+  await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response } });
   await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'difficulty_pending', `The answer on ${targetId} was not accepted.`);
   await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
   const evaluated = await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', `The answer on ${targetId} was not evaluated.`);
@@ -345,10 +348,12 @@ describe('FIX2I03: the reading of a period is one snapshot, starts with the appr
     await travel(1);
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmapVersion });
     await eventually(() => client.getProject(projectId), (snapshot) => ['t1', 't2'].every((targetId) => (snapshot.exercisePreparations ?? []).some((entry) => entry.targetId === targetId && entry.level === 2 && entry.status === 'admitted')), 'L2 items were not prepared.', 120_000);
-    // t1 is learned; the only answer on t2 fails and its outcome is then contested.
-    await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    await answer(projectId, 't1', true);
-    await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
+    // t1 is learned (a pass at level 1, then at its required level 2); the only answer on t2 fails and its outcome is then contested.
+    for (let step = 0; step < 2; step += 1) {
+      await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
+      await answer(projectId, 't1', true);
+    }
+    await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't2' });
     const contested = await answer(projectId, 't2', false);
     await client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: contested });
     await eventually(() => client.getExercise(projectId, contested), (view) => JSON.stringify(view).includes('Contestato'), 'The contest was not applied.');
@@ -394,6 +399,8 @@ describe('FIX2I03: the reading of a period is one snapshot, starts with the appr
     await environment.stopWorkersGracefully();
     try {
       await client.approveRoadmap(other.id, { commandId: newCommandId(), expectedVersion: other.roadmapVersion });
+      // Both targets have an L1 pass: the study exercise is at the required level, as a test-out is, so the two meet the same preparation.
+      for (const targetId of ['t1', 't2']) await seedStudyPass(environment.databaseUrl, { projectId: other.id, targetId, at: now });
       const refused = { status: 409, details: { conflictType: 'exercise_preparation_in_progress' } };
       expect((await client.administerExercise(other.id, { commandId: newCommandId(), targetId: 't2' })).status).toBe('accepted');
       await expect(client.administerExercise(other.id, { commandId: newCommandId(), targetId: 't2', testOut: true })).rejects.toMatchObject(refused);
@@ -434,7 +441,7 @@ describe('FIX3I03: a Tutor exercise that meets a preparation held for another in
       expect(script.inputs.at(-1)).toMatch(/in preparazione/i);
       const entries = await database.pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE project_id=$1 AND author='tutor' ORDER BY seq", [id]);
       expect(entries.rows.map(({ action }) => action)).toEqual(['ask']);
-      const held = await database.pool.query<{ request: { learnerRequest?: unknown } }>("SELECT administration_request AS request FROM exercise_preparations WHERE project_id=$1 AND status='pending' AND level=2 AND administration_request IS NOT NULL", [id]);
+      const held = await database.pool.query<{ request: { learnerRequest?: unknown } }>("SELECT administration_request AS request FROM exercise_preparations WHERE project_id=$1 AND status='pending' AND level=1 AND administration_request IS NOT NULL", [id]);
       expect(held.rows).toHaveLength(1);
       expect(held.rows[0]!.request.learnerRequest).toBeUndefined();
       expect((await client.getProject(id)).exercises ?? []).toHaveLength(0);
@@ -461,11 +468,13 @@ describe('FIXI03: the reading of a period names where the knowledge comes from a
     expect((await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 's1', testOut: true })).status).toBe('accepted');
     await pass('s1');
     // A direct test-out on the available node.
-    await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1, testOut: true });
+    await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', testOut: true });
     await pass('t1');
-    // Ordinary learning along the path.
-    await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
-    await pass('t2');
+    // Ordinary learning along the path: level 1, then the required level 2.
+    for (let step = 0; step < 2; step += 1) {
+      await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't2' });
+      await pass('t2');
+    }
     await eventually(() => reading(projectId), (value) => value.history.targets.length === 3, 'The three targets were not learned.');
   }, 400_000);
 

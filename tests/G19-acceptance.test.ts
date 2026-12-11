@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ExerciseView, ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 const ORIGINAL_MARKER = 'formulaOriginaria_71c2';
 const UPDATED_MARKER = 'formulaNuova_9ab4';
@@ -312,8 +312,10 @@ async function prepareItems(projectId: string, count: number): Promise<void> {
   }, PREPARATION_WAIT).toEqual(workIds.map(() => 'admitted:null'));
 }
 
+/** A study exercise on the open L2 items: the L1 pass is seeded, so the level the code chooses is 2. */
 async function administer(projectId: string): Promise<string> {
-  return administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'replica-1', level: 2 });
+  await seedStudyPass(environment.databaseUrl, { projectId, targetId: 'replica-1' });
+  return administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'replica-1' });
 }
 
 async function answerExercise(projectId: string, exerciseId: string, text: string): Promise<void> {

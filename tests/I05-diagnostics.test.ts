@@ -39,6 +39,12 @@ const poolItem = {
   options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }],
   estimatedDurationSeconds: 45, version: 1, status: 'draft',
 };
+// At level 2 (multiple choice is a level-1 format) the controlled generator writes a completion without options on the same question.
+const level2Item = {
+  itemId: 'e15-item-l2', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
+  level: 2, type: 'completion', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'] }],
+  estimatedDurationSeconds: 45, version: 1, status: 'draft',
+};
 
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 60_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -80,7 +86,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
         let name = input.tools[0]!.function.name;
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; draft?: object } : {};
+          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; level?: number; draft?: object } : {};
         let output: unknown;
         if (name === 'propose_roadmap') output = {
           version: '1',
@@ -96,7 +102,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
           name = (next as { name: string }).name;
           output = (next as { args: object }).args;
         }
-        else if (name === 'submit_exercise_draft') { generatorCalls += 1; output = { item: { ...poolItem, itemId: preparation.itemId } }; }
+        else if (name === 'submit_exercise_draft') { generatorCalls += 1; output = { item: { ...(preparation.level === 2 ? level2Item : poolItem), itemId: preparation.itemId } }; }
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else if (reviewerHolds) output = { decision: 'hold', rationale: 'Ambiguo.', unresolvedSubstantialIssue: true, item: preparation.draft };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
@@ -333,14 +339,14 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
   it('counts an opening on request for the items of the errors that preceded it, though the grant cites a first attempt that was a pass', async () => {
     const first = await evaluatedPass('Aperture dopo un errore');
     const { id } = first;
-    // A second administration of the same target, at the same level, answered wrongly (the selection takes another item of the pool): the learner then asks to open the node that depends on it.
+    // A second administration of the same target, one level up after the pass (the code chooses it), answered wrongly on another item of the pool: the learner then asks to open the node that depends on it.
     await eventually(
       async () => (await database.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM tutor_turns WHERE project_id = $1 AND status IN ('accepted', 'running')", [id])).rows[0]!.n,
       (open) => open === 0, 'The tutor turn did not finish.');
     await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' });
-    const second = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises ?? []).some((entry) => entry.exerciseId !== first.exerciseId), 'The second exercise was not administered.');
+    const second = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises ?? []).some((entry) => entry.exerciseId !== first.exerciseId), 'The second exercise was not administered.', 120_000);
     const secondId = second.exercises!.find((entry) => entry.exerciseId !== first.exerciseId)!.exerciseId;
-    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: secondId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } } });
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: secondId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'INNER JOIN' }] } } });
     await eventually(() => client.getExercise(id, secondId), (view) => view.phase === 'difficulty_pending', 'Difficulty phase missing.');
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: secondId, choice: 'easy' });
     const evaluated = await eventually(() => client.getExercise(id, secondId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');

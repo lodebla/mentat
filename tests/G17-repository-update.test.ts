@@ -110,12 +110,16 @@ async function outcome(projectId: string, receipt: AcceptedReceipt): Promise<Pro
   return snapshot!;
 }
 
-/** A real pass on the target: an exercise of the required level, answered correctly and evaluated. */
+/** A real pass on the target at its required level, reached as a learner does: a right answer at level 1, then one at level 2, each evaluated. */
 async function passed(id: string, targetId: string): Promise<void> {
-  const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId, level: 2 });
-  await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'applyLag' }] } } });
-  await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
-  await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
+  for (const type of ['multiple_choice', 'completion']) {
+    const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId });
+    expect((await client.getExercise(id, exerciseId)).item?.type).toBe(type);
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: type === 'multiple_choice'
+      ? { type: 'multiple_choice', selectedOptionIds: ['o1'] } : { type: 'completion', answers: [{ spaceId: 's1', value: 'applyLag' }] } } });
+    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
+  }
 }
 
 const revisionsOf = (snapshot: ProjectSnapshot): Record<string, string> =>
@@ -426,9 +430,9 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     expect(nodeOf(after, 'replica')).toMatchObject({ progress: 'learned', learnedTargetCount: 2, reconfirmTargetIds: ['replica-1', 'replica-2'] });
     expect(nodeOf(after, 'uso').availability).toBe(nodeOf(before, 'uso').availability);
     expect(after.focus.access).toEqual(before.focus.access);
-    // The evidence stays on the revision it was collected on.
+    // The evidence stays on the revision it was collected on: a level 1 and a level 2 pass on each code-linked target.
     const evaluated = (after.exercises ?? []).filter((exercise) => exercise.targetId.startsWith('replica'));
-    expect(evaluated.length).toBe(2);
+    expect(evaluated.length).toBe(4);
     expect(evaluated.every((exercise) => exercise.phase === 'evaluated' && exercise.targetRevision === '1')).toBe(true);
 
     // One fact carries the new copy and the new revisions together.

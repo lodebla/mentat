@@ -200,14 +200,21 @@ describe('FIXV03: the corrections of the V03 review', () => {
     await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'The exercise was not evaluated.');
   }
 
-  /** One direct L2 recall check in the active study session. */
+  /** One direct L2 recall check in the active study session. The code chooses the level: a target with no pass gets an L1 item first, answered right. */
   async function check(projectId: string, sessionId: string, targetId: string): Promise<string> {
-    const known = new Set(((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-    const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId && entry.phase === 'awaiting_answer'), 'The check was not administered.', 120_000);
-    const exerciseId = shown.exercises!.find((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId)!.exerciseId;
-    await answer(projectId, exerciseId);
-    return exerciseId;
+    for (;;) {
+      const known = new Set(((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
+      await client.administerExercise(projectId, { commandId: newCommandId(), targetId });
+      const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId && entry.phase === 'awaiting_answer'), 'The check was not administered.', 120_000);
+      const exerciseId = shown.exercises!.find((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId)!.exerciseId;
+      if ((await client.getExercise(projectId, exerciseId)).item?.type !== 'multiple_choice') {
+        await answer(projectId, exerciseId);
+        return exerciseId;
+      }
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+      await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'The exercise was not evaluated.');
+    }
   }
 
   /** `itemsPerTarget` ready recall items per target, then a study session on «joins» with one right recall check per target, in order. */

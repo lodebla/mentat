@@ -11,7 +11,7 @@ import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { claimReminder, createDatabase, setReminderPreferences, type DatabaseConnection } from '../packages/db/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 import type { ProjectEvent, ReviewPlanView } from '../packages/contract/src/index';
 import { projectEventFromRow } from '../apps/web/src/lib/project-events';
 
@@ -181,11 +181,12 @@ describe('FIXV04: review facts stay readable and public, offers have no effect b
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
   }
 
-  /** One right recall of every target in a study session: thirty days later all three are due. */
+  /** One right recall of every target in a study session: thirty days later all three are due. Its L1 pass is seeded, so the exercise is the L2 recall. */
   async function studied(projectId: string): Promise<void> {
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     for (const targetId of TARGET_IDS) {
-      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
+      await seedStudyPass(environment!.databaseUrl, { projectId, targetId, at: now });
+      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
       await answer(projectId, exerciseId);
     }

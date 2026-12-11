@@ -80,7 +80,8 @@ const provider = createServer((request, response) => {
       roleRequests.push({ role: 'roadmap', readTools, body });
       call = { name: 'propose_roadmap', args: {
         version: '1', concepts: [{ id: 'replica', title: 'Replica', estimatedMinutes: 30, prerequisiteIds: [] }],
-        targets: [{ id: 't1', conceptId: 'replica', revision: '1', statement: 'Orientarsi nel calcolo del ritardo', requiredLevel: 2 }],
+        // Required level 1: the controlled generator writes multiple choice items, a level-1 format, so every study exercise stays at level 1.
+        targets: [{ id: 't1', conceptId: 'replica', revision: '1', statement: 'Orientarsi nel calcolo del ritardo', requiredLevel: 1 }],
         performances: [{ id: performanceId, description: 'Leggere gli appunti', conceptIds: ['replica'] }],
       } };
     } else if (offered.includes('propose_roadmap_patch')) {
@@ -410,7 +411,7 @@ describe('G14 attachments across the project', () => {
     expect(beforeRoles.every((request) => !request.readTools && !request.body.includes('allegati/'))).toBe(true);
 
     // An item prepared earlier is administered and answered; the attachment arrives afterwards.
-    const firstId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const firstId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     const firstItem = (await client.getExercise(projectId, firstId)).item;
     expect(firstItem?.codeExcerpts).toBeUndefined();
     await closeEasy(projectId, firstId);
@@ -425,7 +426,7 @@ describe('G14 attachments across the project', () => {
 
     // A new generation (harder band after an easy pass) reads the attachment: generator and solver both do.
     const afterMark = roleRequests.length;
-    const secondId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const secondId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     const settled = await settledPreparations(projectId, preparedCount + 1);
     const created = settled.filter((entry) => !preparedBefore.has(entry.workId));
     expect(created.some((entry) => entry.status === 'admitted')).toBe(true);
@@ -461,7 +462,7 @@ describe('G14 attachments across the project', () => {
 
     // The learner is shown the passage and the source of the new item, which is self-contained.
     await closeEasy(projectId, secondId);
-    const thirdId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const thirdId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     const thirdItem = (await client.getExercise(projectId, thirdId)).item;
     expect(thirdItem?.codeExcerpts).toEqual([{ path: 'allegati/appunti.md', startLine: 2, endLine: 2, content: `il ritardo vale ms * 3 (${NOTE_MARKER})`,
       source: { sourceKind: 'attachment', attachmentId: attachment.attachmentId, digest, derivation: 'quoted_passage' } }]);
@@ -532,7 +533,7 @@ describe('G14 attachments across the project', () => {
   it('erasing the source session removes pool items, administered exercises and generator reads that came from its attachment', async () => {
     const projectId = await approvedProject('Erase an attachment used by the generators');
     await settledPreparations(projectId);
-    const firstId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const firstId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await closeEasy(projectId, firstId);
     const source = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
     await say(projectId, source.refs.sessionId!, 1, 'Ecco i miei appunti', [file('appunti.md', NOTE_TEXT)]);
@@ -541,10 +542,10 @@ describe('G14 attachments across the project', () => {
     const attachment = (await client.getProject(projectId)).attachments![0]!;
     const preparedCount = (await settledPreparations(projectId)).length;
     // New generations read and cite the attachment; one of their items is administered to the learner.
-    const secondId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const secondId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await settledPreparations(projectId, preparedCount + 1);
     await closeEasy(projectId, secondId);
-    const thirdId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const thirdId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     expect((await client.getExercise(projectId, thirdId)).item?.codeExcerpts).toMatchObject([{ source: { attachmentId: attachment.attachmentId } }]);
     const derived = async (text: string) => (await database.pool.query<{ source: string; found: number }>(
       `SELECT 'preparations' AS source, count(*)::int AS found FROM exercise_preparations WHERE project_id=$1

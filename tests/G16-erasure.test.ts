@@ -109,7 +109,8 @@ const provider = createServer((request, response) => {
         } }
         : { name: 'propose_roadmap', args: {
           version: '1', concepts: [{ id: 'replica', title: 'Replica', estimatedMinutes: 30, prerequisiteIds: [] }],
-          targets: [{ id: 't1', conceptId: 'replica', revision: '1', statement: 'Orientarsi nel calcolo del ritardo', requiredLevel: 2 }],
+          // Required level 1: the controlled generator writes multiple choice items, a level-1 format, so every study exercise stays at level 1.
+          targets: [{ id: 't1', conceptId: 'replica', revision: '1', statement: 'Orientarsi nel calcolo del ritardo', requiredLevel: 1 }],
           performances: [{ id: performanceId, description: 'Leggere gli appunti', conceptIds: ['replica'] }],
         } };
     } else if (offered.includes('submit_exercise_draft')) {
@@ -228,7 +229,7 @@ describe('G16: thirty days after archiving, the attachment content is really era
   async function citedAttachment(topic: string) {
     const projectId = await approvedProject(topic);
     const initial = await settledPreparations(projectId);
-    const administer = () => administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const administer = () => administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await closeEasy(projectId, await administer());
     const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
     await say(projectId, session.refs.sessionId!, 1, 'Ecco i miei appunti', [file('appunti.md', NOTE_TEXT)]);

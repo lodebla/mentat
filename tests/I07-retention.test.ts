@@ -70,11 +70,12 @@ async function travel(days: number): Promise<void> {
 type Answer = { exerciseId: string; answeredAt: string; level: 1 | 2; evidence: { evidenceId: string; outcome: string; recallOutcome?: 'success' | 'failure' | 'not_measured' | null; fsrsRating?: 1 | 3 | null; afterClarification?: boolean } };
 const answers: Answer[] = [];
 
-/** Opens an exercise on t1 at `level`, answers it now and waits for the worker's evaluation. */
+/** Opens the next exercise on t1, which the ladder serves at `level`, answers it now and waits for the worker's evaluation. */
 async function answer(level: 1 | 2, correct: boolean): Promise<Answer> {
-  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level });
+  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
   const snapshot = await eventually(() => client.getProject(projectId), (value) => (value.exercises ?? []).some((entry) => entry.targetId === 't1' && entry.phase === 'awaiting_answer'), 'No open exercise on t1.', 120_000);
   const exerciseId = snapshot.exercises!.find((entry) => entry.targetId === 't1' && entry.phase === 'awaiting_answer')!.exerciseId;
+  expect((await client.getExercise(projectId, exerciseId)).item?.level).toBe(level);
   const response = level === 1
     ? { type: 'multiple_choice' as const, selectedOptionIds: [correct ? 'o1' : 'o2'] }
     : { type: 'completion' as const, answers: [{ spaceId: 's1', value: correct ? 'LEFT JOIN' : 'INNER JOIN' }] };
@@ -202,7 +203,11 @@ describe('I07: retention through the API with the real worker gives the windows 
   }, 60_000);
 
   it('recalls on the bounds of both windows count Good and Again as persisted, with their real delays; the rest is reported apart', async () => {
-    await answer(2, true); // the first valid observation: an anchor
+    // The first study exercise is at level 1: a pass that measures no memory, and no anchor for the recall that follows.
+    const recognition = await answer(1, true);
+    expect(recognition.evidence).toMatchObject({ recallOutcome: 'not_measured', fsrsRating: null });
+    await travel(5);
+    await answer(2, true); // the first valid observation: an anchor (5 days after the recognition, yet no recall)
     await travel(5);
     await answer(2, true); // 5 days: about 7, success
     await travel(9);
@@ -213,14 +218,12 @@ describe('I07: retention through the API with the real worker gives the windows 
     await answer(2, false); // 35 days: about 30, failure
     await travel(4);
     await answer(2, true); // 4 days: outside both windows
-    await travel(5);
-    const recognition = await answer(1, true); // a pass that measures no memory, 5 days after the last valid observation
-    expect(recognition.evidence).toMatchObject({ recallOutcome: 'not_measured', fsrsRating: null });
+    await travel(5); // the last valid observation is 5 days old
 
     const value = await reading();
     expect(windowOf(value, 7)).toMatchObject({
       status: 'assessable', successes: 1, failures: 1, rate: 0.5, sampleSize: 2, denominator: { value: 2 }, observedDelaysDays: [5, 9],
-      notYetObservable: 0, excluded: { differentRevision: 0, ineligible: 1, notActive: 0 },
+      notYetObservable: 0, excluded: { differentRevision: 0, ineligible: 0, notActive: 0 },
     });
     expect(windowOf(value, 30)).toMatchObject({
       status: 'assessable', successes: 1, failures: 1, rate: 0.5, sampleSize: 2, denominator: { value: 2 }, observedDelaysDays: [25, 35],
@@ -231,11 +234,11 @@ describe('I07: retention through the API with the real worker gives the windows 
   }, 600_000);
 
   it('a contested recall leaves the rate and stops being an anchor, as in the pure rules', async () => {
-    const contested = answers[2]!; // the failure after 9 days
+    const contested = answers[3]!; // the failure after 9 days
     await client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: contested.exerciseId });
     await eventually(() => client.getExercise(projectId, contested.exerciseId), (view) => JSON.stringify(view).includes('Contestato'), 'Contest not applied.');
     const value = await reading();
-    expect(windowOf(value, 7)).toMatchObject({ status: 'assessable', successes: 1, failures: 0, rate: 1, sampleSize: 1, observedDelaysDays: [5], excluded: { notActive: 1, ineligible: 1 } });
+    expect(windowOf(value, 7)).toMatchObject({ status: 'assessable', successes: 1, failures: 0, rate: 1, sampleSize: 1, observedDelaysDays: [5], excluded: { notActive: 1, ineligible: 0 } });
     // The next recall is measured from the last valid observation before the contested one.
     expect(windowOf(value, 30)).toMatchObject({ successes: 1, failures: 1, observedDelaysDays: [34, 35] });
     expect(counted(value)).toEqual(counted(pureReading(value.period, new Set([contested.evidence.evidenceId]))));
@@ -245,12 +248,15 @@ describe('I07: retention through the API with the real worker gives the windows 
     let recallProjectId = '';
     let accountId = '';
 
-    /** Opens an L2 exercise on t1 of the project and answers it correctly; the evaluation starts when the perceived difficulty is closed. */
+    /** Opens the next exercise on t1 of the project and answers it correctly; the evaluation starts when the perceived difficulty is closed. */
     async function answerOpen(): Promise<string> {
       await client.administerExercise(recallProjectId, { commandId: newCommandId(), targetId: 't1' });
       const snapshot = await eventually(() => client.getProject(recallProjectId), (value) => (value.exercises ?? []).some((entry) => entry.targetId === 't1' && entry.phase === 'awaiting_answer'), 'No open exercise on t1.', 120_000);
       const exerciseId = snapshot.exercises!.find((entry) => entry.targetId === 't1' && entry.phase === 'awaiting_answer')!.exerciseId;
-      await client.submitExerciseAnswer(recallProjectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
+      const response = (await client.getExercise(recallProjectId, exerciseId)).item?.level === 1
+        ? { type: 'multiple_choice' as const, selectedOptionIds: ['o1'] }
+        : { type: 'completion' as const, answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] };
+      await client.submitExerciseAnswer(recallProjectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response } });
       await eventually(() => client.getExercise(recallProjectId, exerciseId), (view) => view.phase === 'difficulty_pending', 'The answer was not accepted.');
       return exerciseId;
     }
@@ -271,7 +277,8 @@ describe('I07: retention through the API with the real worker gives the windows 
     }, 400_000);
 
     it('a recall evaluated between the reading of the administrations and of the evidence is in all of the reading or in none of it', async () => {
-      // The anchor: a pass today; the recall a week later.
+      // A level 1 pass first (it measures no memory), then the anchor: an L2 pass today; the recall a week later.
+      await evaluate(await answerOpen());
       await evaluate(await answerOpen());
       await travel(7);
       const recall = await answerOpen();

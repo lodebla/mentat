@@ -28,7 +28,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type Notice =
   | { kind: 'updated'; text: string; reportSnapshotId: string; changedReferences: number }
@@ -276,7 +276,9 @@ describe('G20 acceptance: «Impara Mentat» segue la versione installata a ogni 
     // Studying: an active session and an exercise administered on v1.0.0, still unanswered.
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: before.focus.activationVersion, nodeId: 'replica' });
     const sessionId = activation.refs.sessionId!;
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'replica-1', level: 2 });
+    // The L1 pass is seeded: the study exercise the code chooses is one of the open L2 items prepared above.
+    await seedStudyPass(environment!.databaseUrl, { projectId, targetId: 'replica-1' });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'replica-1' });
     const focusBefore = (await client.getProject(projectId)).focus;
 
     // Upgrade: v1.1.0 installed, the project follows it in the background.

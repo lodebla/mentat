@@ -17,7 +17,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type ScriptedCall = { name: string; args: object };
 type TutorStep = { kind: 'hold' } | ({ kind: 'call' } & ScriptedCall);
@@ -161,6 +161,8 @@ async function approvedSession(topic: string): Promise<{ projectId: string; sess
     return preparations.length > 0 && preparations.every((entry) => entry.status !== 'pending');
   }, { timeout: 90_000 }).toBe(true);
   const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+  // The exercises are open L2 answers: the L1 pass is seeded (closed as «easy», without a Reviewer), so the Tutor's exercise on t1 is at level 2.
+  await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1', at: environment.clock.now() });
   return { projectId, sessionId };
 }
 
@@ -294,8 +296,8 @@ describe('I11 acceptance: Esperienza, Affidabilità e attese nella dashboard per
     await expect.poll(async () => (await dashboard()).reliability.suspendedContents.map(({ itemId }) => itemId), { timeout: 120_000 }).toContain(contestedItem);
     const view = await dashboard();
 
-    // Experience: descriptive signals.
-    expect(view.experience.perceivedDifficulty).toMatchObject({ easy: 1, very_hard: 1, effortful: 2, sampleSize: 4 });
+    // Experience: descriptive signals (the seeded L1 pass counts as one more «easy»).
+    expect(view.experience.perceivedDifficulty).toMatchObject({ easy: 2, very_hard: 1, effortful: 2, sampleSize: 5 });
     expect(view.experience).toMatchObject({ interruptions: 1, continueRequests: 1, feedback: { rephrase: 1 } });
     expect(JSON.stringify(view.experience)).not.toMatch(NOT_A_PENALTY);
 

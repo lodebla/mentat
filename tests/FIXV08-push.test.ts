@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, vapidKeys, type TestEnvironment, type TestHttpsOrigin } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, seedStudyPass, vapidKeys, type TestEnvironment, type TestHttpsOrigin } from '../packages/testing/src/index';
 import { processReviewReminder } from '../apps/worker/src/review-reminders';
 
 const ADMIN_EMAIL = 'fixv08-admin@example.test';
@@ -185,8 +185,10 @@ async function verifyLatest(): Promise<void> {
   smtpMessages.length = 0;
 }
 
+/** A right L2 recall on the target: its L1 pass is seeded, so the study exercise the code chooses is the recall. */
 async function answer(projectId: string, targetId: string): Promise<void> {
-  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
+  await seedStudyPass(environment!.databaseUrl, { projectId, targetId, at: now });
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
   await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
   await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
