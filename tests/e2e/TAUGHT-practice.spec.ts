@@ -49,7 +49,8 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
   try {
     const address = provider.address();
     if (!address || typeof address === 'string') throw new Error('Provider unavailable');
-    await page.setViewportSize({ width: 1280, height: 900 });
+    // A wide window docks «Mappa ed esercizi» beside the conversation, open while the exercise runs.
+    await page.setViewportSize({ width: 1600, height: 900 });
     await page.goto('/bootstrap');
     await page.getByLabel('Codice monouso').fill(process.env.MENTAT_E2E_BOOTSTRAP_TOKEN!);
     await page.getByLabel('Email').fill('taught-browser@example.test');
@@ -102,18 +103,18 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
 
     // The Tutor comments the outcome: meanwhile no new exercise starts, and the panel and the composer button say why.
     await expect.poll(() => tutorBodies.length, { timeout: 60_000 }).toBe(2);
-    expect(tutorBodies[1]).toContain('esito_esercizio');
+    // The context carries the outcome as the turn's event (the system prompt names the event type too, so the key is matched with it).
+    expect(tutorBodies[1]).toContain('tipo\\":\\"esito_esercizio');
     await expect(practice.getByRole('status').filter({ hasText: 'Il Tutor sta commentando la tua risposta.' })).toBeVisible();
-    // The pass covered t1: its main action is back, but waits for the comment.
-    await expect(practice.getByTestId('practice-start-t1')).toBeDisabled();
     await expect(page.getByTestId('tutor-ask-exercise')).toBeDisabled();
     await expect(page.getByTestId('tutor-ask-exercise')).toHaveAccessibleName('Chiedi un esercizio: il Tutor sta commentando la tua risposta');
     commentGate.resolve();
     await expect(chat.getByText('Commento del Tutor sull’esito della prova.')).toBeVisible();
     await expect(practice.getByText('Il Tutor sta commentando la tua risposta.')).toHaveCount(0);
     await expect(page.getByTestId('tutor-ask-exercise')).toBeEnabled();
-    // The pass covers t1: the main action is offered again.
-    await expect(practice.getByTestId('practice-start-t1')).toBeEnabled();
+    // The pass covers t1: the explanation is no longer asked first.
+    await expect(practice.getByText('Prima la spiegazione: chiedila al Tutor.')).toHaveCount(0);
+    await expect(practice.getByTestId('practice-known-t1')).toHaveCount(0);
     expect(tutorBodies).toHaveLength(2);
 
     // On a phone the composer button sits in the row with the send button, which stays visible.
