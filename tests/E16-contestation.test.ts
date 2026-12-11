@@ -68,8 +68,8 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
 }
 
 // A project with two independent nodes, a pool, an active session on «joins» and one administered exercise at the given step of the
-// ladder of «t1» (level 2 after a valid level 1 pass).
-async function administered(topic: string, level: 1 | 2): Promise<{ id: string; sessionId: string; exerciseId: string }> {
+// ladder of «t1» (level 2 after a valid level 1 pass, `seeded`).
+async function administered(topic: string, level: 1 | 2): Promise<{ id: string; sessionId: string; exerciseId: string; seeded: string | null }> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join e subquery', expectedCapabilities: 'Scrivere query' } });
   const id = project.projectId;
   await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
@@ -84,7 +84,7 @@ async function administered(topic: string, level: 1 | 2): Promise<{ id: string; 
   tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
   await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
   const view = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises ?? []).some(({ exerciseId }) => exerciseId !== seeded), 'Exercise missing.');
-  return { id, sessionId, exerciseId: view.exercises!.find(({ exerciseId }) => exerciseId !== seeded)!.exerciseId };
+  return { id, sessionId, seeded, exerciseId: view.exercises!.find(({ exerciseId }) => exerciseId !== seeded)!.exerciseId };
 }
 
 const openAnswer = { kind: 'answer', response: { type: 'open_short', text: 'Ogni ordine ha una sola chiave del cliente.' } } as const;
@@ -259,7 +259,10 @@ describe('E16: contesting a grade in depth', () => {
     expect(after.projections.evidenceValidity).toContainEqual(expect.objectContaining({ evidenceId, validity: 'contested' }));
     // Nothing acquired is revoked, nothing is given: the learned concession stays, the attempt stays counted, the target is to be verified again.
     expect(after.concessions.targetLearned.map((fact) => fact.targetId)).toContain('t1');
-    expect(after.projections.targets.find((target) => target.targetId === 't1')).toMatchObject({ needsVerification: true, support: { evidenceIds: [evidenceId], qualifyingEvidenceIds: [] } });
+    // The seeded level 1 pass stays among the evidence of t1, as it was before.
+    const supportBefore = before.learning.projections.targets.find((target) => target.targetId === 't1')!.support.evidenceIds;
+    expect(supportBefore).toContain(evidenceId);
+    expect(after.projections.targets.find((target) => target.targetId === 't1')).toMatchObject({ needsVerification: true, support: { evidenceIds: supportBefore, qualifyingEvidenceIds: [] } });
     const focus = (await client.getProject(id)).focus;
     expect(focus.access).toEqual(before.focus.access);
     expect(sessionsOf(focus)).toEqual(sessionsOf(before.focus));
@@ -286,9 +289,9 @@ describe('E16: contesting a grade in depth', () => {
 
   it('a late contestation recalculates over the later evidence only, which stays active and keeps the target supported', async () => {
     verdictMode = 'pass';
-    const { id, sessionId, exerciseId: first } = await administered('Contestazione tardiva', 2);
+    const { id, sessionId, exerciseId: first, seeded } = await administered('Contestazione tardiva', 2);
     const firstView = await evaluate(id, first);
-    const second = await anotherExercise(id, sessionId, [first]);
+    const second = await anotherExercise(id, sessionId, [seeded!, first]);
     const secondView = await evaluate(id, second);
     const [firstEvidence, secondEvidence] = [firstView.evidence.evidenceId, secondView.evidence.evidenceId];
     const secondBefore = await factsOf(second);
@@ -372,6 +375,10 @@ describe('E16: contesting a grade in depth', () => {
     await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'skip' });
 
     const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'basics' })).refs.sessionId!;
+    // The first pass asks two of the three targets of «basics» learned: p1 and p3 have their level 1 pass, and their check below, at
+    // level 2 (their required level), learns them.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 'p1' });
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 'p3' });
     await check(projectId, sessionId, 'p1', true);
     const contestedId = await check(projectId, sessionId, 'p2', false);
     const contested = await contest(projectId, { commandId: newCommandId(), exerciseId: contestedId, reason: 'Domanda ambigua' });
