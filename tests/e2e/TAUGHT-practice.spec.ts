@@ -1,8 +1,9 @@
 // TAUGHT in the browser, with coverage read from the facts (`specEnvironments` in packages/testing/src/run-playwright.ts): a target the
-// Tutor has not explained has no «Inizia» in «Mettiti alla prova», which says the explanation comes first and offers «Lo so già»; the
-// exercise started that way gets the Tutor's comment, during which nothing new starts and the panel and the composer button say why; the
-// old «Esercizio pronto» card is gone; the composer button sends its request without touching the draft, and the explanation it gets
-// opens the target's exercise in the open panel without a reload; on a phone the composer button keeps the send button in its row.
+// Tutor has not explained has no «Inizia» in «Mettiti alla prova», which says the explanation comes first and offers «Lo so già», also
+// while its item is still being prepared; the exercise started that way gets the Tutor's comment, during which nothing new starts and the
+// panel and the composer button say why; the old «Esercizio pronto» card is gone; the composer button sends its request alone (no draft
+// text, files or question being answered), and the explanation it gets opens the target's exercise in the open panel without a reload; on
+// a phone the composer button keeps the send button in its row.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
@@ -18,6 +19,8 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
   const performanceId = crypto.randomUUID();
   const tutorBodies: string[] = [];
   const commentGate = Promise.withResolvers<void>();
+  /** The drafts of t3 are held at the provider: its item is being prepared for the whole test. */
+  const t3Gate = Promise.withResolvers<void>();
   const provider = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
@@ -28,18 +31,18 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
       let args: unknown;
       if (names.includes('ask')) {
         tutorBodies.push(body);
-        // The opening explains without covering anything; the second turn is the comment of the outcome, held at the provider; the third
-        // answers the exercise request by explaining t2 first, and declares it.
+        // The opening asks a question without covering anything; the second turn is the comment of the outcome, held at the provider (it
+        // leaves the question open); the third answers the exercise request by explaining t2 first, and declares it.
         if (tutorBodies.length === 2) await commentGate.promise;
-        name = 'explain';
-        args = tutorBodies.length === 1 ? { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Benvenuto: parliamo di join.' }, targetIds: [] }
+        name = tutorBodies.length === 1 ? 'ask' : 'explain';
+        args = tutorBodies.length === 1 ? { conceptId: 'joins', intent: 'Capire', presentation: { message: 'Benvenuto: quale join usi di solito?' }, response: { kind: 'free_text' }, targetIds: [] }
           : tutorBodies.length === 2 ? { conceptId: 'joins', intent: 'Commentare', presentation: { message: 'Commento del Tutor sull’esito della prova.' }, targetIds: [] }
           : { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Prima vediamo la FULL JOIN.' }, targetIds: ['t2'] };
-      } else if (name === 'propose_roadmap') args = { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 }, { id: 't2', conceptId: 'joins', revision: '1', statement: 'Usare la FULL JOIN', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] };
+      } else if (name === 'propose_roadmap') args = { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 }, { id: 't2', conceptId: 'joins', revision: '1', statement: 'Usare la FULL JOIN', requiredLevel: 2 }, { id: 't3', conceptId: 'joins', revision: '1', statement: 'Scrivere una CROSS JOIN', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] };
       else {
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
         const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
-        if (name === 'submit_exercise_draft') { const draft = JSON.parse(text) as { itemId: string; targetId: string }; args = { item: itemFor(draft.itemId, draft.targetId) }; }
+        if (name === 'submit_exercise_draft') { const draft = JSON.parse(text) as { itemId: string; targetId: string }; if (draft.targetId === 't3') await t3Gate.promise; args = { item: itemFor(draft.itemId, draft.targetId) }; }
         else if (name === 'submit_solver_feedback') args = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else { const draft = (JSON.parse(text) as { draft: object }).draft; args = { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item: draft }; }
       }
@@ -90,7 +93,7 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     await reloadConversation(page);
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
-    await expect(chat.getByText('Benvenuto: parliamo di join.')).toBeVisible();
+    await expect(chat.getByText('Benvenuto: quale join usi di solito?')).toBeVisible();
 
     // A target nothing covered: no main action, the explanation comes first, «Lo so già» is the secondary way.
     const practice = page.getByTestId('study-practice');
@@ -98,6 +101,12 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     await expect(goalT1.getByText('Prima la spiegazione: chiedila al Tutor.')).toBeVisible();
     await expect(practice.getByTestId('practice-start-t1')).toHaveCount(0);
     await expect(page.getByTestId('practice-offer')).toHaveCount(0);
+    // A goal whose item is still being prepared and that nothing covered: the same notice and «Lo so già», not a passive wait.
+    const goalT3 = practice.getByRole('listitem').filter({ hasText: 'Scrivere una CROSS JOIN' });
+    await expect(goalT3).toHaveAttribute('data-state', 'preparing');
+    await expect(goalT3.getByText('Prima la spiegazione: chiedila al Tutor.')).toBeVisible();
+    await expect(practice.getByTestId('practice-known-t3')).toBeVisible();
+    await expect(goalT3.getByText('In preparazione…')).toHaveCount(0);
     await practice.getByRole('button', { name: 'Lo so già, mettimi alla prova: Riconoscere le join' }).click();
 
     const panel = page.getByTestId('exercise-panel');
@@ -124,14 +133,24 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     await expect(practice.getByTestId('practice-known-t1')).toHaveCount(0);
     expect(tutorBodies).toHaveLength(2);
 
-    // The composer button asks for an exercise on its own: the draft stays. The Tutor explains t2 first and declares it, and the open
-    // panel offers t2's exercise without a reload.
+    // The composer button asks for an exercise on its own: with a draft, a file and the open question chosen for the reply, its request
+    // carries none of them, and the draft and the file stay. The Tutor explains t2 first and declares it, and the open panel offers t2's
+    // exercise without a reload.
     await expect(practice.getByTestId('practice-known-t2')).toBeVisible();
     const composer = page.getByLabel('Messaggio al Tutor');
     await composer.fill('Una bozza da finire');
+    await page.getByTestId('tutor-attachments').setInputFiles({ name: 'appunti.txt', mimeType: 'text/plain', buffer: Buffer.from('SELECT * FROM a LEFT JOIN b ON a.id = b.id;') });
+    await chat.getByRole('button', { name: 'Rispondi alla domanda: Benvenuto: quale join usi di solito?' }).click();
+    await expect(page.getByLabel('Domanda a cui rispondi')).toBeVisible();
+    const sent = page.waitForRequest((request) => request.method() === 'POST' && request.url().includes('/commands/send_tutor_message'));
     await page.getByTestId('tutor-ask-exercise').click();
+    const command = (await sent).postDataJSON() as Record<string, unknown>;
+    expect(command.text).toBe('Vorrei fare un esercizio.');
+    expect(command).not.toHaveProperty('attachments');
+    expect(command).not.toHaveProperty('replyToEntryId');
     await expect(chat.getByText('Vorrei fare un esercizio.', { exact: true })).toBeVisible();
     await expect(composer).toHaveValue('Una bozza da finire');
+    await expect(page.getByLabel('File da inviare').getByText('appunti.txt')).toBeVisible();
     await expect(chat.getByText('Prima vediamo la FULL JOIN.')).toBeVisible();
     await expect(practice.getByTestId('practice-start-t2')).toBeVisible();
     await expect(practice.getByTestId('practice-known-t2')).toHaveCount(0);
@@ -145,6 +164,7 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     expect(Math.abs((ask!.y + ask!.height) - (send!.y + send!.height))).toBeLessThan(12);
   } finally {
     commentGate.resolve();
+    t3Gate.resolve();
     provider.closeAllConnections();
     const closed = once(provider, 'close'); provider.close(); await closed;
   }

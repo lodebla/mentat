@@ -39,8 +39,8 @@ function itemFor(target: string, level: number, itemId: string): object {
 const tutorScript: { name: string; args: object }[] = [];
 const tutorRequests: string[] = [];
 let tutorGate: PromiseWithResolvers<void> | undefined;
-/** While set, every Tutor request without an exercise outcome in its context meets a provider outage, so that its turn fails. */
-let failTurnsWithoutOutcome = false;
+/** While set, a Tutor request whose context it matches meets a provider outage, so that its turn fails. */
+let failTutorRequests: ((context: Record<string, unknown>) => boolean) | null = null;
 const explainAction = (message: string, targetIds?: string[]) => ({ name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message }, ...(targetIds ? { targetIds } : {}) } });
 const exerciseAction = (target: string, extra: object = {}) => ({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: target, intent: 'Verificare', presentation: { message: `Una prova su ${target}.` }, ...extra } });
 
@@ -90,7 +90,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
         } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: (JSON.parse(text) as { draft: object }).draft };
         if (input.model === 'tutor' && tutorGate) await tutorGate.promise;
-        if (input.model === 'tutor' && failTurnsWithoutOutcome && !('evento' in tutorRequestContext(body))) {
+        if (input.model === 'tutor' && failTutorRequests?.(tutorRequestContext(body))) {
           response.writeHead(503, { 'content-type': 'application/json' });
           response.end('{"error":"outage"}');
           return;
@@ -350,7 +350,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     const exerciseId = (await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' }))!;
     const before = tutorRequests.length;
     tutorGate = Promise.withResolvers<void>();
-    failTurnsWithoutOutcome = true;
+    failTutorRequests = (context) => !('evento' in context);
     try {
       const sent = await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Una domanda.' });
       await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(1);
@@ -362,8 +362,57 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
       // The turn meets a provider outage and fails; the outcome is commented all the same.
       await eventually(() => returnTurns(exerciseId), (turns) => turns.length === 1 && turns[0]!.status === 'completed', 'The waiting return did not start after the failure.');
       expect((await database.pool.query<{ status: string }>('SELECT status FROM tutor_turns WHERE id = $1', [sent.refs.turnId])).rows[0]!.status).toBe('failed');
-    } finally { failTurnsWithoutOutcome = false; }
+    } finally { failTutorRequests = null; }
   }, 240_000);
+
+  /** The outcome turns of an exercise, whatever their key (a «Riprova» has its own). */
+  const outcomeTurns = async (exerciseId: string) => (await database.pool.query<{ status: string }>(
+    "SELECT status FROM tutor_turns WHERE exercise_id = $1 AND trigger_key LIKE 'outcome:%' ORDER BY status", [exerciseId])).rows.map(({ status }) => status);
+
+  it('starts the return that waited for a Tutor turn when web restarts before that turn saved an answer', async () => {
+    const { id, sessionId, activationVersion } = await study('Riavvio', explainAction('Una LEFT JOIN conserva le righe.', ['t1']));
+    const exerciseId = (await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' }))!;
+    const before = tutorRequests.length;
+    const gate = Promise.withResolvers<void>();
+    tutorGate = gate;
+    const sent = await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Una domanda.' });
+    await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(1);
+    expect(await scheduleOutcome(id, exerciseId)).toBeNull();
+    // Web stops while the provider has not answered: the recovery finds no saved output.
+    tutorGate = undefined;
+    await environment.restart();
+    gate.resolve();
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    await eventually(() => returnTurns(exerciseId), (turns) => turns.length === 1 && turns[0]!.status === 'completed', 'The waiting return did not start after the recovery.');
+    expect((await database.pool.query<{ status: string }>('SELECT status FROM tutor_turns WHERE id = $1', [sent.refs.turnId])).rows[0]!.status).toBe('failed');
+    // The interrupted invocation keeps its uncertain classification.
+    expect((await database.pool.query<{ status: string }>('SELECT status FROM provider_attempts WHERE tutor_turn_id = $1', [sent.refs.turnId])).rows.map(({ status }) => status)).toEqual(['uncertain']);
+  }, 300_000);
+
+  it('comments an owed outcome once: a comment that succeeded through «Riprova» is not repeated on the next resume', async () => {
+    const { id, sessionId, activationVersion } = await study('Riprova del ritorno');
+    const exerciseId = (await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' }))!;
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'subquery' });
+    expect(await scheduleOutcome(id, exerciseId)).toBeNull();
+    // On resume the owed comment fails.
+    failTutorRequests = (context) => 'evento' in context;
+    try {
+      const away = (await client.getProject(id)).focus;
+      await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'joins', sessionId });
+      await eventually(() => outcomeTurns(exerciseId), (turns) => turns.join() === 'failed', 'The owed comment did not fail.');
+    } finally { failTutorRequests = null; }
+    // «Riprova» comments it.
+    const resumed = (await client.getProject(id)).focus;
+    await client.retryTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: resumed.activationVersion });
+    await eventually(() => outcomeTurns(exerciseId), (turns) => turns.join() === 'completed,failed', '«Riprova» did not comment the outcome.');
+    // Away and back: an ordinary resumption, no second comment.
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: resumed.activationVersion, nodeId: 'subquery' });
+    const awayAgain = (await client.getProject(id)).focus;
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: awayAgain.activationVersion, nodeId: 'joins', sessionId });
+    await eventually(async () => (await database.pool.query<{ status: string; exercise_id: string | null }>("SELECT status, exercise_id FROM tutor_turns WHERE session_id = $1 AND trigger_key LIKE 'resume:%'", [sessionId])).rows,
+      (turns) => turns.some(({ status, exercise_id }) => status === 'completed' && exercise_id === null), 'The resumption turn did not run.');
+    expect(await outcomeTurns(exerciseId)).toEqual(['completed', 'failed']);
+  }, 300_000);
 
   it('without a configured Tutor an outcome starts no turn and the next exercise is not held', async () => {
     const { id } = await study('Senza Tutor', explainAction('Una LEFT JOIN conserva le righe.', ['t1']));
