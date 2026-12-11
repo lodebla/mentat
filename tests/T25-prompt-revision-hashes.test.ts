@@ -30,10 +30,11 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // explanations in a row block explain (the spec's rule), no longer whenever the learner has asked something.
 // artifact-generator-prompt-v2: the chart rules accept the official Vega-Lite `$schema` declaration at the root of a specification.
 // artifact-generator-prompt-v3: the diagram rules tell the 720 px limit of the drawing at the 360 px column and keep edge labels to 25 characters.
+// exercise-generator-prompt-v3: the draft and decision prompts state the item types and memoryMeasurement each level admits, as validateExerciseItem.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
   tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'e2d6b0116fb84218', 'tutor-prompt-v3': 'a19d52a765096703', 'tutor-prompt-v4': '2201bde51486bc26', 'tutor-prompt-v5': '88d9cb721a0e6e06', 'tutor-prompt-v6': 'b647d471a4249997' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea' },
-  exercise_generator: { 'exercise-generator-prompt-v1': '183e828432a6eca6', 'exercise-generator-prompt-v2': 'f43bbda5e6f0d848' },
+  exercise_generator: { 'exercise-generator-prompt-v1': '183e828432a6eca6', 'exercise-generator-prompt-v2': 'f43bbda5e6f0d848', 'exercise-generator-prompt-v3': '5df05a422d0329ff' },
   roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9', 'roadmap-generator-prompt-v2': 'da74e505ac36d584' },
   artifact_generator: { 'artifact-generator-prompt-v1': '703cc716fa89cac1', 'artifact-generator-prompt-v2': 'be16c2979d55d8f5', 'artifact-generator-prompt-v3': '291271a4170e4a0f' },
   continuity_summary: { 'continuity-summary-prompt-v1': 'f1fc3439ecf87e1f' },

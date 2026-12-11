@@ -17,9 +17,14 @@ export const decisionSchema = Type.Object({ decision: Type.Union([Type.Literal('
 const draftSchema = Type.Object({ item: ExerciseItemSchema }, { additionalProperties: false });
 export const draftTool: Tool = { name: 'submit_exercise_draft', description: 'Submit one complete exercise draft.', parameters: draftSchema };
 export const decisionTool: Tool = { name: 'submit_exercise_decision', description: 'Submit the final reasoned decision and item.', parameters: decisionSchema };
+/**
+ * The shapes `validateExerciseItem` admits at each level: a draft or a revision of another shape is refused and the preparation fails.
+ * The decision may change the type, never the level, so it is told the same rules.
+ */
+const LEVEL_FORMATS_PROMPT = ' The level fixes the item type and memoryMeasurement. Level 1 is recognition: type multiple_choice, true_false, matching, or completion with options for every space; memoryMeasurement none. Level 2 is recall or direct explanation: type open_short, or completion with no options in any space; memoryMeasurement recall or none. Level 3 is application or re-elaboration: type open_short only; memoryMeasurement none. memoryMeasurement recall is allowed only at level 2, and then the item has no hints, every criterion of an open_short has measurement recall and every space of a completion has measurement recall.';
 /** What the generator is asked for its draft and its decision (also the T24 verification). */
-export const DRAFT_PROMPT = 'Create a self-contained exercise. Include all material needed to answer, but do not reveal the solution or private criteria in learner-facing text or materials. Use the supplied itemId, preserve target, revision, level and requested difficultyBand, set status to draft, and provide a positive estimated duration.';
-export const DECISION_PROMPT = 'Decide once: keep, revise or hold. Explain your decision. Preserve target, revision and level. Do not turn recall into recognition or disclose the answer in the question. If a substantial problem remains unresolved, choose hold.';
+export const DRAFT_PROMPT = `Create a self-contained exercise. Include all material needed to answer, but do not reveal the solution or private criteria in learner-facing text or materials. Use the supplied itemId, preserve target, revision, level and requested difficultyBand, set status to draft, and provide a positive estimated duration.${LEVEL_FORMATS_PROMPT}`;
+export const DECISION_PROMPT = `Decide once: keep, revise or hold. Explain your decision. Preserve target, revision and level. Do not turn recall into recognition or disclose the answer in the question. If a substantial problem remains unresolved, choose hold. A revised item keeps the type rules of its level.${LEVEL_FORMATS_PROMPT}`;
 /** Added to the draft and decision prompts of a preparation with a duration limit (a pretest question). */
 export const SHORT_QUESTION_PROMPT = ' maxDurationSeconds is given: write one short question answerable within that time, with no numbered or multiple parts, and keep estimatedDurationSeconds within it.';
 
