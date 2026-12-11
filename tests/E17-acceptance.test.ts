@@ -65,10 +65,14 @@ const userInput = (messages: { role: string; content: unknown }[]): RoleInput =>
 };
 const common = (data: RoleInput, itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: data.difficultyBand ?? 'intermediate',
   level: data.level ?? 1, estimatedDurationSeconds: 60, version: 1, status: 'draft' });
-const draftFor = (data: RoleInput, itemId: string): object => data.attachments?.length
-  ? { ...common(data, itemId), type: 'multiple_choice', prompt: 'Secondo l’appunto citato, per che fattore si moltiplica il ritardo?', codeRefs: [{ path: data.attachments[0]!.path, startLine: 2, endLine: 2 }],
-    options: [{ id: 'o1', text: '3', correct: true }, { id: 'o2', text: '2', correct: false }, { id: 'o3', text: '5', correct: false }] }
-  : { ...common(data, itemId), type: 'multiple_choice', prompt: 'Quanto vale il ritardo per ms = 1?', options: [{ id: 'o1', text: '3', correct: true }, { id: 'o2', text: '2', correct: false }, { id: 'o3', text: '5', correct: false }] };
+// The requested level: a multiple choice at level 1 (the first study exercise of a target), otherwise a completion without options.
+const draftFor = (data: RoleInput, itemId: string): object => {
+  const cited = data.attachments?.length ? { codeRefs: [{ path: data.attachments[0]!.path, startLine: 2, endLine: 2 }] } : {};
+  const prompt = data.attachments?.length ? 'Secondo l’appunto citato, per che fattore si moltiplica il ritardo?' : 'Quanto vale il ritardo per ms = 1?';
+  return (data.level ?? 1) === 1
+    ? { ...common(data, itemId), type: 'multiple_choice', prompt, ...cited, options: [{ id: 'o1', text: '3', correct: true }, { id: 'o2', text: '2', correct: false }, { id: 'o3', text: '5', correct: false }] }
+    : { ...common(data, itemId), type: 'completion', prompt, ...cited, ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['3'] }] };
+};
 const concept = (id: string, extra: object = {}) => ({ id, title: id, estimatedMinutes: 30, prerequisiteIds: ['replica'], ...extra });
 
 const provider = createServer((request, response) => {
@@ -158,8 +162,15 @@ async function settledPreparations(projectId: string, atLeast = 1) {
   return (await client.getProject(projectId)).exercisePreparations ?? [];
 }
 
+/** The right answer to the exercise, whichever type the code's level gave it. */
+async function rightAnswer(projectId: string, exerciseId: string) {
+  return (await client.getExercise(projectId, exerciseId)).item?.type === 'multiple_choice'
+    ? { type: 'multiple_choice' as const, selectedOptionIds: ['o1'] }
+    : { type: 'completion' as const, answers: [{ spaceId: 's1', value: '3' }] };
+}
+
 async function closeEasy(projectId: string, exerciseId: string): Promise<void> {
-  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: await rightAnswer(projectId, exerciseId) } });
   await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 120_000 }).toBe('evaluated');
 }
@@ -254,8 +265,15 @@ describe('E17: archiving an attachment retires and replaces the items citing it,
     const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' })).refs.sessionId!;
     await say(projectId, sessionId, 1, 'Ecco i miei appunti', [file('appunti.md', NOTE_TEXT)]);
     const attachment = (await client.getProject(projectId)).attachments![0]!;
+    // The level 1 pass moves the study to level 2. Its items written before the upload do not cite the attachment: they leave the pool
+    // (a retirement is a fact the selection honours), and two items written now cite it.
+    await database.pool.query(
+      `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
+       SELECT project_id, item_id, work_id, 'manual', 'test', target_id, target_revision, level, now() FROM exercise_preparations
+       WHERE project_id=$1 AND status='admitted' AND target_id='t1' AND level=2 AND item_id IS NOT NULL`, [projectId]);
+    for (let index = 0; index < 2; index += 1) await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    await settledPreparations(projectId, initial.length + 2);
     const second = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
-    await settledPreparations(projectId, initial.length + 1);
     await closeEasy(projectId, second);
     scripts.push([{ name: 'exercise', args: { conceptId: 'replica', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
     await say(projectId, sessionId, 1, 'Mettimi alla prova');
@@ -348,7 +366,8 @@ describe('E17: archiving an attachment retires and replaces the items citing it,
     const { projectId, attachment, opened, citing } = await citedAttachment('Archiviazione con valutazione in attesa');
     const shown = (await client.getExercise(projectId, opened)).item?.codeExcerpts;
     // The answer is in; its evaluation starts when the difficulty is closed, so the archive lands in between.
-    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: opened, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    const response = await rightAnswer(projectId, opened);
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: opened, answer: { kind: 'answer', response } });
     expect((await client.getExercise(projectId, opened)).phase).toBe('difficulty_pending');
 
     // FIXE17 finding 3: a citing item of the pool is retired by hand before the archive and its replacement is held.
@@ -369,7 +388,7 @@ describe('E17: archiving an attachment retires and replaces the items citing it,
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: opened, choice: 'easy' });
     await expect.poll(async () => (await client.getExercise(projectId, opened)).phase, { timeout: 120_000 }).toBe('evaluated');
     const evaluated = await client.getExercise(projectId, opened);
-    expect(evaluated).toMatchObject({ evidence: { outcome: 'pass' }, answer: { kind: 'answer', response: { selectedOptionIds: ['o1'] } } });
+    expect(evaluated).toMatchObject({ evidence: { outcome: 'pass' }, answer: { kind: 'answer', response } });
     expect(evaluated.item?.codeExcerpts).toEqual(shown);
     expect(await wholeHistory(projectId)).not.toContain('exercise_evaluation_failed');
 

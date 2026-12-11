@@ -37,6 +37,8 @@ const openItem = {
   estimatedDurationSeconds: 90, version: 1, status: 'draft',
 };
 let itemToPrepare = openItem;
+// When the seeded level-1 pass was answered: the learner's first real attempt of «t1».
+let seededAt = new Date();
 // What the Reviewer answers next, and what it was sent.
 let verdict: ReviewerVerdict = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
 const reviewerInputs: string[] = [];
@@ -124,8 +126,9 @@ describe('E11 acceptance: «Non lo so» and clarifications are explicit and keep
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercisePreparations?.length ?? 0) > 0 && snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'Preparations did not settle.');
     expect((await client.getProject(projectId)).exercisePreparations).toContainEqual(expect.objectContaining({ itemId: openItem.itemId, status: 'admitted' }));
-    // A valid level 1 pass: the next study exercise of «t1» is an open question of level 2.
-    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1' });
+    // A valid level 1 pass, the first real attempt of «t1»: the next study exercise of «t1» is an open question of level 2.
+    seededAt = environment.clock.now();
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1', at: seededAt });
   }, 180_000);
 
   afterAll(async () => {
@@ -154,8 +157,8 @@ describe('E11 acceptance: «Non lo so» and clarifications are explicit and keep
     expect(reviewerInputs.slice(sentBefore)).toEqual([]);
     // A recall item measures a failed recall rated Again.
     expect(evaluated.evidence).toMatchObject({ outcome: 'fail', recallOutcome: 'failure', fsrsRating: 1, afterClarification: false });
-    // «Non lo so» is not a real attempt of first exploration.
-    expect(evaluated.learning).toMatchObject({ projections: { targets: [{ targetId: 't1', firstAttemptAt: null }] } });
+    // «Non lo so» is not a real attempt of first exploration: the first attempt stays the seeded pass.
+    expect(evaluated.learning).toMatchObject({ projections: { targets: [{ targetId: 't1', firstAttemptAt: seededAt.toISOString() }] } });
     const visible = JSON.stringify(evaluated);
     expect(visible).toContain('Non lo so');
     expect(visible).not.toContain('Errata');

@@ -15,6 +15,8 @@ let server: Server;
 let client: MentatClient;
 let cookie = '';
 let projectId = '';
+// When the seeded level-1 pass was answered: the learner's first real attempt of «t1».
+let seededAt = new Date();
 const providerCalls: string[] = [];
 let endpointCredentialId = '';
 const performanceId = crypto.randomUUID();
@@ -121,8 +123,9 @@ describe('E09 acceptance: an open answer is judged by an independent reviewer an
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercisePreparations?.length ?? 0) > 0 && snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'Preparations did not settle.');
     expect((await client.getProject(projectId)).exercisePreparations).toContainEqual(expect.objectContaining({ itemId: openItem.itemId, status: 'admitted' }));
-    // A valid level 1 pass: the next study exercise of «t1» is an open question of level 2.
-    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1' });
+    // A valid level 1 pass, the first real attempt of «t1»: the next study exercise of «t1» is an open question of level 2.
+    seededAt = environment.clock.now();
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1', at: seededAt });
   }, 180_000);
 
   afterAll(async () => {
@@ -156,9 +159,11 @@ describe('E09 acceptance: an open answer is judged by an independent reviewer an
     const evaluated = await answerOpen(flag === 'empty' ? '...' : 'Parliamo di calcio.', `e09-${flag}-recall`);
     expect(evaluated.evidence).toMatchObject({ outcome: 'fail', recallOutcome: 'not_measured', fsrsRating: null });
     expect(evaluated.memory).toMatchObject({ status: 'unknown', card: null, supportEvidenceIds: [] });
-    expect(evaluated.learning).toMatchObject({ projections: { targets: [{ targetId: 't1', firstAttemptAt: null }] } });
+    // Not a real attempt: the first attempt stays the seeded pass, and nothing is learned.
+    const unchanged = { projections: { targets: [{ targetId: 't1', firstAttemptAt: seededAt.toISOString(), learnedAt: null }] } };
+    expect(evaluated.learning).toMatchObject(unchanged);
     const after = await client.getProject(projectId);
-    expect(after.learning).toMatchObject({ projections: { targets: [{ targetId: 't1', firstAttemptAt: null }] } });
+    expect(after.learning).toMatchObject(unchanged);
     const history = await client.getProjectEventHistory(projectId, undefined, 100);
     const completed = history.events.filter((event) => event.type === 'exercise_evaluation_completed' && event.data.exerciseId === evaluated.exerciseId);
     expect(completed).toHaveLength(1);

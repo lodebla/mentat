@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -212,34 +212,49 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
   }, 180_000);
 
   it('declares a nearest-band fallback, deduplicates active refill, and never retries its last hold', async () => {
-    // A level 1 pass: the fallback and the refill are at the next level of the ladder.
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
-    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
-    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
-    await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Closed evaluation did not finish.');
-    // Background work started before this point must be over before drafts are held: only the band refill may be held below.
-    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'Background preparations did not settle.');
+    // The bands climb inside one level: with the level 1 pass recorded, a level 2 pass declared «Facile» asks the hard band of level 2,
+    // which the pool does not have. That pass makes t1 learned (level 2 is its required level) and opens «subqueries»: a project of its
+    // own, so that the main one keeps «subqueries» behind its prerequisite.
+    const created = await client.createProject({ commandId: newCommandId(), topic: 'SQL bande', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+    const id = created.projectId;
+    await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project was not ready.');
+    await client.confirmPerformances(id, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+    await client.generateRoadmap(id, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    const proposed = await eventually(() => client.getProject(id), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap was not proposed.');
+    await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
+    await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercisePreparations ?? []).filter((entry) => entry.targetId === 't1' && entry.status === 'admitted').length === 6, 'Background pool did not finish.');
+    await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' });
+    const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' });
+    expect((await client.getExercise(id, exerciseId)).item).toMatchObject({ level: 2, type: 'completion' });
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
+    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Closed evaluation did not finish.');
+    // Background work started before this point (the pool of the node just opened too: three L1, three L2 and two L3 items) must be over
+    // before drafts are held: only the band refill may be held below.
+    await eventually(() => client.getProject(id), (snapshot) => snapshot.exercisePreparations!.filter((entry) => entry.targetId === 't2' && entry.status === 'admitted').length === 8
+      && snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'Background preparations did not settle.', 180_000);
     holdDrafts = true;
     holdDecision = true;
-    const count = (await client.getProject(projectId)).exercisePreparations!.length;
+    const count = (await client.getProject(id)).exercisePreparations!.length;
     try {
-      const fallback = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
-      expect(await client.getExercise(projectId, fallback)).toMatchObject({ phase: 'awaiting_answer', difficultyNotice: 'band_unavailable' });
+      const fallback = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' });
+      expect(await client.getExercise(id, fallback)).toMatchObject({ phase: 'awaiting_answer', difficultyNotice: 'band_unavailable' });
       await eventually(async () => heldDrafts.length, (value) => value === 1, 'Band refill was not queued.');
-      await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
-      expect((await client.getProject(projectId)).exercisePreparations).toHaveLength(count + 1);
+      await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' });
+      expect((await client.getProject(id)).exercisePreparations).toHaveLength(count + 1);
     } finally {
       holdDrafts = false;
       for (const pending of heldDrafts.splice(0)) pending.reply();
     }
-    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations!.at(-1)?.status === 'hold', 'Refill hold was not exposed.');
+    await eventually(() => client.getProject(id), (snapshot) => snapshot.exercisePreparations!.at(-1)?.status === 'hold', 'Refill hold was not exposed.');
     holdDecision = false;
     const calls = providerCalls.length;
-    const again = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
-    expect(await client.getExercise(projectId, again)).toMatchObject({ difficultyNotice: 'band_unavailable' });
-    expect((await client.getProject(projectId)).exercisePreparations).toHaveLength(count + 1);
+    const again = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' });
+    expect(await client.getExercise(id, again)).toMatchObject({ difficultyNotice: 'band_unavailable' });
+    expect((await client.getProject(id)).exercisePreparations).toHaveLength(count + 1);
     expect(providerCalls.length).toBe(calls);
-  }, 180_000);
+    await eventually(() => client.getProject(id), (snapshot) => snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'Background preparations did not settle.');
+  }, 300_000);
 
   it('keeps three background jobs below the four-slot cap, admits an interactive job, and lets chat continue', async () => {
     await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'tutor', endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
