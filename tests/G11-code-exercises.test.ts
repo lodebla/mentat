@@ -52,8 +52,11 @@ const common = (request: DraftRequest, itemId: string) => ({ itemId, knowledgeTa
 function draftFor(request: DraftRequest, itemId: string): object {
   const scenario = scenarios.find((candidate) => request.statement?.endsWith(`[${candidate}]`)) ?? 'quote';
   if (scenario === 'quote' || scenario === 'quote-excluded') {
-    return { ...common(request, itemId), type: 'multiple_choice', prompt: QUOTE_PROMPT, codeRefs: [scenario === 'quote' ? { path: 'src/replica.ts', startLine: 2, endLine: 2 } : { path: 'node_modules/dep/index.js', startLine: 1, endLine: 1 }],
-      options: [{ id: 'o1', text: '4110', correct: true }, { id: 'o2', text: '3', correct: false }, { id: 'o3', text: '4107', correct: false }] };
+    const quoted = { ...common(request, itemId), prompt: QUOTE_PROMPT, codeRefs: [scenario === 'quote' ? { path: 'src/replica.ts', startLine: 2, endLine: 2 } : { path: 'node_modules/dep/index.js', startLine: 1, endLine: 1 }] };
+    // Level 2 (after a level-1 pass) admits no options: the same quoted question becomes a completion to fill in.
+    return request.level === 2
+      ? { ...quoted, type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['4110'] }] }
+      : { ...quoted, type: 'multiple_choice', options: [{ id: 'o1', text: '4110', correct: true }, { id: 'o2', text: '3', correct: false }, { id: 'o3', text: '4107', correct: false }] };
   }
   if (scenario === 'where-twins') {
     return { ...common(request, itemId), type: 'multiple_choice', prompt: 'Quale funzione esegue i lavori in coda?', options: [

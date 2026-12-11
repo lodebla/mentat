@@ -248,12 +248,14 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     expect(read.items.filter((item) => item.signal?.flagged).every((item) => item.status === 'active' && item.retirement === undefined)).toBe(true);
     expect(await stored()).toBe(before);
 
-    // Another level of the same target is another key: the third item, moved there with four passes more, is no longer the peer of the others.
+    // Another level of the same target is another key: the third item, moved there with four passes more, is no longer the peer of the others. Level 2 holds the
+    // items generated for it after the real pass, which nobody answered: they are its peers, with no evidence.
     await database.pool.query('UPDATE exercise_preparations SET level = 2, unlock_ordinal = NULL WHERE project_id = $1 AND item_id = $2', [id, third.itemId]);
     for (let i = 0; i < 4; i += 1) await evaluatedCopy(real, third.itemId, 'pass');
     const moved = await diagnostics(id);
+    const levelTwoPeers = moved.items.filter((item) => item.itemId !== third.itemId && item.status === 'active' && item.targetId === key.targetId && item.level === 2 && item.band === key.band).length;
     expect(moved.items.find((item) => item.itemId === real.itemId)?.signal).toMatchObject({ evidences: 4, passes: 1, peers: { items: 1, evidences: 4, passes: 4, passRate: 1 } });
-    expect(moved.items.find((item) => item.itemId === third.itemId)?.signal).toMatchObject({ evidences: 5, passes: 4, peers: { items: 0, evidences: 0 }, passRateGap: { status: 'no_peer_evidence' } });
+    expect(moved.items.find((item) => item.itemId === third.itemId)?.signal).toMatchObject({ evidences: 5, passes: 4, peers: { items: levelTwoPeers, evidences: 0 }, passRateGap: { status: 'no_peer_evidence' } });
 
     // Retired, an item is no one's peer: the evidence it keeps is shown on it, no longer in the comparison of the others.
     await client.retireExerciseItem(id, { commandId: newCommandId(), itemId: second.itemId, note: 'Ambigua' });
