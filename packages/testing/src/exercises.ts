@@ -76,10 +76,13 @@ export async function seedStudyPass(databaseUrl: string, seed: StudyPassSeed): P
        VALUES ($1, $2, $1, $3, 'evaluate_exercise', 'completed', 1, $4, $4)`, [workId, project.account_id, seed.projectId, at]);
     await pool.query(`INSERT INTO exercise_evaluation_runs (id, exercise_id, work_id, cycle_number, status, created_at, closed_at) VALUES ($1, $2, $3, 1, 'evaluated', $4, $4)`,
       [runId, exerciseId, workId, at]);
+    // Measures no recall (closed item, `memoryMeasurement: 'none'`), under the project's memory policy in force, as the evaluation commits it.
     await pool.query(
-      `INSERT INTO exercise_evidences (id, exercise_id, evaluation_run_id, account_id, project_id, target_id, target_revision, outcome, criteria, detail, answered_at, engine_version, policy_version, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'pass', '[]'::jsonb, '{}'::jsonb, $8, 'seeded', 'seeded', $8)`,
-      [randomUUID(), exerciseId, runId, project.account_id, seed.projectId, seed.targetId, project.revision, at]);
+      `INSERT INTO exercise_evidences (id, exercise_id, evaluation_run_id, account_id, project_id, target_id, target_revision, outcome, criteria, detail, answered_at,
+         engine_version, policy_version, created_at, recall_outcome, fsrs_rating, recall_rule_version, scheduler_policy_version)
+       SELECT $1, $2, $3, $4, p.id, $5, $6, 'pass', '[]'::jsonb, '{}'::jsonb, $7, 'seeded', 'seeded', $7, 'not_measured', NULL, m.recall_rule_version, m.version
+       FROM projects p JOIN memory_policies m ON m.version = p.memory_policy_version WHERE p.id = $8`,
+      [randomUUID(), exerciseId, runId, project.account_id, seed.targetId, project.revision, at, seed.projectId]);
     return exerciseId;
   } finally {
     await pool.end();
