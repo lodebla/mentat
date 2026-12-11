@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openProject } from '../../packages/testing/src/browser';
+import { seedStudyPass } from '../../packages/testing/src/exercises';
 
 // I07: both presentations of the personal reading show each retention window with successes, failures, sample size, denominator and real
 // delays, and a window without recalls as «non valutabile», never zero. The browser environment runs on a fixed clock, so the fixture moves
@@ -97,7 +98,7 @@ test('words and table show each retention window with its counts and real delays
 
     /** Answers a recall exercise on the target now and waits for its evaluation; returns its evidence. */
     const answer = async (targetId: string, value: string) => {
-      await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+      await client.administerExercise(projectId, { commandId: newCommandId(), targetId });
       await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).some((entry) => entry.targetId === targetId && entry.phase === 'awaiting_answer')).toBe(true);
       const exerciseId = (await client.getProject(projectId)).exercises!.find((entry) => entry.targetId === targetId && entry.phase === 'awaiting_answer')!.exerciseId;
       await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value }] } } });
@@ -127,6 +128,11 @@ test('words and table show each retention window with its counts and real delays
         await pool.end();
       }
     };
+    // The study exercise is one level above the highest pass: a level-1 pass on each target brings its recall item. The passes come
+    // before the first recalls once these move back (the server's fixed clock is 2026-01-02T03:04:05Z), so no window counts them.
+    const serverNow = Date.parse('2026-01-02T03:04:05.000Z');
+    await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId: 't1', at: new Date(serverNow - 169 * 3_600_000) });
+    await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId: 't2', at: new Date(serverNow - 721 * 3_600_000) });
     const firstOnT1 = await answer('t1', 'LEFT JOIN');
     const firstOnT2 = await answer('t2', 'LEFT JOIN');
     // The first answers move back to 7 and 30 days ago, and the project with them.
@@ -146,6 +152,7 @@ test('words and table show each retention window with its counts and real delays
 
     // FIXI07: a recall exactly 9 days after its anchor is inside the 7-day window, one 9 days and 5 minutes after is outside both windows,
     // and their labels say on which side of the bound each one falls.
+    for (const targetId of ['t3', 't4']) await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId, at: new Date(serverNow - 217 * 3_600_000) });
     const firstOnT3 = await answer('t3', 'LEFT JOIN');
     const firstOnT4 = await answer('t4', 'LEFT JOIN');
     await moveBack([[firstOnT3, '216 hours'], [firstOnT4, '216 hours 5 minutes']]);
