@@ -180,6 +180,18 @@ describe('calculateLearningState progress', () => {
     expect(result.concessions.conceptLearned).toEqual([]);
   });
 
+  it('never grants learned from a pass of pretest origin: it stays a started target, and a later study pass grants it', () => {
+    const targets = [{ id: 't1', conceptId: 'c', revision: 'r1', requiredLevel: 2 as const }];
+    const pretest = exercise({ id: 'pretest-pass', targetId: 't1', level: 2, outcome: 'pass', administrationType: 'pretest' });
+    const hinted = calculate(targets, [pretest]);
+    expect(hinted.projections.targets[0]).toMatchObject({ progress: 'learning', learnedAt: null });
+    expect(hinted.concessions.targetLearned).toEqual([]);
+    expect(hinted.concessions.conceptLearned).toEqual([]);
+
+    const studied = calculate(targets, [pretest, exercise({ id: 'study-pass', targetId: 't1', level: 2, outcome: 'pass', sequence: 2, answeredAt: '2026-01-03T03:04:05.000Z' })]);
+    expect(studied.concessions.targetLearned).toEqual([expect.objectContaining({ targetId: 't1', evidenceId: 'study-pass' })]);
+  });
+
   it('preserves learned after later errors and keeps new targets unseen after a concept milestone', () => {
     const originalTarget = { id: 't1', conceptId: 'c', revision: 'r1', requiredLevel: 2 as const };
     const first = calculate([originalTarget], [exercise({ id: 'pass', targetId: 't1', outcome: 'pass' })]);

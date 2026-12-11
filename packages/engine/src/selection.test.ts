@@ -130,22 +130,30 @@ describe('selectProductiveExercise', () => {
     });
   });
 
-  it('starts a pretest question with no history at the easy band, among items that fit its duration', () => {
-    const long = { ...item('long-easy', 'easy'), item: { ...item('long-easy', 'easy').item, estimatedDurationSeconds: 360 } };
-    const pretest = (items: ExerciseSelectionItem[]) => selectProductiveExercise(input({ source: 'code_selected', pretest: true, maxDurationSeconds: 120, items }));
-    expect(pretest([long, item('short-easy', 'easy'), item('middle', 'intermediate')])).toMatchObject({
+  it('serves a pretest only a probe, starting with no history at the easy band; a short easy ordinary item is never one', () => {
+    const probe = (itemId: string, band: ExerciseItem['difficultyBand']): ExerciseSelectionItem => ({ ...item(itemId, band), probe: true });
+    const pretest = (items: ExerciseSelectionItem[]) => selectProductiveExercise(input({ source: 'code_selected', pretest: true, items }));
+    expect(pretest([item('short-easy', 'easy'), probe('probe-middle', 'intermediate'), probe('probe-easy', 'easy')])).toMatchObject({
       status: 'selected',
-      candidate: { itemId: 'short-easy' },
+      candidate: { itemId: 'probe-easy' },
       requestedBand: 'easy',
       selectedBand: 'easy',
       ruleApplied: 'initial_easy_pretest',
     });
-    // Only a long easy item: the pretest waits for a short easy one rather than serving it.
-    expect(pretest([long])).toMatchObject({
+    // Only ordinary items, whatever their band and duration: the pretest waits for a probe of its own.
+    expect(pretest([item('short-easy', 'easy'), item('middle', 'intermediate')])).toMatchObject({
       status: 'preparation_required',
       requestedBand: 'easy',
       preparation: { difficultyBand: 'easy', priority: 'interactive' },
     });
+  });
+
+  it('never serves a probe to a study exercise, a check or a review', () => {
+    const probes = [{ ...item('probe-easy', 'easy'), probe: true }, { ...item('probe-middle', 'intermediate'), probe: true }];
+    for (const source of ['tutor_study', 'code_selected', 'review'] as const) {
+      expect(selectProductiveExercise(input({ source, items: probes }))).toMatchObject({ status: 'preparation_required' });
+      expect(selectProductiveExercise(input({ source, items: [...probes, item('ordinary', 'easy')] }))).toMatchObject({ status: 'selected', candidate: { itemId: 'ordinary' } });
+    }
   });
 
   it('raises one band after a pass declared easy and only uses the item band as its base', () => {
@@ -666,8 +674,8 @@ describe('selectProductiveExercise for a review chosen by the plan (V03)', () =>
 });
 
 describe('studyExerciseLevel', () => {
-  const ladder = (requiredLevel: 2 | 3, facts: readonly Evidence[], validityEvents: ExerciseSelectionInput['validityEvents'] = []) =>
-    studyExerciseLevel({ targetId: 'target-1', targetRevision: '1', requiredLevel, evidence: facts, validityEvents, now });
+  const ladder = (requiredLevel: 2 | 3, facts: readonly Evidence[], validityEvents: ExerciseSelectionInput['validityEvents'] = [], pretestVerified = false) =>
+    studyExerciseLevel({ targetId: 'target-1', targetRevision: '1', requiredLevel, evidence: facts, validityEvents, now, pretestVerified });
   const pass = (id: string, level: 1 | 2 | 3, overrides: Partial<Evidence> = {}) => evidence({ id, level, verdict: 'pass', ...overrides });
 
   it('starts at level 1 and climbs one level per valid pass up to the required level', () => {
@@ -678,10 +686,20 @@ describe('studyExerciseLevel', () => {
     expect(ladder(3, [pass('p1', 1), pass('p2', 2), pass('p3', 3)])).toBe(3);
   });
 
-  it('starts above a pass at level 2 that skipped level 1 (a pretest answer), of any administration type', () => {
-    expect(ladder(3, [pass('pretest', 2)])).toBe(3);
-    expect(ladder(2, [pass('pretest', 2)])).toBe(2);
+  it('starts above a study or deferred-review pass at level 2 that skipped level 1', () => {
+    expect(ladder(3, [pass('study', 2)])).toBe(3);
+    expect(ladder(2, [pass('study', 2)])).toBe(2);
     expect(ladder(3, [pass('deferred', 2, { administrationType: 'deferred_review' })])).toBe(3);
+  });
+
+  it('never counts a pretest pass as the top; a concept the pretest verified starts its targets at level 2', () => {
+    expect(ladder(3, [pass('pretest', 2, { administrationType: 'pretest' })])).toBe(1);
+    expect(ladder(2, [pass('pretest', 2, { administrationType: 'pretest' })])).toBe(1);
+    expect(ladder(3, [], [], true)).toBe(2);
+    expect(ladder(2, [], [], true)).toBe(2);
+    expect(ladder(3, [pass('pretest', 2, { administrationType: 'pretest' })], [], true)).toBe(2);
+    // Above level 2 only a study pass lifts it.
+    expect(ladder(3, [pass('study', 2)], [], true)).toBe(3);
   });
 
   it('never goes down after a non-pass', () => {

@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import type { ExerciseDifficultyBand } from '@mentat/engine';
+import { PRETEST_MAX_DURATION_SECONDS, type ExerciseDifficultyBand } from '@mentat/engine';
 
 export interface PreparationInput {
   accountId: string; projectId: string; commandId: string; now: Date;
   target: { id: string; revision: string; statement: string }; level: 1 | 2 | 3; roadmapVersion: number;
   priority: 'interactive' | 'background'; difficultyBand?: ExerciseDifficultyBand; unlockOrdinal?: number;
-  /** A pretest question: the generator writes one short question within this estimate, and only such a pending preparation is joined. */
-  maxDurationSeconds?: number;
+  /** A pretest probe: prepared for the pretest only, within its duration, and only a probe preparation is joined or blocks it. */
+  probe?: boolean;
   /** Only answer whether a preparation would be requested: no row is written. */
   dryRun?: boolean;
 }
@@ -18,13 +18,16 @@ export async function isTargetUnderReview(client: Pool | PoolClient, key: { proj
     [key.projectId, key.targetId, key.targetRevision, key.level])).rowCount);
 }
 
+/** A combination of the pool; `probe` tells a pretest probe from an ordinary item (absent: ordinary). */
+interface PreparationKey { projectId: string; targetId: string; targetRevision: string; level: number; probe?: boolean }
+
 /**
- * The last preparation of a combination, by the order the requests use: a pending one first, then the most recent.
+ * The last preparation of a combination of the same purpose, by the order the requests use: a pending one first, then the most recent.
  * `withoutPendingReplacements` leaves out the pending replacements, which the worker refuses on a key under review whatever their
- * priority (E18). With `maxDurationSeconds` a pending preparation counts only when it was asked for an item that short.
+ * priority (E18).
  */
-async function lastPreparation(client: Pool | PoolClient, key: { projectId: string; targetId: string; targetRevision: string; level: number }, band: string | null, interactive: boolean, withoutPendingReplacements = false, maxDurationSeconds: number | null = null): Promise<{ rows: { work_id: string; status: string }[] }> {
-  return client.query<{ work_id: string; status: string }>(`SELECT p.work_id, p.status FROM exercise_preparations p JOIN work_items w ON w.id=p.work_id WHERE p.project_id=$1 AND p.target_id=$2 AND p.target_revision=$3 AND p.level=$4 AND ($5::text IS NULL OR p.difficulty_band=$5 OR p.difficulty_band IS NULL) AND (NOT $6::boolean OR p.status='pending' OR p.unlock_ordinal IS NULL OR p.replaces_item_id IS NOT NULL) AND (NOT $7::boolean OR p.replaces_item_id IS NULL OR p.status<>'pending') AND ($8::int IS NULL OR p.status<>'pending' OR p.max_duration_seconds <= $8) ORDER BY (p.status='pending') DESC, w.accepted_seq DESC, w.accepted_at DESC LIMIT 1`, [key.projectId, key.targetId, key.targetRevision, key.level, band, interactive, withoutPendingReplacements, maxDurationSeconds]);
+async function lastPreparation(client: Pool | PoolClient, key: PreparationKey, band: string | null, interactive: boolean, withoutPendingReplacements = false): Promise<{ rows: { work_id: string; status: string }[] }> {
+  return client.query<{ work_id: string; status: string }>(`SELECT p.work_id, p.status FROM exercise_preparations p JOIN work_items w ON w.id=p.work_id WHERE p.project_id=$1 AND p.target_id=$2 AND p.target_revision=$3 AND p.level=$4 AND ($5::text IS NULL OR p.difficulty_band=$5 OR p.difficulty_band IS NULL) AND (NOT $6::boolean OR p.status='pending' OR p.unlock_ordinal IS NULL OR p.replaces_item_id IS NOT NULL) AND (NOT $7::boolean OR p.replaces_item_id IS NULL OR p.status<>'pending') AND p.purpose=$8 ORDER BY (p.status='pending') DESC, w.accepted_seq DESC, w.accepted_at DESC LIMIT 1`, [key.projectId, key.targetId, key.targetRevision, key.level, band, interactive, withoutPendingReplacements, key.probe ? 'pretest_probe' : 'study']);
 }
 
 /**
@@ -32,7 +35,7 @@ async function lastPreparation(client: Pool | PoolClient, key: { projectId: stri
  * under review (E18) no background preparation starts for any band: the selection must say so, not declare one queued. An interactive
  * request decides as `requestExercisePreparation`: on a key under review a pending replacement does not count.
  */
-export async function blockedPreparations(client: Pool | PoolClient, key: { projectId: string; targetId: string; targetRevision: string; level: number }): Promise<{ interactive: boolean; bands: ExerciseDifficultyBand[] }> {
+export async function blockedPreparations(client: Pool | PoolClient, key: PreparationKey): Promise<{ interactive: boolean; bands: ExerciseDifficultyBand[] }> {
   const blocked = (rows: { status: string }[]) => rows[0] !== undefined && (rows[0].status === 'hold' || rows[0].status === 'failed');
   const bands: ExerciseDifficultyBand[] = [];
   const underReview = await isTargetUnderReview(client, key);
@@ -53,9 +56,9 @@ export async function requestExercisePreparation(client: PoolClient, input: Prep
     // replacement is such a request even when it took the pool slot of the retired item: only «Riprova generazione» repeats it.
     // On a key under review the worker refuses a pending replacement whatever its priority (E18): a waiting learner does not join it, the
     // request gets (or reuses) a preparation of its own, and a dry run answers the same way.
-    const key = { projectId: input.projectId, targetId: input.target.id, targetRevision: input.target.revision, level: input.level };
+    const key = { projectId: input.projectId, targetId: input.target.id, targetRevision: input.target.revision, level: input.level, probe: input.probe === true };
     const interactive = input.priority === 'interactive';
-    const existing = await lastPreparation(client, key, interactive ? null : input.difficultyBand ?? null, interactive, interactive && await isTargetUnderReview(client, key), input.maxDurationSeconds ?? null);
+    const existing = await lastPreparation(client, key, interactive ? null : input.difficultyBand ?? null, interactive, interactive && await isTargetUnderReview(client, key));
     const last = existing.rows[0];
     if (last?.status === 'pending') {
       if (input.priority === 'interactive' && !input.dryRun) {
@@ -71,7 +74,7 @@ export async function requestExercisePreparation(client: PoolClient, input: Prep
   if (input.dryRun) return 'dry-run';
   const workId = randomUUID();
   await client.query(`INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at) SELECT $1,$2,$3,$4,'prepare_exercise','accepted',COALESCE(max(seq),0)+1,$5 FROM project_events WHERE project_id=$4`, [workId, input.accountId, input.commandId, input.projectId, input.now]);
-  await client.query(`INSERT INTO exercise_preparations (work_id, project_id, target_id, target_revision, target_statement, level, roadmap_version, status, priority, difficulty_band, unlock_ordinal, max_duration_seconds) VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$11)`, [workId, input.projectId, input.target.id, input.target.revision, input.target.statement, input.level, input.roadmapVersion, input.priority, input.difficultyBand ?? null, input.unlockOrdinal ?? null, input.maxDurationSeconds ?? null]);
+  await client.query(`INSERT INTO exercise_preparations (work_id, project_id, target_id, target_revision, target_statement, level, roadmap_version, status, priority, difficulty_band, unlock_ordinal, purpose, max_duration_seconds) VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$11,$12)`, [workId, input.projectId, input.target.id, input.target.revision, input.target.statement, input.level, input.roadmapVersion, input.priority, input.difficultyBand ?? null, input.unlockOrdinal ?? null, input.probe ? 'pretest_probe' : 'study', input.probe ? PRETEST_MAX_DURATION_SECONDS : null]);
   return workId;
 }
 

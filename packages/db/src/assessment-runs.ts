@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { decideExplainAgain, selectPretestConcept, type PretestOrientation, type RoadmapStructure } from '@mentat/engine';
+import { decideExplainAgain, pretestProbeTarget, pretestQuestionLimit, selectPretestConcept, type PretestOrientation, type RoadmapStructure } from '@mentat/engine';
 import { appendProjectEvent, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { administerExerciseInTransaction } from './exercise-administration';
 import { calculateProjectLearning, readEvidenceValidityEvents, readPretestOrientations, readProjectEvidence } from './learning-progress';
@@ -8,8 +8,6 @@ import { calculateProjectLearning, readEvidenceValidityEvents, readPretestOrient
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
 
-export const pretestQuestionLimit = 15;
-export const pretestOfferMessage = 'Vuoi orientarti con un pretest? Sono al massimo 15 domande, puoi fermarti quando vuoi.';
 export const explainAgainLabel = 'Spiegami di nuovo questo';
 
 type RunKind = 'pretest' | 'test_out';
@@ -65,20 +63,15 @@ function sortedTargets(roadmap: ApprovedRoadmap, conceptId: string): ApprovedRoa
 }
 
 /**
- * The next target a run must observe: the rest of the current node first, then the next node to orient. A pretest climbs only past
- * nodes whose targets were all passed in the run (`passedTargetIds`: evaluated `pass` outcomes only).
+ * The next target a run must observe. A test-out asks every target of its node. A pretest asks each node once, on its probe target,
+ * and climbs only past nodes whose probe was passed in the run (`passedTargetIds`: evaluated `pass` outcomes only).
  */
 function nextTarget(run: RunRow, roadmap: ApprovedRoadmap, askedTargetIds: readonly string[], passedTargetIds: readonly string[]): ApprovedRoadmap['targets'][number] | null {
   const asked = new Set(askedTargetIds);
   if (run.kind === 'test_out') return sortedTargets(roadmap, run.concept_id!).find((target) => !asked.has(target.id)) ?? null;
-  const lastConcept = roadmap.targets.find((target) => target.id === askedTargetIds.at(-1))?.conceptId;
-  const current = lastConcept ? sortedTargets(roadmap, lastConcept).find((target) => !asked.has(target.id)) : undefined;
-  if (current) return current;
-  const oriented = roadmap.concepts
-    .filter((concept) => sortedTargets(roadmap, concept.id).every((target) => asked.has(target.id)))
-    .map(({ id }) => id);
+  const oriented = roadmap.concepts.filter((concept) => { const probe = pretestProbeTarget(roadmap, concept.id); return !probe || asked.has(probe.id); }).map(({ id }) => id);
   const conceptId = selectPretestConcept(roadmap, oriented, passedTargetIds);
-  return conceptId ? sortedTargets(roadmap, conceptId).find((target) => !asked.has(target.id)) ?? null : null;
+  return conceptId ? pretestProbeTarget(roadmap, conceptId) : null;
 }
 
 async function readRunProgress(client: Queryable, run: RunRow) {
@@ -149,9 +142,12 @@ export async function readPretestView(client: Queryable, projectId: string, now:
   if (!offered || !roadmap) return null;
   const run = await latestRun(client, projectId, 'pretest');
   const orientations = await readPretestOrientations(client, projectId, now);
+  const limit = pretestQuestionLimit(roadmap.proposal);
   const base = {
-    offer: { message: pretestOfferMessage, actions: ['Inizia', 'Salta, scelgo io'], at: offered.offered_at.toISOString() },
-    choice: offered.choice, limit: pretestQuestionLimit,
+    // The real maximum of short questions on this roadmap.
+    offer: { message: `Vuoi orientarti con un pretest? Sono al massimo ${limit} ${limit === 1 ? 'domanda breve' : 'domande brevi'}, una per nodo: puoi fermarti quando vuoi.`,
+      actions: ['Inizia', 'Salta, scelgo io'], at: offered.offered_at.toISOString() },
+    choice: offered.choice, limit,
     classifications: targetClassifications(roadmap.proposal, orientations), orientations,
   };
   if (!run) return { ...base, status: offered.choice === 'skip' ? 'skipped' : 'offered', runId: null, answered: 0, currentExerciseId: null,
@@ -219,10 +215,13 @@ async function advance(scope: CommandScope, run: RunRow, eventType: string, stop
     return { kind: 'conflict', conflictType: 'assessment_question_open', factId: progress.open?.id ?? progress.preparing!.work_id, message: 'Rispondi alla domanda aperta prima di proseguire.' };
   }
   const asked = [...progress.asked];
+  // The limit ends a pretest only while concepts remain to ask: asking every concept is an exhausted run.
+  const atLimit = run.kind === 'pretest' && progress.answered >= pretestQuestionLimit(roadmap.proposal);
   for (;;) {
-    const target = run.kind === 'pretest' && progress.answered >= pretestQuestionLimit ? null : nextTarget(run, roadmap.proposal, asked, progress.passed);
+    const next = nextTarget(run, roadmap.proposal, asked, progress.passed);
+    const target = atLimit ? null : next;
     if (!target) {
-      const reason = run.kind === 'pretest' && progress.answered >= pretestQuestionLimit ? 'limit' : 'exhausted';
+      const reason = next ? 'limit' : 'exhausted';
       const seq = await conclude(scope.client, run, reason, scope.now, scope.commandId);
       const receipt = completedReceipt(scope, { projectId: scope.projectId, runId: run.id }, seq);
       await storeCommand(scope, receipt, seq, null);
@@ -321,9 +320,9 @@ async function settleAssessmentRun(client: PoolClient, run: RunRow | undefined, 
   const roadmap = await approvedRoadmap(client, run.project_id);
   const progress = await readRunProgress(client, run);
   if (!roadmap || progress.open || progress.preparing) return;
-  const upcoming = run.kind === 'pretest' && progress.answered >= pretestQuestionLimit ? null : nextTarget(run, roadmap.proposal, progress.asked, progress.passed);
-  if (!upcoming) {
-    await conclude(client, run, run.kind === 'pretest' && progress.answered >= pretestQuestionLimit ? 'limit' : 'exhausted', now, null);
+  const upcoming = nextTarget(run, roadmap.proposal, progress.asked, progress.passed);
+  if (!upcoming || (run.kind === 'pretest' && progress.answered >= pretestQuestionLimit(roadmap.proposal))) {
+    await conclude(client, run, upcoming ? 'limit' : 'exhausted', now, null);
   } else if (await explainAgainOffer(client, run.project_id, upcoming, run.kind === 'pretest' ? 2 : upcoming.requiredLevel, now)) {
     await appendRunEvent(client, run.project_id, run.kind === 'pretest' ? 'pretest_explain_again_offered' : 'test_out_explain_again_offered', now, null,
       { projectId: run.project_id, runId: run.id });

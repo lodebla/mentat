@@ -21,7 +21,7 @@ test.beforeAll(async ({ baseURL }) => {
       const name = input.tools[0]!.function.name;
       const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
       const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; difficultyBand?: string; draft?: object } : {};
+        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; difficultyBand?: string; concept?: object; draft?: object } : {};
       let output: unknown;
       if (name === 'propose_roadmap') output = { version: '1', concepts: [
         { id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] },
@@ -32,10 +32,16 @@ test.beforeAll(async ({ baseURL }) => {
       ], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subqueries'] }] };
       else if (name === 'submit_exercise_draft') {
         generated += 1;
-        output = { item: { itemId: `r09-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: preparation.difficultyBand ?? 'intermediate', level: preparation.level,
-          prompt: `Completa il nome della join (${preparation.targetId} ${generated}).`, estimatedDurationSeconds: 45, version: 1, status: 'draft',
-          memoryMeasurement: 'recall', type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } };
+        const common = { itemId: `r09-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: preparation.difficultyBand ?? 'intermediate', level: preparation.level,
+          estimatedDurationSeconds: 40, version: 1, status: 'draft', memoryMeasurement: 'recall' };
+        // A pretest probe (it comes with its concept) is a short open question; any other request a completion.
+        output = { item: preparation.concept
+          ? { ...common, type: 'open_short', prompt: `Che cosa succede alle righe senza corrispondenza? (${preparation.targetId} ${generated})`, referenceAnswer: 'Restano, con NULL a destra.',
+              evaluation: { criteria: [{ id: 'c1', text: 'Dice che restano', measurement: 'recall' }, { id: 'c2', text: 'Nomina i NULL', measurement: 'recall' }] } }
+          : { ...common, prompt: `Completa il nome della join (${preparation.targetId} ${generated}).`, type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } };
       } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+      // Every open answer of this file is wrong.
+      else if (name === 'submit_verdict') output = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
       else output = { decision: 'keep', rationale: 'Esercizio determinabile.', unresolvedSubstantialIssue: false, item: preparation.draft };
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.write(`data: ${JSON.stringify({ id: 'r09', object: 'chat.completion.chunk', created: 1, model: 'r09', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
@@ -58,9 +64,10 @@ test.beforeAll(async ({ baseURL }) => {
   await client.bootstrap({ code: process.env.MENTAT_E2E_BOOTSTRAP_TOKEN!, email: 'r09-browser@example.test', password: 'an-r09-browser-password', birthYear: 1990 });
   await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: true, quality: false, content: false } });
   const credential = await client.saveInstanceCredential({ kind: 'provider_endpoint', provider: 'openai-compatible', value: `http://127.0.0.1:${address.port}/v1` });
-  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver']] as const) {
+  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer']] as const) {
     await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId: credential.credentialId, apiKeyCredentialId: null, parameters: {} });
   }
+  for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
   const created = await client.createProject({ commandId: newCommandId(), topic: 'SQL R09 browser', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
   projectId = created.projectId;
   await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
@@ -80,16 +87,22 @@ test.beforeEach(async ({ page, baseURL }) => {
   await openOnlyProject(page);
 });
 
+/** A wrong answer: an open one to a pretest probe, a completion to a test-out trial. */
 async function answerWrong(scope: Locator) {
   const panel = scope.getByTestId('exercise-panel');
-  await panel.getByLabel('Spazio s1').fill('INNER JOIN');
+  const open = panel.getByTestId('exercise-open-answer');
+  const space = panel.getByLabel('Spazio s1');
+  await expect(open.or(space)).toBeVisible();
+  if (await open.isVisible()) await open.fill('Spariscono.');
+  else await space.fill('INNER JOIN');
   await panel.getByTestId('exercise-submit').click();
   await panel.getByTestId('exercise-difficulty-easy').click();
 }
 
 test('the single initial offer can be skipped: the available nodes are listed without a recommendation, and the choice persists', async ({ page }) => {
   const pretest = page.getByRole('region', { name: 'Pretest' });
-  await expect(pretest.getByText('al massimo 15 domande, puoi fermarti quando vuoi')).toBeVisible();
+  // One short question per node with targets: two nodes, two questions at most.
+  await expect(pretest.getByText('Sono al massimo 2 domande brevi, una per nodo: puoi fermarti quando vuoi.')).toBeVisible();
   await pretest.getByRole('button', { name: 'Salta, scelgo io' }).click();
   await expect(pretest.getByRole('list', { name: 'Nodi disponibili' }).getByRole('button', { name: 'Join' })).toBeVisible();
   await expect(pretest.getByText(/^Proposta:/)).toHaveCount(0);
@@ -103,15 +116,15 @@ test('a pretest from the menu shows its counter, ends by itself past a missed fo
   const pretest = page.getByRole('region', { name: 'Pretest' });
   const outcomes = pretest.getByRole('list', { name: 'Esito del pretest' });
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
-  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 0 di 15');
+  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 0 su al massimo 2 domande brevi');
   await answerWrong(pretest);
   // A wrong answer on the only foundation leaves nothing above it to ask: the pretest ends by itself.
-  await expect(pretest.getByText('Pretest concluso: per ora non ci sono altre domande utili. Risposte: 1 di 15.')).toBeVisible();
+  await expect(pretest.getByText('Pretest concluso: per ora non ci sono altre domande utili. Risposte: 1 di 2.')).toBeVisible();
   await expect(outcomes).toContainText('Riconoscere le join: da controllare');
   await expect(outcomes).toContainText('Richiamare una sottoquery: materiale non valutato');
   // Stopped mid-way: before any answer, whatever the first step shows.
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
-  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 0 di 15');
+  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 0 su al massimo 2 domande brevi');
   await pretest.getByRole('button', { name: 'Interrompi' }).click();
   await expect(pretest.getByText(/^Pretest interrotto\./)).toBeVisible();
   await expect(pretest.getByTestId('pretest-proposal')).toContainText('Join');
@@ -128,8 +141,8 @@ test('in the pretest «Spiegami di nuovo questo» appears before a third trial, 
   await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toHaveCount(0);
   await answerWrong(pretest);
   // A wrong answer on the only foundation ends the pretest by itself: nothing above it is asked, and its outcome stays readable.
-  await expect(pretest.getByText('Pretest concluso: per ora non ci sono altre domande utili. Risposte: 1 di 15.')).toBeVisible();
-  await expect(pretest.getByTestId('exercise-panel').getByTestId('exercise-result-s1')).toBeVisible();
+  await expect(pretest.getByText('Pretest concluso: per ora non ci sono altre domande utili. Risposte: 1 di 2.')).toBeVisible();
+  await expect(pretest.getByTestId('exercise-panel').getByTestId('exercise-criterion-c1')).toBeVisible();
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
   await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toBeVisible();
   await expect(pretest.getByTestId('exercise-panel')).toHaveCount(0);
@@ -173,7 +186,7 @@ test('after «Non lo so» the pretest goes on by itself, without «Prossima doma
   await expect(panel.getByTestId('exercise-submit')).toBeVisible();
   await panel.getByTestId('exercise-dont-know').click();
   // «Non lo so» on the only foundation: nothing above it is asked, so the pretest ends with no step left to the learner.
-  await expect(pretest.getByText('Pretest concluso: per ora non ci sono altre domande utili. Risposte: 1 di 15.')).toBeVisible();
+  await expect(pretest.getByText('Pretest concluso: per ora non ci sono altre domande utili. Risposte: 1 di 2.')).toBeVisible();
   await expect(next).toHaveCount(0);
   await expect(pretest.getByRole('button', { name: 'Interrompi' })).toHaveCount(0);
 });

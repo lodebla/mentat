@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyPretest, selectPretestConcept } from './index.js';
+import { classifyPretest, pretestProbeTarget, pretestQuestionLimit, selectPretestConcept } from './index.js';
 import type { RoadmapStructure } from './index.js';
 
 const roadmap: RoadmapStructure = {
@@ -21,17 +21,48 @@ const roadmap: RoadmapStructure = {
   ],
 };
 
+describe('pretestProbeTarget', () => {
+  it('asks a concept on its target with the highest required level; ties go to the last in roadmap order', () => {
+    const probing: RoadmapStructure = {
+      version: 'roadmap-v1',
+      concepts: [{ id: 'a', prerequisiteIds: [] }, { id: 'b', prerequisiteIds: [] }, { id: 'empty', prerequisiteIds: [] }],
+      targets: [
+        { id: 'a-3', conceptId: 'a', revision: 'r1', requiredLevel: 3 },
+        { id: 'a-2', conceptId: 'a', revision: 'r1', requiredLevel: 2 },
+        { id: 'b-1', conceptId: 'b', revision: 'r1', requiredLevel: 2 },
+        { id: 'a-3-last', conceptId: 'a', revision: 'r1', requiredLevel: 3 },
+        { id: 'b-0', conceptId: 'b', revision: 'r1', requiredLevel: 2 },
+      ],
+    };
+    expect(pretestProbeTarget(probing, 'a')?.id).toBe('a-3-last');
+    expect(pretestProbeTarget(probing, 'b')?.id).toBe('b-0');
+    expect(pretestProbeTarget(probing, 'empty')).toBeNull();
+  });
+
+  it('bounds the pretest by its concepts with targets, never above fifteen', () => {
+    expect(pretestQuestionLimit(roadmap)).toBe(5);
+    const wide: RoadmapStructure = {
+      version: 'roadmap-v1',
+      concepts: Array.from({ length: 20 }, (_, index) => ({ id: `c${index}`, prerequisiteIds: [] })),
+      targets: Array.from({ length: 20 }, (_, index) => ({ id: `t${index}`, conceptId: `c${index}`, revision: 'r1', requiredLevel: 2 as const })),
+    };
+    expect(pretestQuestionLimit(wide)).toBe(15);
+    expect(pretestQuestionLimit({ ...wide, targets: wide.targets.slice(0, 1) })).toBe(1);
+  });
+});
+
 describe('selectPretestConcept', () => {
   it('starts from the roots, breaking ties by roadmap order', () => {
     expect(selectPretestConcept(roadmap, [], [])).toBe('r-root');
     expect(selectPretestConcept(roadmap, ['r-root'], [])).toBe('q-root');
   });
-  it('asks a child only after every target of all its prerequisites passed', () => {
+  it('asks a child only after the probe of each of its prerequisites passed', () => {
+    // r-root's probe is r-2 (equal levels: the last in roadmap order); r-1 is never asked.
     expect(selectPretestConcept(roadmap, ['r-root', 'q-root'], ['r-1'])).toBeNull();
-    expect(selectPretestConcept(roadmap, ['r-root', 'q-root'], ['r-1', 'r-2'])).toBe('m-middle');
-    expect(selectPretestConcept(roadmap, ['r-root', 'q-root', 'm-middle'], ['r-1', 'r-2', 'm-1'])).toBe('b-side');
-    expect(selectPretestConcept(roadmap, ['r-root', 'q-root', 'm-middle', 'b-side'], ['r-1', 'r-2', 'm-1'])).toBeNull();
-    expect(selectPretestConcept(roadmap, ['r-root', 'q-root', 'm-middle', 'b-side'], ['r-1', 'r-2', 'm-1', 'b-1'])).toBe('z-advanced');
+    expect(selectPretestConcept(roadmap, ['r-root', 'q-root'], ['r-2'])).toBe('m-middle');
+    expect(selectPretestConcept(roadmap, ['r-root', 'q-root', 'm-middle'], ['r-2', 'm-1'])).toBe('b-side');
+    expect(selectPretestConcept(roadmap, ['r-root', 'q-root', 'm-middle', 'b-side'], ['r-2', 'm-1'])).toBeNull();
+    expect(selectPretestConcept(roadmap, ['r-root', 'q-root', 'm-middle', 'b-side'], ['r-2', 'm-1', 'b-1'])).toBe('z-advanced');
   });
   it('prefers fewer transitive ancestors over roadmap order', () => {
     expect(selectPretestConcept(roadmap, ['r-root', 'm-middle'], ['r-1', 'r-2', 'm-1', 'b-1'])).toBe('q-root');
@@ -57,6 +88,27 @@ describe('selectPretestConcept', () => {
 });
 
 describe('classifyPretest', () => {
+  it('orients a concept from the single answer on its probe: pass verifies it, partial or fail asks a check, «Non lo so» leaves it unassessed', () => {
+    const probed: RoadmapStructure = {
+      version: 'roadmap-v1',
+      concepts: [{ id: 'joins', prerequisiteIds: [] }],
+      targets: [
+        { id: 'j-1', conceptId: 'joins', revision: 'r1', requiredLevel: 2 },
+        { id: 'j-2', conceptId: 'joins', revision: 'r1', requiredLevel: 3 },
+        { id: 'j-3', conceptId: 'joins', revision: 'r1', requiredLevel: 2 },
+      ],
+    };
+    const orient = (verdict: 'pass' | 'partial' | 'fail' | 'dont_know') => classifyPretest({
+      roadmap: probed, runId: 'run-1', queriedConceptIds: ['joins'], now: new Date('2026-11-12T12:03:00.000Z'),
+      responses: [{ evidenceId: 'probe', targetId: pretestProbeTarget(probed, 'joins')!.id, targetRevision: 'r1', level: 2, verdict, response: 'Una frase.',
+        observedAt: '2026-11-12T12:01:00.000Z', validity: 'active', afterClarification: false, source: 'pretest' }],
+    }).find(({ conceptId, origin }) => conceptId === 'joins' && origin === 'direct')?.status;
+    expect(orient('pass')).toBe('verified_l2');
+    expect(orient('partial')).toBe('needs_check');
+    expect(orient('fail')).toBe('needs_check');
+    expect(orient('dont_know')).toBe('unassessed');
+  });
+
   it('verifies only observed current L2 targets and reports their direct support', () => {
     const currentRoadmap: RoadmapStructure = {
       version: 'roadmap-v3',

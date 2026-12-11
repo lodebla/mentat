@@ -99,7 +99,7 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
     <div className="assessment-head">
       <h3><Icon name="target" />Pretest</h3>
       {pretest.status === 'running' && <div className="assessment-progress">
-        <p data-testid="pretest-counter">Risposte: {pretest.answered} di {pretest.limit}</p>
+        <p data-testid="pretest-counter">Risposte: {pretest.answered} su al massimo {pretest.limit} {pretest.limit === 1 ? 'domanda breve' : 'domande brevi'}</p>
         <progress max={Math.max(1, pretest.limit)} value={pretest.answered} aria-hidden="true" />
       </div>}
     </div>
@@ -130,7 +130,7 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
     {pretest.status === 'concluded' && <>
       {/* A pretest that ended by itself keeps its last question: its outcome comes before the summary. */}
       {current?.phase === 'evaluated' && <ExercisePanel key={current.exerciseId} exercise={current} client={client} />}
-      <p className="assessment-lead">{pretest.conclusionReason === 'stopped' ? 'Pretest interrotto.' : pretest.conclusionReason === 'limit' ? 'Pretest concluso dopo 15 risposte.' : 'Pretest concluso: per ora non ci sono altre domande utili.'} Risposte: {pretest.answered} di {pretest.limit}.</p>
+      <p className="assessment-lead">{pretest.conclusionReason === 'stopped' ? 'Pretest interrotto.' : pretest.conclusionReason === 'limit' ? `Pretest concluso dopo ${pretest.limit} risposte.` : 'Pretest concluso: per ora non ci sono altre domande utili.'} Risposte: {pretest.answered} di {pretest.limit}.</p>
       {pretest.proposal && <p className="assessment-proposal" data-testid="pretest-proposal">Proposta: {title(pretest.proposal.conceptId)}. {pretest.proposal.reason} <button type="button" className="primary" data-testid={`pretest-start-here-${pretest.proposal.conceptId}`} onClick={() => pick(pretest.proposal!.conceptId, true)}>Parti da qui<Icon name="arrowRight" /></button></p>}
       <ul className="list-rows assessment-outcomes" aria-label="Esito del pretest">{proposal.targets.map((target) => { const classification = pretest.classifications[target.id]; return <li key={target.id}>{target.statement}: <Badge tone={classification ? classificationTones[classification] : 'neutral'}>{classification ? classificationLabels[classification] : 'materiale non valutato'}</Badge></li>; })}</ul>
       <p className="muted">Puoi scegliere qualsiasi altro nodo dalla mappa o da qui:</p>

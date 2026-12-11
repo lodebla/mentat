@@ -1,5 +1,6 @@
-// LADDER at the database boundary: `administerExercise` chooses the level of a study exercise from the target's valid passes of any
-// origin (one level above the highest, up to the required level) and never serves again an item whose latest valid evidence is a pass.
+// LADDER at the database boundary: `administerExercise` chooses the level of a study exercise from the target's valid passes (one level
+// above the highest, up to the required level) and never serves again an item whose latest valid evidence is a pass. The pretest's
+// part in the ladder (a hint that starts a verified concept at level 2) is in tests/PRETEST-probe.test.ts.
 // The pool and the evaluations are written as rows (no worker, no model): the administrations are the real ones.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -48,8 +49,8 @@ async function admit(learner: Learner, targetId: string, level: 1 | 2 | 3, itemI
 type Served = { exerciseId: string; itemId: string; level: number } | { preparedLevel: number } | { conflict: string };
 
 /** A study exercise as the side panel, the offer and the Tutor ask it: the target only, never a level. */
-async function study(learner: Learner, targetId: string, extra: { assessmentRunId?: string; level?: 1 | 2 | 3 } = {}): Promise<Served> {
-  const outcome = await administerExercise(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), targetId, now: tick(), ...extra });
+async function study(learner: Learner, targetId: string): Promise<Served> {
+  const outcome = await administerExercise(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), targetId, now: tick() });
   if (outcome.kind === 'completed') {
     const exerciseId = (outcome.receipt.refs as { exerciseId: string }).exerciseId;
     const row = (await database.pool.query<{ item: { itemId: string; level: number } }>('SELECT item FROM exercise_administrations WHERE id = $1', [exerciseId])).rows[0]!;
@@ -77,16 +78,6 @@ async function grade(learner: Learner, served: Served, outcome: 'pass' | 'partia
   const target = (await database.pool.query<{ target_id: string }>('SELECT target_id FROM exercise_administrations WHERE id = $1', [served.exerciseId])).rows[0]!.target_id;
   await database.pool.query(`INSERT INTO exercise_evidences (id, exercise_id, evaluation_run_id, account_id, project_id, target_id, target_revision, outcome, criteria, detail, answered_at, engine_version, policy_version, created_at)
     VALUES ($1, $2, $3, $4, $5, $6, 1, $7, '[]'::jsonb, '{}'::jsonb, $8, 'engine', 'policy', $8)`, [randomUUID(), served.exerciseId, runId, learner.accountId, learner.projectId, target, outcome, answeredAt]);
-}
-
-/** A pretest question on `targetId`, asked at level 2 by the pretest's own flow, and its evaluation. */
-async function pretest(learner: Learner, targetId: string, outcome: 'pass' | 'fail'): Promise<Served> {
-  const runId = randomUUID();
-  await database.pool.query("INSERT INTO assessment_runs (id, project_id, kind, status, started_at) VALUES ($1, $2, 'pretest', 'running', $3)", [runId, learner.projectId, tick()]);
-  const served = await study(learner, targetId, { assessmentRunId: runId, level: 2 });
-  await grade(learner, served, outcome);
-  await database.pool.query("UPDATE assessment_runs SET status = 'concluded', concluded_at = $2, conclusion_reason = 'exhausted' WHERE id = $1", [runId, tick()]);
-  return served;
 }
 
 describe('LADDER: the code chooses the level of a study exercise; a passed item does not come back', () => {
@@ -131,30 +122,5 @@ describe('LADDER: the code chooses the level of a study exercise; a passed item 
     expect(atRequired).toMatchObject({ level: 2 });
     await grade(learner, atRequired, 'pass');
     expect(await study(learner, 't2')).toMatchObject({ level: 2 });
-  });
-
-  it('starts above a pretest pass at level 2: level 3 when required, else level 2 on a new item; the passed pretest item never returns', async () => {
-    const learner = await project();
-    await admit(learner, 't3', 2, 'pre-t3');
-    await admit(learner, 't3', 3, 'l3');
-    await admit(learner, 't2', 2, 'pre-t2');
-    await pretest(learner, 't3', 'pass');
-    expect(await pretest(learner, 't2', 'pass')).toMatchObject({ itemId: 'pre-t2', level: 2 });
-
-    expect(await study(learner, 't3')).toMatchObject({ level: 3, itemId: 'l3' });
-    // Level 2 for t2, whose only item at that level is the one the pretest passed: the interactive preparation prepares one at that level.
-    expect(await study(learner, 't2')).toEqual({ preparedLevel: 2 });
-  });
-
-  it('a pretest item answered wrongly can come back as a study exercise', async () => {
-    const learner = await project();
-    await admit(learner, 't2', 1, 'l1');
-    await admit(learner, 't2', 2, 'pre-failed');
-    await pretest(learner, 't2', 'fail');
-    // The failed pretest answer does not raise the ladder: the first study exercise is at level 1.
-    const first = await study(learner, 't2');
-    expect(first).toMatchObject({ level: 1, itemId: 'l1' });
-    await grade(learner, first, 'pass');
-    expect(await study(learner, 't2')).toMatchObject({ level: 2, itemId: 'pre-failed' });
   });
 });

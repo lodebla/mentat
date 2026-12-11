@@ -4,25 +4,28 @@ import type { ExerciseDifficultyBand, ExerciseItem } from './exercises';
 import type { Evidence, EvidenceValidityEvent } from './evidence';
 import type { MemorySnapshot } from './progress';
 
-export const PRODUCTIVE_DIFFICULTY_POLICY_VERSION = 'productive-difficulty-v3';
+export const PRODUCTIVE_DIFFICULTY_POLICY_VERSION = 'productive-difficulty-v4';
 
 export interface StudyLevelInput {
   readonly targetId: string;
   readonly targetRevision: string;
   readonly requiredLevel: 1 | 2 | 3;
-  /** The learner's evidence of any origin: study, pretest, test-out, review. */
+  /** The learner's evidence of any origin; a pretest answer never counts. */
   readonly evidence: readonly Evidence[];
   readonly validityEvents: readonly EvidenceValidityEvent[];
   readonly now: Date;
+  /** The pretest oriented the target's concept as `verified_l2`: its targets start at level 2. */
+  readonly pretestVerified: boolean;
 }
 
 /**
- * The level of the next study exercise of a target: one above the highest level with a valid pass of the current revision (level 1 with
- * none), never above the level the target requires. A non-pass never lowers it; a target passed at its required level is practised there.
+ * The level of the next study exercise of a target: one above the highest level with a valid pass of the current revision, never above
+ * the level the target requires. With no such pass it starts at level 1, or at level 2 for a concept the pretest verified; a pretest
+ * answer itself is a hint and never a pass here. A non-pass never lowers it; a target passed at its required level is practised there.
  */
 export function studyExerciseLevel(input: StudyLevelInput): 1 | 2 | 3 {
-  const top = Math.max(0, ...validEvidence(input)
-    .filter((evidence) => evidence.targetId === input.targetId && evidence.targetRevision === input.targetRevision && evidence.verdict === 'pass')
+  const top = Math.max(input.pretestVerified ? 1 : 0, ...validEvidence(input)
+    .filter((evidence) => evidence.administrationType !== 'pretest' && evidence.targetId === input.targetId && evidence.targetRevision === input.targetRevision && evidence.verdict === 'pass')
     .map((evidence) => evidence.level));
   return Math.min(top + 1, input.requiredLevel) as 1 | 2 | 3;
 }
@@ -45,6 +48,8 @@ export interface ExerciseSelectionItem {
   readonly item: ExerciseItem;
   /** Exact immutable version key matched against Evidence.poolItemVersion. */
   readonly poolItemVersion: string;
+  /** Prepared as a pretest probe: only the pretest serves it, and the pretest serves nothing else. */
+  readonly probe?: boolean;
 }
 
 export interface LearnerMessage {
@@ -85,9 +90,9 @@ export interface ExerciseSelectionInput {
   readonly targetNeedsEvidence: boolean;
   /** Preparations the caller cannot queue (the last one for the combination ended in `hold` or failed). */
   readonly blockedPreparations: { readonly interactive: boolean; readonly bands: readonly ExerciseDifficultyBand[] };
-  /** The time left in a review session, or the length of a pretest question: an item estimated longer never fits, so a review never overruns in secret. */
+  /** The time left in a review session: an item estimated longer never fits, so a review never overruns in secret. */
   readonly maxDurationSeconds?: number;
-  /** A pretest question: a target with no valid trial starts from the easy band instead of the intermediate one. */
+  /** A pretest question: only probes are candidates, and a target with no valid trial starts from the easy band instead of the intermediate one. */
   readonly pretest?: boolean;
 }
 
@@ -359,13 +364,14 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
 
   // A passed item does not come back, whatever administered it; a review may ask it again: a spaced recall of the same item is legitimate.
   const passed = input.source === 'review' ? new Set<string>() : passedItemIds(input);
-  let candidates = input.items.filter(({ item }) =>
+  let candidates = input.items.filter(({ item, probe }) =>
     item.knowledgeTarget === input.targetId &&
     String(item.targetRevision) === input.targetRevision &&
     item.level === input.level &&
     item.status === 'validated' &&
     item.itemId !== input.lastExercise?.itemId &&
     !passed.has(item.itemId) &&
+    (probe === true) === (input.pretest === true) &&
     (input.maxDurationSeconds === undefined || item.estimatedDurationSeconds <= input.maxDurationSeconds),
   );
 

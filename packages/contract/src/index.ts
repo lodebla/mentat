@@ -1474,7 +1474,8 @@ export const PretestViewSchema = Type.Object({
   }, { additionalProperties: false }),
   choice: Type.Union([Type.Literal('start'), Type.Literal('skip'), Type.Null()]),
   runId: Type.Union([UuidSchema, Type.Null()]),
-  limit: Type.Literal(15),
+  /** The real maximum of questions on this roadmap: one per concept with targets, never above 15. */
+  limit: Type.Integer({ minimum: 0, maximum: 15 }),
   answered: Type.Integer({ minimum: 0 }),
   currentExerciseId: Type.Union([UuidSchema, Type.Null()]),
   currentTargetId: Type.Union([Type.String(), Type.Null()]),

@@ -248,12 +248,33 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
   return orientations;
 }
 
-/** A pretest question is short: an item estimated longer is never selected, and a preparation for the pretest asks for one that fits. */
-export const PRETEST_MAX_DURATION_SECONDS = 120;
+/** A probe is answered in one or two sentences: the preparation asks for an item estimated within this, and refuses a longer one. */
+export const PRETEST_MAX_DURATION_SECONDS = 45;
+
+/** The most questions a pretest ever asks, whatever the size of the roadmap. */
+const PRETEST_QUESTION_CAP = 15;
+
+/**
+ * The one target a pretest asks of a concept (its probe): the one with the highest required level, the last in roadmap order among
+ * equals. `null` for a concept without targets, which is never asked.
+ */
+export function pretestProbeTarget<Target extends RoadmapTarget>(roadmap: { readonly targets: readonly Target[] }, conceptId: string): Target | null {
+  let probe: Target | null = null;
+  for (const target of roadmap.targets) {
+    if (target.conceptId === conceptId && (!probe || target.requiredLevel >= probe.requiredLevel)) probe = target;
+  }
+  return probe;
+}
+
+/** The real maximum of a pretest on this roadmap: one question per concept with targets, never above the cap. */
+export function pretestQuestionLimit(roadmap: RoadmapStructure): number {
+  const asked = new Set(roadmap.targets.map(({ conceptId }) => conceptId));
+  return Math.min(PRETEST_QUESTION_CAP, roadmap.concepts.filter(({ id }) => asked.has(id)).length);
+}
 
 /**
  * The next concept of a pretest: start from the foundations and climb only on correct answers. Candidates are the unoriented
- * concepts whose direct prerequisites were all passed in this run (every target answered `pass`); roots always qualify. The
+ * concepts whose direct prerequisites were all passed in this run (their probe answered `pass`); roots always qualify. The
  * candidate with the fewest transitive ancestors comes first, then the earliest in roadmap order. `null` when none qualifies.
  */
 export function selectPretestConcept(
@@ -267,9 +288,9 @@ export function selectPretestConcept(
   const ancestorsByConcept = transitiveAncestorsByConcept(roadmap, conceptsById);
   // A concept without targets cannot be answered: it counts as passed when its own prerequisites are (the graph is acyclic).
   const passed = (conceptId: string): boolean => {
-    const targets = roadmap.targets.filter((target) => target.conceptId === conceptId);
-    if (targets.length === 0) return (conceptsById.get(conceptId)?.prerequisiteIds ?? []).every(passed);
-    return targets.every((target) => passedTargets.has(target.id));
+    const probe = pretestProbeTarget(roadmap, conceptId);
+    if (!probe) return (conceptsById.get(conceptId)?.prerequisiteIds ?? []).every(passed);
+    return passedTargets.has(probe.id);
   };
 
   let selectedId: string | null = null;

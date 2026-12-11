@@ -37,11 +37,12 @@ const chain = {
     { id: 'tc', conceptId: 'c', revision: '1', statement: 'Applicare una finestra', requiredLevel: 3 },
   ],
 };
-// Three independent nodes with six targets each: eighteen targets, more than the fifteen-answer limit.
+// Seventeen independent nodes with two targets each: more nodes than the fifteen-question limit. The probe of each node is its L3 target.
+const wideIds = Array.from({ length: 17 }, (_, index) => `n${index + 1}`);
 const wide = {
-  concepts: ['n1', 'n2', 'n3'].map((id) => ({ id, title: `Nodo ${id}`, estimatedMinutes: 30, prerequisiteIds: [] })),
-  targets: ['n1', 'n2', 'n3'].flatMap((conceptId) => [1, 2, 3, 4, 5, 6].map((index) => ({
-    id: `${conceptId}-t${index}`, conceptId, revision: '1', statement: `Obiettivo ${index} di ${conceptId}`, requiredLevel: 2,
+  concepts: wideIds.map((id) => ({ id, title: `Nodo ${id}`, estimatedMinutes: 30, prerequisiteIds: [] })),
+  targets: wideIds.flatMap((conceptId) => [2, 3].map((requiredLevel) => ({
+    id: `${conceptId}-l${requiredLevel}`, conceptId, revision: '1', statement: `Obiettivo L${requiredLevel} di ${conceptId}`, requiredLevel,
   }))),
 };
 const single = {
@@ -64,18 +65,20 @@ let openL2 = false;
 let generated = 0;
 let reviewerSteps: ('server_error' | 'invalid_quote')[] = [];
 // Interleavings with the pool preparations queued at unlock: hold or fail the first draft for one target and level. `short`: only a draft
-// asked within a duration limit (the pretest's own preparation, true) or only one without it (false).
+// asked within a duration limit (the pretest's own probe, true) or only one without it (false).
 let draftHook: { targetId: string; level: number; mode: 'hold' | 'fail'; short?: boolean; seen: () => void; release: Promise<void> } | null = null;
 // The Tutor answers with an explanation on node a. A turn answering this learner message first tries a valid `exercise` (which the
 // explain-again mode must refuse), then explains once the refusal comes back: selected by request content, not by arrival order.
 const explainAgainRequest = 'Spiegami di nuovo questo: Applicare una finestra';
 const explainAgainRefusal = 'dopo due prove non riuscite: rispondi soltanto';
 let explainAgainCalls = 0;
+// The open answer the reviewer accepts.
+const rightAnswer = 'Tengo tutte le righe della tabella a sinistra';
 
-// The generator honours the requested band and duration: a pretest preparation (maxDurationSeconds) gets a short question, any other one a
-// long item, so a pretest never takes a pool item and always asks a question prepared within its limit.
-const itemFor = (targetId: string, level: number, sequence: number, request: { difficultyBand?: string; maxDurationSeconds?: number } = {}) => ({
-  ...(level === 3 || openL2
+// The generator honours the requested band and duration: a pretest probe (it comes with its concept) gets a short open question, any other
+// preparation a long item, so a pretest always asks a question prepared as a probe within its limit.
+const itemFor = (targetId: string, level: number, sequence: number, request: { difficultyBand?: string; maxDurationSeconds?: number; concept?: object } = {}) => ({
+  ...(level === 3 || openL2 || request.concept
     ? { itemId: `r09-${targetId}-l${level}-${sequence}`, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: level === 3 ? 'none' : 'recall',
         level, type: 'open_short', prompt: `Spiega il caso ${sequence}.`, referenceAnswer: 'Conserva le righe della tabella sinistra.',
         evaluation: { criteria: [{ id: 'c1', text: 'Conserva le righe di sinistra', ...(level === 3 ? {} : { measurement: 'recall' }) }, { id: 'c2', text: 'Gestisce le righe senza corrispondenza', ...(level === 3 ? {} : { measurement: 'recall' }) }] },
@@ -116,7 +119,9 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
         const name = input.model === 'tutor' ? tutorAction : input.tools[0]!.function.name;
         const content = input.messages.findLast((message) => message.role === 'user')!.content;
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; difficultyBand?: string; maxDurationSeconds?: number; draft?: object } : {};
+          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; difficultyBand?: string; maxDurationSeconds?: number; concept?: object; draft?: object } : {};
+        // An open answer passes when the learner wrote the right answer (`rightAnswer`), with quotes taken from it.
+        const right = name === 'submit_verdict' && (typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')).includes(rightAnswer);
         const step = name === 'submit_verdict' ? reviewerSteps.shift() : undefined;
         if (step === 'server_error') { response.writeHead(500, { 'content-type': 'application/json' }); response.end(JSON.stringify({ error: { message: step } })); return; }
         let output: unknown;
@@ -138,6 +143,7 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else if (name === 'submit_verdict') output = step === 'invalid_quote'
           ? { criteria: [{ id: 'c1', met: true, quote: 'parole assenti dalla risposta' }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] }
+          : right ? { criteria: [{ id: 'c1', met: true, quote: rightAnswer }, { id: 'c2', met: true, quote: rightAnswer }], misconceptions: [], flags: [] }
           : { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         respond(output);
@@ -202,7 +208,7 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
   async function answer(projectId: string, exercise: ExerciseView, correct: boolean): Promise<{ phase: ExerciseView['phase']; evidence?: { evidenceId: string; outcome: string } }> {
     const response = exercise.item?.type === 'completion'
       ? { type: 'completion' as const, answers: [{ spaceId: 's1', value: correct ? 'LEFT JOIN' : 'INNER JOIN' }] }
-      : { type: 'open_short' as const, text: 'Non conserva nulla.' };
+      : { type: 'open_short' as const, text: correct ? `${rightAnswer}.` : 'Non conserva nulla.' };
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: { kind: 'answer', response } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
     const view = await eventually(() => client.getExercise(projectId, exercise.exerciseId), (value) => value.phase === 'evaluated' || value.phase === 'error', 'Answer was not evaluated.');
@@ -231,7 +237,8 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
       await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
       const question = await openQuestion(projectId, 'pretest');
       expect(question).toMatchObject({ targetId: 'ta', sessionId: null, item: { level: 2 } });
-      expect(question.item!.estimatedDurationSeconds).toBeLessThanOrEqual(120);
+      expect(question.item).toMatchObject({ type: 'open_short' });
+      expect(question.item!.estimatedDurationSeconds).toBeLessThanOrEqual(45);
 
       // The held preparation still serves the flow that asked for it.
       released.resolve();
@@ -270,8 +277,10 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     // a first: the root, the foundation of the path; a short question.
     const first = await openQuestion(projectId, 'pretest');
     expect(first).toMatchObject({ targetId: 'ta', targetRevision: '1', sessionId: null, item: { level: 2 } });
-    expect(first.item!.estimatedDurationSeconds).toBeLessThanOrEqual(120);
-    expect((await client.getProject(projectId)).pretest).toMatchObject({ status: 'running', answered: 0, limit: 15 });
+    expect(first.item).toMatchObject({ type: 'open_short' });
+    expect(first.item!.estimatedDurationSeconds).toBeLessThanOrEqual(45);
+    // One question per node with targets: three at most.
+    expect((await client.getProject(projectId)).pretest).toMatchObject({ status: 'running', answered: 0, limit: 3 });
     const firstEvaluated = await answer(projectId, first, true);
     expect(firstEvaluated.evidence?.outcome).toBe('pass');
     const afterPass = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.answered === 1 && snapshot.pretest.classifications.ta === 'verified_l2', 'Direct classification missing.');
@@ -293,24 +302,26 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     expect(third).toMatchObject({ targetId: 'tc', item: { level: 2 } });
     expect((await answer(projectId, third, true)).evidence?.outcome).toBe('pass');
 
-    // No node left: the pretest ends by itself and proposes a node with a reason: a and b passed, c is the first not learned yet.
+    // No node left: the pretest ends by itself and proposes a node with a reason. Every node was verified but none is learned (a hint, not a
+    // proof): the proposal is the first node to consolidate, a.
     // Its last question stays shown, so the learner still reads that outcome.
     const concluded = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'concluded', 'Pretest did not conclude.');
     expect(concluded.pretest).toMatchObject({ conclusionReason: 'exhausted', answered: 3, currentExerciseId: third.exerciseId, classifications: { ta: 'verified_l2', tb: 'verified_l2', tc: 'verified_l2' } });
-    expect(targetProgress(concluded, 'tc')).not.toBe('learned');
-    expect(concluded.pretest!.proposal).toMatchObject({ conceptId: 'c' });
-    expect(concluded.pretest!.proposal!.reason).toContain('Finestre');
+    // A pretest pass is a hint, never a proof: not even ta, required at L2 and passed at L2, is learned.
+    for (const targetId of ['ta', 'tb', 'tc']) expect(targetProgress(concluded, targetId)).not.toBe('learned');
+    expect(concluded.pretest!.proposal).toMatchObject({ conceptId: 'a' });
+    expect(concluded.pretest!.proposal!.reason).toContain('Join');
 
     // Choosing another node is not a mistake: it is recorded as the effective choice, without new blocks.
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: concluded.focus.activationVersion, nodeId: 'b', access: 'learner_request' });
     const chosen = await client.getProject(projectId);
-    expect(chosen.pretest).toMatchObject({ selectedConceptId: 'b', proposal: { conceptId: 'c' } });
+    expect(chosen.pretest).toMatchObject({ selectedConceptId: 'b', proposal: { conceptId: 'a' } });
     expect(chosen.focus.activeSessionId).not.toBeNull();
 
     const history = await client.getProjectEventHistory(projectId, undefined, 100);
     const pretestEvents = history.events.filter((event) => event.type.startsWith('pretest_'));
     expect(pretestEvents.map((event) => event.type)).toEqual(['pretest_offered', 'pretest_started', 'pretest_question_requested', 'pretest_question_requested', 'pretest_concluded']);
-    expect(pretestEvents.at(-1)!.data).toMatchObject({ choice: 'start', conclusionReason: 'exhausted', proposal: { conceptId: 'c' } });
+    expect(pretestEvents.at(-1)!.data).toMatchObject({ choice: 'start', conclusionReason: 'exhausted', proposal: { conceptId: 'a' } });
 
     // The menu can start a new pretest later.
     await expect(client.stopPretest(projectId, { commandId: newCommandId() })).rejects.toThrow();
@@ -363,11 +374,12 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     expect(stopped.focus.activeSessionId).toBeNull();
   }, 180_000);
 
-  // The limit (15, a constant of the web command) has no engine-level test: only this run proves it. A run holds one open question at a
-  // time, so the fifteen answers are sequential by design.
-  it('stops at fifteen answers even in the middle of a node, without touching the targets never asked', async () => {
+  // The cap (15) has no other end-to-end test: only this run proves it. A run holds one open question at a time, so the fifteen answers
+  // are sequential by design.
+  it('stops at fifteen answers when the roadmap has more nodes, one question per node, without touching the nodes never asked', async () => {
     const projectId = await approvedProject('Pretest al limite', wide);
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
+    expect((await client.getProject(projectId)).pretest?.limit).toBe(15);
     await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
     const asked: string[] = [];
     for (let index = 0; index < 15; index++) {
@@ -380,10 +392,9 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     const concluded = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'concluded', 'Limit did not conclude.');
     expect(concluded.pretest).toMatchObject({ conclusionReason: 'limit', answered: 15 });
     const administered = concluded.exercises!.map((exercise) => exercise.targetId);
-    expect(administered).toHaveLength(15);
-    // Mid-node: half of n3 was asked, the rest has no answer and no classification.
-    expect(administered.filter((targetId) => targetId.startsWith('n3-'))).toEqual(['n3-t1', 'n3-t2', 'n3-t3']);
-    for (const targetId of ['n3-t4', 'n3-t5', 'n3-t6']) expect(concluded.pretest!.classifications[targetId]).not.toBe('verified_l2');
+    // Each node once, on its probe (the L3 target); the sixteenth and seventeenth nodes have no answer and no classification.
+    expect([...administered].sort()).toEqual(wideIds.slice(0, 15).map((id) => `${id}-l3`).sort());
+    for (const targetId of ['n16-l2', 'n16-l3', 'n17-l2', 'n17-l3']) expect(concluded.pretest!.classifications[targetId]).not.toBe('verified_l2');
     await expect(client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' })).rejects.toThrow();
   }, 300_000);
 

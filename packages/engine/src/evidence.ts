@@ -9,7 +9,8 @@ export type EvidenceVerdict =
   | 'off_topic'
   | 'technical_failure';
 
-export type EvidenceAdministrationType = 'exercise' | 'deferred_review';
+/** `pretest`: the answer to a pretest probe, a hint that never makes a target learned nor raises its study level. */
+export type EvidenceAdministrationType = 'exercise' | 'deferred_review' | 'pretest';
 export type PerceivedDifficulty = 'easy' | 'effortful' | 'very_hard' | null;
 
 export interface Evidence {

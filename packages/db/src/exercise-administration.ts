@@ -1,9 +1,9 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { calculateEloPrediction, PRETEST_MAX_DURATION_SECONDS, recordSelection, recordSelectionBlock, selectProductiveExercise, studyExerciseLevel, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
+import { calculateEloPrediction, recordSelection, recordSelectionBlock, selectProductiveExercise, studyExerciseLevel, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { readCurrentEloState } from './elo-state';
-import { calculateProjectLearning, readEvidenceValidityEvents, readProjectEvidence, readTargetMemory } from './learning-progress';
+import { calculateProjectLearning, readEvidenceValidityEvents, readPretestOrientations, readProjectEvidence, readTargetMemory } from './learning-progress';
 import { blockedPreparations, requestExercisePreparation } from './exercise-preparations';
 
 function shuffled<T>(values: readonly T[]): T[] {
@@ -46,17 +46,24 @@ export async function readLastExercise(client: CommandScope['client'] | Pool, pr
   return previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: Number(previous.rows[0].seq ?? 0) } : null;
 }
 
+/** The concepts the pretest oriented as `verified_l2`: the ladder starts their targets at level 2. */
+async function readPretestVerifiedConcepts(client: Pool | PoolClient, projectId: string, now: Date): Promise<Set<string>> {
+  const orientations = await readPretestOrientations(client, projectId, now);
+  return new Set(orientations.filter(({ origin, status }) => origin === 'direct' && status === 'verified_l2').map(({ conceptId }) => conceptId));
+}
+
 /** The level the next study exercise of each target of the approved roadmap is asked at, as `administerExercise` chooses it. */
 export async function readStudyLevels(client: Pool | PoolClient, projectId: string, now: Date): Promise<Record<string, 1 | 2 | 3>> {
-  const roadmap = await client.query<{ proposal: { targets: { id: string; revision: string; requiredLevel: 1 | 2 | 3 }[] } }>(
+  const roadmap = await client.query<{ proposal: { targets: { id: string; revision: string; conceptId: string; requiredLevel: 1 | 2 | 3 }[] } }>(
     `SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId],
   );
   const targets = roadmap.rows[0]?.proposal.targets ?? [];
   if (targets.length === 0) return {};
   const evidence = await readProjectEvidence(client, projectId);
   const validityEvents = await readEvidenceValidityEvents(client, projectId);
+  const verified = await readPretestVerifiedConcepts(client, projectId, now);
   return Object.fromEntries(targets.map((target) => [target.id,
-    studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence, validityEvents, now })]));
+    studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence, validityEvents, now, pretestVerified: verified.has(target.conceptId) })]));
 }
 
 type ContinuationIntent = Pick<AdministrationInput, 'assessmentRunId' | 'testOut' | 'learnerRequest'>;
@@ -127,10 +134,11 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     const validityEvents = await readEvidenceValidityEvents(client, input.projectId);
     // The code chooses the level of a study exercise (side panel, offer, the Tutor's action): one step above the highest valid pass.
     const level = input.testOut ? target.requiredLevel
-      : input.level ?? studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence, validityEvents, now: input.now });
+      : input.level ?? studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence, validityEvents, now: input.now,
+        pretestVerified: (await readPretestVerifiedConcepts(client, input.projectId, input.now)).has(target.conceptId) });
     // A retired item stays in the list as retired (its version may be referenced by evidence) and is never a candidate.
-    const poolItems = await client.query<{ final_item: ExerciseItem; retired: boolean }>(
-      `SELECT p.final_item, EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id) AS retired
+    const poolItems = await client.query<{ final_item: ExerciseItem; retired: boolean; probe: boolean }>(
+      `SELECT p.final_item, EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id) AS retired, p.purpose = 'pretest_probe' AS probe
        FROM exercise_preparations p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL`, [input.projectId],
     );
     const lastExercise = await readLastExercise(client, input.projectId);
@@ -145,16 +153,15 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     const learning = await calculateProjectLearning(client, input.projectId, input.now);
     const progress = learning?.projections.targets.find((entry) => entry.targetId === target.id);
     const reviewDue = memory?.status === 'scheduled' && Date.parse(memory.dueAt) <= input.now.getTime();
-    // A pretest question (a run that is not a test-out) starts easy and short; it may wait for a preparation that fits, unlike a review.
+    // A pretest question (a run that is not a test-out) is a probe, starting easy; it may wait for its preparation, unlike a review.
     const pretest = input.assessmentRunId !== undefined && !input.testOut;
-    const maxDurationSeconds = input.review ? input.review.maxDurationSeconds : pretest ? PRETEST_MAX_DURATION_SECONDS : undefined;
     const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.review ? 'review' : input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
-      ...(maxDurationSeconds === undefined ? {} : { maxDurationSeconds }), ...(pretest ? { pretest } : {}),
-      items: poolItems.rows.map(({ final_item, retired }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version) })), evidence, validityEvents, learnerMessages, learnerRequest: input.learnerRequest ?? null,
+      ...(input.review ? { maxDurationSeconds: input.review.maxDurationSeconds } : {}), ...(pretest ? { pretest } : {}),
+      items: poolItems.rows.map(({ final_item, retired, probe }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version), ...(probe ? { probe } : {}) })), evidence, validityEvents, learnerMessages, learnerRequest: input.learnerRequest ?? null,
       lastExercise, seenItemIds: seen.rows.map((row) => row.item_id), helpSinceEvidence: await readHelpSinceEvidence(client, input.projectId, target, evidence), memory, eloRating: ratingState?.rating ?? null,
       targetNeedsEvidence: !progress || progress.progress !== 'learned' || progress.needsVerification || reviewDue,
-      blockedPreparations: await blockedPreparations(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level }) });
-    return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision, preparationMaxDurationSeconds: pretest ? PRETEST_MAX_DURATION_SECONDS : undefined };
+      blockedPreparations: await blockedPreparations(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level, probe: pretest }) });
+    return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision, probe: pretest };
 }
 
 /**
@@ -190,14 +197,14 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     const causedBy = input.causedBy === undefined ? input.commandId : input.causedBy;
     const decided = await decideAdministration(scope.client, input);
     if (decided.conflict) return decided.conflict;
-    const { roadmapVersion, target, sessionId, level, ratingState, decision, preparationMaxDurationSeconds } = decided;
+    const { roadmapVersion, target, sessionId, level, ratingState, decision, probe } = decided;
     // A review never waits for a preparation: without a ready item that fits, the planned item is left undone.
     if (input.review && decision.status !== 'selected') {
       return { kind: 'conflict', conflictType: 'exercise_unavailable', factId: input.projectId, message: 'Nessun esercizio pronto entra nel tempo rimasto del ripasso.' };
     }
     let preparationWorkId: string | null = null;
     if (decision.status !== 'blocked' && decision.preparation && !input.preparationCompleted) {
-      preparationWorkId = await requestExercisePreparation(scope.client, { ...input, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, maxDurationSeconds: preparationMaxDurationSeconds });
+      preparationWorkId = await requestExercisePreparation(scope.client, { ...input, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, probe });
       if (preparationWorkId) {
         // The shared preparation keeps one continuation. Another running flow already owns it with another intent (an ordinary request, a
         // test-out, a learner's quoted request, another assessment run): accepting here would never deliver what this flow asked for.

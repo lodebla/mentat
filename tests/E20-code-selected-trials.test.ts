@@ -66,6 +66,14 @@ const levelItem = (targetId: string, level: number, sequence: number) => level =
         options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }, { id: 'o3', text: 'CROSS JOIN', correct: false }],
         estimatedDurationSeconds: 30, version: 1, status: 'draft' };
 
+/** A pretest probe: one short open question at level 2. */
+const probeItem = (targetId: string, sequence: number) => ({
+  itemId: `e20-${targetId}-probe-${sequence}`, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'recall', level: 2,
+  type: 'open_short', prompt: `Che cosa succede alle righe senza corrispondenza? (${sequence})`, referenceAnswer: 'Restano, con NULL a destra.',
+  evaluation: { criteria: [{ id: 'c1', text: 'Dice che restano', measurement: 'recall' }, { id: 'c2', text: 'Nomina i NULL', measurement: 'recall' }] },
+  estimatedDurationSeconds: 40, version: 1, status: 'draft',
+});
+
 async function allEvents(projectId: string): Promise<ProjectEvent[]> {
   const events: ProjectEvent[] = [];
   for (let before: number | undefined; ;) {
@@ -176,7 +184,7 @@ describe('E20: trials chosen by the code after two non-pass outcomes', () => {
         let name = input.tools[0]!.function.name;
         const content = input.messages.findLast((message) => message.role === 'user')?.content;
         const text = typeof content === 'string' ? content : content?.map((part) => part.text ?? '').join('') ?? '';
-        const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision' ? JSON.parse(text) as { targetId?: string; level?: number; difficultyBand?: string; maxDurationSeconds?: number; draft?: object } : {};
+        const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision' ? JSON.parse(text) as { targetId?: string; level?: number; difficultyBand?: string; maxDurationSeconds?: number; concept?: object; draft?: object } : {};
         const reply = (output: unknown) => {
           response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
           response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
@@ -199,8 +207,9 @@ describe('E20: trials chosen by the code after two non-pass outcomes', () => {
         reply(name === 'propose_roadmap'
           ? { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets, performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] }
           : name === 'submit_exercise_draft'
-            // A pretest preparation (maxDurationSeconds) gets the band it asks (easy); its items are short already.
-            ? { item: { ...(levelAwareItems || targetId === 'ta' || targetId === 'tb' ? levelItem(targetId, preparation.level ?? 2, ++generated) : trialItem(targetId, ++generated)), ...(preparation.maxDurationSeconds && preparation.difficultyBand ? { difficultyBand: preparation.difficultyBand } : {}) } }
+            // A pretest probe (it comes with its concept) is a short open question in the band it asks (easy).
+            ? { item: preparation.concept ? { ...probeItem(targetId, ++generated), difficultyBand: preparation.difficultyBand ?? 'easy' }
+              : levelAwareItems || targetId === 'ta' || targetId === 'tb' ? levelItem(targetId, preparation.level ?? 2, ++generated) : trialItem(targetId, ++generated) }
           : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
           : name === 'submit_verdict' ? { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] }
           : { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft });

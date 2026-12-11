@@ -636,8 +636,10 @@ export function calculateLearningState(input: LearningInput): LearningResult {
       if (unaidedAttempt) accessAttemptEvidenceIdByTarget.set(target.id, unaidedAttempt.id);
     }
 
+    // A pretest answer is a hint, never a proof: it orients the concept and never makes a target learned.
     const qualifyingEvidence = targetEvidence.filter(
       (evidence) =>
+        evidence.administrationType !== 'pretest' &&
         evidence.verdict === 'pass' &&
         validityById.get(evidence.id) === 'active' &&
         !evidence.afterClarification &&

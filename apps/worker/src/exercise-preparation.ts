@@ -25,23 +25,28 @@ const LEVEL_FORMATS_PROMPT = ' The level fixes the item type and memoryMeasureme
 /** What the generator is asked for its draft and its decision (also the T24 verification). */
 export const DRAFT_PROMPT = `Create a self-contained exercise. Include all material needed to answer, but do not reveal the solution or private criteria in learner-facing text or materials. Use the supplied itemId, preserve target, revision, level and requested difficultyBand, set status to draft, and provide a positive estimated duration.${LEVEL_FORMATS_PROMPT}`;
 export const DECISION_PROMPT = `Decide once: keep, revise or hold. Explain your decision. Preserve target, revision and level. Do not turn recall into recognition or disclose the answer in the question. If a substantial problem remains unresolved, choose hold. A revised item keeps the type rules of its level.${LEVEL_FORMATS_PROMPT}`;
-/** Added to the draft and decision prompts of a preparation with a duration limit (a pretest question). */
-export const SHORT_QUESTION_PROMPT = ' maxDurationSeconds is given: write one short question answerable within that time, with no numbered or multiple parts, and keep estimatedDurationSeconds within it.';
+/**
+ * Added to the draft and decision prompts of a pretest probe: one short experience question on the concept, which comes with the
+ * request (its title and all its targets).
+ */
+const PROBE_PROMPT = ' This is a pretest probe: concept is the node it belongs to, with its title and all its targets. Write one short open question (type open_short, level 2) on the requested target whose answer takes one or two sentences and that only practice with the concept lets one answer: a concrete consequence, a typical mistake, or a choice with its reason. Never a definition, no calculation in several steps, no numbered or multiple parts. Keep estimatedDurationSeconds within maxDurationSeconds.';
 
-/** A draft is for the requested target, revision, level and band, within the requested duration, and still a draft. */
-export function draftMatchesRequest(item: ExerciseItem, request: { targetId: string; targetRevision: string; level: number; difficultyBand: string | null; maxDurationSeconds?: number | null }): boolean {
+/** A draft is for the requested target, revision, level and band, within the requested duration, an open short question for a probe, and still a draft. */
+export function draftMatchesRequest(item: ExerciseItem, request: { targetId: string; targetRevision: string; level: number; difficultyBand: string | null; maxDurationSeconds?: number | null; probe?: boolean }): boolean {
   return item.knowledgeTarget === request.targetId && String(item.targetRevision) === request.targetRevision && item.level === request.level && item.status === 'draft'
     && (!request.difficultyBand || item.difficultyBand === request.difficultyBand)
-    && (!request.maxDurationSeconds || item.estimatedDurationSeconds <= request.maxDurationSeconds);
+    && (!request.maxDurationSeconds || item.estimatedDurationSeconds <= request.maxDurationSeconds)
+    && (!request.probe || item.type === 'open_short');
 }
 
-/** The decided item keeps the draft's identity, target, level and band, stays within the requested duration, and never turns recall into recognition. */
-export function finalMatchesDraft(finalItem: ExerciseItem, initialItem: ExerciseItem, difficultyBand: string | null, maxDurationSeconds: number | null = null): boolean {
+/** The decided item keeps the draft's identity, target, level and band, stays within the requested duration, stays an open short question for a probe, and never turns recall into recognition. */
+export function finalMatchesDraft(finalItem: ExerciseItem, initialItem: ExerciseItem, difficultyBand: string | null, maxDurationSeconds: number | null = null, probe = false): boolean {
   return finalItem.knowledgeTarget === initialItem.knowledgeTarget && String(finalItem.targetRevision) === String(initialItem.targetRevision) && finalItem.level === initialItem.level && finalItem.itemId === initialItem.itemId
     && (!difficultyBand || finalItem.difficultyBand === difficultyBand) && (!maxDurationSeconds || finalItem.estimatedDurationSeconds <= maxDurationSeconds)
+    && (!probe || finalItem.type === 'open_short')
     && !(initialItem.memoryMeasurement === 'recall' && finalItem.memoryMeasurement !== 'recall');
 }
-interface Work { id: string; account_id: string; project_id: string; command_id: string; target_id: string; target_revision: string; target_statement: string; level: number; roadmap_version: number; difficulty_band: string | null; max_duration_seconds: number | null; unlock_ordinal: number | null; replaces_item_id: string | null; generator_config_id: string | null; solver_config_id: string | null }
+interface Work { id: string; account_id: string; project_id: string; command_id: string; target_id: string; target_revision: string; target_statement: string; level: number; roadmap_version: number; difficulty_band: string | null; max_duration_seconds: number | null; purpose: 'study' | 'pretest_probe'; unlock_ordinal: number | null; replaces_item_id: string | null; generator_config_id: string | null; solver_config_id: string | null }
 interface Attempt { id: string; attempt_number: number; status: string; raw_output: unknown }
 
 function argumentsOf(message: unknown, name: string): unknown {
@@ -169,7 +174,7 @@ export function unsuitableRoleFailure(
 
 export async function processExercisePreparation(database: DatabaseConnection, vault: WorkerCredentialVault, now: () => Date, workId: string): Promise<void> {
   const token = randomUUID();
-  const claimed = await database.pool.query<Work>(`UPDATE work_items w SET status = 'running', lease_token = $2, started_at = COALESCE(started_at, $3), attempt_count = attempt_count + 1 FROM exercise_preparations p, accounts a WHERE w.id = $1 AND p.work_id = w.id AND a.id = w.account_id AND a.deactivated_at IS NULL AND w.status = 'accepted' AND p.status = 'pending' RETURNING w.id, w.account_id, w.project_id, w.command_id, p.target_id, p.target_revision, p.target_statement, p.level, p.roadmap_version, p.difficulty_band, p.max_duration_seconds, p.unlock_ordinal, p.replaces_item_id, p.generator_config_id, p.solver_config_id`, [workId, token, now()]);
+  const claimed = await database.pool.query<Work>(`UPDATE work_items w SET status = 'running', lease_token = $2, started_at = COALESCE(started_at, $3), attempt_count = attempt_count + 1 FROM exercise_preparations p, accounts a WHERE w.id = $1 AND p.work_id = w.id AND a.id = w.account_id AND a.deactivated_at IS NULL AND w.status = 'accepted' AND p.status = 'pending' RETURNING w.id, w.account_id, w.project_id, w.command_id, p.target_id, p.target_revision, p.target_statement, p.level, p.roadmap_version, p.difficulty_band, p.max_duration_seconds, p.purpose, p.unlock_ordinal, p.replaces_item_id, p.generator_config_id, p.solver_config_id`, [workId, token, now()]);
   const work = claimed.rows[0];
   if (!work) return;
   await database.pool.query(`UPDATE provider_attempts SET status = 'uncertain', attempt_class = 'uncertain', completed_at = $2, cost_provenance = 'unknown' WHERE exercise_preparation_work_id = $1 AND status = 'sending'`, [workId, now()]);
@@ -261,16 +266,21 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         repositoryReads.push(await accept({ name, args, result }, id));
       }
     };
-    // A pretest preparation asks for one short question: the limit travels with the request and with the decision, and both checks refuse an item estimated longer.
+    // The duration limit travels with the request and with the decision, and both checks refuse an item estimated longer.
     const limit = work.max_duration_seconds ? { maxDurationSeconds: work.max_duration_seconds } : {};
-    const shortPrompt = work.max_duration_seconds ? SHORT_QUESTION_PROMPT : '';
-    const drafted = await invoke(generator, draftTool, { targetId: work.target_id, targetRevision: work.target_revision, statement: work.target_statement, level: work.level, itemId: workId, ...(work.difficulty_band ? { difficultyBand: work.difficulty_band } : {}), ...limit, ...context }, DRAFT_PROMPT + shortPrompt +
+    // A pretest probe is written for the whole concept: the generator reads its title and all its targets.
+    const probe = work.purpose === 'pretest_probe';
+    const conceptId = roadmap?.targets.find((target) => target.id === work.target_id)?.conceptId;
+    const concept = probe && roadmap ? { concept: { title: roadmap.concepts.find((entry) => entry.id === conceptId)?.title ?? '',
+      targets: roadmap.targets.filter((target) => target.conceptId === conceptId).map(({ id, statement, requiredLevel }) => ({ id, statement, requiredLevel })) } } : {};
+    const probePrompt = probe ? PROBE_PROMPT : '';
+    const drafted = await invoke(generator, draftTool, { targetId: work.target_id, targetRevision: work.target_revision, statement: work.target_statement, level: work.level, itemId: workId, ...(work.difficulty_band ? { difficultyBand: work.difficulty_band } : {}), ...limit, ...concept, ...context }, DRAFT_PROMPT + probePrompt +
       (hasRepository ? ' This project studies a repository: cite the lines the question needs with codeRefs (path, startLine, endLine) and the code embeds them from the copy; never quote code yourself. A «Where does it happen?» exercise is a multiple_choice whose every option names a file, folder or function with its codeRef.' : '') + ARTIFACTS_PROMPT + contextPrompt, true);
     const draftOutput = drafted.output;
     const draft = draftOutput && typeof draftOutput === 'object' && 'item' in draftOutput ? draftOutput.item : null;
     const located = Value.Check(ExerciseItemSchema, draft) ? await locateAndRender(draft, repository) : null;
     const initial = located ? validateExerciseItem(located.item, { repositoryReferences: located.references }) : validateExerciseItem(draft);
-    const draftValid = initial.valid && (located?.artifactFailures.length ?? 0) === 0 && draftMatchesRequest(initial.item, { targetId: work.target_id, targetRevision: work.target_revision, level: work.level, difficultyBand: work.difficulty_band, maxDurationSeconds: work.max_duration_seconds });
+    const draftValid = initial.valid && (located?.artifactFailures.length ?? 0) === 0 && draftMatchesRequest(initial.item, { targetId: work.target_id, targetRevision: work.target_revision, level: work.level, difficultyBand: work.difficulty_band, maxDurationSeconds: work.max_duration_seconds, probe });
     await database.pool.query('UPDATE exercise_preparations SET draft = $2::jsonb, initial_checks = $3::jsonb WHERE work_id = $1', [workId, JSON.stringify(draft), JSON.stringify({ ...initial, ...(located?.artifactFailures.length ? { artifactFailures: located.artifactFailures } : {}), matchesRequest: draftValid })]);
     await database.pool.query('UPDATE provider_attempts SET validation = $3 WHERE exercise_preparation_work_id = $1 AND attempt_number = $2 AND status = $4', [workId, drafted.number, draftValid ? 'accepted' : 'refused', 'received']);
     if (!initial.valid || !draftValid) throw new Error('invalid_draft');
@@ -284,7 +294,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     const feedbackValid = Value.Check(SolverFeedbackSchema, feedback);
     await database.pool.query('UPDATE provider_attempts SET validation = $2 WHERE exercise_preparation_work_id = $1 AND attempt_number = $3 AND status = $4', [workId, feedbackValid ? 'accepted' : 'refused', solved.number, 'received']);
     if (!feedbackValid) throw new Error('invalid_solver_feedback');
-    const decided = await invoke(generator, decisionTool, { draft: initialItem, solverInput: input, feedback, ...limit, ...context }, DECISION_PROMPT + shortPrompt + contextPrompt, false);
+    const decided = await invoke(generator, decisionTool, { draft: initialItem, solverInput: input, feedback, ...limit, ...concept, ...context }, DECISION_PROMPT + probePrompt + contextPrompt, false);
     const decision = decided.output;
     await database.pool.query('UPDATE exercise_preparations SET decision = $2::jsonb WHERE work_id = $1', [workId, JSON.stringify(decision)]);
     const decisionValid = Value.Check(decisionSchema, decision);
@@ -293,7 +303,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     const relocated = await locateAndRender({ ...decision.item, status: 'validated' }, repository);
     const finalItem = relocated.item;
     const checks = validateExerciseItem(finalItem, { repositoryReferences: relocated.references });
-    const matchesDraft = finalMatchesDraft(finalItem, initialItem, work.difficulty_band, work.max_duration_seconds);
+    const matchesDraft = finalMatchesDraft(finalItem, initialItem, work.difficulty_band, work.max_duration_seconds, probe);
     const citedAttachmentIds = [...new Set((finalItem.codeExcerpts ?? []).flatMap((excerpt) => excerpt.source ? [excerpt.source.attachmentId] : []))];
     const privateRepository = finalItem.snapshotId !== undefined && (await database.pool.query<{ private: boolean }>('SELECT private FROM repository_sources WHERE account_id = $1 AND project_id = $2', [work.account_id, work.project_id])).rows[0]?.private === true;
     const provenance = generationProvenance({ accountId: work.account_id, history, chatSummaryId: summary?.id ?? null, passages: attachmentPassages, citedAttachmentIds, privateRepository, repositorySnapshotId: finalItem.snapshotId ?? null,

@@ -774,7 +774,7 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(await propose(id, 'Ci provo ancora.')).toBeNull();
     expect(await exerciseCount(id)).toBe(2);
     const [persistent] = await eventually(() => blocksOf(id), (rows) => rows.length >= 1, 'The block was not stored.');
-    expect(persistent).toMatchObject({ decision: { policyVersion: 'productive-difficulty-v3', targetId: 't1', level: 1, ruleApplied: 'persistent_error_blocked', availability: null, blockedReason: 'persistent_error' } });
+    expect(persistent).toMatchObject({ decision: { policyVersion: 'productive-difficulty-v4', targetId: 't1', level: 1, ruleApplied: 'persistent_error_blocked', availability: null, blockedReason: 'persistent_error' } });
     expect(persistent!.tutor_turn_id).not.toBeNull();
     expect((persistent!.decision.recentEvidenceIds as string[]).length).toBe(2);
     expect(JSON.stringify(persistent!.decision)).not.toMatch(/elo|rating/i);

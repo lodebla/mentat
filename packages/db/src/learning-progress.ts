@@ -148,10 +148,11 @@ async function readEvidenceRows(client: Queryable, projectId: string): Promise<{
     outcome: 'pass' | 'partial' | 'fail'; answered_at: Date; created_at: Date; reviewer_version: string | null;
     engine_version: string; policy_version: string; perceived_difficulty: Evidence['perceivedDifficulty'];
     detail: { flags?: readonly string[] }; after_clarification: boolean; fsrs_rating: MemoryObservation['rating']; recall_outcome: RecallOutcome | null;
-    item: { itemId: string; version: number; level: 1 | 2 | 3 }; answer: { kind: string }; sequence: number;
+    item: { itemId: string; version: number; level: 1 | 2 | 3 }; answer: { kind: string }; sequence: number; pretest: boolean;
   }>(
-    `SELECT e.*, a.item, a.answer, COALESCE(w.completed_seq, 0)::int AS sequence
+    `SELECT e.*, a.item, a.answer, COALESCE(w.completed_seq, 0)::int AS sequence, COALESCE(r.kind = 'pretest', false) AS pretest
      FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id
+     LEFT JOIN assessment_runs r ON r.id = a.assessment_run_id
      LEFT JOIN work_items w ON w.id = (SELECT work_id FROM exercise_evaluation_runs WHERE id = e.evaluation_run_id)
      WHERE e.project_id = $1 ORDER BY e.answered_at, e.id`, [projectId],
   );
@@ -159,7 +160,7 @@ async function readEvidenceRows(client: Queryable, projectId: string): Promise<{
     evidence: {
       id: row.id, administrationId: row.exercise_id, poolItemId: row.item.itemId,
       poolItemVersion: String(row.item.version), targetId: row.target_id, targetRevision: String(row.target_revision),
-      snapshotId: row.snapshot_id, level: row.item.level, administrationType: 'exercise', response: JSON.stringify(row.answer),
+      snapshotId: row.snapshot_id, level: row.item.level, administrationType: row.pretest ? 'pretest' : 'exercise', response: JSON.stringify(row.answer),
       verdict: row.answer.kind === 'dont_know' ? 'dont_know'
         : row.detail.flags?.includes('empty') ? 'empty'
         : row.detail.flags?.includes('off_topic') ? 'off_topic' : row.outcome,

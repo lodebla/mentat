@@ -128,7 +128,7 @@ export type {
   RoadmapValidationOptions,
   RoadmapValidationResult,
 } from './roadmap';
-export { classifyPretest, PRETEST_MAX_DURATION_SECONDS, selectPretestConcept } from './pretest';
+export { classifyPretest, PRETEST_MAX_DURATION_SECONDS, pretestProbeTarget, pretestQuestionLimit, selectPretestConcept } from './pretest';
 export type { ClassifyPretestInput, PretestResponseObservation } from './pretest';
 export {
   CLOSED_SCORER_VERSION,

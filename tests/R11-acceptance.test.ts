@@ -52,6 +52,14 @@ const itemFor = (targetId: string, level: number, sequence: number) => level ===
       level: 2, type: 'completion', prompt: `Quale join conserva le righe di sinistra? (${sequence})`,
       ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }],
       estimatedDurationSeconds: 45, version: 1, status: 'draft' };
+// A pretest probe: one short open question at level 2, passed by the reviewer when the answer is `rightAnswer`.
+const rightAnswer = 'Tengo tutte le righe della tabella a sinistra';
+const probeFor = (targetId: string, sequence: number) => ({
+  itemId: `e06-${targetId}-probe-${sequence}`, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'easy', level: 2,
+  type: 'open_short', prompt: `Che cosa succede alle righe senza corrispondenza? (${sequence})`, referenceAnswer: 'Restano, con NULL a destra.',
+  evaluation: { criteria: [{ id: 'c1', text: 'Dice che restano', measurement: 'recall' }, { id: 'c2', text: 'Nomina i NULL', measurement: 'recall' }] },
+  estimatedDurationSeconds: 40, version: 1, status: 'draft',
+});
 let generated = 0;
 
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 60_000): Promise<T> {
@@ -75,7 +83,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
         const name = input.tools[0]!.function.name;
         const content = input.messages.findLast((message) => message.role === 'user')!.content;
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; targetRevision?: string; level?: number; difficultyBand?: string; draft?: object } : {};
+          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; targetRevision?: string; level?: number; difficultyBand?: string; concept?: object; draft?: object } : {};
         let output: unknown;
         // The chain variant: the pretest starts from the foundations, so it asks the independent root first (roadmap order breaks the
         // tie) and never reaches «basics»; a later direct check on the dependent node is what infers its ancestor.
@@ -108,9 +116,14 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
           // The request names the target and level being prepared; answer with a matching fresh item.
           const targetId = preparation.targetId ?? 't1';
           const level = preparation.level ?? 2;
-          output = { item: { ...itemFor(targetId, level, ++generated), targetRevision: preparation.targetRevision ?? '1', ...(preparation.difficultyBand ? { difficultyBand: preparation.difficultyBand } : {}) } };
+          const item = preparation.concept ? probeFor(targetId, ++generated) : itemFor(targetId, level, ++generated);
+          output = { item: { ...item, targetRevision: preparation.targetRevision ?? '1', ...(preparation.difficultyBand ? { difficultyBand: preparation.difficultyBand } : {}) } };
         }
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+        else if (name === 'submit_verdict') {
+          const met = (typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')).includes(rightAnswer);
+          output = { criteria: ['c1', 'c2'].map((id) => ({ id, met, quote: met ? rightAnswer : null })), misconceptions: [], flags: [] };
+        }
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
         response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
@@ -130,7 +143,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
     const endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
-    for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver']] as const) {
+    for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer']] as const) {
       await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
     for (const disclosure of await client.getProviderDisclosures()) {
@@ -167,7 +180,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
     const running = await eventually(() => client.getProject(projectId), (snapshot) => Boolean(snapshot.pretest?.currentExerciseId), 'Pretest asked nothing.', 120_000);
     const exerciseId = running.pretest!.currentExerciseId!;
-    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: `${rightAnswer}.` } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Pretest answer was not evaluated.', 120_000);
     await client.stopPretest(projectId, { commandId: newCommandId() });
@@ -285,7 +298,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
       const running = await eventually(() => client.getProject(projectId), (snapshot) => Boolean(snapshot.pretest?.currentExerciseId), 'Pretest asked nothing.', 120_000);
       expect(running.pretest!.currentTargetId).toBe('o1');
       pretestExerciseId = running.pretest!.currentExerciseId!;
-      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: pretestExerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: pretestExerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: `${rightAnswer}.` } } });
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: pretestExerciseId, choice: 'easy' });
       await eventually(() => client.getExercise(projectId, pretestExerciseId), (view) => view.phase === 'evaluated', 'Pretest answer was not evaluated.');
       await client.stopPretest(projectId, { commandId: newCommandId() });
@@ -345,7 +358,8 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
   it('offers the pretest once and remembers its skip; a skipped pretest and an ignored advice are no discrepancy: later checks are kept as unverified cases, with telemetry off', async () => {
     const projectId = await approvedProject('Pretest saltato');
     const offered = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
-    expect(JSON.stringify(offered.pretest)).toContain('al massimo 15 domande, puoi fermarti quando vuoi');
+    // One short question per node with targets: two at most.
+    expect(JSON.stringify(offered.pretest)).toContain('al massimo 2 domande brevi, una per nodo: puoi fermarti quando vuoi');
     // The same skip command twice is one choice.
     const skip = { commandId: newCommandId(), choice: 'skip' as const };
     await client.choosePretest(projectId, skip);
@@ -388,6 +402,9 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     // Session B passes the same target: A's answer becomes superseded support, and another snapshot fact copies it.
     const sessionB = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'joins' })).refs.sessionId!;
     expect(sessionB).not.toBe(sessionA);
+    // The failed check turned the orientation to needs_check, so the ladder starts again from level 1: the learner's level-1 pass is
+    // already recorded, and the check that can verify t1 again is at level 2.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1' });
     await check(projectId, sessionB, 't1', true);
     const superseded = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications?.t1 === 'verified_l2', 'The later pass did not prevail.');
     expect(JSON.stringify(superseded.pretest!.orientations.map(({ supersededResponses }) => supersededResponses))).toContain(sentinel);

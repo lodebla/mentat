@@ -136,7 +136,7 @@ describe('T17 history tools', () => {
         let name = input.tools[0]!.function.name;
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; targetId?: string; targetRevision?: string; level?: number; difficultyBand?: string; draft?: object } : {};
+          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; targetId?: string; targetRevision?: string; level?: number; difficultyBand?: string; concept?: object; draft?: object } : {};
         let output: unknown;
         if (name === 'propose_roadmap') output = {
           version: '1',
@@ -157,14 +157,19 @@ describe('T17 history tools', () => {
           name = next.name;
           output = next.args;
         }
-        // The draft keeps what was asked (target, revision, band); the pretest asks level 2, a recall: a completion.
+        // The draft keeps what was asked (target, revision, band); a pretest probe (it comes with its concept) is a short open question at
+        // level 2, any other level-2 request a completion.
         else if (name === 'submit_exercise_draft') {
           const asked = { itemId: preparation.itemId, ...(preparation.targetId ? { knowledgeTarget: preparation.targetId } : {}),
             ...(preparation.targetRevision ? { targetRevision: String(preparation.targetRevision) } : {}), ...(preparation.difficultyBand ? { difficultyBand: preparation.difficultyBand } : {}) };
-          output = { item: preparation.level === 2
+          output = { item: preparation.concept
+            ? { ...poolItem, options: undefined, ...asked, level: 2, memoryMeasurement: 'recall', type: 'open_short', prompt: 'Che cosa succede alle righe senza corrispondenza?', estimatedDurationSeconds: 40,
+                referenceAnswer: 'Restano, con NULL a destra.', evaluation: { criteria: [{ id: 'c1', text: 'Dice che restano', measurement: 'recall' }, { id: 'c2', text: 'Nomina i NULL', measurement: 'recall' }] } }
+            : preparation.level === 2
             ? { ...poolItem, options: undefined, ...asked, level: 2, memoryMeasurement: 'recall', type: 'completion', prompt: 'Quale join conserva le righe di sinistra?', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] }
             : { ...poolItem, ...asked } };
         }
+        else if (name === 'submit_verdict') output = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -460,8 +465,8 @@ describe('T17 history tools', () => {
       await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
       const exerciseId = (await eventually(() => client.getProject(projectId), (snapshot) => Boolean(snapshot.pretest?.currentExerciseId), 'Pretest question missing.')).pretest!.currentExerciseId!;
       const shown = await client.getExercise(projectId, exerciseId);
-      if (shown.item?.type !== 'completion') throw new Error('The pretest item is expected to be a completion.');
-      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
+      if (shown.item?.type !== 'open_short') throw new Error('The pretest item is expected to be an open short question.');
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: 'Spariscono.' } } });
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
       const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Pretest answer was not evaluated.');
       if (evaluated.phase !== 'evaluated') throw new Error('unreachable');
@@ -474,7 +479,7 @@ describe('T17 history tools', () => {
     const read = await consult(client, id, sessionId, { name: 'read_pretest', args: {} });
     expect(read.questions).toHaveLength(1);
     const conceptId = read.questions![0]!.targetId === 't1' ? 'joins' : 'subquery';
-    expect(read.questions![0]).toMatchObject({ exerciseId: question!.exerciseId, conceptId, outcome: question!.outcome, item: { prompt: question!.prompt }, answer: { response: { type: 'completion' } } });
+    expect(read.questions![0]).toMatchObject({ exerciseId: question!.exerciseId, conceptId, outcome: question!.outcome, item: { prompt: question!.prompt }, answer: { response: { type: 'open_short' } } });
   }, 400_000);
 
   it('pages the log of a long session by cursor, and the Tutor still receives all of it', async () => {
