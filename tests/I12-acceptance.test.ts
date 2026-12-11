@@ -233,7 +233,7 @@ describe('I12 acceptance: diagnostica operativa osservativa di lavori, invocazio
     const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
 
     // A frequency refusal, then the exercise.
-    tutorSteps.push({ kind: 'rate_limit' }, { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+    tutorSteps.push({ kind: 'rate_limit' }, { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).exercises?.length ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
     const exerciseId = (await client.getProject(projectId)).exercises![0]!.exerciseId;

@@ -133,7 +133,7 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
             output = { item: { ...itemFor(preparation.targetId!, 2, ++generated, preparation), level: 2 } };
           } else output = { item: itemFor(preparation.targetId!, preparation.level!, ++generated, preparation) };
         }
-        else if (name === 'exercise') output = { conceptId: 'a', knowledgeTarget: 'ta', level: 2, intent: 'Verificare', presentation: { message: 'Prova questo esercizio.' } };
+        else if (name === 'exercise') output = { conceptId: 'a', knowledgeTarget: 'ta', intent: 'Verificare', presentation: { message: 'Prova questo esercizio.' } };
         else if (name === 'explain') output = { conceptId: 'a', intent: 'Rispiegare il target', presentation: { message: 'Ecco di nuovo la spiegazione del target.' } };
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else if (name === 'submit_verdict') output = step === 'invalid_quote'
@@ -223,7 +223,7 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     try {
       const projectId = await approvedProject('Preparazione di un altro flusso', chain);
       await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
-      await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'ta', level: 2, testOut: true });
+      await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'ta', testOut: true });
       await started.promise;
 
       // The pretest starts from ta, the root: it never joins a preparation asked without its duration limit, so it neither waits for

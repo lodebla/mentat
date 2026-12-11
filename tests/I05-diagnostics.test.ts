@@ -54,7 +54,7 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
 // A project with «subquery» depending on «joins», a ready pool item on «joins», an active session on «joins» and one administered exercise.
 async function administered(topic: string): Promise<{ id: string; sessionId: string; exerciseId: string }> {
   const key = crypto.randomUUID();
-  tutorScripts.set(key, [{ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
+  tutorScripts.set(key, [{ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: `Join e subquery ${key}`, expectedCapabilities: 'Scrivere query' } });
   const id = project.projectId;
   await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
@@ -337,7 +337,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     await eventually(
       async () => (await database.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM tutor_turns WHERE project_id = $1 AND status IN ('accepted', 'running')", [id])).rows[0]!.n,
       (open) => open === 0, 'The tutor turn did not finish.');
-    await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' });
     const second = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises ?? []).some((entry) => entry.exerciseId !== first.exerciseId), 'The second exercise was not administered.');
     const secondId = second.exercises!.find((entry) => entry.exerciseId !== first.exerciseId)!.exerciseId;
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: secondId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } } });

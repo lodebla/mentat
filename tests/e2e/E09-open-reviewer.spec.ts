@@ -98,7 +98,7 @@ test('an L3 open answer gets a reviewer outcome, with original text and didactic
   }, { timeout: 30_000 }).toBe('admitted');
   await reloadConversation(page);
   await expect(page.getByText('Ragioniamo sulle join.')).toBeVisible();
-  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 3 });
+  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
   const panel = page.getByTestId('exercise-panel');
   await expect(panel.getByRole('heading', { name: item.prompt })).toBeFocused();
   await expect(panel.getByTestId('exercise-submit')).toBeDisabled();

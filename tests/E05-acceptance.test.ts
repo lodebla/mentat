@@ -70,7 +70,7 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
           targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }],
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
         };
-        else if (name === 'exercise') output = { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare senza aiuti', presentation: { message: 'Prova a riconoscere la join.' } };
+        else if (name === 'exercise') output = { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare senza aiuti', presentation: { message: 'Prova a riconoscere la join.' } };
         else if (name === 'submit_exercise_draft') output = { item: { ...itemToPrepare, itemId: itemToPrepare.itemId === 'e05-erasure-recall' ? itemToPrepare.itemId : preparation.itemId } };
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };

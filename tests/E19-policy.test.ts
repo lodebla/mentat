@@ -557,7 +557,7 @@ describe('E19 policy over the real signals of the trial', () => {
     await newSession(id);
     const known = await exerciseCount(id);
     tutorScript.length = 0;
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' }, learnerRequest: { kind: 'more_challenge', quote: 'prova lunghissima' } } }, ask);
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' }, learnerRequest: { kind: 'more_challenge', quote: 'prova lunghissima' } } }, ask);
     const hold = gate();
     tutorGate = hold.promise;
     tutorHeld = 0;
@@ -812,7 +812,7 @@ describe('E19 policy over the real signals of the trial', () => {
     // The learner has written the words of the placeholder, and the Tutor then cites a quote that is nowhere in the project.
     await converse(id, 'Scrivo cancellato su richiesta apposta.', ask);
     tutorScript.length = 0;
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' }, learnerRequest: { kind: 'less_load', quote: 'qualcosa di molto più leggero' } } }, ask);
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' }, learnerRequest: { kind: 'less_load', quote: 'qualcosa di molto più leggero' } } }, ask);
     const known = await exerciseCount(id);
     // The turn dies between its saved output and its completion: the entry of the Tutor cannot be written until the barrier goes.
     await database.pool.query(`CREATE OR REPLACE FUNCTION fix3e19_barrier() RETURNS trigger AS $$ BEGIN IF NEW.author = 'tutor' THEN PERFORM pg_advisory_lock(${tutorEntryBarrierKey}); PERFORM pg_advisory_unlock(${tutorEntryBarrierKey}); END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);

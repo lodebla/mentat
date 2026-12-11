@@ -257,7 +257,7 @@ describe('E17: archiving an attachment retires and replaces the items citing it,
     const second = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     await settledPreparations(projectId, initial.length + 1);
     await closeEasy(projectId, second);
-    scripts.push([{ name: 'exercise', args: { conceptId: 'replica', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
+    scripts.push([{ name: 'exercise', args: { conceptId: 'replica', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
     await say(projectId, sessionId, 1, 'Mettimi alla prova');
     const open = ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'awaiting_answer');
     expect(open).toHaveLength(1);

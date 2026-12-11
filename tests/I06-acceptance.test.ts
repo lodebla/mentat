@@ -57,7 +57,7 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
 // `script` takes the next Tutor actions of this project.
 async function administered(topic: string): Promise<{ id: string; sessionId: string; exerciseId: string; script: object[] }> {
   const key = crypto.randomUUID();
-  const script: object[] = [{ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } }];
+  const script: object[] = [{ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } }];
   tutorScripts.set(key, script);
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: `Join e subquery ${key}`, expectedCapabilities: 'Scrivere query' } });
   const id = project.projectId;
@@ -139,7 +139,7 @@ describe('I06 acceptance: the tester reads why a challenge was raised, kept or l
   /** Sends a learner message, lets the scripted Tutor propose an exercise, and returns the new exercise. */
   async function nextExercise(id: string, sessionId: string, script: object[], text: string, learnerRequest?: { kind: string; quote: string }) {
     const known = new Set(((await client.getProject(id)).exercises ?? []).map(({ exerciseId }) => exerciseId));
-    script.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Un’altra prova.' }, ...(learnerRequest ? { learnerRequest } : {}) } });
+    script.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Un’altra prova.' }, ...(learnerRequest ? { learnerRequest } : {}) } });
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
     const shown = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId)), 'The Tutor did not administer a new exercise.');
     return shown.exercises!.find((entry) => !known.has(entry.exerciseId))!.exerciseId;

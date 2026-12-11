@@ -117,7 +117,7 @@ async function proposedProject(topic: string, performanceId: string, expectedKno
 // A project with two independent nodes, a settled pool, an active session on «joins» and one exercise the scripted Tutor administered.
 async function administered(topic: string): Promise<{ id: string; sessionId: string; exerciseId: string }> {
   const key = crypto.randomUUID();
-  tutorScripts.set(key, { steps: [{ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } }], idle: explain, inputs: [] });
+  tutorScripts.set(key, { steps: [{ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } }], idle: explain, inputs: [] });
   const { id, roadmapVersion } = await proposedProject(topic, performances.independent, `Join e subquery ${key}`);
   await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: roadmapVersion });
   await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.');
@@ -395,10 +395,10 @@ describe('FIX2I03: the reading of a period is one snapshot, starts with the appr
     try {
       await client.approveRoadmap(other.id, { commandId: newCommandId(), expectedVersion: other.roadmapVersion });
       const refused = { status: 409, details: { conflictType: 'exercise_preparation_in_progress' } };
-      expect((await client.administerExercise(other.id, { commandId: newCommandId(), targetId: 't2', level: 2 })).status).toBe('accepted');
-      await expect(client.administerExercise(other.id, { commandId: newCommandId(), targetId: 't2', level: 2, testOut: true })).rejects.toMatchObject(refused);
-      expect((await client.administerExercise(other.id, { commandId: newCommandId(), targetId: 't1', level: 2, testOut: true })).status).toBe('accepted');
-      await expect(client.administerExercise(other.id, { commandId: newCommandId(), targetId: 't1', level: 2 })).rejects.toMatchObject(refused);
+      expect((await client.administerExercise(other.id, { commandId: newCommandId(), targetId: 't2' })).status).toBe('accepted');
+      await expect(client.administerExercise(other.id, { commandId: newCommandId(), targetId: 't2', testOut: true })).rejects.toMatchObject(refused);
+      expect((await client.administerExercise(other.id, { commandId: newCommandId(), targetId: 't1', testOut: true })).status).toBe('accepted');
+      await expect(client.administerExercise(other.id, { commandId: newCommandId(), targetId: 't1' })).rejects.toMatchObject(refused);
     } finally {
       await environment.startWorker();
     }
@@ -420,9 +420,9 @@ describe('FIX3I03: a Tutor exercise that meets a preparation held for another in
     try {
       await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: roadmapVersion });
       const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
-      expect((await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 2 })).status).toBe('accepted');
+      expect((await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' })).status).toBe('accepted');
 
-      const asked = { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' }, learnerRequest: { kind: 'less_load', quote: 'qualcosa di più leggero' } };
+      const asked = { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' }, learnerRequest: { kind: 'less_load', quote: 'qualcosa di più leggero' } };
       script.steps.push({ name: 'exercise', args: asked });
       const focus = (await client.getProject(id)).focus;
       await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: focus.activationVersion, text: 'Vorrei qualcosa di più leggero, per favore.' });
@@ -458,7 +458,7 @@ describe('FIXI03: the reading of a period names where the knowledge comes from a
     await eventually(() => client.getProject(projectId), (snapshot) => ['t1', 't2'].every((targetId) => (snapshot.exercisePreparations ?? []).some((entry) => entry.targetId === targetId && entry.level === 2 && entry.status === 'admitted')), 'L2 items were not prepared.', 120_000);
 
     // A direct test-out on the locked node: prepared on request, then administered by the worker's continuation.
-    expect((await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 's1', level: 1, testOut: true })).status).toBe('accepted');
+    expect((await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 's1', testOut: true })).status).toBe('accepted');
     await pass('s1');
     // A direct test-out on the available node.
     await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1, testOut: true });

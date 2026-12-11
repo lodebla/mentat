@@ -223,7 +223,7 @@ describe('G11 exercises on the code', () => {
     const plain = await settledPreparations(withoutRepository);
     expect(plain.some((entry) => entry.status === 'admitted')).toBe(false);
     // The learner's request prepares a new item interactively (R09): it is refused the same way and no exercise starts.
-    await expect(client.administerExercise(withoutRepository, { commandId: newCommandId(), targetId: 't1', level: 1 })).resolves.not.toHaveProperty('refs.exerciseId');
+    await expect(client.administerExercise(withoutRepository, { commandId: newCommandId(), targetId: 't1' })).resolves.not.toHaveProperty('refs.exerciseId');
     expect((await settledPreparations(withoutRepository)).some((entry) => entry.status === 'admitted')).toBe(false);
     expect((await client.getProject(withoutRepository)).exercises ?? []).toEqual([]);
 
@@ -239,7 +239,7 @@ describe('G11 exercises on the code', () => {
     expect(JSON.stringify(await client.getProject(projectId))).not.toContain(EXCLUDED_MARKER);
     // With nothing admitted, the learner's request starts a new interactive preparation (R09) and never an exercise;
     // that preparation cites the same excluded entry and is refused too.
-    await expect(client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 })).resolves.not.toHaveProperty('refs.exerciseId');
+    await expect(client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' })).resolves.not.toHaveProperty('refs.exerciseId');
     expect((await settledPreparations(projectId)).some((entry) => entry.status === 'admitted')).toBe(false);
     const after = await client.getProject(projectId);
     expect(after.exercises ?? []).toEqual([]);

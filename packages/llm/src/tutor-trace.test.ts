@@ -36,7 +36,7 @@ describe('I21: the turn trace is structural', () => {
       message: message([
         { type: 'text', text: `Hai scritto: ${answer}` },
         { type: 'toolCall', id: 'c1', name: 'explain', arguments: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: `${code}\n${answer}` } } },
-        { type: 'toolCall', id: 'c2', name: 'exercise', arguments: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, learnerRequest: { kind: 'challenge', quote: answer }, presentation: { message: 'Prova' } } },
+        { type: 'toolCall', id: 'c2', name: 'exercise', arguments: { conceptId: 'joins', knowledgeTarget: 't1', learnerRequest: { kind: 'challenge', quote: answer }, presentation: { message: 'Prova' } } },
         { type: 'toolCall', id: 'c3', name: 'read_file', arguments: { path: 'src/query.sql', from: '1', to: '30' } },
       ]),
     });

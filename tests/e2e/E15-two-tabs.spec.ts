@@ -74,7 +74,7 @@ test('two tabs with different drafts: the first confirmed answer wins and the ot
     await second.getByRole('button', { name: 'Apri conversazione' }).click();
     await expect(page.getByText('Parliamo delle join.')).toBeVisible();
     await expect(second.getByText('Parliamo delle join.')).toBeVisible();
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
     const first = page.getByTestId('exercise-panel');
     const other = second.getByTestId('exercise-panel');
     await expect(first.getByText(item.prompt)).toBeVisible();

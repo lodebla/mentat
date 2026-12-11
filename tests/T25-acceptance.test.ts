@@ -54,7 +54,7 @@ const EXAMPLES = {
       reveal: { text: 'Vede il profilo vecchio: la lettura arriva alla replica prima della modifica.',
         chart: { type: 'interactive_chart', goal: 'Mostrare, al variare del ritardo della replica e del tempo tra scrittura e lettura, quando la lettura restituisce il dato vecchio' } } } } },
   exercise: { tool: 'exercise', arguments: { conceptId: 'database-replication', intent: 'test_application', presentation: { message: 'Vediamo se ti torna con un caso concreto.' },
-    knowledgeTarget: 'replication-lag', level: 2 } },
+    knowledgeTarget: 'replication-lag' } },
   next: { tool: 'next', arguments: { reason: 'objective_met' } },
 } as const;
 const call = (example: { tool: string; arguments: object }): ScriptedCall => ({ name: example.tool, args: example.arguments });

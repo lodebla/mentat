@@ -58,7 +58,7 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
 // A project with two independent nodes, a ready pool item on «joins», an active session on «joins» and one administered exercise.
 async function administered(topic: string): Promise<{ id: string; sessionId: string; exerciseId: string }> {
   const key = crypto.randomUUID();
-  tutorScripts.set(key, [{ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
+  tutorScripts.set(key, [{ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: `Join e subquery ${key}`, expectedCapabilities: 'Scrivere query' } });
   const id = project.projectId;
   await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project was not created.');

@@ -71,7 +71,7 @@ test('a pool exercise replaces the composer, requires difficulty and shows the o
     await reloadConversation(page);
     await expect(page.getByLabel('Messaggio al Tutor')).toBeVisible();
     await expect(page.getByText('Parliamo delle join.')).toBeVisible();
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
     const panel = page.getByTestId('exercise-panel');
     await expect(panel.getByText(item.prompt)).toBeVisible();
     await expect(page.getByLabel('Messaggio al Tutor')).toHaveCount(0);

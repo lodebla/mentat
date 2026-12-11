@@ -416,7 +416,7 @@ describe('T17 history tools', () => {
 
   it('passes the outcome the learner was shown across projects, never the solution or the reserved criteria', async () => {
     const { id, sessionId } = await roadmapProject('Con esito');
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
     const exercise = (await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.')).exercises![0]!;
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });

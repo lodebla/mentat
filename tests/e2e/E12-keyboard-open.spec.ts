@@ -92,7 +92,7 @@ test('open format: Shift+Enter breaks the line, Enter prepares, writing or click
   }, { timeout: 30_000 }).toBe('admitted');
   await reloadConversation(page);
   await expect(page.getByText('Ragioniamo sulle join.')).toBeVisible();
-  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 3 });
+  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
   const panel = page.getByTestId('exercise-panel');
   const prepared = panel.getByText('Pronta: premi Invio per inviare · Esc per modificare');
   const field = panel.getByTestId('exercise-open-answer');

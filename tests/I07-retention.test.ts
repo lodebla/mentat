@@ -247,7 +247,7 @@ describe('I07: retention through the API with the real worker gives the windows 
 
     /** Opens an L2 exercise on t1 of the project and answers it correctly; the evaluation starts when the perceived difficulty is closed. */
     async function answerOpen(): Promise<string> {
-      await client.administerExercise(recallProjectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+      await client.administerExercise(recallProjectId, { commandId: newCommandId(), targetId: 't1' });
       const snapshot = await eventually(() => client.getProject(recallProjectId), (value) => (value.exercises ?? []).some((entry) => entry.targetId === 't1' && entry.phase === 'awaiting_answer'), 'No open exercise on t1.', 120_000);
       const exerciseId = snapshot.exercises!.find((entry) => entry.targetId === 't1' && entry.phase === 'awaiting_answer')!.exerciseId;
       await client.submitExerciseAnswer(recallProjectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });

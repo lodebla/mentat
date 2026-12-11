@@ -228,7 +228,7 @@ describe('FIXEB: Esercizi B review findings', () => {
     const focus = (await client.getProject(projectId)).focus;
     // No level 3 item exists for the target: the explicit request is accepted and continues in the worker.
     holdDrafts = true;
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 3 });
+    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
     expect(receipt.status).toBe('accepted');
     await eventually(async () => heldDrafts.length, (count) => count === 1, 'The preparation did not start.');
     // The learner keeps chatting during the preparation; the Tutor's reply is held.

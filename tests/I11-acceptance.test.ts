@@ -141,7 +141,7 @@ const provider = createServer((request, response) => {
   });
 });
 
-const exerciseCall: TutorStep = { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } };
+const exerciseCall: TutorStep = { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } };
 
 async function dashboard(query = '', fetcher: typeof fetch = authenticatedFetch): Promise<Dashboard> {
   const response = await fetcher(`${environment.baseUrl}/api/account/dashboard${query}`);

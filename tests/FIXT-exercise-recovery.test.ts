@@ -15,7 +15,7 @@ let tutorCalls = 0;
 const performanceId = crypto.randomUUID();
 const requested = Promise.withResolvers<void>();
 const release = Promise.withResolvers<void>();
-const exerciseArgs = { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Check independently', presentation: { message: 'Prova a riconoscere la join.' } };
+const exerciseArgs = { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Check independently', presentation: { message: 'Prova a riconoscere la join.' } };
 const item = { itemId: 'recovery-item', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: 'Quale join conserva le righe a sinistra?', options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 30, version: 1, status: 'draft' };
 const provider = createServer((request, response) => {
   let body = '';

@@ -79,7 +79,7 @@ test('«Metti in pausa» dal menu ⋯ chiede la scelta sull’esercizio aperto e
 
     await reloadConversation(page);
     await expect.poll(async () => (await snapshot()).conversation?.entries.some(({ text }) => text === question) ?? false, { timeout: 30_000 }).toBe(true);
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'joins-target', level: 1 });
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'joins-target' });
     await expect.poll(async () => (await snapshot()).exercises?.[0]?.phase).toBe('awaiting_answer');
     const exerciseId = (await snapshot()).exercises![0]!.exerciseId;
 

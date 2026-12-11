@@ -82,7 +82,7 @@ test('a clarification retried after a lost HTTP receipt replays the same command
   // The project's link opens its conversation.
   await page.locator('[data-testid^="home-project-"]').click();
   await expect(page.getByText(`Domanda del Tutor numero ${tutorAsks}.`)).toBeVisible();
-  const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+  const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
   const exerciseId = receipt.refs.exerciseId!;
   const panel = page.getByTestId('exercise-panel');
   await expect(panel.getByRole('heading', { name: open.prompt })).toBeVisible();

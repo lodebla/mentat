@@ -137,7 +137,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     await client.prepareExercise(id, { commandId: newCommandId(), targetId: 'lag', level: 2 });
     await expect.poll(async () => (await client.getProject(id)).exercisePreparations?.some(({ level, status }) => level === 2 && status === 'admitted')).toBe(true);
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
-    const exercise = await client.administerExercise(id, { commandId: newCommandId(), targetId: 'lag', level: 2 });
+    const exercise = await client.administerExercise(id, { commandId: newCommandId(), targetId: 'lag' });
     const exerciseId = exercise.refs.exerciseId!;
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'lag' }] } } });
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });

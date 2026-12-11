@@ -207,7 +207,7 @@ describe('T19: «Termina sessione» through the public API', () => {
 
   it('shows an outcome concluded after «Termina sessione» as «da vedere» on the ended session until it is resumed', async () => {
     const { projectId, sessionId, tutorScript } = await studySession('Esito dopo la chiusura');
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'replication', knowledgeTarget: 't19-api-target', level: 1, intent: 'Verificare', presentation: { message: 'Una prova sul ritardo.' } } });
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'replication', knowledgeTarget: 't19-api-target', intent: 'Verificare', presentation: { message: 'Una prova sul ritardo.' } } });
     await client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).exercises?.some(({ phase }) => phase === 'awaiting_answer') ?? false, { timeout: 60_000 }).toBe(true);
     const before = await client.getProject(projectId);
@@ -296,7 +296,6 @@ describe('T19: «Termina sessione» through the public API', () => {
       args: {
         conceptId: 'replication',
         knowledgeTarget: 't19-api-target',
-        level: 2,
         intent: 'Verificare la comprensione',
         presentation: { message: 'Una prova sul ritardo della replica.' },
       },
@@ -443,7 +442,6 @@ describe('T19: «Termina sessione» through the public API', () => {
       args: {
         conceptId: 'replication',
         knowledgeTarget: 't19-api-target',
-        level: 1,
         intent: 'Verificare la comprensione',
         presentation: { message: 'Una prova ancora senza risposta.' },
       },

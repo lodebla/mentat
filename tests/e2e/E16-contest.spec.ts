@@ -73,7 +73,7 @@ test('a pass contested after a later review stays visible, is excluded from the 
       // Fixed diagrams are checked in an isolated renderer for both draft and decision.
       await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => !ids.includes(entry.itemId ?? '')).map((entry) => entry.status),
         { timeout: 15_000 }).toContain('admitted');
-      await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+      await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
       // The pool decides which ready item is administered: the item is read from the exercise itself.
       await expect.poll(async () => (await client.getProject(projectId)).exercises?.length).toBe(round + 1);
       const administered = (await client.getProject(projectId)).exercises![round]!;

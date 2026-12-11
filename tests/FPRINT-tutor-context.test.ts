@@ -165,7 +165,7 @@ describe('FPRINT: the Tutor context as sent', () => {
     await settled(id);
 
     // An exercise, answered «Non lo so» by moving to another node: its outcome comes back to the Tutor when «joins» is resumed.
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mettimi alla prova' });
     await expect.poll(async () => (await client.getProject(id)).exercises?.length ?? 0, { timeout: 120_000 }).toBeGreaterThan(0);
     await settled(id);

@@ -175,7 +175,7 @@ describe('T14 acceptance: changing node suspends the session with its pending fa
 
   it('with an open exercise the change requires «Non lo so» explicitly, records only that answer, and concurrent changes never leave two active sessions', async () => {
     const { id, sessionId } = await studying('Esercizio aperto');
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
     const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.');
     const exercise = administered.exercises![0]!;
@@ -235,7 +235,7 @@ describe('T14: node change against concurrent Tutor work and answers', () => {
 
   it('a node change and the answer to the open exercise submitted together leave one answer, one evaluation and one active session', async () => {
     const { id, sessionId } = await studying('Risposta e cambio');
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
     const exercise = (await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.')).exercises![0]!;
     // Either request may commit first: whichever wins, the outcome is one answer, one evaluation and at most one active session.
@@ -256,7 +256,7 @@ describe('T14: node change against concurrent Tutor work and answers', () => {
 describe('FIXT14: node change findings', () => {
   it('erasing the node a learner moved to leaves the exercise answered by the change on the node left', async () => {
     const { id, sessionId } = await studying('Cancella la destinazione');
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
     const exercise = (await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.')).exercises![0]!;
     const destination = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId });
@@ -327,7 +327,7 @@ describe('FIXT14: node change findings', () => {
 describe('T16 acceptance: resuming a node brings back what was left half done, and a stale tab cannot write on the suspended node', () => {
   it('a session suspended during the perceived difficulty resumes with a separator, the same exercise and no re-administration; nothing leaks into the other node', async () => {
     const { id, sessionId } = await studying('Ripresa');
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
     const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.');
     const exercise = administered.exercises![0]!;
@@ -441,7 +441,7 @@ describe('T16: resuming a node', () => {
 
   it('an outcome that arrives while the learner is elsewhere stays in its session and is commented on when it is resumed', async () => {
     const { id, sessionId } = await studying('Esito tardivo');
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
     const exercise = (await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.')).exercises![0]!;
     const switched = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId });
@@ -476,7 +476,7 @@ describe('T16: resuming a node', () => {
 describe('FIXT16: the return of an outcome survives a second break', () => {
   it('the comment on an outcome that arrived while away is started again when the turn that carried it was closed by a second break', async () => {
     const { id, sessionId } = await studying('Esito superato');
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
     const exercise = (await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.')).exercises![0]!;
     const switched = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId });

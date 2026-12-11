@@ -71,7 +71,7 @@ test('an outcome of an archived node is opened from «Archiviati» and contested
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted').length).toBeGreaterThan(0);
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
     await expect.poll(async () => (await client.getProject(projectId)).exercises?.length).toBe(1);
     const exercise = (await client.getProject(projectId)).exercises![0]!;
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['left'] } } });

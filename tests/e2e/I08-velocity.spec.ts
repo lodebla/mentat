@@ -79,7 +79,7 @@ test('learning speed keeps the target «in corso» with its real attempts, label
     // An evidence reaches the open page through the stream: the reading converges without a reload.
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).some((entry) => entry.status === 'admitted')).toBe(true);
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
     await expect.poll(async () => (await client.getProject(projectId)).exercises?.length).toBe(1);
     const exerciseId = (await client.getProject(projectId)).exercises![0]!.exerciseId;
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['left'] } } });

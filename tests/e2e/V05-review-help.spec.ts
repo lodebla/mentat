@@ -90,7 +90,7 @@ test('offers «Spiegami di nuovo questo» before the third review trial, never b
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
     };
     for (const value of ['LEFT JOIN', 'INNER JOIN', 'RIGHT JOIN']) {
-      const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+      const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
       await expect.poll(async () => (await client.getExercise(projectId, refs.exerciseId!)).phase).toBe('awaiting_answer');
       await answer(refs.exerciseId!, value);
     }

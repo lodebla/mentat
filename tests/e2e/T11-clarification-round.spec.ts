@@ -91,7 +91,7 @@ test('each press shows one explanation, refuses a forbidden action silently, rep
   const bar = page.getByLabel('Messaggio al Tutor');
   await expect(bar).toBeVisible();
   const asksBefore = tutorAsks;
-  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
   const panel = page.getByTestId('exercise-panel');
   await expect(panel.getByRole('heading', { name: open.prompt })).toBeFocused();
   await expect(bar).toHaveCount(0);

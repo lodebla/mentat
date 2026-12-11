@@ -323,7 +323,7 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     for (const index of [1, 2, 3]) await say(ada, study, `Spiegami ancora ${index}`, explain(`Spiegazione ${index}`));
     await say(ada, study, 'E ancora', explain('Quarta spiegazione'), ask('Proviamo con una domanda?'));
     // The Tutor proposes an exercise: its reference answer and criteria are in the internal materials.
-    await say(ada, study, 'Proponimi una prova', { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+    await say(ada, study, 'Proponimi una prova', { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     const exerciseId = (await ada.client.getProject(study.projectId)).exercises!.at(-1)!.exerciseId;
 
     const before = await trace(ada, study);
@@ -466,7 +466,7 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     expect((await ada.client.getProject(adaStudy.projectId)).conversation!.entries.some((entry) => entry.interrupted === true)).toBe(true);
 
     // Provider failure on the Reviewer: no grade, no evidence; the retry is a real evaluation.
-    await say(ada, adaStudy, 'Proponimi una prova', { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+    await say(ada, adaStudy, 'Proponimi una prova', { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     const exerciseId = (await ada.client.getProject(adaStudy.projectId)).exercises!.at(-1)!.exerciseId;
     expect((await simulate(ada, adaStudy.projectId, 'reviewer', 'provider_failure')).status).toBe(202);
     const failureSeq = (await ada.client.getProject(adaStudy.projectId)).asOfSeq;
@@ -486,7 +486,7 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     // A simulation no invocation takes expires (review of I21: 15 minutes, `providerSimulationMinutes`): the next evaluation is real.
     expect((await simulate(ada, adaStudy.projectId, 'reviewer', 'provider_failure')).status).toBe(202);
     await travelTo(nowMs + 16 * 60_000);
-    await say(ada, adaStudy, 'Un’altra prova', { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Un’altra prova.' } } });
+    await say(ada, adaStudy, 'Un’altra prova', { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Un’altra prova.' } } });
     const laterExerciseId = (await ada.client.getProject(adaStudy.projectId)).exercises!.at(-1)!.exerciseId;
     expect(laterExerciseId).not.toBe(exerciseId);
     await answerExercise(ada, adaStudy.projectId, laterExerciseId);
@@ -507,7 +507,7 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
 
   it('flusso Browser dell’agente QA: simulazione con granularità in parole, «Copia diagnostica» dello stato mostrato, download; nulla sul reale; scadenza a 90 giorni', async () => {
     const study = await studyProject(ada, 'Flusso QA di Ada', false);
-    await say(ada, study, 'Proponimi una prova', { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+    await say(ada, study, 'Proponimi una prova', { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     const { context, page, consoleText } = await openPage(ada);
     try {
       await page.goto(`/#project-${study.projectId}`);

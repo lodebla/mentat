@@ -709,7 +709,6 @@ describe('V05 acceptance: conversazione e aiuto non alterano il piano né valuta
           args: {
             conceptId: 'joins',
             knowledgeTarget: 'outside-the-review-plan',
-            level: 2,
             intent: 'Prova fuori piano',
             presentation: { message: 'Una prova non pianificata.' },
           },

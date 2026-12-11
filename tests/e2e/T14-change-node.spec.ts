@@ -23,7 +23,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
         tutorBodies.push(body);
         if (tutorBodies.length === 1) {
           name = 'exercise';
-          args = { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare senza aiuti', presentation: { message: 'Facciamo una prova.' } };
+          args = { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare senza aiuti', presentation: { message: 'Facciamo una prova.' } };
         } else {
           name = 'explain';
           args = { conceptId: 'subquery', intent: 'Introdurre', presentation: { message: 'Passiamo alle subquery.' } };

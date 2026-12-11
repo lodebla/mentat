@@ -91,7 +91,7 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
     await expect(next).toBeInViewport();
     await expect(screen.getByText('Puoi continuare con un nodo consigliato.')).toBeVisible();
 
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'joins-target', level: 1 });
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'joins-target' });
     await expect.poll(async () => (await snapshot()).exercises?.[0]?.phase).toBe('awaiting_answer');
     const exerciseId = (await snapshot()).exercises![0]!.exerciseId;
     await expect(screen.getByText(prompt, { exact: true })).toBeVisible();

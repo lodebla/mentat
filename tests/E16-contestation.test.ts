@@ -210,7 +210,7 @@ describe('E16: contesting a grade in depth', () => {
   }
 
   async function anotherExercise(id: string, sessionId: string, known: string[]): Promise<string> {
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Un’altra prova.' } } });
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Un’altra prova.' } } });
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Un’altra prova.' });
     const snapshot = await eventually(() => client.getProject(id), (project) => (project.exercises ?? []).some((entry) => !known.includes(entry.exerciseId)), 'The second exercise is missing.');
     return snapshot.exercises!.find((entry) => !known.includes(entry.exerciseId))!.exerciseId;

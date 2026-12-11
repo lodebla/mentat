@@ -254,7 +254,7 @@ describe('T15 «Riformula»', () => {
     const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
     await say(projectId, sessionId, 'Spiegami la join', { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: ORIGINAL } } });
     const original = (await conversation(projectId)).entries.find((entry) => entry.text === ORIGINAL)!;
-    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mettimi alla prova' });
     await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).some((exercise) => exercise.phase === 'awaiting_answer'), { timeout: 120_000 }).toBe(true);
     await expect.poll(async () => (await conversation(projectId)).status, { timeout: 120_000 }).not.toBe('responding');

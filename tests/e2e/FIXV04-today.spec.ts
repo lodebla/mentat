@@ -115,7 +115,7 @@ test.beforeAll(async ({ browser }) => {
   }).toBe(true);
   studySessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
   for (const { id } of TARGETS) {
-    const exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: id, level: 2 })).refs.exerciseId!;
+    const exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: id })).refs.exerciseId!;
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
     await answer(exerciseId);
   }

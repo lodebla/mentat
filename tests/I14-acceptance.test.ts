@@ -166,7 +166,7 @@ const slugs = (from = 0) => records(from).flatMap(({ target }) => target?.kind =
 const pseudonyms = (from = 0) => [...new Set(records(from).flatMap(({ target }) => target?.kind === 'pseudonym' ? [target.id] : []))];
 
 const exerciseCall = (prefix: string): ScriptedCall => ({
-  name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: `${prefix}-t1`, level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } },
+  name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: `${prefix}-t1`, intent: 'Verificare', presentation: { message: 'Una prova.' } },
 });
 
 async function readyProject(owner: Account, topic: string, prefix: string): Promise<string> {

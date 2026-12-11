@@ -86,9 +86,9 @@ test('words and table separate first-time learning along the path from knowledge
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
     };
     // t1 already known: a direct test-out. t2 learned along the path.
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1, testOut: true });
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', testOut: true });
     await pass('t1');
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2' });
     await pass('t2');
     await page.reload();
     await openProject(page, 'SQL origini', 'Progressi');

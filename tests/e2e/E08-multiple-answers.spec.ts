@@ -67,7 +67,7 @@ test('selecting every option with two correct and one wrong gives partial and a 
     }, { timeout: 30_000 }).toBe('admitted');
     await reloadConversation(page);
     await expect(page.getByText('Parliamo delle join.')).toBeVisible();
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
     const panel = page.getByTestId('exercise-panel');
     await expect(panel.getByText(item.prompt)).toBeVisible();
     await expect(panel.getByText('Seleziona tutte le risposte corrette', { exact: true })).toBeVisible();

@@ -88,7 +88,7 @@ test('the tester pool announces a replacement only when the retirement queued on
     // Two consecutive contestations in one lineage put the key under review.
     const answered = async (): Promise<{ exerciseId: string; itemId: string }> => {
       const before = new Set(((await client.getProject(projectId)).exercises ?? []).map((exercise) => exercise.exerciseId));
-      await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+      await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
       await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).some((exercise) => !before.has(exercise.exerciseId))).toBe(true);
       const exerciseId = (await client.getProject(projectId)).exercises!.find((exercise) => !before.has(exercise.exerciseId))!.exerciseId;
       await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['left'] } } });

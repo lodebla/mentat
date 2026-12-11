@@ -25,7 +25,7 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
         if (tutorBodies.length === 1) {
           await gate.promise;
           name = 'exercise';
-          args = { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare senza aiuti', presentation: { message: 'Facciamo una prova.' } };
+          args = { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare senza aiuti', presentation: { message: 'Facciamo una prova.' } };
         } else {
           name = 'explain';
           args = { conceptId: 'joins', intent: 'Commentare', presentation: { message: 'Commento del Tutor sull’esito della prova.' } };

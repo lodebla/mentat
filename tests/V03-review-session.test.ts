@@ -342,7 +342,7 @@ describe('V03: one daily review plan for the learner and the review session it s
   }, 600_000);
 
   it('leaves an unanswered study exercise only through «Non lo so», and two tabs starting together share one review session', async () => {
-    await client.administerExercise(second.projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
+    await client.administerExercise(second.projectId, { commandId: newCommandId(), targetId: 't2' });
     const shown = await eventually(() => client.getProject(second.projectId), (snapshot) => (snapshot.exercises ?? []).some((exercise) => exercise.targetId === 't2' && exercise.phase === 'awaiting_answer'), 'The study exercise was not administered.');
     const openId = shown.exercises!.find((exercise) => exercise.targetId === 't2' && exercise.phase === 'awaiting_answer')!.exerciseId;
     const plan = await planOf();
@@ -413,7 +413,7 @@ describe('V03: one daily review plan for the learner and the review session it s
     // A target engaged in an exercise is not proposed while the exercise is open.
     const secondPlanned = (await planOf()).projects.find((project) => project.projectId === second.projectId);
     expect(secondPlanned?.items.map(({ targetId }) => targetId)).toContain('t1');
-    await client.administerExercise(second.projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    await client.administerExercise(second.projectId, { commandId: newCommandId(), targetId: 't1' });
     await eventually(() => client.getProject(second.projectId), (snapshot) => (snapshot.exercises ?? []).some((exercise) => exercise.targetId === 't1' && exercise.phase === 'awaiting_answer'), 'The study exercise was not administered.');
     expect((await planOf()).projects.find((project) => project.projectId === second.projectId)?.items.map(({ targetId }) => targetId) ?? []).not.toContain('t1');
   }, 600_000);

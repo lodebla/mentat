@@ -67,7 +67,7 @@ export async function administered(page: Page, email: string): Promise<{ client:
   await reloadConversation(page);
   await expect(page.getByLabel('Messaggio al Tutor')).toBeVisible();
   await expect(page.getByText('Parliamo delle join.')).toBeVisible();
-  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
   await expect(page.getByTestId('exercise-panel').getByText(item.prompt)).toBeVisible();
   return { client, projectId, close: async () => { const closed = once(provider, 'close'); provider.close(); await closed; } };
 }

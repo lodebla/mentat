@@ -402,7 +402,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
   it('rispetta la finestra dell’esercizio aperto e registra “Non lo so” solo al cambio effettivo', async () => {
     const { projectId, sessionId } = await study('Prova da lasciare');
     await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((p) => p.targetId === 'target-a' && p.level === 1 && p.status === 'admitted'), { timeout: 60_000 }).toBe(true);
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'target-a', level: 1 });
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'target-a' });
     let exerciseId = '';
     await expect.poll(async () => {
       exerciseId = (await client.getProject(projectId)).exercises?.find((exercise) => exercise.sessionId === sessionId && exercise.phase === 'awaiting_answer')?.exerciseId ?? '';
@@ -424,7 +424,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     const source = await study('Progetto con richiamo FSRS');
     const current = await study('Progetto con studio corrente');
     await expect.poll(async () => (await client.getProject(source.projectId)).exercisePreparations?.some((p) => p.targetId === 'target-a' && p.level === 2 && p.status === 'admitted'), { timeout: 60_000 }).toBe(true);
-    await client.administerExercise(source.projectId, { commandId: newCommandId(), targetId: 'target-a', level: 2 });
+    await client.administerExercise(source.projectId, { commandId: newCommandId(), targetId: 'target-a' });
     let exerciseId = '';
     await expect.poll(async () => {
       exerciseId = (await client.getProject(source.projectId)).exercises?.find((exercise) => exercise.phase === 'awaiting_answer')?.exerciseId ?? '';

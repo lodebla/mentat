@@ -108,7 +108,7 @@ test('a failed evaluation is not a grade, stays reachable from three places and 
   }, { timeout: 30_000 }).toBe('admitted');
   await reloadConversation(page);
   await expect(page.getByText('Ragioniamo sulle join.')).toBeVisible();
-  const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 3 });
+  const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
   const exerciseId = refs.exerciseId!;
   const panel = page.getByTestId('exercise-panel');
   await panel.getByLabel('Risposta', { exact: true }).fill(answer);

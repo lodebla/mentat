@@ -146,7 +146,7 @@ async function study(owner: Account, topic: string): Promise<Study> {
 
 async function answeredExercise(owner: Account, { projectId, sessionId }: Study, marker: string): Promise<string> {
   const known = ((await owner.client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId);
-  tutorQueue.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
+  tutorQueue.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
   if (known.length === 0) await owner.client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
   else await owner.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Un’altra prova.' });
   const fresh = async () => ((await owner.client.getProject(projectId)).exercises ?? []).find(({ exerciseId }) => !known.includes(exerciseId))?.exerciseId;

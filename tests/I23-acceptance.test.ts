@@ -93,7 +93,7 @@ function tutorStep(text: string, previousTutorCalls: number): { name: string; ar
   if (scenario === 'help_during_exercise') {
     if (tutorMode === 'no_exercise') return ask('Raccontami cosa sai delle join.');
     return previousTutorCalls === 0
-      ? { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } }
+      ? { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } }
       : explain('Suggerimento: la risposta è LEFT JOIN.');
   }
   if (scenario === 'clarification_explain_only') return previousTutorCalls % 2 === 0 ? ask('Prima dimmi tu.') : explain('La domanda chiede quale join usare.');

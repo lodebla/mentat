@@ -103,7 +103,7 @@ test('«Dove succede?» offers verified function, file and folder options and th
   await openOnlyProject(page, environment.baseUrl!);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   await expect(page.getByText('Esploriamo il codice.')).toBeVisible();
-  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
   const panel = page.getByTestId('exercise-panel');
   await expect(panel.getByText('Dove succede? Il ritardo della replica viene applicato…')).toBeVisible();
   await expect(panel.getByText('src/replica.ts:1–3', { exact: true })).toBeVisible();

@@ -331,12 +331,12 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     expect((await client.getProject(id)).exercises ?? []).toHaveLength(0);
   }, 240_000);
 
-  it('sends an exercise on an unknown target or an out-of-range level back to the Tutor without administering anything', async () => {
+  it('sends an exercise on an unknown target or with a level chosen by the Tutor back to the Tutor without administering anything', async () => {
     const { id, sessionId, activationVersion } = await tutorStudy('Prova non valida');
     const before = tutorRequests.length;
     tutorScript.push(
-      { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't-unknown', level: 1, intent: 'Verificare', presentation: { message: 'Prova inventata.' } } },
-      { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 4, intent: 'Verificare', presentation: { message: 'Livello inventato.' } } },
+      { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't-unknown', intent: 'Verificare', presentation: { message: 'Prova inventata.' } } },
+      { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Livello inventato.' } } },
       explainAction('Allora spieghiamo le join.'),
     );
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });

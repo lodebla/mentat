@@ -356,7 +356,7 @@ describe('E14: retirement and replacement', () => {
     const { id, sessionId: first } = await studying('Sostituto di un item della sessione');
     // A is prepared on request of the first session (no pool at level 3), shown there and retired before it is answered:
     // nothing was answered yet and no chat summary exists, so the replacement names the session only through A.
-    const request = await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 3 });
+    const request = await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' });
     if (request.status !== 'accepted') throw new Error('Level 3 was in the pool: the exercise was shown at once.');
     const asked = (await settled(id)).find((entry) => entry.workId === request.workId);
     expect(asked?.status, `the preparation requested by the session ended as ${asked?.status}: ${asked?.failure}`).toBe('admitted');
@@ -408,7 +408,7 @@ describe('E14: retirement and replacement', () => {
       expect(failed.filter(level).every((entry) => entry.status === 'hold' && entry.replacesItemId)).toBe(true);
 
       // An ordinary request goes through the same path as the Tutor's: no candidate of the new revision, and the failure of the replacements stops it.
-      const outcome = await statusOf(client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 }));
+      const outcome = await statusOf(client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' }));
       expect(outcome, 'an ordinary request generated again by itself').toBe(409);
       expect((await preparationsOf(id)).filter(level)).toHaveLength(failed.filter(level).length);
     } finally { reviewerHolds = false; }
