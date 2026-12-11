@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -65,7 +65,8 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
   throw new Error(`${message} Last value: ${JSON.stringify(last)}`);
 }
 
-// A project with two independent nodes, a pool, an active session on «joins» and one administered exercise of the requested level.
+// A project with two independent nodes, a pool, an active session on «joins» and one administered exercise at the given step of the
+// ladder of «t1» (level 2 after a valid level 1 pass).
 async function administered(topic: string, level: 1 | 2): Promise<{ id: string; sessionId: string; exerciseId: string }> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join e subquery', expectedCapabilities: 'Scrivere query' } });
   const id = project.projectId;
@@ -75,13 +76,14 @@ async function administered(topic: string, level: 1 | 2): Promise<{ id: string; 
   const proposed = await eventually(() => client.getProject(id), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap was not proposed.');
   await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
   await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.');
+  const seeded = level === 2 ? await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' }) : null;
   const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
   const sessionId = activation.refs.sessionId!;
   const text = `Proponimi una prova (${id}).`;
-  tutorSteps.push({ sentinel: text, step: { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level, intent: 'Verificare', presentation: { message: 'Una prova.' } } } });
+  tutorSteps.push({ sentinel: text, step: { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } } });
   await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
-  const view = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises?.length ?? 0) > 0, 'Exercise missing.');
-  return { id, sessionId, exerciseId: view.exercises![0]!.exerciseId };
+  const view = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises ?? []).some(({ exerciseId }) => exerciseId !== seeded), 'Exercise missing.');
+  return { id, sessionId, exerciseId: view.exercises!.find(({ exerciseId }) => exerciseId !== seeded)!.exerciseId };
 }
 
 const openAnswer = { kind: 'answer', response: { type: 'open_short', text: 'Ogni ordine ha una sola chiave del cliente.' } } as const;

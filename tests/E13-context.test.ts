@@ -108,13 +108,14 @@ async function prepared(projectId: string, level: 1 | 2): Promise<{ workId: stri
   return (await find())! as { workId: string; status: string; failure?: string };
 }
 
-/** The Tutor administers an exercise in answer to a learner message that names the project. */
-async function administer(projectId: string, sessionId: string, level: number): Promise<string> {
+/** The Tutor administers an exercise in answer to a learner message that names the project; returns the new exercise. */
+async function administer(projectId: string, sessionId: string): Promise<string> {
+  const known = new Set(((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
   const text = `Proponimi una prova (${projectId}).`;
-  tutorSteps.push({ sentinel: text, step: { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level, intent: 'Verificare', presentation: { message: 'Una prova.' } } } });
+  tutorSteps.push({ sentinel: text, step: { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } } });
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
-  await expect.poll(async () => (await client.getProject(projectId)).exercises?.length ?? 0, { timeout: 90_000 }).toBeGreaterThan(0);
-  return (await client.getProject(projectId)).exercises![0]!.exerciseId;
+  await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).some(({ exerciseId }) => !known.has(exerciseId)), { timeout: 90_000 }).toBe(true);
+  return (await client.getProject(projectId)).exercises!.find(({ exerciseId }) => !known.has(exerciseId))!.exerciseId;
 }
 
 async function newSession(projectId: string): Promise<string> {
@@ -227,12 +228,16 @@ afterAll(async () => {
 
 describe('E13: fixed diagrams are checked and drawn with the item, and the Reviewer reads their text', () => {
   it('admits a checked diagram, shows the learner the drawing and sends the Reviewer only its textual representation; a broken, missing or interactive one is refused', async () => {
-    nextDraft = diagramDraft;
+    // Level 1 is a closed question; the diagram comes with the open questions of level 2.
+    nextDraft = (itemId, level) => level === 1 ? choiceItem(itemId, 1) : diagramDraft(itemId, level);
     const projectId = await approvedProject('Diagrammi degli esercizi', 2);
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const sessionId = activation.refs.sessionId!;
+    // The learner passes level 1 first: the Tutor's next exercise is at level 2.
+    const recognition = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
+    await answered(projectId, recognition, { type: 'multiple_choice', selectedOptionIds: ['o1'] });
 
-    const exerciseId = await administer(projectId, sessionId, 2);
+    const exerciseId = await administer(projectId, sessionId);
     const view = await client.getExercise(projectId, exerciseId);
     const shown = view.item!.artifacts![0]!;
     expect(shown).toMatchObject({ type: 'diagram', goal: 'Schema cliente-ordine', semanticSummary: DIAGRAM_TEXT });
@@ -278,7 +283,7 @@ describe('E13: provenance is pedagogical data and goes with its sources', () => 
     const attachment = (await client.getProject(projectId)).attachments![0]!;
 
     // A seen exercise answered wrongly: the error is the learner's, the generator must know it.
-    const exerciseId = await administer(projectId, sessionId, 1);
+    const exerciseId = await administer(projectId, sessionId);
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 90_000 }).toBe('evaluated');
@@ -338,7 +343,7 @@ describe('E13: a personal item stays the learner’s', () => {
     nextDraft = (itemId, level) => choiceItem(itemId, level, { prompt: 'Nel tuo ristorante: quale join conserva gli ordini senza cliente?' });
     const projectId = await approvedProject('Privato', 1);
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
-    const exerciseId = await administer(projectId, activation.refs.sessionId!, 1);
+    const exerciseId = await administer(projectId, activation.refs.sessionId!);
     await answered(projectId, exerciseId, { type: 'multiple_choice', selectedOptionIds: ['o1'] });
 
     const other = await client.createAccount({ email: 'e13-other@example.test', password: 'a-long-e13-other-password', birthYear: 1995 });
@@ -363,15 +368,20 @@ describe('FIXE13: what the generator learns of the learner’s errors', () => {
     nextDraft = (itemId, level) => level === 1 ? matchingItem(itemId, 1) : completionItem(itemId, 2);
     const { projectId } = await approvedPool('Errori di associazioni e completamenti');
     await newSession(projectId);
-    const matching = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const matching = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
+    const matchingItemId = (await client.getExercise(projectId, matching)).item!.itemId;
     await answered(projectId, matching, { type: 'matching', pairs: [{ leftId: 'l1', rightId: 'r2' }, { leftId: 'l2', rightId: 'r1' }, { leftId: 'l3', rightId: 'r3' }] });
-    const completion = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    // A right matching passes level 1: the next exercise is the completion of level 2.
+    const right = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
+    await answered(projectId, right, { type: 'matching', pairs: [{ leftId: 'l1', rightId: 'r1' }, { leftId: 'l2', rightId: 'r2' }, { leftId: 'l3', rightId: 'r3' }] });
+    const completion = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
+    expect((await client.getExercise(projectId, completion)).item).toMatchObject({ level: 2, type: 'completion' });
     await answered(projectId, completion, { type: 'completion', answers: [{ spaceId: 's1', value: 'centro' }, { spaceId: 's2', value: 'destra' }] });
 
     const workId = await prepare(projectId, 1);
     await expect.poll(() => draftRequests.find((entry) => entry.itemId === workId), { timeout: 90_000 }).toBeDefined();
     const seen = draftRequests.find((entry) => entry.itemId === workId)!.seenExercises!;
-    const matchingEntry = seen.find((entry) => entry.prompt.startsWith('Associazioni'))!;
+    const matchingEntry = seen.find((entry) => entry.prompt.includes(matchingItemId))!;
     const completionEntry = seen.find((entry) => entry.prompt.startsWith('Completamento'))!;
     // The exercise is recognizable by its two columns, and the error says which element was joined to which wrong option.
     expect(JSON.stringify(matchingEntry)).toEqual(expect.stringContaining('Indice'));
@@ -388,38 +398,43 @@ describe('FIXE13: what the generator learns of the learner’s errors', () => {
 });
 
 describe('FIXE13: erasing a session removes everything derived from it', () => {
-  // A (first session) → B (made from A's errors, shown and answered in the second session) → C (made from B) and D (independent, second session).
+  // A (first session) → B (made from A's errors, shown and answered in the second session) → C (made from B); D (independent, second session).
   type Scenario = { projectId: string; pool: string[]; first: string; a: string; b: string; c: string; d: string; workB: string; workC: string; evidenceA: string; evidenceB: string; evidenceD: string };
   // Built once, by the first test that needs it (`expect.poll` only works inside a test).
   let built: Promise<Scenario> | undefined;
   const evidenceOf = async (exerciseId: string) => (await database.pool.query<{ id: string }>('SELECT id FROM exercise_evidences WHERE exercise_id=$1', [exerciseId])).rows[0]!.id;
-  const administered = (projectId: string, level: 1 | 2 | 3) => administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level });
+  const administered = (projectId: string) => administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
 
   const build = async (): Promise<Scenario> => {
     nextDraft = namedDraft;
     const { projectId, pool } = await approvedPool('Cancellazione dei derivati');
     const first = await newSession(projectId);
-    const a = await administered(projectId, 1);
+    const a = await administered(projectId);
     await answered(projectId, a, { type: 'multiple_choice', selectedOptionIds: ['o2'] });
-    // B is made from A's errors; at level 3 nothing else of the pool can be offered, so it is the one shown in the second session.
-    const workB = await prepare(projectId, 3);
+    // B is made from A's errors, at level 2.
+    const workB = await prepare(projectId, 2);
     await admittedPreparation(projectId, workB);
     expect((await database.pool.query<{ provenance: { seenExerciseIds: string[] } }>('SELECT provenance FROM exercise_preparations WHERE work_id=$1', [workB])).rows[0]!.provenance.seenExerciseIds).toEqual([a]);
     await newSession(projectId);
-    const b = await administered(projectId, 3);
+    // An exercise of the second session that comes from the pool, with nothing of the first session behind it: passed, so the next one is at level 2.
+    const d = await administered(projectId);
+    await answered(projectId, d, { type: 'multiple_choice', selectedOptionIds: ['o1'] });
+    // The level 2 items of the initial pool leave the selection (a retirement is a fact the selection honours): B is the one shown.
+    await database.pool.query(
+      `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
+       SELECT project_id, item_id, work_id, 'manual', 'test', target_id, target_revision, level, now() FROM exercise_preparations
+       WHERE project_id=$1 AND status='admitted' AND level=2 AND work_id = ANY($2::uuid[])`, [projectId, pool]);
+    const b = await administered(projectId);
     expect((await client.getExercise(projectId, b)).item!.prompt).toContain(workB);
     await answered(projectId, b, { type: 'open_short', text: 'Risposta riservata di B.' });
     const evidenceB = await evidenceOf(b);
     // C is made from B. A left the twelve exercises the generator is told about, so C names only B (and B's evidence).
-    const workC = await prepare(projectId, 3);
+    const workC = await prepare(projectId, 2);
     await admittedPreparation(projectId, workC);
     await database.pool.query(`UPDATE exercise_preparations SET provenance = provenance || jsonb_build_object('seenExerciseIds', to_jsonb(ARRAY[$2::text]), 'evidenceIds', to_jsonb(ARRAY[$3::text])) WHERE work_id=$1`, [workC, b, evidenceB]);
-    const c = await administered(projectId, 3);
+    const c = await administered(projectId);
     expect((await client.getExercise(projectId, c)).item!.prompt).toContain(workC);
     await answered(projectId, c, { type: 'open_short', text: 'Risposta riservata di C.' });
-    // An exercise of the second session that comes from the pool, with nothing of the first session behind it.
-    const d = await administered(projectId, 2);
-    await answered(projectId, d, { type: 'open_short', text: 'Risposta indipendente di D.' });
     const scenario = { projectId, pool, first, a, b, c, d, workB, workC, evidenceA: await evidenceOf(a), evidenceB, evidenceD: await evidenceOf(d) };
     expect(await historyText(projectId)).toContain('Risposta riservata di B.');
     await environment.runCli(['erase', '--session', first]);
@@ -439,7 +454,7 @@ describe('FIXE13: erasing a session removes everything derived from it', () => {
     expect((await database.pool.query(`SELECT work_id FROM exercise_preparations WHERE work_id = ANY($1::uuid[]) AND status='admitted'`, [scenario.pool])).rowCount).toBe(scenario.pool.length);
     expect(await exists('SELECT 1 FROM exercise_administrations WHERE id=$1', [scenario.d])).toBe(true);
     expect(await exists('SELECT 1 FROM exercise_evidences WHERE id=$1', [scenario.evidenceD])).toBe(true);
-    expect(await historyText(scenario.projectId)).toContain('Risposta indipendente di D.');
+    expect(await historyText(scenario.projectId)).toContain(scenario.d);
   }, 600_000);
 
   it('serves every page of the public history with no copy of the derived exercises, their answers or their events in the second session', async () => {
@@ -485,7 +500,7 @@ describe('FIXE13: a preparation in flight while its sources are erased', () => {
     nextDraft = namedDraft;
     const { projectId } = await approvedPool('Preparazione in volo');
     const first = await newSession(projectId);
-    const a = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const a = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await answered(projectId, a, { type: 'multiple_choice', selectedOptionIds: ['o2'] });
 
     gate = { when: (request) => request.level === 3 && (request.seenExercises?.length ?? 0) > 0, entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>(), answered: Promise.withResolvers<void>() };

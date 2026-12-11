@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let database: DatabaseConnection;
@@ -161,7 +161,9 @@ describe('FIXEB: Esercizi B review findings', () => {
     const projectId = await readyProject('Erasure without evidence');
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const sessionId = (await client.getProject(projectId)).focus.activeSessionId!;
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    // A valid level 1 pass: the study exercise is an open question of level 2, graded by the Reviewer.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1' });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     faulting.add(exerciseId);
     await answerAndClose(projectId, exerciseId);
     await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'error', 'The evaluation did not fail.');
@@ -183,9 +185,11 @@ describe('FIXEB: Esercizi B review findings', () => {
 
   it('composes Elo updates in application order when a failed answer is retried after later evaluations', async () => {
     const projectId = await readyProject('Elo order');
+    // A valid level 1 pass: the study exercises are open questions of level 2, graded by the Reviewer.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1' });
     const base = new Date('2026-03-01T10:00:00.000Z').getTime();
     const administer = async (minute: number) => {
-      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
       await setTimes(exerciseId, 'shown_at', new Date(base + minute * 60_000));
       return exerciseId;
     };
@@ -226,7 +230,11 @@ describe('FIXEB: Esercizi B review findings', () => {
     const projectId = await readyProject('Deferred administration');
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const focus = (await client.getProject(projectId)).focus;
-    // No level 3 item exists for the target: the explicit request is accepted and continues in the worker.
+    // The level 1 items of the pool are retired: the explicit request finds no item of its level, is accepted and continues in the worker.
+    await database.pool.query(
+      `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
+       SELECT project_id, item_id, work_id, 'manual', 'test', target_id, target_revision, level, now() FROM exercise_preparations
+       WHERE project_id=$1 AND status='admitted' AND target_id='t1' AND level=1 AND item_id IS NOT NULL`, [projectId]);
     holdDrafts = true;
     const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
     expect(receipt.status).toBe('accepted');

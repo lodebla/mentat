@@ -249,12 +249,12 @@ describe('E17: archiving an attachment retires and replaces the items citing it,
   async function citedAttachment(topic: string) {
     const projectId = await approvedProject(topic);
     const initial = await settledPreparations(projectId);
-    const answeredBefore = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const answeredBefore = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await closeEasy(projectId, answeredBefore);
     const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' })).refs.sessionId!;
     await say(projectId, sessionId, 1, 'Ecco i miei appunti', [file('appunti.md', NOTE_TEXT)]);
     const attachment = (await client.getProject(projectId)).attachments![0]!;
-    const second = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const second = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await settledPreparations(projectId, initial.length + 1);
     await closeEasy(projectId, second);
     scripts.push([{ name: 'exercise', args: { conceptId: 'replica', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
@@ -321,7 +321,7 @@ describe('E17: archiving an attachment retires and replaces the items citing it,
       expect(userInput((JSON.parse(request.body) as { messages: { role: string; content: unknown }[] }).messages).attachments).toBeUndefined();
     }
     // A new administration never cites the archived source.
-    const fresh = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 }).catch(() => null);
+    const fresh = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' }).catch(() => null);
     if (fresh) {
       expect(JSON.stringify(await client.getExercise(projectId, fresh))).not.toContain(attachment.attachmentId);
       await closeEasy(projectId, fresh);
@@ -338,7 +338,7 @@ describe('E17: archiving an attachment retires and replaces the items citing it,
     await database.pool.query("UPDATE project_attachments SET status = 'active', archived_at = NULL WHERE id = $1", [attachment.attachmentId]);
     const stillRetired = (await client.getProject(projectId)).exercisePreparations!.filter((entry) => entry.retirement?.reason === 'source_archived').map((entry) => entry.itemId);
     expect(stillRetired.sort()).toEqual(retired.sort());
-    const next = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const next = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     const item = (await client.getExercise(projectId, next)).item!;
     expect(citing).not.toContain(item.itemId);
     expect(retired).not.toContain(item.itemId);

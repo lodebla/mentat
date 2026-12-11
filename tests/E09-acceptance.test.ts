@@ -7,7 +7,7 @@ import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 import type { ReviewerVerdict } from '../packages/engine/src/index';
 
 let environment: TestEnvironment;
@@ -121,6 +121,8 @@ describe('E09 acceptance: an open answer is judged by an independent reviewer an
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercisePreparations?.length ?? 0) > 0 && snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'Preparations did not settle.');
     expect((await client.getProject(projectId)).exercisePreparations).toContainEqual(expect.objectContaining({ itemId: openItem.itemId, status: 'admitted' }));
+    // A valid level 1 pass: the next study exercise of «t1» is an open question of level 2.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1' });
   }, 180_000);
 
   afterAll(async () => {
@@ -135,7 +137,7 @@ describe('E09 acceptance: an open answer is judged by an independent reviewer an
       await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
       await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.itemId === itemId && entry.status === 'admitted') ?? false, 'Further open item was not prepared.');
     }
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     return exerciseId;

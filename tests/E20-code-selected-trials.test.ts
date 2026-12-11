@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ExerciseView, ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type ReviewPlan = {
   version: number;
@@ -238,9 +238,10 @@ describe('E20: trials chosen by the code after two non-pass outcomes', () => {
     const projectId = await approvedProject('Offerta prima del terzo test-out', [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }]);
     await expect.poll(async () => (await client.getProject(projectId)).pretest?.status, { timeout: 60_000 }).toBe('offered');
 
-    // A correct L2 answer makes the target eligible for the review plan; after the simulated time the target stays proposed even when
-    // the code repeats the check with two non-pass outcomes.
-    const seedId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    // A correct L2 answer (after a valid L1 pass) makes the target eligible for the review plan; after the simulated time the target stays
+    // proposed even when the code repeats the check with two non-pass outcomes.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1', at: now });
+    const seedId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     expect(await client.getExercise(projectId, seedId)).toMatchObject({ phase: 'awaiting_answer', targetId: 't1', sessionId: null, item: { level: 2 } });
     expect(await answer(projectId, seedId, true)).toBe('pass');
     await travel(10);
@@ -480,9 +481,10 @@ describe('E20: trials chosen by the code after two non-pass outcomes', () => {
     );
     expect(listeners.rows[0]!.count).toBe(1);
 
-    // Two direct L2 checks of tb chosen by the code, both not passed.
+    // Two direct L2 checks of tb chosen by the code (after a valid L1 pass), both not passed.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 'tb', at: now });
     for (let index = 0; index < 2; index++) {
-      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'tb', level: 2 });
+      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'tb' });
       expect(await answer(projectId, exerciseId, false)).toBe('fail');
     }
 

@@ -98,11 +98,11 @@ async function turnDone(id: string, requestsBefore: number): Promise<void> {
  * The learner writes `text` and the scripted Tutor proposes an exercise on t1. Returns the new exercise, or null when the code refused it
  * (the script then asks, as the Tutor would after the refusal).
  */
-async function propose(id: string, text: string | null, level: 1 | 2, learnerRequest?: { kind: string; quote: string }): Promise<string | null> {
+async function propose(id: string, text: string | null, learnerRequest?: { kind: string; quote: string }): Promise<string | null> {
   const known = new Set(((await client.getProject(id)).exercises ?? []).map(({ exerciseId }) => exerciseId));
   const requests = tutorRequests;
   tutorScript.length = 0;
-  tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level, intent: 'Verificare', presentation: { message: 'Una prova.' }, ...(learnerRequest ? { learnerRequest } : {}) } }, ask);
+  tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' }, ...(learnerRequest ? { learnerRequest } : {}) } }, ask);
   const focus = await focusOf(id);
   if (text === null) await client.startTutor(id, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion });
   else await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion, text });
@@ -244,7 +244,7 @@ describe('E19 policy over the real signals of the trial', () => {
 
   it('follows the declared difficulty and the missing data, never repeating the item just used, and honours only quoted requests', async () => {
     const { id } = await newProject('Segnali della prova');
-    const first = (await propose(id, null, 1))!;
+    const first = (await propose(id, null))!;
     const firstSelection = await selectionOf(id, first);
     expect(firstSelection).toMatchObject({ ruleApplied: 'initial_intermediate', requestedBand: 'intermediate', availability: 'requested_band', learnerRequest: { status: 'none' } });
     expect(firstSelection.policyVersion).toBeTruthy();
@@ -255,12 +255,13 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(decided.ruleApplied).toBeTruthy();
     const items = [await itemOf(id, first)];
 
-    // A pass declared «Facile» raises the band; the pool has no hard item, so the nearest band is declared and a new hard item is requested.
+    // A pass declared «Facile» raises the band and moves the study to level 2; the pool has no hard item there, so the nearest band is
+    // declared and a new hard item is requested.
     await answer(id, first, { correct: true, difficulty: 'easy' });
     expect(await selectionOf(id, first)).toEqual(firstSelection);
     expect(await historyDecisionOf(id, first)).toEqual(decided);
-    const second = (await propose(id, 'Avanti con la prossima.', 1))!;
-    expect(await selectionOf(id, second)).toMatchObject({ ruleApplied: 'easy_pass_increases_band', requestedBand: 'hard', selectedBand: 'intermediate', availability: 'band_unavailable', notes: ['difficulty_band_unavailable'] });
+    const second = (await propose(id, 'Avanti con la prossima.'))!;
+    expect(await selectionOf(id, second)).toMatchObject({ level: 2, ruleApplied: 'easy_pass_increases_band', requestedBand: 'hard', selectedBand: 'intermediate', availability: 'band_unavailable', notes: ['difficulty_band_unavailable'] });
     expect((await selectionOf(id, second)).recentEvidenceIds).toHaveLength(1);
     // I06: the fallback is told in words, and the explanation does not name the rating that was recorded.
     await enableTesterView();
@@ -273,54 +274,58 @@ describe('E19 policy over the real signals of the trial', () => {
 
     // A pass that took effort keeps the band.
     await answer(id, second, { correct: true, difficulty: 'effortful' });
-    const third = (await propose(id, 'Ancora una.', 1))!;
+    const third = (await propose(id, 'Ancora una.'))!;
     expect(await selectionOf(id, third)).toMatchObject({ ruleApplied: 'pass_keeps_band', requestedBand: 'intermediate', availability: 'requested_band' });
     items.push(await itemOf(id, third));
 
     // A fail keeps the band too; Elo is recorded but decides nothing.
     await answer(id, third, { correct: false, difficulty: 'very_hard' });
-    const fourth = (await propose(id, 'Riproviamo.', 1))!;
+    const fourth = (await propose(id, 'Riproviamo.'))!;
     expect(await selectionOf(id, fourth)).toMatchObject({ ruleApplied: 'non_pass_keeps_band', requestedBand: 'intermediate' });
     items.push(await itemOf(id, fourth));
 
     // A pass whose difficulty is missing is not a pass declared easy: the band is kept and never lowered.
     await answer(id, fourth, { correct: true, difficulty: 'cannot_say' });
-    const fifth = (await propose(id, 'Andiamo avanti.', 1))!;
+    const fifth = (await propose(id, 'Andiamo avanti.'))!;
     expect(await selectionOf(id, fifth)).toMatchObject({ ruleApplied: 'pass_keeps_band', requestedBand: 'intermediate' });
     items.push(await itemOf(id, fifth));
     items.forEach((item, index) => { if (index > 0) expect(item).not.toBe(items[index - 1]); });
 
     // A request that quotes an earlier message, not one written since the last exercise, is ignored with its reason.
     await answer(id, fifth, { correct: true, difficulty: 'effortful' });
-    const stale = (await propose(id, 'Va bene così.', 1, { kind: 'more_challenge', quote: 'Andiamo avanti' }))!;
+    // A passed item does not come back: the level 2 intermediate items are all passed now, so new ones are prepared for what follows.
+    const extra = [];
+    for (let index = 0; index < 3; index += 1) extra.push(await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 2 }));
+    await eventually(() => client.getProject(id), (snapshot) => extra.every(({ workId }) => snapshot.exercisePreparations?.some((entry) => entry.workId === workId && entry.status === 'admitted')), 'The new level 2 items were not prepared.');
+    const stale = (await propose(id, 'Va bene così.', { kind: 'more_challenge', quote: 'Andiamo avanti' }))!;
     expect(await selectionOf(id, stale)).toMatchObject({ learnerRequest: { status: 'ignored', reason: 'quote_not_found' }, ruleApplied: 'pass_keeps_band' });
     await answer(id, stale, { correct: true, difficulty: 'effortful' });
 
     // A quoted request for more challenge raises the band, one for less load lowers it, and each is stored as a signal of the choice.
-    const more = (await propose(id, 'Mi va una sfida più alta adesso.', 1, { kind: 'more_challenge', quote: 'sfida più alta' }))!;
+    const more = (await propose(id, 'Mi va una sfida più alta adesso.', { kind: 'more_challenge', quote: 'sfida più alta' }))!;
     expect(await selectionOf(id, more)).toMatchObject({ learnerRequest: { status: 'verified', kind: 'more_challenge' }, ruleApplied: 'learner_more_challenge', requestedBand: 'hard' });
     await answer(id, more, { correct: true, difficulty: 'effortful' });
-    const less = (await propose(id, 'Preferisco qualcosa di più leggero.', 1, { kind: 'less_load', quote: 'qualcosa di più leggero' }))!;
+    const less = (await propose(id, 'Preferisco qualcosa di più leggero.', { kind: 'less_load', quote: 'qualcosa di più leggero' }))!;
     const lowered = made.get(await itemOf(id, more))!.band === 'hard' ? 'intermediate' : 'easy';
     expect(await selectionOf(id, less)).toMatchObject({ learnerRequest: { status: 'verified', kind: 'less_load' }, ruleApplied: 'learner_less_load', requestedBand: lowered });
   }, 900_000);
 
   it('blocks the exercise after two non-passes, keeps it blocked through a change of session, and frees it with an explanation or a quoted request', async () => {
     const { id } = await newProject('Errore persistente');
-    const first = (await propose(id, null, 1))!;
+    const first = (await propose(id, null))!;
     await answer(id, first, { correct: false, difficulty: 'very_hard' });
-    const second = (await propose(id, 'Un altro tentativo.', 1))!;
+    const second = (await propose(id, 'Un altro tentativo.'))!;
     expect(second).not.toBeNull();
     await answer(id, second, { correct: false, difficulty: 'very_hard' });
 
-    expect(await propose(id, 'Ci provo ancora.', 1)).toBeNull();
+    expect(await propose(id, 'Ci provo ancora.')).toBeNull();
     expect(await exerciseCount(id)).toBe(2);
     // Leaving the node and coming back is not help: a new session, the same facts.
     const away = await focusOf(id);
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery' });
     const back = await focusOf(id);
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins' });
-    expect(await propose(id, 'Eccomi di nuovo.', 1)).toBeNull();
+    expect(await propose(id, 'Eccomi di nuovo.')).toBeNull();
     expect(await exerciseCount(id)).toBe(2);
 
     // An explanation on the target is help, even when the learner changes session afterwards: the trial starts again from the same band.
@@ -329,14 +334,14 @@ describe('E19 policy over the real signals of the trial', () => {
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: other.activationVersion, nodeId: 'subquery' });
     const there = await focusOf(id);
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: there.activationVersion, nodeId: 'joins' });
-    const helped = (await propose(id, 'Ora riproviamo.', 1))!;
+    const helped = (await propose(id, 'Ora riproviamo.'))!;
     expect(helped).not.toBeNull();
     expect(await selectionOf(id, helped)).toMatchObject({ ruleApplied: 'persistent_error_after_help_keeps_band', requestedBand: 'intermediate', notes: ['persistent_error_cleared_by_help'] });
 
     // Failing again blocks again; a request quoted from the learner passes the block.
     await answer(id, helped, { correct: false, difficulty: 'very_hard' });
-    expect(await propose(id, 'Boh.', 1)).toBeNull();
-    const requested = (await propose(id, 'Vorrei qualcosa di più leggero, per favore.', 1, { kind: 'less_load', quote: 'qualcosa di più leggero' }))!;
+    expect(await propose(id, 'Boh.')).toBeNull();
+    const requested = (await propose(id, 'Vorrei qualcosa di più leggero, per favore.', { kind: 'less_load', quote: 'qualcosa di più leggero' }))!;
     expect(requested).not.toBeNull();
     expect(await selectionOf(id, requested)).toMatchObject({ ruleApplied: 'learner_less_load', requestedBand: 'easy', learnerRequest: { status: 'verified' } });
     expect((await selectionOf(id, requested)).notes).toContain('persistent_error_cleared_by_request');
@@ -344,44 +349,47 @@ describe('E19 policy over the real signals of the trial', () => {
 
   it('at the hard ceiling declares the fallback and asks for a new item without reusing a seen one, and does not ask again while the preparation is unavailable', async () => {
     const { id } = await newProject('Tetto difficile');
-    const first = (await propose(id, null, 1))!;
+    const first = (await propose(id, null))!;
     await answer(id, first, { correct: true, difficulty: 'easy' });
+    // The level 1 pass moves the study to level 2 (the required one): a pass there would make t1 learned, so the trial climbs with
+    // non-passes and the learner's quoted requests, and the target keeps needing evidence.
     // No hard item yet: nearest band, and a hard item is requested.
-    const second = (await propose(id, 'Più impegnativa, grazie.', 1))!;
-    expect(await selectionOf(id, second)).toMatchObject({ requestedBand: 'hard', availability: 'band_unavailable' });
+    const second = (await propose(id, 'Più impegnativa, grazie.'))!;
+    expect(await selectionOf(id, second)).toMatchObject({ level: 2, requestedBand: 'hard', availability: 'band_unavailable' });
     const [hardOne] = (await eventually(() => admittedItems(id, 'hard'), (rows) => rows.length === 1, 'The hard item was not prepared.'));
-    await answer(id, second, { correct: true, difficulty: 'easy' });
+    await answer(id, second, { correct: false, difficulty: 'very_hard' });
 
     // The hard item is new to the learner: it is chosen.
-    const third = (await propose(id, 'Ancora più difficile.', 1))!;
+    const third = (await propose(id, 'Voglio una sfida più alta.', { kind: 'more_challenge', quote: 'sfida più alta' }))!;
     expect(await selectionOf(id, third)).toMatchObject({ requestedBand: 'hard', selectedBand: 'hard', availability: 'requested_band', candidateItemId: hardOne });
-    await answer(id, third, { correct: true, difficulty: 'easy' });
+    await answer(id, third, { correct: false, difficulty: 'very_hard' });
 
-    // Another easy pass on a hard item: nothing new is left at the ceiling and the target is not learned (it needs level 2).
-    const fourth = (await propose(id, 'Facilissima, di nuovo.', 1))!;
+    // After help the band of the hard item is kept: nothing new is left at the ceiling and the target is not learned.
+    await converse(id, 'Mi rispieghi la join?', explain);
+    const fourth = (await propose(id, 'Ora riproviamo.'))!;
     const ceiling = await selectionOf(id, fourth);
-    expect(ceiling).toMatchObject({ requestedBand: 'hard', selectedBand: 'intermediate', availability: 'band_unavailable', notes: ['difficulty_band_unavailable'] });
+    expect(ceiling).toMatchObject({ requestedBand: 'hard', selectedBand: 'intermediate', availability: 'band_unavailable', notes: ['persistent_error_cleared_by_help', 'difficulty_band_unavailable'] });
     expect(ceiling.candidateItemId).not.toBe(hardOne);
     expect(made.get(ceiling.candidateItemId!)).toMatchObject({ band: 'intermediate' });
     const hardPool = (await eventually(() => admittedItems(id, 'hard'), (rows) => rows.length === 2, 'A new hard item was not prepared.'));
     const hardTwo = hardPool.find((itemId) => itemId !== hardOne)!;
-    await answer(id, fourth, { correct: true, difficulty: 'easy' });
+    await answer(id, fourth, { correct: false, difficulty: 'very_hard' });
 
     // The generator is unavailable for the hard band: that last preparation failed, nothing is queued again, and no seen item comes back.
     failBand = 'hard';
     try {
-      const fifth = (await propose(id, 'Una difficile, per favore.', 1))!;
+      const fifth = (await propose(id, 'Una difficile, per favore.', { kind: 'more_challenge', quote: 'Una difficile' }))!;
       expect(await selectionOf(id, fifth)).toMatchObject({ requestedBand: 'hard', selectedBand: 'hard', candidateItemId: hardTwo });
-      await answer(id, fifth, { correct: true, difficulty: 'easy' });
-      const sixth = (await propose(id, 'Ancora.', 1))!;
+      await answer(id, fifth, { correct: false, difficulty: 'very_hard' });
+      const sixth = (await propose(id, 'Ancora più dura.', { kind: 'more_challenge', quote: 'più dura' }))!;
       expect(await selectionOf(id, sixth)).toMatchObject({ requestedBand: 'hard', availability: 'band_unavailable' });
       await eventually(() => preparations(id, 'hard'), (rows) => rows.some(({ status }) => status === 'failed'), 'The hard preparation did not fail.');
-      await answer(id, sixth, { correct: true, difficulty: 'easy' });
+      await answer(id, sixth, { correct: false, difficulty: 'very_hard' });
       const queued = (await preparations(id, 'hard')).length;
-      const seventh = (await propose(id, 'E adesso?', 1))!;
+      const seventh = (await propose(id, 'E adesso una tosta?', { kind: 'more_challenge', quote: 'una tosta' }))!;
       const unavailable = await selectionOf(id, seventh);
       expect(unavailable).toMatchObject({ requestedBand: 'hard', selectedBand: 'intermediate', availability: 'band_unavailable' });
-      expect(unavailable.notes).toEqual(['difficulty_band_unavailable', 'verification_unavailable']);
+      expect(unavailable.notes).toEqual(['persistent_error_cleared_by_request', 'difficulty_band_unavailable', 'verification_unavailable']);
       expect(unavailable.candidateItemId).not.toBe(hardOne);
       expect(unavailable.candidateItemId).not.toBe(hardTwo);
       expect((await preparations(id, 'hard')).length).toBe(queued);
@@ -392,24 +400,22 @@ describe('E19 policy over the real signals of the trial', () => {
 
   it('does not generate when the target already has the evidence it needs: the choice passes to another item', async () => {
     const { id } = await newProject('Target già appreso');
-    const first = (await propose(id, null, 1))!;
+    const first = (await propose(id, null))!;
     await answer(id, first, { correct: true, difficulty: 'easy' });
-    // While t1 still needs evidence the hard item is requested.
-    const second = (await propose(id, 'Una più difficile.', 1))!;
-    expect(await selectionOf(id, second)).toMatchObject({ requestedBand: 'hard', availability: 'band_unavailable' });
+    // The level 1 pass moves the study to level 2; while t1 still needs evidence the hard item is requested.
+    const second = (await propose(id, 'Una più difficile.'))!;
+    expect(await selectionOf(id, second)).toMatchObject({ level: 2, requestedBand: 'hard', availability: 'band_unavailable' });
     const [hardOne] = await eventually(() => admittedItems(id, 'hard'), (rows) => rows.length === 1, 'The hard item was not prepared.');
+    // One pass at the required level (2) makes t1 learned.
     await answer(id, second, { correct: true, difficulty: 'easy' });
-    const third = (await propose(id, 'Ancora più difficile.', 1))!;
+    const third = (await propose(id, 'Ancora più difficile.'))!;
     expect(await selectionOf(id, third)).toMatchObject({ selectedBand: 'hard', candidateItemId: hardOne });
     await answer(id, third, { correct: true, difficulty: 'easy' });
-    // One pass at the required level (2) makes t1 learned.
-    const level2 = (await propose(id, 'Vediamo il livello 2.', 2))!;
-    await answer(id, level2, { correct: true, difficulty: 'effortful' });
 
     // The ceiling again, but t1 is learned: no new item is asked for, and the choice goes to another band.
     const queued = (await preparations(id, 'hard')).length;
     const exercises = await exerciseCount(id);
-    const fourth = (await propose(id, 'Facile anche questa.', 1))!;
+    const fourth = (await propose(id, 'Facile anche questa.'))!;
     const satisfied = await selectionOf(id, fourth);
     expect(satisfied).toMatchObject({ requestedBand: 'hard', selectedBand: 'intermediate', availability: 'no_new_item', notes: ['no_new_item'] });
     expect(satisfied.candidateItemId).not.toBe(hardOne);
@@ -420,10 +426,11 @@ describe('E19 policy over the real signals of the trial', () => {
 
   it('keeps an overdue level 2 review a recall exercise, by the FSRS due date, whatever the request says', async () => {
     const { id } = await newProject('Richiamo in scadenza');
-    // The first level 2 exercise to be passed that measures recall schedules the review.
+    // The first exercise is of level 1; its pass moves the study to level 2, whose first passed exercise that measures recall schedules
+    // the review (the generator alternates recall and ordinary level 2 items, so one comes within the background pool).
     let scheduled: string | null = null;
-    for (let attempt = 0; attempt < 3 && scheduled === null; attempt += 1) {
-      const exerciseId = (await propose(id, attempt === 0 ? null : `Un altro, ${attempt}.`, 2))!;
+    for (let attempt = 0; attempt < 5 && scheduled === null; attempt += 1) {
+      const exerciseId = (await propose(id, attempt === 0 ? null : `Un altro, ${attempt}.`))!;
       const itemId = await itemOf(id, exerciseId);
       await answer(id, exerciseId, { correct: true, difficulty: 'effortful' });
       if (made.get(itemId)!.recall) scheduled = itemId;
@@ -433,12 +440,16 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(memory.rows[0]!.memory.status).toBe('scheduled');
     const due = new Date(memory.rows[0]!.memory.dueAt);
     expect(due.getTime()).toBeGreaterThan(now.getTime());
+    // A passed item does not come back: new level 2 items, recall and ordinary ones, are prepared for what follows.
+    const extra = [];
+    for (let index = 0; index < 4; index += 1) extra.push(await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 2 }));
+    await eventually(() => client.getProject(id), (snapshot) => extra.every(({ workId }) => snapshot.exercisePreparations?.some((entry) => entry.workId === workId && entry.status === 'admitted')), 'The new level 2 items were not prepared.');
 
     // Past the FSRS due date the exercise is a recall one, and asking for more challenge keeps it so.
     now = new Date(due.getTime() + DAY);
     await environment.restart();
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
-    const requested = (await propose(id, 'Mi serve più sfida, per favore.', 2, { kind: 'more_challenge', quote: 'più sfida' }))!;
+    const requested = (await propose(id, 'Mi serve più sfida, per favore.', { kind: 'more_challenge', quote: 'più sfida' }))!;
     const selection = await selectionOf(id, requested);
     expect(selection).toMatchObject({ ruleApplied: 'learner_more_challenge', learnerRequest: { status: 'verified' } });
     expect(selection.notes).not.toContain('recall_not_measured');
@@ -466,7 +477,7 @@ describe('E19 policy over the real signals of the trial', () => {
         `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
          SELECT project_id, item_id, work_id, 'manual', 'test', target_id, target_revision, level, now() FROM exercise_preparations WHERE project_id=$1 AND status='admitted' AND item_id=$2`, [id, row.item_id]);
     }
-    const ordinary = await propose(id, 'Un altro ripasso, grazie.', 2);
+    const ordinary = await propose(id, 'Un altro ripasso, grazie.');
     expect(ordinary).not.toBeNull();
     expect((await selectionOf(id, ordinary!)).notes).toContain('recall_not_measured');
     const unmeasured = await client.getTesterSelection(id, ordinary!);
@@ -488,14 +499,14 @@ describe('E19 policy over the real signals of the trial', () => {
 
     // The evidence and the words of the first session, quoted in the second: gone from the stored decision, its view, the events and the
     // Tutor outputs kept by the attempts of the surviving session, which keep measures, costs and identity of the call.
-    const first = (await propose(id, null, 1))!;
+    const first = (await propose(id, null))!;
     await answer(id, first, { correct: true, difficulty: 'easy' });
     const evaluated = await client.getExercise(id, first);
     if (evaluated.phase !== 'evaluated') throw new Error('The exercise was not evaluated.');
     const evidenceId = evaluated.evidence.evidenceId;
     await converse(id, 'Vorrei una sfida davvero più alta.', ask);
     await newSession(id);
-    const literal = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote: 'sfida davvero più alta' }))!;
+    const literal = (await propose(id, 'Riprendiamo da qui.', { kind: 'more_challenge', quote: 'sfida davvero più alta' }))!;
     const before = await selectionOf(id, literal);
     expect(before.learnerRequest).toMatchObject({ status: 'verified', quote: 'sfida davvero più alta' });
     expect(before.recentEvidenceIds).toContain(evidenceId);
@@ -525,7 +536,7 @@ describe('E19 policy over the real signals of the trial', () => {
     const normalizedSession = await newSession(id);
     await converse(id, 'Mi serve  PIÙ,   prova tosta!', ask);
     await newSession(id);
-    const normalized = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote: 'più prova tosta' }))!;
+    const normalized = (await propose(id, 'Riprendiamo da qui.', { kind: 'more_challenge', quote: 'più prova tosta' }))!;
     expect(await selectionOf(id, normalized)).toMatchObject({ learnerRequest: { status: 'verified', quote: 'più prova tosta' } });
     expect(await environment.runCli(['erase', '--session', normalizedSession])).toBe('Session erased.');
     expect(JSON.stringify(await selectionOf(id, normalized))).not.toContain('prova tosta');
@@ -534,7 +545,7 @@ describe('E19 policy over the real signals of the trial', () => {
 
     // A message the exercise return turn delivered: collected before the exercises of the session cascade away.
     const returnSession = await newSession(id);
-    const returned = (await propose(id, null, 1))!;
+    const returned = (await propose(id, null))!;
     await answer(id, returned, { correct: true, difficulty: 'easy' });
     await converse(id, 'Alla fine vorrei un ripasso molto più duro.', ask);
     // The state a message reaches when it waits through the evaluation: the turn that answers the outcome takes it over, and owns it. The
@@ -543,7 +554,7 @@ describe('E19 policy over the real signals of the trial', () => {
       "UPDATE tutor_entries SET turn_id = (SELECT id FROM tutor_turns WHERE exercise_id = $2 LIMIT 1) WHERE project_id = $1 AND author = 'learner' AND text LIKE 'Alla fine%'", [id, returned]);
     expect(owned.rowCount).toBe(1);
     await newSession(id);
-    const delivered = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote: 'ripasso molto più duro' }))!;
+    const delivered = (await propose(id, 'Riprendiamo da qui.', { kind: 'more_challenge', quote: 'ripasso molto più duro' }))!;
     expect(await selectionOf(id, delivered)).toMatchObject({ learnerRequest: { status: 'verified' } });
     expect(await environment.runCli(['erase', '--session', returnSession])).toBe('Session erased.');
     expect(JSON.stringify(await selectionOf(id, delivered))).not.toContain('ripasso molto');
@@ -576,30 +587,30 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(await exerciseCount(id)).toBe(known);
   }, 1_200_000);
 
-  /** Takes every admitted level 1 item of t1 out of the pool (a retirement is a fact the selection already honours). */
-  async function retireLevelOneItems(id: string): Promise<void> {
+  /** Takes every admitted item of t1 at `level` out of the pool (a retirement is a fact the selection already honours). */
+  async function retireItems(id: string, level: 1 | 2): Promise<void> {
     await database.pool.query(
       `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
        SELECT project_id, item_id, work_id, 'manual', 'test', target_id, target_revision, level, now() FROM exercise_preparations
-       WHERE project_id=$1 AND status='admitted' AND target_id='t1' AND level=1 AND item_id IS NOT NULL`, [id]);
+       WHERE project_id=$1 AND status='admitted' AND target_id='t1' AND level=$2 AND item_id IS NOT NULL`, [id, level]);
   }
   const blocksOf = async (id: string) => (await database.pool.query<{ tutor_turn_id: string | null; session_id: string | null; decision: Record<string, unknown> }>(
     'SELECT tutor_turn_id, session_id, decision FROM exercise_selection_blocks WHERE project_id=$1 ORDER BY seq, id', [id])).rows;
 
   it('keeps the learner request through the preparation that follows: a verified request frees the block and the exercise is administered with that decision', async () => {
     const { id } = await newProject('Richiesta nella preparazione');
-    const first = (await propose(id, null, 1))!;
+    const first = (await propose(id, null))!;
     await answer(id, first, { correct: false, difficulty: 'very_hard' });
-    const second = (await propose(id, 'Un altro tentativo.', 1))!;
+    const second = (await propose(id, 'Un altro tentativo.'))!;
     await answer(id, second, { correct: false, difficulty: 'very_hard' });
     // Two non-passes: blocked. Nothing in the pool is eligible any more, so the request asks for a preparation instead of an immediate item.
-    await retireLevelOneItems(id);
+    await retireItems(id, 1);
     // The generator is held: the preparation is still pending when the Tutor turn ends, so the refusal is observed and not raced.
     const hold = gate();
     generatorGate = hold.promise;
     generatorHeld = 0;
     try {
-      expect(await propose(id, 'Vorrei qualcosa di più leggero, per favore.', 1, { kind: 'less_load', quote: 'qualcosa di più leggero' })).toBeNull();
+      expect(await propose(id, 'Vorrei qualcosa di più leggero, per favore.', { kind: 'less_load', quote: 'qualcosa di più leggero' })).toBeNull();
       await eventually(async () => generatorHeld, (held) => held >= 1, 'The interactive preparation did not reach the generator.');
       expect(await exerciseCount(id)).toBe(2);
     } finally {
@@ -631,8 +642,8 @@ describe('E19 policy over the real signals of the trial', () => {
   /** Two non-passes in the first session, then a session that records a request, then a third that asks for it: returns the sessions and the evidence ids. */
   async function twoNonPassesThenRequestElsewhere(topic: string): Promise<{ id: string; first: string; second: string; third: string; evidenceIds: string[] }> {
     const { id, sessionId: first } = await newProject(topic);
-    await answer(id, (await propose(id, null, 1))!, { correct: false, difficulty: 'very_hard' });
-    await answer(id, (await propose(id, 'Un altro tentativo.', 1))!, { correct: false, difficulty: 'very_hard' });
+    await answer(id, (await propose(id, null))!, { correct: false, difficulty: 'very_hard' });
+    await answer(id, (await propose(id, 'Un altro tentativo.'))!, { correct: false, difficulty: 'very_hard' });
     const second = await newSession(id);
     await converse(id, 'Vorrei qualcosa di più leggero davvero.', ask);
     const third = await newSession(id);
@@ -667,9 +678,9 @@ describe('E19 policy over the real signals of the trial', () => {
     const accountId = (await database.pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1', [id])).rows[0]!.account_id;
     // A turn that is no longer current asks for the block: the answer is the block, its decision is not kept.
     const turnId = (await database.pool.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id=$1 AND status='completed' ORDER BY started_at LIMIT 1", [id])).rows[0]!.id;
-    expect(await probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', level: 1, sessionId: second, tutorTurnId: turnId, now: new Date() })).toMatchObject({ available: false, reason: 'persistent_error' });
+    expect(await probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', sessionId: second, tutorTurnId: turnId, now: new Date() })).toMatchObject({ available: false, reason: 'persistent_error' });
     expect(await blocksOf(id)).toEqual([]);
-    const probe = () => probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', level: 1, sessionId: second, now: new Date() });
+    const probe = () => probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', sessionId: second, now: new Date() });
     await withInsertBarrier(async (release, blocked) => {
       const probing = probe();
       await blocked();
@@ -693,13 +704,13 @@ describe('E19 policy over the real signals of the trial', () => {
   /** A request is verified against a message of the second session and its preparation is held; the second session is then erased. */
   async function requestLostWhilePreparing(topic: string, extraMessage: string | null): Promise<{ id: string; third: string; release: () => void }> {
     const { id, second, third } = await twoNonPassesThenRequestElsewhere(topic);
-    await retireLevelOneItems(id);
+    await retireItems(id, 1);
     const hold = gate();
     generatorGate = hold.promise;
     generatorHeld = 0;
     const release = () => { generatorGate = null; hold.open(); };
     try {
-      expect(await propose(id, extraMessage ?? 'Mi aiuti con questo.', 1, { kind: 'less_load', quote: 'qualcosa di più leggero' })).toBeNull();
+      expect(await propose(id, extraMessage ?? 'Mi aiuti con questo.', { kind: 'less_load', quote: 'qualcosa di più leggero' })).toBeNull();
       await eventually(async () => generatorHeld, (held) => held >= 1, 'The interactive preparation did not reach the generator.');
       expect(await copiesOf(id, 'qualcosa di più leggero')).toBeGreaterThan(0);
       // A message written while the exercise is being prepared waits in the queue.
@@ -737,15 +748,15 @@ describe('E19 policy over the real signals of the trial', () => {
 
   it('stores the decision of every block (a persistent error, no new item) as a durable fact, without any administration; I06: the tester view lists the choices and the refused ones with their reasons, equal to the single read, under its access rule', async () => {
     const { id } = await newProject('Decisioni di blocco');
-    const first = (await propose(id, null, 1))!;
+    const first = (await propose(id, null))!;
     await answer(id, first, { correct: false, difficulty: 'very_hard' });
-    const second = (await propose(id, 'Un altro tentativo.', 1))!;
+    const second = (await propose(id, 'Un altro tentativo.'))!;
     await answer(id, second, { correct: false, difficulty: 'very_hard' });
     expect(await blocksOf(id)).toEqual([]);
-    expect(await propose(id, 'Ci provo ancora.', 1)).toBeNull();
+    expect(await propose(id, 'Ci provo ancora.')).toBeNull();
     expect(await exerciseCount(id)).toBe(2);
     const [persistent] = await eventually(() => blocksOf(id), (rows) => rows.length >= 1, 'The block was not stored.');
-    expect(persistent).toMatchObject({ decision: { policyVersion: 'productive-difficulty-v2', targetId: 't1', level: 1, ruleApplied: 'persistent_error_blocked', availability: null, blockedReason: 'persistent_error' } });
+    expect(persistent).toMatchObject({ decision: { policyVersion: 'productive-difficulty-v3', targetId: 't1', level: 1, ruleApplied: 'persistent_error_blocked', availability: null, blockedReason: 'persistent_error' } });
     expect(persistent!.tutor_turn_id).not.toBeNull();
     expect((persistent!.decision.recentEvidenceIds as string[]).length).toBe(2);
     expect(JSON.stringify(persistent!.decision)).not.toMatch(/elo|rating/i);
@@ -774,30 +785,31 @@ describe('E19 policy over the real signals of the trial', () => {
 
     // A satisfied target at the hard ceiling with nothing else eligible: «no new item», told apart from an unavailable verification.
     const { id: other } = await newProject('Nessun nuovo esercizio');
-    const one = (await propose(other, null, 1))!;
+    const one = (await propose(other, null))!;
     await answer(other, one, { correct: true, difficulty: 'easy' });
-    const two = (await propose(other, 'Più difficile.', 1))!;
+    // The level 1 pass moves the study to level 2, whose first pass makes t1 learned.
+    const two = (await propose(other, 'Più difficile.'))!;
     await eventually(() => admittedItems(other, 'hard'), (rows) => rows.length === 1, 'The hard item was not prepared.');
     await answer(other, two, { correct: true, difficulty: 'easy' });
-    const three = (await propose(other, 'Ancora più difficile.', 1))!;
+    const three = (await propose(other, 'Ancora più difficile.'))!;
     await answer(other, three, { correct: true, difficulty: 'easy' });
-    const level2 = (await propose(other, 'Vediamo il livello 2.', 2))!;
-    await answer(other, level2, { correct: true, difficulty: 'effortful' });
-    await retireLevelOneItems(other);
-    expect(await propose(other, 'Facile anche questa.', 1)).toBeNull();
+    // The level 2 items still eligible are taken out: nothing else is eligible.
+    await retireItems(other, 2);
+    expect(await propose(other, 'Facile anche questa.')).toBeNull();
     const stored = await eventually(() => blocksOf(other), (rows) => rows.length >= 1, 'The no-new-item block was not stored.');
-    expect(stored.at(-1)).toMatchObject({ decision: { availability: 'no_new_item', blockedReason: 'no_new_item', requestedBand: 'hard', notes: ['no_new_item'] } });
-    expect(await exerciseCount(other)).toBe(4);
+    expect(stored.at(-1)).toMatchObject({ decision: { level: 2, availability: 'no_new_item', blockedReason: 'no_new_item', requestedBand: 'hard', notes: ['no_new_item'] } });
+    expect(await exerciseCount(other)).toBe(3);
   }, 1_200_000);
 
   it('does not declare a background preparation queued on a target under review: the fallback says the verification is unavailable and nothing is queued', async () => {
     const { id } = await newProject('Ripiego su target da rivedere');
-    const first = (await propose(id, null, 1))!;
+    const first = (await propose(id, null))!;
     await answer(id, first, { correct: true, difficulty: 'easy' });
-    // E18 marked the key: no automatic preparation starts there, the interactive request of a waiting learner stays possible.
-    await database.pool.query("INSERT INTO target_reviews (project_id, target_id, target_revision, level, chain, event_id, marked_at) VALUES ($1, 't1', '1', 1, $3::jsonb, $2, now())", [id, crypto.randomUUID(), JSON.stringify([{ itemId: 'contestato', reason: null, retiredAt: now.toISOString() }])]);
+    // E18 marked the key of the level the study is at after the first pass (2): no automatic preparation starts there, the interactive
+    // request of a waiting learner stays possible.
+    await database.pool.query("INSERT INTO target_reviews (project_id, target_id, target_revision, level, chain, event_id, marked_at) VALUES ($1, 't1', '1', 2, $3::jsonb, $2, now())", [id, crypto.randomUUID(), JSON.stringify([{ itemId: 'contestato', reason: null, retiredAt: now.toISOString() }])]);
     const queued = (await preparations(id, 'hard')).length;
-    const second = (await propose(id, 'Più impegnativa, grazie.', 1))!;
+    const second = (await propose(id, 'Più impegnativa, grazie.'))!;
     const fallback = await selectionOf(id, second);
     expect(fallback).toMatchObject({ requestedBand: 'hard', selectedBand: 'intermediate', availability: 'band_unavailable' });
     expect(fallback.notes).toEqual(['difficulty_band_unavailable', 'verification_unavailable']);

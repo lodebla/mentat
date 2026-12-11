@@ -23,7 +23,7 @@ import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type Account = { email: string; cookie: string; client: MentatClient; accountId: string; isTest: boolean };
 
@@ -100,7 +100,8 @@ const provider = createServer((request, response) => {
           { id: 'window', title: 'Funzioni finestra', estimatedMinutes: 30, prerequisiteIds: ['joins'] },
         ],
         targets: [
-          { id: 't1', conceptId: 'joins', revision: '1', statement: 'Scegliere una join', requiredLevel: 2 },
+          // «t1» is required at level 1: its study exercises stay on the level 1 pool whose diagnostics the tests read.
+          { id: 't1', conceptId: 'joins', revision: '1', statement: 'Scegliere una join', requiredLevel: 1 },
           { id: 't2', conceptId: 'joins', revision: '1', statement: 'Spiegare la chiave esterna', requiredLevel: 2 },
           { id: 't3', conceptId: 'subquery', revision: '1', statement: 'Scrivere una subquery', requiredLevel: 2 },
           { id: 't4', conceptId: 'window', revision: '1', statement: 'Usare una funzione finestra', requiredLevel: 2 },
@@ -213,7 +214,7 @@ async function administerChoice(owner: Account, projectId: string): Promise<{ ex
   nowMs += 60_000;
   await environment.restart();
   const { client } = owner;
-  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
@@ -225,8 +226,10 @@ async function administerChoice(owner: Account, projectId: string): Promise<{ ex
 }
 
 async function openExercise(owner: Account, projectId: string): Promise<string> {
+  // A valid level 1 pass of «t2»: its study exercise is an open question of level 2.
+  await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't2', at: new Date(nowMs) });
   // No ready item (e.g. its replacement is still being prepared): the worker administers the item when it is ready.
-  const exerciseId = await administeredExerciseId(owner.client, projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
+  const exerciseId = await administeredExerciseId(owner.client, projectId, { commandId: newCommandId(), targetId: 't2' });
   await expect.poll(async () => (await owner.client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   return exerciseId;
 }
@@ -328,7 +331,7 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     expect((await client.getTesterPoolDiagnostics(poolProject)).thresholds).toEqual({ calibrated: false, minEvidence: 3, minGapPoints: 50, minRequestedOpenings: 2 });
 
     // Elo: the prediction saved before the answer, read while the answer is pending and again after the update.
-    const pendingId = await administeredExerciseId(client, poolProject, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const pendingId = await administeredExerciseId(client, poolProject, { commandId: newCommandId(), targetId: 't1' });
     await expect.poll(async () => (await client.getExercise(poolProject, pendingId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
     const pending = (await client.getTesterElo(poolProject)).administrations.find(({ exerciseId }) => exerciseId === pendingId)!;
     expect(pending.state).toBe('pending');
@@ -369,7 +372,7 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
 
     // Clarification on another exercise (Tutor `explain`): counted on the item. IPOTESI: ammesso a scelta multipla.
     // An observation after a clarification does not move the rating: the update is `skipped` with its reason, never an invented point.
-    const clarifiedId = await administeredExerciseId(client, poolProject, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const clarifiedId = await administeredExerciseId(client, poolProject, { commandId: newCommandId(), targetId: 't1' });
     await expect.poll(async () => (await client.getExercise(poolProject, clarifiedId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
     await client.askExerciseClarification(poolProject, { commandId: newCommandId(), exerciseId: clarifiedId, question: 'Cosa si intende per corrispondenza?', draft: '' });
     await expect.poll(async () => (await client.getTesterPoolDiagnostics(poolProject)).items.reduce((sum, item) => sum + item.clarifications.count, 0), { timeout: 60_000 }).toBeGreaterThan(0);

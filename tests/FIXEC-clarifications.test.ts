@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { askExerciseClarification, createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 const email = 'fixec@example.test';
 const password = 'a-long-fixec-password';
@@ -97,7 +97,7 @@ async function administerFresh(itemId: string): Promise<string> {
   itemToPrepare = { ...openItem, itemId };
   await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
   await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.itemId === itemId && entry.status === 'admitted'), { timeout: 90_000 }).toBe(true);
-  return administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+  return administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
 }
 
 async function reactivateAndRestart(): Promise<void> {
@@ -143,6 +143,8 @@ describe('E11 review: clarification authorization and account lifecycle', () => 
     const proposed = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.roadmap?.status === 'proposed' || snapshot.roadmap?.status === 'failed', 'Roadmap was not proposed.');
     expect(proposed.roadmap?.status).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
+    // A valid level 1 pass: the next study exercise of «t1» is an open question of level 2.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1' });
   }, 180_000);
 
   // A failed test must not leave the account deactivated for the next one.

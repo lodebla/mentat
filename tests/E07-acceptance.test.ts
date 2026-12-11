@@ -41,9 +41,17 @@ const recallItem = {
   ],
   estimatedDurationSeconds: 60, version: 1, status: 'draft',
 };
-let itemToPrepare: typeof recallItem | typeof matchingDraft | typeof optionsItem = recallItem;
+// Recognition of «t1» at level 1: passed before the tests, so that the next exercise of «t1» is a level 2 completion.
+const recognitionItem = {
+  itemId: 'e07-recognition', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
+  level: 1, type: 'multiple_choice', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?',
+  options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }],
+  estimatedDurationSeconds: 45, version: 1, status: 'draft',
+};
+let itemToPrepare: typeof recallItem | typeof recognitionItem | typeof matchingDraft | typeof optionsItem = recallItem;
+// The level 1 formats are tried on «t2», whose ladder is still at level 1.
 const matchingDraft = {
-  itemId: 'e07-matching', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none',
+  itemId: 'e07-matching', knowledgeTarget: 't2', targetRevision: '1', memoryMeasurement: 'none',
   difficultyBand: 'intermediate', estimatedDurationSeconds: 60, version: 1, status: 'draft',
   level: 1, type: 'matching', prompt: 'Associa ciascuna join al suo risultato.',
   leftItems: [
@@ -59,7 +67,7 @@ const matchingDraft = {
   ],
 };
 const optionsItem = {
-  ...recallItem, itemId: 'e07-options', level: 1, memoryMeasurement: 'none',
+  ...recallItem, itemId: 'e07-options', knowledgeTarget: 't2', level: 1, memoryMeasurement: 'none',
   spaces: [
     { id: 's1', acceptedAnswers: ['LEFT JOIN'], options: [
       { id: 'o1', text: 'LEFT JOIN' }, { id: 'o2', text: 'CROSS JOIN', distractorRationale: 'Il prodotto cartesiano non conserva soltanto le righe richieste.' }, { id: 'o3', text: 'INNER JOIN' },
@@ -94,7 +102,7 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
         if (name === 'ask') tutorInputs.push(JSON.stringify(input.messages));
         if (name === 'propose_roadmap') output = {
           version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }],
-          targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }],
+          targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }, { id: 't2', conceptId: 'joins', revision: '1', statement: 'Riconoscere una join', requiredLevel: 2 }],
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
         };
         else if (name === 'ask') output = { conceptId: 'joins', intent: 'Feedback', presentation: { message: 'Rivediamo gli abbinamenti.' }, response: { kind: 'free_text' } };
@@ -137,6 +145,15 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercisePreparations?.length ?? 0) > 0 && snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'Preparations did not settle.');
     expect((await client.getProject(projectId)).exercisePreparations).toContainEqual(expect.objectContaining({ itemId: recallItem.itemId, status: 'admitted' }));
+    // The learner passes a level 1 exercise of «t1»: its next exercise is at level 2.
+    itemToPrepare = recognitionItem;
+    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.itemId === recognitionItem.itemId && entry.status === 'admitted') ?? false, 'Recognition was not prepared.');
+    const recognition = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: recognition, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: recognition, choice: 'easy' });
+    expect(await eventually(() => client.getExercise(projectId, recognition), (view) => view.phase === 'evaluated', 'Recognition was not evaluated.')).toMatchObject({ evidence: { outcome: 'pass' } });
+    itemToPrepare = recallItem;
   }, 180_000);
 
   afterAll(async () => {
@@ -145,7 +162,7 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
   }, 60_000);
 
   it('refuses an empty or foreign answer, accepts a partial one and measures a recall failure without any reviewer', async () => {
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     const before = await client.getExercise(projectId, exerciseId);
     expect(before.phase).toBe('awaiting_answer');
     // The accepted answers are not revealed before the evaluation.
@@ -188,7 +205,7 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     const memory = snapshot.memory?.find((entry) => typeof entry.memory === 'object' && entry.memory !== null && 'targetId' in entry.memory && entry.memory.targetId === 't1')?.memory;
     expect(memory).toMatchObject({ status: 'scheduled' });
     expect(evaluated.memory).toEqual(memory);
-    const completed = (await client.getProjectEventHistory(projectId)).events.filter((event) => event.type === 'exercise_evaluation_completed');
+    const completed = (await client.getProjectEventHistory(projectId)).events.filter((event) => event.type === 'exercise_evaluation_completed' && JSON.stringify(event.data).includes(exerciseId));
     expect(completed).toHaveLength(1);
     expect(completed[0]?.data).toEqual(evaluated);
     expect(evaluated.memorySnapshot).toMatchObject({ eventId: completed[0]?.eventId, seq: completed[0]?.seq, memory: evaluated.memory });
@@ -197,8 +214,8 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
   it('rates a fully correct completion Good even when the learner calls it hard', async () => {
     itemToPrepare = { ...recallItem, itemId: 'e07-completion-second' };
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.filter((entry) => entry.status === 'admitted').length === 2, 'Second completion was not prepared.');
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.filter((entry) => entry.status === 'admitted').length === 3, 'Second completion was not prepared.');
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId,
       answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }, { spaceId: 's2', value: 'INNER JOIN' }] } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'very_hard' });
@@ -207,16 +224,16 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     // Second observation on the same day: it is measured and applied, not dropped.
     expect(evaluated.evidence).toMatchObject({ outcome: 'pass', recallOutcome: 'success', fsrsRating: 3 });
     const completed = (await client.getProjectEventHistory(projectId)).events.filter((event) => event.type === 'exercise_evaluation_completed');
-    expect(completed).toHaveLength(2);
+    expect(completed).toHaveLength(3);
     expect(evaluated.memory).toMatchObject({ status: 'scheduled', card: { reps: 2 } });
     expect(evaluated.memorySnapshot).toMatchObject({ memory: evaluated.memory });
   }, 120_000);
 
   it('validates one-to-one matching before saving and retains shuffled IDs and raw correction', async () => {
     itemToPrepare = matchingDraft;
-    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.filter((entry) => entry.status === 'admitted').length === 3, 'Matching not prepared.');
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 1 });
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.filter((entry) => entry.status === 'admitted').length === 4, 'Matching not prepared.');
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't2' });
     const shown = await client.getExercise(projectId, exerciseId);
     expect(shown.item?.leftItems?.map(({ id }) => id).sort()).toEqual(['l1', 'l2', 'l3']);
     expect(shown.item?.rightOptions?.map(({ id }) => id).sort()).toEqual(['r1', 'r2', 'r3', 'r4']);
@@ -254,9 +271,9 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
   it('keeps completion spaces ordered, validates option IDs and saves a partial recognition answer without Reviewer', async () => {
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.conversation?.status === 'idle', 'Tutor still active.');
     itemToPrepare = optionsItem;
-    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.filter((entry) => entry.status === 'admitted').length === 4, 'Options not prepared.');
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 1 });
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.filter((entry) => entry.status === 'admitted').length === 5, 'Options not prepared.');
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't2' });
     const shown = await client.getExercise(projectId, exerciseId);
     expect(shown.item?.spaces?.map(({ id }) => id)).toEqual(['s1', 's2']);
     expect(shown.item?.spaces?.map(({ options }) => options?.length)).toEqual([3, 3]);
@@ -279,7 +296,7 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
   }, 120_000);
 
   it('records a wrong recall completion as failure rather than not measured', async () => {
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     const calls = providerCalls.length;
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId,
       answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LETF JOIN' }, { spaceId: 's2', value: 'CROSS JOIN' }] } } });

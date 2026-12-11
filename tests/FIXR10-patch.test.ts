@@ -63,20 +63,25 @@ async function studying(topic: string): Promise<{ id: string; sessionId: string 
   return { id, sessionId: activation.refs.sessionId! };
 }
 
-/** A real pass on the target: an exercise of the required level, answered correctly and evaluated. */
+/** A real pass on the target: exercises chosen by the code, answered correctly and evaluated, up to one of the required level (2). */
 async function passed(id: string, targetId: string): Promise<void> {
-  const receipt = await client.administerExercise(id, { commandId: newCommandId(), targetId, level: 2 });
-  let exerciseId = receipt.refs.exerciseId;
-  if (receipt.status !== 'completed') {
-    const preparations = await settled(id);
-    const asked = preparations.find((entry) => entry.workId === receipt.refs.workId);
-    expect(asked?.status, `the preparation of ${targetId} at level 2: ${JSON.stringify(asked)} receipt ${JSON.stringify(receipt)}`).toBe('admitted');
-    await expect.poll(async () => (await client.getProject(id)).exercises?.find((exercise) => exercise.targetId === targetId && exercise.phase !== 'evaluated')?.exerciseId, { timeout: 90_000 }).toBeDefined();
-    exerciseId = (await client.getProject(id)).exercises!.find((exercise) => exercise.targetId === targetId && exercise.phase !== 'evaluated')!.exerciseId;
+  for (let level = 0; level < 2;) {
+    const receipt = await client.administerExercise(id, { commandId: newCommandId(), targetId });
+    let exerciseId = receipt.refs.exerciseId;
+    if (receipt.status !== 'completed') {
+      const preparations = await settled(id);
+      const asked = preparations.find((entry) => entry.workId === receipt.refs.workId);
+      expect(asked?.status, `the preparation of ${targetId}: ${JSON.stringify(asked)} receipt ${JSON.stringify(receipt)}`).toBe('admitted');
+      await expect.poll(async () => (await client.getProject(id)).exercises?.find((exercise) => exercise.targetId === targetId && exercise.phase !== 'evaluated')?.exerciseId, { timeout: 90_000 }).toBeDefined();
+      exerciseId = (await client.getProject(id)).exercises!.find((exercise) => exercise.targetId === targetId && exercise.phase !== 'evaluated')!.exerciseId;
+    }
+    const item = (await client.getExercise(id, exerciseId!)).item!;
+    level = item.level;
+    const response = item.type === 'multiple_choice' ? { type: 'multiple_choice', selectedOptionIds: ['o1'] } as const : { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } as const;
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exerciseId!, answer: { kind: 'answer', response } });
+    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exerciseId!, choice: 'easy' });
+    await expect.poll(async () => (await client.getExercise(id, exerciseId!)).phase, { timeout: 60_000 }).toBe('evaluated');
   }
-  await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exerciseId!, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
-  await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exerciseId!, choice: 'easy' });
-  await expect.poll(async () => (await client.getExercise(id, exerciseId!)).phase, { timeout: 60_000 }).toBe('evaluated');
 }
 
 async function confirmed(id: string, operations: unknown[], request: string): Promise<ProjectSnapshot> {

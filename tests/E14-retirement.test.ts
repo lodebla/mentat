@@ -69,10 +69,10 @@ async function studying(topic: string): Promise<{ id: string; sessionId: string 
   return { id, sessionId: activation.refs.sessionId! };
 }
 
-/** The Tutor offers an exercise on t1 at this level; returns the administration (not answered). */
-async function administered(id: string, sessionId: string, text: string, level: 1 | 2 = 1): Promise<{ exerciseId: string; itemId: string; targetRevision: string }> {
+/** The Tutor offers an exercise on t1 (the code chooses its level); returns the administration (not answered). */
+async function administered(id: string, sessionId: string, text: string): Promise<{ exerciseId: string; itemId: string; targetRevision: string }> {
   const message = `${text} (${id})`;
-  tutorSteps.push({ sentinel: message, step: { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level, intent: 'Verificare', presentation: { message: 'Una prova.' } } } });
+  tutorSteps.push({ sentinel: message, step: { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } } });
   const { exercises, focus } = await client.getProject(id);
   const before = exercises?.length ?? 0;
   await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: focus.activationVersion, text: message });
@@ -97,9 +97,9 @@ async function answered(id: string, exerciseId: string): Promise<string> {
 const evidenceOf = async (exerciseId: string) => (await database.pool.query<{ id: string }>('SELECT id FROM exercise_evidences WHERE exercise_id = $1', [exerciseId])).rows[0]!.id;
 const exists = async (sql: string, values: unknown[]) => ((await database.pool.query(sql, values)).rowCount ?? 0) > 0;
 
-/** The learner answers an exercise that was offered by the API (no Tutor turn follows). */
+/** The learner answers (wrongly) an exercise that was offered by the API (no Tutor turn follows). */
 async function answeredAlone(id: string, exerciseId: string): Promise<string> {
-  await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: 'Risposta riservata del sostituto.' } } });
+  await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } } });
   await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
   await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 90_000 }).toBe('evaluated');
   return evidenceOf(exerciseId);
@@ -354,10 +354,14 @@ describe('E14: retirement and replacement', () => {
 
   it('erasing the session of a retired item removes its replacement, even when the replacement was shown and answered in another session', async () => {
     const { id, sessionId: first } = await studying('Sostituto di un item della sessione');
-    // A is prepared on request of the first session (no pool at level 3), shown there and retired before it is answered:
+    // A is prepared on request of the first session (nothing of the pool at its level is left), shown there and retired before it is answered:
     // nothing was answered yet and no chat summary exists, so the replacement names the session only through A.
+    await database.pool.query(
+      `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
+       SELECT project_id, item_id, work_id, 'manual', 'test', target_id, target_revision, level, now() FROM exercise_preparations
+       WHERE project_id=$1 AND status='admitted' AND target_id='t1' AND level=1 AND item_id IS NOT NULL`, [id]);
     const request = await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' });
-    if (request.status !== 'accepted') throw new Error('Level 3 was in the pool: the exercise was shown at once.');
+    if (request.status !== 'accepted') throw new Error('An item was left in the pool: the exercise was shown at once.');
     const asked = (await settled(id)).find((entry) => entry.workId === request.workId);
     expect(asked?.status, `the preparation requested by the session ended as ${asked?.status}: ${asked?.failure}`).toBe('admitted');
     await expect.poll(async () => ((await client.getProject(id)).exercises?.length ?? 0) > 0, { timeout: 90_000 }).toBe(true);
@@ -369,19 +373,19 @@ describe('E14: retirement and replacement', () => {
     const replacement = replacementsOf(await settled(id), a.itemId).find((entry) => entry.status === 'admitted')!;
     const premise = await database.pool.query<{ provenance: { seenExerciseIds: string[]; evidenceIds: string[]; chatSummaryId: string | null; replacesItemId: string } }>('SELECT provenance FROM exercise_preparations WHERE work_id = $1', [replacement.workId]);
     expect(premise.rows[0]!.provenance).toMatchObject({ seenExerciseIds: [], evidenceIds: [], chatSummaryId: null, replacesItemId: a.itemId });
-    // Only now the learner answers A (the session cannot change while it is open): the replacement was made without it in the history.
+    // Only now the learner answers A, wrongly (the session cannot change while it is open): the replacement was made without it in the history.
     await answeredAlone(id, a.exerciseId);
 
     // The replacement is shown and answered in a second session.
     const version = (await client.getProject(id)).focus!.activationVersion;
     const second = (await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'joins' })).refs.sessionId!;
     expect(second).not.toBe(first);
-    const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1', level: 3 });
+    const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' });
     expect((await client.getExercise(id, exerciseId)).item!.prompt).toContain(replacement.workId);
     const evidenceId = await answeredAlone(id, exerciseId);
     const before = await historyText(id);
     expect(before).toContain(replacement.workId);
-    expect(before).toContain('Risposta riservata del sostituto.');
+    expect(before).toContain(exerciseId);
 
     await environment.runCli(['erase', '--session', first]);
 
@@ -390,7 +394,7 @@ describe('E14: retirement and replacement', () => {
     expect(await exists('SELECT 1 FROM exercise_administrations WHERE id = $1', [exerciseId]), 'the administration of the replacement survives').toBe(false);
     expect(await exists('SELECT 1 FROM exercise_evidences WHERE id = $1', [evidenceId]), 'the evidence of the replacement survives').toBe(false);
     const history = await historyText(id);
-    for (const text of [replacement.workId, exerciseId, evidenceId, 'Risposta riservata del sostituto.']) expect(history, `the history still holds ${text}`).not.toContain(text);
+    for (const text of [replacement.workId, exerciseId, evidenceId]) expect(history, `the history still holds ${text}`).not.toContain(text);
     // What was made before the first session is kept.
     expect((await preparationsOf(id)).filter((entry) => entry.status === 'admitted' && entry.level < 3).length).toBeGreaterThan(0);
   }, 600_000);

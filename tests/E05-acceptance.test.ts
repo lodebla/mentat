@@ -122,7 +122,7 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
   }, 60_000);
 
   it('administers the prepared pool item without revealing the solution and refuses an empty answer', async () => {
-    const command = { commandId: newCommandId(), targetId: 't1', level: 1 as const };
+    const command = { commandId: newCommandId(), targetId: 't1' };
     let receipt: CommandReceipt | undefined;
     const exerciseId = await administeredExerciseId({
       administerExercise: async (id: string, request: typeof command) => (receipt = await client.administerExercise(id, request)),
@@ -151,7 +151,13 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
   }, 90_000);
 
   it('applies a valid evaluation exactly once and publishes evidence, progress and memory together', async () => {
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    // The learner passes a level 1 recognition first: the next exercise of the target is the level 2 recall.
+    const recognitionId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: recognitionId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: recognitionId, choice: 'easy' });
+    expect(await eventually(() => client.getExercise(projectId, recognitionId), (view) => view.phase === 'evaluated', 'Recognition was not evaluated.')).toMatchObject({ evidence: { outcome: 'pass' } });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
+    expect((await client.getExercise(projectId, exerciseId)).item).toMatchObject({ type: 'completion', level: 2 });
     const callsBefore = providerCalls.length;
 
     const answer = { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } as const;
@@ -232,7 +238,7 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.itemId === 'e05-erasure-recall' && entry.status === 'admitted') ?? false, 'Erasure item was not prepared.');
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const sessionId = (await client.getProject(projectId)).focus.activeSessionId!;
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId,
       answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });

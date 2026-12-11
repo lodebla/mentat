@@ -112,7 +112,7 @@ describe('E08 acceptance: multiple answers with a penalty for wrong selections',
 
   // Administers the item, answers with the given option ids and returns the evaluated exercise view.
   async function attempt(targetId: string, selectedOptionIds: string[], expectedMet: number, expectedWrong: string[] = []) {
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 1 });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId });
     const initial = await client.getExercise(projectId, exerciseId);
     expect(initial.item).toMatchObject({ instruction: 'Seleziona tutte le risposte corrette', multiple: true });
     expect(initial.item?.options?.map(({ id }) => id).sort()).toEqual(targetId === 'all-three' ? ['o1', 'o2', 'o3'] : ['o1', 'o2', 'o3', 'o4']);
@@ -177,7 +177,7 @@ describe('E08 acceptance: multiple answers with a penalty for wrong selections',
   }, 180_000);
 
   it('rejects an empty selection and unknown option ids without storing an answer', async () => {
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'invalid', level: 1 });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'invalid' });
     for (const selectedOptionIds of [[], ['o1', 'nope'], ['o1', 'o1']]) {
       await expect(client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds } } })).rejects.toThrow();
     }

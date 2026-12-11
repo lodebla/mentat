@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -179,7 +180,7 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
   });
 
   it('prepares and administers a locked node test-out at requiredLevel without creating a learning session', async () => {
-    const command = { commandId: newCommandId(), targetId: 't2', level: 1 as const, testOut: true };
+    const command = { commandId: newCommandId(), targetId: 't2', testOut: true };
     const receipt = await client.administerExercise(projectId, command);
     expect(receipt.status).toBe('accepted');
     expect(await client.administerExercise(projectId, command)).toEqual(receipt);
@@ -203,7 +204,7 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
     await expect(client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2' })).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_unavailable' } });
     expect((await client.getProject(projectId)).exercisePreparations).toHaveLength(count);
     failPreparation = false;
-    const explicit = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 3 });
+    const explicit = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 1 });
     const recovered = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations!.some((entry) => entry.workId === explicit.workId && entry.status === 'admitted'), 'Explicit preparation did not finish.');
     expect(recovered.exercisePreparations).toHaveLength(count + 1);
     expect(recovered.exercises).toHaveLength(failed.exercises?.length ?? 0);
@@ -211,7 +212,8 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
   }, 180_000);
 
   it('declares a nearest-band fallback, deduplicates active refill, and never retries its last hold', async () => {
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    // A level 1 pass: the fallback and the refill are at the next level of the ladder.
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Closed evaluation did not finish.');
@@ -221,7 +223,7 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
     holdDecision = true;
     const count = (await client.getProject(projectId)).exercisePreparations!.length;
     try {
-      const fallback = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+      const fallback = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
       expect(await client.getExercise(projectId, fallback)).toMatchObject({ phase: 'awaiting_answer', difficultyNotice: 'band_unavailable' });
       await eventually(async () => heldDrafts.length, (value) => value === 1, 'Band refill was not queued.');
       await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
@@ -233,7 +235,7 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations!.at(-1)?.status === 'hold', 'Refill hold was not exposed.');
     holdDecision = false;
     const calls = providerCalls.length;
-    const again = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const again = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     expect(await client.getExercise(projectId, again)).toMatchObject({ difficultyNotice: 'band_unavailable' });
     expect((await client.getProject(projectId)).exercisePreparations).toHaveLength(count + 1);
     expect(providerCalls.length).toBe(calls);
@@ -314,8 +316,16 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
   it('erases a session’s deferred administration and cancels its in-flight preparation', async () => {
     const focused = await client.getProject(projectId);
     const sessionId = focused.focus.activeSessionId!;
+    // Nothing of t2 at its current level (1) is left in the pool (a retirement is a fact the selection honours): the administration waits for a preparation.
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      await database.pool.query(
+        `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
+         SELECT project_id, item_id, work_id, 'manual', 'test', target_id, target_revision, level, now() FROM exercise_preparations
+         WHERE project_id=$1 AND status='admitted' AND target_id='t2' AND level=1 AND item_id IS NOT NULL`, [projectId]);
+    } finally { await database.pool.end(); }
     holdDrafts = true;
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
+    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2' });
     expect(receipt.status).toBe('accepted');
     await eventually(async () => heldDrafts.length, (count) => count === 1, 'Session preparation did not start.');
     expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');

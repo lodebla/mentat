@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -60,7 +60,7 @@ let generatorGate: PromiseWithResolvers<void> | undefined;
 let generatorMode: 'valid' | 'invalid' = 'valid';
 let reviewerFailures = 0;
 let verdict: object = partialVerdict;
-const exerciseAction = (level: 1 | 2 | 3, message: string) => ({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level, intent: 'Verificare senza aiuti', presentation: { message } } });
+const exerciseAction = (message: string) => ({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare senza aiuti', presentation: { message } } });
 const explainAction = (message: string) => ({ name: 'explain', args: { conceptId: 'joins', intent: 'Commentare', presentation: { message } } });
 
 const file = (name: string, content: string) => ({ name, contentBase64: Buffer.from(content).toString('base64') });
@@ -161,7 +161,8 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
   }, 60_000);
 
   let studies = 0;
-  async function tutorStudy(topic: string): Promise<{ id: string; sessionId: string; activationVersion: number; tag: string; script: TutorAction[]; faults: number[] }> {
+  /** A project studied with the Tutor; `level` 2 seeds a valid level 1 pass first, so that the Tutor's exercise is an open one of level 2. */
+  async function tutorStudy(topic: string, level: 1 | 2 = 1): Promise<{ id: string; sessionId: string; activationVersion: number; tag: string; script: TutorAction[]; faults: number[]; seeded: string | null }> {
     generatorMode = 'valid';
     tutorGate?.resolve();
     generatorGate?.resolve();
@@ -181,10 +182,14 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     const proposed = await eventually(() => client.getProject(id), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap missing.');
     await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
     await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.', 90_000);
+    const seeded = level === 2 ? await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' }) : null;
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const focus = (await client.getProject(id)).focus;
-    return { id, sessionId: focus.activeSessionId!, activationVersion: focus.activationVersion, tag, script, faults };
+    return { id, sessionId: focus.activeSessionId!, activationVersion: focus.activationVersion, tag, script, faults, seeded };
   }
+  /** The exercise the Tutor administered (not the seeded pass). */
+  const tutorExercise = async (id: string, seeded: string | null) => (await eventually(() => client.getProject(id),
+    (view) => (view.exercises ?? []).some(({ exerciseId }) => exerciseId !== seeded), 'Exercise missing.')).exercises!.find(({ exerciseId }) => exerciseId !== seeded)!;
 
   const conversationText = async (id: string) => JSON.stringify((await client.getProject(id)).conversation);
 
@@ -194,7 +199,7 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
   it('erases with the session the attachment of a message that the return turn took over', async () => {
     const { id, sessionId, activationVersion, tag, script } = await tutorStudy('Allegati al ritorno');
     const marker = 'allegato_di_ritorno_9c41';
-    script.push(exerciseAction(1, 'Una prova a risposta chiusa.'));
+    script.push(exerciseAction('Una prova a risposta chiusa.'));
     tutorGate = Promise.withResolvers<void>();
     gatedTag = tag;
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
@@ -223,11 +228,10 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
   }, 240_000);
 
   it('commits a retried evaluation while the Tutor still answers the failure, then comments the outcome once that turn is over', async () => {
-    const { id, sessionId, activationVersion, tag, script } = await tutorStudy('Ritorno con turno attivo');
-    script.push(exerciseAction(2, 'Proviamo con una domanda aperta.'), explainAction('La valutazione non è riuscita: nessun voto.'), explainAction('Hai colto la conservazione delle righe.'));
+    const { id, sessionId, activationVersion, tag, script, seeded } = await tutorStudy('Ritorno con turno attivo', 2);
+    script.push(exerciseAction('Proviamo con una domanda aperta.'), explainAction('La valutazione non è riuscita: nessun voto.'), explainAction('Hai colto la conservazione delle righe.'));
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
-    const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Open exercise missing.');
-    const exercise = administered.exercises![0]!;
+    const exercise = await tutorExercise(id, seeded);
     await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(1);
 
     reviewerFailures = 2;
@@ -257,18 +261,28 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
 
   it.each(['valid', 'invalid'] as const)('keeps no learner command as the cause of a preparation started by a return turn (generation %s)', async (mode) => {
     const { id, sessionId, activationVersion, script } = await tutorStudy(`Causazione ${mode}`);
-    script.push(exerciseAction(1, 'Una prova a risposta chiusa.'), exerciseAction(3, 'Ora una prova più impegnativa.'), explainAction('Proseguiamo.'), explainAction('Ancora un passo.'));
+    script.push(exerciseAction('Una prova a risposta chiusa.'), exerciseAction('Ora una prova più impegnativa.'), explainAction('Proseguiamo.'), explainAction('Ancora un passo.'));
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Closed exercise missing.');
     const exercise = administered.exercises![0]!;
-    // The pool holds no level-3 item: the Tutor's next exercise, requested after the outcome, needs a new preparation.
+    const known = new Set(administered.exercisePreparations!.map(({ workId }) => workId));
+    // The level 1 pass moves the ladder to level 2, whose pool items are taken out (a retirement is a fact the selection honours):
+    // the Tutor's next exercise, requested after the outcome, needs a new preparation.
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      await database.pool.query(
+        `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
+         SELECT project_id, item_id, work_id, 'manual', 'test', target_id, target_revision, level, now() FROM exercise_preparations
+         WHERE project_id=$1 AND status='admitted' AND target_id='t1' AND level=2 AND item_id IS NOT NULL`, [id]);
+    } finally { await database.pool.end(); }
     generatorMode = mode;
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: closedAnswer });
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
+    const asked = (view: { exercisePreparations?: { workId: string; level: number; status: string }[] }) => (view.exercisePreparations ?? []).filter((entry) => !known.has(entry.workId) && entry.level === 2);
     const settled = await eventually(() => client.getProject(id),
-      (view) => view.exercisePreparations?.some((entry) => entry.level === 3 && entry.status !== 'pending') === true && (mode === 'invalid' || (view.exercises?.length ?? 0) > 1),
-      'The level-3 preparation did not settle.', 90_000);
-    expect(settled.exercisePreparations?.filter((entry) => entry.level === 3 && entry.status === 'failed')).toHaveLength(mode === 'invalid' ? 1 : 0);
+      (view) => asked(view).some((entry) => entry.status !== 'pending') && (mode === 'invalid' || (view.exercises?.length ?? 0) > 1),
+      'The level-2 preparation did not settle.', 90_000);
+    expect(asked(settled).filter((entry) => entry.status === 'failed')).toHaveLength(mode === 'invalid' ? 1 : 0);
     // Every event stored by the system is in the public history, and none names a learner command as its cause.
     const history = await client.getProjectEventHistory(id, undefined, 100);
     const preparation = history.events.filter((event) => event.type === 'exercise_preparation_completed' || event.type === 'exercise_preparation_failed');
@@ -277,11 +291,10 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
   }, 240_000);
 
   it.each(['failure', 'outcome'] as const)('keeps the %s fact when the failed return turn is retried explicitly', async (kind) => {
-    const { id, sessionId, activationVersion, tag, script, faults } = await tutorStudy(`Riprova del ritorno ${kind}`);
-    script.push(exerciseAction(kind === 'failure' ? 2 : 1, 'Ecco la prova.'), explainAction('Eccomi, dopo il guasto.'));
+    const { id, sessionId, activationVersion, tag, script, faults, seeded } = await tutorStudy(`Riprova del ritorno ${kind}`, kind === 'failure' ? 2 : 1);
+    script.push(exerciseAction('Ecco la prova.'), explainAction('Eccomi, dopo il guasto.'));
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
-    const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.');
-    const exercise = administered.exercises![0]!;
+    const exercise = await tutorExercise(id, seeded);
     await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(1);
 
     // The Tutor's comment on the return fails (credential rejected): the learner presses «Riprova».
