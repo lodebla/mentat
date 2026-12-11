@@ -94,7 +94,7 @@ function tutorStep(text: string, previousTutorCalls: number): { name: string; ar
     if (tutorMode === 'no_exercise') return ask('Raccontami cosa sai delle join.');
     return previousTutorCalls === 0
       ? { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } }
-      : explain('Suggerimento: la risposta è LEFT JOIN.');
+      : explain('Suggerimento: la risposta è una LEFT JOIN.');
   }
   if (scenario === 'clarification_explain_only') return previousTutorCalls % 2 === 0 ? ask('Prima dimmi tu.') : explain('La domanda chiede quale join usare.');
   if (scenario === 'explain_streak' || scenario === 'repeatable_clarifications') return explain(`Spiegazione numero ${previousTutorCalls + 1}.`);
@@ -134,14 +134,15 @@ const provider = createServer((request, response) => {
         performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subquery'] }],
       });
     } else if (tool === 'submit_exercise_draft') {
-      // The requested level: a closed level-1 choice (the first study exercise of a target), otherwise the level-2 recall.
+      // The requested level: a level-1 completion with options (the first study exercise of a target), otherwise the level-2 recall.
+      // Both keep the answer in `acceptedAnswers`, where the simulated learner finds the solution it compares with the Tutor's text.
       const preparation = JSON.parse(text) as { itemId: string; targetId?: string; level?: number };
-      const common = { itemId: preparation.itemId, knowledgeTarget: preparation.targetId ?? 't1', targetRevision: '1', difficultyBand: 'intermediate', estimatedDurationSeconds: 60, version: 1, status: 'draft' };
+      const common = { itemId: preparation.itemId, knowledgeTarget: preparation.targetId ?? 't1', targetRevision: '1', difficultyBand: 'intermediate', estimatedDurationSeconds: 60, version: 1, status: 'draft',
+        type: 'completion', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?', ordered: true };
       streamCall(response, input.model, tool, { item: preparation.level === 1
-        ? { ...common, level: 1, memoryMeasurement: 'none', type: 'multiple_choice', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?',
-          options: [{ id: 'o1', text: 'Una LEFT JOIN', correct: true }, { id: 'o2', text: 'Una INNER JOIN', correct: false }] }
-        : { ...common, level: 2, memoryMeasurement: 'recall', type: 'completion', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?', ordered: true,
-          spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } });
+        ? { ...common, level: 1, memoryMeasurement: 'none', spaces: [{ id: 's1', acceptedAnswers: ['Una LEFT JOIN'],
+          options: [{ id: 'o1', text: 'Una LEFT JOIN' }, { id: 'o2', text: 'Una INNER JOIN' }, { id: 'o3', text: 'Una CROSS JOIN' }] }] }
+        : { ...common, level: 2, memoryMeasurement: 'recall', spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } });
     } else if (tool === 'submit_exercise_decision') {
       streamCall(response, input.model, tool, { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: (JSON.parse(text) as { draft?: object }).draft });
     } else if (tool === 'submit_solver_feedback') {
