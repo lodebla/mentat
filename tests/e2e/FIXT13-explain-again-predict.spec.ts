@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { expect, test, type Locator } from '@playwright/test';
 import { openOnlyProject } from '../../packages/testing/src/browser';
+import { probeDraft, probeVerdict } from '../../packages/testing/src/exercises';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const MESSAGE = 'Prima prova a prevedere.';
@@ -28,7 +29,7 @@ test.beforeAll(async ({ baseURL }) => {
       const names = input.tools.map((tool) => tool.function.name);
       const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
       const preparation = names[0] === 'submit_exercise_draft' || names[0] === 'submit_exercise_decision'
-        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; difficultyBand?: string; draft?: object } : {};
+        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; difficultyBand?: string; concept?: object; draft?: object } : {};
       let name = names[0]!;
       let output: unknown;
       if (names.includes('explain')) {
@@ -43,10 +44,12 @@ test.beforeAll(async ({ baseURL }) => {
       ], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subqueries'] }] };
       else if (name === 'submit_exercise_draft') {
         generated += 1;
-        output = { item: { itemId: `fixt13-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: preparation.difficultyBand ?? 'intermediate', level: preparation.level,
+        // A pretest probe (it comes with its concept) is a short open question; any other request a completion.
+        output = { item: preparation.concept ? probeDraft(preparation, generated) : { itemId: `fixt13-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: preparation.difficultyBand ?? 'intermediate', level: preparation.level,
           prompt: `Completa il nome della join (${preparation.targetId} ${generated}).`, estimatedDurationSeconds: 45, version: 1, status: 'draft',
           memoryMeasurement: 'recall', type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } };
       } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+      else if (name === 'submit_verdict') output = probeVerdict(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join(''));
       else output = { decision: 'keep', rationale: 'Esercizio determinabile.', unresolvedSubstantialIssue: false, item: preparation.draft };
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.write(`data: ${JSON.stringify({ id: 'fixt13', object: 'chat.completion.chunk', created: 1, model: 'fixt13', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
@@ -69,7 +72,7 @@ test.beforeAll(async ({ baseURL }) => {
   await client.bootstrap({ code: process.env.MENTAT_E2E_BOOTSTRAP_TOKEN!, email: 'fixt13-again@example.test', password: 'a-fixt13-browser-password', birthYear: 1990 });
   await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: true, quality: false, content: false } });
   const credential = await client.saveInstanceCredential({ kind: 'provider_endpoint', provider: 'openai-compatible', value: `http://127.0.0.1:${address.port}/v1` });
-  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['tutor', 'tutor']] as const) {
+  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['tutor', 'tutor'], ['reviewer', 'reviewer']] as const) {
     await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId: credential.credentialId, apiKeyCredentialId: null, parameters: {} });
   }
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
@@ -87,9 +90,10 @@ test.afterAll(async () => {
   if (provider) { provider.closeAllConnections(); const closed = once(provider, 'close'); provider.close(); await closed; }
 });
 
+/** A wrong open answer to the pretest probe. */
 async function answerWrong(scope: Locator) {
   const panel = scope.getByTestId('exercise-panel');
-  await panel.getByLabel('Spazio s1').fill('INNER JOIN');
+  await panel.getByTestId('exercise-open-answer').fill('Spariscono.');
   await panel.getByTestId('exercise-submit').click();
   await panel.getByTestId('exercise-difficulty-easy').click();
 }
@@ -106,13 +110,13 @@ test('a prediction answering «Spiegami di nuovo questo» is chosen, locked and 
   await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length).toBe(1);
   // A wrong answer on the only foundation ends the pretest by itself; its outcome stays readable.
   await expect(pretest.getByText(/^Pretest concluso: per ora non ci sono altre domande utili\./)).toBeVisible();
-  await expect(pretest.getByTestId('exercise-panel').getByTestId('exercise-result-s1')).toBeVisible();
+  await expect(pretest.getByTestId('exercise-panel').getByTestId('exercise-criterion-c1')).toBeVisible();
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
   await expect(pretest.getByTestId('exercise-panel')).toBeVisible();
   await answerWrong(pretest);
   await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length).toBe(2);
   await expect(pretest.getByText(/^Pretest concluso: per ora non ci sono altre domande utili\./)).toBeVisible();
-  await expect(pretest.getByTestId('exercise-panel').getByTestId('exercise-result-s1')).toBeVisible();
+  await expect(pretest.getByTestId('exercise-panel').getByTestId('exercise-criterion-c1')).toBeVisible();
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
   await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toBeVisible();
   const before = await client.getProject(projectId);

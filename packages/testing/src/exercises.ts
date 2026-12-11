@@ -88,3 +88,25 @@ export async function seedStudyPass(databaseUrl: string, seed: StudyPassSeed): P
     await pool.end();
   }
 }
+
+/** The answer a fake reviewer scripted with `probeVerdict` accepts. */
+export const PROBE_RIGHT_ANSWER = 'Tengo tutte le righe della tabella a sinistra';
+
+/**
+ * The draft a fake exercise generator returns for a pretest probe (a preparation request that carries `concept`): one short open question
+ * at level 2 on the requested target, in the requested band.
+ */
+export function probeDraft(request: { readonly itemId?: string; readonly targetId?: string; readonly targetRevision?: string | number; readonly difficultyBand?: string }, sequence: number) {
+  return {
+    itemId: request.itemId ?? `probe-${request.targetId}-${sequence}`, knowledgeTarget: request.targetId, targetRevision: String(request.targetRevision ?? '1'),
+    difficultyBand: request.difficultyBand ?? 'easy', level: 2, memoryMeasurement: 'recall', type: 'open_short', estimatedDurationSeconds: 40, version: 1, status: 'draft',
+    prompt: `Che cosa succede alle righe senza corrispondenza? (${request.targetId} ${sequence})`, referenceAnswer: 'Restano, con NULL a destra.',
+    evaluation: { criteria: [{ id: 'c1', text: 'Dice che restano', measurement: 'recall' }, { id: 'c2', text: 'Nomina i NULL', measurement: 'recall' }] },
+  };
+}
+
+/** The verdict of a fake reviewer on a probe draft's criteria: both met, quoting the answer, when the reviewer's input holds `PROBE_RIGHT_ANSWER`. */
+export function probeVerdict(reviewerInput: string) {
+  const met = reviewerInput.includes(PROBE_RIGHT_ANSWER);
+  return { criteria: ['c1', 'c2'].map((id) => ({ id, met, quote: met ? PROBE_RIGHT_ANSWER : null })), misconceptions: [], flags: [] };
+}

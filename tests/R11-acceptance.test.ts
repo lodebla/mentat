@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EventHistoryPage } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, PROBE_RIGHT_ANSWER, probeDraft, probeVerdict, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -52,14 +52,6 @@ const itemFor = (targetId: string, level: number, sequence: number) => level ===
       level: 2, type: 'completion', prompt: `Quale join conserva le righe di sinistra? (${sequence})`,
       ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }],
       estimatedDurationSeconds: 45, version: 1, status: 'draft' };
-// A pretest probe: one short open question at level 2, passed by the reviewer when the answer is `rightAnswer`.
-const rightAnswer = 'Tengo tutte le righe della tabella a sinistra';
-const probeFor = (targetId: string, sequence: number) => ({
-  itemId: `e06-${targetId}-probe-${sequence}`, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'easy', level: 2,
-  type: 'open_short', prompt: `Che cosa succede alle righe senza corrispondenza? (${sequence})`, referenceAnswer: 'Restano, con NULL a destra.',
-  evaluation: { criteria: [{ id: 'c1', text: 'Dice che restano', measurement: 'recall' }, { id: 'c2', text: 'Nomina i NULL', measurement: 'recall' }] },
-  estimatedDurationSeconds: 40, version: 1, status: 'draft',
-});
 let generated = 0;
 
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 60_000): Promise<T> {
@@ -116,14 +108,11 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
           // The request names the target and level being prepared; answer with a matching fresh item.
           const targetId = preparation.targetId ?? 't1';
           const level = preparation.level ?? 2;
-          const item = preparation.concept ? probeFor(targetId, ++generated) : itemFor(targetId, level, ++generated);
+          const item = preparation.concept ? probeDraft({ targetId }, ++generated) : itemFor(targetId, level, ++generated);
           output = { item: { ...item, targetRevision: preparation.targetRevision ?? '1', ...(preparation.difficultyBand ? { difficultyBand: preparation.difficultyBand } : {}) } };
         }
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-        else if (name === 'submit_verdict') {
-          const met = (typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')).includes(rightAnswer);
-          output = { criteria: ['c1', 'c2'].map((id) => ({ id, met, quote: met ? rightAnswer : null })), misconceptions: [], flags: [] };
-        }
+        else if (name === 'submit_verdict') output = probeVerdict(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join(''));
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
         response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
@@ -180,7 +169,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
     const running = await eventually(() => client.getProject(projectId), (snapshot) => Boolean(snapshot.pretest?.currentExerciseId), 'Pretest asked nothing.', 120_000);
     const exerciseId = running.pretest!.currentExerciseId!;
-    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: `${rightAnswer}.` } } });
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: `${PROBE_RIGHT_ANSWER}.` } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Pretest answer was not evaluated.', 120_000);
     await client.stopPretest(projectId, { commandId: newCommandId() });
@@ -298,7 +287,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
       const running = await eventually(() => client.getProject(projectId), (snapshot) => Boolean(snapshot.pretest?.currentExerciseId), 'Pretest asked nothing.', 120_000);
       expect(running.pretest!.currentTargetId).toBe('o1');
       pretestExerciseId = running.pretest!.currentExerciseId!;
-      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: pretestExerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: `${rightAnswer}.` } } });
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: pretestExerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: `${PROBE_RIGHT_ANSWER}.` } } });
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: pretestExerciseId, choice: 'easy' });
       await eventually(() => client.getExercise(projectId, pretestExerciseId), (view) => view.phase === 'evaluated', 'Pretest answer was not evaluated.');
       await client.stopPretest(projectId, { commandId: newCommandId() });

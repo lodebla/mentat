@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { expect, test } from '@playwright/test';
 import { openOnlyProject } from '../../packages/testing/src/browser';
+import { probeDraft } from '../../packages/testing/src/exercises';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 test.describe.configure({ mode: 'serial' });
 
@@ -21,7 +22,7 @@ test.beforeAll(async ({ baseURL }) => {
       const name = input.tools[0]!.function.name;
       const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
       const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; difficultyBand?: string; draft?: object } : {};
+        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; difficultyBand?: string; concept?: object; draft?: object } : {};
       let output: unknown;
       if (name === 'propose_roadmap') output = { version: '1', concepts: [
         { id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] },
@@ -32,7 +33,8 @@ test.beforeAll(async ({ baseURL }) => {
       ], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subqueries'] }] };
       else if (name === 'submit_exercise_draft') {
         generated += 1;
-        output = { item: { itemId: `r09-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: preparation.difficultyBand ?? 'intermediate', level: preparation.level,
+        // A pretest probe (it comes with its concept) is a short open question; any other request a completion.
+        output = { item: preparation.concept ? probeDraft(preparation, generated) : { itemId: `r09-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: preparation.difficultyBand ?? 'intermediate', level: preparation.level,
           prompt: `Completa il nome della join (${preparation.targetId} ${generated}).`, estimatedDurationSeconds: 45, version: 1, status: 'draft',
           memoryMeasurement: 'recall', type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } };
       } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
@@ -95,7 +97,7 @@ test('another tab follows the pretest choices and its interruption without a rel
 
   // A pretest started here appears in the other tab, and its interruption leaves it too.
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
-  await expect(otherPretest.getByTestId('pretest-counter')).toHaveText('Risposte: 0 di 15');
+  await expect(otherPretest.getByTestId('pretest-counter')).toHaveText('Risposte: 0 su al massimo 2 domande brevi');
   await expect.poll(async () => (await client.getProject(projectId)).pretest?.currentExerciseId).toBeTruthy();
   await expect(otherPretest.getByTestId('exercise-panel')).toBeVisible();
   await pretest.getByRole('button', { name: 'Interrompi' }).click();

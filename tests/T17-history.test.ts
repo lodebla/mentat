@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, probeDraft, type TestEnvironment } from '../packages/testing/src/index';
 
 interface Call { name: string; args: object }
 interface Hit { entryId: string; seq: number; sessionId: string; projectId: string; project: string; nodeId: string; at: string | null; author: string; excerpt: string }
@@ -163,8 +163,7 @@ describe('T17 history tools', () => {
           const asked = { itemId: preparation.itemId, ...(preparation.targetId ? { knowledgeTarget: preparation.targetId } : {}),
             ...(preparation.targetRevision ? { targetRevision: String(preparation.targetRevision) } : {}), ...(preparation.difficultyBand ? { difficultyBand: preparation.difficultyBand } : {}) };
           output = { item: preparation.concept
-            ? { ...poolItem, options: undefined, ...asked, level: 2, memoryMeasurement: 'recall', type: 'open_short', prompt: 'Che cosa succede alle righe senza corrispondenza?', estimatedDurationSeconds: 40,
-                referenceAnswer: 'Restano, con NULL a destra.', evaluation: { criteria: [{ id: 'c1', text: 'Dice che restano', measurement: 'recall' }, { id: 'c2', text: 'Nomina i NULL', measurement: 'recall' }] } }
+            ? probeDraft(preparation, 1)
             : preparation.level === 2
             ? { ...poolItem, options: undefined, ...asked, level: 2, memoryMeasurement: 'recall', type: 'completion', prompt: 'Quale join conserva le righe di sinistra?', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] }
             : { ...poolItem, ...asked } };

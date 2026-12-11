@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
 import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { administeredExerciseId } from '../../packages/testing/src/exercises';
+import { administeredExerciseId, probeDraft, probeVerdict } from '../../packages/testing/src/exercises';
 test.describe.configure({ mode: 'serial' });
 
 let provider: Server;
@@ -39,15 +39,17 @@ test.beforeAll(async ({ baseURL }) => {
       performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'query', 'windows'] }] };
       else if (input.model === 'tutor') { name = 'explain'; output = { conceptId: 'joins', intent: 'Rispondere', presentation: { message: 'Partiamo da qui.' } }; }
       else if (input.model === 'solver') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+      else if (input.model === 'reviewer') output = probeVerdict(text);
       else if (input.model === 'generator') {
-        const preparation = JSON.parse(text) as { targetId: string; level: number; difficultyBand?: string; draft?: object };
+        const preparation = JSON.parse(text) as { targetId: string; level: number; difficultyBand?: string; concept?: object; draft?: object };
         name = names.find((tool) => tool === 'submit_exercise_draft' || tool === 'submit_exercise_decision')!;
         generated += 1;
         const common = { itemId: `r13-${preparation.targetId}-${preparation.level}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: preparation.difficultyBand ?? 'intermediate',
           level: preparation.level, estimatedDurationSeconds: 45, version: 1, status: 'draft' };
         output = name === 'submit_exercise_decision'
           ? { decision: 'keep', rationale: 'Esercizio determinabile.', unresolvedSubstantialIssue: false, item: preparation.draft }
-          : { item: preparation.level === 1
+          // A pretest probe (it comes with its concept) is a short open question.
+          : { item: preparation.concept ? probeDraft(preparation, generated) : preparation.level === 1
             ? { ...common, memoryMeasurement: 'none', type: 'multiple_choice', prompt: `Quale join conserva le righe a sinistra? (${generated})`,
               options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }] }
             : { ...common, memoryMeasurement: 'recall', type: 'completion', prompt: `Completa il nome della join (${generated}).`, ordered: true,
@@ -75,7 +77,7 @@ test.beforeAll(async ({ baseURL }) => {
   await client.bootstrap({ code: process.env.MENTAT_E2E_BOOTSTRAP_TOKEN!, email: 'r13-browser@example.test', password: 'an-r13-browser-password', birthYear: 1990 });
   await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: true, quality: false, content: false } });
   const credential = await client.saveInstanceCredential({ kind: 'provider_endpoint', provider: 'openai-compatible', value: `http://127.0.0.1:${address.port}/v1` });
-  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['tutor', 'tutor']] as const) {
+  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['tutor', 'tutor'], ['reviewer', 'reviewer']] as const) {
     await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId: credential.credentialId, apiKeyCredentialId: null, parameters: {} });
   }
   for (const { role, disclosureId } of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role, disclosureId });
@@ -112,7 +114,7 @@ test('il pretest interrotto propone un nodo di partenza', async () => {
     return current.exercises?.find((exercise) => exercise.exerciseId === current.pretest?.currentExerciseId)?.phase;
   }, { timeout: 30_000 }).toBe('awaiting_answer');
   const exerciseId = (await snapshot()).pretest!.currentExerciseId!;
-  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'INNER JOIN' }] } } });
+  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: 'Spariscono.' } } });
   await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
   await client.stopPretest(projectId, { commandId: newCommandId() });
   await expect.poll(async () => (await snapshot()).pretest?.proposal?.conceptId ?? null, { timeout: 30_000 }).not.toBeNull();

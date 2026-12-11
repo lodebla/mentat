@@ -11,7 +11,7 @@ import { fixedClock, type Clock } from '@mentat/engine';
 import type { TestEgressBoundary } from './egress-origin';
 
 export { createTestHttpsOrigin, type TestEgressBoundary, type TestHttpsOrigin } from './egress-origin';
-export { administeredExerciseId, seedStudyPass, type StudyPassSeed } from './exercises';
+export { administeredExerciseId, PROBE_RIGHT_ANSWER, probeDraft, probeVerdict, seedStudyPass, type StudyPassSeed } from './exercises';
 export { answerReturnPlanForNewAccounts } from './return-plan';
 export { vapidKeys } from './vapid';
 

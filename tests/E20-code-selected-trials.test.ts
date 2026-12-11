@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ExerciseView, ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, probeDraft, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type ReviewPlan = {
   version: number;
@@ -65,14 +65,6 @@ const levelItem = (targetId: string, level: number, sequence: number) => level =
         level: 1, type: 'multiple_choice', prompt: `Quale join conserva le righe di sinistra? (${sequence})`,
         options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }, { id: 'o3', text: 'CROSS JOIN', correct: false }],
         estimatedDurationSeconds: 30, version: 1, status: 'draft' };
-
-/** A pretest probe: one short open question at level 2. */
-const probeItem = (targetId: string, sequence: number) => ({
-  itemId: `e20-${targetId}-probe-${sequence}`, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'recall', level: 2,
-  type: 'open_short', prompt: `Che cosa succede alle righe senza corrispondenza? (${sequence})`, referenceAnswer: 'Restano, con NULL a destra.',
-  evaluation: { criteria: [{ id: 'c1', text: 'Dice che restano', measurement: 'recall' }, { id: 'c2', text: 'Nomina i NULL', measurement: 'recall' }] },
-  estimatedDurationSeconds: 40, version: 1, status: 'draft',
-});
 
 async function allEvents(projectId: string): Promise<ProjectEvent[]> {
   const events: ProjectEvent[] = [];
@@ -208,7 +200,7 @@ describe('E20: trials chosen by the code after two non-pass outcomes', () => {
           ? { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets, performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] }
           : name === 'submit_exercise_draft'
             // A pretest probe (it comes with its concept) is a short open question in the band it asks (easy).
-            ? { item: preparation.concept ? { ...probeItem(targetId, ++generated), difficultyBand: preparation.difficultyBand ?? 'easy' }
+            ? { item: preparation.concept ? probeDraft({ targetId, difficultyBand: preparation.difficultyBand }, ++generated)
               : levelAwareItems || targetId === 'ta' || targetId === 'tb' ? levelItem(targetId, preparation.level ?? 2, ++generated) : trialItem(targetId, ++generated) }
           : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
           : name === 'submit_verdict' ? { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] }
