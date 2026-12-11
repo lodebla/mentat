@@ -170,15 +170,17 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     const learning = await calculateProjectLearning(client, input.projectId, input.now);
     const progress = learning?.projections.targets.find((entry) => entry.targetId === target.id);
     const reviewDue = memory?.status === 'scheduled' && Date.parse(memory.dueAt) <= input.now.getTime();
-    // A pretest question (a run that is not a test-out) is a probe, starting easy; it may wait for its preparation, unlike a review.
+    // A pretest question (a run that is not a test-out) is a probe, starting easy; it may wait for its preparation, unlike a review. A failed
+    // or held probe preparation blocks only within its run: an explicit restart prepares the probe again.
     const pretest = input.assessmentRunId !== undefined && !input.testOut;
+    const probe = pretest ? { runStartedAt: (await client.query<{ started_at: Date }>('SELECT started_at FROM assessment_runs WHERE id = $1', [input.assessmentRunId])).rows[0]!.started_at } : undefined;
     const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.review ? 'review' : input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
       ...(input.review ? { maxDurationSeconds: input.review.maxDurationSeconds } : {}), ...(pretest ? { pretest } : {}),
       items: poolItems.rows.map(({ final_item, retired, probe }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version), ...(probe ? { probe } : {}) })), evidence, validityEvents, learnerMessages, learnerRequest: input.learnerRequest ?? null,
       lastExercise, seenItemIds: seen.rows.map((row) => row.item_id), helpSinceEvidence: await readHelpSinceEvidence(client, input.projectId, target, evidence), memory, eloRating: ratingState?.rating ?? null,
       targetNeedsEvidence: !progress || progress.progress !== 'learned' || progress.needsVerification || reviewDue,
-      blockedPreparations: await blockedPreparations(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level, probe: pretest }) });
-    return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision, probe: pretest };
+      blockedPreparations: await blockedPreparations(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level, ...(probe ? { probe } : {}) }) });
+    return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision, probe };
 }
 
 /**
@@ -221,7 +223,7 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     }
     let preparationWorkId: string | null = null;
     if (decision.status !== 'blocked' && decision.preparation && !input.preparationCompleted) {
-      preparationWorkId = await requestExercisePreparation(scope.client, { ...input, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, probe });
+      preparationWorkId = await requestExercisePreparation(scope.client, { ...input, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, ...(probe ? { probe } : {}) });
       if (preparationWorkId) {
         // The shared preparation keeps one continuation. Another running flow already owns it with another intent (an ordinary request, a
         // test-out, a learner's quoted request, another assessment run): accepting here would never deliver what this flow asked for.

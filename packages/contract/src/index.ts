@@ -968,6 +968,8 @@ export const ExercisePreparationViewSchema = Type.Object({
   retryOfWorkId: Type.Optional(UuidSchema),
   /** Present when the item this preparation produced was retired. */
   retirement: Type.Optional(ExerciseItemRetirementViewSchema),
+  /** Present when this preparation is a pretest probe: only the pretest serves it, and no study readiness counts it. */
+  purpose: Type.Optional(Type.Literal('pretest_probe')),
 }, { additionalProperties: false });
 export const ExercisePreparationRequestedSchema = Type.Object({
   workId: UuidSchema,

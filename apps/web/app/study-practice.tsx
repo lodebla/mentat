@@ -41,7 +41,8 @@ export function practiceTargets(snapshot: ProjectSnapshot, conceptId: string | u
   return proposal.targets.filter((target) => target.conceptId === conceptId).map((target) => {
     // Without a valid pass the ladder starts at level 1.
     const level = snapshot.studyLevels?.[target.id] ?? 1;
-    const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => entry.targetId === target.id && entry.targetRevision === target.revision && entry.level === level);
+    // A pretest probe is prepared for the pretest only: it neither readies nor holds a study exercise.
+    const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => !entry.purpose && entry.targetId === target.id && entry.targetRevision === target.revision && entry.level === level);
     const ready = preparations.find((entry) => entry.status === 'admitted' && entry.itemId !== null && !entry.retirement && !seen.has(entry.itemId));
     const latest = preparations.at(-1);
     const state = ready ? 'ready' : preparations.some((entry) => entry.status === 'pending') ? 'preparing'

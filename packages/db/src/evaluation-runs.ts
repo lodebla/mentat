@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { applyEloUpdate, deriveRecallRating, reconstructMemory, type EloPrediction, type ExerciseItem } from '@mentat/engine';
+import { applyEloUpdate, deriveRecallRating, feedsLearning, reconstructMemory, type EloPrediction, type ExerciseItem } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, evaluateExerciseWorkType } from './assessment';
 import { mapAttempt, type ProviderAttemptRecord, type ProviderAttemptRow } from './provider-verifications';
 import { startExerciseReturnTurn } from './tutor-conversation';
@@ -359,7 +359,8 @@ export async function commitEvaluation(
     );
     const evidence = await readProjectEvidence(client, lease.projectId);
     const currentEvidence = evidence.find(({ id }) => id === evidenceId)!;
-    if (target.elo_prediction) {
+    // A pretest answer orients its concept and updates no rating (`feedsLearning`).
+    if (target.elo_prediction && feedsLearning(currentEvidence)) {
       const state = await readCurrentEloState(client, { projectId: lease.projectId, targetId: target.target_id, targetRevision: target.target_revision, level: target.item.level });
       const roadmap = await client.query<{ revision: string }>(
         `SELECT t->>'revision' AS revision FROM project_roadmaps, jsonb_array_elements(proposal->'targets') t WHERE project_id = $1 AND t->>'id' = $2`, [lease.projectId, target.target_id],

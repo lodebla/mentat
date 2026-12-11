@@ -1,6 +1,6 @@
 import { DefaultScheduler, FSRSVersion, Rating, type DefaultScheduler as FsrsScheduler, type DefaultSchedulerCard } from 'ts-fsrs';
 import { Reschedule } from 'ts-fsrs/reschedule';
-import type { Evidence, EvidenceValidity } from './evidence';
+import { feedsLearning, type Evidence, type EvidenceValidity } from './evidence';
 import type { ExerciseItem, ExerciseScoringOutcome } from './exercises';
 
 export const RECALL_RULE_VERSION = 'recall-rating-v1';
@@ -46,6 +46,8 @@ export interface MemoryObservation extends Pick<
 > {
   readonly validity: EvidenceValidity;
   readonly rating: MemoryRating | null;
+  /** Absent: an exercise. A pretest answer is never a memory observation (`feedsLearning`). */
+  readonly administrationType?: Evidence['administrationType'];
 }
 
 export interface MemoryReconstructionInput {
@@ -187,7 +189,8 @@ function isUsableObservation(
     && observation.targetRevision === targetRevision
     && observation.validity === 'active'
     && observation.rating !== null
-    && !observation.afterClarification;
+    && !observation.afterClarification
+    && feedsLearning({ administrationType: observation.administrationType ?? 'exercise' });
 }
 
 /** Why the reconstruction does not count an observation of its own target and revision, or null when it does: its rule in words, for the tester comparison (I19). */

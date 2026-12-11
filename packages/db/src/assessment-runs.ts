@@ -15,6 +15,8 @@ interface RunRow {
   id: string; project_id: string; kind: RunKind; concept_id: string | null; status: 'running' | 'concluded';
   started_at: Date; concluded_at: Date | null; conclusion_reason: 'exhausted' | 'limit' | 'stopped' | null;
   proposal: { conceptId: string; reason: string } | null; selected_concept_id: string | null; selected_at: Date | null;
+  /** A pretest's maximum of answers, fixed when it starts (`pretestQuestionLimit`): a finished run keeps its own. Null for a test-out. */
+  question_limit: number | null;
 }
 interface RunAdministration {
   id: string; target_id: string; target_revision: string; level: 1 | 2 | 3;
@@ -106,11 +108,13 @@ function targetClassifications(roadmap: ApprovedRoadmap, orientations: readonly 
 
 /**
  * «Spiegami di nuovo questo» before the next trial the code chose, with no trial open (callers ask only then): the engine decides on the
- * project's valid evidence of the target and level as of `now`.
+ * project's valid evidence of the target and level as of `now`. A pretest asks at level 2 and counts its own probes; a test-out asks at the
+ * required level and, as every other flow, ignores pretest answers.
  */
-async function explainAgainOffer(client: Queryable, projectId: string, target: { id: string; revision: string }, level: 1 | 2 | 3, now: Date) {
+async function explainAgainOffer(client: Queryable, projectId: string, kind: RunKind, target: { id: string; revision: string; requiredLevel: 1 | 2 | 3 }, now: Date) {
+  const level = kind === 'pretest' ? 2 : target.requiredLevel;
   const decision = decideExplainAgain({
-    targetId: target.id, targetRevision: target.revision, level, now, source: 'code_selected', trialOpen: false,
+    targetId: target.id, targetRevision: target.revision, level, now, source: 'code_selected', trialOpen: false, pretest: kind === 'pretest',
     evidence: await readProjectEvidence(client, projectId), validityEvents: await readEvidenceValidityEvents(client, projectId),
   });
   return decision.offer ? { label: explainAgainLabel, targetId: target.id, targetRevision: target.revision, level } : null;
@@ -157,10 +161,11 @@ export async function readPretestView(client: Queryable, projectId: string, now:
   // A pretest that ends by itself (a wrong foundation, no node left, the limit) keeps its last question: the learner still reads its outcome.
   const shown = last ?? (run.conclusion_reason !== 'stopped' ? progress.administrations.at(-1) ?? null : null);
   const upcoming = run.status === 'running' && !progress.open && !progress.preparing ? nextTarget(run, roadmap.proposal, progress.asked, progress.passed) : null;
-  return { ...base, status: run.status, runId: run.id, answered: progress.answered,
+  // A run counts against the limit it started with, never one computed again on a later roadmap.
+  return { ...base, limit: run.question_limit ?? limit, status: run.status, runId: run.id, answered: progress.answered,
     currentExerciseId: shown?.id ?? null, currentTargetId: progress.preparing?.target_id ?? last?.target_id ?? null, preparing: Boolean(progress.preparing),
     conclusionReason: run.conclusion_reason, proposal: run.proposal, selectedConceptId: run.selected_concept_id,
-    explainAgain: upcoming ? await explainAgainOffer(client, projectId, upcoming, 2, now) : null };
+    explainAgain: upcoming ? await explainAgainOffer(client, projectId, 'pretest', upcoming, now) : null };
 }
 
 export async function readTestOutView(client: Queryable, projectId: string, now: Date): Promise<JsonObject | null> {
@@ -178,7 +183,7 @@ export async function readTestOutView(client: Queryable, projectId: string, now:
       return { targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel,
         exerciseId: administration?.id ?? null, outcome: administration?.outcome ?? null };
     }),
-    explainAgain: upcoming ? await explainAgainOffer(client, projectId, upcoming, upcoming.requiredLevel, now) : null,
+    explainAgain: upcoming ? await explainAgainOffer(client, projectId, 'test_out', upcoming, now) : null,
   };
 }
 
@@ -216,7 +221,7 @@ async function advance(scope: CommandScope, run: RunRow, eventType: string, stop
   }
   const asked = [...progress.asked];
   // The limit ends a pretest only while concepts remain to ask: asking every concept is an exhausted run.
-  const atLimit = run.kind === 'pretest' && progress.answered >= pretestQuestionLimit(roadmap.proposal);
+  const atLimit = run.kind === 'pretest' && progress.answered >= (run.question_limit ?? 0);
   for (;;) {
     const next = nextTarget(run, roadmap.proposal, asked, progress.passed);
     const target = atLimit ? null : next;
@@ -227,7 +232,7 @@ async function advance(scope: CommandScope, run: RunRow, eventType: string, stop
       await storeCommand(scope, receipt, seq, null);
       return { kind: 'completed', receipt, queueWorkId: null };
     }
-    if (stopAtOffer && await explainAgainOffer(scope.client, scope.projectId, target, run.kind === 'pretest' ? 2 : target.requiredLevel, scope.now)) {
+    if (stopAtOffer && await explainAgainOffer(scope.client, scope.projectId, run.kind, target, scope.now)) {
       const seq = await appendRunEvent(scope.client, scope.projectId, eventType, scope.now, scope.commandId, { projectId: scope.projectId, runId: run.id });
       const receipt = completedReceipt(scope, { projectId: scope.projectId, runId: run.id }, seq);
       await storeCommand(scope, receipt, seq, null);
@@ -251,10 +256,10 @@ async function runningRun(client: PoolClient, projectId: string): Promise<RunRow
   return run.rows[0] ?? null;
 }
 
-async function createRun(scope: CommandScope, kind: RunKind, conceptId: string | null): Promise<RunRow> {
+async function createRun(scope: CommandScope, kind: RunKind, conceptId: string | null, questionLimit: number | null): Promise<RunRow> {
   const run = await scope.client.query<RunRow>(
-    `INSERT INTO assessment_runs (id, project_id, kind, concept_id, status, started_at) VALUES ($1, $2, $3, $4, 'running', $5) RETURNING *`,
-    [randomUUID(), scope.projectId, kind, conceptId, scope.now],
+    `INSERT INTO assessment_runs (id, project_id, kind, concept_id, status, started_at, question_limit) VALUES ($1, $2, $3, $4, 'running', $5, $6) RETURNING *`,
+    [randomUUID(), scope.projectId, kind, conceptId, scope.now, questionLimit],
   );
   return run.rows[0]!;
 }
@@ -278,7 +283,8 @@ export async function choosePretest(pool: Pool, input: { accountId: string; proj
     }
     if (running) return { kind: 'conflict', conflictType: 'assessment_running', factId: running.id, message: 'Concludi prima la verifica in corso.' };
     if (offer.rows[0].choice === null) await scope.client.query(`UPDATE project_pretest_offers SET choice = 'start', chosen_at = $2 WHERE project_id = $1`, [input.projectId, input.now]);
-    return advance(scope, await createRun(scope, 'pretest', null), 'pretest_started', true);
+    const roadmap = await approvedRoadmap(scope.client, input.projectId);
+    return advance(scope, await createRun(scope, 'pretest', null, roadmap ? pretestQuestionLimit(roadmap.proposal) : 0), 'pretest_started', true);
   });
 }
 
@@ -306,7 +312,7 @@ export async function requestTestOut(pool: Pool, input: { accountId: string; pro
       return advance(scope, running, 'test_out_question_requested');
     }
     if (running) return { kind: 'conflict', conflictType: 'assessment_running', factId: running.id, message: 'Concludi prima la verifica in corso.' };
-    return advance(scope, await createRun(scope, 'test_out', input.conceptId), 'test_out_started', true);
+    return advance(scope, await createRun(scope, 'test_out', input.conceptId, null), 'test_out_started', true);
   });
 }
 
@@ -321,9 +327,9 @@ async function settleAssessmentRun(client: PoolClient, run: RunRow | undefined, 
   const progress = await readRunProgress(client, run);
   if (!roadmap || progress.open || progress.preparing) return;
   const upcoming = nextTarget(run, roadmap.proposal, progress.asked, progress.passed);
-  if (!upcoming || (run.kind === 'pretest' && progress.answered >= pretestQuestionLimit(roadmap.proposal))) {
+  if (!upcoming || (run.kind === 'pretest' && progress.answered >= (run.question_limit ?? 0))) {
     await conclude(client, run, upcoming ? 'limit' : 'exhausted', now, null);
-  } else if (await explainAgainOffer(client, run.project_id, upcoming, run.kind === 'pretest' ? 2 : upcoming.requiredLevel, now)) {
+  } else if (await explainAgainOffer(client, run.project_id, run.kind, upcoming, now)) {
     await appendRunEvent(client, run.project_id, run.kind === 'pretest' ? 'pretest_explain_again_offered' : 'test_out_explain_again_offered', now, null,
       { projectId: run.project_id, runId: run.id });
   }

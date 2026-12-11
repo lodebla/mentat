@@ -179,7 +179,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
 
   async function pretestRun(id: string, answers: readonly [string, 'pass' | 'fail'][]): Promise<string> {
     const runId = randomUUID();
-    await database.pool.query("INSERT INTO assessment_runs (id, project_id, kind, status, started_at) VALUES ($1, $2, 'pretest', 'running', $3)", [runId, id, now()]);
+    await database.pool.query("INSERT INTO assessment_runs (id, project_id, kind, status, started_at, question_limit) VALUES ($1, $2, 'pretest', 'running', $3, 15)", [runId, id, now()]);
     for (const [targetId, outcome] of answers) await seedRunEvidence(id, runId, targetId, outcome);
     await database.pool.query("UPDATE assessment_runs SET status = 'concluded', concluded_at = $2, conclusion_reason = 'exhausted' WHERE id = $1", [runId, now()]);
     return runId;
@@ -246,7 +246,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     const accountId = await accountOf(id);
     // A pretest question and a test-out on targets nothing covered: their flows are not gated, and the trial is admitted.
     const runId = randomUUID();
-    await database.pool.query("INSERT INTO assessment_runs (id, project_id, kind, status, started_at) VALUES ($1, $2, 'pretest', 'running', $3)", [runId, id, now()]);
+    await database.pool.query("INSERT INTO assessment_runs (id, project_id, kind, status, started_at, question_limit) VALUES ($1, $2, 'pretest', 'running', $3, 15)", [runId, id, now()]);
     const pretestQuestion = await administerExercise(database.pool, { accountId, projectId: id, commandId: newCommandId(), targetId: 't1', assessmentRunId: runId, level: 1, now: now() });
     expect(await admittedTrial(id, pretestQuestion)).toMatchObject({ targetId: 't1', assessmentRunId: runId });
     await database.pool.query('DELETE FROM exercise_administrations WHERE assessment_run_id = $1', [runId]);

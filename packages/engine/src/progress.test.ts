@@ -180,15 +180,16 @@ describe('calculateLearningState progress', () => {
     expect(result.concessions.conceptLearned).toEqual([]);
   });
 
-  it('never grants learned from a pass of pretest origin: it stays a started target, and a later study pass grants it', () => {
+  it('grants nothing from a pretest answer: no start, attempt or learned target; a later study pass grants them', () => {
     const targets = [{ id: 't1', conceptId: 'c', revision: 'r1', requiredLevel: 2 as const }];
     const pretest = exercise({ id: 'pretest-pass', targetId: 't1', level: 2, outcome: 'pass', administrationType: 'pretest' });
     const hinted = calculate(targets, [pretest]);
-    expect(hinted.projections.targets[0]).toMatchObject({ progress: 'learning', learnedAt: null });
-    expect(hinted.concessions.targetLearned).toEqual([]);
-    expect(hinted.concessions.conceptLearned).toEqual([]);
+    expect(hinted.projections.targets[0]).toMatchObject({ progress: 'unseen', learnedAt: null });
+    expect(hinted.concessions).toMatchObject({ targetStarted: [], targetAttempted: [], targetLearned: [], conceptLearned: [] });
 
     const studied = calculate(targets, [pretest, exercise({ id: 'study-pass', targetId: 't1', level: 2, outcome: 'pass', sequence: 2, answeredAt: '2026-01-03T03:04:05.000Z' })]);
+    expect(studied.concessions.targetStarted).toEqual([expect.objectContaining({ targetId: 't1', firstEvidenceId: 'study-pass' })]);
+    expect(studied.concessions.targetAttempted).toEqual([expect.objectContaining({ targetId: 't1', firstEvidenceId: 'study-pass' })]);
     expect(studied.concessions.targetLearned).toEqual([expect.objectContaining({ targetId: 't1', evidenceId: 'study-pass' })]);
   });
 

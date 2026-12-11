@@ -6,6 +6,7 @@ import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ExerciseView, ProjectSnapshot } from '../packages/contract/src/index';
+import { Pool } from 'pg';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -74,6 +75,8 @@ const explainAgainRefusal = 'dopo due prove non riuscite: rispondi soltanto';
 let explainAgainCalls = 0;
 // The open answer the reviewer accepts.
 const rightAnswer = 'Tengo tutte le righe della tabella a sinistra';
+// The concept every draft and decision of a probe preparation received, by tool and target.
+const probeConcepts: { tool: string; targetId: string | undefined; concept: object }[] = [];
 
 // The generator honours the requested band and duration: a pretest probe (it comes with its concept) gets a short open question, any other
 // preparation a long item, so a pretest always asks a question prepared as a probe within its limit.
@@ -120,6 +123,7 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
         const content = input.messages.findLast((message) => message.role === 'user')!.content;
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
           ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; difficultyBand?: string; maxDurationSeconds?: number; concept?: object; draft?: object } : {};
+        if (preparation.concept) probeConcepts.push({ tool: name, targetId: preparation.targetId ?? (preparation.draft as { knowledgeTarget?: string } | undefined)?.knowledgeTarget, concept: preparation.concept });
         // An open answer passes when the learner wrote the right answer (`rightAnswer`), with quotes taken from it.
         const right = name === 'submit_verdict' && (typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')).includes(rightAnswer);
         const step = name === 'submit_verdict' ? reviewerSteps.shift() : undefined;
@@ -279,6 +283,10 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     expect(first).toMatchObject({ targetId: 'ta', targetRevision: '1', sessionId: null, item: { level: 2 } });
     expect(first.item).toMatchObject({ type: 'open_short' });
     expect(first.item!.estimatedDurationSeconds).toBeLessThanOrEqual(45);
+    // The probe was written for its whole concept: its draft and its decision both received the concept's title and targets, and only those.
+    const joinConcept = { title: 'Join', targets: [{ id: 'ta', statement: 'Spiegare una join', requiredLevel: 2 }] };
+    expect(probeConcepts.filter((entry) => entry.targetId === 'ta').map(({ tool, concept }) => ({ tool, concept })))
+      .toEqual(expect.arrayContaining([{ tool: 'submit_exercise_draft', concept: joinConcept }, { tool: 'submit_exercise_decision', concept: joinConcept }]));
     // One question per node with targets: three at most.
     expect((await client.getProject(projectId)).pretest).toMatchObject({ status: 'running', answered: 0, limit: 3 });
     const firstEvaluated = await answer(projectId, first, true);
@@ -309,6 +317,17 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     expect(concluded.pretest).toMatchObject({ conclusionReason: 'exhausted', answered: 3, currentExerciseId: third.exerciseId, classifications: { ta: 'verified_l2', tb: 'verified_l2', tc: 'verified_l2' } });
     // A pretest pass is a hint, never a proof: not even ta, required at L2 and passed at L2, is learned.
     for (const targetId of ['ta', 'tb', 'tc']) expect(targetProgress(concluded, targetId)).not.toBe('learned');
+    // Nor any other input of learning: no grant, no memory to review, no Elo update.
+    const database = new Pool({ connectionString: environment.databaseUrl, max: 1 });
+    try {
+      const derived = await database.query<{ grants: number; scheduled: number; elo: number }>(
+        `SELECT (SELECT count(*) FROM learning_concessions WHERE project_id = $1)::int AS grants,
+                (SELECT count(*) FROM target_memory_states WHERE project_id = $1 AND memory->>'status' = 'scheduled')::int AS scheduled,
+                (SELECT count(*) FROM exercise_administrations WHERE project_id = $1 AND elo_update IS NOT NULL)::int AS elo`, [projectId]);
+      expect(derived.rows[0]).toEqual({ grants: 0, scheduled: 0, elo: 0 });
+    } finally {
+      await database.end();
+    }
     expect(concluded.pretest!.proposal).toMatchObject({ conceptId: 'a' });
     expect(concluded.pretest!.proposal!.reason).toContain('Join');
 

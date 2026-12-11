@@ -159,6 +159,15 @@ describe('reconstructMemory', () => {
     expect(result.memory.dueAt).toBe(expected.card.dueAt.toISOString());
   });
 
+  it('never schedules a review from a pretest answer: a rated pretest recall is no memory observation', async () => {
+    const policy = await getInitialMemorySchedulerPolicy();
+    const pretest = observation({ id: 'pretest', administrationType: 'pretest' });
+    expect((await reconstructMemory({ targetId: 'target-a', targetRevision: 'revision-1', observations: [pretest] }, policy)).memory.status).toBe('unknown');
+    const studied = await reconstructMemory({ targetId: 'target-a', targetRevision: 'revision-1',
+      observations: [pretest, observation({ id: 'study', administrationType: 'exercise', answeredAt: '2026-01-02T00:00:00.000Z', sequence: 2 })] }, policy);
+    expect(studied.memory).toMatchObject({ status: 'scheduled', supportEvidenceIds: ['study'] });
+  });
+
   it('records the complete effective scheduler configuration', async () => {
     const scheduler = await DefaultScheduler({ version: 'FSRS-7' });
     const policy = await getInitialMemorySchedulerPolicy();

@@ -25,7 +25,8 @@ export function ExercisePreparationStatus({ snapshot, targetId, level, client, o
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => entry.targetId === targetId && entry.level === level);
+  // Study readiness: a pretest probe is prepared for the pretest only.
+  const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => !entry.purpose && entry.targetId === targetId && entry.level === level);
   const latest = preparations.at(-1);
   if (!latest) return null;
   const pending = preparations.some((entry) => entry.status === 'pending');

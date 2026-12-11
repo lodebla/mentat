@@ -4,7 +4,8 @@
 // and the administrations are the real ones.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { administerExercise, calculateProjectLearning, choosePretest, createDatabase, readPretestView, type DatabaseConnection } from '../packages/db/src/index';
+import { administerExercise, calculateProjectLearning, choosePretest, createDatabase, projectCandidates, readPretestView, retireExerciseItem, settleAssessmentRunAfterPreparation, type DatabaseConnection } from '../packages/db/src/index';
+import { applyMigrations, MIGRATION_ADVISORY_LOCK } from '../packages/db/src/migrations';
 import { newCommandId } from '../packages/sdk/src/index';
 import { createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -102,7 +103,7 @@ async function choose(learner: Learner, choice: 'start' | 'next'): Promise<strin
 
 /** A study exercise as the side panel, the offer and the Tutor ask it: the target only, never a level. */
 async function study(learner: Learner, targetId: string): Promise<{ itemId: string; level: number } | { preparedLevel: number; purpose: string } | { conflict: string }> {
-  const outcome = await administerExercise(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), targetId, now: tick() });
+  const outcome = await administerExercise(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), targetId, alreadyKnown: true, now: tick() });
   if (outcome.kind === 'completed') {
     const row = (await database.pool.query<{ item: { itemId: string; level: number } }>('SELECT item FROM exercise_administrations WHERE id = $1', [(outcome.receipt.refs as { exerciseId: string }).exerciseId])).rows[0]!;
     return { itemId: row.item.itemId, level: row.item.level };
@@ -112,6 +113,35 @@ async function study(learner: Learner, targetId: string): Promise<{ itemId: stri
     return { preparedLevel: row.level, purpose: row.purpose };
   }
   return { conflict: outcome.kind === 'conflict' ? outcome.conflictType : outcome.kind };
+}
+
+/** A pretest of the learner, started under a limit of 3 questions: concluded, or still running. */
+async function pretestRun(learner: Learner, status: 'running' | 'concluded' = 'concluded'): Promise<string> {
+  const runId = randomUUID();
+  const at = tick();
+  await database.pool.query(`INSERT INTO assessment_runs (id, project_id, kind, status, started_at, question_limit, concluded_at, conclusion_reason)
+    VALUES ($1, $2, 'pretest', $3, $4, 3, $5, $6)`, [runId, learner.projectId, status, at, status === 'concluded' ? at : null, status === 'concluded' ? 'exhausted' : null]);
+  return runId;
+}
+
+/** An evaluated answer on a target at a level, in a pretest run or in study (`runId` null). Returns the evidence id. */
+async function answered(learner: Learner, targetId: string, level: 1 | 2 | 3, outcome: 'pass' | 'fail', runId: string | null): Promise<string> {
+  const exerciseId = randomUUID();
+  const item = { itemId: `answered-${exerciseId}`, knowledgeTarget: targetId, targetRevision: 1, level, difficultyBand: 'easy', estimatedDurationSeconds: 30, version: 1, status: 'validated',
+    memoryMeasurement: 'none', type: 'open_short', prompt: 'Domanda', referenceAnswer: 'Una risposta.', evaluation: { criteria: [{ id: 'c1', text: 'Nomina la conseguenza.' }] } };
+  await database.pool.query(`INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, shown_at, target_statement, assessment_run_id)
+    VALUES ($1, $2, $3, $4::jsonb, $5, '1', $6, 'Obiettivo', $7)`, [exerciseId, learner.accountId, learner.projectId, JSON.stringify(item), targetId, tick(), runId]);
+  await grade(learner, exerciseId, outcome);
+  return (await database.pool.query<{ id: string }>('SELECT id FROM exercise_evidences WHERE exercise_id = $1', [exerciseId])).rows[0]!.id;
+}
+
+/** A preparation the worker gave up on. */
+async function failedPreparation(learner: Learner, targetId: string, level: 1 | 2 | 3, purpose: 'study' | 'pretest_probe'): Promise<void> {
+  const workId = randomUUID();
+  await database.pool.query(`INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at, completed_at) VALUES ($1, $2, $1, $3, 'prepare_exercise', 'failed', 1, $4, $4)`,
+    [workId, learner.accountId, learner.projectId, T0]);
+  await database.pool.query(`INSERT INTO exercise_preparations (work_id, project_id, target_id, target_revision, target_statement, level, roadmap_version, status, completed_at, purpose)
+    VALUES ($1, $2, $3, '1', 'Obiettivo', $4, 1, 'failed', $5, $6)`, [workId, learner.projectId, targetId, level, T0, purpose]);
 }
 
 describe('PRETEST: one probe per concept, a hint and never a proof', () => {
@@ -180,8 +210,8 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     await grade(learner, probe.exerciseId, 'pass');
 
     const learning = await calculateProjectLearning(database.pool, learner.projectId, tick());
-    expect(learning!.projections.targets.find(({ targetId }) => targetId === 'b-3')).toMatchObject({ progress: 'learning', learnedAt: null });
-    expect(learning!.concessions.targetLearned).toEqual([]);
+    expect(learning!.projections.targets.find(({ targetId }) => targetId === 'b-3')).toMatchObject({ progress: 'unseen', learnedAt: null });
+    expect(learning!.concessions).toMatchObject({ targetStarted: [], targetAttempted: [], targetLearned: [] });
 
     // «basi» is verified: its targets start at level 2, b-3 (required 3) too, and never above it until a study pass.
     // b-1 has only a probe at level 2: the study exercise asks for an ordinary preparation instead of serving it.
@@ -196,5 +226,124 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     await choose(learner, 'start');
     await grade(learner, (await question(learner)).exerciseId, 'fail');
     expect(await study(learner, 'b-3')).toEqual({ itemId: 'ordinary-b-3-l1', level: 1 });
+  });
+
+  it('a failed probe completes no attempt: the dependent stays closed until a study answer on that goal', async () => {
+    const learner = await project();
+    // Two of the three goals of «basi» learned in study; the third answered only in the pretest.
+    await answered(learner, 'b-1', 2, 'pass', null);
+    await answered(learner, 'b-2', 3, 'pass', null);
+    await answered(learner, 'b-3', 2, 'fail', await pretestRun(learner));
+    const join = async () => (await calculateProjectLearning(database.pool, learner.projectId, tick()))!.projections.availability.find(({ conceptId }) => conceptId === 'join')?.availability;
+    expect(await join()).toBe('locked');
+    await answered(learner, 'b-3', 1, 'fail', null);
+    expect(await join()).toBe('available_relaxed');
+  });
+
+  it('an explicit restart prepares the probe again after its preparation failed in the earlier run, never within that run', async () => {
+    const learner = await project();
+    expect(await choose(learner, 'start')).toBe('accepted');
+    const first = (await pretestView(learner) as unknown as { runId: string }).runId;
+    await database.pool.query("UPDATE exercise_preparations SET status = 'failed', completed_at = $2 WHERE project_id = $1", [learner.projectId, tick()]);
+    const client = await database.pool.connect();
+    try {
+      await settleAssessmentRunAfterPreparation(client, first, tick());
+    } finally {
+      client.release();
+    }
+    expect(await pretestView(learner)).toMatchObject({ status: 'concluded' });
+
+    expect(await choose(learner, 'start')).toBe('accepted');
+    const pending = await database.pool.query<{ target_id: string; level: number; purpose: string }>(
+      "SELECT target_id, level, purpose FROM exercise_preparations WHERE project_id = $1 AND status = 'pending'", [learner.projectId]);
+    expect(pending.rows).toEqual([{ target_id: 'b-3', level: 2, purpose: 'pretest_probe' }]);
+  });
+
+  it('a finished run keeps the limit it started with when the roadmap grows', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    await grade(learner, (await question(learner)).exerciseId, 'fail');
+    await choose(learner, 'next');
+    await database.pool.query(`UPDATE project_roadmaps SET proposal = jsonb_set(jsonb_set(proposal, '{concepts}', proposal->'concepts' || $2::jsonb), '{targets}', proposal->'targets' || $3::jsonb) WHERE project_id = $1`,
+      [learner.projectId, JSON.stringify([{ id: 'viste', title: 'Viste', estimatedMinutes: 30, prerequisiteIds: [] }]),
+        JSON.stringify([{ id: 'v-1', conceptId: 'viste', revision: '1', statement: 'Creare una vista', requiredLevel: 2 }])]);
+    expect(await pretestView(learner)).toMatchObject({ status: 'concluded', answered: 1, limit: 3 });
+  });
+
+  it('the replacement of a retired probe is a probe again, within its 45 seconds', async () => {
+    const learner = await project();
+    await admit(learner, 'b-3', 2, 'probe-b-3', 'pretest_probe');
+    await database.pool.query('UPDATE accounts SET tester_view_enabled = true, tester_view_active = true WHERE id = $1', [learner.accountId]);
+    const retired = await retireExerciseItem(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), itemId: 'probe-b-3', note: 'Domanda ambigua', now: tick() });
+    expect(retired.kind).toBe('completed');
+    const replacement = await database.pool.query<{ level: number; purpose: string; max_duration_seconds: number | null }>(
+      "SELECT level, purpose, max_duration_seconds FROM exercise_preparations WHERE project_id = $1 AND replaces_item_id = 'probe-b-3'", [learner.projectId]);
+    expect(replacement.rows).toEqual([{ level: 2, purpose: 'pretest_probe', max_duration_seconds: 45 }]);
+  });
+
+  it('the review plan counts only study items and study preparations', async () => {
+    const learner = await project();
+    await admit(learner, 'j-1', 2, 'probe-j-1', 'pretest_probe');
+    await failedPreparation(learner, 'b-1', 2, 'pretest_probe');
+    const candidates = await projectCandidates(database.pool, learner.projectId, tick());
+    expect(candidates.find(({ targetId }) => targetId === 'j-1')).toMatchObject({ level: 2, estimatedDurationSeconds: null });
+    expect(candidates.find(({ targetId }) => targetId === 'b-1')).toMatchObject({ level: 2, itemObtainable: true });
+  });
+
+  // Last: it takes the schema back to before 0132 and forward again.
+  it('the upgrade withdraws the grants of pretest answers unless a study pass supports them, settles running pretests and stores their limit', async () => {
+    const learner = await project();
+    const run = await pretestRun(learner);
+    const pretestB1 = await answered(learner, 'b-1', 2, 'pass', run);
+    const pretestJ1 = await answered(learner, 'j-1', 2, 'pass', run);
+    const studyB1 = await answered(learner, 'b-1', 2, 'pass', null);
+    const learned = (targetId: string, evidenceId: string) => ({ targetId, targetRevision: '1', requiredLevel: 2, evidenceId, level: 2, answeredAt: T0.toISOString(), support: { evidenceId, sequence: 1 } });
+    const facts: [string, string, object][] = [
+      ['TargetLearned', 'b-1', learned('b-1', pretestB1)],
+      ['TargetLearned', 'j-1', learned('j-1', pretestJ1)],
+      ['ConceptLearned', 'basi', { conceptId: 'basi', support: { targetLearnedEvidenceIds: [pretestB1] } }],
+      ['ConceptLearned', 'join', { conceptId: 'join', support: { targetLearnedEvidenceIds: [pretestJ1] } }],
+      ['TargetStarted', 'b-1', { targetId: 'b-1', firstEvidenceId: studyB1 }],
+      ['TargetStarted', 'j-1', { targetId: 'j-1', firstEvidenceId: pretestJ1 }],
+      ['TargetAttempted', 'j-1', { targetId: 'j-1', firstEvidenceId: pretestJ1 }],
+      ['AccessGranted', 'finestre', { conceptId: 'finestre' }],
+    ];
+    for (const [type, key, fact] of facts) {
+      await database.pool.query('INSERT INTO learning_concessions (project_id, fact_type, fact_key, fact) VALUES ($1, $2, $3, $4::jsonb)', [learner.projectId, type, key, JSON.stringify(fact)]);
+    }
+    await database.pool.query(`INSERT INTO project_learning_cache (project_id, last_event_seq, learning) VALUES ($1, 0, '{}'::jsonb)`, [learner.projectId]);
+    const running = await project();
+    const runningRun = await pretestRun(running, 'running');
+
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock($1)', [MIGRATION_ADVISORY_LOCK]);
+      await client.query('ALTER TABLE exercise_preparations DROP COLUMN purpose');
+      await client.query('ALTER TABLE assessment_runs DROP COLUMN question_limit');
+      await client.query("DELETE FROM mentat_schema_migrations WHERE name = '0132_PRETEST_probes.sql'");
+      expect(await applyMigrations(client, tick())).toEqual(['0132_PRETEST_probes.sql']);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const kept = (await database.pool.query<{ fact_type: string; fact_key: string; fact: { evidenceId?: string; level?: number; support?: { evidenceId?: string; targetLearnedEvidenceIds?: string[] } } }>(
+      'SELECT fact_type, fact_key, fact FROM learning_concessions WHERE project_id = $1 ORDER BY fact_type, fact_key', [learner.projectId])).rows;
+    expect(kept.map(({ fact_type, fact_key }) => `${fact_type}:${fact_key}`)).toEqual(['AccessGranted:finestre', 'ConceptLearned:basi', 'TargetLearned:b-1', 'TargetStarted:b-1']);
+    // b-1 keeps its grant, bound to the study pass; the node milestone that cited the pretest pass cites the study pass.
+    expect(kept.find(({ fact_type }) => fact_type === 'TargetLearned')!.fact).toMatchObject({ evidenceId: studyB1, level: 2, support: { evidenceId: studyB1 } });
+    expect(kept.find(({ fact_type }) => fact_type === 'ConceptLearned')!.fact.support!.targetLearnedEvidenceIds).toEqual([studyB1]);
+    expect((await database.pool.query('SELECT 1 FROM project_learning_cache WHERE project_id = $1', [learner.projectId])).rowCount).toBe(0);
+    const runs = await database.pool.query<{ id: string; status: string; conclusion_reason: string; question_limit: number }>(
+      'SELECT id, status, conclusion_reason, question_limit FROM assessment_runs WHERE id = ANY($1::uuid[]) ORDER BY started_at', [[run, runningRun]]);
+    expect(runs.rows).toEqual([
+      { id: run, status: 'concluded', conclusion_reason: 'exhausted', question_limit: 15 },
+      { id: runningRun, status: 'concluded', conclusion_reason: 'stopped', question_limit: 15 },
+    ]);
   });
 });

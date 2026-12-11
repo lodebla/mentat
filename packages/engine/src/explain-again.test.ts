@@ -74,4 +74,11 @@ describe('decideExplainAgain', () => {
     expect(decide(evidence, { source: 'review' })).toMatchObject({ blocksTutorExercise: false, offer: true });
     expect(decide([trial('fail', 1)], { source: 'tutor_study' }).blocksTutorExercise).toBe(false);
   });
+
+  it('counts pretest answers only in the pretest’s own window: they never block the Tutor nor offer in another flow', () => {
+    const probes = [trial('fail', 1, { administrationType: 'pretest' }), trial('fail', 2, { administrationType: 'pretest' })];
+    expect(decide(probes, { source: 'tutor_study' })).toMatchObject({ blocksTutorExercise: false, consecutiveNonPass: 0 });
+    expect(decide(probes).offer).toBe(false);
+    expect(decide(probes, { pretest: true })).toMatchObject({ offer: true, consecutiveNonPass: 2 });
+  });
 });

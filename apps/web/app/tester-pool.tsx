@@ -40,7 +40,7 @@ export function TesterPool({ snapshot, client, onReload }: { snapshot: ProjectSn
         const itemId = entry.itemId!;
         const retirement = entry.retirement;
         return <li key={entry.workId} data-testid={`tester-item-${itemId}`}>
-          <code>{itemId}</code> — target {entry.targetId}, revisione {entry.targetRevision}, livello {entry.level} — {retirement
+          <code>{itemId}</code> — target {entry.targetId}, revisione {entry.targetRevision}, livello {entry.level}{entry.purpose ? ' — sonda del pretest' : ''} — {retirement
             ? `Ritirato per sempre (${reasonText[retirement.reason]}${retirement.newRevision ? `, nuova revisione ${retirement.newRevision}` : ''})${retirement.note ? `: ${retirement.note}` : ''}. ${retirement.evidenceIds.length} ${retirement.evidenceIds.length === 1 ? 'evidenza resta attiva' : 'evidenze restano attive'} e contestabili una per una.`
             : 'Attivo'}
           {entry.replacesItemId && <> — sostituisce <code>{entry.replacesItemId}</code></>}

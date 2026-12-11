@@ -80,10 +80,11 @@ export async function projectCandidates(client: Queryable, projectId: string, no
              AND ($2::timestamptz AT TIME ZONE rp.time_zone)::date <= rv.plan_day + 1)))
      GROUP BY a.target_id`, [projectId, now.toISOString()],
   );
-  // The ready items: admitted, never retired. A review never waits for a preparation, so only these can be planned.
+  // The ready items: admitted, never retired, ordinary (a pretest probe is served by the pretest only). A review never waits for a
+  // preparation, so only these can be planned.
   const ready = await client.query<{ final_item: ExerciseItem }>(
     `SELECT p.final_item FROM exercise_preparations p
-     WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL
+     WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL AND p.purpose = 'study'
        AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)`, [projectId],
   );
   // Exercises never administers the project's last exercise again right away: the plan cannot count on its item.
@@ -95,7 +96,7 @@ export async function projectCandidates(client: Queryable, projectId: string, no
   const stopped = new Set((await client.query<{ key: string }>(
     `SELECT key FROM (
        SELECT DISTINCT ON (p.target_id, p.target_revision, p.level) p.target_id || E'\\x01' || p.target_revision || E'\\x01' || p.level AS key, p.status
-       FROM exercise_preparations p JOIN work_items w ON w.id = p.work_id WHERE p.project_id = $1
+       FROM exercise_preparations p JOIN work_items w ON w.id = p.work_id WHERE p.project_id = $1 AND p.purpose = 'study'
        ORDER BY p.target_id, p.target_revision, p.level, (p.status = 'pending') DESC, w.accepted_seq DESC, w.accepted_at DESC) last
      WHERE status IN ('hold', 'failed')`, [projectId],
   )).rows.map(({ key }) => key));

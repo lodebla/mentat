@@ -9,7 +9,7 @@ import type {
   RepositoryReference,
   RepositoryUpdateState,
 } from '@mentat/contract';
-import { buildExerciseView, readConversation, readCoveredTargetIds, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readStudyLevels, readTestOutView, type DatabaseConnection } from '@mentat/db';
+import { buildExerciseView, calculateProjectLearning, readConversation, readCoveredTargetIds, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readStudyLevels, readTestOutView, type DatabaseConnection } from '@mentat/db';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { instanceClock } from '../../../../packages/instance/src/clock';
 import { PRIVATE_SOURCE_CONTENT_NOTICE } from '../../../../packages/instance/src/telemetry';
@@ -233,7 +233,8 @@ export async function readProjectSnapshot(
               COALESCE((SELECT jsonb_agg(jsonb_build_object(
                 'workId', ep.work_id, 'targetId', ep.target_id, 'targetRevision', ep.target_revision,
                 'level', ep.level, 'status', ep.status, 'itemId', ep.item_id, 'failure', ep.failure
-              ) || jsonb_strip_nulls(jsonb_build_object('replacesItemId', ep.replaces_item_id, 'retryOfWorkId', ep.retry_of_work_id))
+              ) || jsonb_strip_nulls(jsonb_build_object('replacesItemId', ep.replaces_item_id, 'retryOfWorkId', ep.retry_of_work_id,
+                'purpose', CASE WHEN ep.purpose = 'pretest_probe' THEN ep.purpose END))
               || COALESCE((SELECT jsonb_build_object('retirement', jsonb_build_object(
                 'reason', r.reason, 'note', r.note, 'retiredAt', r.retired_at, 'newRevision', r.new_revision,
                 'evidenceIds', COALESCE((SELECT jsonb_agg(ev.id ORDER BY ev.created_at, ev.id) FROM exercise_evidences ev JOIN exercise_administrations ad ON ad.id = ev.exercise_id
@@ -284,15 +285,19 @@ export async function readProjectSnapshot(
     const administrations = await client.query<{ id: string }>(`SELECT a.id FROM exercise_administrations a WHERE a.project_id = $1
       ORDER BY a.shown_at, (SELECT min(e.seq) FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text), a.id`, [projectId]);
     const exercises = await Promise.all(administrations.rows.map(({ id }) => buildExerciseView(client, id)));
-    const learning = await client.query<{ learning: Record<string, unknown> }>('SELECT learning FROM project_learning_cache WHERE project_id = $1', [projectId]);
+    // The instance clock of the reading process (web or worker; fixed in test mode), never a runtime: the offer counts the outcomes known then.
+    const now = instanceClock().now();
+    // Every evaluation writes the cache; a migration that changes the grants removes it instead (PRETEST), and the reading computes it again.
+    const cached = await client.query<{ learning: Record<string, unknown> }>('SELECT learning FROM project_learning_cache WHERE project_id = $1', [projectId]);
+    const computed = cached.rows[0] || !(await client.query('SELECT 1 FROM exercise_evidences WHERE project_id = $1 LIMIT 1', [projectId])).rowCount
+      ? null : await calculateProjectLearning(client, projectId, now);
+    const learning = cached.rows[0]?.learning ?? (computed ? { ...computed } : null);
     const memory = await client.query<{ view: Record<string, unknown> }>(
       `SELECT jsonb_build_object('targetId', m.target_id, 'targetRevision', m.target_revision, 'lastEventSeq', m.last_event_seq,
         'memory', m.memory, 'policy', m.policy - 'configuration') AS view FROM target_memory_states m JOIN project_roadmaps r ON r.project_id = m.project_id
         WHERE m.project_id = $1 AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.proposal->'targets') t WHERE t->>'id' = m.target_id AND t->>'revision' = m.target_revision)
         ORDER BY m.target_id`, [projectId],
     );
-    // The instance clock of the reading process (web or worker; fixed in test mode), never a runtime: the offer counts the outcomes known then.
-    const now = instanceClock().now();
     const pretest = await readPretestView(client, projectId, now);
     const testOut = await readTestOutView(client, projectId, now);
     const review = await readProjectReviewView(client, projectId, now);
@@ -398,7 +403,7 @@ export async function readProjectSnapshot(
       coveredTargets: [...await readCoveredTargetIds(client, projectId, now)],
       ...(project.target_reviews.length > 0 ? { targetReviews: project.target_reviews } : {}),
       exercises: exercises.filter((view) => view !== null) as NonNullable<ProjectSnapshot['exercises']>,
-      ...(learning.rows[0] ? { learning: learning.rows[0].learning } : {}),
+      ...(learning ? { learning } : {}),
       memory: memory.rows.map(({ view }) => view),
       ...(pretest ? { pretest: pretest as NonNullable<ProjectSnapshot['pretest']> } : {}),
       ...(testOut ? { testOut: testOut as NonNullable<ProjectSnapshot['testOut']> } : {}),

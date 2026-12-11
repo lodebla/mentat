@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { reconstructMemory, recalculateElo, type EloPrediction, type EloLevel, type ExerciseItem } from '@mentat/engine';
+import { feedsLearning, reconstructMemory, recalculateElo, type EloPrediction, type EloLevel, type ExerciseItem } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, lockAdministration, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { retireContestedItem } from './exercise-retirement';
 import { calculateProjectLearning, persistProjectLearning, readEvidenceValidity, readMemoryObservations, readProjectEvidence } from './learning-progress';
@@ -31,7 +31,7 @@ async function recalculateEloFor(client: PoolClient, input: { projectId: string;
   const validity = await readEvidenceValidity(client, input.projectId, evidence);
   const observations = administrations.rows.flatMap((row) => {
     const entry = evidence.find(({ id }) => id === row.evidence_id);
-    return entry ? [{ prediction: row.elo_prediction, evidence: entry, validity: validity.get(entry.id) ?? 'active' }] : [];
+    return entry && feedsLearning(entry) ? [{ prediction: row.elo_prediction, evidence: entry, validity: validity.get(entry.id) ?? 'active' }] : [];
   });
   const recalculationId = randomUUID();
   const result = recalculateElo({ recalculationId, reason: 'evidence_excluded', recalculatedAt: input.now.toISOString(), targetId: input.targetId, targetRevision: input.targetRevision, level: input.level, observations });
