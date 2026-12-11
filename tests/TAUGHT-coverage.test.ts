@@ -280,9 +280,11 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     const away = (await client.getProject(id)).focus;
     const before = tutorRequests.length;
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'joins', sessionId });
-    await eventually(async () => (await database.pool.query<{ status: string }>("SELECT status FROM tutor_turns WHERE project_id = $1 AND trigger_key LIKE 'resume:%'", [id])).rows,
+    const resumed = await eventually(async () => (await database.pool.query<{ status: string; exercise_id: string | null }>("SELECT status, exercise_id FROM tutor_turns WHERE project_id = $1 AND trigger_key LIKE 'resume:%'", [id])).rows,
       (turns) => turns.some(({ status }) => status === 'completed'), 'The resumption turn did not run.');
+    // The resumption is an ordinary one: no turn comments the old outcome, which stays history.
+    expect(resumed.map((turn) => turn.exercise_id)).toEqual([null]);
     expect(await returnTurns(old)).toEqual([]);
-    expect(tutorRequests.slice(before).join('\n')).not.toMatch(/esito_esercizio/);
+    expect(tutorRequests.length - before).toBe(1);
   }, 240_000);
 });
