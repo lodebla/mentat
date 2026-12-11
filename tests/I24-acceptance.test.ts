@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { readOpeningPrerequisites } from '../packages/instance/src/opening-prerequisites';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 import { tabTo } from '../packages/testing/src/browser';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -138,8 +138,10 @@ async function approvedProject(topic: string): Promise<string> {
   return projectId;
 }
 
-async function administer(projectId: string, targetId: string, level: 1 | 2 = 2): Promise<string> {
-  const exerciseId = await administeredExerciseId(author.client, projectId, { commandId: newCommandId(), targetId, level });
+/** A study exercise on the target, at the level the code chooses; `passedLevelOne`: record the level-1 pass first, so that it is level 2. */
+async function administer(projectId: string, targetId: string, passedLevelOne = false): Promise<string> {
+  if (passedLevelOne) await seedStudyPass(environment.databaseUrl, { projectId, targetId, at: new Date(now()) });
+  const exerciseId = await administeredExerciseId(author.client, projectId, { commandId: newCommandId(), targetId });
   await expect.poll(async () => (await author.client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   return exerciseId;
 }
@@ -265,23 +267,24 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
     const projectId = await approvedProject('Join a confronto');
     await waitAdmitted(projectId, ['t1', 't1', 't2', 't2']);
     const firstFrom = now();
-    // First period: t1 and t2 answered on day 0, t1 recalled on day 7.
-    await answer(projectId, await administer(projectId, 't1'), 'completion');
-    await answer(projectId, await administer(projectId, 't2'), 'completion');
+    // First period: t1 and t2 answered on day 0 (level-2 recalls, after their level-1 pass), t1 recalled on day 7.
+    await answer(projectId, await administer(projectId, 't1', true), 'completion');
+    await answer(projectId, await administer(projectId, 't2', true), 'completion');
     await advance(7 * DAY);
     await answer(projectId, await administer(projectId, 't1'), 'completion');
     const firstTo = now() + 60_000;
     const firstBefore = await readingOf(projectId, firstFrom, firstTo);
 
-    // Patch on day 8; second period with multiple-choice items on t2 (a multiple-choice item is always level 1: E01 rules).
+    // Patch on day 8; second period with a multiple-choice item on t1's new revision: nothing passed on it yet, so the code asks level 1,
+    // and a multiple-choice item is always level 1 (E01 rules).
     await advance(DAY);
     const t1Revision = await patchRoadmap(projectId);
     expect(t1Revision).not.toBe('1');
     const secondFrom = now();
     itemType = 'multiple_choice';
-    await waitAdmitted(projectId, ['t2'], 1);
+    await waitAdmitted(projectId, ['t1'], 1);
     await advance(DAY);
-    await answer(projectId, await administer(projectId, 't2', 1), 'multiple_choice');
+    await answer(projectId, await administer(projectId, 't1'), 'multiple_choice');
     const secondTo = now() + 60_000;
 
     // The first period read after the patch keeps its own context and values: no retroactive change of definitions or denominators.
@@ -349,7 +352,7 @@ describe('I24 acceptance: letture delle iterazioni confrontabili e descrittive, 
     const projectId = await approvedProject('Lettura nel browser');
     await waitAdmitted(projectId, ['t1']);
     const from = now();
-    const exerciseId = await administer(projectId, 't1');
+    const exerciseId = await administer(projectId, 't1', true);
     await answer(projectId, exerciseId, 'completion');
     // A contestation after the evaluation: the Elo update is recalculated, the learned milestone stays in the history.
     const contested = await fetch(`${environment.baseUrl}/api/projects/${projectId}/commands/contest_evaluation`, {

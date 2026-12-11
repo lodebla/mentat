@@ -183,7 +183,7 @@ describe('ISO41: isolamento dei comandi di progetto', () => {
     const preparation = settled.exercisePreparations?.find((entry) => entry.status === 'admitted' && entry.itemId === ITEM_ID);
     if (!preparation) throw new Error(`No admitted item: ${JSON.stringify(settled.exercisePreparations)}`);
     await owner.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
-    const exerciseId = await administeredExerciseId(owner, projectId, { commandId: newCommandId(), targetId: TARGET_ID, level: 1 });
+    const exerciseId = await administeredExerciseId(owner, projectId, { commandId: newCommandId(), targetId: TARGET_ID });
     const { focus } = await owner.getProject(projectId);
     const sessionId = focus.activeSessionId!;
     const activation = { sessionId, expectedActivationVersion: focus.activationVersion };
@@ -193,7 +193,7 @@ describe('ISO41: isolamento dei comandi di progetto', () => {
     const today = new Date().toISOString().slice(0, 10);
     const cases: Record<string, Record<string, unknown>> = {
       activate_session: { expectedActivationVersion: focus.activationVersion, nodeId: 'joins', sessionId },
-      administer_exercise: { targetId: TARGET_ID, level: 1 },
+      administer_exercise: { targetId: TARGET_ID },
       approve_roadmap: { expectedVersion: roadmapVersion },
       archive: {},
       archive_attachment: { attachmentId: absent() },

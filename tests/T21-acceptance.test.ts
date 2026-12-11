@@ -20,7 +20,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ExerciseView, ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createDatabase } from '../packages/db/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type ScriptedTool = { name: string; args: object };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -272,7 +272,9 @@ async function projectToReview(topic: string): Promise<string> {
     return preparations.every(({ workId }) => snapshot.exercisePreparations?.some((entry) => entry.workId === workId && entry.status === 'admitted'));
   }, (admitted) => admitted, 120_000);
   for (const targetId of TARGET_IDS) {
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
+    // A level-1 pass already recorded: the code asks the study exercise at level 2, the recall the review schedules.
+    await seedStudyPass(environment!.databaseUrl, { projectId, targetId, at: now });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId });
     await until('the exercise to await its answer', async () => (await client.getExercise(projectId, exerciseId)).phase, (phase) => phase === 'awaiting_answer');
     await answerExercise(projectId, exerciseId, true);
   }

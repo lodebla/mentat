@@ -29,7 +29,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createDatabase } from '../packages/db/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type HistoryEvent = { type: string; seq: number; data: Record<string, unknown> };
@@ -211,8 +211,13 @@ async function waitAdmitted(projectId: string, targetIds: readonly string[]): Pr
   }, { timeout: 180_000 }).toBe(true);
 }
 
-async function administer(projectId: string, targetId: string): Promise<string> {
-  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
+/**
+ * A level-2 recall on the target. `firstOnRevision`: the target has no pass on its current revision yet, so its level-1 pass is recorded
+ * first and the code asks the study exercise at level 2.
+ */
+async function administer(projectId: string, targetId: string, firstOnRevision = false): Promise<string> {
+  if (firstOnRevision) await seedStudyPass(environment!.databaseUrl, { projectId, targetId, at: environment!.clock.now() });
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   return exerciseId;
 }
@@ -258,10 +263,10 @@ describe('I19 acceptance: memoria e piano distinti nella vista tester, tre diffi
     // Day 0: f1, x1, u1 fast and easy; o1 fast but effortful; s1 declared easy after ten minutes (slow).
     const first: Record<string, string> = {};
     for (const [targetId, choice] of [['f1', 'easy'], ['o1', 'effortful'], ['x1', 'easy'], ['u1', 'easy']] as const) {
-      first[targetId] = await administer(projectId, targetId);
+      first[targetId] = await administer(projectId, targetId, true);
       await answer(projectId, first[targetId]!, true, choice);
     }
-    first.s1 = await administer(projectId, 's1');
+    first.s1 = await administer(projectId, 's1', true);
     await advance(10 * MINUTE);
     await answer(projectId, first.s1!, true, 'easy');
     const memoryDay0 = await memoryOf(projectId);
@@ -334,7 +339,7 @@ describe('I19 acceptance: memoria e piano distinti nella vista tester, tre diffi
 
     // The next recalls, all at the same instant: f1 recalled, o1 not, s1 recalled; x1 (new revision) not recalled.
     for (const [targetId, right] of [['f1', true], ['o1', false], ['s1', true], ['x1', false]] as const) {
-      await answer(projectId, await administer(projectId, targetId), right, 'effortful');
+      await answer(projectId, await administer(projectId, targetId, targetId === 'x1'), right, 'effortful');
     }
     const dayTenView = await testerMemory(projectId);
     const f1AtTen = dayTenView.easyComparison.observations.find(({ targetId }) => targetId === 'f1')!;

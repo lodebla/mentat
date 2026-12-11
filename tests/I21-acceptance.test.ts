@@ -33,7 +33,7 @@ import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 import { tabTo } from '../packages/testing/src/browser';
 
 type Account = { email: string; username: string; password: string; cookie: string; client: MentatClient; accountId: string };
@@ -162,7 +162,10 @@ async function travelTo(instant: number): Promise<void> {
   for (const target of [admin, ada, bruno]) await login(target);
 }
 
-/** An approved project (with an imported local repository when asked) and an admitted open item, the study session active. */
+/**
+ * An approved project (with an imported local repository when asked) and an admitted open item, the study session active. A level-1
+ * pass is already recorded a minute earlier, so the code asks the Tutor's exercise at level 2: the open item.
+ */
 async function studyProject(owner: Account, topic: string, withRepository: boolean): Promise<Study> {
   const { client } = owner;
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
@@ -178,6 +181,7 @@ async function studyProject(owner: Account, topic: string, withRepository: boole
   const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
   await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId)?.status, { timeout: 90_000 }).toBe('admitted');
   const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+  await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1', at: new Date(nowMs - 60_000) });
   return { projectId, sessionId };
 }
 

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { NextNodeRequest, NextStep, ProjectSnapshot, ReviewPlanView } from '../packages/contract/src/index';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type ScriptedCall = { name: string; args: object };
 
@@ -424,6 +424,8 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     const source = await study('Progetto con richiamo FSRS');
     const current = await study('Progetto con studio corrente');
     await expect.poll(async () => (await client.getProject(source.projectId)).exercisePreparations?.some((p) => p.targetId === 'target-a' && p.level === 2 && p.status === 'admitted'), { timeout: 60_000 }).toBe(true);
+    // A level-1 pass already recorded: the code asks the study exercise at level 2, the recall FSRS schedules.
+    await seedStudyPass(environment.databaseUrl, { projectId: source.projectId, targetId: 'target-a', at: now });
     await client.administerExercise(source.projectId, { commandId: newCommandId(), targetId: 'target-a' });
     let exerciseId = '';
     await expect.poll(async () => {

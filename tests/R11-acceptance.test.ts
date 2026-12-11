@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EventHistoryPage } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -87,7 +87,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
           ],
           targets: [
             { id: 'o1', conceptId: 'aliases', revision: '1', statement: 'Usare un alias', requiredLevel: 2 },
-            { id: 'a1', conceptId: 'advanced', revision: '1', statement: 'Scegliere la join adatta', requiredLevel: 3 },
+            { id: 'a1', conceptId: 'advanced', revision: '1', statement: 'Scegliere la join adatta', requiredLevel: 2 },
             { id: 'b1', conceptId: 'basics', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 },
           ],
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['aliases', 'advanced', 'basics'] }],
@@ -176,11 +176,18 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     return { projectId, pretestExerciseId: exerciseId };
   }
 
-  /** One direct check outside the pretest, in the active session, answered right or wrong (with `value` as the wrong answer). */
+  /**
+   * One direct check outside the pretest, in the active session, answered right or wrong (with `value` as the wrong answer). The code
+   * chooses its level: a closed level-1 item until the target has a valid pass, then the level-2 completion.
+   */
   async function check(projectId: string, sessionId: string, targetId: string, right: boolean, value = right ? 'LEFT JOIN' : 'INNER JOIN'): Promise<string> {
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
-    expect((await client.getExercise(projectId, exerciseId)).sessionId).toBe(sessionId);
-    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value }] } } });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId });
+    const exercise = await client.getExercise(projectId, exerciseId);
+    expect(exercise.sessionId).toBe(sessionId);
+    const response = exercise.item?.type === 'multiple_choice'
+      ? { type: 'multiple_choice' as const, selectedOptionIds: [right ? 'o1' : 'o2'] }
+      : { type: 'completion' as const, answers: [{ spaceId: 's1', value }] };
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: right ? 'easy' : 'effortful' });
     await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'The check was not evaluated.');
     return exerciseId;
@@ -285,7 +292,9 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     } finally { chainRoadmap = false; }
     // Studying the dependent node: its access stays whatever the orientation becomes.
     const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'advanced', access: 'learner_request' })).refs.sessionId!;
-    // A right check after the pretest began is a direct observation of «advanced»: the never asked «basics» is inferred from it.
+    // A right check after the pretest began is a direct observation of «advanced»: the never asked «basics» is inferred from it. The
+    // learner already passed a1 at level 1, so the code asks the check at level 2.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 'a1' });
     const firstCheck = await check(projectId, sessionId, 'a1', true);
     const oriented = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications?.b1 === 'presumed_known', 'The ancestor was not inferred.');
     expect(oriented.pretest!.classifications.a1).toBe('verified_l2');
@@ -314,6 +323,8 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     // Every check is paired with the orientation it met, on the same target and revision: direct observations and inferences apart.
     const versionNow = rebuilt.focus.activationVersion;
     const basicsSession = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: versionNow, nodeId: 'basics' })).refs.sessionId!;
+    // A pairing needs a level-2 check (an L1 check meets no orientation): b1's level-1 pass is already recorded.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 'b1' });
     const basicsCheck = await check(projectId, basicsSession, 'b1', false);
     const pairings = await rows<{ target_id: string; target_revision: string; kind: string; orientation_status: string | null; observed_verdict: string; exercise_id: string }>(
       `SELECT c.target_id, c.target_revision, c.kind, c.orientation_status, c.observed_verdict, e.exercise_id FROM orientation_comparisons c
@@ -342,6 +353,8 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     const telemetry = await client.getTelemetryPreferences();
     expect(telemetry.authorized).toEqual({ diagnostics: false, quality: false, content: false });
     const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+    // A pairing needs a level-2 check (an L1 check meets no orientation): t1's level-1 pass is already recorded.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1' });
     const checkId = await check(projectId, sessionId, 't1', false);
     const pairings = await rows<{ kind: string; orientation_status: string | null; observed_verdict: string }>(
       'SELECT kind, orientation_status, observed_verdict FROM orientation_comparisons WHERE project_id = $1', [projectId]);

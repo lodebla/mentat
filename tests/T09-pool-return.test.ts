@@ -1,13 +1,13 @@
-// T09: the Tutor chooses target and level, the system administers a pool item, the Tutor stays silent during the
-// exercise and restarts only from the outcome or the technical failure. Public API, real Postgres and worker,
-// controlled HTTP provider.
+// T09: the Tutor chooses the target and the code the level (one step above the learner's highest valid pass), the system administers
+// a pool item, the Tutor stays silent during the exercise and restarts only from the outcome or the technical failure. Public API, real
+// Postgres and worker, controlled HTTP provider.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -48,9 +48,11 @@ const draftRequests: string[] = [];
 let tutorGate: PromiseWithResolvers<void> | undefined;
 let generatorGate: PromiseWithResolvers<void> | undefined;
 let generatorMode: 'valid' | 'invalid' = 'valid';
+/** The background pool fills level 3 with failed preparations: a level-3 exercise is then prepared for the waiting learner. */
+let poolWithoutLevel3 = false;
 let reviewerFailures = 0;
 let verdict: object = partialVerdict;
-const exerciseAction = (level: 1 | 2 | 3, message: string) => ({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level, intent: 'Verificare senza aiuti', presentation: { message } } });
+const exerciseAction = (message: string) => ({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare senza aiuti', presentation: { message } } });
 const explainAction = (message: string) => ({ name: 'explain', args: { conceptId: 'joins', intent: 'Commentare', presentation: { message } } });
 
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
@@ -87,7 +89,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
         let output: unknown;
         if (name === 'propose_roadmap') output = {
           version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }],
-          targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }],
+          targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 3 }],
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
         };
         else if (input.model === 'tutor') {
@@ -99,7 +101,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
           draftRequests.push(text);
           const requested = JSON.parse(text) as { itemId: string; level: number };
           if (generatorGate) await generatorGate.promise;
-          output = { item: generatorMode === 'invalid' ? { itemId: requested.itemId } : itemFor(requested.level, requested.itemId) };
+          output = { item: generatorMode === 'invalid' || (poolWithoutLevel3 && requested.level === 3) ? { itemId: requested.itemId } : itemFor(requested.level, requested.itemId) };
         } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else if (name === 'submit_verdict') {
           reviewerInputs.push(text);
@@ -141,8 +143,10 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     if (server) { const closed = once(server, 'close'); server.close(); await closed; }
   }, 60_000);
 
-  async function tutorStudy(topic: string): Promise<{ id: string; sessionId: string; activationVersion: number }> {
+  /** A study session on the only concept; `passed`: the levels the learner already passed on t1, so the code asks the next one. */
+  async function tutorStudy(topic: string, passed: readonly (1 | 2)[] = []): Promise<{ id: string; sessionId: string; activationVersion: number; seeded: string[] }> {
     generatorMode = 'valid';
+    poolWithoutLevel3 = true;
     tutorGate?.resolve();
     generatorGate?.resolve();
     tutorGate = undefined;
@@ -157,25 +161,29 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     const proposed = await eventually(() => client.getProject(id), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap missing.');
     await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
     await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.', 90_000);
+    poolWithoutLevel3 = false;
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const focus = (await client.getProject(id)).focus;
-    return { id, sessionId: focus.activeSessionId!, activationVersion: focus.activationVersion };
+    const seeded: string[] = [];
+    for (const level of passed) seeded.push((await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1', level }))!);
+    return { id, sessionId: focus.activeSessionId!, activationVersion: focus.activationVersion, seeded };
   }
 
   const conversationText = async (id: string) => JSON.stringify((await client.getProject(id)).conversation);
 
   it('answers a technical evaluation failure with a short message that does not judge, then comments the retried original answer as a fact', async () => {
-    const { id, sessionId, activationVersion } = await tutorStudy('Guasto di valutazione');
+    // A level-1 pass already recorded: the code asks the Tutor's next exercise at level 2, an open answer the Reviewer evaluates.
+    const { id, sessionId, activationVersion, seeded } = await tutorStudy('Guasto di valutazione', [1]);
     const before = tutorRequests.length;
-    tutorScript.push(exerciseAction(2, 'Proviamo con una domanda aperta.'), explainAction('La valutazione non è riuscita: nessun voto, puoi riprovare.'), explainAction('Hai colto la conservazione delle righe.'));
+    tutorScript.push(exerciseAction('Proviamo con una domanda aperta.'), explainAction('La valutazione non è riuscita: nessun voto, puoi riprovare.'), explainAction('Hai colto la conservazione delle righe.'));
     tutorGate = Promise.withResolvers<void>();
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(1);
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Messaggio trattenuto durante la prova' });
     tutorGate.resolve();
     tutorGate = undefined;
-    const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Open exercise missing.');
-    const exercise = administered.exercises![0]!;
+    const administered = await eventually(() => client.getProject(id), (view) => (view.exercises ?? []).some(({ exerciseId }) => !seeded.includes(exerciseId)), 'Open exercise missing.');
+    const exercise = administered.exercises!.find(({ exerciseId }) => !seeded.includes(exerciseId))!;
     expect(exercise.item?.type).toBe('open_short');
     // The learner sees the pool item, not a question the Tutor wrote in its own message.
     expect(exercise.item?.prompt).toContain('(livello 2)');
@@ -215,12 +223,12 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     expect(comment).toContain('Perché conserva le righe di sinistra anche senza');
     await delay(1_000);
     expect(tutorRequests.length - before).toBe(3);
-    expect((await client.getProject(id)).exercises).toHaveLength(1);
+    expect((await client.getProject(id)).exercises?.filter(({ exerciseId }) => !seeded.includes(exerciseId))).toHaveLength(1);
   }, 240_000);
 
   it('redelivers a crashed evaluation and a restarted web without a second comment or a second administration', async () => {
     const { id, sessionId, activationVersion } = await tutorStudy('Riconsegna degli eventi');
-    tutorScript.push(exerciseAction(1, 'Una prova a risposta chiusa.'));
+    tutorScript.push(exerciseAction('Una prova a risposta chiusa.'));
     const before = tutorRequests.length;
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Closed exercise missing.');
@@ -270,15 +278,16 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
   }, 240_000);
 
   it('keeps a message behind a prepared exercise until the outcome, then delivers it with the comment', async () => {
-    const { id, sessionId, activationVersion } = await tutorStudy('Preparazione interattiva');
+    // Levels 1 and 2 already passed: the code asks level 3, which the pool does not hold, so the item is prepared for the learner.
+    const { id, sessionId, activationVersion, seeded } = await tutorStudy('Preparazione interattiva', [1, 2]);
     const before = tutorRequests.length;
     generatorGate = Promise.withResolvers<void>();
     const draftsBefore = draftRequests.length;
-    tutorScript.push(exerciseAction(3, 'Una prova più impegnativa.'));
+    tutorScript.push(exerciseAction('Una prova più impegnativa.'));
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     await expect.poll(() => draftRequests.length - draftsBefore, { timeout: 90_000 }).toBe(1);
     await eventually(() => client.getProject(id), (view) => JSON.stringify(view.conversation).includes('Una prova più impegnativa.') && view.conversation?.status === 'idle', 'Tutor turn did not close.');
-    expect((await client.getProject(id)).exercises ?? []).toHaveLength(0);
+    expect((await client.getProject(id)).exercises?.filter(({ exerciseId }) => !seeded.includes(exerciseId))).toHaveLength(0);
 
     // The exercise is still being prepared: a message waits, it does not start an ordinary Tutor turn.
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Scrivo mentre prepari' });
@@ -289,8 +298,8 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
 
     generatorGate.resolve();
     generatorGate = undefined;
-    const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Prepared exercise missing.', 60_000);
-    const exercise = administered.exercises![0]!;
+    const administered = await eventually(() => client.getProject(id), (view) => (view.exercises ?? []).some(({ exerciseId }) => !seeded.includes(exerciseId)), 'Prepared exercise missing.', 60_000);
+    const exercise = administered.exercises!.find(({ exerciseId }) => !seeded.includes(exerciseId))!;
     expect(exercise.item?.prompt).toContain('livello 3');
     expect(administered.conversation?.entries.find((entry) => entry.text === 'Scrivo mentre prepari')).toMatchObject({ delivery: 'queued', deliveryNote: queuedNote });
     await delay(1_000);
@@ -306,10 +315,11 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
   }, 240_000);
 
   it('shows the verification as unavailable when no item exists and generation fails, keeps chat open and invents no evidence', async () => {
-    const { id, sessionId, activationVersion } = await tutorStudy('Verifica non disponibile');
+    const { id, sessionId, activationVersion, seeded } = await tutorStudy('Verifica non disponibile', [1, 2]);
+    const failedPool = new Set((await client.getProject(id)).exercisePreparations?.filter((entry) => entry.status === 'failed').map(({ workId }) => workId));
     generatorMode = 'invalid';
     const before = tutorRequests.length;
-    tutorScript.push(exerciseAction(3, 'Una prova impegnativa.'), exerciseAction(3, 'Ancora una prova impegnativa.'), explainAction('Allora continuiamo a parlare di join.'));
+    tutorScript.push(exerciseAction('Una prova impegnativa.'), exerciseAction('Ancora una prova impegnativa.'), explainAction('Allora continuiamo a parlare di join.'));
     tutorGate = Promise.withResolvers<void>();
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(1);
@@ -320,15 +330,16 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     const settled = await eventually(() => client.getProject(id), (view) => JSON.stringify(view.conversation).includes('Allora continuiamo a parlare di join.'), 'Tutor did not continue after the unavailability.', 90_000);
     expect(tutorRequests.length - before).toBe(3);
     expect(tutorRequests[before + 1]).toContain('Una domanda che aspetta');
-    expect(settled.exercises ?? []).toHaveLength(0);
-    expect(settled.exercisePreparations?.filter((entry) => entry.level === 3 && entry.status === 'failed')).toHaveLength(1);
+    const own = (exercises: readonly { exerciseId: string }[] | undefined) => (exercises ?? []).filter(({ exerciseId }) => !seeded.includes(exerciseId));
+    expect(own(settled.exercises)).toHaveLength(0);
+    expect(settled.exercisePreparations?.filter((entry) => entry.level === 3 && entry.status === 'failed' && !failedPool.has(entry.workId))).toHaveLength(1);
     expect(JSON.stringify(settled.conversation)).not.toContain('Ancora una prova impegnativa.');
-    expect(settled.learning?.evidence ?? []).toHaveLength(0);
+    expect(((settled.learning?.evidence ?? []) as { administrationId: string }[]).filter(({ administrationId }) => !seeded.includes(administrationId))).toHaveLength(0);
     // Chat keeps working.
     const receipt = await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Possiamo andare avanti?' });
     expect(receipt.status).toBe('completed');
     await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(4);
-    expect((await client.getProject(id)).exercises ?? []).toHaveLength(0);
+    expect(own((await client.getProject(id)).exercises)).toHaveLength(0);
   }, 240_000);
 
   it('sends an exercise on an unknown target or with a level chosen by the Tutor back to the Tutor without administering anything', async () => {

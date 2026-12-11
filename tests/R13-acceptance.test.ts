@@ -305,7 +305,6 @@ describe('R13 acceptance: cambiare nodo mantiene sessioni e attività', () => {
     const exerciseId = await administeredExerciseId(client, projectId, {
       commandId: newCommandId(),
       targetId: 'target-a',
-      level: 1,
     });
     await expect.poll(async () => {
       const snapshot = await client.getProject(projectId);
@@ -443,7 +442,7 @@ describe('R13 acceptance: cambiare nodo mantiene sessioni e attività', () => {
 
     const started = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
     const firstSessionId = started.refs.sessionId!;
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'target-a', level: 1 });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'target-a' });
 
     // «Non lo so» is recorded by the switch itself: its evaluation can only conclude after node-a is suspended.
     const switched = await client.activateSession(projectId, {

@@ -20,7 +20,7 @@ import type { AddressInfo } from 'node:net';
 import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type Account = { email: string; cookie: string; client: MentatClient; accountId: string };
 type Category = { records: Record<string, unknown>[] };
@@ -264,11 +264,13 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
       return preparations.every(({ workId }) => snapshot.exercisePreparations?.find((entry) => entry.workId === workId)?.status === 'admitted');
     }, { timeout: 180_000 }).toBe(true);
     sessionId = (await ada.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+    // Level 1 already passed on both targets: the code asks the study exercises at level 2, the recall items memory and Elo follow.
+    for (const targetId of ['t1', 't2']) await seedStudyPass(environment.databaseUrl, { projectId, targetId, at: new Date(nowMs) });
 
     // Day 0: Tutor turns (trace with prompt, tool call and raw output), one completion and one open answer (Elo and memory).
     await say('Come unisco ordini e clienti?');
-    await answer(await administeredExerciseId(ada.client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 }), 'completion');
-    openExerciseId = await administeredExerciseId(ada.client, projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
+    await answer(await administeredExerciseId(ada.client, projectId, { commandId: newCommandId(), targetId: 't1' }), 'completion');
+    openExerciseId = await administeredExerciseId(ada.client, projectId, { commandId: newCommandId(), targetId: 't2' });
     await answer(openExerciseId, 'open_short');
     // A content copy really sent, to check that it does not end up in the export.
     // IPOTESI: con i consensi accesi, il progetto produce una copia dei Contenuti inviata entro un minuto.
@@ -356,7 +358,7 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     await travelTo(DAY0 + 91 * DAY + 2 * HOUR);
     await environment.stopWorkersGracefully();
     // The third prepared item was admitted on day 0: it is administered without the (stopped) worker.
-    const exerciseId = await administeredExerciseId(ada.client, projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
+    const exerciseId = await administeredExerciseId(ada.client, projectId, { commandId: newCommandId(), targetId: 't2' });
     await answer(exerciseId, 'open_short', 'submitted');
     expect((await ada.client.getExercise(projectId, exerciseId)).phase).not.toBe('evaluated');
 

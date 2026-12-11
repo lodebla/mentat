@@ -44,7 +44,7 @@ const closedAnswer = { kind: 'answer', response: { type: 'multiple_choice', sele
 const verdict = { criteria: [{ id: 'c1', met: true, quote: 'Le righe di sinistra restano' }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
 
 type TutorAction = { name: string; args: { presentation: { message: string } } & Record<string, unknown> };
-const exerciseAction = (level: 1 | 2, message: string): TutorAction => ({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level, intent: 'Verificare senza aiuti', presentation: { message } } });
+const exerciseAction = (message: string): TutorAction => ({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare senza aiuti', presentation: { message } } });
 const explainAction = (message: string): TutorAction => ({ name: 'explain', args: { conceptId: 'joins', intent: 'Commentare', presentation: { message } } });
 const tutorScript: TutorAction[] = [];
 /** One entry per Reviewer call, consumed in order; an empty script answers with `verdict`. */
@@ -264,11 +264,22 @@ describe('NODISC: nessuna soluzione prima della valutazione, negli eventi e nell
     let open = '';
     let closed = '';
     try {
-      // The Tutor administers an open exercise; the Reviewer is first busy, then fails twice: «Valutazione non disponibile».
-      tutorScript.push(exerciseAction(2, 'Proviamo con una domanda aperta.'), explainAction('La valutazione non è riuscita: nessun voto.'), exerciseAction(1, 'Ora una prova a risposta chiusa.'), explainAction('Fine della prova.'));
+      // The first study exercise of the target is closed (level 1) and scored by the code; once it is passed the Tutor's next exercise
+      // is open (level 2): the Reviewer is first busy, then fails twice: «Valutazione non disponibile».
+      tutorScript.push(exerciseAction('Una prova a risposta chiusa.'), exerciseAction('Proviamo con una domanda aperta.'), explainAction('La valutazione non è riuscita: nessun voto.'), explainAction('Fine della prova.'));
       reviewerSteps.push('busy', 'server_error', 'server_error');
       await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
-      open = (await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Open exercise not administered.')).exercises![0]!.exerciseId;
+      closed = (await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Closed exercise not administered.')).exercises![0]!.exerciseId;
+      await eventually(() => client.getExercise(id, closed), (view) => view.phase === 'awaiting_answer', 'Closed exercise not shown.');
+      await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: closed, answer: closedAnswer });
+      await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: closed, choice: 'easy' });
+      await eventually(() => client.getExercise(id, closed), (view) => view.phase === 'evaluated', 'The closed answer was not evaluated.');
+      for (const { frames } of streams) {
+        await eventually(async () => exerciseEvents(frames, closed), (events) => events.includes('exercise_evaluation_completed'), 'The closed outcome was not streamed.', 30_000);
+      }
+
+      // After the commit the Tutor administers the open exercise; its first evaluation fails.
+      open = (await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 1, 'Open exercise not administered.')).exercises!.find(({ exerciseId }) => exerciseId !== closed)!.exerciseId;
       await eventually(() => client.getExercise(id, open), (view) => view.phase === 'awaiting_answer', 'Open exercise not shown.');
       await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: open, answer: openAnswer });
       await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: open, choice: 'easy' });
@@ -285,16 +296,9 @@ describe('NODISC: nessuna soluzione prima della valutazione, negli eventi e nell
       for (const { frames } of streams) await eventually(async () => exerciseEvents(frames, open), (events) => events.includes('exercise_evaluation_retried'), 'The retry was not streamed.', 30_000);
       await delay(2_000);
       reviewerHeld.resolve();
-
-      // After the commit the Tutor administers a closed exercise; the code scores it without a provider.
       await eventually(() => client.getExercise(id, open), (view) => view.phase === 'evaluated', 'The retried evaluation was not committed.');
-      closed = (await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 1, 'Closed exercise not administered.')).exercises!.find(({ exerciseId }) => exerciseId !== open)!.exerciseId;
-      await eventually(() => client.getExercise(id, closed), (view) => view.phase === 'awaiting_answer', 'Closed exercise not shown.');
-      await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: closed, answer: closedAnswer });
-      await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: closed, choice: 'easy' });
-      await eventually(() => client.getExercise(id, closed), (view) => view.phase === 'evaluated', 'The closed answer was not evaluated.');
       for (const { frames } of streams) {
-        await eventually(async () => exerciseEvents(frames, closed), (events) => events.includes('exercise_evaluation_completed'), 'The closed outcome was not streamed.', 30_000);
+        await eventually(async () => exerciseEvents(frames, open), (events) => events.includes('exercise_evaluation_completed'), 'The open outcome was not streamed.', 30_000);
       }
     } finally {
       for (const stream of streams) await stream.stop();
@@ -308,10 +312,10 @@ describe('NODISC: nessuna soluzione prima della valutazione, negli eventi e nell
       expect(openWindow.some((frame) => frame.event === 'provisional' && factOf(frame).kind === 'provider_busy')).toBe(true);
       expect(openWindow.some((frame) => frame.data.includes('La valutazione non è riuscita: nessun voto.'))).toBe(true);
       expect(exerciseEvents(closedWindow, closed)).toEqual(expect.arrayContaining(['exercise_administered', 'exercise_answer_submitted', 'exercise_difficulty_closed']));
-      // No payload before its commit carries a hidden part of the item. The open exercise's solution is legitimately shown once it is
-      // committed, before the closed exercise exists: the closed window is searched for the closed item's markers.
-      expect(leaks(openWindow, MARKERS)).toEqual([]);
-      expect(leaks(closedWindow, CHOICE_MARKERS)).toEqual([]);
+      // No payload before its commit carries a hidden part of the item. The closed exercise's solution is legitimately shown once it is
+      // committed, before the open exercise exists: the open window is searched for the open item's markers.
+      expect(leaks(closedWindow, MARKERS)).toEqual([]);
+      expect(leaks(openWindow, OPEN_MARKERS)).toEqual([]);
       // The same stream does carry the markers once each evaluation is committed: the search can find them.
       expect(markersIn(frames[openWindow.length]!.data)).toEqual(OPEN_MARKERS);
       expect(markersIn(frames[closedWindow.length]!.data)).toEqual(CHOICE_MARKERS);
@@ -322,13 +326,14 @@ describe('NODISC: nessuna soluzione prima della valutazione, negli eventi e nell
     const { client, jar } = await learner('nodisc-export@example.test', admin);
     // Two projects, so the pending exercise of one does not block the other.
     const answered = await study(client, 'Export con risposta');
-    const openId = await administeredExerciseId(client, answered.id, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    // The open item is the target's required level: a test-out reaches it without a level-1 pass (a study exercise would be closed).
+    const openId = await administeredExerciseId(client, answered.id, { commandId: newCommandId(), targetId: 't1', testOut: true });
     await eventually(() => client.getExercise(answered.id, openId), (view) => view.phase === 'awaiting_answer', 'Open exercise not shown.');
     await client.submitExerciseAnswer(answered.id, { commandId: newCommandId(), exerciseId: openId, answer: openAnswer });
     // Answered and accepted, not evaluated: the evaluation waits for the perceived difficulty.
     await eventually(() => client.getExercise(answered.id, openId), (view) => view.phase === 'difficulty_pending', 'The answer was not accepted.');
     const pending = await study(client, 'Export in attesa');
-    const closedId = await administeredExerciseId(client, pending.id, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const closedId = await administeredExerciseId(client, pending.id, { commandId: newCommandId(), targetId: 't1' });
     await eventually(() => client.getExercise(pending.id, closedId), (view) => view.phase === 'awaiting_answer', 'Closed exercise not shown.');
 
     const before = await exported(client, jar);

@@ -31,7 +31,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from '@playwri
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 import { tabTo } from '../packages/testing/src/browser';
 
 type Account = { email: string; username: string; password: string; cookie: string; client: MentatClient; accountId: string };
@@ -251,11 +251,13 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       expect(await unnamedOrUntagged(page)).toEqual([]);
 
       // Study screen: the Tutor proposes the exercise; phase, versions, sequence and asOfSeq match the facts.
-      // The notes message already started the conversation (a second `start_tutor` is refused): a message gets the exercise.
+      // The notes message already started the conversation (a second `start_tutor` is refused): a message gets the exercise. A level-1
+      // pass is already recorded, so the code asks it at level 2: the open item whose evaluation the Reviewer runs.
+      const seeded = await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1', at: new Date(environment.clock.now().getTime() - 60_000) });
       messageSteps.set('Proponimi una prova', [{ kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
       await ada.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Proponimi una prova' });
-      await expect.poll(async () => (await ada.client.getProject(projectId)).exercises?.length ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
-      const exerciseId = (await ada.client.getProject(projectId)).exercises![0]!.exerciseId;
+      await expect.poll(async () => (await ada.client.getProject(projectId)).exercises?.some((exercise) => exercise.exerciseId !== seeded) ?? false, { timeout: 60_000 }).toBe(true);
+      const exerciseId = (await ada.client.getProject(projectId)).exercises!.find((exercise) => exercise.exerciseId !== seeded)!.exerciseId;
       // From «Oggi» the project's row in «I tuoi progetti» opens straight into its study, by keyboard.
       // The proposed exercise awaits the answer, so the conversation shows its answer field, not «Messaggio al
       // Tutor» (hidden while an exercise blocks). Ada's first study session asks the «se… allora» plan once (V10): «Non ora», by keyboard.

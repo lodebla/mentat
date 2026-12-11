@@ -20,7 +20,7 @@ import { chromium, type Browser } from '@playwright/test';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt, ExerciseView } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type ReviewPlan = { version: number; planDay: string; timeZone: string; projects: { projectId: string; items: { targetId: string }[] }[]; reentry: { eventId: string } | null };
@@ -215,8 +215,10 @@ async function answerExercise(projectId: string, exercise: ExerciseView): Promis
   await expect.poll(async () => (await client.getExercise(projectId, exercise.exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
 }
 
+/** A level-2 recall passed on the target: the level-1 pass before it is recorded, so the code asks the study exercise at level 2. */
 async function passTarget(projectId: string, targetId: string): Promise<void> {
-  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
+  await seedStudyPass(environment!.databaseUrl, { projectId, targetId, at: new Date(nowMs) });
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   await answerExercise(projectId, await client.getExercise(projectId, exerciseId));
 }

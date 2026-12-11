@@ -38,7 +38,7 @@ import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { runSimulatedLearners } from '../packages/simulated-learners/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 import { tabTo } from '../packages/testing/src/browser';
 
 type Account = { email: string; cookie: string; client: MentatClient; accountId: string; isTest: boolean };
@@ -134,12 +134,14 @@ const provider = createServer((request, response) => {
         performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subquery'] }],
       });
     } else if (tool === 'submit_exercise_draft') {
-      const preparation = JSON.parse(text) as { itemId: string; targetId?: string };
-      streamCall(response, input.model, tool, { item: {
-        itemId: preparation.itemId, knowledgeTarget: preparation.targetId ?? 't1', targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate', level: 2,
-        type: 'completion', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?', ordered: true,
-        spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }], estimatedDurationSeconds: 60, version: 1, status: 'draft',
-      } });
+      // The requested level: a closed level-1 choice (the first study exercise of a target), otherwise the level-2 recall.
+      const preparation = JSON.parse(text) as { itemId: string; targetId?: string; level?: number };
+      const common = { itemId: preparation.itemId, knowledgeTarget: preparation.targetId ?? 't1', targetRevision: '1', difficultyBand: 'intermediate', estimatedDurationSeconds: 60, version: 1, status: 'draft' };
+      streamCall(response, input.model, tool, { item: preparation.level === 1
+        ? { ...common, level: 1, memoryMeasurement: 'none', type: 'multiple_choice', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?',
+          options: [{ id: 'o1', text: 'Una LEFT JOIN', correct: true }, { id: 'o2', text: 'Una INNER JOIN', correct: false }] }
+        : { ...common, level: 2, memoryMeasurement: 'recall', type: 'completion', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?', ordered: true,
+          spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } });
     } else if (tool === 'submit_exercise_decision') {
       streamCall(response, input.model, tool, { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: (JSON.parse(text) as { draft?: object }).draft });
     } else if (tool === 'submit_solver_feedback') {
@@ -210,10 +212,14 @@ async function studyProject(owner: Account, topic: string, items = 2): Promise<{
   return { projectId, sessionId };
 }
 
-/** A real administration chosen by the code, answered «LEFT JOIN»; waits for the outcome unless asked otherwise. */
+/**
+ * A real administration chosen by the code, answered «LEFT JOIN»; waits for the outcome unless asked otherwise. The items are level-2
+ * recalls: while the code would still ask level 1 (no valid pass yet), the level-1 pass is recorded first.
+ */
 async function practice(owner: Account, projectId: string, wait: 'evaluated' | 'submitted' = 'evaluated'): Promise<string> {
   const { client } = owner;
-  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+  if ((await client.getProject(projectId)).studyLevels?.t1 === 1) await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1', at: new Date(DAY0) });
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
@@ -300,7 +306,8 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     for (const response of [await advance(ada, 1), await reset(ada, adaStudy.projectId)]) expect(response.status).toBe(403);
     await admin.client.updateAccount(ada.accountId, { testerViewEnabled: true });
     await ada.client.setTesterView({ active: true });
-    expect((await ada.client.getProject(adaStudy.projectId)).exercises?.length).toBe(1);
+    // One practised exercise (the level-1 pass before it was recorded, not administered).
+    expect((await ada.client.getProject(adaStudy.projectId)).exercises?.filter(({ item }) => item?.level === 2)).toHaveLength(1);
 
     // Seven days on Ada's clock only; the same commandId does not move it again.
     const commandId = newCommandId();
@@ -357,7 +364,7 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     expect((await bruno.client.getReviewPlan()).planDay).toBe(brunoDay0);
     expect(await brunoView()).toEqual(brunoAtDay0);
     expect(await windowOf(bruno, brunoStudy.projectId, 7)).toMatchObject({ status: 'not_assessable', sampleSize: 0 });
-    expect((await bruno.client.getProject(brunoStudy.projectId)).exercises?.length).toBe(1);
+    expect((await bruno.client.getProject(brunoStudy.projectId)).exercises?.filter(({ item }) => item?.level === 2)).toHaveLength(1);
   }, 1_200_000);
 
   it('reset del progetto di prova: dati rimossi dichiarati, stato iniziale, niente risultati tardivi, idempotente; il reale è intatto e rifiutato; nessun dato nelle metriche reali', async () => {

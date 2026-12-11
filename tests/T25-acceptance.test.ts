@@ -19,7 +19,7 @@ import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type Role = 'tutor' | 'roadmap_generator' | 'exercise_generator' | 'artifact_generator' | 'solver' | 'continuity_summary';
 type ScriptedCall = { name: string; args: object };
@@ -341,7 +341,9 @@ describe('T25 acceptance: gate delle modifiche a prompt e regole, JSON di esempi
     expect(revealed).toMatchObject({ choice: 2, reveal: { text: EXAMPLES.artifact.arguments.artifact.reveal.text, artifacts: [{ type: 'interactive_chart', status: 'ready' }] } });
     expect(revealed.reveal!.artifacts![0]!.controls?.[0]).toMatchObject({ kind: 'slider' });
 
-    // exercise: an administration of the system-chosen pool item on the requested target and level; criteria and reference stay hidden.
+    // exercise: an administration of the system-chosen pool item on the requested target, at the level the code chooses (level 2 once
+    // level 1 is passed); criteria and reference stay hidden.
+    await seedStudyPass(environment.databaseUrl, { projectId: replication.projectId, targetId: 'replication-lag' });
     const known = ((await client.getProject(replication.projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId);
     await turn(replication.projectId, replication.sessionId, 'Dammi un esercizio', call(EXAMPLES.exercise));
     expect((await tutorEntry(replication.projectId, EXAMPLES.exercise.arguments.presentation.message))?.action).toBe('exercise');

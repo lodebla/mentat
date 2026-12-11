@@ -359,7 +359,7 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       await invocation.arrived;
       try {
         const queued = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Da leggere dopo la prova' });
-        scripts.push([{ name: 'exercise', args: { conceptId: 'node-a', intent: 'Verificare', presentation: { message: 'Prova questo esercizio.' }, knowledgeTarget: 't1', level: 1 } }]);
+        scripts.push([{ name: 'exercise', args: { conceptId: 'node-a', intent: 'Verificare', presentation: { message: 'Prova questo esercizio.' }, knowledgeTarget: 't1' } }]);
         invocation.release();
         await expect.poll(async () => (await client.getProject(projectId)).exercises?.[0]?.phase, { timeout: 120_000 }).toBe('awaiting_answer');
         // The administration may register a refill of the pool (its job waits at the gate): the snapshot is compared once that has been committed, so that only the stop could change it.

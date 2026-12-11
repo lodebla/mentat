@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -48,11 +48,11 @@ const verdict = { criteria: [{ id: 'c1', met: true, quote: 'Le righe di sinistra
 
 type Call = { name: string; args: object };
 const explain = (message: string): Call => ({ name: 'explain', args: { conceptId: 'joins', intent: 'Chiarire il testo', presentation: { message } } });
-const exerciseAction = (level: 1 | 2 | 3, message: string): Call => ({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level, intent: 'Verificare senza aiuti', presentation: { message } } });
+const exerciseAction = (message: string): Call => ({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare senza aiuti', presentation: { message } } });
 const forbidden: Record<'ask' | 'artifact' | 'exercise' | 'next', Call> = {
   ask: { name: 'ask', args: { conceptId: 'joins', intent: 'Domandare', presentation: { message: 'Domanda vietata durante il chiarimento.' }, response: { kind: 'free_text' } } },
   artifact: { name: 'artifact', args: { conceptId: 'joins', intent: 'Mostrare', presentation: { message: 'Artefatto vietato durante il chiarimento.' } } },
-  exercise: exerciseAction(1, 'Esercizio vietato durante il chiarimento.'),
+  exercise: exerciseAction('Esercizio vietato durante il chiarimento.'),
   next: { name: 'next', args: { conceptId: 'joins', reason: 'stuck' } },
 };
 
@@ -137,7 +137,8 @@ describe('T11: an isolated explain round per press, blind to reserved data, repe
     if (server) { const closed = once(server, 'close'); server.close(); await closed; }
   }, 60_000);
 
-  async function study(topic: string): Promise<{ id: string; sessionId: string; activationVersion: number }> {
+  /** A study session on the only concept; `passedLevelOne`: a level-1 pass already recorded, so the next study exercise is open (level 2). */
+  async function study(topic: string, passedLevelOne = false): Promise<{ id: string; sessionId: string; activationVersion: number; seeded: string[] }> {
     tutorScript.length = 0;
     clarificationScript.length = 0;
     const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
@@ -150,7 +151,8 @@ describe('T11: an isolated explain round per press, blind to reserved data, repe
     await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.', 90_000);
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const focus = (await client.getProject(id)).focus;
-    return { id, sessionId: focus.activeSessionId!, activationVersion: focus.activationVersion };
+    const seeded = passedLevelOne ? [(await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' }))!] : [];
+    return { id, sessionId: focus.activeSessionId!, activationVersion: focus.activationVersion, seeded };
   }
 
   const exerciseEvaluations = async (id: string, exerciseId: string) =>
@@ -158,8 +160,8 @@ describe('T11: an isolated explain round per press, blind to reserved data, repe
 
   it('refuses every other action with the reason, accepts one explain per round, and lets a failed round be asked again', async () => {
     withReserved = false;
-    const { id } = await study('Giri isolati');
-    const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    const { id } = await study('Giri isolati', true);
+    const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' });
     const draft = 'Una bozza che non deve cambiare';
     const ordinaryBefore = tutorRequests.length;
     const reason = 'Durante un chiarimento è ammesso soltanto un `explain`';
@@ -204,7 +206,7 @@ describe('T11: an isolated explain round per press, blind to reserved data, repe
     withReserved = true;
     try {
       const { id } = await study('Item chiuso');
-      const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1', level: 1 });
+      const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' });
       const question = 'Che differenza c’è fra LEFT e INNER?';
       clarificationScript.length = 0;
       await client.askExerciseClarification(id, { commandId: newCommandId(), exerciseId, question, draft: JSON.stringify({ selected: ['o2'] }) });
@@ -223,12 +225,13 @@ describe('T11: an isolated explain round per press, blind to reserved data, repe
   }, 240_000);
 
   it('keeps the exercise chosen by the Tutor untouched by the rounds and links the later answer to «dopo chiarimento» without retiring the item', async () => {
-    const { id, sessionId, activationVersion } = await study('Prova scelta dal Tutor');
-    tutorScript.push(exerciseAction(2, 'Proviamo con una domanda aperta.'), explain('Hai ragionato bene sulle righe di sinistra.'));
+    const { id, sessionId, activationVersion, seeded } = await study('Prova scelta dal Tutor', true);
+    const own = <T extends { exerciseId: string }>(exercises: readonly T[] | undefined) => (exercises ?? []).filter(({ exerciseId }) => !seeded.includes(exerciseId));
+    tutorScript.push(exerciseAction('Proviamo con una domanda aperta.'), explain('Hai ragionato bene sulle righe di sinistra.'));
     const before = tutorRequests.length;
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
-    const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Open exercise missing.');
-    const exercise = administered.exercises![0]!;
+    const administered = await eventually(() => client.getProject(id), (view) => own(view.exercises).length > 0, 'Open exercise missing.');
+    const exercise = own(administered.exercises)[0]!;
     await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(1);
     const entries = JSON.stringify((await client.getProject(id)).conversation?.entries);
 
@@ -244,7 +247,7 @@ describe('T11: an isolated explain round per press, blind to reserved data, repe
     await delay(1_500);
     expect(tutorRequests.length - before).toBe(1);
     expect(JSON.stringify((await client.getProject(id)).conversation?.entries)).toBe(entries);
-    expect((await client.getProject(id)).exercises).toHaveLength(1);
+    expect(own((await client.getProject(id)).exercises)).toHaveLength(1);
     expect(await exerciseEvaluations(id, exercise.exerciseId)).toHaveLength(0);
     const open = await client.getExercise(id, exercise.exerciseId);
     expect(open).toMatchObject({ exerciseId: exercise.exerciseId, phase: 'awaiting_answer', draft });
@@ -262,7 +265,7 @@ describe('T11: an isolated explain round per press, blind to reserved data, repe
     expect(userPart(tutorRequests.at(-1)!)).toMatch(/dopoChiarimento\W+true/);
     // Same single administration, and the item neither retired nor replaced by the clarifications.
     const project = await client.getProject(id);
-    expect(project.exercises).toHaveLength(1);
+    expect(own(project.exercises)).toHaveLength(1);
     expect(project.exercisePreparations?.find((entry) => entry.itemId === evaluated.item?.itemId)).toMatchObject({ status: 'admitted' });
   }, 240_000);
 });

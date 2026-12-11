@@ -9,7 +9,7 @@ import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatApiError, MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type EndSessionCommand = { commandId: string; sessionId: string; expectedActivationVersion: number; dontKnowExerciseId?: string };
@@ -291,6 +291,8 @@ describe('T19: «Termina sessione» through the public API', () => {
 
   it('closes once during evaluation, then returns to the same session and activity', async () => {
     const { projectId, sessionId, tag, tutorScript } = await studySession('Chiusura durante la valutazione', true);
+    // A level-1 pass already recorded: the code asks the Tutor's exercise at level 2, the open answer the Reviewer evaluates.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't19-api-target' });
     tutorScript.push({
       name: 'exercise',
       args: {
