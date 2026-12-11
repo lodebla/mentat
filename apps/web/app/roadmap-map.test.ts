@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { recommendedNextNodes } from '@mentat/engine';
 import { archivedTargetStatement, describeMapState, nodeState, type NodeState } from './roadmap-map';
 
 describe('accessible roadmap state', () => {
@@ -18,6 +19,21 @@ describe('node state from the learning projection', () => {
   it('says «da riconfermare» when the backend marks a target of the current revision without current support, keeping the historical progress', () => {
     expect(nodeState({ ...projection, reconfirmTargetIds: ['t1'] }, 2)).toMatchObject({ progress: 'appreso', mastery: 'da riconfermare', learnedTargets: 2 });
     expect(nodeState(projection, 2).mastery).toBe('non disponibile');
+  });
+
+  // CLEAR1: the production state in which the map showed «sconto-singolo» «con riserva · Consigliato» while «percentuali-base» was in study.
+  it('lists in «Prossimo nodo» every node the map shows «Consigliato», except the node in study', () => {
+    const node = (conceptId: string, recommendation: 'standard' | 'relaxed' | null, progress: 'unseen' | 'learning' | 'learned', availability: 'available' | 'available_relaxed' | 'locked') =>
+      ({ conceptId, availability, isOpen: false, recommendation, progress, targetCount: 4, learnedTargetCount: progress === 'learning' ? 1 : 0, reconfirmTargetIds: [] as string[], prerequisites: [] });
+    const availability = [
+      node('percentuali-base', 'standard', 'learning', 'available'), node('sconto-singolo', 'relaxed', 'unseen', 'available_relaxed'),
+      node('sconti-successivi', null, 'unseen', 'locked'), node('prezzo-iniziale', null, 'unseen', 'locked'), node('confronto-offerte', null, 'unseen', 'locked'),
+      node('percentuali-ripasso', 'standard', 'learned', 'available'),
+    ];
+    const badges = availability.filter((projection) => nodeState(projection, 4).recommended).map(({ conceptId }) => conceptId);
+    expect(badges).toEqual(['percentuali-base', 'sconto-singolo']);
+    expect(nodeState(availability[1], 4)).toMatchObject({ availability: 'con riserva', recommended: true });
+    expect(recommendedNextNodes('percentuali-base', availability).map(({ conceptId }) => conceptId)).toEqual(badges.filter((id) => id !== 'percentuali-base'));
   });
 });
 

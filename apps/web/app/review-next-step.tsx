@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react';
 import type { ProjectSnapshot, ReviewSessionView } from '@mentat/contract';
+import { recommendedNextNodes } from '@mentat/engine';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 
 /** The session switch of the dashboard (the same as «Studia questo nodo»): it opens the study view once the change is confirmed. */
@@ -10,6 +11,7 @@ export type ReviewNodeChoice = (nodeId: string, access: 'recommendation' | 'lear
 /**
  * T21: between two trials the learner asked, in so many words, to study or to change node. The code answered with the choice (no Tutor
  * turn): the node of the review itself or a recommended one, through the same `next_node` and session switch as in a study session.
+ * The recommended nodes are those the map shows «Consigliato» now, not the ones of the moment the step was proposed.
  * The remaining reviews stay not completed: «Riprendi il ripasso di oggi» finds them again, with the same session and activities.
  */
 export function ReviewNextStep({ snapshot, review, client, title, onChoose }: {
@@ -24,7 +26,7 @@ export function ReviewNextStep({ snapshot, review, client, title, onChoose }: {
   const reviewNode = snapshot.focus.sessions.find((session) => session.sessionId === review.sessionId)?.nodeId;
   const nodes = [
     ...(reviewNode ? [{ conceptId: reviewNode, access: 'learner_request' as const }] : []),
-    ...step.proposal.nodes.filter((node) => node.conceptId !== reviewNode),
+    ...recommendedNextNodes(reviewNode ?? '', snapshot.focus.availability),
   ];
   const choose = async (nodeId: string, access: 'recommendation' | 'learner_request') => {
     const version = snapshot.focus.activationVersion;
