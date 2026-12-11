@@ -506,17 +506,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           for (const attachmentId of unknown) knownAttachments.current.delete(attachmentId);
         });
       }
-      // TAUGHT: a delivered explanation, question or artifact of the Tutor may cover targets; «Mettiti alla prova» reads the covered ones
-      // from the project snapshot, so they are read again (only them: later events may have moved the snapshot past this read).
-      if (event.data.entries.some((entry) => entry.entryId === event.refs.entryId && entry.author === 'tutor' && !entry.interrupted && entry.action !== undefined && entry.action !== 'exercise')) {
-        void client.getProject(event.projectId).then((snapshot) => {
-          if (!active.current || !snapshot.coveredTargets) return;
-          const coveredTargets = snapshot.coveredTargets;
-          setProjectSnapshots((current) => {
-            const existing = current.get(snapshot.projectId);
-            return existing ? new Map(current).set(snapshot.projectId, { ...existing, coveredTargets }) : current;
-          });
-        }).catch(() => undefined);
+      // TAUGHT: a delivered explanation, question or artifact of the Tutor in the study session may cover targets; «Mettiti alla prova»
+      // reads the covered ones from the project snapshot, so it is read again through the one coalesced read, whose sequence guard keeps
+      // an older answer from replacing a newer one.
+      if (event.data.sessionId !== null && event.data.sessionId === snapshotsRef.current.get(event.projectId)?.focus.activeSessionId
+          && event.data.entries.some((entry) => entry.entryId === event.refs.entryId && entry.author === 'tutor' && !entry.interrupted && entry.action !== undefined && entry.action !== 'exercise')) {
+        refreshProject(event.projectId, 'Ricarica il progetto per vedere gli obiettivi pronti per la prova.');
       }
       setProjectSnapshots((current) => {
         const existing = current.get(event.projectId);
