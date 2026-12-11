@@ -19,6 +19,10 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
   const performanceId = crypto.randomUUID();
   const tutorBodies: string[] = [];
   const commentGate = Promise.withResolvers<void>();
+  /** The explanation of t2 waits at the provider until the browser's project reads are held. */
+  const explainGate = Promise.withResolvers<void>();
+  /** The answer to the learner's later message never comes during the test: its message is the later event. */
+  const laterGate = Promise.withResolvers<void>();
   /** The drafts of t3 are held at the provider: its item is being prepared for the whole test. */
   const t3Gate = Promise.withResolvers<void>();
   const provider = createServer((request, response) => {
@@ -34,6 +38,8 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
         // The opening asks a question without covering anything; the second turn is the comment of the outcome, held at the provider (it
         // leaves the question open); the third answers the exercise request by explaining t2 first, and declares it.
         if (tutorBodies.length === 2) await commentGate.promise;
+        if (tutorBodies.length === 3) await explainGate.promise;
+        if (tutorBodies.length >= 4) await laterGate.promise;
         name = tutorBodies.length === 1 ? 'ask' : 'explain';
         args = tutorBodies.length === 1 ? { conceptId: 'joins', intent: 'Capire', presentation: { message: 'Benvenuto: quale join usi di solito?' }, response: { kind: 'free_text' }, targetIds: [] }
           : tutorBodies.length === 2 ? { conceptId: 'joins', intent: 'Commentare', presentation: { message: 'Commento del Tutor sull’esito della prova.' }, targetIds: [] }
@@ -135,7 +141,7 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
 
     // The composer button asks for an exercise on its own: with a draft, a file and the open question chosen for the reply, its request
     // carries none of them, and the draft and the file stay. The Tutor explains t2 first and declares it, and the open panel offers t2's
-    // exercise without a reload.
+    // exercise without a reload, even when a later event overtakes the project read the explanation started.
     await expect(practice.getByTestId('practice-known-t2')).toBeVisible();
     const composer = page.getByLabel('Messaggio al Tutor');
     await composer.fill('Una bozza da finire');
@@ -151,7 +157,27 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     await expect(chat.getByText('Vorrei fare un esercizio.', { exact: true })).toBeVisible();
     await expect(composer).toHaveValue('Una bozza da finire');
     await expect(page.getByLabel('File da inviare').getByText('appunti.txt')).toBeVisible();
+    // The browser's project reads are answered with what the server said when they were made, but only once released.
+    const release = Promise.withResolvers<void>();
+    let held = 0;
+    let holding = true;
+    await page.route(`**/api/projects/${projectId}`, async (route) => {
+      if (!holding || route.request().method() !== 'GET') { await route.continue(); return; }
+      const response = await route.fetch();
+      held += 1;
+      await release.promise;
+      await route.fulfill({ response });
+    });
+    explainGate.resolve();
     await expect(chat.getByText('Prima vediamo la FULL JOIN.')).toBeVisible();
+    await expect.poll(() => held).toBeGreaterThan(0);
+    // A later learner message moves the shown conversation past the read the explanation started.
+    const focus = (await client.getProject(projectId)).focus;
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion, text: 'Ancora una domanda.' });
+    await expect(chat.getByText('Ancora una domanda.', { exact: true })).toBeVisible();
+    await expect(practice.getByTestId('practice-known-t2')).toBeVisible();
+    holding = false;
+    release.resolve();
     await expect(practice.getByTestId('practice-start-t2')).toBeVisible();
     await expect(practice.getByTestId('practice-known-t2')).toHaveCount(0);
 
@@ -164,6 +190,8 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     expect(Math.abs((ask!.y + ask!.height) - (send!.y + send!.height))).toBeLessThan(12);
   } finally {
     commentGate.resolve();
+    explainGate.resolve();
+    laterGate.resolve();
     t3Gate.resolve();
     provider.closeAllConnections();
     const closed = once(provider, 'close'); provider.close(); await closed;

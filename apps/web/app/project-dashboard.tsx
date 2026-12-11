@@ -347,7 +347,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     refreshing.current.set(projectId, state);
     const read = () => {
       void client.getProject(projectId)
-        .then((snapshot) => { if (active.current) applySnapshot(snapshot); }, () => { if (active.current) setMessage(state.failure); })
+        .then((snapshot) => {
+          if (!active.current) return;
+          // Events applied while it was read moved the shown snapshot past it: it is discarded, so it is read again, or what it was read
+          // for (the coverage an explanation added, a preparation's end) would wait for an unrelated refresh.
+          if (snapshot.asOfSeq < (snapshotsRef.current.get(projectId)?.asOfSeq ?? 0)) state.again = true;
+          applySnapshot(snapshot);
+        }, () => { if (active.current) setMessage(state.failure); })
         .finally(() => {
           if (state.again && active.current) { state.again = false; read(); } else refreshing.current.delete(projectId);
         });
