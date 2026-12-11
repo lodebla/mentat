@@ -441,8 +441,11 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     expect(selections.length).toBeGreaterThan(0);
     // IPOTESI: la spiegazione della scelta non nomina segnalazioni, perché la segnalazione non entra nella scelta.
     expect(JSON.stringify(selections)).not.toMatch(/flag|segnalat/i);
-    // The code proposes the trap again, a candidate as before: the least recently used item of the band comes first, so the trap is back
-    // within one turn of the band (every active medium item, the one just used excluded).
+    // The code proposes the trap again, a candidate as before. Passed peers do not come back and the item just used is never repeated, so
+    // one fresh medium peer is prepared: whether the trap was the last item or not, the band offers a choice and the trap is back within
+    // one turn of it (the least recently used item first).
+    const fresh = await client.prepareExercise(poolProject, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    await expect.poll(async () => (await client.getProject(poolProject)).exercisePreparations?.find(({ workId }) => workId === fresh.workId)?.status, { timeout: 240_000 }).toBe('admitted');
     const candidates = new Set<string>();
     for (let round = 0; round < mediumPeers.length + 2 && !candidates.has(trapId); round += 1) candidates.add((await administerChoice(ada, poolProject)).itemId);
     expect(candidates.has(trapId)).toBe(true);
