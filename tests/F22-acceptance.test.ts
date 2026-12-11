@@ -364,7 +364,7 @@ async function talk(learner: Learner, projectId: string, text: string, attachmen
 /** An open answer on t1, graded by the Reviewer: a valid level 1 pass first, so that the study exercise is of level 2. */
 async function answerOpen(learner: Learner, projectId: string, text: string): Promise<{ exerciseId: string; itemId: string; prompt: string }> {
   const { client } = learner;
-  await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1', at: new Date(nowMs) });
+  await seedStudyPass(environment!.databaseUrl, { projectId, targetId: 't1', at: new Date(nowMs) });
   const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text } } });
