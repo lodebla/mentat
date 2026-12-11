@@ -249,7 +249,7 @@ Flat by default. The work surface carries the raised shadow (`0 1px 2px` + `0 2p
 - Tutor messages left, learner messages right in a soft-blue bubble; the composer is one box with «Invia» inside; a three-dot indicator while the Tutor writes.
 - The log opens on its last message and follows new content while the learner is at its end. Everything new goes to the end: the outcome of an exercise stands where the exercise was given and later messages go below it.
 - The Tutor's light Markdown is rendered (bold, emphasis, inline code, lists, code blocks) as text elements only, never as HTML.
-- **Exercises** start two ways, both inside the study session: the Tutor gives one, or the learner starts one. A validated exercise not yet seen is offered at the end of the log («Esercizio pronto… Inizia l’esercizio») and listed per goal in «Mettiti alla prova» beside the conversation. A verification to skip a node («Lo sai già? Dimostralo e salta») lives in the node detail and is named differently.
+- **Exercises** start two ways, both inside the study session: the Tutor gives one, or the learner starts one. The target button in the composer («Chiedi un esercizio») asks the Tutor for one; «Mettiti alla prova» beside the conversation lists the goals: a covered goal offers its exercise, an uncovered one says «Prima la spiegazione: chiedila al Tutor.» with «Lo so già, mettimi alla prova» as the secondary way. A verification to skip a node («Lo sai già? Dimostralo e salta») lives in the node detail and is named differently.
 - On a phone the composer stays on the bottom edge of the screen while the conversation is in view. On a touch screen «Riformula» shows under every answer (no hover to reveal it).
 
 ### Map

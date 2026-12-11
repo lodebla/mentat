@@ -194,6 +194,15 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     }
     await deliver(command, value, selected.length > 0, optionFor === undefined);
   }
+  /** TAUGHT: the exercise request is a message of its own: the draft, its files and the question being answered stay as they are. */
+  async function askExercise() {
+    if (exerciseBlocking || !sessionId) return;
+    atEnd.current = true;
+    setPending(true);
+    setMessage('');
+    const value = 'Vorrei fare un esercizio.';
+    await deliver({ commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value }, value, false, false);
+  }
   async function resend(entry: UnsentMessage) {
     if (exerciseBlocking) return;
     setPending(true);
@@ -417,7 +426,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
               </div>
               {/* TAUGHT: asking for an exercise is an ordinary message of the learner; the Tutor answers it (explaining first a target not covered yet). */}
               {/* While the Tutor comments an outcome the next exercise waits for it (TAUGHT): the button says so instead of asking. */}
-              <button type="button" className="tutor-exercise-button" data-testid="tutor-ask-exercise" title={shown?.commentingExercise ? 'Il Tutor sta commentando la tua risposta.' : 'Chiedi un esercizio'} disabled={pending || shown?.commentingExercise === true} onClick={() => void send('Vorrei fare un esercizio.')}><Icon name="target" /><span className="visually-hidden">{shown?.commentingExercise ? 'Chiedi un esercizio: il Tutor sta commentando la tua risposta' : 'Chiedi un esercizio'}</span></button>
+              <button type="button" className="tutor-exercise-button" data-testid="tutor-ask-exercise" title={shown?.commentingExercise ? 'Il Tutor sta commentando la tua risposta.' : 'Chiedi un esercizio'} disabled={pending || shown?.commentingExercise === true} onClick={() => void askExercise()}><Icon name="target" /><span className="visually-hidden">{shown?.commentingExercise ? 'Chiedi un esercizio: il Tutor sta commentando la tua risposta' : 'Chiedi un esercizio'}</span></button>
               <div className="tutor-composer-actions">
                 {responding && !away && <button type="button" className="ghost" data-testid="tutor-stop" aria-keyshortcuts="Alt+." disabled={stopping} aria-busy={stopping} onClick={() => void stopTurn()}><Icon name="x" />Ferma</button>}
                 <button type="submit" className="tutor-send" data-testid="tutor-send" disabled={!text.trim()} aria-busy={pending && text === ''}><Icon name="arrowRight" />Invia</button>

@@ -96,14 +96,15 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled 
       {target.lastOutcome && <p className="study-check-last" data-outcome={target.lastOutcome}>Ultimo esito: {{ pass: 'corretta', partial: 'in parte', fail: 'errata', dont_know: 'non lo so' }[target.lastOutcome]}</p>}
       <div className="study-check-action">
         {target.covered && target.state === 'ready' && <Badge tone="success" dot>Pronto</Badge>}
-        {target.state === 'preparing'
-          ? <span className="study-check-wait" role="status">In preparazione…</span>
-          : !target.covered
+        {/* An uncovered goal shows its notice and «Lo so già» whatever the pool is doing: the request can take over a preparation. */}
+        {!target.covered
           ? <>
             <span className="study-check-wait">Prima la spiegazione: chiedila al Tutor.</span>
             <button type="button" className="small ghost" data-testid={`practice-known-${target.targetId}`} disabled={locked} aria-busy={busy === target.targetId}
               aria-label={`Lo so già, mettimi alla prova: ${target.statement}`} onClick={() => start(target, true)}>Lo so già</button>
           </>
+          : target.state === 'preparing'
+          ? <span className="study-check-wait" role="status">In preparazione…</span>
           : target.state !== 'unavailable' && <button type="button" className="small" data-testid={`practice-start-${target.targetId}`} disabled={locked} aria-busy={busy === target.targetId}
             aria-label={`${target.state === 'ready' ? 'Inizia l’esercizio' : 'Prepara un esercizio'}: ${target.statement}`} onClick={() => start(target)}>
             {target.state === 'ready' ? target.lastOutcome ? 'Un altro' : 'Inizia' : 'Prepara un esercizio'}

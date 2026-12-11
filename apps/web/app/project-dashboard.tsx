@@ -506,6 +506,18 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           for (const attachmentId of unknown) knownAttachments.current.delete(attachmentId);
         });
       }
+      // TAUGHT: a delivered explanation, question or artifact of the Tutor may cover targets; «Mettiti alla prova» reads the covered ones
+      // from the project snapshot, so they are read again (only them: later events may have moved the snapshot past this read).
+      if (event.data.entries.some((entry) => entry.entryId === event.refs.entryId && entry.author === 'tutor' && !entry.interrupted && entry.action !== undefined && entry.action !== 'exercise')) {
+        void client.getProject(event.projectId).then((snapshot) => {
+          if (!active.current || !snapshot.coveredTargets) return;
+          const coveredTargets = snapshot.coveredTargets;
+          setProjectSnapshots((current) => {
+            const existing = current.get(snapshot.projectId);
+            return existing ? new Map(current).set(snapshot.projectId, { ...existing, coveredTargets }) : current;
+          });
+        }).catch(() => undefined);
+      }
       setProjectSnapshots((current) => {
         const existing = current.get(event.projectId);
         if (!existing || existing.asOfSeq > event.seq) return current;

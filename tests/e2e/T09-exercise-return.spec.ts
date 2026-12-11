@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { reloadConversation } from '../../packages/testing/src/browser';
+import { tutorRequestContext } from '../../packages/testing/src/tutor-requests';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const prompt = 'Quale join conserva tutte le righe a sinistra?';
@@ -123,7 +124,7 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
     await expect(chat.getByText('arriverà dopo l’esercizio', { exact: true })).toHaveCount(0);
     await expect(page.getByLabel('Messaggio al Tutor')).toBeVisible();
     expect(tutorBodies).toHaveLength(3);
-    expect(tutorBodies[2]).toContain('esito_esercizio');
+    expect(tutorRequestContext(tutorBodies[2]!).evento).toMatchObject({ tipo: 'esito_esercizio', targetId: 't1', esercizio: { prompt }, esito: { risultato: 'fail' } });
     expect(tutorBodies[2]).toContain('Una domanda per dopo la prova');
   } finally {
     gate.resolve();

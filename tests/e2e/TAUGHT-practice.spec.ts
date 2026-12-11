@@ -1,15 +1,17 @@
 // TAUGHT in the browser, with coverage read from the facts (`specEnvironments` in packages/testing/src/run-playwright.ts): a target the
 // Tutor has not explained has no «Inizia» in «Mettiti alla prova», which says the explanation comes first and offers «Lo so già»; the
 // exercise started that way gets the Tutor's comment, during which nothing new starts and the panel and the composer button say why; the
-// old «Esercizio pronto» card is gone; on a phone the composer button keeps the send button in its row.
+// old «Esercizio pronto» card is gone; the composer button sends its request without touching the draft, and the explanation it gets
+// opens the target's exercise in the open panel without a reload; on a phone the composer button keeps the send button in its row.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { reloadConversation } from '../../packages/testing/src/browser';
+import { tutorRequestContext } from '../../packages/testing/src/tutor-requests';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const prompt = 'Quale join conserva tutte le righe a sinistra?';
-const itemFor = (itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt,
+const itemFor = (itemId: string, knowledgeTarget: string) => ({ itemId, knowledgeTarget, targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt,
   options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 60, version: 1, status: 'draft' });
 
 test('«Lo so già» starts an exercise on a target not explained yet; the Tutor comments its outcome before the next one', async ({ page }) => {
@@ -26,15 +28,18 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
       let args: unknown;
       if (names.includes('ask')) {
         tutorBodies.push(body);
-        // The opening explains without covering t1; the second turn is the comment of the outcome, held at the provider.
+        // The opening explains without covering anything; the second turn is the comment of the outcome, held at the provider; the third
+        // answers the exercise request by explaining t2 first, and declares it.
         if (tutorBodies.length === 2) await commentGate.promise;
         name = 'explain';
-        args = { conceptId: 'joins', intent: 'Spiegare', presentation: { message: tutorBodies.length === 1 ? 'Benvenuto: parliamo di join.' : 'Commento del Tutor sull’esito della prova.' }, targetIds: [] };
-      } else if (name === 'propose_roadmap') args = { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] };
+        args = tutorBodies.length === 1 ? { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Benvenuto: parliamo di join.' }, targetIds: [] }
+          : tutorBodies.length === 2 ? { conceptId: 'joins', intent: 'Commentare', presentation: { message: 'Commento del Tutor sull’esito della prova.' }, targetIds: [] }
+          : { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Prima vediamo la FULL JOIN.' }, targetIds: ['t2'] };
+      } else if (name === 'propose_roadmap') args = { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 }, { id: 't2', conceptId: 'joins', revision: '1', statement: 'Usare la FULL JOIN', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] };
       else {
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
         const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
-        if (name === 'submit_exercise_draft') args = { item: itemFor((JSON.parse(text) as { itemId: string }).itemId) };
+        if (name === 'submit_exercise_draft') { const draft = JSON.parse(text) as { itemId: string; targetId: string }; args = { item: itemFor(draft.itemId, draft.targetId) }; }
         else if (name === 'submit_solver_feedback') args = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else { const draft = (JSON.parse(text) as { draft: object }).draft; args = { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item: draft }; }
       }
@@ -81,7 +86,7 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
-    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.level === 1 && entry.status === 'admitted'), { timeout: 60_000 }).toBe(true);
+    await expect.poll(async () => { const preparations = (await client.getProject(projectId)).exercisePreparations ?? []; return ['t1', 't2'].every((targetId) => preparations.some((entry) => entry.targetId === targetId && entry.level === 1 && entry.status === 'admitted')); }, { timeout: 60_000 }).toBe(true);
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     await reloadConversation(page);
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
@@ -89,7 +94,8 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
 
     // A target nothing covered: no main action, the explanation comes first, «Lo so già» is the secondary way.
     const practice = page.getByTestId('study-practice');
-    await expect(practice.getByText('Prima la spiegazione: chiedila al Tutor.')).toBeVisible();
+    const goalT1 = practice.getByRole('listitem').filter({ hasText: 'Riconoscere le join' });
+    await expect(goalT1.getByText('Prima la spiegazione: chiedila al Tutor.')).toBeVisible();
     await expect(practice.getByTestId('practice-start-t1')).toHaveCount(0);
     await expect(page.getByTestId('practice-offer')).toHaveCount(0);
     await practice.getByRole('button', { name: 'Lo so già, mettimi alla prova: Riconoscere le join' }).click();
@@ -103,8 +109,9 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
 
     // The Tutor comments the outcome: meanwhile no new exercise starts, and the panel and the composer button say why.
     await expect.poll(() => tutorBodies.length, { timeout: 60_000 }).toBe(2);
-    // The context carries the outcome as the turn's event (the system prompt names the event type too, so the key is matched with it).
-    expect(tutorBodies[1]).toContain('tipo\\":\\"esito_esercizio');
+    // The context carries the outcome as the turn's event: this exercise, passed.
+    const evento = tutorRequestContext(tutorBodies[1]!).evento;
+    expect(evento).toMatchObject({ tipo: 'esito_esercizio', targetId: 't1', esercizio: { prompt }, esito: { risultato: 'pass' } });
     await expect(practice.getByRole('status').filter({ hasText: 'Il Tutor sta commentando la tua risposta.' })).toBeVisible();
     await expect(page.getByTestId('tutor-ask-exercise')).toBeDisabled();
     await expect(page.getByTestId('tutor-ask-exercise')).toHaveAccessibleName('Chiedi un esercizio: il Tutor sta commentando la tua risposta');
@@ -113,9 +120,21 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     await expect(practice.getByText('Il Tutor sta commentando la tua risposta.')).toHaveCount(0);
     await expect(page.getByTestId('tutor-ask-exercise')).toBeEnabled();
     // The pass covers t1: the explanation is no longer asked first.
-    await expect(practice.getByText('Prima la spiegazione: chiedila al Tutor.')).toHaveCount(0);
+    await expect(goalT1.getByText('Prima la spiegazione: chiedila al Tutor.')).toHaveCount(0);
     await expect(practice.getByTestId('practice-known-t1')).toHaveCount(0);
     expect(tutorBodies).toHaveLength(2);
+
+    // The composer button asks for an exercise on its own: the draft stays. The Tutor explains t2 first and declares it, and the open
+    // panel offers t2's exercise without a reload.
+    await expect(practice.getByTestId('practice-known-t2')).toBeVisible();
+    const composer = page.getByLabel('Messaggio al Tutor');
+    await composer.fill('Una bozza da finire');
+    await page.getByTestId('tutor-ask-exercise').click();
+    await expect(chat.getByText('Vorrei fare un esercizio.', { exact: true })).toBeVisible();
+    await expect(composer).toHaveValue('Una bozza da finire');
+    await expect(chat.getByText('Prima vediamo la FULL JOIN.')).toBeVisible();
+    await expect(practice.getByTestId('practice-start-t2')).toBeVisible();
+    await expect(practice.getByTestId('practice-known-t2')).toHaveCount(0);
 
     // On a phone the composer button sits in the row with the send button, which stays visible.
     await page.setViewportSize({ width: 360, height: 740 });
