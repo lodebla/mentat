@@ -309,10 +309,10 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }
       const referenceError = (await repository.resolveReferences(args)).error;
       if (referenceError) return referenceError;
-      if ('knowledgeTarget' in args && 'level' in args) {
+      if ('knowledgeTarget' in args) {
         const targets = roadmap?.targets.filter((target) => target.conceptId === turn.node_id) ?? [];
         if (!targets.some((target) => target.id === args.knowledgeTarget)) return unknownTargetRefusal(args.knowledgeTarget, targets.map((target) => target.id));
-        const availability = await probeExerciseAdministration(pool, { accountId: turn.account_id, projectId: turn.project_id, targetId: args.knowledgeTarget, level: args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: await learnerNow(runtime, turn.account_id), ...('learnerRequest' in args && args.learnerRequest ? { learnerRequest: args.learnerRequest } : {}) });
+        const availability = await probeExerciseAdministration(pool, { accountId: turn.account_id, projectId: turn.project_id, targetId: args.knowledgeTarget, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: await learnerNow(runtime, turn.account_id), ...('learnerRequest' in args && args.learnerRequest ? { learnerRequest: args.learnerRequest } : {}) });
         if (!availability.available) return EXERCISE_REFUSALS[availability.reason] ?? EXERCISE_REFUSALS.verification_unavailable!;
       }
       return undefined;
@@ -562,11 +562,11 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const causedBy = source.rows[0]?.command_id ?? null;
         const commandId = causedBy ?? randomUUID();
         const input = { accountId: turn.account_id, projectId: turn.project_id, commandId, causedBy,
-          targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: learnerTime,
+          targetId: action.args.knowledgeTarget, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: learnerTime,
           // The words of a request an erase took away are gone: the placeholder that replaced them is not a quote, whatever a message says.
           ...(action.args.learnerRequest && !(action.args.learnerRequest as { erased?: boolean }).erased ? { learnerRequest: action.args.learnerRequest } : {}) };
         const administration = await administerExerciseInTransaction({ client, accountId: turn.account_id, projectId: turn.project_id,
-          commandId, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level }, now: learnerTime }, input, false);
+          commandId, commandType: 'administer_exercise', payload: { targetId: input.targetId }, now: learnerTime }, input, false);
         if (administration.kind !== 'completed' && administration.kind !== 'accepted') throw new Error('The requested exercise is unavailable.');
         preparationWorkId = administration.queueWorkId;
       }

@@ -11,7 +11,7 @@ import { Icon } from './icons';
 export interface PracticeTarget {
   readonly targetId: string;
   readonly statement: string;
-  /** The level the exercise is asked at: the level of the ready item, else the level the goal requires. */
+  /** The level the code asks the next exercise at (`snapshot.studyLevels`): the panel only describes it, the request never carries it. */
   readonly level: 1 | 2 | 3;
   readonly state: 'ready' | 'preparing' | 'unavailable' | 'none';
   /** How the learner's latest closed exercise on this goal went, in any session («Non lo so» included); absent before the first one. */
@@ -19,8 +19,9 @@ export interface PracticeTarget {
 }
 
 /**
- * The goals of a node as practice: «ready» is a validated exercise the learner has not seen yet. The panel used to list only what was
- * being prepared or had failed, so a ready exercise made it disappear and nothing told the learner that it was there.
+ * The goals of a node as practice, at the level the code would ask each one: «ready» is a validated exercise at that level the learner
+ * has not seen yet. The panel used to list only what was being prepared or had failed, so a ready exercise made it disappear and nothing
+ * told the learner that it was there.
  */
 export function practiceTargets(snapshot: ProjectSnapshot, conceptId: string | undefined): PracticeTarget[] {
   const proposal = snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal : null;
@@ -36,13 +37,15 @@ export function practiceTargets(snapshot: ProjectSnapshot, conceptId: string | u
     if (seq >= (outcomes.get(exercise.targetId)?.seq ?? -1)) outcomes.set(exercise.targetId, { seq, outcome: exercise.answer.kind === 'dont_know' ? 'dont_know' : exercise.evidence.outcome });
   }
   return proposal.targets.filter((target) => target.conceptId === conceptId).map((target) => {
-    const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => entry.targetId === target.id && entry.targetRevision === target.revision);
+    // Without a valid pass the ladder starts at level 1.
+    const level = snapshot.studyLevels?.[target.id] ?? 1;
+    const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => entry.targetId === target.id && entry.targetRevision === target.revision && entry.level === level);
     const ready = preparations.find((entry) => entry.status === 'admitted' && entry.itemId !== null && !entry.retirement && !seen.has(entry.itemId));
     const latest = preparations.at(-1);
     const state = ready ? 'ready' : preparations.some((entry) => entry.status === 'pending') ? 'preparing'
       : latest && (latest.status === 'failed' || latest.status === 'hold') ? 'unavailable' : 'none';
     const lastOutcome = outcomes.get(target.id)?.outcome;
-    return { targetId: target.id, statement: target.statement, level: ready?.level ?? (state === 'none' ? target.requiredLevel : latest?.level ?? target.requiredLevel), state, ...(lastOutcome ? { lastOutcome } : {}) };
+    return { targetId: target.id, statement: target.statement, level, state, ...(lastOutcome ? { lastOutcome } : {}) };
   });
 }
 
@@ -71,7 +74,7 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled 
   const start = (target: PracticeTarget) => {
     setBusy(target.targetId);
     setMessage('');
-    void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.targetId, level: target.level })
+    void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.targetId })
       .then(() => client.getProject(snapshot.projectId)).then(onReload)
       .then(() => { if (target.state !== 'ready') setMessage('Esercizio in preparazione: si apre nella conversazione appena è pronto, di solito entro un minuto.'); })
       .catch((error: unknown) => setMessage(practiceRefusal(error)))

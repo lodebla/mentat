@@ -390,7 +390,7 @@ class ScenarioRun {
       const snapshot = await this.client.getProject(this.projectId);
       const target = snapshot.roadmap?.proposal?.targets[0];
       if (!target) return null;
-      const receipt = await this.client.administerExercise(this.projectId, { commandId: newCommandId(), targetId: target.id, level: target.requiredLevel });
+      const receipt = await this.client.administerExercise(this.projectId, { commandId: newCommandId(), targetId: target.id });
       const exerciseId = receipt.refs.exerciseId;
       if (!exerciseId) return null;
       this.correlation.add(exerciseId);

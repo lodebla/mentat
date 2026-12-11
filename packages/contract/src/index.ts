@@ -880,8 +880,10 @@ export const PrepareExerciseRequestSchema = Type.Object({
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
 }, { additionalProperties: false });
 export type PrepareExerciseRequest = Static<typeof PrepareExerciseRequestSchema>;
+/** No level: the code chooses it (the next step of the target's ladder for a study exercise, the required level for a test-out). */
 export const AdministerExerciseRequestSchema = Type.Object({
-  ...PrepareExerciseRequestSchema.properties,
+  commandId: UuidV7Schema,
+  targetId: PrepareExerciseRequestSchema.properties.targetId,
   testOut: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 export type AdministerExerciseRequest = Static<typeof AdministerExerciseRequestSchema>;
@@ -1815,6 +1817,8 @@ export const ProjectSnapshotSchema = Type.Object(
     roadmapPatch: Type.Optional(RoadmapPatchViewSchema),
     excludeFromOtherProjectsSearch: Type.Optional(Type.Boolean()),
     exercisePreparations: Type.Optional(Type.Array(ExercisePreparationViewSchema)),
+    /** LADDER: by target of the approved roadmap, the level its next study exercise is asked at; the code chooses it, never the caller. */
+    studyLevels: Type.Optional(Type.Record(Type.String(), Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]))),
     /** E18: «target da rivedere» — no automatic replacement is queued for these until a roadmap patch gives the target a new revision. */
     targetReviews: Type.Optional(Type.Array(TargetReviewSchema)),
     exercises: Type.Optional(Type.Array(ExerciseViewSchema)),

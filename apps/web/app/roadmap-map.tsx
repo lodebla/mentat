@@ -781,7 +781,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
               <button type="button" data-testid={`verify-target-${target.id}`} disabled={choice.busy} aria-busy={choice.busy && verifying === target.id} onClick={() => {
                 setVerifying(target.id);
                 setChoice({ busy: true, message: '' });
-                void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.id, level: target.requiredLevel, testOut: true })
+                void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.id, testOut: true })
                   .then(() => client.getProject(snapshot.projectId)).then(onReload)
                   .then(() => setChoice({ busy: false, message: '' }))
                   .catch((error: unknown) => setChoice({ busy: false, message: error instanceof MentatApiError && error.details && 'conflictType' in error.details && error.details.conflictType === 'exercise_answer_required'

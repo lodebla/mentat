@@ -9,7 +9,7 @@ import type {
   RepositoryReference,
   RepositoryUpdateState,
 } from '@mentat/contract';
-import { buildExerciseView, readConversation, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readTestOutView, type DatabaseConnection } from '@mentat/db';
+import { buildExerciseView, readConversation, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readStudyLevels, readTestOutView, type DatabaseConnection } from '@mentat/db';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { instanceClock } from '../../../../packages/instance/src/clock';
 import { PRIVATE_SOURCE_CONTENT_NOTICE } from '../../../../packages/instance/src/telemetry';
@@ -394,6 +394,7 @@ export async function readProjectSnapshot(
       ...(project.roadmap ? { roadmap: project.roadmap } : {}),
       ...(project.roadmap_patch ? { roadmapPatch: project.roadmap_patch } : {}),
       exercisePreparations: project.exercise_preparations,
+      studyLevels: await readStudyLevels(client, projectId, now),
       ...(project.target_reviews.length > 0 ? { targetReviews: project.target_reviews } : {}),
       exercises: exercises.filter((view) => view !== null) as NonNullable<ProjectSnapshot['exercises']>,
       ...(learning.rows[0] ? { learning: learning.rows[0].learning } : {}),

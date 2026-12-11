@@ -337,7 +337,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const [offerState, setOfferState] = useState<{ busy: boolean; message: string }>({ busy: false, message: '' });
   const startOffer = (target: PracticeTarget) => {
     setOfferState({ busy: true, message: '' });
-    void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.targetId, level: target.level })
+    void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.targetId })
       .then(() => setOfferState({ busy: false, message: '' }), (error: unknown) => setOfferState({ busy: false, message: practiceRefusal(error) }));
   };
   const logOf = (shownItems: typeof items) => <div className="tutor-log" aria-live="polite" aria-relevant="additions text">

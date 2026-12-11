@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { calculateEloPrediction, PRETEST_MAX_DURATION_SECONDS, recordSelection, recordSelectionBlock, selectProductiveExercise, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
+import { calculateEloPrediction, PRETEST_MAX_DURATION_SECONDS, recordSelection, recordSelectionBlock, selectProductiveExercise, studyExerciseLevel, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { readCurrentEloState } from './elo-state';
 import { calculateProjectLearning, readEvidenceValidityEvents, readProjectEvidence, readTargetMemory } from './learning-progress';
@@ -23,7 +23,12 @@ function shuffleItem(item: ExerciseItem): ExerciseItem {
 }
 
 interface AdministrationInput {
-  accountId: string; projectId: string; commandId: string; targetId: string; level: 1 | 2 | 3; now: Date; testOut?: boolean;
+  accountId: string; projectId: string; commandId: string; targetId: string; now: Date; testOut?: boolean;
+  /**
+   * The level a flow of its own chose: a pretest question, a planned review item, the continuation of a preparation (the level it was
+   * prepared at). A study exercise has none: the code chooses it with `studyExerciseLevel`. A test-out is always at the required level.
+   */
+  level?: 1 | 2 | 3;
   /** Pretest or test-out run that owns this administration; never a learning session. */
   assessmentRunId?: string;
   /** What the Tutor's `exercise` action quoted from the learner; the code checks the quote, the Tutor's word is not a signal. */
@@ -39,6 +44,19 @@ export async function readLastExercise(client: CommandScope['client'] | Pool, pr
      FROM exercise_administrations a WHERE a.project_id = $1 ORDER BY 2 DESC NULLS LAST, a.shown_at DESC LIMIT 1`, [projectId],
   );
   return previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: Number(previous.rows[0].seq ?? 0) } : null;
+}
+
+/** The level the next study exercise of each target of the approved roadmap is asked at, as `administerExercise` chooses it. */
+export async function readStudyLevels(client: Pool | PoolClient, projectId: string, now: Date): Promise<Record<string, 1 | 2 | 3>> {
+  const roadmap = await client.query<{ proposal: { targets: { id: string; revision: string; requiredLevel: 1 | 2 | 3 }[] } }>(
+    `SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId],
+  );
+  const targets = roadmap.rows[0]?.proposal.targets ?? [];
+  if (targets.length === 0) return {};
+  const evidence = await readProjectEvidence(client, projectId);
+  const validityEvents = await readEvidenceValidityEvents(client, projectId);
+  return Object.fromEntries(targets.map((target) => [target.id,
+    studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence, validityEvents, now })]));
 }
 
 type ContinuationIntent = Pick<AdministrationInput, 'assessmentRunId' | 'testOut' | 'learnerRequest'>;
@@ -105,13 +123,16 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
         return { conflict: { kind: 'conflict', conflictType: 'review_in_progress', factId: sessionId, message: 'Il ripasso propone solo gli esercizi del suo piano: riprendi una sessione di studio per altri esercizi.' } satisfies CommandOutcome };
       }
     }
-    const level = input.testOut ? target.requiredLevel : input.level;
+    const evidence = await readProjectEvidence(client, input.projectId);
+    const validityEvents = await readEvidenceValidityEvents(client, input.projectId);
+    // The code chooses the level of a study exercise (side panel, offer, the Tutor's action): one step above the highest valid pass.
+    const level = input.testOut ? target.requiredLevel
+      : input.level ?? studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence, validityEvents, now: input.now });
     // A retired item stays in the list as retired (its version may be referenced by evidence) and is never a candidate.
     const poolItems = await client.query<{ final_item: ExerciseItem; retired: boolean }>(
       `SELECT p.final_item, EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id) AS retired
        FROM exercise_preparations p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL`, [input.projectId],
     );
-    const evidence = await readProjectEvidence(client, input.projectId);
     const lastExercise = await readLastExercise(client, input.projectId);
     const seen = await client.query<{ item_id: string }>('SELECT DISTINCT item->>\'itemId\' AS item_id FROM exercise_administrations WHERE project_id = $1', [input.projectId]);
     // Only what the learner wrote after the last exercise can carry a request; the engine checks the quote against these.
@@ -129,7 +150,7 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     const maxDurationSeconds = input.review ? input.review.maxDurationSeconds : pretest ? PRETEST_MAX_DURATION_SECONDS : undefined;
     const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.review ? 'review' : input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
       ...(maxDurationSeconds === undefined ? {} : { maxDurationSeconds }), ...(pretest ? { pretest } : {}),
-      items: poolItems.rows.map(({ final_item, retired }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version) })), evidence, validityEvents: await readEvidenceValidityEvents(client, input.projectId), learnerMessages, learnerRequest: input.learnerRequest ?? null,
+      items: poolItems.rows.map(({ final_item, retired }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version) })), evidence, validityEvents, learnerMessages, learnerRequest: input.learnerRequest ?? null,
       lastExercise, seenItemIds: seen.rows.map((row) => row.item_id), helpSinceEvidence: await readHelpSinceEvidence(client, input.projectId, target, evidence), memory, eloRating: ratingState?.rating ?? null,
       targetNeedsEvidence: !progress || progress.progress !== 'learned' || progress.needsVerification || reviewDue,
       blockedPreparations: await blockedPreparations(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level }) });
