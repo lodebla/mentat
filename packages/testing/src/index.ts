@@ -13,6 +13,7 @@ import type { TestEgressBoundary } from './egress-origin';
 export { createTestHttpsOrigin, type TestEgressBoundary, type TestHttpsOrigin } from './egress-origin';
 export { administeredExerciseId, seedStudyPass, type StudyPassSeed } from './exercises';
 export { answerReturnPlanForNewAccounts } from './return-plan';
+export { tutorRequestContext } from './tutor-requests';
 export { vapidKeys } from './vapid';
 
 const repositoryRoot = process.cwd();
