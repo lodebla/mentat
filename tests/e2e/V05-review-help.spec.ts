@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
+import { seedStudyPass } from '../../packages/testing/src/exercises';
 
 // V05: «Spiegami di nuovo questo» inside a review. After two non-pass outcomes on the planned target and level the offer stands before
 // the third trial, never beside an open one; choosing it reuses the conversation (the Tutor explains, nothing is graded); «Prossimo
@@ -89,6 +90,9 @@ test('offers «Spiegami di nuovo questo» before the third review trial, never b
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
     };
+    // The study exercise is one level above the highest pass: a level-1 pass, before the server's fixed clock (2026-01-02T03:04:05Z),
+    // brings the recall items.
+    await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId: 't1', at: new Date('2026-01-02T03:00:00.000Z') });
     for (const value of ['LEFT JOIN', 'INNER JOIN', 'RIGHT JOIN']) {
       const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
       await expect.poll(async () => (await client.getExercise(projectId, refs.exerciseId!)).phase).toBe('awaiting_answer');
@@ -107,7 +111,8 @@ test('offers «Spiegami di nuovo questo» before the third review trial, never b
     }
     expect((await client.getReviewPlan()).projects.map(({ items }) => items.map(({ targetId }) => targetId))).toEqual([['t1']]);
     const evaluated = async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length;
-    expect(await evaluated()).toBe(3);
+    // The seeded level-1 pass and the three recall answers.
+    expect(await evaluated()).toBe(4);
 
     await openOnlyProject(page);
     await openTab(page, 'Ripasso');
@@ -128,7 +133,7 @@ test('offers «Spiegami di nuovo questo» before the third review trial, never b
     const explained = await client.getProject(projectId);
     expect(explained.conversation?.entries.filter((entry) => entry.author === 'tutor').map((entry) => entry.action)).toEqual(['explain']);
     expect(explained.review).toMatchObject({ reviewId: offered.reviewId, status: 'started', position: 0, currentExerciseId: null, explainAgain: { targetId: 't1' } });
-    expect(await evaluated()).toBe(3);
+    expect(await evaluated()).toBe(4);
     expect(tutorCalls).toEqual(['explain']);
 
     // Ignoring it: «Prossimo ripasso» presents the planned trial as is; beside the open trial there is neither the offer nor the conversation.

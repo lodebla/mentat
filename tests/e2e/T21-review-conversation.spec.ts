@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
+import { seedStudyPass } from '../../packages/testing/src/exercises';
 
 // T21: between two review trials the learner talks with the Tutor (it explains, nothing is graded or administered); during a trial the
 // conversation is not there. Asking in words to study the node takes the code's choice, not the Tutor: «Studia questo nodo» switches to
@@ -93,7 +94,10 @@ test('talks with the Tutor between two review trials, then a request to study sw
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
     };
     for (const targetId of ['t1', 't2']) {
-      const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+      // The study exercise is one level above the highest pass: a level-1 pass, before the server's fixed clock (2026-01-02T03:04:05Z),
+      // brings the recall item.
+      await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId, at: new Date('2026-01-02T03:00:00.000Z') });
+      const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId });
       await expect.poll(async () => (await client.getExercise(projectId, refs.exerciseId!)).phase).toBe('awaiting_answer');
       await answer(refs.exerciseId!, 'LEFT JOIN');
     }

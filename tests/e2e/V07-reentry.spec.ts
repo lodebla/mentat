@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { seedStudyPass } from '../../packages/testing/src/exercises';
 
 // V07: after a significant pause «Oggi» shows an ordinary review card: no label of its own, no word on the absence, the missed reviews or
 // the days gone, only the reason of the order («Partendo da ciò che serve per Join.»). A reload is the same return, never a second one.
@@ -85,7 +86,10 @@ test('after a pause «Oggi» offers an ordinary review that starts from what Joi
     // The last effective study is on Join: z1 first, then j1, in a study session on the open node (Join waits for its prerequisite).
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'basics' });
     for (const targetId of ['z1', 'j1']) {
-      const administered = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+      // The study exercise is one level above the highest pass: a level-1 pass, before the server's fixed clock (2026-01-02T03:04:05Z),
+      // brings the recall item.
+      await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId, at: new Date('2026-01-02T03:00:00.000Z') });
+      const administered = await client.administerExercise(projectId, { commandId: newCommandId(), targetId });
       const exerciseId = administered.refs.exerciseId!;
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
       await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });

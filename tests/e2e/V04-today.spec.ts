@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
+import { seedStudyPass } from '../../packages/testing/src/exercises';
 
 // V04: «Oggi» manages the plan of the day. It groups the plan by project with the number of reviews, the estimate and «Inizia»; both
 // «Inizia» (here and in the project) lead to the same session, which a second tab follows; «Sessione lampo» takes one or two reviews
@@ -92,7 +93,10 @@ test('manages the plan from «Oggi»: starts the review, follows it in two tabs,
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
     };
     for (const targetId of ['t1', 't2', 't3']) {
-      await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+      // The study exercise is one level above the highest pass: a level-1 pass, before the server's fixed clock (2026-01-02T03:04:05Z),
+      // brings the recall item.
+      await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId, at: new Date('2026-01-02T03:00:00.000Z') });
+      await client.administerExercise(projectId, { commandId: newCommandId(), targetId });
       await expect.poll(async () => (await client.getProject(projectId)).exercises?.find((exercise) => exercise.targetId === targetId && exercise.phase === 'awaiting_answer')?.exerciseId).toBeTruthy();
       await answer((await client.getProject(projectId)).exercises!.find((exercise) => exercise.targetId === targetId && exercise.phase === 'awaiting_answer')!.exerciseId);
     }

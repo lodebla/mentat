@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { reloadConversation } from '../../packages/testing/src/browser';
+import { seedStudyPass } from '../../packages/testing/src/exercises';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const open = {
@@ -72,6 +73,9 @@ test.beforeAll(async ({ baseURL }) => {
   await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
   await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
   await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.status === 'admitted')).toBe(true);
+  // The study exercise is one level above the highest pass: a level-1 pass brings the open level-2 item. It comes before the server's
+  // fixed clock (2026-01-02T03:04:05Z), as an earlier answer would.
+  await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId: 't1', at: new Date('2026-01-02T03:00:00.000Z') });
   const focus = (await client.getProject(projectId)).focus;
   await client.startTutor(projectId, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion });
   await expect.poll(async () => (await client.getProject(projectId)).conversation?.status).toBe('idle');
@@ -112,7 +116,8 @@ test('each press shows one explanation, refuses a forbidden action silently, rep
   await expect(page.getByText('Domanda vietata durante il chiarimento.')).toHaveCount(0);
   expect(tutorAsks).toBe(asksBefore);
   expect(explanations).toBe(3);
-  expect((await client.getProject(projectId)).exercises).toHaveLength(1);
+  // The seeded level-1 pass and the open exercise.
+  expect((await client.getProject(projectId)).exercises).toHaveLength(2);
 
   // After a reload the exercise is still the same one with its three rounds, and the bar is still off.
   await reloadConversation(page);
