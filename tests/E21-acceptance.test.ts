@@ -56,8 +56,9 @@ function streamCall(response: ServerResponse, model: string, name: string, args:
 }
 
 /**
- * Items of «t1» at level 1: the first draft is the trap, a medium-band item whose right option is not the one the learner always picks.
- * The second is the only «hard» item, with no peer in its band. All others are ordinary medium-band items.
+ * Items of «t1» at level 2 (the level the study stays at once the level 1 pass is recorded, the required one): completions without
+ * options. The first draft is the trap, a medium-band item whose accepted answer is not the one the learner always gives. The second is
+ * the only «hard» item, with no peer in its band. All others are ordinary medium-band items; level 1 items are ordinary multiple choices.
  * Items of «t2» at level 2 are open answers, graded by the Reviewer.
  */
 function draftFor(preparation: { itemId: string; targetId?: string; level?: number }): object {
@@ -67,15 +68,27 @@ function draftFor(preparation: { itemId: string; targetId?: string; level?: numb
       referenceAnswer: 'Per la chiave esterna.', evaluation: { criteria: [{ id: 'c1', text: 'Parla della chiave del cliente', measurement: 'recall' }, { id: 'c2', text: 'Dice che il cliente è uno solo', measurement: 'recall' }] } };
   }
   const knowledgeTarget = preparation.targetId ?? 't1';
-  const levelOne = knowledgeTarget === 't1' && (preparation.level ?? 1) === 1;
-  if (levelOne && !t1Drafts.includes(preparation.itemId)) t1Drafts.push(preparation.itemId);
-  const index = levelOne ? t1Drafts.indexOf(preparation.itemId) : -1;
+  const level = preparation.level ?? 1;
+  const prompt = `Quale join conserva le righe senza corrispondenza a sinistra? (${preparation.itemId})`;
+  if (level === 1) {
+    return { ...base, knowledgeTarget, level, difficultyBand: 'intermediate', type: 'multiple_choice', prompt,
+      options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }] };
+  }
+  const trapped = knowledgeTarget === 't1';
+  if (trapped && !t1Drafts.includes(preparation.itemId)) t1Drafts.push(preparation.itemId);
+  const index = trapped ? t1Drafts.indexOf(preparation.itemId) : -1;
   const trap = index === 0;
   return {
-    ...base, knowledgeTarget, level: preparation.level ?? 1, difficultyBand: index === 1 ? 'hard' : 'intermediate', type: 'multiple_choice',
-    prompt: trap ? TRAP_PROMPT : `Quale join conserva le righe senza corrispondenza a sinistra? (${preparation.itemId})`,
-    options: [{ id: 'o1', text: 'LEFT JOIN', correct: !trap }, { id: 'o2', text: 'INNER JOIN', correct: trap }],
+    ...base, knowledgeTarget, level, difficultyBand: index === 1 ? 'hard' : 'intermediate', type: 'completion', prompt: trap ? TRAP_PROMPT : prompt, ordered: true,
+    spaces: [{ id: 's1', acceptedAnswers: [trap ? 'INNER JOIN' : 'LEFT JOIN'] }],
   };
+}
+
+/** The answer the learner always gives: option «o1» of a multiple choice, «LEFT JOIN» in a completion. */
+async function leftJoin(owner: Account, projectId: string, exerciseId: string) {
+  return (await owner.client.getExercise(projectId, exerciseId)).item?.type === 'multiple_choice'
+    ? { type: 'multiple_choice' as const, selectedOptionIds: ['o1'] }
+    : { type: 'completion' as const, answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] };
 }
 
 const provider = createServer((request, response) => {
@@ -204,10 +217,10 @@ async function project(owner: Account, topic: string, preparations: { targetId: 
 }
 
 /**
- * One administration chosen by the code, answered with option «o1»; returns the item and outcome. The test clock is fixed while the services run
- * (read at start), and the selection rotates by the instant of the last answer: a frozen clock ties every item and breaks the tie by id. So each
- * administration happens one minute after the previous one, as a learner's would. The sessions are rows with a far expiry: one minute later
- * they still hold, and nobody logs in again.
+ * One administration chosen by the code, answered «LEFT JOIN»; returns the item and outcome. The test clock is fixed while the services
+ * run (read at start), and the selection rotates by the instant of the last answer: a frozen clock ties every item and breaks the tie by
+ * id. So each administration happens one minute after the previous one, as a learner's would. The sessions are rows with a far expiry:
+ * one minute later they still hold, and nobody logs in again.
  */
 async function administerChoice(owner: Account, projectId: string): Promise<{ exerciseId: string; itemId: string; outcome: string }> {
   nowMs += 60_000;
@@ -215,7 +228,7 @@ async function administerChoice(owner: Account, projectId: string): Promise<{ ex
   const { client } = owner;
   const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
-  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: await leftJoin(owner, projectId, exerciseId) } });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
   await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 90_000 }).toBe('evaluated');
@@ -317,8 +330,10 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
 
   // expect.poll cannot run in a hook (vitest skips the tests): the pool is prepared in a first test.
   it('prepara il pool del progetto con la trappola e l\'item difficile', async () => {
-    poolProject = await project(ada, 'Pool', [{ targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }]);
-    const items = (await ada.client.getTesterPoolDiagnostics(poolProject)).items.filter(({ targetId, level }) => targetId === 't1' && level === 1);
+    poolProject = await project(ada, 'Pool', [{ targetId: 't1', level: 2 }, { targetId: 't1', level: 2 }, { targetId: 't1', level: 2 }, { targetId: 't1', level: 2 }]);
+    // The level 1 pass of «t1» is recorded: every study exercise of «t1» is of level 2, the required one, where the trap and its peers are.
+    await seedStudyPass(environment.databaseUrl, { projectId: poolProject, targetId: 't1', at: new Date(nowMs) });
+    const items = (await ada.client.getTesterPoolDiagnostics(poolProject)).items.filter(({ targetId, level }) => targetId === 't1' && level === 2);
     trapId = t1Drafts[0]!;
     hardId = t1Drafts[1]!;
     expect(items.find(({ itemId }) => itemId === trapId)?.band).toBe('intermediate');
@@ -338,7 +353,7 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     const pendingView = await client.getExercise(poolProject, pendingId);
     const pendingItem = pendingView.item!.itemId;
     const hiddenTrace = (await client.getTesterPreparations(poolProject)).preparations.find(({ itemId }) => itemId === pendingItem)!;
-    expect(hiddenTrace).toMatchObject({ status: 'admitted', content: 'hidden_until_answer', targetId: 't1', level: 1, checks: { initial: { valid: true }, final: { valid: true } }, decision: { decision: 'keep', unresolvedSubstantialIssue: false } });
+    expect(hiddenTrace).toMatchObject({ status: 'admitted', content: 'hidden_until_answer', targetId: 't1', level: 2, checks: { initial: { valid: true }, final: { valid: true } }, decision: { decision: 'keep', unresolvedSubstantialIssue: false } });
     for (const field of ['draft', 'solverInput', 'solverFeedback', 'finalItem'] as const) expect(hiddenTrace, field).not.toHaveProperty(field);
     expect(hiddenTrace.decision).not.toHaveProperty('rationale');
     expect(JSON.stringify(hiddenTrace)).not.toMatch(/LEFT JOIN|INNER JOIN|"correct"|Quale join|E21-TRAPPOLA|Il risolutore concorda/);
@@ -349,7 +364,7 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
       expect(['provider_reported', 'catalog_estimate', 'subscription_equivalent', 'not_executed', 'unavailable', 'unknown']).toContain(invocation.cost.provenance);
     }
     expect(hiddenTrace.cost.calls).toBe(3);
-    await client.submitExerciseAnswer(poolProject, { commandId: newCommandId(), exerciseId: pendingId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    await client.submitExerciseAnswer(poolProject, { commandId: newCommandId(), exerciseId: pendingId, answer: { kind: 'answer', response: await leftJoin(ada, poolProject, pendingId) } });
     await expect.poll(async () => (await client.getExercise(poolProject, pendingId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
     await client.closeExerciseDifficulty(poolProject, { commandId: newCommandId(), exerciseId: pendingId, choice: 'effortful' });
     await expect.poll(async () => (await client.getExercise(poolProject, pendingId)).phase, { timeout: 90_000 }).toBe('evaluated');
@@ -369,7 +384,7 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     expect(trace.solverInput).toEqual(expect.any(Object));
     expect(JSON.stringify(trace.solverInput)).not.toContain('"correct"');
 
-    // Clarification on another exercise (Tutor `explain`): counted on the item. IPOTESI: ammesso a scelta multipla.
+    // Clarification on another exercise (Tutor `explain`): counted on the item. IPOTESI: ammesso a completamento.
     // An observation after a clarification does not move the rating: the update is `skipped` with its reason, never an invented point.
     const clarifiedId = await administeredExerciseId(client, poolProject, { commandId: newCommandId(), targetId: 't1' });
     await expect.poll(async () => (await client.getExercise(poolProject, clarifiedId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
@@ -377,7 +392,7 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     await expect.poll(async () => (await client.getTesterPoolDiagnostics(poolProject)).items.reduce((sum, item) => sum + item.clarifications.count, 0), { timeout: 60_000 }).toBeGreaterThan(0);
     // The answer is refused while a clarification is still being answered: wait for the Tutor's explanation first.
     await expect.poll(async () => (await client.getExercise(poolProject, clarifiedId)).clarifications?.map(({ status }) => status), { timeout: 60_000 }).toEqual(['explained']);
-    await client.submitExerciseAnswer(poolProject, { commandId: newCommandId(), exerciseId: clarifiedId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    await client.submitExerciseAnswer(poolProject, { commandId: newCommandId(), exerciseId: clarifiedId, answer: { kind: 'answer', response: await leftJoin(ada, poolProject, clarifiedId) } });
     await expect.poll(async () => (await client.getExercise(poolProject, clarifiedId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
     await client.closeExerciseDifficulty(poolProject, { commandId: newCommandId(), exerciseId: clarifiedId, choice: 'effortful' });
     await expect.poll(async () => (await client.getExercise(poolProject, clarifiedId)).phase, { timeout: 90_000 }).toBe('evaluated');
@@ -389,7 +404,8 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     expect(clarifiedItem.activeEvidenceIds).toContain(clarifiedView.evidence.evidenceId);
     expect(clarifiedItem.signal!.evidences).toBe(clarifiedItem.activeEvidenceIds.length - 1);
 
-    // Administrations until the trap has 3 valid evidences and its medium-band peers have some: always option «o1».
+    // Administrations until the trap has 3 valid evidences and its medium-band peers have some: always «LEFT JOIN». A passed peer does not
+    // come back; the trap, never passed, does.
     const statuses: string[] = [];
     for (let round = 0; round < 24; round += 1) {
       const read = await client.getTesterPoolDiagnostics(poolProject);
@@ -412,7 +428,7 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     expect(trap.signal!.passRateGap.gapPoints!).toBeLessThanOrEqual(-50);
     // Sizes always shown; peers are active items of the same band only: the hard item is compared with nobody.
     expect(trap.signal!.peers.evidences).toBeGreaterThanOrEqual(3);
-    const mediumPeers = flaggedRead.items.filter(({ targetId, level, band, status, itemId }) => targetId === 't1' && level === 1 && band === 'intermediate' && status === 'active' && itemId !== trapId);
+    const mediumPeers = flaggedRead.items.filter(({ targetId, level, band, status, itemId }) => targetId === 't1' && level === 2 && band === 'intermediate' && status === 'active' && itemId !== trapId);
     expect(trap.signal!.peers.items).toBeLessThanOrEqual(mediumPeers.length);
     const hard = flaggedRead.items.find(({ itemId }) => itemId === hardId)!;
     expect(hard.signal?.peers.items ?? 0).toBe(0);
@@ -542,8 +558,8 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     }
     // Bruno's real work: evaluated by the real Reviewer, no simulation in his jobs.
     const brunoOperations = await bruno.client.getTesterOperations(brunoProject);
-    // IPOTESI: Bruno ha un solo ciclo di valutazione nel progetto.
-    expect(brunoOperations.administrations.flatMap(({ cycles: brunoCycles }) => brunoCycles).map(({ status }) => status)).toEqual(['evaluated']);
+    // IPOTESI: un solo ciclo di valutazione per l'esercizio di Bruno.
+    expect(brunoOperations.administrations.find(({ exerciseId }) => exerciseId === brunoExercise)!.cycles.map(({ status }) => status)).toEqual(['evaluated']);
     expect(JSON.stringify(brunoOperations)).not.toContain('"simulated":true');
   }, 900_000);
 

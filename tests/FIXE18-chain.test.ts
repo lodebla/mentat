@@ -153,24 +153,24 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
     return authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/commands/contest_evaluation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   }
 
-  // Every pass is closed «effortful»: the selection keeps the band of the (intermediate) items and never asks a hard band refill. An «easy»
-  // pass would: once that refill is admitted the code keeps choosing between hard items, and an intermediate item the test waits for is
-  // never offered (how soon depends on the speed of the worker).
-  async function evaluatedPass(topic: string) {
+  // Every answer is closed «effortful»: the selection keeps the band of the (intermediate) items and never asks a hard band refill. An
+  // «easy» pass would: once that refill is admitted the code keeps choosing between hard items, and an intermediate item the test waits
+  // for is never offered (how soon depends on the speed of the worker).
+  // The chains live on the level-1 key of «t1»: the code asks level 1 while «t1» has no valid pass, so only a pass that is contested
+  // afterwards is answered right; every other exercise is answered wrong (a non-pass never moves the level).
+  async function evaluatedFirst(topic: string, right = true) {
     const administeredExercise = await administered(topic);
     const { id, exerciseId } = administeredExercise;
-    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
-    await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'difficulty_pending', 'Difficulty phase missing.');
-    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
-    const evaluated = await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
+    await answer(id, exerciseId, right);
+    const evaluated = await client.getExercise(id, exerciseId);
     if (evaluated.phase !== 'evaluated') throw new Error('not evaluated');
-    expect(evaluated.evidence.outcome).toBe('pass');
+    expect(evaluated.evidence.outcome).toBe(right ? 'pass' : 'fail');
     return { ...administeredExercise, evidenceId: evaluated.evidence.evidenceId, itemId: evaluated.item!.itemId };
   }
 
-  /** Answers an administered exercise correctly and waits for its evaluation. */
-  async function pass(id: string, exerciseId: string) {
-    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+  /** Answers an administered exercise, right or wrong, and waits for its evaluation. */
+  async function answer(id: string, exerciseId: string, right: boolean) {
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: [right ? 'o1' : 'o2'] } } });
     await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'difficulty_pending', 'Difficulty phase missing.');
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
     await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
@@ -182,7 +182,7 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
     return snapshot.exercisePreparations!.find((entry) => entry.replacesItemId === itemId && entry.status === 'admitted')!.itemId!;
   }
 
-  /** Administers t1 L1 until `itemId` is shown, passing every exercise on the way; returns that exercise. */
+  /** Administers t1 L1 until `itemId` is shown, answering every exercise on the way wrong; returns that exercise. */
   async function administerItem(id: string, itemId: string): Promise<string> {
     const shown: string[] = [];
     // The code picks within the band the item never shown first (lowest id first), then the least recently used; the clock of this
@@ -195,7 +195,7 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
       const snapshot = await eventually(() => client.getProject(id), (project) => (project.exercises ?? []).some((exercise) => !before.has(exercise.exerciseId)), 'No new exercise.', 120_000);
       const exerciseId = snapshot.exercises!.find((exercise) => !before.has(exercise.exerciseId))!.exerciseId;
       const view = await client.getExercise(id, exerciseId);
-      await pass(id, exerciseId);
+      await answer(id, exerciseId, false);
       shown.push(view.item!.itemId);
       if (view.item?.itemId === itemId) return exerciseId;
     }
@@ -206,7 +206,7 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
   const rows = async <T extends object>(sql: string, values: unknown[]): Promise<T[]> => (await database.pool.query<T>(sql, values)).rows;
   const stopEvents = async (id: string) => (await allEvents(id)).filter((event) => /target_review/.test(event.type));
 
-  /** An evaluated pass on any pool item of t1 L1 outside `excluded`, as the selection offers it. */
+  /** An evaluated (wrong) answer on any pool item of t1 L1 outside `excluded`, as the selection offers it. */
   async function otherExercise(id: string, excluded: readonly string[]): Promise<{ exerciseId: string; itemId: string }> {
     const poolSize = ((await client.getProject(id)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && entry.itemId && !entry.retirement).length;
     for (let attempt = 0; attempt < 2 * poolSize + 2; attempt += 1) {
@@ -215,7 +215,7 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
       const snapshot = await eventually(() => client.getProject(id), (project) => (project.exercises ?? []).some((exercise) => !before.has(exercise.exerciseId)), 'No new exercise.', 120_000);
       const exerciseId = snapshot.exercises!.find((exercise) => !before.has(exercise.exerciseId))!.exerciseId;
       const itemId = (await client.getExercise(id, exerciseId)).item!.itemId;
-      await pass(id, exerciseId);
+      await answer(id, exerciseId, false);
       if (!excluded.includes(itemId)) return { exerciseId, itemId };
     }
     throw new Error('No other item was administered.');
@@ -223,7 +223,7 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
 
   it('a contested replacement reaches the threshold: no third automatic work, the target is marked for review, nothing is revoked; erasing the session removes the chain reasons and keeps the stop sign', async () => {
     const mark = 'MOTIVO-FIXE18-SENTINELLA';
-    const { id, sessionId, exerciseId, itemId: first } = await evaluatedPass('Catena di contestazioni');
+    const { id, sessionId, exerciseId, itemId: first } = await evaluatedFirst('Catena di contestazioni');
     expect((await contest(id, { commandId: newCommandId(), exerciseId, reason: `${mark} uno` })).status).toBeLessThan(300);
     const second = await replacementOf(id, first);
     const secondExercise = await administerItem(id, second);
@@ -267,7 +267,7 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
   }, 900_000);
 
   it('a replacement failed before the stop cannot be retried after it', async () => {
-    const { id, exerciseId, itemId: first } = await evaluatedPass('Riprova dopo lo stop');
+    const { id, exerciseId, itemId: first } = await evaluatedFirst('Riprova dopo lo stop');
     expect((await contest(id, { commandId: newCommandId(), exerciseId })).status).toBeLessThan(300);
     const second = await replacementOf(id, first);
     const secondExercise = await administerItem(id, second);
@@ -289,9 +289,9 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
   }, 900_000);
 
   it('a replacement still running when the chain stops is not admitted, and a learner waiting on the stopped key gets its own interactive preparation', async () => {
-    // Every pass is «effortful» (see evaluatedPass): no band refill the provider would fail (it always drafts intermediate items) and no
-    // failed preparation brings in the E19 rule.
-    const { id, exerciseId, itemId: first } = await evaluatedPass('Sostituzione in corso');
+    // Every answer is «effortful» (see evaluatedFirst): no band refill the provider would fail (it always drafts intermediate items) and
+    // no failed preparation brings in the E19 rule.
+    const { id, exerciseId, itemId: first } = await evaluatedFirst('Sostituzione in corso');
     expect((await contest(id, { commandId: newCommandId(), exerciseId })).status).toBeLessThan(300);
     const second = await replacementOf(id, first);
     const secondExercise = await administerItem(id, second);
@@ -341,9 +341,9 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
   }, 900_000);
 
   it('no background preparation starts on a key under review; an interactive one still can', async () => {
-    // A controlled key: «effortful» passes keep the band, so the selection asks no band refill the provider would fail (it always drafts
+    // A controlled key: «effortful» answers keep the band, so the selection asks no band refill the provider would fail (it always drafts
     // intermediate items). With nothing failed or held on the key, the E19 rule does not decide the interactive requests below.
-    const { id, exerciseId, itemId: first } = await evaluatedPass('Refill dopo lo stop');
+    const { id, exerciseId, itemId: first } = await evaluatedFirst('Refill dopo lo stop');
     expect((await contest(id, { commandId: newCommandId(), exerciseId })).status).toBeLessThan(300);
     const second = await replacementOf(id, first);
     const secondExercise = await administerItem(id, second);
@@ -378,7 +378,7 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
   }, 900_000);
 
   it('a chain does not cross revisions: a contested replacement of another revision starts a new chain', async () => {
-    const { id, exerciseId, itemId: first } = await evaluatedPass('Catena tra revisioni');
+    const { id, exerciseId, itemId: first } = await evaluatedFirst('Catena tra revisioni');
     expect((await contest(id, { commandId: newCommandId(), exerciseId })).status).toBeLessThan(300);
     const second = await replacementOf(id, first);
     const secondExercise = await administerItem(id, second);
@@ -391,7 +391,8 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
   }, 900_000);
 
   it('a manual retirement does not count: one contest after it still gets an automatic replacement', async () => {
-    const { id, itemId: first } = await evaluatedPass('Ritiro manuale e contestazione');
+    // Answered wrong: the first item is retired by hand, not contested, and a valid pass would move «t1» to level 2.
+    const { id, itemId: first } = await evaluatedFirst('Ritiro manuale e contestazione', false);
     await client.retireExerciseItem(id, { commandId: newCommandId(), itemId: first, note: 'Opzioni troppo simili' });
     const second = await replacementOf(id, first);
     const secondExercise = await administerItem(id, second);
@@ -402,7 +403,7 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
   }, 900_000);
 
   it('a manual retirement between two contests breaks the chain: only consecutive contests count', async () => {
-    const { id, exerciseId, itemId: first } = await evaluatedPass('Catena interrotta');
+    const { id, exerciseId, itemId: first } = await evaluatedFirst('Catena interrotta');
     expect((await contest(id, { commandId: newCommandId(), exerciseId, reason: 'Ambigua' })).status).toBeLessThan(300);
     const second = await replacementOf(id, first);
     await client.retireExerciseItem(id, { commandId: newCommandId(), itemId: second, note: 'Ritiro manuale' });
