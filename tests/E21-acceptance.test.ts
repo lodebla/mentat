@@ -100,8 +100,7 @@ const provider = createServer((request, response) => {
           { id: 'window', title: 'Funzioni finestra', estimatedMinutes: 30, prerequisiteIds: ['joins'] },
         ],
         targets: [
-          // «t1» is required at level 1: its study exercises stay on the level 1 pool whose diagnostics the tests read.
-          { id: 't1', conceptId: 'joins', revision: '1', statement: 'Scegliere una join', requiredLevel: 1 },
+          { id: 't1', conceptId: 'joins', revision: '1', statement: 'Scegliere una join', requiredLevel: 2 },
           { id: 't2', conceptId: 'joins', revision: '1', statement: 'Spiegare la chiave esterna', requiredLevel: 2 },
           { id: 't3', conceptId: 'subquery', revision: '1', statement: 'Scrivere una subquery', requiredLevel: 2 },
           { id: 't4', conceptId: 'window', revision: '1', statement: 'Usare una funzione finestra', requiredLevel: 2 },
