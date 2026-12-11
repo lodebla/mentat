@@ -21,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt, ReviewPlanSession } from '../packages/contract/src/index';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 import { isProjectSnapshotEventType } from '../apps/web/src/lib/project-events';
 
 type Jar = { cookie: string };
@@ -144,7 +144,9 @@ async function enrol(email: string, projects: number): Promise<Learner> {
     }, { timeout: 180_000 }).toBe(true);
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     for (const targetId of TARGET_IDS) {
-      await answer(learner, projectId, await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 }), targetId === 't4' ? 'wrong' : 'right');
+      // The learner already passed the target at level 1: the study exercise is the level-2 recall item.
+      await seedStudyPass(environment.databaseUrl, { projectId, targetId, at: now });
+      await answer(learner, projectId, await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId }), targetId === 't4' ? 'wrong' : 'right');
     }
     learner.projectIds.push(projectId);
   }
@@ -572,7 +574,7 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
     // A new answer after the change is rated with the new rule, through the only reconstruction path.
     const [ada] = learners as [Learner];
     const projectId = ada.projectIds[1]!;
-    const exerciseId = await administeredExerciseId(ada.client, projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    const exerciseId = await administeredExerciseId(ada.client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await answer(ada, projectId, exerciseId);
     const fresh = await ada.client.getExercise(projectId, exerciseId);
     if (fresh.phase !== 'evaluated') throw new Error('not evaluated');

@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { ReviewPlanView } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 const DAY = 86_400_000;
 let now = new Date('2026-02-02T08:00:00.000Z');
@@ -181,8 +181,10 @@ describe('V03: one daily review plan for the learner and the review session it s
 
   /** One direct L2 recall check in the active study session. */
   async function check(projectId: string, sessionId: string, targetId: string): Promise<string> {
+    // The learner already passed the target at level 1: the check is the level-2 recall item.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId, at: now });
     const known = new Set(((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId });
     const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId && entry.phase === 'awaiting_answer'), 'The check was not administered.', 120_000);
     const exerciseId = shown.exercises!.find((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId)!.exerciseId;
     await answer(projectId, exerciseId, true);

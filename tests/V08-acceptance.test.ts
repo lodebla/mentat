@@ -15,7 +15,7 @@ import { createServer as createTcpServer } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, vapidKeys, type TestEgressBoundary, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, seedStudyPass, vapidKeys, type TestEgressBoundary, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
 
 const ADMIN_EMAIL = 'v08-admin@example.test';
 const LEARNER_EMAIL = 'v08-learner@example.test';
@@ -334,7 +334,9 @@ describe('V08 acceptance: push reminders for a learner without a usable email', 
   }
 
   async function answer(projectId: string, targetId: string): Promise<void> {
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
+    // The learner already passed the target at level 1: the study exercise is the level-2 recall item.
+    await seedStudyPass(environment!.databaseUrl, { projectId, targetId, at: now });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
     await client.submitExerciseAnswer(projectId, {
       commandId: newCommandId(), exerciseId,

@@ -26,7 +26,7 @@ import { chromium, type Browser, type BrowserContext, type Locator, type Page } 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt, ExerciseView } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 import { tabTo } from '../packages/testing/src/browser';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -218,7 +218,9 @@ async function answerExercise(projectId: string, exercise: ExerciseView): Promis
 }
 
 async function passTarget(projectId: string, targetId: string): Promise<void> {
-  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
+  // The learner already passed the target at level 1: the study exercise is the level-2 recall item.
+  await seedStudyPass(environment!.databaseUrl, { projectId, targetId, at: new Date(nowMs) });
+  const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
   await answerExercise(projectId, await client.getExercise(projectId, exerciseId));
 }

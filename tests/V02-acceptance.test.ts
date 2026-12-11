@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -167,8 +167,10 @@ describe('V02 acceptance: contests and new revisions rebuild memory from the val
 
   /** One direct check outside the pretest, in the active session, answered right or wrong. */
   async function check(projectId: string, sessionId: string, targetId: string, right: boolean): Promise<string> {
+    // The learner already passed the target at level 1: the check is the level-2 recall item.
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId });
     const known = new Set(((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId });
     const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId && entry.phase === 'awaiting_answer'), 'The check was not administered.', 120_000);
     const exerciseId = shown.exercises!.find((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId)!.exerciseId;
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: right ? 'LEFT JOIN' : 'INNER JOIN' }] } } });

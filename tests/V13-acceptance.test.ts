@@ -19,7 +19,7 @@ import { inflateRawSync } from 'node:zlib';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, vapidKeys, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, seedStudyPass, vapidKeys, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
 
 type Jar = { cookie: string };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -204,7 +204,11 @@ async function enrol(email: string, channel: 'email' | 'push' | null): Promise<L
   }, { timeout: 180_000 }).toBe(true);
   await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
   const learner: Learner = { email, jar, client, accountId: account.accountId, projectId };
-  for (const targetId of TARGET_IDS) await answer(learner, await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 }));
+  // The learner already passed each target at level 1: the study exercise is the level-2 recall item.
+  for (const targetId of TARGET_IDS) {
+    await seedStudyPass(environment!.databaseUrl, { projectId, targetId, at: now });
+    await answer(learner, await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId }));
+  }
   if (channel === 'push') expect((await command('set_push_subscription', { commandId: newCommandId(), permission: 'granted', subscription: browserSubscription(`${push!.origin}/push/${account.accountId}`) }, jar)).status).toBe(200);
   if (channel) expect((await command('set_reminder_preferences', { commandId: newCommandId(), enabled: true, channel, localTime: '09:00', timeZone: 'UTC' }, jar)).status).toBe(200);
   learners.push(learner);
@@ -410,7 +414,7 @@ describe('V13 acceptance: storia delle review esportata, persistente oltre i log
     await expect.poll(() => deliveries.filter((path) => path === caraPath).length, { timeout: 60_000 }).toBeGreaterThan(0);
     const refusedAttempts = deliveries.filter((path) => path === caraPath).length;
     await environment!.stopWorkersGracefully();
-    const pending = await administeredExerciseId(cara.client, cara.projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    const pending = await administeredExerciseId(cara.client, cara.projectId, { commandId: newCommandId(), targetId: 't1' });
     await answer(cara, pending, 'submitted');
     const deletion = await command('request_account_deletion', { commandId: newCommandId(), password: PASSWORD, confirm: true, immediate: true }, cara.jar);
     expect(deletion.status).toBe(202);

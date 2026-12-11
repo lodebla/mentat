@@ -9,7 +9,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 import type { ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
 
 const DAY = 86_400_000;
@@ -307,10 +307,11 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
       nodeId: 'joins',
     });
     for (const targetId of TARGET_IDS) {
+      // The learner already passed the target at level 1: the study exercise is the level-2 recall item.
+      await seedStudyPass(environment!.databaseUrl, { projectId, targetId, at: now });
       const exerciseId = await administeredExerciseId(client, projectId, {
         commandId: newCommandId(),
         targetId,
-        level: 2,
       });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
       await client.submitExerciseAnswer(projectId, {

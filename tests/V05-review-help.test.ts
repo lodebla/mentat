@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ExerciseView, ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 import { isProjectSnapshotEventType, projectEventFromRow, type ProjectEventRow } from '../apps/web/src/lib/project-events';
 
 type ScriptedTool = { name: string; args: object };
@@ -271,7 +271,9 @@ describe('V05: help and conversation between review trials', () => {
     }, { timeout: 120_000 }).toBe(true);
     // Every target learned with one pass at its required level: basics, joins and other are learned.
     for (const { id } of TARGETS) {
-      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: id, level: 2 });
+      // Already passed at level 1: the study exercise is the level-2 recall item.
+      await seedStudyPass(environment.databaseUrl, { projectId, targetId: id, at: now });
+      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: id });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
       await answer(await client.getExercise(projectId, exerciseId), true);
     }

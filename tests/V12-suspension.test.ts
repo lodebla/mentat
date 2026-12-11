@@ -9,7 +9,7 @@ import {
   checkReminder, claimReminder, createDatabase, ensureReviewPlan, ensureReviewPlanInTransaction, publishReviewPlanFacts, setReminderPreferences, type DatabaseConnection,
 } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type Jar = { cookie: string };
@@ -176,7 +176,9 @@ describe('V12: a check right before the effect stops the work prepared before a 
     }, { timeout: 120_000 }).toBe(true);
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     for (const targetId of TARGET_IDS) {
-      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
+      // The learner already passed the target at level 1: the study exercise is the level-2 recall item.
+      await seedStudyPass(environment!.databaseUrl, { projectId, targetId, at: now });
+      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
       await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');

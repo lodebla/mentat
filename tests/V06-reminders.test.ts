@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { claimReminder, createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 const EMAIL = 'v06-reminders@example.test';
 const PASSWORD = 'a-long-v06-reminders-password';
@@ -256,12 +256,14 @@ describe('V06: study activity across histories, and reminders as background work
       return preparations.every(({ workId }) => snapshot.exercisePreparations?.find((entry) => entry.workId === workId)?.status === 'admitted');
     }, { timeout: 90_000 }).toBe(true);
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+    // The learner already passed each target at level 1: the next study exercise is the level-2 recall item.
+    for (const targetId of TARGET_IDS) await seedStudyPass(environment!.databaseUrl, { projectId, targetId, at: now });
     return projectId;
   }
 
   /** Saves an answer; returns once it is saved (`settle` also closes the difficulty and waits for the evaluation). */
   async function answer(projectId: string, targetId: string, settle = true): Promise<{ commandId: string; exerciseId: string }> {
-    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId, level: 2 });
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
     const commandId = newCommandId();
     await client.submitExerciseAnswer(projectId, { commandId, exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
