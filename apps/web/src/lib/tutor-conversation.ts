@@ -116,8 +116,7 @@ async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<boolea
     try {
       await owner.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
       await owner.query("UPDATE provider_attempts SET status=$3, attempt_class=$3, completed_at=$2 WHERE tutor_turn_id=$1 AND status='sending'", [turnId, runtime.clock.now(), classification.class]);
-      const failed = await owner.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1 AND status='running'", [turnId, runtime.clock.now()]);
-      if (failed.rowCount) await appendProjectEvent(owner, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: await readConversation(owner, turn.project_id, turn.session_id) });
+      await markTutorTurnFailed(owner, runtime, turnId, turn, null);
       await owner.query('COMMIT');
     } catch (error) { await owner.query('ROLLBACK'); throw error; }
     return true;
@@ -491,13 +490,17 @@ async function failTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTur
   try {
     await client.query('BEGIN');
     await client.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
-    const failed = await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2, failure_unavailability=$3 WHERE id=$1 AND status='running' RETURNING id", [turnId, runtime.clock.now(), unavailability]);
-    if (failed.rowCount) {
-      const nextTurnId = await startDeferredExerciseReturn(client, turn.session_id, runtime.clock.now());
-      await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, ...(nextTurnId ? { nextTurnId } : {}) }, data: await readConversation(client, turn.project_id, turn.session_id) });
-    }
+    await markTutorTurnFailed(client, runtime, turnId, turn, unavailability);
     await client.query('COMMIT');
   } catch (failure) { await client.query('ROLLBACK'); throw failure; } finally { client.release(); }
+}
+
+/** The terminal transition of a failed running turn, under the project's lock: the exercise return that waited for it starts. */
+async function markTutorTurnFailed(client: PoolClient, runtime: WebRuntime, turnId: string, turn: TutorTurn, unavailability: string | null): Promise<void> {
+  const failed = await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2, failure_unavailability=$3 WHERE id=$1 AND status='running' RETURNING id", [turnId, runtime.clock.now(), unavailability]);
+  if (!failed.rowCount) return;
+  const nextTurnId = await startDeferredExerciseReturn(client, turn.session_id, runtime.clock.now());
+  await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, ...(nextTurnId ? { nextTurnId } : {}) }, data: await readConversation(client, turn.project_id, turn.session_id) });
 }
 
 async function nextStep(client: PoolClient, turn: TutorTurn, reason: NextStep['reason'], now: Date, reviewAvailable: boolean): Promise<NextStep> {

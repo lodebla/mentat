@@ -643,15 +643,16 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
   }
   const row: ReturnTarget = { project_id: projectId, account_id: accountId, session_id: sessionId, activation_version: input.activationVersion };
   // An outcome is commented once: a turn that was closed by a break before it answered did not comment it, so it is due again under a new key.
+  // The outcome turns of an exercise are found by exercise and kind, whatever their key (a «Riprova» is `outcome:retry:<turnId>`).
   const late = await client.query<{ id: string; attempted: boolean }>(
-    `SELECT a.id, EXISTS (SELECT 1 FROM tutor_turns t WHERE t.trigger_key LIKE 'outcome:'||a.id::text||'%') AS attempted
+    `SELECT a.id, EXISTS (SELECT 1 FROM tutor_turns t WHERE t.exercise_id=a.id AND t.trigger_key LIKE 'outcome:%') AS attempted
      FROM exercise_administrations a
      WHERE a.session_id=$1 AND a.evaluation_status='evaluated' AND a.difficulty_status<>'pending'
        -- An exercise the Tutor started, one whose return was started, or one whose return was stored (TAUGHT: an outcome that arrived while
        -- the session was suspended or a turn was running); a side-panel outcome from before every exercise had a return is history.
-       AND (a.tutor_turn_id IS NOT NULL OR EXISTS (SELECT 1 FROM tutor_turns t WHERE t.trigger_key LIKE 'outcome:'||a.id::text||'%')
+       AND (a.tutor_turn_id IS NOT NULL OR EXISTS (SELECT 1 FROM tutor_turns t WHERE t.exercise_id=a.id AND t.trigger_key LIKE 'outcome:%')
          OR EXISTS (SELECT 1 FROM tutor_deferred_returns d WHERE d.exercise_id=a.id AND d.trigger_key LIKE 'outcome:%'))
-       AND NOT EXISTS (SELECT 1 FROM tutor_turns t WHERE t.trigger_key LIKE 'outcome:'||a.id::text||'%' AND (t.status='completed' OR t.stopped_by_learner))
+       AND NOT EXISTS (SELECT 1 FROM tutor_turns t WHERE t.exercise_id=a.id AND t.trigger_key LIKE 'outcome:%' AND (t.status='completed' OR t.stopped_by_learner))
      ORDER BY a.shown_at, a.id`, [sessionId]);
   const keyOf = (outcome: { id: string; attempted: boolean }) => outcome.attempted ? `outcome:${outcome.id}:resumed:${resumptionId}` : `outcome:${outcome.id}`;
   // The stored returns of these outcomes are consumed here: the first is commented now, the others are stored again in order.
