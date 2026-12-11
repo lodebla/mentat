@@ -67,7 +67,7 @@ function continuationIntent(request: ContinuationIntent): string {
 }
 
 export async function administerExercise(pool: Pool, input: AdministrationInput): Promise<CommandOutcome> {
-  const payload = { targetId: input.targetId, level: input.level, ...(input.testOut ? { testOut: true } : {}) };
+  const payload = { targetId: input.targetId, ...(input.level === undefined ? {} : { level: input.level }), ...(input.testOut ? { testOut: true } : {}) };
   return runCommand(pool, { ...input, commandType: 'administer_exercise', payload }, async (scope) => {
     const activeTurn = await scope.client.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id = $1 AND status IN ('accepted', 'running') LIMIT 1", [input.projectId]);
     if (activeTurn.rows[0]) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: activeTurn.rows[0].id, message: 'Wait for the tutor turn to finish before starting an exercise.' };
