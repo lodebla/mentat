@@ -517,9 +517,13 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
         await environment.killWorkers();
         expect(attempt, `attempt ${attempt}: projects before the held one migrated ${JSON.stringify(migrated)}`).toBeLessThan(5);
       }
-      let done = 0;
-      for (const { learner, projectId } of allProjects()) done += (await migrations(learner, projectId)).filter(({ data }) => data.policyVersion === patchVersion).length;
-      expect(done).toBe(heldIndex);
+      // Nothing of the held learner is committed: each of its projects waits on the held plan. The run can pass over the held project
+      // itself when one of the worker's own jobs locks its row (as above for the earlier ones) and then commit another learner's project
+      // after it, so the count is the projects before the held one plus, at most, those of other learners.
+      const migratedAtCrash: typeof order = [];
+      for (const entry of order) if ((await migrations(entry.learner, entry.projectId)).some(({ data }) => data.policyVersion === patchVersion)) migratedAtCrash.push(entry);
+      expect(migratedAtCrash.slice(0, heldIndex).map(({ projectId }) => projectId)).toEqual(order.slice(0, heldIndex).map(({ projectId }) => projectId));
+      expect(migratedAtCrash.filter(({ learner }) => learner === heldLearner).map(({ projectId }) => projectId)).toEqual([]);
       await environment.killWorkers();
     } finally {
       await holder.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [planLock]);

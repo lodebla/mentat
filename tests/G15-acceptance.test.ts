@@ -57,10 +57,15 @@ const userInput = (messages: { role: string; content: unknown }[]): RoleInput =>
 };
 const common = (data: RoleInput, itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: data.difficultyBand ?? 'intermediate',
   level: data.level ?? 1, estimatedDurationSeconds: 60, version: 1, status: 'draft' });
-const draftFor = (data: RoleInput, itemId: string): object => data.attachments?.length
-  ? { ...common(data, itemId), type: 'multiple_choice', prompt: 'Secondo l’appunto citato, per che fattore si moltiplica il ritardo?', codeRefs: [{ path: data.attachments[0]!.path, startLine: 2, endLine: 2 }],
-    options: [{ id: 'o1', text: '3', correct: true }, { id: 'o2', text: '2', correct: false }, { id: 'o3', text: '5', correct: false }] }
-  : { ...common(data, itemId), type: 'multiple_choice', prompt: 'Quanto vale il ritardo per ms = 1?', options: [{ id: 'o1', text: '3', correct: true }, { id: 'o2', text: '2', correct: false }, { id: 'o3', text: '5', correct: false }] };
+/** Level 1 asks with options; level 2 (after a level-1 pass) admits none: the same question becomes a completion to fill in. */
+const draftFor = (data: RoleInput, itemId: string): object => {
+  const question = data.attachments?.length
+    ? { prompt: 'Secondo l’appunto citato, per che fattore si moltiplica il ritardo?', codeRefs: [{ path: data.attachments[0]!.path, startLine: 2, endLine: 2 }] }
+    : { prompt: 'Quanto vale il ritardo per ms = 1?' };
+  return data.level === 2
+    ? { ...common(data, itemId), ...question, type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['3'] }] }
+    : { ...common(data, itemId), ...question, type: 'multiple_choice', options: [{ id: 'o1', text: '3', correct: true }, { id: 'o2', text: '2', correct: false }, { id: 'o3', text: '5', correct: false }] };
+};
 const concept = (id: string, extra: object = {}) => ({ id, title: id, estimatedMinutes: 30, prerequisiteIds: ['replica'], ...extra });
 
 const provider = createServer((request, response) => {
@@ -141,7 +146,10 @@ async function settledPreparations(projectId: string, atLeast = 1) {
 }
 
 async function closeEasy(projectId: string, exerciseId: string): Promise<void> {
-  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+  const response = (await client.getExercise(projectId, exerciseId)).item?.type === 'completion'
+    ? { type: 'completion' as const, answers: [{ spaceId: 's1', value: '3' }] }
+    : { type: 'multiple_choice' as const, selectedOptionIds: ['o1'] };
+  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response } });
   await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 120_000 }).toBe('evaluated');
 }
@@ -212,6 +220,8 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
     const projectId = await approvedProject(topic);
     const initial = await settledPreparations(projectId);
     const administer = () => administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
+    // The level-1 pass moves the target to level 2, whose band starts over from the pool the approval prepared; an easy pass there asks the harder band.
+    await closeEasy(projectId, await administer());
     await closeEasy(projectId, await administer());
     const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
     await say(projectId, session.refs.sessionId!, 1, 'Ecco i miei appunti', [file('appunti.md', NOTE_TEXT)]);
