@@ -31,7 +31,7 @@ export interface StudyPassSeed {
   readonly targetId: string;
   /** The level of the passed exercise; 1 by default, so that the next study exercise of the target is at level 2. */
   readonly level?: 1 | 2;
-  /** When the exercise was shown and answered: the test's clock; the database's current time for a test on the real clock. */
+  /** When the exercise was shown and answered: the test's clock; by default the project's latest event, on the app's clock (which may be fixed). */
   readonly at?: Date;
 }
 
@@ -45,8 +45,8 @@ export async function seedStudyPass(databaseUrl: string, seed: StudyPassSeed): P
   const level = seed.level ?? 1;
   const pool = new Pool({ connectionString: databaseUrl, max: 1 });
   try {
-    const project = (await pool.query<{ account_id: string; revision: string | null; session_id: string | null; passed: boolean; db_now: Date }>(
-      `SELECT p.account_id, now() AS db_now,
+    const project = (await pool.query<{ account_id: string; revision: string | null; session_id: string | null; passed: boolean; last_at: Date }>(
+      `SELECT p.account_id, COALESCE((SELECT max(ev.occurred_at) FROM project_events ev WHERE ev.project_id = p.id), p.created_at) AS last_at,
               (SELECT t->>'revision' FROM project_roadmaps r, jsonb_array_elements(r.proposal->'targets') t WHERE r.project_id = p.id AND r.status = 'approved' AND t->>'id' = $2) AS revision,
               (SELECT s.id FROM learning_sessions s WHERE s.project_id = p.id AND s.status = 'active' AND s.kind = 'study') AS session_id,
               EXISTS (SELECT 1 FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id
@@ -55,7 +55,7 @@ export async function seedStudyPass(databaseUrl: string, seed: StudyPassSeed): P
        FROM projects p WHERE p.id = $1`, [seed.projectId, seed.targetId, level])).rows[0];
     if (!project?.revision) throw new Error(`No approved target ${seed.targetId} in project ${seed.projectId}.`);
     if (project.passed) return null;
-    const at = seed.at ?? project.db_now;
+    const at = seed.at ?? project.last_at;
     const exerciseId = randomUUID();
     const common = { itemId: `seeded-pass-${exerciseId}`, knowledgeTarget: seed.targetId, targetRevision: project.revision, memoryMeasurement: 'none', difficultyBand: 'intermediate',
       level, prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?', estimatedDurationSeconds: 30, version: 1, status: 'validated' };
