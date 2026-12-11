@@ -130,7 +130,8 @@ it('delivers a pool preparation promoted to interactive while the dispatcher is 
 
     // The learner asks for that target now: the command promotes the latest pool preparation and commits before the dispatcher claims it.
     const owner = await database.pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = $1', [projectId]);
-    const asked = await administerExercise(database.pool, { accountId: owner.rows[0]!.account_id, projectId, commandId: newCommandId(), targetId: 'ta', now: environment.clock.now() });
+    // The test process has no coverage switch: the learner's «Lo so già» stands in for coverage (TAUGHT).
+    const asked = await administerExercise(database.pool, { accountId: owner.rows[0]!.account_id, projectId, commandId: newCommandId(), targetId: 'ta', now: environment.clock.now(), alreadyKnown: true });
     if (asked.kind !== 'accepted') throw new Error(`The exercise was not requested: ${JSON.stringify(asked)}`);
     expect(pool.indexOf(asked.queueWorkId!)).toBeGreaterThan(0);
     await holder.query('ROLLBACK');

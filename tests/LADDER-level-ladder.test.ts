@@ -47,9 +47,12 @@ async function admit(learner: Learner, targetId: string, level: 1 | 2 | 3, itemI
 
 type Served = { exerciseId: string; itemId: string; level: number } | { preparedLevel: number } | { conflict: string };
 
-/** A study exercise as the side panel, the offer and the Tutor ask it: the target only, never a level. */
+/**
+ * A study exercise as the side panel and the Tutor ask it: the target only, never a level. The test process calls the database layer
+ * without the harness's coverage switch: the learner's «Lo so già» stands in for coverage (TAUGHT), which this file does not test.
+ */
 async function study(learner: Learner, targetId: string, extra: { assessmentRunId?: string; level?: 1 | 2 | 3 } = {}): Promise<Served> {
-  const outcome = await administerExercise(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), targetId, now: tick(), ...extra });
+  const outcome = await administerExercise(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), targetId, now: tick(), alreadyKnown: true, ...extra });
   if (outcome.kind === 'completed') {
     const exerciseId = (outcome.receipt.refs as { exerciseId: string }).exerciseId;
     const row = (await database.pool.query<{ item: { itemId: string; level: number } }>('SELECT item FROM exercise_administrations WHERE id = $1', [exerciseId])).rows[0]!;

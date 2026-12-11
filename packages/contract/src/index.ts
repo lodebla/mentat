@@ -885,6 +885,8 @@ export const AdministerExerciseRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   targetId: PrepareExerciseRequestSchema.properties.targetId,
   testOut: Type.Optional(Type.Boolean()),
+  /** TAUGHT: the learner says they already know the target (the side panel's «Lo so già»): a study exercise starts even if nothing covered it. */
+  alreadyKnown: Type.Optional(Type.Literal(true)),
 }, { additionalProperties: false });
 export type AdministerExerciseRequest = Static<typeof AdministerExerciseRequestSchema>;
 export const RetireExerciseItemRequestSchema = Type.Object({
@@ -1819,6 +1821,8 @@ export const ProjectSnapshotSchema = Type.Object(
     exercisePreparations: Type.Optional(Type.Array(ExercisePreparationViewSchema)),
     /** LADDER: by target of the approved roadmap, the level its next study exercise is asked at; the code chooses it, never the caller. */
     studyLevels: Type.Optional(Type.Record(Type.String(), Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]))),
+    /** TAUGHT: the targets of the approved roadmap a study exercise may start on without the learner's «Lo so già» (explained, passed, verified in the pretest). */
+    coveredTargets: Type.Optional(Type.Array(Type.String())),
     /** E18: «target da rivedere» — no automatic replacement is queued for these until a roadmap patch gives the target a new revision. */
     targetReviews: Type.Optional(Type.Array(TargetReviewSchema)),
     exercises: Type.Optional(Type.Array(ExerciseViewSchema)),

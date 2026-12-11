@@ -114,6 +114,13 @@ export interface TestEnvironmentOptions {
   };
   /** The test-mode boundary of `@mentat/egress` (scripted DNS, routes to a local TLS origin, its CA), for web and worker. */
   readonly egress?: TestEgressBoundary;
+  /**
+   * TAUGHT: whether a study exercise needs its target covered. `covered` (the default) sets the test switch `MENTAT_TEST_TARGETS_COVERED=all`:
+   * every target of the approved roadmap counts as covered, so a test that is not about the gate needs no Tutor explanation first.
+   * `recorded` leaves coverage to the facts (a Tutor explanation that declares the target, a valid pass, the pretest): the tests of the
+   * side panel, the composer button, the Tutor's exercise action and the return turn after an outcome run with it.
+   */
+  readonly coverage?: 'covered' | 'recorded';
 }
 
 interface ManagedProcess {
@@ -207,6 +214,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   delete childEnvironment.MENTAT_TEST_PROMPT_REVISIONS;
   delete childEnvironment.MENTAT_TEST_RULE_REVISION;
   delete childEnvironment.MENTAT_TEST_MEMORY_POLICY;
+  if (options.coverage === 'recorded') delete childEnvironment.MENTAT_TEST_TARGETS_COVERED;
+  else childEnvironment.MENTAT_TEST_TARGETS_COVERED = 'all';
   const limitOverrides = {
     ...(options.compactionThresholdEntries === undefined ? {} : { compactionThresholdEntries: options.compactionThresholdEntries }),
     ...(options.rephraseWindowDays === undefined ? {} : { rephraseWindowDays: options.rephraseWindowDays }),

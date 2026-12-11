@@ -537,11 +537,12 @@ export function exerciseReturnKind(triggerKey: string | null): ExerciseReturnKin
 
 interface ReturnTarget { project_id: string; account_id: string; session_id: string; activation_version: number }
 
+/** TAUGHT: every exercise of the active study session has a return, whatever started it (side panel, the Tutor's action). */
 async function findReturnTarget(client: PoolClient, exerciseId: string): Promise<ReturnTarget | null> {
   const found = await client.query<ReturnTarget>(
     `SELECT a.project_id, a.account_id, a.session_id, p.activation_version FROM exercise_administrations a
-     JOIN learning_sessions s ON s.id=a.session_id AND s.status='active' JOIN projects p ON p.id=a.project_id
-     WHERE a.id=$1 AND a.tutor_turn_id IS NOT NULL`, [exerciseId]);
+     JOIN learning_sessions s ON s.id=a.session_id AND s.status='active' AND s.kind='study' JOIN projects p ON p.id=a.project_id
+     WHERE a.id=$1`, [exerciseId]);
   return found.rows[0] ?? null;
 }
 
@@ -557,15 +558,16 @@ async function insertReturnTurn(client: PoolClient, row: ReturnTarget, exerciseI
 }
 
 /**
- * The outcome (or the technical failure of one evaluation run) of an exercise the Tutor administered starts exactly one
+ * The outcome (or the technical failure of one evaluation run) of an exercise of the active study session starts exactly one
  * Tutor turn, which also takes the queued messages. Caller holds the project lock; `trigger_key` makes a redelivery a no-op.
  * A session has one active turn: if one is still running, the return is stored and starts when that turn ends
  * (`startDeferredExerciseReturn`), so the commit of the outcome never depends on the free place.
- * An exercise of a session that is no longer active starts nothing: it is seen when that node is resumed.
+ * An exercise of a session that is no longer active starts nothing: it is seen when that node is resumed. Without an acknowledged
+ * Tutor model no turn starts.
  */
 export async function startExerciseReturnTurn(client: PoolClient, input: { exerciseId: string; trigger: { kind: 'outcome' } | { kind: 'failure'; evaluationRunId: string }; now: Date }): Promise<string | null> {
   const row = await findReturnTarget(client, input.exerciseId);
-  if (!row) return null;
+  if (!row || !await getCurrentProviderDisclosure(client, 'tutor', true)) return null;
   const key = input.trigger.kind === 'outcome' ? `outcome:${input.exerciseId}` : `failure:${input.trigger.evaluationRunId}`;
   const active = await client.query("SELECT 1 FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running')", [row.session_id]);
   if (active.rowCount) {
@@ -631,7 +633,9 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
   const late = await client.query<{ id: string; attempted: boolean }>(
     `SELECT a.id, EXISTS (SELECT 1 FROM tutor_turns t WHERE t.trigger_key LIKE 'outcome:'||a.id::text||'%') AS attempted
      FROM exercise_administrations a
-     WHERE a.session_id=$1 AND a.tutor_turn_id IS NOT NULL AND a.evaluation_status='evaluated' AND a.difficulty_status<>'pending'
+     WHERE a.session_id=$1 AND a.evaluation_status='evaluated' AND a.difficulty_status<>'pending'
+       -- An exercise the Tutor started, or one whose return was started (TAUGHT): a side-panel outcome from before every exercise had a return is history.
+       AND (a.tutor_turn_id IS NOT NULL OR EXISTS (SELECT 1 FROM tutor_turns t WHERE t.trigger_key LIKE 'outcome:'||a.id::text||'%'))
        AND NOT EXISTS (SELECT 1 FROM tutor_turns t WHERE t.trigger_key LIKE 'outcome:'||a.id::text||'%' AND (t.status='completed' OR t.stopped_by_learner))
      ORDER BY a.shown_at, a.id`, [sessionId]);
   const keyOf = (outcome: { id: string; attempted: boolean }) => outcome.attempted ? `outcome:${outcome.id}:resumed:${resumptionId}` : `outcome:${outcome.id}`;

@@ -1,0 +1,52 @@
+import { coveredTargetIds, targetExerciseStates, type EvidenceOrigin, type TargetExerciseState } from '@mentat/engine';
+import type { Pool, PoolClient } from 'pg';
+import { readTestMode } from '../../instance/src/test-mode';
+import { readEvidenceValidityEvents, readPretestOrientations, readProjectEvidence } from './learning-progress';
+
+type Queryable = Pool | PoolClient;
+type RoadmapTarget = { id: string; conceptId: string; revision: string; requiredLevel: 1 | 2 | 3 };
+
+/** Where each administration of the project comes from: a pretest or test-out run, a review session, otherwise study. */
+async function readOrigins(client: Queryable, projectId: string): Promise<Map<string, EvidenceOrigin>> {
+  const rows = await client.query<{ id: string; origin: EvidenceOrigin }>(
+    `SELECT a.id, CASE WHEN r.kind = 'pretest' THEN 'pretest' WHEN r.kind = 'test_out' OR a.test_out THEN 'test_out' WHEN s.kind = 'review' THEN 'review' ELSE 'study' END AS origin
+     FROM exercise_administrations a LEFT JOIN assessment_runs r ON r.id = a.assessment_run_id LEFT JOIN learning_sessions s ON s.id = a.session_id
+     WHERE a.project_id = $1`, [projectId]);
+  return new Map(rows.rows.map((row) => [row.id, row.origin]));
+}
+
+/**
+ * TAUGHT: the facts coverage is read from, and the covered targets of the approved roadmap (`coveredTargetIds`). Under the test switch
+ * `MENTAT_TEST_TARGETS_COVERED` (test mode only) every target counts as covered.
+ */
+async function readCoverage(client: Queryable, projectId: string, now: Date) {
+  const roadmap = await client.query<{ proposal: { targets: RoadmapTarget[] } }>(`SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId]);
+  const targets = roadmap.rows[0]?.proposal.targets ?? [];
+  const evidence = await readProjectEvidence(client, projectId);
+  const validityEvents = await readEvidenceValidityEvents(client, projectId);
+  const origins = await readOrigins(client, projectId);
+  if (readTestMode().targetsCovered) return { targets, evidence, validityEvents, origins, covered: new Set(targets.map((target) => target.id)) };
+  const declared = await client.query<{ target_id: string }>(
+    `SELECT DISTINCT unnest(covered_target_ids) AS target_id FROM tutor_entries
+     WHERE project_id = $1 AND author = 'tutor' AND delivery_status = 'delivered' AND NOT interrupted`, [projectId]);
+  const covered = coveredTargetIds({ targets, declaredTargetIds: declared.rows.map((row) => row.target_id), evidence, validityEvents, origins,
+    pretestOrientations: await readPretestOrientations(client, projectId, now), now });
+  return { targets, evidence, validityEvents, origins, covered };
+}
+
+/** The covered targets of the project's approved roadmap: a study exercise is administered only on one of these, or on the learner's claim. */
+export async function readCoveredTargetIds(client: Queryable, projectId: string, now: Date): Promise<Set<string>> {
+  return (await readCoverage(client, projectId, now)).covered;
+}
+
+/** D8: the exercises of each target of a node, as the Tutor reads them in every turn of that node (`targetExerciseStates`). */
+export async function readTargetExerciseStates(client: Queryable, projectId: string, conceptId: string, now: Date): Promise<TargetExerciseState[]> {
+  const { targets, evidence, validityEvents, origins, covered } = await readCoverage(client, projectId, now);
+  const ready = await client.query<{ target_id: string; target_revision: string; level: number }>(
+    `SELECT p.target_id, p.target_revision, p.level FROM exercise_preparations p
+     WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)
+       AND NOT EXISTS (SELECT 1 FROM exercise_administrations a WHERE a.project_id = p.project_id AND a.item->>'itemId' = p.item_id)`, [projectId]);
+  return targetExerciseStates({ targets: targets.filter((target) => target.conceptId === conceptId), covered, evidence, validityEvents, origins, now,
+    readyItems: ready.rows.map((row) => ({ targetId: row.target_id, targetRevision: row.target_revision, level: Number(row.level) })) });
+}

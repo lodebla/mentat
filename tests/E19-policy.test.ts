@@ -696,9 +696,10 @@ describe('E19 policy over the real signals of the trial', () => {
     const accountId = (await database.pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1', [id])).rows[0]!.account_id;
     // A turn that is no longer current asks for the block: the answer is the block, its decision is not kept.
     const turnId = (await database.pool.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id=$1 AND status='completed' ORDER BY started_at LIMIT 1", [id])).rows[0]!.id;
-    expect(await probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', sessionId: second, tutorTurnId: turnId, now: new Date() })).toMatchObject({ available: false, reason: 'persistent_error' });
+    // The test process calls the database layer without the harness's coverage switch: the learner's «Lo so già» stands in for coverage.
+    expect(await probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', sessionId: second, tutorTurnId: turnId, now: new Date(), alreadyKnown: true })).toMatchObject({ available: false, reason: 'persistent_error' });
     expect(await blocksOf(id)).toEqual([]);
-    const probe = () => probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', sessionId: second, now: new Date() });
+    const probe = () => probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', sessionId: second, now: new Date(), alreadyKnown: true });
     await withInsertBarrier(async (release, blocked) => {
       const probing = probe();
       await blocked();

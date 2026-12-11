@@ -67,7 +67,8 @@ async function cliOutside(args: readonly string[], variables: Record<string, str
 
 describe('B-TESTMODE acceptance: modalità di test centralizzata e visibile', () => {
   beforeAll(async () => {
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+    // The switch lists below are exact: the harness's default coverage switch (MENTAT_TEST_TARGETS_COVERED) stays off here.
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, coverage: 'recorded' });
     await client().bootstrap({ code: await createBootstrapCode(environment), email: 'testmode-admin@example.test', password: PASSWORD, birthYear: 1980 });
     buildFile = join(mkdtempSync(join(tmpdir(), 'testmode-build-')), 'build-info.json');
     writeFileSync(buildFile, JSON.stringify({ repositoryUrl: 'https://example.test/mentat', commit: '', version: '0.0.0-test' }));

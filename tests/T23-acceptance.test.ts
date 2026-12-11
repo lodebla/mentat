@@ -90,7 +90,7 @@ const providerServer = createServer((request, response) => {
     const tools = input.tools.map(({ function: tool }) => tool.name);
     if (input.model === 'tutor-model') {
       toolCall(response, input.model, tools.includes('explain') ? 'explain' : tools[0]!, {
-        conceptId: 'joins', intent: 'Spiegare il concetto', presentation: { message: 'Una LEFT JOIN conserva le righe di sinistra.' },
+        conceptId: 'joins', intent: 'Spiegare il concetto', presentation: { message: 'Una LEFT JOIN conserva le righe di sinistra.' }, targetIds: ['joins-left'],
       });
     } else if (input.model === 'reviewer-model') {
       if (reviewerFailuresLeft > 0) {

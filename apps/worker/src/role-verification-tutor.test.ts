@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HISTORY_TOOL_TEXTS } from '@mentat/db';
+import { targetExerciseStates } from '@mentat/engine';
 import { TUTOR_SCENARIO_NODE, TUTOR_SCENARIO_ROADMAP, TUTOR_SCENARIOS } from '@mentat/llm';
 import { tutorContextEntries, tutorConversationContext, tutorNode, tutorTurnContext } from '../../web/src/lib/tutor-context';
 import { tutorScenarioTools } from './tutor-scenario-tools';
@@ -10,16 +11,19 @@ import { tutorScenarioTools } from './tutor-scenario-tools';
 // no history tools: the model took the target id as `conceptId` in 7 of 15 runs, which no turn of the instance had ever done.
 
 const concept = TUTOR_SCENARIO_ROADMAP.concepts[0]!;
-type ScenarioContext = { goal: unknown; conversation: Record<string, unknown> & { entries: { author: string; action?: string }[] } };
+type ScenarioContext = { goal: unknown; exercises: { targetId: string; covered: boolean }[]; conversation: Record<string, unknown> & { entries: { author: string; action?: string }[] } };
 
 describe('Tutor scenarios: what the web turn gives the Tutor', () => {
   it('reads the node and the context the web turn builds, byte for byte', () => {
     const node = tutorNode({ roadmap: TUTOR_SCENARIO_ROADMAP, concept, learning: null, evidence: [], inactive: new Map() });
     expect(node).toEqual(TUTOR_SCENARIO_NODE);
     for (const scenario of TUTOR_SCENARIOS) {
-      const { goal, conversation } = scenario.context as ScenarioContext;
+      const { goal, exercises, conversation } = scenario.context as ScenarioContext;
+      // The exercises as the engine reads them for a target with no evidence and no ready item, covered as the scenario says.
+      const covered = new Set(exercises.filter((entry) => entry.covered).map((entry) => entry.targetId));
       const expected = tutorTurnContext({
         roadmap: TUTOR_SCENARIO_ROADMAP, nodeId: concept.id, goal, node, attachments: [], returnFact: null, suspendedAt: null, rephrase: null,
+        exercises: targetExerciseStates({ targets: TUTOR_SCENARIO_ROADMAP.targets, covered, evidence: [], validityEvents: [], origins: new Map(), readyItems: [], now: new Date('2026-12-10T00:00:00.000Z') }),
         rephraseDays: 30, rephraseCounts: {}, artifactOutcomes: [], review: null, reviewPrerequisites: undefined,
         conversation: tutorConversationContext({ conversation, entries: tutorContextEntries(conversation, null), attachments: new Map(), inactive: new Map(), compaction: null, chat: null, continuity: null }),
       });

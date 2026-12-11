@@ -100,19 +100,30 @@ function quoteIsIn(quote: string, erasedTexts: readonly string[]): boolean {
   return normalized.length > 0 && erasedTexts.some((text) => normalizeCitation(text).includes(normalized));
 }
 
+/** The arguments of a Tutor action that quote the learner: a request (`learnerRequest`) and the claim to know a target already (`alreadyKnown`, TAUGHT). */
+const QUOTING_ARGUMENTS = ['learnerRequest', 'alreadyKnown'] as const;
+
 /**
- * The output of a Tutor call as it may be kept, decided under the project lock an erase takes: a quote of its `learnerRequest` stays only
- * while some learner message of the project still holds those words and the turn is still the one the project waits for. An erase that ran
- * while the reply was on its way has removed the words (and scans only what is stored), a turn that was superseded will never use them.
+ * The output of a Tutor call as it may be kept, decided under the project lock an erase takes: a quote of its `learnerRequest` or
+ * `alreadyKnown` stays only while some learner message of the project still holds those words and the turn is still the one the project
+ * waits for. An erase that ran while the reply was on its way has removed the words (and scans only what is stored), a turn that was
+ * superseded will never use them.
  */
 export async function storableTutorOutput(client: PoolClient, projectId: string, turnId: string, output: { action: string; args: Record<string, unknown> }): Promise<{ action: string; args: Record<string, unknown> }> {
-  const request = output.args.learnerRequest;
-  if (!request || typeof request !== 'object' || typeof (request as { quote?: unknown }).quote !== 'string') return output;
+  const quoting = QUOTING_ARGUMENTS.filter((key) => {
+    const argument = output.args[key];
+    return argument && typeof argument === 'object' && typeof (argument as { quote?: unknown }).quote === 'string';
+  });
+  if (quoting.length === 0) return output;
   const turn = await client.query(
     `SELECT 1 FROM tutor_turns t JOIN projects p ON p.id = t.project_id WHERE t.id = $1 AND t.status = 'running' AND p.activation_version = t.activation_version`, [turnId]);
-  const texts = await client.query<{ text: string }>("SELECT text FROM tutor_entries WHERE project_id = $1 AND author = 'learner'", [projectId]);
-  if (turn.rowCount && quoteIsIn((request as { quote: string }).quote, texts.rows.map((row) => row.text))) return output;
-  return { ...output, args: { ...output.args, learnerRequest: { ...request, quote: ERASED_QUOTE, erased: true } } };
+  const texts = (await client.query<{ text: string }>("SELECT text FROM tutor_entries WHERE project_id = $1 AND author = 'learner'", [projectId])).rows.map((row) => row.text);
+  const args = { ...output.args };
+  for (const key of quoting) {
+    const argument = args[key] as { quote: string };
+    if (!turn.rowCount || !quoteIsIn(argument.quote, texts)) args[key] = { ...argument, quote: ERASED_QUOTE, erased: true };
+  }
+  return { ...output, args };
 }
 
 /** A selection decision (and a public view of it) keeps the words the learner quoted: when the message goes, so does the quote. */
@@ -124,7 +135,7 @@ function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[], mar
   if (value && typeof value === 'object') {
     let changed = false;
     const entries = Object.entries(value).map(([key, entry]) => {
-      if (key === 'learnerRequest' && entry && typeof entry === 'object' && typeof (entry as { quote?: unknown }).quote === 'string'
+      if ((QUOTING_ARGUMENTS as readonly string[]).includes(key) && entry && typeof entry === 'object' && typeof (entry as { quote?: unknown }).quote === 'string'
         && quoteIsIn((entry as { quote: string }).quote, erasedTexts)) {
         changed = true;
         return [key, { ...entry, quote: ERASED_QUOTE, ...(markErased ? { erased: true } : {}) }];
@@ -172,7 +183,7 @@ async function eraseSelectionCopies(client: PoolClient, projectIds: string[], ev
   }
   // The Tutor's accepted action is kept as the attempt's output with every argument, the quote among them. Measures, costs and identity stay.
   const attempts = await client.query<{ id: string; raw_output: unknown }>(
-    "SELECT id, raw_output FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id = ANY($1::uuid[])) AND raw_output::text LIKE '%learnerRequest%'", [projectIds],
+    "SELECT id, raw_output FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id = ANY($1::uuid[])) AND (raw_output::text LIKE '%learnerRequest%' OR raw_output::text LIKE '%alreadyKnown%')", [projectIds],
   );
   for (const row of attempts.rows) {
     // A Tutor output kept for the recovery of its turn: the placeholder is marked, so the recovery never reads it as a quote.
