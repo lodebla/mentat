@@ -95,11 +95,11 @@ test('open format: Shift+Enter breaks the line, Enter prepares, writing or click
   }, { timeout: 30_000 }).toBe('admitted');
   await reloadConversation(page);
   await expect(page.getByText('Ragioniamo sulle join.')).toBeVisible();
-  await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
+  const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
   const panel = page.getByTestId('exercise-panel');
   const prepared = panel.getByText('Pronta: premi Invio per inviare · Esc per modificare');
   const field = panel.getByTestId('exercise-open-answer');
-  const exerciseId = (await client.getProject(projectId)).exercises![0]!.exerciseId;
+  const exerciseId = refs.exerciseId!;
   await expect(panel.getByRole('heading', { name: item.prompt })).toBeFocused();
   // Enter without an answer does nothing.
   await field.focus();
