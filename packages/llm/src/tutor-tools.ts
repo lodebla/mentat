@@ -88,7 +88,7 @@ export const LearnerRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 export const ExerciseArgsSchema = Type.Object(
-  { ...base, knowledgeTarget: Text, level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]), learnerRequest: Type.Optional(LearnerRequestSchema) },
+  { ...base, knowledgeTarget: Text, learnerRequest: Type.Optional(LearnerRequestSchema) },
   { additionalProperties: false },
 );
 export const NextArgsSchema = Type.Object(
@@ -207,7 +207,7 @@ export const CORE_TUTOR_TOOLS: readonly TutorToolDefinition[] = [
   { name: 'ask', kind: 'pedagogical', description: 'Fai una domanda non valutata al learner.', parameters: AskArgsSchema, refine: refinePresented },
   { name: 'explain', kind: 'pedagogical', description: 'Spiega; il learner prosegue scrivendo in chat.', parameters: ExplainArgsSchema, refine: refinePresented },
   { name: 'artifact', kind: 'pedagogical', description: 'Mostra un blocco interattivo oppure riusa un artefatto esatto con artifactId e version da list_artifacts.', parameters: ArtifactArgsSchema, refine: refinePresented },
-  { name: 'exercise', kind: 'pedagogical', description: 'Proponi un esercizio valutato su un target e un livello; l’esercizio lo sceglie il sistema. Se il learner ha chiesto più sfida, consolidamento o meno carico in un suo messaggio dopo l’ultimo esercizio, indica un solo learnerRequest con il tipo e le sue parole esatte.', parameters: ExerciseArgsSchema, refine: refinePresented },
+  { name: 'exercise', kind: 'pedagogical', description: 'Proponi un esercizio valutato su un target; il livello e l’esercizio li sceglie il sistema. Se il learner ha chiesto più sfida, consolidamento o meno carico in un suo messaggio dopo l’ultimo esercizio, indica un solo learnerRequest con il tipo e le sue parole esatte.', parameters: ExerciseArgsSchema, refine: refinePresented },
   { name: 'next', kind: 'pedagogical', description: 'Segnala la fine dell’attività; il passo successivo lo decide il codice.', parameters: NextArgsSchema },
   { name: 'read_node', kind: 'internal', description: 'Leggi target, stato e prerequisiti di un nodo della roadmap.', parameters: ReadNodeArgsSchema },
   { name: 'list_artifacts', kind: 'internal', description: 'Elenca gli artefatti già validati di un nodo.', parameters: ListArtifactsArgsSchema },

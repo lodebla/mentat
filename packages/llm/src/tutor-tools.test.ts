@@ -56,7 +56,6 @@ const examples: ReadonlyArray<{ tool: string; arguments: unknown }> = [
       intent: 'test_application',
       presentation: { message: 'Vediamo se ti torna con un caso concreto.' },
       knowledgeTarget: 'replication-lag',
-      level: 2,
     },
   },
   { tool: 'next', arguments: { reason: 'objective_met' } },
@@ -87,14 +86,14 @@ describe('Tutor tool registry', () => {
     ['a static artifact of another type', 'explain', { ...common, presentation: { message: 'm', artifacts: [{ type: 'image', goal: 'g' }] } }],
     ['a missing response', 'ask', common],
     ['a choice with one option', 'ask', { ...common, response: { kind: 'choice', options: ['solo'] } }],
-    ['level 4', 'exercise', { ...common, knowledgeTarget: 't', level: 4 }],
-    ['a missing target', 'exercise', { ...common, level: 2 }],
-    ['an item chosen by the Tutor', 'exercise', { ...common, knowledgeTarget: 't', level: 2, exerciseId: 'e1' }],
-    ['a purpose of the exercise', 'exercise', { ...common, knowledgeTarget: 't', level: 2, purpose: 'rendere più facile' }],
-    ['a free reason next to the request', 'exercise', { ...common, knowledgeTarget: 't', level: 2, learnerRequest: { kind: 'less_load', quote: 'più leggero', reason: 'è frustrato' } }],
-    ['a request of an unknown kind', 'exercise', { ...common, knowledgeTarget: 't', level: 2, learnerRequest: { kind: 'easier', quote: 'più leggero' } }],
-    ['a request without the learner’s words', 'exercise', { ...common, knowledgeTarget: 't', level: 2, learnerRequest: { kind: 'less_load', quote: '' } }],
-    ['two requests', 'exercise', { ...common, knowledgeTarget: 't', level: 2, learnerRequest: [{ kind: 'less_load', quote: 'più leggero' }, { kind: 'more_challenge', quote: 'più sfida' }] }],
+    ['a level chosen by the Tutor', 'exercise', { ...common, knowledgeTarget: 't', level: 2 }],
+    ['a missing target', 'exercise', common],
+    ['an item chosen by the Tutor', 'exercise', { ...common, knowledgeTarget: 't', exerciseId: 'e1' }],
+    ['a purpose of the exercise', 'exercise', { ...common, knowledgeTarget: 't', purpose: 'rendere più facile' }],
+    ['a free reason next to the request', 'exercise', { ...common, knowledgeTarget: 't', learnerRequest: { kind: 'less_load', quote: 'più leggero', reason: 'è frustrato' } }],
+    ['a request of an unknown kind', 'exercise', { ...common, knowledgeTarget: 't', learnerRequest: { kind: 'easier', quote: 'più leggero' } }],
+    ['a request without the learner’s words', 'exercise', { ...common, knowledgeTarget: 't', learnerRequest: { kind: 'less_load', quote: '' } }],
+    ['two requests', 'exercise', { ...common, knowledgeTarget: 't', learnerRequest: [{ kind: 'less_load', quote: 'più leggero' }, { kind: 'more_challenge', quote: 'più sfida' }] }],
     ['an invented reason', 'next', { reason: 'learned' }],
     ['a next tool that tries to assign progress', 'next', { reason: 'objective_met', learned: true }],
     ['a single step', 'artifact', { ...common, artifact: { type: 'steps', steps: [{ text: 'uno' }] } }],
@@ -121,7 +120,7 @@ describe('Tutor tool registry', () => {
   });
 
   it('accepts an exercise with a single verifiable request of the learner', () => {
-    const args = { ...common, knowledgeTarget: 't', level: 2, learnerRequest: { kind: 'less_load', quote: 'qualcosa di più leggero' } };
+    const args = { ...common, knowledgeTarget: 't', learnerRequest: { kind: 'less_load', quote: 'qualcosa di più leggero' } };
     expect(registry.parse('exercise', args)).toMatchObject({ call: { kind: 'pedagogical', action: 'exercise' }, args });
   });
 

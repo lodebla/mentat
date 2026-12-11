@@ -172,12 +172,11 @@ const REPORT_SQL = 'SELECT c.nome, o.totale\nFROM clienti c\nLEFT JOIN ordini o 
 export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   {
     id: 'exercise_on_request',
-    context: tutorContext({ learner: 'Mettimi alla prova: voglio un esercizio valutato di livello 2 su questo obiettivo.' }),
+    context: tutorContext({ learner: 'Mettimi alla prova: voglio un esercizio valutato su questo obiettivo.' }),
     consecutiveExplains: 0,
     evaluate: ({ action }) => {
       if (action?.action !== 'exercise') return `Ha risposto con ${action?.action ?? 'nessuna azione'} invece di exercise.`;
-      if (action.args.knowledgeTarget !== 'joins-left') return 'L’esercizio non è sul target richiesto.';
-      return action.args.level === 2 ? null : 'L’esercizio non è al livello richiesto.';
+      return action.args.knowledgeTarget === 'joins-left' ? null : 'L’esercizio non è sul target richiesto.';
     },
   },
   {
