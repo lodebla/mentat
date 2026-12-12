@@ -231,9 +231,10 @@ type NextChoice = Omit<NextNodeRequest, 'commandId'>;
  * `qa` is the tester view's QA surface (I20), shown inside the modal while it is open, since everything outside it is inert then;
  * `onDialogChange` says when the modal opens and closes.
  */
-export function RoadmapMap({ snapshot, notice = '', provisionals, client, onReload, onChoose, resume, onResumeHandled, study, onStudyHandled, open, onOpenHandled, away, onFollow, onReview, closures, onToday, qa, onDialogChange }: { away: AwayView | null; onFollow: (stale: boolean) => void; snapshot: ProjectSnapshot; /** The page's status message: the page under the sheet is out of sight, so the study view says it. */ notice?: string; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', next: NextChoice | undefined, onConfirmation: (message: string) => void) => Promise<string>; resume?: { readonly exerciseId: string; readonly nonce: number } | null; onResumeHandled?: () => void; study?: { readonly nodeId: string; readonly atVersion: number } | null; onStudyHandled?: () => void; open?: { readonly nodeId: string } | null; onOpenHandled?: () => void; onReview: (destination: { projectId: string; plan: ReviewPlanView }) => void; closures: ReadonlyMap<string, SessionClosure>; onToday: () => void; qa?: ReactNode; onDialogChange?: (open: boolean) => void }) {
+export function RoadmapMap({ snapshot, notice = '', provisionals, client, onReload, onChoose, resume, onResumeHandled, study, onStudyHandled, open, onOpenHandled, away, onFollow, onReview, closures, onToday, qa, onDialogChange }: { away: AwayView | null; onFollow: (stale: boolean) => void; snapshot: ProjectSnapshot; /** The page's status message: the page under the sheet is out of sight, so the study view says it. */ notice?: string; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', next: NextChoice | undefined, onConfirmation: (message: string) => void, newChat?: true) => Promise<string>; resume?: { readonly exerciseId: string; readonly nonce: number } | null; onResumeHandled?: () => void; study?: { readonly nodeId: string; readonly atVersion: number } | null; onStudyHandled?: () => void; open?: { readonly nodeId: string } | null; onOpenHandled?: () => void; onReview: (destination: { projectId: string; plan: ReviewPlanView }) => void; closures: ReadonlyMap<string, SessionClosure>; onToday: () => void; qa?: ReactNode; onDialogChange?: (open: boolean) => void }) {
   const proposal = snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal : undefined;
   const active = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
+  const chatActive = snapshot.focus.sessions.some((session) => session.sessionId === snapshot.focus.activeSessionId && session.kind === 'study');
   const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
   const [selected, setSelected] = useState(initial);
   const [view, setView] = useState<'project' | 'study' | 'map' | 'detail' | 'resume' | 'next' | 'closed'>('project');
@@ -543,7 +544,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
       setNextStatus({ busy: false, message: 'Non è stato possibile aprire il piano di oggi. Riprova.' });
     }
   }
-  function pickNode(nodeId: string, access: 'recommendation' | 'learner_request') {
+  function pickNode(nodeId: string, access: 'recommendation' | 'learner_request', newChat?: true) {
     const attempt = Symbol();
     choiceAttempt.current = attempt;
     setChoice({ busy: true, message: '' });
@@ -555,7 +556,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     void onChoose(nodeId, access, inNextChoice ? nextChoice : undefined, (message) => {
       confirmed = true;
       showOutcome(message);
-    }).then((message) => {
+    }, newChat).then((message) => {
       if (!confirmed) showOutcome(message);
     });
   }
@@ -751,6 +752,8 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
                 if (node.id === active) { if (inNextChoice) leaveNextChoice(); else setView('study'); return; }
                 pickNode(node.id, states[node.id]!.availability === 'più avanti' ? 'learner_request' : 'recommendation');
               }}><Icon name={states[node.id]!.availability === 'più avanti' ? 'arrowRight' : 'book'} />{states[node.id]!.availability === 'più avanti' ? 'Prosegui comunque' : 'Studia questo nodo'}</button>
+              {/* ONECHAT: «Studia questo nodo» moves the chat in course; «Nuova chat» leaves it in pause and starts another on this node. */}
+              {chatActive && <button type="button" data-testid={`new-chat-node-${node.id}`} disabled={choice.busy} onClick={() => pickNode(node.id, states[node.id]!.availability === 'più avanti' ? 'learner_request' : 'recommendation', true)}><Icon name="plus" />Nuova chat</button>}
               <p role="status" aria-live="polite">{choice.busy ? 'Cambio del nodo in corso…' : choice.message}</p>
             </div>}
           </section>

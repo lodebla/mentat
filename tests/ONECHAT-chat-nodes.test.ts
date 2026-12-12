@@ -254,6 +254,8 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     // An unanswered exercise holds the chat on its node, as it held a session; «Non lo so» moves it, and the exercise keeps its node.
     await openSection(id, sessionId);
     await say(id, sessionId, 'Spiegami WHERE.', [explain('basi', 'WHERE filtra le righe.', ['b1'])]);
+    // Already passed at level 1: the exercise is the level-2 item the controlled generator writes.
+    await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 'b1', at: now });
     const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 'b1' });
     await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
     await expect(choose(id, 'subquery')).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_answer_required' } });
