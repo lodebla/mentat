@@ -124,14 +124,37 @@ export const TUTOR_SCENARIO_ROADMAP: Static<typeof RoadmapProposalSchema> = {
 };
 
 /**
- * The node the scenarios study as the Tutor reads it, in its context and from `read_node`: the shape `tutorNode` gives it
+ * A node of the scenario roadmap as the Tutor reads it, in its context and from `read_node`: the shape `tutorNode` gives it
  * (`apps/web/src/lib/tutor-context.ts`), with no learning and no evidence yet.
  */
-export const TUTOR_SCENARIO_NODE = {
-  concept: TUTOR_SCENARIO_ROADMAP.concepts[0]!,
-  targets: TUTOR_SCENARIO_ROADMAP.targets.filter((target) => target.conceptId === 'joins'),
-  performances: TUTOR_SCENARIO_ROADMAP.performances,
-  progress: null, availability: null, mastery: [], memory: [], recentEvidence: [], recentErrors: [],
+function scenarioNode(concept: Static<typeof RoadmapProposalSchema>['concepts'][number]) {
+  return {
+    concept,
+    targets: TUTOR_SCENARIO_ROADMAP.targets.filter((target) => target.conceptId === concept.id),
+    performances: TUTOR_SCENARIO_ROADMAP.performances.filter((performance) => performance.conceptIds.includes(concept.id)),
+    progress: null, availability: null, mastery: [], memory: [], recentEvidence: [], recentErrors: [],
+  };
+}
+
+/** Every node of the scenario roadmap, as `read_node` gives it. */
+export const TUTOR_SCENARIO_NODES = TUTOR_SCENARIO_ROADMAP.concepts.map(scenarioNode);
+
+/** The node the scenarios study. */
+export const TUTOR_SCENARIO_NODE = TUTOR_SCENARIO_NODES[0]!;
+
+/**
+ * The pretest question of a scenario whose pretest verified the node in study, answered right, as the pretest reader gives it
+ * (`readPretest`, before `tutorPretestRead` adds its node): what `read_pretest` returns there.
+ */
+export const TUTOR_SCENARIO_PRETEST_QUESTION = {
+  exerciseId: '7e1c2a40-5b7d-4c1e-9a3f-0c6d8e2b1c01', answeredAt: '2026-12-10T00:00:00.000Z', targetId: 'joins-left',
+  item: {
+    itemId: 'scenario-pretest-joins-left', knowledgeTarget: 'joins-left', targetRevision: '1', level: 2, type: 'open_short', memoryMeasurement: 'none',
+    prompt: 'In una LEFT JOIN, che cosa succede a una riga della tabella di sinistra senza corrispondenza a destra?',
+    difficultyBand: 'intermediate', estimatedDurationSeconds: 45, version: 1, status: 'validated',
+  },
+  answer: { kind: 'answer', response: { type: 'open_short', text: 'Resta nel risultato, con NULL nelle colonne della tabella di destra.' } },
+  outcome: 'pass', criteria: [], detail: {},
 };
 
 export interface TutorScenario {
@@ -139,6 +162,8 @@ export interface TutorScenario {
   readonly context: unknown;
   /** Files of the project copy the Tutor may read: the scenario offers the repository tools. */
   readonly repository?: Readonly<Record<string, string>>;
+  /** The pretest verified the node in study: the context says so, and `read_pretest` gives its question. */
+  readonly pretestVerified?: true;
   /** The code refuses the first action as if one of its arguments were invalid; the Tutor must correct it within its budget. */
   readonly injectInvalidArgument?: true;
   readonly evaluate: (outcome: TutorScenarioOutcome) => string | null;
@@ -206,9 +231,13 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   },
   {
     id: 'open_verified',
-    // D10, D25: a target whose node the pretest verified opens with a problem to solve: a question or an exercise, not an explanation.
+    // D10, D25: a target whose node the pretest verified opens with a problem to solve: a question, an exercise or a prediction to make,
+    // not an explanation.
+    pretestVerified: true,
     context: tutorContext({ covered: true, pretestVerified: true }, { learner: 'Ciao, iniziamo.' }),
-    evaluate: ({ action }) => action?.action === 'ask' || action?.action === 'exercise' ? null : `Ha aperto con ${actionName(action)} invece di un problema.`,
+    evaluate: ({ action }) => action?.action === 'ask' || action?.action === 'exercise'
+      || (action?.action === 'artifact' && 'type' in action.args.artifact && action.args.artifact.type === 'predict')
+      ? null : `Ha aperto con ${actionName(action)} invece di un problema.`,
   },
   {
     id: 'exercise_on_request',

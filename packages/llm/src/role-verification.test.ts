@@ -54,8 +54,10 @@ describe('role verification suites', () => {
     expect(judge('open_unverified', explainTarget)).toBeNull();
     expect(judge('open_unverified', question)).toEqual(expect.any(String));
     expect(judge('open_unverified', { action: 'explain', args: { ...explainTarget.args, targetIds: [] } } as TutorAgentAction)).toEqual(expect.any(String));
-    // A target the pretest verified: a problem first, not an explanation.
+    // A target the pretest verified: a problem first (a question, or a prediction to make), not an explanation.
     expect(judge('open_verified', question)).toBeNull();
+    expect(judge('open_verified', { action: 'artifact', args: { conceptId: 'joins', intent: 'Mettere alla prova', presentation: { message: 'Prima di eseguirla: che cosa restituisce?' },
+      artifact: { type: 'predict', question: 'Quante righe restituisce la LEFT JOIN?', options: ['2', '3'], reveal: { text: 'Tre: il cliente senza ordini resta, con NULL.' } } } } as TutorAgentAction)).toBeNull();
     expect(judge('open_verified', explainTarget)).toEqual(expect.any(String));
     // A question of another node: a short answer that names that node.
     const answer = (message: string) => ({ action: 'explain', args: { conceptId: 'joins', intent: 'Rispondere', presentation: { message } } }) as TutorAgentAction;
