@@ -4,7 +4,8 @@
 // and the administrations are the real ones.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { administerExercise, calculateProjectLearning, choosePretest, contestEvaluation, createDatabase, exerciseInFlight, projectCandidates, readPretestView, readProgressReading, retireContestedItem, retireExerciseItem, settleAssessmentRunAfterPreparation, type DatabaseConnection } from '../packages/db/src/index';
+import { administerExercise, calculateProjectLearning, choosePretest, contestEvaluation, createDatabase, exerciseInFlight, projectCandidates, readCoveredTargetIds, readPretestView, readProgressReading, readTesterPoolDiagnostics, reserveQualityReport, retireContestedItem, retireExerciseItem, settleAssessmentRunAfterPreparation, stopPretest, submitExerciseAnswer, type DatabaseConnection } from '../packages/db/src/index';
+import { readProjectSnapshot } from '../apps/web/src/lib/projects';
 import { readPretestVerifiedConcepts } from '../packages/db/src/learning-progress';
 import { applyMigrations, MIGRATION_ADVISORY_LOCK } from '../packages/db/src/migrations';
 import { newCommandId } from '../packages/sdk/src/index';
@@ -303,6 +304,67 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     expect([...await readPretestVerifiedConcepts(database.pool, learner.projectId, tick())]).toEqual(['basi']);
   });
 
+  it('a study pass confirming the passed probe keeps the node verified: its sibling target stays covered and starts at level 2', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    await grade(learner, (await question(learner)).exerciseId, 'pass');
+    await choose(learner, 'next');
+    await database.pool.query("UPDATE assessment_runs SET status = 'concluded', concluded_at = $2, conclusion_reason = 'stopped' WHERE project_id = $1 AND status = 'running'", [learner.projectId, tick()]);
+    // The probe was b-3; a study pass at level 2 on b-3 now supersedes it.
+    await answered(learner, 'b-3', 2, 'pass', null);
+    // The order of the evaluation facts decides which observation supersedes which: the study pass comes after the probe.
+    await database.pool.query("UPDATE work_items SET completed_seq = extract(epoch FROM accepted_at)::int WHERE project_id = $1 AND work_type = 'evaluate_exercise'", [learner.projectId]);
+    expect([...await readPretestVerifiedConcepts(database.pool, learner.projectId, tick())]).toEqual(['basi']);
+    expect(await readCoveredTargetIds(database.pool, learner.projectId, tick())).toContain('b-1');
+    expect(await study(learner, 'b-1')).toEqual({ preparedLevel: 2, purpose: 'study' });
+  });
+
+  it('a patch that changes a passed node’s probe during the run does not ask that node again', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    const first = await question(learner);
+    expect(first.targetId).toBe('b-3');
+    await grade(learner, first.exerciseId, 'pass');
+    // A patch lowers b-3 to level 2: «basi»'s probe is now b-2, never asked.
+    const proposal = (await database.pool.query<{ proposal: { targets: { id: string; requiredLevel: number }[] } }>('SELECT proposal FROM project_roadmaps WHERE project_id = $1', [learner.projectId])).rows[0]!.proposal;
+    await database.pool.query('UPDATE project_roadmaps SET proposal = $2::jsonb WHERE project_id = $1', [learner.projectId,
+      JSON.stringify({ ...proposal, targets: proposal.targets.map((target) => target.id === 'b-3' ? { ...target, requiredLevel: 2 } : target) })]);
+    await choose(learner, 'next');
+    expect((await question(learner)).targetId).toBe('j-1');
+  });
+
+  it('the tester pool compares a probe with probes only, and a study item with study items only', async () => {
+    const learner = await project();
+    await pool(learner);
+    await admit(learner, 'b-3', 2, 'ordinary-b-3-bis', 'study');
+    await database.pool.query('UPDATE accounts SET tester_view_enabled = true, tester_view_active = true WHERE id = $1', [learner.accountId]);
+    const outcome = await readTesterPoolDiagnostics(database.pool, learner.accountId, learner.projectId, { minEvidence: 1, minGapPoints: 20, minRequestedOpenings: 1 });
+    if (outcome.kind !== 'ok') throw new Error(outcome.kind);
+    const peers = (itemId: string) => outcome.view.items.find((item) => item.itemId === itemId)!.signal!.peers.items;
+    expect([peers('probe-b-3'), peers('ordinary-b-3'), peers('ordinary-b-3-bis')]).toEqual([0, 1, 1]);
+  });
+
+  it('the quality export keeps a probe answer in the item data, never as a learning attempt', async () => {
+    const learner = await project();
+    const destination = 'https://quality.example.test/report';
+    await database.pool.query('UPDATE accounts SET birth_year = 1990 WHERE id = $1', [learner.accountId]);
+    // The learner's decisions come first: a fact produced before them never leaves.
+    for (const level of ['diagnostics', 'quality', 'content']) {
+      await database.pool.query(`INSERT INTO telemetry_decisions (id, scope, account_id, author_account_id, level, enabled, destination, information_version, decided_at)
+        VALUES ($1, 'account', $2, $2, $3, $4, $5, 'v1', $6)`, [randomUUID(), learner.accountId, level, level !== 'content', destination, tick()]);
+    }
+    const run = await pretestRun(learner);
+    await answered(learner, 'j-1', 2, 'pass', run);
+    await answered(learner, 'f-1', 2, 'fail', null);
+    const report = await reserveQualityReport(database.pool, { now: tick(), destination, informationVersion: 'v1', deploymentMode: 'managed', minimumLearners: 1, readBatch: 100 });
+    const records = (report!.body.records as { kind: string; pass?: number; fail?: number; attempts?: number }[]);
+    expect(records.filter(({ kind }) => kind === 'exercise_outcomes').map(({ pass, fail }) => ({ pass, fail })))
+      .toEqual(expect.arrayContaining([{ pass: 1, fail: 0 }, { pass: 0, fail: 1 }]));
+    expect(records.filter(({ kind }) => kind === 'learning_measures').reduce((sum, { attempts }) => sum + (attempts ?? 0), 0)).toBe(1);
+  });
+
   it('contesting a probe answer recalculates no rating, and a probe contested twice never holds the study of its target', async () => {
     const learner = await project();
     await pool(learner);
@@ -360,6 +422,30 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     expect(reading.measures.find(({ id }) => id === 'reconfirmations')).toMatchObject({ value: 0 });
     // The raw answers are still there.
     expect((await database.pool.query("SELECT 1 FROM exercise_evidences WHERE project_id = $1 AND target_id IN ('b-1', 'j-1')", [learner.projectId])).rowCount).toBe(2);
+  });
+
+  it('a question left open by «Interrompi» holds nothing: the target can be verified, the plan and the panel ignore it, it takes no answer', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    const open = await question(learner);
+    expect(open.targetId).toBe('b-3');
+    expect((await stopPretest(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), now: tick() })).kind).toBe('completed');
+
+    // The row stays as it was: shown, unanswered.
+    expect((await database.pool.query('SELECT evaluation_status, answer FROM exercise_administrations WHERE id = $1', [open.exerciseId])).rows).toEqual([{ evaluation_status: 'awaiting_answer', answer: null }]);
+    // The review plan does not see b-3 as engaged.
+    expect((await projectCandidates(database.pool, learner.projectId, tick())).find(({ targetId }) => targetId === 'b-3')).toMatchObject({ hasActiveExercise: false, isBeingEvaluated: false });
+    // The roadmap panel is not offered the abandoned question.
+    const snapshot = await readProjectSnapshot({ pool: database.pool }, learner.accountId, learner.projectId);
+    expect(snapshot!.exercises!.map(({ exerciseId }) => exerciseId)).not.toContain(open.exerciseId);
+    // Answering it is refused.
+    const answer = await submitExerciseAnswer(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), exerciseId: open.exerciseId,
+      answer: { kind: 'answer', response: { type: 'open_short', text: 'Una risposta.' } }, validateAnswer: () => null, now: tick() });
+    expect(answer).toMatchObject({ kind: 'conflict', conflictType: 'assessment_run_concluded' });
+    // «Verifica questo obiettivo» on b-3 works: a test-out trial of its own, not a conflict with the abandoned one.
+    const verified = await administerExercise(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), targetId: 'b-3', testOut: true, now: tick() });
+    expect(verified.kind).not.toBe('conflict');
   });
 
   // Last: it takes the schema back to before 0132 and forward again.
