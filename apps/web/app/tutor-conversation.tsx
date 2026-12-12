@@ -430,8 +430,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   return <section className="tutor-conversation" aria-label="Conversazione di studio">
     <h2 className="visually-hidden">Conversazione</h2>
     {sessionId && sections.length > 1 && <div className="tutor-sections">
-      <button type="button" className="ghost small tutor-sections-toggle" data-testid="tutor-sections-toggle" aria-expanded={sectionsOpen} aria-controls={`tutor-sections-${sessionId}`} onClick={() => setSectionsOpen((open) => !open)}><Icon name="map" />Sezioni ({sections.length})</button>
-      <nav id={`tutor-sections-${sessionId}`} className="tutor-sections-list" data-open={sectionsOpen || undefined} aria-label="Sezioni della chat">
+      <button type="button" className="ghost small tutor-sections-toggle" data-testid="tutor-sections-toggle" aria-expanded={sectionsOpen} aria-controls={`tutor-sections-${sessionId}`} onClick={() => setSectionsOpen((open) => !open)}><Icon name="map" />Nodi della chat ({sections.length})</button>
+      <nav id={`tutor-sections-${sessionId}`} className="tutor-sections-list" data-open={sectionsOpen || undefined} aria-label="Nodi della chat">
         <ol>{sections.map((section) => <li key={section.seq}><button type="button" className="ghost small" data-testid="tutor-section-link" disabled={loadingOlder} onClick={() => void showSection(section.seq)}>{nodeTitle(section.nodeId)}</button></li>)}</ol>
       </nav>
     </div>}

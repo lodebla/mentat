@@ -97,7 +97,7 @@ test('a study chat crosses two nodes in sections, reachable from the sections co
     await expect(headings).toHaveText(['Join', 'Subquery']);
 
     // Desktop: the control stands beside the log; a section is reached with the pointer and with the keyboard, and takes the focus.
-    const sections = screen.getByRole('navigation', { name: 'Sezioni della chat' });
+    const sections = screen.getByRole('navigation', { name: 'Nodi della chat' });
     await expect(sections).toBeVisible();
     await expect(screen.getByTestId('tutor-sections-toggle')).toBeHidden();
     await sections.getByRole('button', { name: 'Join' }).click();
@@ -116,13 +116,13 @@ test('a study chat crosses two nodes in sections, reachable from the sections co
     await page.setViewportSize({ width: 360, height: 740 });
     const toggle = page.getByTestId('tutor-sections-toggle');
     await expect(toggle).toBeVisible();
-    await expect(page.getByRole('navigation', { name: 'Sezioni della chat' })).toBeHidden();
+    await expect(page.getByRole('navigation', { name: 'Nodi della chat' })).toBeHidden();
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await page.screenshot({ path: test.info().outputPath('onechat-sections-360.png') });
-    await page.getByRole('navigation', { name: 'Sezioni della chat' }).getByRole('button', { name: 'Join' }).click();
+    await page.getByRole('navigation', { name: 'Nodi della chat' }).getByRole('button', { name: 'Join' }).click();
     await expect(page.getByTestId('tutor-section-heading').filter({ hasText: 'Join' })).toBeFocused();
-    await expect(page.getByRole('navigation', { name: 'Sezioni della chat' })).toBeHidden();
+    await expect(page.getByRole('navigation', { name: 'Nodi della chat' })).toBeHidden();
     await page.setViewportSize({ width: 1280, height: 800 });
 
     // «Nuova chat» from «Sessioni»: the chat in course pauses with the nodes it touched, a new one starts on Subquery.
