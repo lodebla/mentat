@@ -219,8 +219,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // The exercise may have been opened before its source was archived: the fact carries the item, whose excerpts are not handed to the Tutor again.
     const returnFact = turn.exercise_id ? await withoutInactiveSources(pool, turn.project_id, exerciseReturnFact(await buildExerciseView(pool, turn.exercise_id), exerciseReturnKind(turn.trigger_key))) : null;
     // The learner just resumed this node: the first message is short and picks the thread up where it was left.
-    const resumed = await pool.query<{ suspended_at: Date }>(
-      `SELECT suspended_at FROM tutor_resumptions WHERE session_id=$1
+    const resumed = await pool.query<{ suspended_at: Date; seq: number }>(
+      `SELECT suspended_at, seq FROM tutor_resumptions WHERE session_id=$1
          AND seq > COALESCE((SELECT max(seq) FROM tutor_entries WHERE session_id=$1 AND author='tutor' AND NOT interrupted), 0) ORDER BY seq DESC LIMIT 1`, [turn.session_id]);
     const repository = createRepositoryReader(pool, turn.account_id, turn.project_id);
     const hasRepository = project.rows[0]?.has_repository ?? false;
@@ -239,10 +239,15 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       roadmap, reviewConceptIds: review.items.map((item) => item.conceptId), concepts: learning.projections.concepts,
       targets: learning.projections.targets, memory: learning.projections.memory, now: learnerTime,
     }) : null;
-    // D14: the recall belongs to the first turn of the resumption: once a turn of this activation has completed, whatever its action
-    // (`next` writes no entry), the targets to review and the scope of their nodes are gone.
-    const recallPending = turn.kind === 'study' && resumed.rows[0] !== undefined
-      && !(await pool.query("SELECT 1 FROM tutor_turns WHERE session_id=$1 AND activation_version=$2 AND status='completed' LIMIT 1", [turn.session_id, turn.activation_version])).rowCount;
+    // D14: the recall belongs to the first turn of the resumption: once a turn of this session has completed after its last resumption,
+    // whatever its action (`next` writes no entry), the targets to review and the scope of their nodes are gone. A completed turn is
+    // anchored to the `conversation_updated` event its completion appends; the project's activation version is not the session's (an
+    // erasure of another session moves it without resuming this one).
+    const resumption = turn.kind === 'study' ? resumed.rows[0] : undefined;
+    const recallPending = resumption !== undefined && !(await pool.query(
+      `SELECT 1 FROM project_events e JOIN tutor_turns t ON t.id::text = e.refs->>'turnId'
+       WHERE e.project_id=$1 AND e.session_id=$2 AND e.event_type='conversation_updated' AND e.seq >= $3 AND t.status='completed' LIMIT 1`,
+      [turn.project_id, turn.session_id, resumption.seq])).rowCount;
     const toRecall = roadmap && recallPending ? reviewsAtResumption(roadmap, await readProjectReviewNeed(pool, turn.account_id, turn.project_id, learnerTime)) : [];
     const otherConceptIds = review ? [...reviewScope?.conceptIds ?? [], ...roadmap?.targets.filter((target) => target.id === explainAgain?.targetId).map((target) => target.conceptId) ?? []]
       : toRecall.map((node) => node.id).filter((conceptId) => conceptId !== turn.node_id);

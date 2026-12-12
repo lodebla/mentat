@@ -346,6 +346,9 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     await study(id, 'joins', joinsSession);
     await expect.poll(() => tutorCalls.slice(again).some((call) => (call.context.ripresa as { daRipassare?: unknown } | undefined)?.daRipassare), { timeout: 120_000 }).toBe(true);
     await settled(id);
+    // An operator's erasure of another session moves the project's activation version without resuming this one
+    // (`packages/db/src/targeted-erasure.ts`): the recall stays consumed.
+    await database.pool.query('UPDATE projects SET activation_version = activation_version + 1 WHERE id = $1', [id]);
     const afterNext = tutorCalls.length;
     const following = await say(id, joinsSession, 'Va bene.', [ask('basi', ['b1'], 'E con LIKE?')]);
     expect(following.ripresa ?? {}).not.toHaveProperty('daRipassare');
