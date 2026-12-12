@@ -2,6 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { calculateEloPrediction, learnerClaimVerified, recordSelection, recordSelectionBlock, selectProductiveExercise, studyExerciseLevel, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
+import { abandonedTrial } from './abandoned-trial';
 import { readCurrentEloState } from './elo-state';
 import { calculateProjectLearning, readEvidenceValidityEvents, readPretestVerifiedConcepts, readProjectEvidence, readTargetMemory } from './learning-progress';
 import { blockedPreparations, requestExercisePreparation } from './exercise-preparations';
@@ -81,7 +82,7 @@ export async function administerExercise(pool: Pool, input: AdministrationInput)
     if (activeTurn.rows[0]) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: activeTurn.rows[0].id, message: 'Wait for the tutor turn to finish before starting an exercise.' };
     // A test-out has no session: an open sessionless trial is the one to answer, never to hide behind a second one.
     const openTrial = input.testOut
-      ? await scope.client.query<{ id: string }>("SELECT id FROM exercise_administrations WHERE project_id = $1 AND session_id IS NULL AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC, id DESC LIMIT 1", [input.projectId])
+      ? await scope.client.query<{ id: string }>(`SELECT id FROM exercise_administrations a WHERE a.project_id = $1 AND a.session_id IS NULL AND a.evaluation_status IN ('awaiting_answer', 'pending') AND NOT ${abandonedTrial('a')} ORDER BY a.shown_at DESC, a.id DESC LIMIT 1`, [input.projectId])
       : null;
     if (openTrial?.rows[0]) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: openTrial.rows[0].id, message: 'Answer the open trial before starting another.' };
     return administerExerciseInTransaction(scope, input);
@@ -173,7 +174,7 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     // A pretest question (a run that is not a test-out) is a probe, starting easy; it may wait for its preparation, unlike a review. A failed
     // or held probe preparation blocks only within its run: an explicit restart prepares the probe again.
     const pretest = input.assessmentRunId !== undefined && !input.testOut;
-    const probe = pretest ? { runStartedAt: (await client.query<{ started_at: Date }>('SELECT started_at FROM assessment_runs WHERE id = $1', [input.assessmentRunId])).rows[0]!.started_at } : undefined;
+    const probe = pretest ? { runId: input.assessmentRunId! } : undefined;
     const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.review ? 'review' : input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
       ...(input.review ? { maxDurationSeconds: input.review.maxDurationSeconds } : {}), ...(pretest ? { pretest } : {}),
       items: poolItems.rows.map(({ final_item, retired, probe }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version), ...(probe ? { probe } : {}) })), evidence, validityEvents, learnerMessages, learnerRequest: input.learnerRequest ?? null,

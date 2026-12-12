@@ -1,7 +1,7 @@
 import { coveredTargetIds, targetExerciseStates, type EvidenceOrigin, type TargetExerciseState } from '@mentat/engine';
 import type { Pool, PoolClient } from 'pg';
 import { readTestMode } from '../../instance/src/test-mode';
-import { readEvidenceValidityEvents, readPretestOrientations, readPretestVerifiedConcepts, readProjectEvidence } from './learning-progress';
+import { readEvidenceValidityEvents, readPretestVerifiedConcepts, readProjectEvidence } from './learning-progress';
 import { readLastExercise } from './exercise-administration';
 
 type Queryable = Pool | PoolClient;
@@ -31,7 +31,7 @@ async function readCoverage(client: Queryable, projectId: string, now: Date) {
     `SELECT DISTINCT unnest(covered_target_ids) AS target_id FROM tutor_entries
      WHERE project_id = $1 AND author = 'tutor' AND delivery_status = 'delivered' AND NOT interrupted`, [projectId]);
   const covered = coveredTargetIds({ targets, declaredTargetIds: declared.rows.map((row) => row.target_id), evidence, validityEvents, origins,
-    pretestOrientations: await readPretestOrientations(client, projectId, now), now });
+    pretestVerifiedConceptIds: await readPretestVerifiedConcepts(client, projectId, now), now });
   return { targets, evidence, validityEvents, origins, covered };
 }
 

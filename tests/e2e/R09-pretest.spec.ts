@@ -11,7 +11,7 @@ let client: MentatClient;
 let projectId = '';
 let cookie = '';
 let generated = 0;
-const performanceId = crypto.randomUUID();
+let performanceId = '';
 
 test.beforeAll(async ({ baseURL }) => {
   provider = createServer((request, response) => {
@@ -67,14 +67,20 @@ test.beforeAll(async ({ baseURL }) => {
     await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId: credential.credentialId, apiKeyCredentialId: null, parameters: {} });
   }
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
-  const created = await client.createProject({ commandId: newCommandId(), topic: 'SQL R09 browser', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
-  projectId = created.projectId;
-  await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
-  await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
-  await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
-  await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
+  projectId = await approvedProject('SQL R09 browser');
 });
+
+/** A project with the two-node roadmap, approved: its pretest is offered. */
+async function approvedProject(topic: string): Promise<string> {
+  performanceId = crypto.randomUUID();
+  const { projectId: id } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
+  await expect.poll(async () => (await client.getProject(id)).status).toBe('ready');
+  await client.confirmPerformances(id, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+  await client.generateRoadmap(id, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+  await expect.poll(async () => (await client.getProject(id)).roadmap?.status).toBe('proposed');
+  await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: (await client.getProject(id)).roadmap!.version });
+  return id;
+}
 
 test.afterAll(async () => {
   if (provider) { const closed = once(provider, 'close'); provider.close(); await closed; }
@@ -190,25 +196,33 @@ test('after «Non lo so» the pretest goes on by itself, without «Prossima doma
   await expect(pretest.getByRole('button', { name: 'Interrompi' })).toHaveCount(0);
 });
 
+// A fresh project: in the shared one earlier tests left failed answers on t1, and a direct failure keeps «Join» to check.
 test('a passed probe opens the dependent node «con riserva» from the pretest, and its prerequisite is still not learned', async ({ page }) => {
+  const passedId = await approvedProject('SQL R09 sonda superata');
+  await page.goto('/');
+  const href = await page.locator('[data-testid^="home-project-"]').filter({ hasText: 'SQL R09 sonda superata' }).getAttribute('href');
+  await page.goto(new URL(href!.replace(/:studio$/, ''), page.url()).toString());
+  await expect(page.locator('[data-testid^="project-workspace-"]')).toBeVisible();
   const pretest = page.getByRole('region', { name: 'Pretest' });
-  await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
-  const next = pretest.getByRole('button', { name: 'Prossima domanda' });
+  await pretest.getByRole('button', { name: 'Inizia' }).click();
   const panel = pretest.getByTestId('exercise-panel');
-  // Earlier tests left non-pass outcomes: the offer to explain again may come first, and it waits for the learner.
-  await expect(panel.or(next)).toBeVisible();
-  if (await next.isVisible()) await next.click();
   await panel.getByTestId('exercise-open-answer').fill(PROBE_RIGHT_ANSWER);
   await panel.getByTestId('exercise-submit').click();
   await panel.getByTestId('exercise-difficulty-easy').click();
   // The pass orients «Join»: the pretest goes on to «Sottoquery», and the learner stops it there.
-  await expect.poll(async () => (await client.getProject(projectId)).pretest?.classifications.t1).toBe('verified_l2');
+  await expect.poll(async () => (await client.getProject(passedId)).pretest?.classifications.t1).toBe('verified_l2');
   await pretest.getByRole('button', { name: 'Interrompi' }).click();
   await expect(pretest.getByRole('list', { name: 'Esito del pretest' })).toContainText('Riconoscere le join: verificato a livello 2');
   await expect(page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: 'Sottoquery: con riserva' })).toBeVisible();
-  const snapshot = await client.getProject(projectId);
+  const snapshot = await client.getProject(passedId);
   const learning = snapshot.learning as { projections: { targets: { targetId: string; progress: string }[]; availability: { conceptId: string; availability: string; prerequisites: { reason: string }[] }[] } };
   // The reserve comes from the pretest's orientation, not from the learner's earlier choice; the passed probe made nothing learned.
   expect(learning.projections.availability.find(({ conceptId }) => conceptId === 'subqueries')).toMatchObject({ availability: 'available_relaxed', prerequisites: [{ reason: 'pretest' }] });
   expect(learning.projections.targets.find(({ targetId }) => targetId === 't1')?.progress).not.toBe('learned');
+  // The learner opens «Sottoquery» the normal way: the access recorded for it rests on the pretest, in relaxed mode.
+  await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: 'Sottoquery: con riserva' }).click();
+  await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Studia questo nodo' }).click();
+  await expect.poll(async () => (await client.getProject(passedId)).focus.access.filter(({ conceptId }) => conceptId === 'subqueries')
+    .map(({ mode, reasons }) => ({ mode, reasons: reasons.map(({ prerequisiteId, reason }) => ({ prerequisiteId, reason })) })), { timeout: 30_000 })
+    .toEqual([{ mode: 'relaxed', reasons: [{ prerequisiteId: 'joins', reason: 'pretest' }] }]);
 });

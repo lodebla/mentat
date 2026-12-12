@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { ExerciseItem } from '@mentat/engine';
 import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, type ExerciseSelectionRecord } from '@mentat/contract';
+import { abandonedTrial } from './abandoned-trial';
 import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
 import { recordStudyActivity } from './study-activity';
 import { readContestationReferenceStatus } from './reference-cases';
@@ -494,6 +495,10 @@ export async function submitExerciseAnswer(
         };
         await storeCommand(scope, receipt, receipt.seq, run.workId);
         return { kind: 'accepted', receipt, queueWorkId: await pendingQueue(client, run.workId) };
+      }
+
+      if ((await client.query(`SELECT 1 FROM exercise_administrations a WHERE a.id = $1 AND ${abandonedTrial('a')}`, [exercise.id])).rowCount) {
+        return { kind: 'conflict', conflictType: 'assessment_run_concluded', factId: exercise.id, message: 'This question belongs to a concluded assessment; it takes no answer.' };
       }
 
       const openRound = await client.query<{ id: string }>(

@@ -2,7 +2,7 @@ export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
 export { decideExplainAgain } from './explain-again';
 export type { ExplainAgainDecision, ExplainAgainInput, TrialSource } from './explain-again';
-export { coveredTargetIds, learnerClaimVerified, targetExerciseStates } from './coverage';
+export { coveredTargetIds, learnerClaimVerified, probeVerifiedConceptIds, targetExerciseStates } from './coverage';
 export type { CoverageInput, EvidenceOrigin, TargetExerciseState } from './coverage';
 export { orderReviewQueue, planReviewQueue, planWithinBudget } from './budget';
 export type { BudgetCandidate, BudgetPlan, OrderedReviewCandidate, ReviewQueueCandidate } from './budget';

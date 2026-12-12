@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { classifyPause, composeReviewPlan, conceptPrerequisites, distributeReentryReviews, planDayAfter, reentryDistributionOnDay, reviewPlanDay, type DistributedReview, type ExerciseItem, type ReconstructedMemoryState, type ReentryDistribution, type ReentryDistributionOnDay, type ReentrySampleOutcome, type ReviewNeedFact, type ReviewPlanCandidate, type ReviewPlanItem, type ReviewReason, type ReviewReentryOrder } from '@mentat/engine';
 import { readAccountTimeZone } from './account-time-zone';
+import { abandonedTrial } from './abandoned-trial';
 import { appendProjectEvent, canonicalJson } from './assessment';
 import { isTargetUnderReview, requestExercisePreparation } from './exercise-preparations';
 import { calculateProjectLearning } from './learning-progress';
@@ -68,7 +69,7 @@ export async function projectCandidates(client: Queryable, projectId: string, no
     `SELECT a.target_id, bool_or(a.evaluation_status = 'awaiting_answer') AS shown,
             bool_or(a.evaluation_status <> 'awaiting_answer') AS evaluating
      FROM exercise_administrations a
-     WHERE a.project_id = $1 AND (a.evaluation_status IN ('awaiting_answer', 'pending')
+     WHERE a.project_id = $1 AND NOT ${abandonedTrial('a')} AND (a.evaluation_status IN ('awaiting_answer', 'pending')
        OR EXISTS (SELECT 1 FROM exercise_evaluation_runs r WHERE r.exercise_id = a.id AND r.status = 'active')
        OR (a.evaluation_status = 'error'
          AND NOT EXISTS (SELECT 1 FROM exercise_administrations later

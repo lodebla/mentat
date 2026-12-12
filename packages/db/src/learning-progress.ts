@@ -1,4 +1,4 @@
-import { calculateLearningState, classifyPretest, projectEvidenceValidity } from '@mentat/engine';
+import { calculateLearningState, classifyPretest, probeVerifiedConceptIds, projectEvidenceValidity } from '@mentat/engine';
 import type { AccessRequest, Evidence, EvidenceValidity, EvidenceValidityEvent, LearningConcession, LearningResult, LearningState, MemoryObservation, MemorySnapshot, PretestOrientation, RecallOutcome, ReconstructedMemoryState, RoadmapStructure } from '@mentat/engine';
 import type { Pool, PoolClient } from 'pg';
 
@@ -113,10 +113,10 @@ export async function readPretestOrientations(client: Queryable, projectId: stri
   });
 }
 
-/** The concepts the pretest oriented as `verified_l2`: the ladder starts their targets at level 2. */
+/** The concepts verified by their own passed pretest probe (`probeVerifiedConceptIds`): covered, and their targets start at level 2. */
 export async function readPretestVerifiedConcepts(client: Queryable, projectId: string, now: Date): Promise<Set<string>> {
-  const orientations = await readPretestOrientations(client, projectId, now);
-  return new Set(orientations.filter(({ origin, status }) => origin === 'direct' && status === 'verified_l2').map(({ conceptId }) => conceptId));
+  const roadmap = await client.query<{ proposal: RoadmapStructure }>(`SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId]);
+  return probeVerifiedConceptIds(await readPretestOrientations(client, projectId, now), roadmap.rows[0]?.proposal.targets ?? []);
 }
 
 /** The contestations of a project as validity events: validity is a projection of these, never a rewrite of the evidence. */

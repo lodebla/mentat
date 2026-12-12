@@ -317,14 +317,16 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     expect(concluded.pretest).toMatchObject({ conclusionReason: 'exhausted', answered: 3, currentExerciseId: third.exerciseId, classifications: { ta: 'verified_l2', tb: 'verified_l2', tc: 'verified_l2' } });
     // A pretest pass is a hint, never a proof: not even ta, required at L2 and passed at L2, is learned.
     for (const targetId of ['ta', 'tb', 'tc']) expect(targetProgress(concluded, targetId)).not.toBe('learned');
-    // Nor any other input of learning: no grant, no memory to review, no Elo update.
+    // Nor any other input of learning: no grant, no memory to review, no Elo update, no recall rating (the probes are recall items).
     const database = createDatabase(environment.databaseUrl, 1).pool;
     try {
-      const derived = await database.query<{ grants: number; scheduled: number; elo: number }>(
+      const derived = await database.query<{ grants: number; scheduled: number; elo: number; rated: number; measured: number }>(
         `SELECT (SELECT count(*) FROM learning_concessions WHERE project_id = $1)::int AS grants,
                 (SELECT count(*) FROM target_memory_states WHERE project_id = $1 AND memory->>'status' = 'scheduled')::int AS scheduled,
-                (SELECT count(*) FROM exercise_administrations WHERE project_id = $1 AND elo_update IS NOT NULL)::int AS elo`, [projectId]);
-      expect(derived.rows[0]).toEqual({ grants: 0, scheduled: 0, elo: 0 });
+                (SELECT count(*) FROM exercise_administrations WHERE project_id = $1 AND elo_update IS NOT NULL)::int AS elo,
+                (SELECT count(*) FROM exercise_evidences WHERE project_id = $1 AND fsrs_rating IS NOT NULL)::int AS rated,
+                (SELECT count(*) FROM exercise_evidences WHERE project_id = $1 AND recall_outcome <> 'not_measured')::int AS measured`, [projectId]);
+      expect(derived.rows[0]).toEqual({ grants: 0, scheduled: 0, elo: 0, rated: 0, measured: 0 });
     } finally {
       await database.end();
     }
@@ -414,6 +416,10 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     // Each node once, on its probe (the L3 target); the sixteenth and seventeenth nodes have no answer and no classification.
     expect([...administered].sort()).toEqual(wideIds.slice(0, 15).map((id) => `${id}-l3`).sort());
     for (const targetId of ['n16-l2', 'n16-l3', 'n17-l2', 'n17-l3']) expect(concluded.pretest!.classifications[targetId]).not.toBe('verified_l2');
+    // A probe is written for its whole node: n1's draft and decision both received its title and both its targets, and nothing else.
+    const n1 = { title: 'Nodo n1', targets: [2, 3].map((requiredLevel) => ({ id: `n1-l${requiredLevel}`, statement: `Obiettivo L${requiredLevel} di n1`, requiredLevel })) };
+    expect(probeConcepts.filter((entry) => entry.targetId === 'n1-l3').map(({ tool, concept }) => ({ tool, concept })))
+      .toEqual(expect.arrayContaining([{ tool: 'submit_exercise_draft', concept: n1 }, { tool: 'submit_exercise_decision', concept: n1 }]));
     await expect(client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' })).rejects.toThrow();
   }, 300_000);
 

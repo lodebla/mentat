@@ -317,8 +317,11 @@ export async function commitEvaluation(
       item: ExerciseItem;
       answer: { kind: string };
       elo_prediction: EloPrediction | null;
+      pretest: boolean;
     }>(
-      'SELECT target_id, target_revision, snapshot_id, session_id, item, answer, elo_prediction FROM exercise_administrations WHERE id = $1',
+      `SELECT target_id, target_revision, snapshot_id, session_id, item, answer, elo_prediction,
+         EXISTS (SELECT 1 FROM assessment_runs r WHERE r.id = assessment_run_id AND r.kind = 'pretest') AS pretest
+       FROM exercise_administrations WHERE id = $1`,
       [lease.exerciseId],
     );
     const target = administration.rows[0];
@@ -328,7 +331,8 @@ export async function commitEvaluation(
     const verdict = target.answer.kind === 'dont_know' ? 'dont_know' : flags.includes('empty') ? 'empty' : flags.includes('off_topic') ? 'off_topic' : result.outcome;
     // V14: the project's policy in force (under its row lock: a migration commits before or after this commit, never across it).
     const policy = await readProjectMemoryPolicy(client, lease.projectId);
-    const recall = deriveRecallRating({ memoryMeasurement: target.item.memoryMeasurement, verdict, ruleVersion: policy.recallRuleVersion });
+    // A pretest answer is a hint, never a memory observation (`feedsLearning`): it measures no recall, whatever its item measures.
+    const recall = deriveRecallRating({ memoryMeasurement: target.pretest ? 'none' : target.item.memoryMeasurement, verdict, ruleVersion: policy.recallRuleVersion });
     // The orientation this check meets is read before the check counts: the pairing compares it with what the learner did now.
     const met = await orientationMetByCheck(client, { projectId: lease.projectId, exerciseId: lease.exerciseId, targetId: target.target_id, targetRevision: target.target_revision, level: target.item.level, now });
     // An answer given after any clarification round is practice, not proof: the flag is fixed at birth.

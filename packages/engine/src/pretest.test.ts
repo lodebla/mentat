@@ -56,10 +56,11 @@ describe('selectPretestConcept', () => {
     expect(selectPretestConcept(roadmap, [], [])).toBe('r-root');
     expect(selectPretestConcept(roadmap, ['r-root'], [])).toBe('q-root');
   });
-  it('asks a child only after the probe of each of its prerequisites passed', () => {
-    // r-root's probe is r-2 (equal levels: the last in roadmap order); r-1 is never asked.
-    expect(selectPretestConcept(roadmap, ['r-root', 'q-root'], ['r-1'])).toBeNull();
+  it('asks a child only after a target of each of its prerequisites passed in the run', () => {
+    expect(selectPretestConcept(roadmap, ['r-root', 'q-root'], [])).toBeNull();
     expect(selectPretestConcept(roadmap, ['r-root', 'q-root'], ['r-2'])).toBe('m-middle');
+    // r-root's probe is r-2 today; a pass on r-1, its probe when it was asked before a patch, is as good: the node was passed.
+    expect(selectPretestConcept(roadmap, ['r-root', 'q-root'], ['r-1'])).toBe('m-middle');
     expect(selectPretestConcept(roadmap, ['r-root', 'q-root', 'm-middle'], ['r-2', 'm-1'])).toBe('b-side');
     expect(selectPretestConcept(roadmap, ['r-root', 'q-root', 'm-middle', 'b-side'], ['r-2', 'm-1'])).toBeNull();
     expect(selectPretestConcept(roadmap, ['r-root', 'q-root', 'm-middle', 'b-side'], ['r-2', 'm-1', 'b-1'])).toBe('z-advanced');

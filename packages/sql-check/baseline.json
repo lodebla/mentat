@@ -572,6 +572,20 @@
       "file": "packages/db/src/quality-telemetry.ts",
       "scope": "readFacts",
       "via": "query",
+      "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; exercise_id: string; target_id: string; target_revision: string; outcome: 'pass…",
+      "fingerprint": "63f1c145c7eb5621",
+      "unchecked": "sql+arity+rows",
+      "count": 1,
+      "reasons": [
+        "SQL not known",
+        "built by a function call",
+        "parameters not written as an array at the call"
+      ]
+    },
+    {
+      "file": "packages/db/src/quality-telemetry.ts",
+      "scope": "readFacts",
+      "via": "query",
       "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; choice: string }>( `SELECT e.id, e.project_id, p.account_id, e.content_seq AS s…",
       "fingerprint": "81769db3d862d257",
       "unchecked": "sql+arity+rows",
@@ -588,20 +602,6 @@
       "via": "query",
       "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; item_id: string; reason: string; target_id: string; target_revision: string; le…",
       "fingerprint": "acde8c5194e05c9a",
-      "unchecked": "sql+arity+rows",
-      "count": 1,
-      "reasons": [
-        "SQL not known",
-        "built by a function call",
-        "parameters not written as an array at the call"
-      ]
-    },
-    {
-      "file": "packages/db/src/quality-telemetry.ts",
-      "scope": "readFacts",
-      "via": "query",
-      "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; exercise_id: string; target_id: string; target_revision: string; outcome: 'pass…",
-      "fingerprint": "b113f750c85d0d82",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [

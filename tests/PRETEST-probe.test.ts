@@ -4,7 +4,9 @@
 // and the administrations are the real ones.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { administerExercise, calculateProjectLearning, choosePretest, createDatabase, projectCandidates, readPretestView, retireExerciseItem, settleAssessmentRunAfterPreparation, type DatabaseConnection } from '../packages/db/src/index';
+import { activateLearningSession, administerExercise, calculateProjectLearning, choosePretest, contestEvaluation, createDatabase, exerciseInFlight, projectCandidates, readCoveredTargetIds, readPretestView, readProgressReading, readTesterPoolDiagnostics, reserveQualityReport, retireContestedItem, retireExerciseItem, sendTutorMessage, settleAssessmentRunAfterPreparation, stopPretest, submitExerciseAnswer, type DatabaseConnection } from '../packages/db/src/index';
+import { readProjectSnapshot } from '../apps/web/src/lib/projects';
+import { readPretestVerifiedConcepts } from '../packages/db/src/learning-progress';
 import { applyMigrations, MIGRATION_ADVISORY_LOCK } from '../packages/db/src/migrations';
 import { newCommandId } from '../packages/sdk/src/index';
 import { createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -291,6 +293,182 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     expect(candidates.find(({ targetId }) => targetId === 'b-1')).toMatchObject({ level: 2, itemObtainable: true });
   });
 
+  it('only a concept whose own probe passed is verified: a later study pass on another concept verifies nothing', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    await grade(learner, (await question(learner)).exerciseId, 'pass');
+    await choose(learner, 'next');
+    await database.pool.query("UPDATE assessment_runs SET status = 'concluded', concluded_at = $2, conclusion_reason = 'stopped' WHERE project_id = $1 AND status = 'running'", [learner.projectId, tick()]);
+    await answered(learner, 'j-1', 2, 'pass', null);
+    expect([...await readPretestVerifiedConcepts(database.pool, learner.projectId, tick())]).toEqual(['basi']);
+  });
+
+  it('a study pass confirming the passed probe keeps the node verified: its sibling target stays covered and starts at level 2', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    await grade(learner, (await question(learner)).exerciseId, 'pass');
+    await choose(learner, 'next');
+    await database.pool.query("UPDATE assessment_runs SET status = 'concluded', concluded_at = $2, conclusion_reason = 'stopped' WHERE project_id = $1 AND status = 'running'", [learner.projectId, tick()]);
+    // The probe was b-3; a study pass at level 2 on b-3 now supersedes it.
+    await answered(learner, 'b-3', 2, 'pass', null);
+    // The order of the evaluation facts decides which observation supersedes which: the study pass comes after the probe.
+    await database.pool.query("UPDATE work_items SET completed_seq = extract(epoch FROM accepted_at)::int WHERE project_id = $1 AND work_type = 'evaluate_exercise'", [learner.projectId]);
+    expect([...await readPretestVerifiedConcepts(database.pool, learner.projectId, tick())]).toEqual(['basi']);
+    expect(await readCoveredTargetIds(database.pool, learner.projectId, tick())).toContain('b-1');
+    expect(await study(learner, 'b-1')).toEqual({ preparedLevel: 2, purpose: 'study' });
+  });
+
+  it('a patch that changes a passed node’s probe during the run does not ask that node again', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    const first = await question(learner);
+    expect(first.targetId).toBe('b-3');
+    await grade(learner, first.exerciseId, 'pass');
+    // A patch lowers b-3 to level 2: «basi»'s probe is now b-2, never asked.
+    const proposal = (await database.pool.query<{ proposal: { targets: { id: string; requiredLevel: number }[] } }>('SELECT proposal FROM project_roadmaps WHERE project_id = $1', [learner.projectId])).rows[0]!.proposal;
+    await database.pool.query('UPDATE project_roadmaps SET proposal = $2::jsonb WHERE project_id = $1', [learner.projectId,
+      JSON.stringify({ ...proposal, targets: proposal.targets.map((target) => target.id === 'b-3' ? { ...target, requiredLevel: 2 } : target) })]);
+    await choose(learner, 'next');
+    expect((await question(learner)).targetId).toBe('j-1');
+  });
+
+  it('the tester pool compares a probe with probes only, and a study item with study items only', async () => {
+    const learner = await project();
+    await pool(learner);
+    await admit(learner, 'b-3', 2, 'ordinary-b-3-bis', 'study');
+    await database.pool.query('UPDATE accounts SET tester_view_enabled = true, tester_view_active = true WHERE id = $1', [learner.accountId]);
+    const outcome = await readTesterPoolDiagnostics(database.pool, learner.accountId, learner.projectId, { minEvidence: 1, minGapPoints: 20, minRequestedOpenings: 1 });
+    if (outcome.kind !== 'ok') throw new Error(outcome.kind);
+    const peers = (itemId: string) => outcome.view.items.find((item) => item.itemId === itemId)!.signal!.peers.items;
+    expect([peers('probe-b-3'), peers('ordinary-b-3'), peers('ordinary-b-3-bis')]).toEqual([0, 1, 1]);
+  });
+
+  it('the quality export keeps a probe answer in the item data, never as a learning attempt', async () => {
+    const learner = await project();
+    const destination = 'https://quality.example.test/report';
+    await database.pool.query('UPDATE accounts SET birth_year = 1990 WHERE id = $1', [learner.accountId]);
+    // The learner's decisions come first: a fact produced before them never leaves.
+    for (const level of ['diagnostics', 'quality', 'content']) {
+      await database.pool.query(`INSERT INTO telemetry_decisions (id, scope, account_id, author_account_id, level, enabled, destination, information_version, decided_at)
+        VALUES ($1, 'account', $2, $2, $3, $4, $5, 'v1', $6)`, [randomUUID(), learner.accountId, level, level !== 'content', destination, tick()]);
+    }
+    const run = await pretestRun(learner);
+    await answered(learner, 'j-1', 2, 'pass', run);
+    await answered(learner, 'f-1', 2, 'fail', null);
+    const report = await reserveQualityReport(database.pool, { now: tick(), destination, informationVersion: 'v1', deploymentMode: 'managed', minimumLearners: 1, readBatch: 100 });
+    const records = (report!.body.records as { kind: string; pass?: number; fail?: number; attempts?: number }[]);
+    expect(records.filter(({ kind }) => kind === 'exercise_outcomes').map(({ pass, fail }) => ({ pass, fail })))
+      .toEqual(expect.arrayContaining([{ pass: 1, fail: 0 }, { pass: 0, fail: 1 }]));
+    expect(records.filter(({ kind }) => kind === 'learning_measures').reduce((sum, { attempts }) => sum + (attempts ?? 0), 0)).toBe(1);
+  });
+
+  it('contesting a probe answer recalculates no rating, and a probe contested twice never holds the study of its target', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    const probe = await question(learner);
+    await grade(learner, probe.exerciseId, 'fail');
+    expect((await database.pool.query('SELECT 1 FROM exercise_administrations WHERE id = $1 AND elo_prediction IS NOT NULL', [probe.exerciseId])).rowCount).toBe(1);
+    expect((await contestEvaluation(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), exerciseId: probe.exerciseId, reason: 'Domanda ambigua', now: tick() })).kind).toBe('completed');
+    expect((await database.pool.query('SELECT 1 FROM elo_recalculations WHERE project_id = $1', [learner.projectId])).rowCount).toBe(0);
+
+    // The contested probe and its replacement, contested again: the chain reaches the threshold.
+    const client = await database.pool.connect();
+    try {
+      const retire = (itemId: string) => retireContestedItem(client, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), itemId, exerciseId: probe.exerciseId, reason: 'Ambigua', now: tick(), causedBy: newCommandId() });
+      await retire('probe-j-1');
+      const replacement = (await client.query<{ work_id: string }>("SELECT work_id FROM exercise_preparations WHERE project_id = $1 AND replaces_item_id = 'probe-j-1'", [learner.projectId])).rows[0]!;
+      await client.query(`UPDATE exercise_preparations SET status = 'admitted', item_id = 'probe-j-1-bis', final_item = (SELECT final_item FROM exercise_preparations WHERE item_id = 'probe-j-1' AND project_id = $2), completed_at = $3 WHERE work_id = $1`,
+        [replacement.work_id, learner.projectId, tick()]);
+      await retire('probe-j-1-bis');
+    } finally {
+      client.release();
+    }
+    expect((await database.pool.query('SELECT 1 FROM target_reviews WHERE project_id = $1', [learner.projectId])).rowCount).toBe(0);
+  });
+
+  it('the progress reading counts no pretest answer: no faced target, no reconfirmation, no review coverage; the answer stays in history', async () => {
+    const learner = await project();
+    await database.pool.query('UPDATE project_roadmaps SET approved_at = $2 WHERE project_id = $1', [learner.projectId, T0]);
+    // b-1 was learned on revision 0; a patch then moved it to revision 1, so it needs a reconfirmation (a review need of reason reconfirm).
+    const proposal = (await database.pool.query<{ proposal: { targets: { id: string; revision: string }[] } }>('SELECT proposal FROM project_roadmaps WHERE project_id = $1', [learner.projectId])).rows[0]!.proposal;
+    const previous = { ...proposal, targets: proposal.targets.map((target) => target.id === 'b-1' ? { ...target, revision: '0' } : target) };
+    const learnedAt = tick();
+    await database.pool.query('INSERT INTO learning_concessions (project_id, fact_type, fact_key, fact) VALUES ($1, $2, $3, $4::jsonb)', [learner.projectId, 'TargetLearned', 'b-1', JSON.stringify({
+      type: 'TargetLearned', targetId: 'b-1', evidenceId: randomUUID(), targetRevision: '0', requiredLevel: 2, level: 2, answeredAt: learnedAt.toISOString(), grantedAt: learnedAt.toISOString(),
+      scope: { conceptId: 'basi', targetId: 'b-1', targetRevision: '0', requiredLevel: 2 }, support: { evidenceId: randomUUID(), sequence: 1 }, ruleVersion: 'progress-v1' })]);
+    const patchWork = randomUUID();
+    const appliedAt = tick();
+    await database.pool.query(`INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at, completed_at) VALUES ($1, $2, $1, $3, 'generate_roadmap', 'completed', 1, $4, $4)`,
+      [patchWork, learner.accountId, learner.projectId, appliedAt]);
+    await database.pool.query(`INSERT INTO roadmap_generation_runs (work_id, project_id, context, performance_version, roadmap_version, max_restarts, cycle_id) VALUES ($1, $2, '{}'::jsonb, 1, 2, 0, $1)`,
+      [patchWork, learner.projectId]);
+    await database.pool.query(`INSERT INTO roadmap_patch_proposals (work_id, project_id, version, base_version, request, status, created_at, completed_at, applied_at, applied_roadmap_version, previous_roadmap)
+      VALUES ($1, $2, 1, 1, 'Precisa', 'applied', $3, $3, $3, 2, $4::jsonb)`, [patchWork, learner.projectId, appliedAt, JSON.stringify(previous)]);
+    // Answered only in the pretest: b-1 (a pass that would reconfirm it) and j-1; f-1 answered in study.
+    const run = await pretestRun(learner);
+    await answered(learner, 'b-1', 2, 'pass', run);
+    await answered(learner, 'j-1', 2, 'fail', run);
+    await answered(learner, 'f-1', 1, 'fail', null);
+
+    const reading = (await readProgressReading(database.pool, { accountId: learner.accountId, projectId: learner.projectId, now: tick() }))!;
+    const inProgress = reading.velocity.firstMilestone.inProgress;
+    expect(inProgress.find(({ targetId }) => targetId === 'j-1')).toMatchObject({ faced: false, attempts: 0 });
+    expect(inProgress.find(({ targetId }) => targetId === 'f-1')).toMatchObject({ faced: true, attempts: 1 });
+    expect(reading.reviews!.coverage).toMatchObject({ needTargetIds: ['b-1'], verifiedTargetIds: [], byReason: { reconfirm: { needs: 1, verified: 0 } } });
+    expect(reading.measures.find(({ id }) => id === 'reconfirmations')).toMatchObject({ value: 0 });
+    // The raw answers are still there.
+    expect((await database.pool.query("SELECT 1 FROM exercise_evidences WHERE project_id = $1 AND target_id IN ('b-1', 'j-1')", [learner.projectId])).rowCount).toBe(2);
+  });
+
+  it('stopped at «Quanto ti è sembrato difficile?»: the answered question holds no Tutor message in a study node, and stays in the panel to complete', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    const open = await question(learner);
+    // Answered; the difficulty is still to choose, so the evaluation waits for it.
+    expect((await submitExerciseAnswer(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), exerciseId: open.exerciseId,
+      answer: { kind: 'answer', response: { type: 'open_short', text: 'Una risposta.' } }, validateAnswer: () => null, now: tick() })).kind).toBe('accepted');
+    expect((await database.pool.query('SELECT evaluation_status, difficulty_status FROM exercise_administrations WHERE id = $1', [open.exerciseId])).rows).toEqual([{ evaluation_status: 'pending', difficulty_status: 'pending' }]);
+    expect((await stopPretest(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), now: tick() })).kind).toBe('completed');
+    const activated = await activateLearningSession(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'basi', now: tick() });
+    if (activated.kind !== 'completed') throw new Error(activated.kind);
+    const sessionId = (activated.receipt.refs as { sessionId: string }).sessionId;
+    const sent = await sendTutorMessage(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Spiegami gli ordinamenti.', now: tick() });
+    expect(sent).not.toMatchObject({ kind: 'conflict', conflictType: 'exercise_answer_required' });
+    expect(await exerciseInFlight(database.pool, learner.projectId, sessionId)).toBe(false);
+    // The answer is no abandoned question: the snapshot keeps it, so the node's panel shows it with its difficulty to choose.
+    const snapshot = await readProjectSnapshot({ pool: database.pool }, learner.accountId, learner.projectId);
+    expect(snapshot!.exercises!.map(({ exerciseId }) => exerciseId)).toContain(open.exerciseId);
+  });
+
+  it('a question left open by «Interrompi» holds nothing: the target can be verified, the plan and the panel ignore it, it takes no answer', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    const open = await question(learner);
+    expect(open.targetId).toBe('b-3');
+    expect((await stopPretest(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), now: tick() })).kind).toBe('completed');
+
+    // The row stays as it was: shown, unanswered.
+    expect((await database.pool.query('SELECT evaluation_status, answer FROM exercise_administrations WHERE id = $1', [open.exerciseId])).rows).toEqual([{ evaluation_status: 'awaiting_answer', answer: null }]);
+    // The review plan does not see b-3 as engaged.
+    expect((await projectCandidates(database.pool, learner.projectId, tick())).find(({ targetId }) => targetId === 'b-3')).toMatchObject({ hasActiveExercise: false, isBeingEvaluated: false });
+    // The roadmap panel is not offered the abandoned question.
+    const snapshot = await readProjectSnapshot({ pool: database.pool }, learner.accountId, learner.projectId);
+    expect(snapshot!.exercises!.map(({ exerciseId }) => exerciseId)).not.toContain(open.exerciseId);
+    // Answering it is refused.
+    const answer = await submitExerciseAnswer(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), exerciseId: open.exerciseId,
+      answer: { kind: 'answer', response: { type: 'open_short', text: 'Una risposta.' } }, validateAnswer: () => null, now: tick() });
+    expect(answer).toMatchObject({ kind: 'conflict', conflictType: 'assessment_run_concluded' });
+    // «Verifica questo obiettivo» on b-3 works: a test-out trial of its own, not a conflict with the abandoned one.
+    const verified = await administerExercise(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), targetId: 'b-3', testOut: true, now: tick() });
+    expect(verified.kind).not.toBe('conflict');
+  });
+
   // Last: it takes the schema back to before 0132 and forward again.
   it('the upgrade withdraws the grants of pretest answers unless a study pass supports them, settles running pretests and stores their limit', async () => {
     const learner = await project();
@@ -298,10 +476,12 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     const pretestB1 = await answered(learner, 'b-1', 2, 'pass', run);
     const pretestJ1 = await answered(learner, 'j-1', 2, 'pass', run);
     const studyB1 = await answered(learner, 'b-1', 2, 'pass', null);
-    const learned = (targetId: string, evidenceId: string) => ({ targetId, targetRevision: '1', requiredLevel: 2, evidenceId, level: 2, answeredAt: T0.toISOString(), support: { evidenceId, sequence: 1 } });
+    // j-1's grant is on revision 2 and its study pass on revision 1: no support for that revision, so the grant goes.
+    await answered(learner, 'j-1', 2, 'pass', null);
+    const learned = (targetId: string, evidenceId: string, targetRevision = '1') => ({ targetId, targetRevision, requiredLevel: 2, evidenceId, level: 2, answeredAt: T0.toISOString(), support: { evidenceId, sequence: 1 } });
     const facts: [string, string, object][] = [
       ['TargetLearned', 'b-1', learned('b-1', pretestB1)],
-      ['TargetLearned', 'j-1', learned('j-1', pretestJ1)],
+      ['TargetLearned', 'j-1', learned('j-1', pretestJ1, '2')],
       ['ConceptLearned', 'basi', { conceptId: 'basi', support: { targetLearnedEvidenceIds: [pretestB1] } }],
       ['ConceptLearned', 'join', { conceptId: 'join', support: { targetLearnedEvidenceIds: [pretestJ1] } }],
       ['TargetStarted', 'b-1', { targetId: 'b-1', firstEvidenceId: studyB1 }],
@@ -315,6 +495,13 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     await database.pool.query(`INSERT INTO project_learning_cache (project_id, last_event_seq, learning) VALUES ($1, 0, '{}'::jsonb)`, [learner.projectId]);
     const running = await project();
     const runningRun = await pretestRun(running, 'running');
+    // Its question is shown and unanswered: while the run runs, the Tutor waits for it.
+    const shown = { itemId: `shown-${randomUUID()}`, knowledgeTarget: 'b-3', targetRevision: 1, level: 2, difficultyBand: 'easy', estimatedDurationSeconds: 30, version: 1, status: 'validated',
+      memoryMeasurement: 'none', type: 'open_short', prompt: 'Domanda', referenceAnswer: 'Una risposta.', evaluation: { criteria: [{ id: 'c1', text: 'Nomina la conseguenza.' }] } };
+    await database.pool.query(`INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, shown_at, target_statement, assessment_run_id)
+      VALUES ($1, $2, $3, $4::jsonb, 'b-3', '1', $5, 'Obiettivo', $6)`, [randomUUID(), running.accountId, running.projectId, JSON.stringify(shown), tick(), runningRun]);
+    const tutorSession = randomUUID();
+    expect(await exerciseInFlight(database.pool, running.projectId, tutorSession)).toBe(true);
 
     const client = await database.pool.connect();
     try {
@@ -345,5 +532,8 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
       { id: run, status: 'concluded', conclusion_reason: 'exhausted', question_limit: 15 },
       { id: runningRun, status: 'concluded', conclusion_reason: 'stopped', question_limit: 15 },
     ]);
+    // The stopped run's question stays as it was (no answer, no verdict), and no longer holds the Tutor.
+    expect((await database.pool.query('SELECT evaluation_status, answer FROM exercise_administrations WHERE assessment_run_id = $1', [runningRun])).rows).toEqual([{ evaluation_status: 'awaiting_answer', answer: null }]);
+    expect(await exerciseInFlight(database.pool, running.projectId, tutorSession)).toBe(false);
   });
 });

@@ -9,7 +9,7 @@ import type {
   RepositoryReference,
   RepositoryUpdateState,
 } from '@mentat/contract';
-import { buildExerciseView, calculateProjectLearning, readConversation, readCoveredTargetIds, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readStudyLevels, readTestOutView, type DatabaseConnection } from '@mentat/db';
+import { abandonedTrial, buildExerciseView, calculateProjectLearning, readConversation, readCoveredTargetIds, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readStudyLevels, readTestOutView, type DatabaseConnection } from '@mentat/db';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { instanceClock } from '../../../../packages/instance/src/clock';
 import { PRIVATE_SOURCE_CONTENT_NOTICE } from '../../../../packages/instance/src/telemetry';
@@ -282,7 +282,8 @@ export async function readProjectSnapshot(
     }
 
     const focus = await readProjectSessionFocus(client, projectId);
-    const administrations = await client.query<{ id: string }>(`SELECT a.id FROM exercise_administrations a WHERE a.project_id = $1
+    // A question its concluded run left unanswered is no exercise to offer (`abandonedTrial`).
+    const administrations = await client.query<{ id: string }>(`SELECT a.id FROM exercise_administrations a WHERE a.project_id = $1 AND NOT ${abandonedTrial('a')}
       ORDER BY a.shown_at, (SELECT min(e.seq) FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text), a.id`, [projectId]);
     const exercises = await Promise.all(administrations.rows.map(({ id }) => buildExerciseView(client, id)));
     // The instance clock of the reading process (web or worker; fixed in test mode), never a runtime: the offer counts the outcomes known then.

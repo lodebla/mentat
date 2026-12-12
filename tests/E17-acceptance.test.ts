@@ -254,8 +254,8 @@ describe('E17: archiving an attachment retires and replaces the items citing it,
   }, 60_000);
 
   /**
-   * A project whose pool holds items citing an attachment, with an active session; `opened` is an exercise the Tutor administered
-   * (only those return to it), citing the attachment and not answered yet.
+   * A project whose pool holds items citing an attachment, with an active session; `opened` is an exercise the Tutor administered,
+   * citing the attachment and not answered yet.
    */
   async function citedAttachment(topic: string) {
     const projectId = await approvedProject(topic);
@@ -274,7 +274,11 @@ describe('E17: archiving an attachment retires and replaces the items citing it,
     for (let index = 0; index < 2; index += 1) await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     await settledPreparations(projectId, initial.length + 2);
     const second = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
+    // TAUGHT: every exercise of the active study session returns to the Tutor. Its return turn ends before the learner writes: sent
+    // during it, «Mettimi alla prova» would wait behind it, and `say` would count the return's entry instead of the answer.
+    const entriesBeforeSecond = await tutorEntries(projectId);
     await closeEasy(projectId, second);
+    await returnTurnDone(projectId, entriesBeforeSecond);
     scripts.push([{ name: 'exercise', args: { conceptId: 'replica', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } }]);
     await say(projectId, sessionId, 1, 'Mettimi alla prova');
     const open = ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'awaiting_answer');

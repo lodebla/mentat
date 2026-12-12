@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { calculateProgressReading, calculateReviewReading, memoryDueEpisodes, reviewNeeds, roadmapHistory, type CheckObservation, type HistoricalPlanDay, type MemoryObservation, type ProgressReading, type ReviewReading, type RoadmapStructure, type TargetLearnedConcession, type VersionInForce } from '@mentat/engine';
+import { calculateProgressReading, calculateReviewReading, feedsLearning, memoryDueEpisodes, reviewNeeds, roadmapHistory, type CheckObservation, type HistoricalPlanDay, type MemoryObservation, type ProgressReading, type ReviewReading, type RoadmapStructure, type TargetLearnedConcession, type VersionInForce } from '@mentat/engine';
 import { calculateProjectLearning, readMemoryObservations } from './learning-progress';
 import { readProjectPolicyTimeline } from './memory-policies';
 import { accountPlanDay } from './review-plan';
@@ -69,7 +69,8 @@ async function readInSnapshot(client: PoolClient, input: ReadingInput): Promise<
      LEFT JOIN exercise_preparations p ON p.project_id = a.project_id AND p.item_id = a.item->>'itemId' AND p.status = 'admitted'
      WHERE e.project_id = $1`, [input.projectId]);
   const byEvidence = new Map(administrations.rows.map((entry) => [entry.id, entry]));
-  const observations = (await readMemoryObservations(client, input.projectId)).map((observation) => {
+  // A pretest answer is a hint (`feedsLearning`): it stays in the history but faces no target, reconfirms nothing and is no recall.
+  const observations = (await readMemoryObservations(client, input.projectId)).filter(feedsLearning).map((observation) => {
     const administration = byEvidence.get(observation.id);
     return {
       ...observation, conceptId: conceptOf.get(observation.targetId) ?? null, level: administration?.level ?? observation.level,
