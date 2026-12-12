@@ -54,7 +54,7 @@ export * from './return-plans';
 export * from './data-exports';
 export * from './data-export-categories';
 export * from './push-configuration';
-export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
+export { calculateProjectLearning, persistProjectLearning, readPretestOrientations } from './learning-progress';
 export { readCoveredTargetIds, readTargetExerciseStates } from './target-coverage';
 export * from './progress-reading';
 export * from './personal-dashboard';

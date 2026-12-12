@@ -182,6 +182,17 @@ export async function readReviewQueue(client: Queryable, accountId: string, now:
   return { items, need, firstLiveProjectId };
 }
 
+/**
+ * TUTORCTX (D14): the targets of one project that need a review now, in the queue's order, as `readReviewQueue` composes them for the
+ * account: servable or not, those a review session of the day still holds left to it. The Tutor of a resumed study chat reads them.
+ */
+export async function readProjectReviewNeed(client: Queryable, accountId: string, projectId: string, now: Date): Promise<readonly ReviewNeedFact[]> {
+  const { planDay, timeZone } = await accountPlanDay(client, accountId, now);
+  const held = await heldReviewTargets(client, accountId, planDay);
+  const candidates = (await projectCandidates(client, projectId, now)).filter((candidate) => !held.has(`${projectId}\u0000${candidate.targetId}`));
+  return composeReviewPlan({ now, timeZone, budgetSeconds: Number.MAX_SAFE_INTEGER, reservedSeconds: 0, candidates }).need;
+}
+
 /** The day's budget: the learner's duration, never below what the reviews already started that day reserved. */
 export async function readDayReviewBudgetSeconds(client: Queryable, accountId: string, planDay: string, settings: ReviewPlanSettings): Promise<{ budgetSeconds: number; reservedSeconds: number }> {
   const reserved = await client.query<{ reserved_seconds: number }>(

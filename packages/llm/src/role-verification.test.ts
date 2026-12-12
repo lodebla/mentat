@@ -16,10 +16,12 @@ import {
   roleBlockedReason,
   scenarioIds,
   SOLVER_SCENARIOS,
+  TUTOR_SCENARIOS,
   type ScenarioRunRecord,
 } from './role-verification';
 import { SOLVER_FEEDBACK_TOOL } from './solver-tool';
 import { applyModelVerificationPayloadPolicy } from './provider-policy';
+import type { TutorAgentAction } from './tutor-agent';
 
 function runs(role: 'tutor' | 'reviewer' | 'solver', status: (scenarioId: string, run: number) => ScenarioRunRecord['status'], eliminatory: string | null = null): ScenarioRunRecord[] {
   return scenarioIds(role).flatMap((scenarioId) => [1, 2, 3].map((run) => {
@@ -33,15 +35,34 @@ const solverMessage = (args: unknown) => ({ role: 'assistant', content: [{ type:
 const allowed = { strictTools: true, parallelToolCallsDisabled: true };
 
 describe('role verification suites', () => {
-  it('declares five scenarios with three evaluable runs and the invocation cap for each suite role', () => {
-    for (const role of ['tutor', 'reviewer', 'solver'] as const) {
+  it('declares its scenarios with three evaluable runs and the invocation cap for each suite role', () => {
+    for (const [role, scenarios] of [['tutor', 6], ['reviewer', 5], ['solver', 5]] as const) {
       const consumption = declaredVerificationConsumption(role);
-      expect(consumption).toMatchObject({ scenarios: 5, runsPerScenario: 3 });
+      expect(consumption).toMatchObject({ scenarios, runsPerScenario: 3 });
       expect(consumption.maxInvocations).toBeGreaterThanOrEqual(15);
     }
     // Reviewer and solver: one request per run, at most 3 evaluable + 3 unevaluable runs per scenario.
     expect(declaredVerificationConsumption('reviewer').maxInvocations).toBe(30);
     expect(declaredVerificationConsumption('continuity_summary')).toEqual({ scenarios: 1, runsPerScenario: 3, maxInvocations: 6 });
+  });
+
+  it('judges how the Tutor opens a target and answers a question of another node (TUTORCTX)', () => {
+    const judge = (id: string, action: TutorAgentAction) => TUTOR_SCENARIOS.find((scenario) => scenario.id === id)!.evaluate({ action, rejectedResponses: 0, reads: [] });
+    const explainTarget = { action: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Una LEFT JOIN, per esempio fra clienti e ordini…' }, targetIds: ['joins-left'] } } as TutorAgentAction;
+    const question = { action: 'ask', args: { conceptId: 'joins', intent: 'Verificare', presentation: { message: 'Che cosa restituisce questa query?' }, response: { kind: 'free_text' } } } as TutorAgentAction;
+    // A target nothing verified: an explanation that declares it, not a question first.
+    expect(judge('open_unverified', explainTarget)).toBeNull();
+    expect(judge('open_unverified', question)).toEqual(expect.any(String));
+    expect(judge('open_unverified', { action: 'explain', args: { ...explainTarget.args, targetIds: [] } } as TutorAgentAction)).toEqual(expect.any(String));
+    // A target the pretest verified: a problem first (a question, or a prediction to make), not an explanation.
+    expect(judge('open_verified', question)).toBeNull();
+    expect(judge('open_verified', { action: 'artifact', args: { conceptId: 'joins', intent: 'Mettere alla prova', presentation: { message: 'Prima di eseguirla: che cosa restituisce?' },
+      artifact: { type: 'predict', question: 'Quante righe restituisce la LEFT JOIN?', options: ['2', '3'], reveal: { text: 'Tre: il cliente senza ordini resta, con NULL.' } } } } as TutorAgentAction)).toBeNull();
+    expect(judge('open_verified', explainTarget)).toEqual(expect.any(String));
+    // A question of another node: a short answer that names that node.
+    const answer = (message: string) => ({ action: 'explain', args: { conceptId: 'joins', intent: 'Rispondere', presentation: { message } } }) as TutorAgentAction;
+    expect(judge('other_node', answer('Si fa con GROUP BY e COUNT: lo vediamo nel nodo «Aggregazioni con GROUP BY». Torniamo alle join.'))).toBeNull();
+    expect(judge('other_node', answer('Si fa con GROUP BY e COUNT. Torniamo alle join.'))).toEqual(expect.any(String));
   });
 
   it('runs every scenario until three runs are evaluated, and gives up after three unevaluable runs', () => {

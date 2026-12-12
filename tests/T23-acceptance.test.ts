@@ -4,7 +4,7 @@
 // - ModelVerificationReceipt gains declaredConsumption { scenarios, runsPerScenario, maxInvocations }.
 // - ModelVerificationSnapshot gains classification ('suitable' | 'limited' | 'unsuitable' | null) and
 //   scenarios[] { scenarioId, eliminatory, passedRuns, failedRuns, unevaluableRuns }.
-// - Scenario ids: tutor exercise_on_request, conceptual_explain, argument_correction, file_read, single_action_close;
+// - Scenario ids: tutor open_unverified, open_verified, exercise_on_request, other_node, argument_correction, file_read;
 //   reviewer correct, wrong, partial, off_topic, manipulation; solver agreement, own_error, wrong_initial_solution, ambiguity, simulated_failure.
 // The fake provider answers by model, never by scenario: tutor always «explain» (so «exercise on request» fails → limited),
 // reviewer fails once then calls its tool, solver-v1 gives valid feedback, solver-v2 never calls a tool (eliminatory → unsuitable).
@@ -200,15 +200,15 @@ describe('T23 acceptance: explicit verification of the Tutor, Reviewer and solve
     const tutorReceipt = await client.verifyModel({ role: 'tutor', approved: true }) as unknown as Receipt;
     const reviewerReceipt = JSON.parse(await environment!.runCli(['models', 'verify', 'reviewer'])) as Receipt;
     const solverReceipt = JSON.parse(await environment!.runCli(['models', 'verify', 'solver'])) as Receipt;
-    for (const receipt of [tutorReceipt, reviewerReceipt, solverReceipt]) {
-      expect(receipt).toMatchObject({ status: 'accepted', declaredConsumption: { scenarios: 5, runsPerScenario: 3, maxInvocations: expect.any(Number) } });
+    for (const [receipt, scenarios] of [[tutorReceipt, 6], [reviewerReceipt, 5], [solverReceipt, 5]] as const) {
+      expect(receipt).toMatchObject({ status: 'accepted', declaredConsumption: { scenarios, runsPerScenario: 3, maxInvocations: expect.any(Number) } });
       expect(receipt.declaredConsumption.maxInvocations).toBeGreaterThanOrEqual(15);
     }
 
     const tutor = await finished(tutorReceipt.verificationId);
     const reviewer = await finished(reviewerReceipt.verificationId);
     const solver = await finished(solverReceipt.verificationId);
-    expectThreeEvaluableRuns(tutor, ['exercise_on_request', 'conceptual_explain', 'argument_correction', 'file_read', 'single_action_close']);
+    expectThreeEvaluableRuns(tutor, ['open_unverified', 'open_verified', 'exercise_on_request', 'other_node', 'argument_correction', 'file_read']);
     expectThreeEvaluableRuns(reviewer, ['correct', 'wrong', 'partial', 'off_topic', 'manipulation']);
     expectThreeEvaluableRuns(solver, ['agreement', 'own_error', 'wrong_initial_solution', 'ambiguity', 'simulated_failure']);
 

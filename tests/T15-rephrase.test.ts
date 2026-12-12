@@ -1,4 +1,4 @@
-// T15 «Riformula» at the public API: links, window of recent choices with an injected clock, explain limit, real diagram path,
+// T15 «Riformula» at the public API: links, window of recent choices with an injected clock, real diagram path,
 // refusal during an exercise.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
@@ -183,23 +183,7 @@ describe('T15 «Riformula»', () => {
     expect((await conversation(projectId)).entries).toHaveLength(entries.length);
   }, 120_000);
 
-  it('does not consume the ordinary explain limit and is not counted by it', async () => {
-    const { projectId, sessionId } = await studying('Limite');
-    await say(projectId, sessionId, 'Uno', explain(ORIGINAL));
-    await say(projectId, sessionId, 'Due', explain('Seconda spiegazione ordinaria.'));
-    await say(projectId, sessionId, 'Tre', explain('Terza spiegazione ordinaria.'));
-    const original = (await conversation(projectId)).entries.find((entry) => entry.text === ORIGINAL)!;
-    // Three ordinary explains in a row: every further rephrase is still answered by an explain.
-    for (const [index, choice] of (['shorter', 'detailed'] as const).entries()) await rephrase(projectId, sessionId, original.entryId, choice, explain(`Riformulazione ${index + 1}.`));
-    expect((await conversation(projectId)).entries.filter((entry) => entry.rephraseOf === original.entryId && entry.author === 'tutor')).toHaveLength(2);
-    // They did not reset the count either: the next ordinary explain is the fourth and is refused until the turn fails.
-    tutorScript.push(explain('Quarta ordinaria.'), explain('Quarta ordinaria.'), explain('Quarta ordinaria.'));
-    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Quattro' });
-    await expect.poll(async () => (await conversation(projectId)).status, { timeout: 120_000 }).toBe('failed');
-    expect(JSON.stringify(await conversation(projectId))).not.toContain('Quarta ordinaria.');
-  }, 180_000);
-
-  it('keeps the intent, the link and the exemption of a choice queued during an active turn once that turn has answered', async () => {
+  it('keeps the intent and the link of a choice queued during an active turn once that turn has answered', async () => {
     const { projectId, sessionId } = await studying('Coda');
     await say(projectId, sessionId, 'Uno', explain(ORIGINAL));
     await say(projectId, sessionId, 'Due', explain('Seconda spiegazione ordinaria.'));

@@ -4,7 +4,9 @@
 // competenze confirmed and a roadmap to approve. Written before the builder moved into a pure module (`apps/web/src/lib/tutor-context.ts`)
 // and unchanged after it: the move did not change a byte of what is sent. The fixtures were recorded on main (tutor-prompt-v3, the
 // context built inline in `tutor-conversation.ts`) and the merged builder sends the same bytes. TAUGHT added the exercises of each target
-// of the node (`exercises`): the fixtures were recorded again, with coverage read from the facts (the explanations declare `t1`).
+// of the node (`exercises`): the fixtures were recorded again, with coverage read from the facts (the explanations declare `t1`). TUTORCTX
+// replaced the connected nodes with the map of the roadmap (`mappa`: every node, the targets of the node and of its neighbours, how to open
+// each target of the node) and added the targets due for review to the resumption: the fixtures were recorded again.
 // Seam: API, with a controlled OpenAI-compatible provider that records the requests. The clock is fixed, so the dates in the context are
 // too; the identifiers are random, so they are numbered in order of first appearance.
 import { once } from 'node:events';
@@ -81,7 +83,7 @@ beforeAll(async () => {
       const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
         ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; draft?: object } : {};
       let output: unknown;
-      // «indici» needs «joins»: the Tutor on «joins» sees it among the connected nodes. «subquery» stands alone, to move to and back.
+      // «indici» needs «joins»: on «joins» the map gives its targets too. «subquery» stands alone, to move to and back.
       if (name === 'propose_roadmap') output = {
         version: '1',
         concepts: [
@@ -182,7 +184,8 @@ describe('FPRINT: the Tutor context as sent', () => {
     const rephraseContext = contextBytes(tutorRequests[rephrased]!);
     const resumedContext = contextBytes(tutorRequests[resumed]!);
     // The blocks this course is meant to reach are there: a pinned context without them would pin less than it claims.
-    for (const key of ['"connected"', '"richiesta_riformulazione"', '"riformulazioni_recenti"', '"conversation"']) expect(rephraseContext).toContain(key);
+    for (const key of ['"mappa"', '"richiesta_riformulazione"', '"riformulazioni_recenti"', '"conversation"']) expect(rephraseContext).toContain(key);
+    expect(rephraseContext).not.toContain('"connected"');
     for (const key of ['"evento"', '"ripresa"', '"riassunto_conversazione"', '"riassunto_continuita"', '"recentEvidence"']) expect(resumedContext).toContain(key);
     await expect(rephraseContext).toMatchFileSnapshot('./fixtures/FPRINT-tutor-context/rephrase.json');
     await expect(resumedContext).toMatchFileSnapshot('./fixtures/FPRINT-tutor-context/resumed.json');
@@ -206,7 +209,7 @@ describe('FPRINT: the Tutor context as sent', () => {
 
     const preparationContext = contextBytes(tutorRequests[asked]!);
     for (const key of ['"preparazione"', '"competenze"', '"roadmap"', '"passo"', '"conversation"']) expect(preparationContext).toContain(key);
-    for (const key of ['"node"', '"connected"']) expect(preparationContext).not.toContain(key);
+    for (const key of ['"node"', '"mappa"', '"connected"']) expect(preparationContext).not.toContain(key);
     await expect(preparationContext).toMatchFileSnapshot('./fixtures/FPRINT-tutor-context/preparation.json');
   }, 400_000);
 });

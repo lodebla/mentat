@@ -99,7 +99,7 @@ describe('FIXEA «Spiegami di nuovo questo» queued behind an active turn', () =
     const release = Promise.withResolvers<void>();
     tutorGate = release.promise;
     const heldBefore = tutorBodies.length;
-    // Explanation-only turn: an `ask` is refused and the Tutor corrects itself with an explain, which is not the fourth ordinary one.
+    // Explanation-only turn: an `ask` is refused and the Tutor corrects itself with an explain.
     tutorScript.push(explain('Terza spiegazione ordinaria.'), ask('Una domanda?'), explain('Ecco di nuovo la spiegazione.'));
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Tre' });
     await expect.poll(() => tutorBodies.length, { timeout: 60_000 }).toBe(heldBefore + 1);
@@ -108,7 +108,7 @@ describe('FIXEA «Spiegami di nuovo questo» queued behind an active turn', () =
     return { projectId, sessionId, heldBefore, release: () => { tutorGate = null; release.resolve(); } };
   }
 
-  it('answers a request queued during the third ordinary explain as an explanation-only turn, exempt from the limit; it is the intent of no turn while queued, and spent once the turn that takes it over answers', async () => {
+  it('answers a request queued during the third ordinary explain as an explanation-only turn; it is the intent of no turn while queued, and spent once the turn that takes it over answers', async () => {
     const { projectId, sessionId, heldBefore, release } = await queuedBehindThirdExplain('Coda');
     const database = createDatabase(environment.databaseUrl);
     try {

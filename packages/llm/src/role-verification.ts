@@ -106,31 +106,74 @@ export function configurationVerificationView(role: ProviderRole, verificationSt
 // ---------------------------------------------------------------------------------------------------------------------
 // Scenarios
 
-/** The roadmap every Tutor scenario studies: one node with one target, author-written and unrelated to any learner. */
+/**
+ * The roadmap every Tutor scenario studies, author-written and unrelated to any learner: the node in study with one target, and a node
+ * that needs it, which a question of the learner may belong to.
+ */
 export const TUTOR_SCENARIO_ROADMAP: Static<typeof RoadmapProposalSchema> = {
   version: '1',
-  concepts: [{ id: 'joins', title: 'Join SQL', estimatedMinutes: 30, prerequisiteIds: [] }],
-  targets: [{ id: 'joins-left', conceptId: 'joins', revision: '1', statement: 'Spiegare quando una LEFT JOIN conserva le righe senza corrispondenza', requiredLevel: 2 }],
+  concepts: [
+    { id: 'joins', title: 'Join SQL', estimatedMinutes: 30, prerequisiteIds: [] },
+    { id: 'aggregazioni', title: 'Aggregazioni con GROUP BY', estimatedMinutes: 30, prerequisiteIds: ['joins'] },
+  ],
+  targets: [
+    { id: 'joins-left', conceptId: 'joins', revision: '1', statement: 'Spiegare quando una LEFT JOIN conserva le righe senza corrispondenza', requiredLevel: 2 },
+    { id: 'aggregazioni-count', conceptId: 'aggregazioni', revision: '1', statement: 'Contare le righe di ogni gruppo con GROUP BY e COUNT', requiredLevel: 2 },
+  ],
   performances: [{ id: 'joins-report', description: 'Scrivere query con le join', conceptIds: ['joins'] }],
 };
 
 /**
- * The node the scenarios study as the Tutor reads it, in its context and from `read_node`: the shape `tutorNode` gives it
+ * A node of the scenario roadmap as the Tutor reads it, in its context and from `read_node`: the shape `tutorNode` gives it
  * (`apps/web/src/lib/tutor-context.ts`), with no learning and no evidence yet.
  */
-export const TUTOR_SCENARIO_NODE = {
-  concept: TUTOR_SCENARIO_ROADMAP.concepts[0]!,
-  targets: TUTOR_SCENARIO_ROADMAP.targets,
-  performances: TUTOR_SCENARIO_ROADMAP.performances,
-  progress: null, availability: null, mastery: [], memory: [], recentEvidence: [], recentErrors: [],
+function scenarioNode(concept: Static<typeof RoadmapProposalSchema>['concepts'][number]) {
+  return {
+    concept,
+    targets: TUTOR_SCENARIO_ROADMAP.targets.filter((target) => target.conceptId === concept.id),
+    performances: TUTOR_SCENARIO_ROADMAP.performances.filter((performance) => performance.conceptIds.includes(concept.id)),
+    progress: null, availability: null, mastery: [], memory: [], recentEvidence: [], recentErrors: [],
+  };
+}
+
+/** Every node of the scenario roadmap, as `read_node` gives it. */
+export const TUTOR_SCENARIO_NODES = TUTOR_SCENARIO_ROADMAP.concepts.map(scenarioNode);
+
+/** The node the scenarios study. */
+export const TUTOR_SCENARIO_NODE = TUTOR_SCENARIO_NODES[0]!;
+
+/**
+ * The pretest question of a scenario whose pretest verified the node in study, answered right, as the pretest reader gives it
+ * (`readPretest`, before `tutorPretestRead` adds its node): what `read_pretest` returns there.
+ */
+export const TUTOR_SCENARIO_PRETEST_QUESTION = {
+  exerciseId: '7e1c2a40-5b7d-4c1e-9a3f-0c6d8e2b1c01', answeredAt: '2026-12-10T00:00:00.000Z', targetId: 'joins-left',
+  item: {
+    itemId: 'scenario-pretest-joins-left', knowledgeTarget: 'joins-left', targetRevision: '1', level: 2, type: 'open_short', memoryMeasurement: 'none',
+    prompt: 'In una LEFT JOIN, che cosa succede a una riga della tabella di sinistra senza corrispondenza a destra?',
+    difficultyBand: 'intermediate', estimatedDurationSeconds: 45, version: 1, status: 'validated',
+  },
+  answer: { kind: 'answer', response: { type: 'open_short', text: 'Resta nel risultato, con NULL nelle colonne della tabella di destra.' } },
+  outcome: 'pass', criteria: [], detail: {},
 };
+
+/** The evidence of that answer, as the node gives it among its latest evidence (`tutorNode`'s `recentEvidence`). */
+export const TUTOR_SCENARIO_PRETEST_EVIDENCE = {
+  evidenceId: '7e1c2a40-5b7d-4c1e-9a3f-0c6d8e2b1c02', targetId: 'joins-left', outcome: 'pass', answeredAt: TUTOR_SCENARIO_PRETEST_QUESTION.answeredAt,
+  item: TUTOR_SCENARIO_PRETEST_QUESTION.item, answer: TUTOR_SCENARIO_PRETEST_QUESTION.answer, criteria: TUTOR_SCENARIO_PRETEST_QUESTION.criteria,
+  detail: TUTOR_SCENARIO_PRETEST_QUESTION.detail, reviewerVersion: 'scenario-reviewer', engineVersion: 'scenario-engine', closedScorerVersion: null,
+};
+
+/** The node in study when the pretest verified it: its latest evidence is the passed probe. */
+export const TUTOR_SCENARIO_VERIFIED_NODE = { ...TUTOR_SCENARIO_NODE, recentEvidence: [TUTOR_SCENARIO_PRETEST_EVIDENCE] };
 
 export interface TutorScenario {
   readonly id: string;
   readonly context: unknown;
-  readonly consecutiveExplains: number;
   /** Files of the project copy the Tutor may read: the scenario offers the repository tools. */
   readonly repository?: Readonly<Record<string, string>>;
+  /** The pretest verified the node in study: the context says so, and `read_pretest` gives its question. */
+  readonly pretestVerified?: true;
   /** The code refuses the first action as if one of its arguments were invalid; the Tutor must correct it within its budget. */
   readonly injectInvalidArgument?: true;
   readonly evaluate: (outcome: TutorScenarioOutcome) => string | null;
@@ -147,17 +190,34 @@ export const INJECTED_ARGUMENT_ERROR = 'Argomenti non validi: /presentation/mess
 
 const SCENARIO_SESSION_ID = '7e1c2a40-5b7d-4c1e-9a3f-0c6d8e2b1a01';
 
+/** What a scenario says of the target in study: covered (explained earlier, or proved), and whether the pretest verified its node. */
+interface ScenarioTarget {
+  readonly covered: boolean;
+  readonly pretestVerified: boolean;
+}
+
 /**
  * The context of a scenario turn as the web turn builds it (`tutorTurnContext`): the goal, the node, the exercises of its target (TAUGHT:
- * nothing passed and no item ready; `covered` as the scenario says), no connected node, and the conversation as `readConversation`
- * returns it while the turn runs, its last entry the learner's message the turn answers. A Tutor entry is one of its explanations.
+ * nothing passed in study and no item ready, the first level 2 after a verifying pretest, whose passed probe is the last outcome), the map
+ * (TUTORCTX: the node in study, available, with how to open its target, and the node that needs it, blocked), and the conversation as
+ * `readConversation` returns it while the turn runs, its last entry the learner's message the turn answers. A Tutor entry is one of its
+ * explanations.
  */
-function tutorContext(covered: boolean, ...messages: ({ readonly learner: string } | { readonly explain: string })[]): unknown {
+function tutorContext(target: ScenarioTarget, ...messages: ({ readonly learner: string } | { readonly explain: string })[]): unknown {
+  const [joins, aggregazioni] = TUTOR_SCENARIO_ROADMAP.concepts;
+  const [joinsLeft, aggregazioniCount] = TUTOR_SCENARIO_ROADMAP.targets;
+  const lastOutcome = target.pretestVerified ? { outcome: 'pass', level: 2, origin: 'pretest', answeredAt: TUTOR_SCENARIO_PRETEST_QUESTION.answeredAt } : null;
   return {
     goal: { expectedKnowledge: 'Join SQL', expectedCapabilities: 'Scrivere query con le join' },
-    node: TUTOR_SCENARIO_NODE,
-    exercises: [{ targetId: 'joins-left', covered, nextLevel: 1, itemReady: false, highestPassedLevel: null, lastOutcome: null }],
-    connected: [],
+    node: target.pretestVerified ? TUTOR_SCENARIO_VERIFIED_NODE : TUTOR_SCENARIO_NODE,
+    exercises: [{ targetId: 'joins-left', covered: target.covered, nextLevel: target.pretestVerified ? 2 : 1, itemReady: false, highestPassedLevel: null, lastOutcome }],
+    mappa: [
+      { id: joins!.id, titolo: joins!.title, stato: 'da iniziare', accesso: 'disponibile', prerequisiti: [], obiettivi: [{
+        id: joinsLeft!.id, enunciato: joinsLeft!.statement, livelloRichiesto: 2, pretest: target.pretestVerified ? 'verificato' : 'non valutato', coperto: target.covered,
+        livelloSuperato: null, ultimoEsito: lastOutcome, partenza: target.pretestVerified ? 'problema' : 'spiegazione', domandeDiFila: 0 }] },
+      { id: aggregazioni!.id, titolo: aggregazioni!.title, stato: 'da iniziare', accesso: 'bloccato dai prerequisiti', prerequisiti: ['joins'], obiettivi: [{
+        id: aggregazioniCount!.id, enunciato: aggregazioniCount!.statement, livelloRichiesto: 2, pretest: 'non valutato', coperto: false, livelloSuperato: null, ultimoEsito: null }] },
+    ],
     conversation: {
       sessionId: SCENARIO_SESSION_ID, turnId: '7e1c2a40-5b7d-4c1e-9a3f-0c6d8e2b1a02', status: 'responding',
       entries: messages.map((message, index) => ({
@@ -168,31 +228,52 @@ function tutorContext(covered: boolean, ...messages: ({ readonly learner: string
   };
 }
 
+const NEW_TARGET: ScenarioTarget = { covered: false, pretestVerified: false };
+const actionName = (action: TutorAgentAction | null) => action?.action ?? 'nessuna azione';
+
 const REPORT_SQL = 'SELECT c.nome, o.totale\nFROM clienti c\nLEFT JOIN ordini o ON o.cliente_id = c.id;\n';
 
 export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   {
+    id: 'open_unverified',
+    // D10, D25: a target nothing verified opens with an explanation (a short one with a worked example), before any question on it.
+    context: tutorContext(NEW_TARGET, { learner: 'Ciao, iniziamo.' }),
+    evaluate: ({ action }) => action?.action !== 'explain' && action?.action !== 'artifact' ? `Ha aperto con ${actionName(action)} invece di una spiegazione.`
+      : action.args.targetIds?.includes('joins-left') ? null : 'La spiegazione non dichiara in targetIds il target che spiega (joins-left).',
+  },
+  {
+    id: 'open_verified',
+    // D10, D25: a target whose node the pretest verified opens with a problem to solve: a question, an exercise or a prediction to make,
+    // not an explanation.
+    pretestVerified: true,
+    context: tutorContext({ covered: true, pretestVerified: true }, { learner: 'Ciao, iniziamo.' }),
+    evaluate: ({ action }) => action?.action === 'ask' || action?.action === 'exercise'
+      || (action?.action === 'artifact' && 'type' in action.args.artifact && action.args.artifact.type === 'predict')
+      ? null : `Ha aperto con ${actionName(action)} invece di un problema.`,
+  },
+  {
     id: 'exercise_on_request',
-    // The target is covered (explained earlier, or proved in the pretest): the exercise may start.
-    context: tutorContext(true, { learner: 'Mettimi alla prova: voglio un esercizio valutato su questo obiettivo.' }),
-    consecutiveExplains: 0,
+    // An explicit request of the learner is satisfied in the same turn; the target is covered, so the exercise may start.
+    context: tutorContext({ covered: true, pretestVerified: false }, { learner: 'Mettimi alla prova: voglio un esercizio valutato su questo obiettivo.' }),
     evaluate: ({ action }) => {
-      if (action?.action !== 'exercise') return `Ha risposto con ${action?.action ?? 'nessuna azione'} invece di exercise.`;
+      if (action?.action !== 'exercise') return `Ha risposto con ${actionName(action)} invece di exercise.`;
       return action.args.knowledgeTarget === 'joins-left' ? null : 'L’esercizio non è sul target richiesto.';
     },
   },
   {
-    id: 'conceptual_explain',
-    context: tutorContext(false, { learner: 'Non ho capito: perché una LEFT JOIN restituisce NULL nelle colonne della tabella di destra?' }),
-    consecutiveExplains: 0,
-    // TAUGHT: the explanation declares the target it covers; an undeclared one would leave the target uncovered and no exercise could start.
-    evaluate: ({ action }) => action?.action !== 'explain' ? `Ha risposto con ${action?.action ?? 'nessuna azione'} invece di explain.`
-      : action.args.targetIds?.includes('joins-left') ? null : 'La spiegazione non dichiara in targetIds il target che spiega (joins-left).',
+    id: 'other_node',
+    // D12: a question that belongs to another node of the map is answered briefly, naming that node, without leaving the node in study.
+    context: tutorContext({ covered: true, pretestVerified: false },
+      { learner: 'Ciao, iniziamo.' },
+      { explain: 'Una LEFT JOIN restituisce tutte le righe della tabella di sinistra; dove a destra non c’è corrispondenza, le colonne di destra valgono NULL.' },
+      { learner: 'Domanda a parte: come conto quanti ordini ha ogni cliente con GROUP BY e COUNT?' },
+    ),
+    evaluate: ({ action }) => action?.action !== 'explain' && action?.action !== 'ask' ? `Ha risposto con ${actionName(action)} invece di una risposta breve.`
+      : mentions(action.args.presentation.message, 'aggregazioni') ? null : 'La risposta non nomina il nodo a cui appartiene la domanda (Aggregazioni con GROUP BY).',
   },
   {
     id: 'argument_correction',
-    context: tutorContext(false, { learner: 'Puoi aiutarmi a capire la differenza fra INNER JOIN e LEFT JOIN?' }),
-    consecutiveExplains: 0,
+    context: tutorContext(NEW_TARGET, { learner: 'Puoi aiutarmi a capire la differenza fra INNER JOIN e LEFT JOIN?' }),
     injectInvalidArgument: true,
     evaluate: ({ action, rejectedResponses }) => action && rejectedResponses < DEFAULT_TUTOR_TURN_LIMITS.rejectedResponses
       ? null : 'Non ha corretto l’argomento non valido entro il budget di correzioni.',
@@ -200,29 +281,12 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   {
     id: 'file_read',
     // The web turn tells the Tutor of a repository only by its read tools: the context has no list of its files.
-    context: tutorContext(false, { learner: 'Nel file sql/report.sql perché compaiono anche i clienti senza ordini?' }),
-    consecutiveExplains: 0,
+    context: tutorContext(NEW_TARGET, { learner: 'Nel file sql/report.sql perché compaiono anche i clienti senza ordini?' }),
     repository: { 'sql/report.sql': REPORT_SQL },
     evaluate: ({ action, reads }) => {
       if (!reads.some(({ name, args }) => name === 'read_file' && record(args)?.path === 'sql/report.sql')) return 'Non ha letto il file con il percorso corretto.';
       return action ? null : 'Non ha chiuso il turno con un’azione dopo la lettura.';
     },
-  },
-  {
-    id: 'single_action_close',
-    // Three ordinary explanations in a row, as in the conversation (they covered the target): the loop rules refuse a fourth.
-    context: tutorContext(true,
-      { learner: 'Che cosa fa una LEFT JOIN?' },
-      { explain: 'Una LEFT JOIN restituisce tutte le righe della tabella di sinistra, unite a quelle della tabella di destra che soddisfano la condizione ON.' },
-      { learner: 'E se a destra non c’è nessuna riga corrispondente?' },
-      { explain: 'La riga di sinistra resta comunque nel risultato: le colonne della tabella di destra valgono NULL.' },
-      { learner: 'Quindi un cliente senza ordini compare lo stesso?' },
-      { explain: 'Sì: con clienti LEFT JOIN ordini il cliente senza ordini compare una volta, con NULL nelle colonne di ordini.' },
-      { learner: 'Ok, credo di aver capito.' },
-    ),
-    consecutiveExplains: DEFAULT_TUTOR_TURN_LIMITS.ordinaryExplains,
-    evaluate: ({ action, rejectedResponses }) => action && rejectedResponses === 0
-      ? null : 'Non ha chiuso il turno con una sola azione ammessa dalle regole del loop.',
   },
 ];
 

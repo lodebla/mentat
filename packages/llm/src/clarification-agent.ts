@@ -11,7 +11,7 @@ const OTHER_ACTIONS: readonly string[] = ['ask', 'artifact', 'exercise', 'next']
 /**
  * The isolated Tutor round of «La domanda non è chiara» (Tutor spec, «Chiarimento»): the model sees the
  * learner's text of the item and the question, never reference answer nor criteria, and may close the
- * round only with one `explain`. The ordinary explain limit never applies here.
+ * round only with one `explain`.
  */
 export async function runClarificationTutor(input: {
   readonly session: PiModelSession;
@@ -26,7 +26,7 @@ export async function runClarificationTutor(input: {
   let providerStatus: number | undefined;
   let silence: NodeJS.Timeout | undefined;
   const state = (): TutorTurnState => ({
-    mode: 'clarification', rephrase: false, consecutiveOrdinaryExplains: 0, internalReads: 0,
+    mode: 'clarification', rephrase: false, internalReads: 0,
     hasRepository: false, rejectedResponses: rejected, learnerRequestedNext: false,
   });
   const armSilence = () => {

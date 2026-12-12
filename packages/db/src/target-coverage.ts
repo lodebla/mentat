@@ -45,15 +45,18 @@ export async function readCoveredTargetIds(client: Queryable, projectId: string,
   return (await readCoverage(client, projectId, now)).covered;
 }
 
-/** D8: the exercises of each target of a node, as the Tutor reads them in every turn of that node (`targetExerciseStates`). */
-export async function readTargetExerciseStates(client: Queryable, projectId: string, conceptId: string, now: Date): Promise<TargetExerciseState[]> {
+/**
+ * D8: the exercises of each target of the approved roadmap, in its order (`targetExerciseStates`): the Tutor reads those of its node in
+ * every turn, and those of the node's direct neighbours in the map (TUTORCTX).
+ */
+export async function readTargetExerciseStates(client: Queryable, projectId: string, now: Date): Promise<TargetExerciseState[]> {
   const { targets, evidence, validityEvents, origins, covered } = await readCoverage(client, projectId, now);
   // The study pool only: a pretest probe is never served by a study exercise.
   const pool = await client.query<{ item_id: string; target_id: string; target_revision: string; level: number }>(
     `SELECT p.item_id, p.target_id, p.target_revision, p.level FROM exercise_preparations p
      WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL AND p.purpose = 'study'
        AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)`, [projectId]);
-  return targetExerciseStates({ targets: targets.filter((target) => target.conceptId === conceptId), covered, evidence, validityEvents, origins, now,
+  return targetExerciseStates({ targets, covered, evidence, validityEvents, origins, now,
     pretestVerifiedConceptIds: await readPretestVerifiedConcepts(client, projectId, now),
     poolItems: pool.rows.map((row) => ({ itemId: row.item_id, targetId: row.target_id, targetRevision: row.target_revision, level: Number(row.level) })),
     lastItemId: (await readLastExercise(client, projectId))?.itemId ?? null });
