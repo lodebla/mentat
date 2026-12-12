@@ -18,9 +18,10 @@ const providerCalls: string[] = [];
 const tutorInputs: string[] = [];
 let endpointCredentialId = '';
 const performanceId = crypto.randomUUID();
-// The pool is refilled in background after administrations and evaluations: only these preparation roles may run meanwhile.
+// The pool is refilled in background after administrations and evaluations: only these preparation roles may run meanwhile. The Tutor
+// (`ask`) runs after an outcome too, in the return turn the outcome starts (TAUGHT): it comments the correction, it does not make it.
 const backgroundPreparation: Record<string, true> = { submit_exercise_draft: true, submit_solver_feedback: true, submit_exercise_decision: true };
-const foregroundCalls = (from: number) => providerCalls.slice(from).filter((name) => !backgroundPreparation[name]);
+const foregroundCalls = (from: number) => providerCalls.slice(from).filter((name) => !backgroundPreparation[name] && name !== 'ask');
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -247,6 +248,7 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
       expect((await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
     }
     const calls = providerCalls.length;
+    const tutorCalls = tutorInputs.length;
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: answer([{ leftId: 'l1', rightId: 'r1' }, { leftId: 'l2', rightId: 'r4' }]) });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'cannot_say' });
     const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Matching not evaluated.');
@@ -261,9 +263,8 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
         { leftId: 'l3', selectedRightId: null, correctRightId: 'r3' },
       ]) } });
     expect(evaluated.evidence.criteria.map(({ id }) => id)).toEqual(shown.item?.leftItems?.map(({ id }) => id));
-    const focus = (await client.getProject(projectId)).focus;
-    await client.startTutor(projectId, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion });
-    await eventually(() => client.getProject(projectId), () => tutorInputs.length > 0, 'Tutor not invoked.');
+    // TAUGHT: the outcome of an exercise of the active study session starts the Tutor's return turn, which reads the correction.
+    await eventually(() => client.getProject(projectId), () => tutorInputs.length > tutorCalls, 'Tutor not invoked.');
     expect(tutorInputs.at(-1)).toContain('selectedRightId');
     expect(tutorInputs.at(-1)).toContain('Una join non implica ordinamento.');
   }, 120_000);
