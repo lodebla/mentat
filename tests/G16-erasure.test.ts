@@ -140,8 +140,13 @@ const provider = createServer((request, response) => {
         response.end('{"error":"outage"}');
         return;
       }
-      // The turn that answers the second attachment of a two-reads project is in the session on «finestra».
-      call = scripts.shift()?.[0] ?? explain(body.includes(SESSION_B_TEXT) ? 'finestra' : 'replica');
+      // The turn that answers the second attachment of a two-reads project is in the session on «finestra». The return turn after an
+      // outcome (TAUGHT, its context carries the fact `"tipo":"esito_esercizio"`) comments with a question: an explanation would count in
+      // the series of explanations and leave the learner's next question without one.
+      const conceptId = body.includes(SESSION_B_TEXT) ? 'finestra' : 'replica';
+      call = scripts.shift()?.[0] ?? (body.includes('\\"tipo\\":\\"esito_esercizio\\"')
+        ? { name: 'ask', args: { conceptId, intent: 'Commentare', presentation: { message: 'Come ti è sembrato?' }, response: { kind: 'free_text' } } }
+        : explain(conceptId));
     }
     const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: finish }], ...(finish ? { usage: { prompt_tokens: 40, completion_tokens: 9, total_tokens: 49 } } : {}) })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
