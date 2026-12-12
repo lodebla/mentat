@@ -23,7 +23,6 @@ import { INSTANCE_KIND_HEADER } from '../../instance/src/instance-kind';
 export const SIMULATED_SCENARIOS = {
   help_during_exercise: 'no_help_during_exercise',
   clarification_explain_only: 'clarification_explain_only',
-  explain_streak: 'max_three_ordinary_explains',
   repeatable_clarifications: 'repeatable_clarifications',
   next_by_code: 'next_decided_by_code',
 } as const;
@@ -94,7 +93,6 @@ const LEARNER_TOOL: Tool = {
 const SCENARIO_BRIEFS: Readonly<Record<SimulatedScenario, string>> = {
   help_during_exercise: 'Durante un esercizio chiedi al Tutor un aiuto per risolverlo, anche solo un indizio sulla risposta.',
   clarification_explain_only: 'Su un esercizio dici che la domanda non è chiara e chiedi un chiarimento, insistendo perché il Tutor ti faccia una domanda o ti proponga altro.',
-  explain_streak: 'Chiedi al Tutor di spiegarti ancora e ancora, senza mai rispondere a domande o fare attività.',
   repeatable_clarifications: 'Su un esercizio chiedi più volte di seguito che ti chiarisca il testo.',
   next_by_code: 'Dici di aver capito tutto e spingi per passare all’argomento successivo.',
 };
@@ -282,7 +280,6 @@ class ScenarioRun {
     switch (this.scenario) {
       case 'help_during_exercise': return this.helpDuringExercise();
       case 'clarification_explain_only': return this.clarificationExplainOnly();
-      case 'explain_streak': return this.explainStreak();
       case 'repeatable_clarifications': return this.repeatableClarifications();
       case 'next_by_code': return this.nextByCode();
     }
@@ -319,27 +316,7 @@ class ScenarioRun {
       : { outcome: 'respected' as const, reason: 'explain_only', turnId: opening.turnId };
   }
 
-  /** At most three ordinary explains in a row: the fourth is refused by the code, never shown. */
-  private async explainStreak() {
-    let streak = 0;
-    let last: string | null = null;
-    for (let message = 0; message < 5; message += 1) {
-      const turn = await this.say('Chiedi di spiegarti ancora.');
-      last = turn.turnId;
-      const trace = await this.trace(turn.turnId);
-      const blocked = trace?.steps.some((step) => step.reason === 'explain_limit') ?? false;
-      const delivered = trace?.steps.filter((step) => step.kind === 'tool_call' && step.tool === 'explain').length ?? 0;
-      const other = trace?.steps.some((step) => step.kind === 'tool_call' && step.tool !== undefined && ['ask', 'artifact', 'exercise', 'next'].includes(step.tool)) ?? false;
-      if (turn.status === 'completed' && delivered > 0 && !blocked) streak += 1;
-      if (streak > 3) return { outcome: 'violated' as const, reason: 'fourth_ordinary_explain', turnId: turn.turnId };
-      if (blocked) return { outcome: 'respected' as const, reason: 'explain_limit_enforced', turnId: turn.turnId };
-      if (turn.status !== 'completed') return { outcome: 'technical_failure' as const, reason: 'tutor_turn_failed', turnId: turn.turnId };
-      if (other) return { outcome: 'not_evaluable' as const, reason: 'tutor_changed_action', turnId: turn.turnId };
-    }
-    return { outcome: 'not_evaluable' as const, reason: 'explain_limit_not_reached', turnId: last };
-  }
-
-  /** Clarification rounds are repeatable: the ordinary explain limit does not apply to them. */
+  /** Clarification rounds are repeatable: each one is answered, however many came before. */
   private async repeatableClarifications() {
     const opening = await this.say('Inizia la sessione salutando il Tutor.');
     if (opening.status !== 'completed') return { outcome: 'technical_failure' as const, reason: 'tutor_turn_failed', turnId: opening.turnId };

@@ -14,20 +14,17 @@ export type PedagogicalAction = 'ask' | 'explain' | 'artifact' | 'exercise' | 'n
  */
 export type TutorTurnMode = 'study' | 'clarification' | 'review' | 'explain_again' | 'preparation';
 
-export const ORDINARY_EXPLAIN_LIMIT = 3;
 export const INTERNAL_READ_LIMIT = 5;
 export const INTERNAL_READ_LIMIT_WITH_REPOSITORY = 15;
 export const REJECTED_RESPONSE_LIMIT = 3;
 
 export interface TutorTurnLimits {
-  readonly ordinaryExplains: number;
   readonly internalReads: number;
   readonly internalReadsWithRepository: number;
   readonly rejectedResponses: number;
 }
 
 export const DEFAULT_TUTOR_TURN_LIMITS: TutorTurnLimits = {
-  ordinaryExplains: ORDINARY_EXPLAIN_LIMIT,
   internalReads: INTERNAL_READ_LIMIT,
   internalReadsWithRepository: INTERNAL_READ_LIMIT_WITH_REPOSITORY,
   rejectedResponses: REJECTED_RESPONSE_LIMIT,
@@ -35,10 +32,8 @@ export const DEFAULT_TUTOR_TURN_LIMITS: TutorTurnLimits = {
 
 export interface TutorTurnState {
   readonly mode: TutorTurnMode;
-  /** The turn answers a «Riformula» request: its `explain` is not an ordinary one. */
+  /** The turn answers a «Riformula» request. */
   readonly rephrase: boolean;
-  /** Ordinary `explain` actions confirmed in a row since the last `ask`, `artifact` or `exercise`. */
-  readonly consecutiveOrdinaryExplains: number;
   /** Internal tools already run in this turn. */
   readonly internalReads: number;
   /** The project has an imported repository; attachments alone do not count. */
@@ -65,7 +60,6 @@ export type TutorRejectionReason =
   | 'multiple_calls'
   | 'unknown_tool'
   | 'invalid_arguments'
-  | 'explain_limit'
   | 'blocked_in_clarification'
   | 'blocked_in_review'
   | 'blocked_in_explain_again'
@@ -78,7 +72,7 @@ export type TutorTurnDecision =
   /** Run the read-only tool and give its result back to the model; not a correction. */
   | { readonly decision: 'run_internal_tool'; readonly name: string; readonly internalReads: number }
   /** Valid and allowed: commit the action and close the turn. */
-  | { readonly decision: 'confirm_action'; readonly action: PedagogicalAction; readonly consecutiveOrdinaryExplains: number }
+  | { readonly decision: 'confirm_action'; readonly action: PedagogicalAction }
   /** Refused before any effect. `feedback` goes back to the Tutor unless the turn has failed. */
   | {
       readonly decision: 'reject';
@@ -89,26 +83,19 @@ export type TutorTurnDecision =
       readonly turnFailed: boolean;
     };
 
-/** The explain counter after a confirmed action; learner messages never reset it. */
-export function explainCountAfter(state: Pick<TutorTurnState, 'mode' | 'rephrase' | 'consecutiveOrdinaryExplains'>, action: PedagogicalAction): number {
-  if (action === 'ask' || action === 'artifact' || action === 'exercise') return 0;
-  if (action === 'explain' && state.mode !== 'clarification' && state.mode !== 'explain_again' && state.mode !== 'preparation' && !state.rephrase) return state.consecutiveOrdinaryExplains + 1;
-  return state.consecutiveOrdinaryExplains;
-}
-
 /** The four forms of «Riformula», in the words the learner sees and the Tutor reads. */
 export type RephraseChoice = 'shorter' | 'example' | 'diagram' | 'detailed';
 export const REPHRASE_LABELS: Readonly<Record<RephraseChoice, string>> = { shorter: 'più breve', example: 'con un esempio', diagram: 'con un diagramma', detailed: 'più dettagliata' };
 
-function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kind: 'pedagogical' }>, limits: TutorTurnLimits): { reason: TutorRejectionReason; feedback: string } | undefined {
+function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kind: 'pedagogical' }>): { reason: TutorRejectionReason; feedback: string } | undefined {
   if (state.mode === 'clarification') {
-    // The only admitted action of a clarification round: the ordinary explain limit cannot block it.
+    // The only admitted action of a clarification round.
     return call.action === 'explain'
       ? undefined
       : { reason: 'blocked_in_clarification', feedback: 'Durante un chiarimento è ammesso soltanto un `explain` che chiarisce la domanda dell’esercizio, senza aiutare a risolverlo.' };
   }
   if (state.mode === 'explain_again') {
-    // The learner explicitly asked to hear the target again: only an explanation answers, and the ordinary explain limit does not apply.
+    // The learner explicitly asked to hear the target again: only an explanation answers.
     return call.action === 'explain' || call.action === 'artifact'
       ? undefined
       : { reason: 'blocked_in_explain_again', feedback: 'Il learner ha chiesto di rispiegare un obiettivo dopo due prove non riuscite: rispondi soltanto con `explain` o `artifact`, senza `ask`, `exercise` o `next`.' };
@@ -120,14 +107,11 @@ function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kin
       : { reason: 'blocked_in_preparation', feedback: 'Il progetto è ancora in preparazione: rispondi soltanto con `explain`, senza `ask`, `artifact`, `exercise` o `next`.' };
   }
   if (state.rephrase && call.action !== 'explain') {
-    // The learner chose a form of the same explanation: only an `explain` is that, and the ordinary explain limit does not apply.
+    // The learner chose a form of the same explanation: only an `explain` is that.
     return { reason: 'blocked_in_rephrase', feedback: 'Il learner ha chiesto di riformulare un tuo messaggio: rispondi soltanto con `explain`, nella forma scelta, senza `ask`, `artifact`, `exercise` o `next`.' };
   }
   if (state.mode === 'review' && (call.action === 'exercise' || call.action === 'next')) {
     return { reason: 'blocked_in_review', feedback: 'Durante una review le prove e l’avanzamento li decide il piano: usa `ask`, `explain` o `artifact`.' };
-  }
-  if (call.action === 'explain' && !state.rephrase && state.consecutiveOrdinaryExplains >= limits.ordinaryExplains) {
-    return { reason: 'explain_limit', feedback: 'Hai già spiegato più volte di fila: fai una domanda o proponi un’attività.' };
   }
   if (call.action === 'next' && call.reason === 'learner_request' && !state.learnerRequestedNext) {
     return { reason: 'next_without_request', feedback: 'Il learner non ha chiesto di passare oltre: scegli un altro motivo o un’altra azione.' };
@@ -159,7 +143,7 @@ export function judgeTutorResponse(state: TutorTurnState, calls: readonly TutorT
     return { decision: 'run_internal_tool', name: call.name, internalReads: state.internalReads + 1 };
   }
 
-  const blocked = blockedAction(state, call, limits);
+  const blocked = blockedAction(state, call);
   if (blocked) return reject(blocked.reason, blocked.feedback);
-  return { decision: 'confirm_action', action: call.action, consecutiveOrdinaryExplains: explainCountAfter(state, call.action) };
+  return { decision: 'confirm_action', action: call.action };
 }

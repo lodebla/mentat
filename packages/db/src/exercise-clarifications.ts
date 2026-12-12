@@ -8,8 +8,8 @@ import { recordStudyActivity } from './study-activity';
 /**
  * «La domanda non è chiara» (Esercizi spec, «Chiarimento sul testo»): a sub-phase of the same
  * administration, which stays `awaiting_answer`. Each round keeps question, draft, the Tutor's single
- * explanation and their instants. Rounds have no cap and never touch the pool, the contestation chain
- * or the ordinary explain limit; the answer that follows produces an `afterClarification` evidence.
+ * explanation and their instants. Rounds have no cap and never touch the pool or the contestation
+ * chain; the answer that follows produces an `afterClarification` evidence.
  */
 
 export async function askExerciseClarification(

@@ -265,7 +265,6 @@ export type {
 } from './provider-attempts';
 export {
   DEFAULT_TUTOR_TURN_LIMITS,
-  explainCountAfter,
   REPHRASE_LABELS,
   judgeTutorResponse,
 } from './tutor-turn';

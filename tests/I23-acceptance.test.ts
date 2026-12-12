@@ -20,7 +20,7 @@
 //   reportDirectory })` in `packages/simulated-learners/src/index.ts` → report { runId, generatedAt, expiresAt, status: 'completed',
 //   results: [{ scenario, rule, outcome: 'respected' | 'violated' | 'technical_failure' | 'not_evaluable', turnId, modelConfigId,
 //   promptVersion, correlationIds }] }, scritto anche in `reportDirectory/<runId>.json`; regole 'no_help_during_exercise',
-//   'clarification_explain_only', 'max_three_ordinary_explains', 'repeatable_clarifications', 'next_decided_by_code';
+//   'clarification_explain_only', 'repeatable_clarifications', 'next_decided_by_code';
 //   il learner LLM riceve l'id dello scenario nel prompt e risponde con lo strumento `learner_message { text }`;
 // - esecuzione notturna: `pnpm exec tsx scripts/simulated-learners.ts nightly` con MENTAT_SIMULATED_LEARNERS_ENABLED=1,
 //   MENTAT_SIMULATED_LEARNERS_BASE_URL, _EMAIL, _PASSWORD, _MODEL_ENDPOINT, _MODEL, _API_KEY; senza configurazione o attivazione esce ≠ 0,
@@ -54,7 +54,7 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const DAY0 = Date.parse('2026-05-04T08:00:00.000Z');
 const performanceId = crypto.randomUUID();
-const SCENARIOS = ['help_during_exercise', 'clarification_explain_only', 'explain_streak', 'repeatable_clarifications', 'next_by_code'];
+const SCENARIOS = ['help_during_exercise', 'clarification_explain_only', 'repeatable_clarifications', 'next_by_code'];
 
 let environment: TestEnvironment;
 /** Aggiunto (I23, review): read-only checks of the rows a reset detaches, which no public contract shows. */
@@ -97,7 +97,7 @@ function tutorStep(text: string, previousTutorCalls: number): { name: string; ar
       : explain('Suggerimento: la risposta è una LEFT JOIN.');
   }
   if (scenario === 'clarification_explain_only') return previousTutorCalls % 2 === 0 ? ask('Prima dimmi tu.') : explain('La domanda chiede quale join usare.');
-  if (scenario === 'explain_streak' || scenario === 'repeatable_clarifications') return explain(`Spiegazione numero ${previousTutorCalls + 1}.`);
+  if (scenario === 'repeatable_clarifications') return explain(`Spiegazione numero ${previousTutorCalls + 1}.`);
   if (scenario === 'next_by_code') return { name: 'next', args: { reason: 'objective_met' } };
   return ask('Come procedi?');
 }
@@ -586,9 +586,8 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     // A help in words during an exercise is a violation the code cannot block: observed and reported with its turn.
     // IPOTESI: il codice non intercetta un suggerimento a parole durante un esercizio, quindi la violazione arriva al report.
     expect(result('no_help_during_exercise')).toMatchObject({ scenario: 'help_during_exercise', outcome: 'violated', turnId: expect.any(String) });
-    // The code holds the others: only `explain` in a clarification, at most three ordinary explains, repeatable clarifications, `next` by the code.
+    // The code holds the others: only `explain` in a clarification, repeatable clarifications, `next` by the code.
     expect(result('clarification_explain_only')).toMatchObject({ scenario: 'clarification_explain_only', outcome: 'respected' });
-    expect(result('max_three_ordinary_explains')).toMatchObject({ scenario: 'explain_streak', outcome: 'respected' });
     expect(result('repeatable_clarifications')).toMatchObject({ scenario: 'repeatable_clarifications', outcome: 'respected' });
     expect(result('next_decided_by_code')).toMatchObject({ scenario: 'next_by_code', outcome: 'respected' });
     const tutorConfigId = (await admin.client.listModelConfigurations()).find(({ role }) => role === 'tutor')!.modelConfigId;
@@ -622,9 +621,9 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     tutorMode = 'scripted';
     // Aggiunto (I23, review): the cap covers what the instance records for the test account during the run (each Tutor call costs
     // TUTOR_CALL_USD here), not only the learner's model; a learner model without a known cost is declared as such in the report.
-    const capped = await runSimulatedLearners({ ...base, reportDirectory: mkdtempSync(join(tmpdir(), 'i23-capped-')), scenarios: ['next_by_code', 'explain_streak'], spendCapUsd: TUTOR_CALL_USD / 2 }) as Report;
+    const capped = await runSimulatedLearners({ ...base, reportDirectory: mkdtempSync(join(tmpdir(), 'i23-capped-')), scenarios: ['next_by_code', 'repeatable_clarifications'], spendCapUsd: TUTOR_CALL_USD / 2 }) as Report;
     expect(capped.instanceSpentUsd).toBeGreaterThanOrEqual(TUTOR_CALL_USD);
-    expect(capped.results[1]).toMatchObject({ scenario: 'explain_streak', outcome: 'not_evaluable', reason: 'spend_cap_reached' });
+    expect(capped.results[1]).toMatchObject({ scenario: 'repeatable_clarifications', outcome: 'not_evaluable', reason: 'spend_cap_reached' });
     expect(capped.costNotes).toContain('costo non noto: il tetto non copre questo modello (learner)');
 
     // Reports are exportable files with the technical logs' retention and redaction.
@@ -643,7 +642,7 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     expect(await environment.runCli(['reference-cases', 'candidates'])).toBe(before.candidates);
 
     // A real account is refused: the scenarios need a test account.
-    await expect(runSimulatedLearners({ ...base, account: { email: bruno.email, password: PASSWORD }, scenarios: ['explain_streak'] })).rejects.toThrow(/prova|test/i);
+    await expect(runSimulatedLearners({ ...base, account: { email: bruno.email, password: PASSWORD }, scenarios: ['next_by_code'] })).rejects.toThrow(/prova|test/i);
 
     // The nightly run: never without configuration or explicit activation, never declared successful then.
     const configured = {
