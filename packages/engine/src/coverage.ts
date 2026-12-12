@@ -16,21 +16,32 @@ export interface CoverageInput {
   readonly validityEvents: readonly EvidenceValidityEvent[];
   /** The origin of each evidence by administration id; an administration not listed is a study exercise. */
   readonly origins: ReadonlyMap<string, EvidenceOrigin>;
-  readonly pretestOrientations: readonly Pick<PretestOrientation, 'conceptId' | 'status'>[];
+  /** The concepts verified by their own passed pretest probe (`probeVerifiedConceptIds`). */
+  readonly pretestVerifiedConceptIds: ReadonlySet<string>;
   readonly now: Date;
 }
 
 /**
+ * The concepts whose own pretest probe passed: a direct `verified_l2` orientation supported by a pass given in the pretest. A `verified_l2`
+ * that rests only on a later study pass is a check of that target, not experience of the node: it covers no sibling and starts no ladder at
+ * level 2. The one qualification the coverage gate, the study panel, the ladder and the Tutor context read.
+ */
+export function probeVerifiedConceptIds(orientations: readonly Pick<PretestOrientation, 'conceptId' | 'status' | 'origin' | 'supportResponses'>[]): Set<string> {
+  return new Set(orientations.filter((orientation) => orientation.origin === 'direct' && orientation.status === 'verified_l2'
+    && orientation.supportResponses.some((response) => response.source === 'pretest' && response.verdict === 'pass')).map((orientation) => orientation.conceptId));
+}
+
+/**
  * TAUGHT: the targets a study exercise may be given on. A target is covered when a delivered Tutor entry declared it, when it has a valid
- * pass of an exercise that is not a pretest question (study, review, test-out), or when the pretest orientation of its concept is
- * `verified_l2` (the learner showed experience of the node). A single pretest evidence is not coverage by itself.
+ * pass of an exercise that is not a pretest question (study, review, test-out), or when its concept was verified by its own passed pretest
+ * probe (`probeVerifiedConceptIds`: the learner showed experience of the node). A single pretest evidence is not coverage by itself.
  */
 export function coveredTargetIds(input: CoverageInput): Set<string> {
   const declared = new Set(input.declaredTargetIds);
   const passed = new Set(validEvidence(input)
     .filter((evidence) => evidence.verdict === 'pass' && feedsLearning(evidence))
     .map((evidence) => evidence.targetId));
-  const verified = new Set(input.pretestOrientations.filter((orientation) => orientation.status === 'verified_l2').map((orientation) => orientation.conceptId));
+  const verified = input.pretestVerifiedConceptIds;
   return new Set(input.targets.filter((target) => declared.has(target.id) || passed.has(target.id) || verified.has(target.conceptId)).map((target) => target.id));
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coveredTargetIds, learnerClaimVerified, targetExerciseStates, type CoverageInput } from './coverage';
+import { coveredTargetIds, learnerClaimVerified, probeVerifiedConceptIds, targetExerciseStates, type CoverageInput } from './coverage';
 import type { Evidence } from './evidence';
 
 const now = new Date('2026-12-11T10:00:00.000Z');
@@ -14,7 +14,7 @@ function evidence(overrides: Partial<Evidence>): Evidence {
 
 const base: CoverageInput = {
   targets: [{ id: 't1', conceptId: 'joins' }, { id: 't2', conceptId: 'joins' }, { id: 't3', conceptId: 'keys' }],
-  declaredTargetIds: [], evidence: [], validityEvents: [], origins: new Map(), pretestOrientations: [], now,
+  declaredTargetIds: [], evidence: [], validityEvents: [], origins: new Map(), pretestVerifiedConceptIds: new Set<string>(), now,
 };
 
 describe('TAUGHT: covered targets', () => {
@@ -40,8 +40,17 @@ describe('TAUGHT: covered targets', () => {
     expect([...coveredTargetIds({ ...base, evidence: facts, validityEvents })]).toEqual([]);
   });
 
-  it('a concept the pretest verified at L2 covers all its targets; another orientation does not', () => {
-    expect([...coveredTargetIds({ ...base, pretestOrientations: [{ conceptId: 'joins', status: 'verified_l2' }, { conceptId: 'keys', status: 'presumed_known' }] })]).toEqual(['t1', 't2']);
+  it('a concept verified by its own passed probe covers all its targets', () => {
+    expect([...coveredTargetIds({ ...base, pretestVerifiedConceptIds: new Set(['joins']) })]).toEqual(['t1', 't2']);
+  });
+
+  it('only a direct verified_l2 that a passed pretest answer supports qualifies: not one resting on a later study pass, nor an inference', () => {
+    const support = (source: 'pretest' | 'exercise', verdict: 'pass' | 'fail' = 'pass') => ({ evidenceId: `${source}-${verdict}`, targetId: 't1', targetRevision: '1', response: 'r', verdict, occurredAt: now.toISOString(), source });
+    expect([...probeVerifiedConceptIds([
+      { conceptId: 'joins', status: 'verified_l2', origin: 'direct', supportResponses: [support('pretest')] },
+      { conceptId: 'keys', status: 'verified_l2', origin: 'direct', supportResponses: [support('exercise')] },
+      { conceptId: 'views', status: 'presumed_known', origin: 'inferred', supportResponses: [support('pretest')] },
+    ])]).toEqual(['joins']);
   });
 });
 
