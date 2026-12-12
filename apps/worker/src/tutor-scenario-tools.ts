@@ -1,13 +1,13 @@
 import { HISTORY_TOOL_TEXTS } from '@mentat/db';
-import { createTutorToolRegistry, HISTORY_TUTOR_TOOLS, REPOSITORY_TUTOR_TOOLS, TUTOR_SCENARIO_NODES, TUTOR_SCENARIO_PRETEST_QUESTION, TUTOR_SCENARIO_ROADMAP, type TutorScenario } from '@mentat/llm';
+import { createTutorToolRegistry, HISTORY_TUTOR_TOOLS, REPOSITORY_TUTOR_TOOLS, TUTOR_SCENARIO_NODES, TUTOR_SCENARIO_PRETEST_QUESTION, TUTOR_SCENARIO_ROADMAP, TUTOR_SCENARIO_VERIFIED_NODE, type TutorScenario } from '@mentat/llm';
 import { NODE_UNAVAILABLE, tutorPretestRead } from '../../web/src/lib/tutor-context';
 
 /**
  * The tools of a Tutor scenario of the model verification as the web turn offers them (`apps/web/src/lib/tutor-conversation.ts`): the
  * history tools always, the repository tools with a repository. Each read is recorded; the history tools answer as on a project with no
  * other session and no reusable artifact, `read_pretest` gives the question that verified the node when the scenario says the pretest
- * did, and `read_node` gives the node of the scenario roadmap it is asked for. Only the Tutor is offered the history tools: this module
- * serves its verification alone, never a generator.
+ * did, and `read_node` gives the node of the scenario roadmap it is asked for (the node in study with that question's evidence when the
+ * pretest verified it). Only the Tutor is offered the history tools: this module serves its verification alone, never a generator.
  */
 export function tutorScenarioTools(scenario: TutorScenario, record: (name: string, args: unknown) => void) {
   const repository = scenario.repository;
@@ -37,9 +37,10 @@ export function tutorScenarioTools(scenario: TutorScenario, record: (name: strin
   const registry = createTutorToolRegistry().with(repository ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS);
   // The tools runTutorAgent offers: every pedagogical action, read_node and the internal tools that have a handler.
   const offered = registry.tools.filter((tool) => tool.kind === 'pedagogical' || tool.name === 'read_node' || tool.name in internalTools);
+  const nodes = TUTOR_SCENARIO_NODES.map((node) => (scenario.pretestVerified && node.concept.id === TUTOR_SCENARIO_VERIFIED_NODE.concept.id ? TUTOR_SCENARIO_VERIFIED_NODE : node));
   const readNode = async (conceptId: string) => {
     record('read_node', conceptId);
-    return TUTOR_SCENARIO_NODES.find((node) => node.concept.id === conceptId) ?? NODE_UNAVAILABLE;
+    return nodes.find((node) => node.concept.id === conceptId) ?? NODE_UNAVAILABLE;
   };
   return { registry, offered, internalTools, readNode };
 }

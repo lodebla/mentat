@@ -157,6 +157,16 @@ export const TUTOR_SCENARIO_PRETEST_QUESTION = {
   outcome: 'pass', criteria: [], detail: {},
 };
 
+/** The evidence of that answer, as the node gives it among its latest evidence (`tutorNode`'s `recentEvidence`). */
+export const TUTOR_SCENARIO_PRETEST_EVIDENCE = {
+  evidenceId: '7e1c2a40-5b7d-4c1e-9a3f-0c6d8e2b1c02', targetId: 'joins-left', outcome: 'pass', answeredAt: TUTOR_SCENARIO_PRETEST_QUESTION.answeredAt,
+  item: TUTOR_SCENARIO_PRETEST_QUESTION.item, answer: TUTOR_SCENARIO_PRETEST_QUESTION.answer, criteria: TUTOR_SCENARIO_PRETEST_QUESTION.criteria,
+  detail: TUTOR_SCENARIO_PRETEST_QUESTION.detail, reviewerVersion: 'scenario-reviewer', engineVersion: 'scenario-engine', closedScorerVersion: null,
+};
+
+/** The node in study when the pretest verified it: its latest evidence is the passed probe. */
+export const TUTOR_SCENARIO_VERIFIED_NODE = { ...TUTOR_SCENARIO_NODE, recentEvidence: [TUTOR_SCENARIO_PRETEST_EVIDENCE] };
+
 export interface TutorScenario {
   readonly id: string;
   readonly context: unknown;
@@ -188,21 +198,23 @@ interface ScenarioTarget {
 
 /**
  * The context of a scenario turn as the web turn builds it (`tutorTurnContext`): the goal, the node, the exercises of its target (TAUGHT:
- * nothing passed and no item ready, the first level 2 after a verifying pretest), the map (TUTORCTX: the node in study, available, with how
- * to open its target, and the node that needs it, blocked), and the conversation as `readConversation` returns it while the turn runs, its
- * last entry the learner's message the turn answers. A Tutor entry is one of its explanations.
+ * nothing passed in study and no item ready, the first level 2 after a verifying pretest, whose passed probe is the last outcome), the map
+ * (TUTORCTX: the node in study, available, with how to open its target, and the node that needs it, blocked), and the conversation as
+ * `readConversation` returns it while the turn runs, its last entry the learner's message the turn answers. A Tutor entry is one of its
+ * explanations.
  */
 function tutorContext(target: ScenarioTarget, ...messages: ({ readonly learner: string } | { readonly explain: string })[]): unknown {
   const [joins, aggregazioni] = TUTOR_SCENARIO_ROADMAP.concepts;
   const [joinsLeft, aggregazioniCount] = TUTOR_SCENARIO_ROADMAP.targets;
+  const lastOutcome = target.pretestVerified ? { outcome: 'pass', level: 2, origin: 'pretest', answeredAt: TUTOR_SCENARIO_PRETEST_QUESTION.answeredAt } : null;
   return {
     goal: { expectedKnowledge: 'Join SQL', expectedCapabilities: 'Scrivere query con le join' },
-    node: TUTOR_SCENARIO_NODE,
-    exercises: [{ targetId: 'joins-left', covered: target.covered, nextLevel: target.pretestVerified ? 2 : 1, itemReady: false, highestPassedLevel: null, lastOutcome: null }],
+    node: target.pretestVerified ? TUTOR_SCENARIO_VERIFIED_NODE : TUTOR_SCENARIO_NODE,
+    exercises: [{ targetId: 'joins-left', covered: target.covered, nextLevel: target.pretestVerified ? 2 : 1, itemReady: false, highestPassedLevel: null, lastOutcome }],
     mappa: [
       { id: joins!.id, titolo: joins!.title, stato: 'da iniziare', accesso: 'disponibile', prerequisiti: [], obiettivi: [{
         id: joinsLeft!.id, enunciato: joinsLeft!.statement, livelloRichiesto: 2, pretest: target.pretestVerified ? 'verificato' : 'non valutato', coperto: target.covered,
-        livelloSuperato: null, ultimoEsito: null, partenza: target.pretestVerified ? 'problema' : 'spiegazione', domandeDiFila: 0 }] },
+        livelloSuperato: null, ultimoEsito: lastOutcome, partenza: target.pretestVerified ? 'problema' : 'spiegazione', domandeDiFila: 0 }] },
       { id: aggregazioni!.id, titolo: aggregazioni!.title, stato: 'da iniziare', accesso: 'bloccato dai prerequisiti', prerequisiti: ['joins'], obiettivi: [{
         id: aggregazioniCount!.id, enunciato: aggregazioniCount!.statement, livelloRichiesto: 2, pretest: 'non valutato', coperto: false, livelloSuperato: null, ultimoEsito: null }] },
     ],
