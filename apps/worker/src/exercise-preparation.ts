@@ -346,7 +346,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
       const continuation = await client.query<{ administration_request: { accountId: string; projectId: string; commandId: string; targetId: string; level: 1 | 2 | 3; sessionId: string | null; assessmentRunId?: string; testOut?: boolean; conceptId?: string; tutorTurnId?: string; causedBy?: string | null; learnerRequest?: { kind: 'more_challenge' | 'consolidate' | 'less_load'; quote: string } } | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1', [workId]);
       const request = continuation.rows[0]?.administration_request;
       // A pretest or test-out question is not shown once its run was stopped or concluded; an item for the node a chat left is not shown in it (ONECHAT).
-      const left = request?.sessionId ? await chatLeftTargetNode(client, { projectId: request.projectId, sessionId: request.sessionId, targetId: request.targetId }) : false;
+      const left = request?.sessionId ? await chatLeftTargetNode(client, { projectId: request.projectId, sessionId: request.sessionId, targetId: request.targetId, workId }) : false;
       if (left && request?.tutorTurnId && request.sessionId) await releaseQueuedAfterUnavailableExercise(client, request.sessionId, now());
       if (request && !left && (!request.assessmentRunId || await assessmentRunIsRunning(client, request.assessmentRunId))) {
         const input = { ...request, now: now(), preparationCompleted: true };

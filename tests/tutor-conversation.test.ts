@@ -149,7 +149,7 @@ async function readStream(projectId: string, after: number, done: (transcript: s
 async function startStudy(topic: string): Promise<{ projectId: string; sessionId: string }> {
   const creation = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
   await waitForEvent(creation.projectId, creation.seq, 'project_created');
-  const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+  const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
   return { projectId: creation.projectId, sessionId: activation.refs.sessionId! };
 }
 
@@ -189,7 +189,7 @@ describe('persistent tutor conversation', () => {
   it('persists the original learner message and one tutor action, including after a repeated command', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Replicas', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const command = { commandId: newCommandId(), sessionId: activation.refs.sessionId, expectedActivationVersion: 1, text: 'Prima riga\nSeconda riga — perché?' };
     const post = () => fetch(`${baseUrl}/api/projects/${creation.projectId}/commands/send_tutor_message`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(command) });
     const first = await post();
@@ -237,14 +237,14 @@ describe('persistent tutor conversation', () => {
   it('keeps late failures in their originating session and erases legacy cross-session copies', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Late failure isolation', goal: { expectedKnowledge: 'Isolation', expectedCapabilities: 'Switch sessions' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const a = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const a = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const sent = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     delayedFailure = { sent: sent.resolve, release: release.promise };
     try {
       const first = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: a.refs.sessionId!, expectedActivationVersion: 1, text: 'Session A text' });
       await sent.promise;
-      const b = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });
+      const b = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', newChat: true });
       const secret = 'Session B text to erase completely';
       const second = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: b.refs.sessionId!, expectedActivationVersion: 2, text: secret });
       await waitForEvent(creation.projectId, second.seq, 'conversation_updated');
@@ -269,7 +269,7 @@ describe('persistent tutor conversation', () => {
   it('closes a turn left running by A to B to A: its delayed response commits nothing and the resumption answers once', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Superseded response', goal: { expectedKnowledge: 'Focus', expectedCapabilities: 'Resume sending' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const a = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const a = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const sent = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     streaming = { sent: sent.resolve, release: release.promise };
@@ -277,7 +277,7 @@ describe('persistent tutor conversation', () => {
     try {
       await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: a.refs.sessionId!, expectedActivationVersion: 1, text: 'Before focus switch' });
       await sent.promise;
-      await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });
+      await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', newChat: true });
       await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'node-a', sessionId: a.refs.sessionId! });
       // The break closed the old turn; the resumption starts its own, which answers while the old response is still held.
       const turns = () => database.pool.query<{ status: string }>("SELECT status FROM tutor_turns WHERE session_id=$1 ORDER BY started_at", [a.refs.sessionId]);
@@ -295,7 +295,7 @@ describe('persistent tutor conversation', () => {
   it('erases durable tutor output with its project', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Erase durable Tutor output', goal: { expectedKnowledge: 'Erasure', expectedCapabilities: 'Remove all derived output' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }], [ask]);
     const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Erase my complete conversation' });
     await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
@@ -321,7 +321,7 @@ describe('persistent tutor conversation', () => {
     await owner.acknowledgeProviderDisclosure({ role: 'tutor', disclosureId: disclosure.disclosureId });
     const creation = await owner.createProject({ commandId: newCommandId(), topic: 'Erase account Tutor output', goal: { expectedKnowledge: 'Erasure', expectedCapabilities: 'Cascade owner deletion' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created', ownerCookie);
-    const activation = await owner.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await owner.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }], [ask]);
     const receipt = await owner.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Erase with my account' });
     await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated', ownerCookie);
@@ -341,7 +341,7 @@ describe('persistent tutor conversation', () => {
   it('expires tutor technical content at ninety days only for finished turns while preserving product data', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Tutor retention', goal: { expectedKnowledge: 'Retention', expectedCapabilities: 'Keep product history' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Keep pedagogical text' });
     await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
     const database = createDatabase(environment.databaseUrl);
@@ -374,7 +374,7 @@ describe('persistent tutor conversation', () => {
   it('opens a new node with a tutor question before any learner message', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'First scenario', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const start = await fetch(`${baseUrl}/api/projects/${creation.projectId}/commands/start_tutor`, {
       method: 'POST', headers: { cookie, 'content-type': 'application/json' },
       body: JSON.stringify({ commandId: newCommandId(), sessionId: activation.refs.sessionId, expectedActivationVersion: 1 }),
@@ -389,7 +389,7 @@ describe('persistent tutor conversation', () => {
   it('lets the learner continue by writing after a short explanation', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Brief explanation', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     scripts.push([{ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: { message: 'Una replica può arrivare in ritardo.' } } }], [ask]);
     const sessionId = activation.refs.sessionId!;
     const first = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mi aiuti?' });
@@ -408,7 +408,7 @@ describe('persistent tutor conversation', () => {
   it('rejects multiple actions together and treats learner instructions as delimited data', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Untrusted text', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const firstRequest = requests.length;
     const explain: ScriptedCall = { name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: { message: 'Questa azione non deve comparire.' } } };
     scripts.push([ask, explain], [ask]);
@@ -424,7 +424,7 @@ describe('persistent tutor conversation', () => {
   it('allows a read-only node lookup before a single tutor action', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Node lookup', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const firstRequest = requests.length;
     scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }], [ask]);
     const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Cominciamo' });
@@ -441,7 +441,7 @@ describe('persistent tutor conversation', () => {
   it('streams node reads while a turn is still running', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Visible reads', goal: { expectedKnowledge: 'Replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const sent = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     pauseAfterRead = { sent: sent.resolve, release: release.promise };
@@ -472,7 +472,7 @@ describe('persistent tutor conversation', () => {
   it('fails after three responses without an action without inventing one', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'No action', goal: { expectedKnowledge: 'Replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const firstRequest = requests.length;
     scripts.push([], [], []);
     const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Studiamo' });
@@ -504,7 +504,7 @@ describe('persistent tutor conversation', () => {
   it('streams an admissible question and resumes its persisted partial text after reconnecting', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Streaming question', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const sent = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     streaming = { sent: sent.resolve, release: release.promise };
@@ -539,7 +539,7 @@ describe('persistent tutor conversation', () => {
   it('replays missing facts before an absolute snapshot and deduplicates positional deltas', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Streaming positions', goal: { expectedKnowledge: 'Replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const sent = Promise.withResolvers<void>();
     const advance = Promise.withResolvers<void>();
     const second = Promise.withResolvers<void>();
@@ -607,7 +607,7 @@ describe('persistent tutor conversation', () => {
   it('recovers an API crash after read_node as uncertain and retries without duplicating learner text', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Read interrupted', goal: { expectedKnowledge: 'Recovery', expectedCapabilities: 'Resume after reads' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
-    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const sent = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     pauseAfterRead = { sent: sent.resolve, release: release.promise };
@@ -659,7 +659,7 @@ describe('persistent tutor conversation', () => {
       const subscriptionConfiguration = { role: 'tutor', provider: 'openai', api: 'openai-responses', accessMode: 'subscription', model: 'gpt-6.1-sol', endpointCredentialId: null, apiKeyCredentialId: null, parameters: {} } as const;
       const creation = await client.createProject({ commandId: newCommandId(), topic: 'Personal Tutor failures', goal: { expectedKnowledge: 'Provider state', expectedCapabilities: 'Reconnect' } });
       await waitForEvent(creation.projectId, creation.seq, 'project_created');
-      const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+      const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
       for (const [status, message, state] of [[401, 'invalid_api_key', 'reconnect_required'], [429, 'insufficient_quota', 'quota_exhausted']] as const) {
         await client.configureModel(localConfiguration);
         const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor')!;

@@ -270,7 +270,8 @@ class ScenarioRun {
     const snapshot = await this.client.getProject(this.projectId);
     const nodeId = snapshot.roadmap?.proposal?.targets[0]?.conceptId;
     if (!nodeId) throw new TechnicalFailure('roadmap_without_targets');
-    const receipt = await this.client.activateSession(this.projectId, { commandId: newCommandId(), expectedActivationVersion: snapshot.focus.activationVersion, nodeId });
+    // Each scenario plays in a chat of its own (ONECHAT: «Nuova chat»), even on the node of the previous one.
+    const receipt = await this.client.activateSession(this.projectId, { commandId: newCommandId(), expectedActivationVersion: snapshot.focus.activationVersion, nodeId, newChat: true });
     this.sessionId = receipt.refs.sessionId ?? '';
     if (!this.sessionId) throw new TechnicalFailure('session_not_started');
     this.correlation.add(this.sessionId);

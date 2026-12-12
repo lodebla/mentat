@@ -65,7 +65,7 @@ async function studying(topic: string): Promise<{ id: string; sessionId: string 
   await expect.poll(async () => (await client.getProject(id)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: (await client.getProject(id)).roadmap!.version });
   await settled(id);
-  const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+  const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true });
   return { id, sessionId: activation.refs.sessionId! };
 }
 
@@ -378,7 +378,7 @@ describe('E14: retirement and replacement', () => {
 
     // The replacement is shown and answered in a second session.
     const version = (await client.getProject(id)).focus!.activationVersion;
-    const second = (await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'joins' })).refs.sessionId!;
+    const second = (await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'joins', newChat: true })).refs.sessionId!;
     expect(second).not.toBe(first);
     const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' });
     expect((await client.getExercise(id, exerciseId)).item!.prompt).toContain(replacement.workId);

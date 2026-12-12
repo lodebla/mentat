@@ -98,7 +98,7 @@ async function configure(administrator: MentatClient, endpointCredentialId: stri
 async function plain(learner: MentatClient, topic: string): Promise<{ projectId: string; sessionId: string }> {
   const project = await learner.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Storico', expectedCapabilities: 'Ricordare' } });
   await eventually(() => learner.getProject(project.projectId), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
-  const activation = await learner.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+  const activation = await learner.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
   return { projectId: project.projectId, sessionId: activation.refs.sessionId! };
 }
 
@@ -332,7 +332,7 @@ describe('T17 history tools', () => {
   it('lists recent sessions with metadata and the continuity recap, newest first, with a configured default', async () => {
     const { id, sessionId } = await roadmapProject('Elenco sessioni');
     await say(client, id, sessionId, 'Parliamo di join');
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', newChat: true });
     await eventually(async () => (await database.pool.query("SELECT 1 FROM context_summaries WHERE session_id=$1 AND kind='continuity' AND invalidated_at IS NULL", [sessionId])).rowCount, (count) => count === 1, 'No continuity summary.');
     const listed = (await consult(client, id, (await client.getProject(id)).focus.activeSessionId!, { name: 'list_sessions', args: {} })).sessions!;
     expect(listed).toHaveLength(2);
@@ -529,7 +529,7 @@ describe('T17 history tools', () => {
     expect(question.open).toBeUndefined();
 
     // Leaving the node and coming back resumes the session: the question was never answered.
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', newChat: true });
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'joins', sessionId });
     await expect.poll(async () => (await entries()).find((entry) => entry.entryId === question.entryId)?.open).toBe(true);
     expect((await entries()).filter((entry) => entry.open)).toHaveLength(1);
@@ -728,6 +728,6 @@ async function roadmapProject(topic: string, beforeStudy?: (projectId: string) =
   await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
   await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.');
   await beforeStudy?.(id);
-  const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+  const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true });
   return { id, sessionId: activation.refs.sessionId! };
 }

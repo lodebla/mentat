@@ -57,7 +57,7 @@ const megabyteFile = (name: string, fill: string) => file(name, Buffer.alloc(1_0
 async function study(topic: string): Promise<{ projectId: string; sessionId: string }> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Allegati', expectedCapabilities: 'Inviare file' } });
   await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 60_000 }).toBe('ready');
-  const activation = await client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+  const activation = await client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
   return { projectId: project.projectId, sessionId: activation.refs.sessionId! };
 }
 
@@ -261,7 +261,7 @@ describe('G13 text attachments through send_tutor_message', () => {
     const mine = await study('Comando condiviso, primo account');
     const project = await second.createProject({ commandId: newCommandId(), topic: 'Comando condiviso, secondo account', goal: { expectedKnowledge: 'Allegati', expectedCapabilities: 'Inviare file' } });
     await expect.poll(async () => (await second.getProject(project.projectId)).status, { timeout: 60_000 }).toBe('ready');
-    const activation = await second.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const activation = await second.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const commandId = newCommandId();
     const first = await client.sendTutorMessage(mine.projectId, { commandId, sessionId: mine.sessionId, expectedActivationVersion: 1, text: 'Dal primo', attachments: [file('uno.txt', 'contenuto del primo')] });
     const other = await second.sendTutorMessage(project.projectId, { commandId, sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Dal secondo', attachments: [file('due.txt', 'contenuto del secondo')] });
@@ -287,7 +287,7 @@ describe('G13 text attachments through send_tutor_message', () => {
     await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
     const erased = (await client.getProject(projectId)).attachments![0]!;
     // A file of another session of the project must survive the erasure.
-    const other = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });
+    const other = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', newChat: true });
     askedConcept = 'node-b';
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: other.refs.sessionId!, expectedActivationVersion: 2, text: 'Un altro file', attachments: [file('altro-file.txt', 'nessun segreto')] });
     await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');

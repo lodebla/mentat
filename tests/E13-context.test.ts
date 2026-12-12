@@ -120,7 +120,7 @@ async function administer(projectId: string, sessionId: string): Promise<string>
 
 async function newSession(projectId: string): Promise<string> {
   const version = (await client.getProject(projectId)).focus?.activationVersion ?? 0;
-  const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'joins' });
+  const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'joins', newChat: true });
   return activation.refs.sessionId!;
 }
 
@@ -231,7 +231,7 @@ describe('E13: fixed diagrams are checked and drawn with the item, and the Revie
     // Level 1 is a closed question; the diagram comes with the open questions of level 2.
     nextDraft = (itemId, level) => level === 1 ? choiceItem(itemId, 1) : diagramDraft(itemId, level);
     const projectId = await approvedProject('Diagrammi degli esercizi', 2);
-    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true });
     const sessionId = activation.refs.sessionId!;
     // The learner passes level 1 first: the Tutor's next exercise is at level 2.
     const recognition = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
@@ -273,7 +273,7 @@ describe('E13: provenance is pedagogical data and goes with its sources', () => 
   it('feeds the generator the seen exercise, the error, the chat summary and verified passages, records what the item was made from, and erasing the session removes the items made from its summary, errors and attachments', async () => {
     nextDraft = (itemId, level) => choiceItem(itemId, level);
     const projectId = await approvedProject('Provenienza', 1);
-    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true });
     const sessionId = activation.refs.sessionId!;
     await client.sendTutorMessage(projectId, {
       commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: `Lavoro in un negozio, ${TRANSCRIPT_ONLY}.`,
@@ -342,7 +342,7 @@ describe('E13: a personal item stays the learner’s', () => {
   it('another account cannot read the item, the answer or the outcome, and the item never enters another account’s pool', async () => {
     nextDraft = (itemId, level) => choiceItem(itemId, level, { prompt: 'Nel tuo ristorante: quale join conserva gli ordini senza cliente?' });
     const projectId = await approvedProject('Privato', 1);
-    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true });
     const exerciseId = await administer(projectId, activation.refs.sessionId!);
     await answered(projectId, exerciseId, { type: 'multiple_choice', selectedOptionIds: ['o1'] });
 

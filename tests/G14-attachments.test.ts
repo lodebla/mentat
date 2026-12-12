@@ -254,7 +254,7 @@ describe('G14 attachments across the project', () => {
 
   it('lists, reads and searches attachments without a repository, with the shared limits, and shows every read', async () => {
     const projectId = await study('Attachments without a repository');
-    const onA = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const onA = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const long = Array.from({ length: 400 }, (_, index) => `riga ${index + 1} marcatore_lungo`).join('\n');
     script(projectId, ask('node-a'));
     await say(projectId, onA.refs.sessionId!, 1, 'I miei file', [file('lungo.txt', long), file('appunti.md', NOTE_TEXT)]);
@@ -287,12 +287,12 @@ describe('G14 attachments across the project', () => {
 
   it('reads, lists and searches on another node of the same project an attachment sent on one node, without a repository', async () => {
     const projectId = await study('Attachments across nodes');
-    const onA = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const onA = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     script(projectId, ask('node-a'));
     await say(projectId, onA.refs.sessionId!, 1, 'I miei appunti', [file('appunti.md', NOTE_TEXT)]);
     const logicalPath = (await client.getProject(projectId)).attachments![0]!.logicalPath;
 
-    const onB = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });
+    const onB = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', newChat: true });
     const first = tutorRequestsOf(projectId).length;
     script(projectId, { name: 'list_files', args: { path: '' } }, read(logicalPath), { name: 'search_code', args: { query: NOTE_MARKER } }, ask('node-b'));
     await say(projectId, onB.refs.sessionId!, 2, 'Cosa dicevano i miei appunti?');
@@ -309,7 +309,7 @@ describe('G14 attachments across the project', () => {
 
   it('keeps the five-read limit with attachments only, and the repository budget only with a repository', async () => {
     const attachmentsOnly = await study('Five reads');
-    const session = await client.activateSession(attachmentsOnly, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const session = await client.activateSession(attachmentsOnly, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     script(attachmentsOnly, ask('node-a'));
     await say(attachmentsOnly, session.refs.sessionId!, 1, 'Appunti', [file('appunti.md', NOTE_TEXT)]);
     const start = tutorRequestsOf(attachmentsOnly).length;
@@ -322,7 +322,7 @@ describe('G14 attachments across the project', () => {
     const withRepository = await study('Fifteen reads');
     await client.importRepository(withRepository, { commandId: newCommandId(), url: 'local:repo' });
     await expect.poll(async () => (await client.getProject(withRepository)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
-    const repoSession = await client.activateSession(withRepository, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const repoSession = await client.activateSession(withRepository, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     script(withRepository, ask('node-a'));
     await say(withRepository, repoSession.refs.sessionId!, 1, 'Appunti e codice', [file('appunti.md', NOTE_TEXT)]);
     const both = tutorRequestsOf(withRepository).length;
@@ -341,7 +341,7 @@ describe('G14 attachments across the project', () => {
 
   it('verifies a cited attachment passage with its source and lines before the message is published', async () => {
     const projectId = await study('Attachment citations');
-    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     script(projectId, ask('node-a'));
     await say(projectId, session.refs.sessionId!, 1, 'Appunti', [file('appunti.md', `\uFEFF${NOTE_TEXT.replaceAll('\n', '\r\n')}`)]);
     const attachment = (await client.getProject(projectId)).attachments![0]!;
@@ -363,14 +363,14 @@ describe('G14 attachments across the project', () => {
 
   it('confines attachments to their own project: tools, history and content endpoint', async () => {
     const owner = await study('Attachment owner');
-    const ownerSession = await client.activateSession(owner, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const ownerSession = await client.activateSession(owner, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     script(owner, ask('node-a'));
     await say(owner, ownerSession.refs.sessionId!, 1, 'Appunti del primo', [file('appunti.md', 'contenutoDelPrimo_3c9d\n')]);
     const ownerAttachment = (await client.getProject(owner)).attachments![0]!;
 
     // A project without attachments has no read tools: the call is refused and nothing of the other project is returned.
     const bare = await study('Without sources');
-    const bareSession = await client.activateSession(bare, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const bareSession = await client.activateSession(bare, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const start = tutorRequestsOf(bare).length;
     script(bare, read('allegati/appunti.md'), { name: 'search_code', args: { query: 'DelPrimo_3c9d' } }, ask('node-a'));
     await client.sendTutorMessage(bare, { commandId: newCommandId(), sessionId: bareSession.refs.sessionId!, expectedActivationVersion: 1, text: 'Leggi gli appunti' });
@@ -379,7 +379,7 @@ describe('G14 attachments across the project', () => {
 
     // A project with its own attachment of the same logical path reads only its own text.
     const second = await study('Second owner');
-    const secondSession = await client.activateSession(second, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const secondSession = await client.activateSession(second, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     script(second, ask('node-a'));
     await say(second, secondSession.refs.sessionId!, 1, 'Appunti del secondo', [file('appunti.md', 'contenutoDelSecondo_a4f1\n')]);
     const next = tutorRequestsOf(second).length;
@@ -424,7 +424,7 @@ describe('G14 attachments across the project', () => {
     await closeEasy(projectId, firstId);
     // The level-1 pass moves the target to level 2, whose band starts over from the pool the approval prepared; an easy pass there asks the harder band.
     await closeEasy(projectId, await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' }));
-    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
+    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica', newChat: true });
     await say(projectId, session.refs.sessionId!, 1, 'Ecco i miei appunti', [file('appunti.md', NOTE_TEXT)]);
     const attachment = (await client.getProject(projectId)).attachments![0]!;
     expect(attachment.logicalPath).toBe('allegati/appunti.md');
@@ -505,12 +505,12 @@ describe('G14 attachments across the project', () => {
 
   it('erasing the source session removes the passages other sessions cited from its attachment: snapshot, history and the next Tutor request', async () => {
     const projectId = await study('Erase a cited attachment');
-    const source = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const source = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     script(projectId, ask('node-a'));
     await say(projectId, source.refs.sessionId!, 1, 'Appunti riservati', [file('appunti.md', NOTE_TEXT)]);
     const attachment = (await client.getProject(projectId)).attachments![0]!;
     // Another session of another node cites the passage: the citation holds its text and the source identity.
-    const citing = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });
+    const citing = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', newChat: true });
     script(projectId, explain('node-b', { message: 'Guarda la riga della nota.', codeRefs: [{ path: 'allegati/appunti.md', startLine: 2, endLine: 2 }] }));
     await say(projectId, citing.refs.sessionId!, 2, 'Dove è scritto?');
     const cited = (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor').at(-1);
@@ -546,10 +546,10 @@ describe('G14 attachments across the project', () => {
     await closeEasy(projectId, firstId);
     // The level-1 pass moves the target to level 2, whose band starts over from the pool the approval prepared; an easy pass there asks the harder band.
     await closeEasy(projectId, await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' }));
-    const source = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
+    const source = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica', newChat: true });
     await say(projectId, source.refs.sessionId!, 1, 'Ecco i miei appunti', [file('appunti.md', NOTE_TEXT)]);
     // The generators run for another session of the project, opened afterwards, once the attachment exists.
-    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'replica' });
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'replica', newChat: true });
     const attachment = (await client.getProject(projectId)).attachments![0]!;
     const preparedCount = (await settledPreparations(projectId)).length;
     // New generations read and cite the attachment; one of their items is administered to the learner.
@@ -582,7 +582,7 @@ describe('G14 attachments across the project', () => {
     const projectId = await study('Search precedence');
     await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:collisions' });
     await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
-    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     script(projectId, ask('node-a'));
     await say(projectId, session.refs.sessionId!, 1, 'Il mio appunto', [file('appunti.md', `# Mio\n${NEW_MARKER}\n${SHARED_MARKER} nell’allegato\n`)]);
     const search = (query: string, regex = false): ScriptedCall => ({ name: 'search_code', args: { query, ...(regex ? { regex: true } : {}) } });
@@ -603,7 +603,7 @@ describe('G14 attachments across the project', () => {
     const projectId = await study('Repository folder under allegati');
     await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:collisions' });
     await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
-    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     script(projectId, explain('node-a', { message: 'Guarda gli esempi.', codeRefs: [{ path: 'allegati/esempi' }] }));
     await say(projectId, session.refs.sessionId!, 1, 'Dove sono gli esempi?');
     const cited = (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor').at(-1);

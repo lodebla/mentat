@@ -81,7 +81,7 @@ async function newProject(topic: string): Promise<{ id: string; sessionId: strin
   const proposed = await eventually(() => client.getProject(id), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap was not proposed.');
   await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
   await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.');
-  const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+  const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true });
   return { id, sessionId: activation.refs.sessionId! };
 }
 
@@ -332,18 +332,18 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(await exerciseCount(id)).toBe(2);
     // Leaving the node and coming back is not help: a new session, the same facts.
     const away = await focusOf(id);
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery', newChat: true });
     const back = await focusOf(id);
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins', newChat: true });
     expect(await propose(id, 'Eccomi di nuovo.')).toBeNull();
     expect(await exerciseCount(id)).toBe(2);
 
     // An explanation on the target is help, even when the learner changes session afterwards: the trial starts again from the same band.
     await converse(id, 'Mi rispieghi la join?', explain);
     const other = await focusOf(id);
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: other.activationVersion, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: other.activationVersion, nodeId: 'subquery', newChat: true });
     const there = await focusOf(id);
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: there.activationVersion, nodeId: 'joins' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: there.activationVersion, nodeId: 'joins', newChat: true });
     const helped = (await propose(id, 'Ora riproviamo.'))!;
     expect(helped).not.toBeNull();
     expect(await selectionOf(id, helped)).toMatchObject({ ruleApplied: 'persistent_error_after_help_keeps_band', requestedBand: 'intermediate', notes: ['persistent_error_cleared_by_help'] });
@@ -651,9 +651,9 @@ describe('E19 policy over the real signals of the trial', () => {
   /** The active session after leaving the node and coming back: a new session, with the earlier ones still on record. */
   async function newSession(id: string): Promise<string> {
     const away = await focusOf(id);
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery', newChat: true });
     const back = await focusOf(id);
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins', newChat: true });
     return (await focusOf(id)).activeSessionId!;
   }
 

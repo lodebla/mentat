@@ -159,7 +159,7 @@ async function startStudy(topic: string): Promise<{ projectId: string; sessionId
   await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(project.projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   await client.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(project.projectId)).roadmap!.version });
-  const activation = await client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+  const activation = await client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
   return { projectId: project.projectId, sessionId: activation.refs.sessionId! };
 }
 
@@ -280,7 +280,7 @@ describe('T22: policy of the instance, persisted data and erasure', () => {
     const [chart] = await showArtifacts(projectId, first, 'Ecco la serie da riusare.', [{ type: 'chart', goal: 'Serie da riusare' }]);
     expect(chart).toMatchObject({ status: 'ready', artifactVersion: 1 });
 
-    const second = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-a' })).refs.sessionId!;
+    const second = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-a', newChat: true })).refs.sessionId!;
     expect(second).not.toBe(first);
     const privateText = 'Testo riservato della seconda sessione 5150';
     const start = tutorRequests;

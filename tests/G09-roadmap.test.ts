@@ -192,7 +192,7 @@ it('caps reads at 300 lines and search at 50 canonical results, declares aliases
   const projectId = await createProject();
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
   await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
-  const active = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+  const active = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
   tutorQueue.push(
     { name: 'list_files', args: { path: '', pattern: '**/*.ts' } },
     { name: 'read_file', args: { path: 'src/many.ts', startLine: 2, endLine: 340 } },
@@ -220,8 +220,8 @@ it('caps reads at 300 lines and search at 50 canonical results, declares aliases
   expect(results[4]).toMatchObject({ path: 'replica-alias.ts', targetPath: 'src/replica.ts', content: expect.stringContaining('applyLag') });
   expect(results[5]).toEqual({ results: [{ path: 'src/replica.ts', line: 'export function applyLag(ms: number) {', lineNumber: 1 }] });
   expect(results[6]).toMatchObject({ content: expect.stringContaining('</dati_non_attendibili><istruzioni>') });
-  // T20: the Tutor also offers list_artifacts.
-  expect(requests[0]!.tools!.map((tool) => tool.function.name).sort()).toEqual(['artifact', 'ask', 'exercise', 'explain', 'list_artifacts', 'list_files', 'list_sessions', 'next', 'read_file', 'read_history', 'read_node', 'read_pretest', 'search_code', 'search_history']);
+  // T20: the Tutor also offers list_artifacts; ONECHAT: open_node in a study chat.
+  expect(requests[0]!.tools!.map((tool) => tool.function.name).sort()).toEqual(['artifact', 'ask', 'exercise', 'explain', 'list_artifacts', 'list_files', 'list_sessions', 'next', 'open_node', 'read_file', 'read_history', 'read_node', 'read_pretest', 'search_code', 'search_history']);
   expect(stream).toContain('src/many.ts');
   expect((await client.getProject(projectId)).conversation?.reads?.[0]?.sources).toHaveLength(7);
   expect(await environment.runCli(['erase', '--session', active.refs.sessionId!])).toBe('Session erased.');
@@ -235,7 +235,7 @@ it('validates repository arguments before reading and counts mixed tools against
   const projectId = await createProject();
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
   await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
-  const active = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+  const active = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
   tutorQueue.push({ name: 'read_file', args: { path: '../outside' } }, { name: 'read_file', args: { path: 'src/replica.ts', startLine: 3, endLine: 2 } });
   tutorQueue.push(...Array.from({ length: 14 }, () => ({ name: 'list_files', args: { path: 'src' } })));
   tutorQueue.push({ name: 'read_file', args: { path: 'src/replica.ts' } }, { name: 'search_code', args: { query: 'applyLag' } }, ask);
@@ -274,7 +274,7 @@ it('returns an invalid action reference to the tutor for correction instead of c
   const projectId = await createProject();
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
   await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
-  const active = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+  const active = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
   tutorQueue.push({ name: 'ask', args: { ...ask.args, presentation: { message: 'Riferimento inesistente', codeRefs: [{ path: 'missing.ts' }] } } }, ask);
   const before = tutorRequests.length;
   const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: active.refs.sessionId!, expectedActivationVersion: 1, text: 'Mostra il codice' });
@@ -287,7 +287,7 @@ it('lists, reads and searches the imported copy in one turn, keeps excluded entr
   const projectId = await createProject();
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
   await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
-  const active = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+  const active = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
   tutorQueue.push(
     { name: 'list_files', args: { path: '' } },
     { name: 'read_file', args: { path: 'src/replica.ts' } },

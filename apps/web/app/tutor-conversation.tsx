@@ -121,11 +121,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const activeTitle = nodeTitle(activeNodeId);
   const latest = conversation.at(-1);
   const responding = waitingAfter !== null || (shown?.sessionId === sessionId && shown.status === 'responding');
-  // The panel of a study chat shows the exercises of the node it is on: those of a node it left stay with that node (ONECHAT).
+  // The panel of a study chat shows the exercises of the node it is on, and those given since its latest change of node: those of a
+  // node it left stay with that node (ONECHAT).
   const chat = snapshot.focus.sessions.find((session) => session.sessionId === sessionId);
   const targetNodes = new Map((snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal?.targets ?? [] : []).map((target) => [target.id, target.conceptId]));
-  const ofThisChat = (entry: { sessionId?: string | null; targetId: string }) => !entry.sessionId
-    || (entry.sessionId === sessionId && (chat?.kind !== 'study' || (targetNodes.get(entry.targetId) ?? chat.nodeId) === chat.nodeId));
+  const ofThisChat = (entry: { sessionId?: string | null; targetId: string; administeredSeq?: number }) => !entry.sessionId
+    || (entry.sessionId === sessionId && (chat?.kind !== 'study' || (targetNodes.get(entry.targetId) ?? chat.nodeId) === chat.nodeId || (entry.administeredSeq ?? 0) > (sections.at(-1)?.seq ?? 0)));
   const exercise = away ? undefined : snapshot.exercises?.filter(ofThisChat).at(-1);
   // Earlier outcomes of the same conversation stay reachable, and contestable like the current one.
   const earlier = away ? [] : (snapshot.exercises ?? []).filter((entry) => ofThisChat(entry) && entry.phase === 'evaluated' && entry.exerciseId !== exercise?.exerciseId);

@@ -13,7 +13,7 @@ import {
 } from './assessment';
 import { calculateProjectLearning, isArchivedNode, persistProjectLearning, readPretestOrientations } from './learning-progress';
 import { recordAssessmentNodeChoice } from './assessment-runs';
-import { closePreparationSession, moveChatToNode, readOpenQuestions, resumeTutorSession } from './tutor-conversation';
+import { closePreparationSession, exerciseLeftBehind, moveChatToNode, readOpenQuestions, resumeTutorSession } from './tutor-conversation';
 import { accountPlanDay } from './review-plan';
 
 type Queryable = Pool | PoolClient;
@@ -108,11 +108,14 @@ export async function suspendLearningSession(client: PoolClient, sessionId: stri
  * ONECHAT: whether the study chat an exercise was asked in has moved to another node than its target's since: an item prepared for the
  * node left is not administered in the chat any more (its panel shows the current node only), the request ends like an unavailable one.
  */
-export async function chatLeftTargetNode(client: Queryable, input: { projectId: string; sessionId: string; targetId: string }): Promise<boolean> {
+export async function chatLeftTargetNode(client: Queryable, input: { projectId: string; sessionId: string; targetId: string; workId: string }): Promise<boolean> {
+  // Only a change of node after the request counts: an item asked for on a node (even for a target of another one) is shown there.
   const left = await client.query(
     `SELECT 1 FROM learning_sessions s, project_roadmaps r, jsonb_array_elements(r.proposal->'targets') target
      WHERE s.id = $2 AND s.kind = 'study' AND r.project_id = $1 AND r.status = 'approved' AND target->>'id' = $3
-       AND target->>'conceptId' IS DISTINCT FROM s.node_id`, [input.projectId, input.sessionId, input.targetId]);
+       AND target->>'conceptId' IS DISTINCT FROM s.node_id
+       AND EXISTS (SELECT 1 FROM tutor_node_changes c, work_items w WHERE c.session_id = s.id AND w.id = $4 AND c.seq > w.accepted_seq)`,
+    [input.projectId, input.sessionId, input.targetId, input.workId]);
   return left.rowCount !== 0;
 }
 
@@ -148,7 +151,7 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
     // «After the suspension» follows the order of the facts, not the clock: the suspension is the first fact that left the session
     // after its latest activation, a switch to another session or «Metti in pausa» (`session_ended`, T19). While that fact is being
     // written (this read inside its transaction) nothing is to see yet.
-    const outcomesToSee = session.status === 'suspended' ? (await client.query<{ id: string }>(
+    const suspendedOutcomes = session.status === 'suspended' ? (await client.query<{ id: string }>(
       `WITH suspension AS (
          SELECT min(seq) AS seq FROM project_events
          WHERE project_id = $2 AND ((event_type = 'session_switched' AND refs->>'previousSessionId' = $1::text)
@@ -163,6 +166,19 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
        ORDER BY a.shown_at, a.id`,
       [session.id, projectId],
     )).rows.map((row) => row.id) : [];
+    const leftOutcomes = session.kind === 'study' ? (await client.query<{ id: string }>(
+      // ONECHAT (decision of the orchestrator): an outcome concluded after its chat left the exercise's node is «da vedere» on that node
+      // until the chat comes back there.
+      `SELECT a.id FROM exercise_administrations a
+       WHERE a.session_id = $1::uuid AND ${exerciseLeftBehind('a')} AND EXISTS (
+         SELECT 1 FROM project_events completed
+         WHERE completed.project_id = $2 AND completed.event_type = 'exercise_evaluation_completed' AND completed.data->>'exerciseId' = a.id::text
+           AND completed.seq > (SELECT min(c.seq) FROM tutor_node_changes c WHERE c.session_id = a.session_id
+             AND c.seq > (SELECT min(e.seq) FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text)))
+       ORDER BY a.shown_at, a.id`,
+      [session.id, projectId],
+    )).rows.map((row) => row.id) : [];
+    const outcomesToSee = [...new Set([...suspendedOutcomes, ...leftOutcomes])];
     // ONECHAT: the nodes a chat touched, in order: where it started, then every change.
     const changes = await client.query<{ node_id: string; previous_node_id: string }>(
       'SELECT node_id, previous_node_id FROM tutor_node_changes WHERE session_id = $1 ORDER BY seq', [session.id]);

@@ -206,11 +206,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
     const proposed = await client.getProject(projectId);
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
-    const activation = await client.activateSession(projectId, {
-      commandId: newCommandId(),
-      expectedActivationVersion: 0,
-      nodeId: 'node-a',
-    });
+    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     return { projectId, sessionId: activation.refs.sessionId! };
   }
 
@@ -392,7 +388,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
       reason: 'stuck', proposal: { kind: 'optional_recap' },
     });
     await client.nextNode(projectId, { commandId: newCommandId(), expectedActivationVersion: before.focus.activationVersion });
-    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: before.focus.activationVersion, nodeId: 'node-b', access: 'learner_request' });
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: before.focus.activationVersion, nodeId: 'node-b', access: 'learner_request', newChat: true });
     const after = await client.getProject(projectId);
     expect(after.focus.sessions.find((session) => session.sessionId === sessionId)?.status).toBe('suspended');
     expect(after.focus.access.find((grant) => grant.conceptId === 'node-b')).toMatchObject({ mode: 'relaxed', reasons: [{ prerequisiteId: 'node-a', reason: 'learner_request' }] });
@@ -415,7 +411,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     await client.nextNode(projectId, { ...command, commandId: newCommandId(), dontKnowExerciseId: exerciseId });
     expect((await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
     expect((await client.getProject(projectId)).focus.activeSessionId).toBe(sessionId);
-    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', dontKnowExerciseId: exerciseId });
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', dontKnowExerciseId: exerciseId, newChat: true });
     expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ answer: { kind: 'dont_know' } });
     expect((await client.getProject(projectId)).focus.sessions.find((session) => session.status === 'active')?.nodeId).toBe('node-b');
   }, 180_000);

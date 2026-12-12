@@ -560,12 +560,25 @@ export function exerciseReturnKind(triggerKey: string | null): ExerciseReturnKin
 
 interface ReturnTarget { project_id: string; account_id: string; session_id: string; activation_version: number }
 
+/**
+ * ONECHAT (decision of the orchestrator, option b): an exercise keeps the node it was given on. The first change of node of its chat after
+ * it was given (`tutor_node_changes`, by seq) says which node that was (`previous_node_id`); while the chat is on another node the exercise
+ * is left behind, and its outcome is treated like one of a suspended session: «esito da vedere» on that node, no return turn in the current
+ * section, the comment when the chat comes back there. `a` is the alias of `exercise_administrations`.
+ */
+export function exerciseLeftBehind(a: string): string {
+  return `EXISTS (SELECT 1 FROM learning_sessions ls, LATERAL (SELECT c.previous_node_id FROM tutor_node_changes c WHERE c.session_id = ls.id
+      AND c.seq > (SELECT min(e.seq) FROM project_events e WHERE e.project_id = ${a}.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = ${a}.id::text)
+      ORDER BY c.seq LIMIT 1) first_change
+    WHERE ls.id = ${a}.session_id AND ls.node_id <> first_change.previous_node_id)`;
+}
+
 /** TAUGHT: every exercise of the active study session has a return, whatever started it (side panel, the Tutor's action). */
 async function findReturnTarget(client: PoolClient, exerciseId: string): Promise<ReturnTarget | null> {
   const found = await client.query<ReturnTarget>(
     `SELECT a.project_id, a.account_id, a.session_id, p.activation_version FROM exercise_administrations a
      JOIN learning_sessions s ON s.id=a.session_id AND s.status='active' AND s.kind='study' JOIN projects p ON p.id=a.project_id
-     WHERE a.id=$1`, [exerciseId]);
+     WHERE a.id=$1 AND NOT ${exerciseLeftBehind('a')}`, [exerciseId]);
   return found.rows[0] ?? null;
 }
 
@@ -586,7 +599,8 @@ async function insertReturnTurn(client: PoolClient, row: ReturnTarget, exerciseI
  * A session has one active turn: if one is still running, the return is stored and starts when that turn ends
  * (`startDeferredExerciseReturn`), so the commit of the outcome never depends on the free place.
  * The outcome of an exercise of a suspended study session is stored the same way (TAUGHT): it is commented when that node is resumed
- * (`resumeTutorSession`). Without a configured Tutor model no turn starts.
+ * (`resumeTutorSession`); so is the outcome of an exercise its chat left behind on another node (ONECHAT): it is commented when the chat
+ * comes back to that node (`moveChatToNode`). Without a configured Tutor model no turn starts.
  */
 export async function startExerciseReturnTurn(client: PoolClient, input: { exerciseId: string; trigger: { kind: 'outcome' } | { kind: 'failure'; evaluationRunId: string }; now: Date }): Promise<string | null> {
   if (!await getCurrentProviderDisclosure(client, 'tutor', true)) return null;
@@ -596,7 +610,8 @@ export async function startExerciseReturnTurn(client: PoolClient, input: { exerc
     if (input.trigger.kind === 'outcome') {
       await client.query(
         `INSERT INTO tutor_deferred_returns (trigger_key, session_id, exercise_id, created_at)
-         SELECT $1, a.session_id, a.id, $3 FROM exercise_administrations a JOIN learning_sessions s ON s.id=a.session_id AND s.status='suspended' AND s.kind='study'
+         SELECT $1, a.session_id, a.id, $3 FROM exercise_administrations a JOIN learning_sessions s ON s.id=a.session_id AND s.kind='study'
+           AND (s.status='suspended' OR ${exerciseLeftBehind('a')})
          WHERE a.id=$2 AND NOT EXISTS (SELECT 1 FROM tutor_turns WHERE trigger_key=$1) ON CONFLICT (trigger_key) DO NOTHING`,
         [key, input.exerciseId, input.now]);
     }
@@ -620,7 +635,8 @@ export async function startExerciseReturnTurn(client: PoolClient, input: { exerc
 export async function startDeferredExerciseReturn(client: PoolClient, sessionId: string, now: Date): Promise<string | null> {
   const due = await client.query<{ trigger_key: string; exercise_id: string }>(
     `SELECT d.trigger_key, d.exercise_id FROM tutor_deferred_returns d JOIN learning_sessions s ON s.id=d.session_id AND s.status='active'
-     WHERE d.session_id=$1
+     JOIN exercise_administrations a ON a.id=d.exercise_id
+     WHERE d.session_id=$1 AND NOT ${exerciseLeftBehind('a')}
        AND NOT EXISTS (SELECT 1 FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running'))
        AND NOT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=s.project_id
          AND (session_id=$1 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')})) AND evaluation_status IN ('awaiting_answer','pending'))
@@ -667,7 +683,7 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
   const late = await client.query<{ id: string; attempted: boolean }>(
     `SELECT a.id, EXISTS (SELECT 1 FROM tutor_turns t WHERE t.exercise_id=a.id AND t.trigger_key LIKE 'outcome:%') AS attempted
      FROM exercise_administrations a
-     WHERE a.session_id=$1 AND a.evaluation_status='evaluated' AND a.difficulty_status<>'pending'
+     WHERE a.session_id=$1 AND a.evaluation_status='evaluated' AND a.difficulty_status<>'pending' AND NOT ${exerciseLeftBehind('a')}
        -- An exercise the Tutor started, one whose return was started, or one whose return was stored (TAUGHT: an outcome that arrived while
        -- the session was suspended or a turn was running); a side-panel outcome from before every exercise had a return is history.
        AND (a.tutor_turn_id IS NOT NULL OR EXISTS (SELECT 1 FROM tutor_turns t WHERE t.exercise_id=a.id AND t.trigger_key LIKE 'outcome:%')
@@ -701,6 +717,8 @@ export async function moveChatToNode(client: PoolClient, input: { projectId: str
      VALUES ($1,$2,$3,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$2),$4,$5,$6,$7,$8)`,
     [randomUUID(), projectId, sessionId, input.toNodeId, input.fromNodeId, input.by, input.turnId ?? null, now]);
   await client.query('UPDATE learning_sessions SET node_id = $2, activation_version = $3 WHERE id = $1', [sessionId, input.toNodeId, input.activationVersion]);
+  // Back on a node with an outcome left behind there: its comment opens the section (the oldest; the others wait their turn).
+  await startDeferredExerciseReturn(client, sessionId, now);
 }
 
 /** The exercise could not be administered (no suitable item and no generation): the held messages go to a normal turn. */

@@ -264,6 +264,15 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     await settled(id);
     expect(await client.getExercise(id, exerciseId)).toMatchObject({ targetId: 'b1', sessionId });
     expect((await client.getProject(id)).focus.sessions.find((session) => session.sessionId === sessionId)).toMatchObject({ nodeId: 'subquery', nodes: ['basi', 'subquery', 'basi', 'subquery'] });
+    // Left behind (decision of the orchestrator): the outcome is «da vedere» on «basi», and the section on «subquery» gets no return turn.
+    const returnTurns = async () => (await database.pool.query('SELECT status FROM tutor_turns WHERE exercise_id = $1', [exerciseId])).rows;
+    expect((await client.getProject(id)).focus.sessions.find((session) => session.sessionId === sessionId)?.outcomesToSee).toEqual([exerciseId]);
+    expect(await returnTurns()).toEqual([]);
+    // Back on «basi», the Tutor's comment of that outcome opens the section, and the mark goes.
+    await choose(id, 'basi');
+    await expect.poll(returnTurns, { timeout: 60_000 }).toEqual([expect.objectContaining({ status: expect.any(String) })]);
+    await settled(id);
+    expect((await client.getProject(id)).focus.sessions.find((session) => session.sessionId === sessionId)).not.toHaveProperty('outcomesToSee');
   }, 900_000);
 
   it('starts a new chat on «Nuova chat», and choosing a node with no chat active resumes the chat suspended there', async () => {

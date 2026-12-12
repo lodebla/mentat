@@ -59,7 +59,7 @@ async function studying(topic: string): Promise<{ id: string; sessionId: string 
   await expect.poll(async () => (await client.getProject(id)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: (await client.getProject(id)).roadmap!.version });
   await settled(id);
-  const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+  const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true });
   return { id, sessionId: activation.refs.sessionId! };
 }
 
@@ -206,14 +206,14 @@ describe('FIXR10: confirmed patches and the areas that own their consequences', 
   it('keeps the sessions of an archived node as history but refuses new activities on them, active or suspended', async () => {
     const { id, sessionId: joinsSession } = await studying('Sessioni archiviate');
     let version = (await client.getProject(id)).focus!.activationVersion;
-    const oldSession = (await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'old', access: 'learner_request' })).refs.sessionId!;
+    const oldSession = (await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'old', access: 'learner_request', newChat: true })).refs.sessionId!;
     version = (await client.getProject(id)).focus!.activationVersion;
     // Back on «joins»: the session of «old» is suspended, then «old» leaves the path.
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'joins', sessionId: joinsSession });
     await confirmed(id, [{ type: 'remove_concept', conceptId: 'old' }], 'Togli il vecchio nodo');
     version = (await client.getProject(id)).focus!.activationVersion;
     expect(await statusOf(client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'old', sessionId: oldSession })), 'the suspended session of an archived node was resumed').toBe(409);
-    expect(await statusOf(client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'old', access: 'learner_request' })), 'a new session opened on an archived node').toBe(409);
+    expect(await statusOf(client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'old', access: 'learner_request', newChat: true })), 'a new session opened on an archived node').toBe(409);
     expect((await client.getProject(id)).focus!.sessions.find((session) => session.sessionId === oldSession)).toBeDefined();
 
     // The active node is archived: its conversation stays, new turns are refused.

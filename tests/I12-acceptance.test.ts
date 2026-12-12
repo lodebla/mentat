@@ -230,7 +230,7 @@ describe('I12 acceptance: diagnostica operativa osservativa di lavori, invocazio
   it('distingue attese, lavori, cicli e invocazioni rejected/failed/uncertain, correzioni e riassunti mancanti, senza soglie né testi nei log', async () => {
     roadmapFailures = 1;
     const projectId = await approvedProject('Diagnostica operativa');
-    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true })).refs.sessionId!;
     // The exercise is an open L2 answer: the L1 pass is seeded, so the Tutor's exercise on t1 is at level 2.
     const seeded = await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1' });
 
@@ -268,7 +268,7 @@ describe('I12 acceptance: diagnostica operativa osservativa di lavori, invocazio
     await client.nextNode(projectId, { commandId: newCommandId(), expectedActivationVersion: 1 });
     // The node change itself: the session left owes its continuity summary, which the summary model never produces.
     const focus = (await client.getProject(projectId)).focus;
-    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: focus.activationVersion, nodeId: 'subquery' });
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: focus.activationVersion, nodeId: 'subquery', newChat: true });
 
     await expect.poll(async () => (await operations(projectId)).turns.some((turn) => turn.continuitySummaryMissing), { timeout: 60_000 }).toBe(true);
     const view = await operations(projectId);
@@ -323,7 +323,7 @@ describe('I12 acceptance: diagnostica operativa osservativa di lavori, invocazio
 
   it('mostra controlli e generazione degli artefatti e tiene silenzi, roadmap fallite e importazioni oltre limite come problemi tecnici, non come fail', async () => {
     const projectId = await approvedProject('Artefatti e problemi tecnici');
-    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true })).refs.sessionId!;
 
     // The first diagram breaks a rule (a `click` line), the second is accepted.
     artifactOutputs.push(

@@ -146,7 +146,7 @@ test('«Parti da qui» apre lo studio sul nodo proposto quando lo conferma il fl
   await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo «${titles[start]}».`);
 });
 
-test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilità, aprono subito lo studio e riprendono la sessione in pausa', async ({ page }) => {
+test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilità, aprono subito lo studio e spostano la chat in corso', async ({ page }) => {
   const screen = screenOf(page);
   // «Finestre» waits for «Query»: the detail offers only «Prosegui comunque», which opens it without touching the prerequisite.
   await nodeList(page).getByRole('button', { name: 'Finestre: più avanti' }).click();
@@ -159,7 +159,7 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   sessions.windows = opened.focus.activeSessionId!;
   // One click: the study view opens on the confirmed node and keeps the outcome of the change readable.
   await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Finestre');
-  await expect(screen.getByRole('status').filter({ hasText: 'in pausa' })).toHaveText(`Sessione su ${titles[start]} in pausa: la ritrovi dal suo nodo.`);
+  await expect(page.getByText('Ora stai studiando «Finestre».').first()).toBeVisible();
   await screen.getByRole('button', { name: 'Roadmap', exact: true }).click();
   await openTab(page, 'Sessioni');
   await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText('Sessione attiva sul nodo «Finestre».');
@@ -171,16 +171,17 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   await expect.poll(activeNode).toBe(other);
   sessions[other] = (await snapshot()).focus.activeSessionId!;
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[other]}`);
-  await expect(screen.getByRole('status').filter({ hasText: 'in pausa' })).toHaveText('Sessione su Finestre in pausa: la ritrovi dal suo nodo.');
+  await expect(page.getByText(`Ora stai studiando «${titles[other]}».`).first()).toBeVisible();
   await screen.getByRole('button', { name: 'Roadmap', exact: true }).click();
 
-  // The suspended session of the proposed node is resumed, not duplicated, and its study view opens at once.
+  // ONECHAT: the chat in course moves back to the proposed node; no other chat is made, and its study view opens at once.
   await nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile` }).click();
   await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
-  await expect.poll(async () => (await snapshot()).focus.activeSessionId).toBe(sessions[start]);
+  await expect.poll(activeNode).toBe(start);
   const resumed = await snapshot();
+  expect(resumed.focus.activeSessionId).toBe(sessions[start]);
   expect(resumed.focus.activationVersion).toBe(4);
-  expect(resumed.focus.sessions).toHaveLength(3);
+  expect(resumed.focus.sessions).toHaveLength(1);
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[start]}`);
   expect((await snapshot()).focus.activationVersion).toBe(4);
 });
@@ -208,7 +209,7 @@ test('«Prossimo nodo» con la prova aperta: «Non lo so» al cambio e segno dis
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[other]}`);
   expect((await snapshot()).focus.activationVersion).toBe(5);
 
-  // The «Non lo so» outcome concludes on the suspended session: the focus stays, the left node gets a discreet mark.
+  // The «Non lo so» outcome concludes on the node the chat left: the focus stays, the left node gets a discreet mark (decision of the orchestrator).
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 30_000 }).toBe('evaluated');
   await expect.poll(async () => (await snapshot()).focus.sessions.find((session) => session.sessionId === sessions[start])?.outcomesToSee).toEqual([exerciseId]);
   expect((await snapshot()).focus.activeSessionId).toBe(sessions[other]);
@@ -251,7 +252,7 @@ test('dopo «Torna all’esercizio» la richiesta di aprire lo studio cade: un c
   expect((await snapshot()).focus.activationVersion).toBe(version);
 
   // Another tab makes the same change at the very version the abandoned request waited for.
-  await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: other, sessionId: sessions[other]!, dontKnowExerciseId: openId });
+  await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: other, dontKnowExerciseId: openId });
   await expect.poll(activeNode).toBe(other);
   await openTab(page, 'Sessioni');
   await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo «${titles[other]}».`);

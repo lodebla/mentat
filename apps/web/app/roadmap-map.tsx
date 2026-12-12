@@ -48,11 +48,17 @@ export function describeMapState(state: NodeState): string {
   return `Progresso storico: ${state.progress}, ${state.learnedTargets} di ${state.totalTargets} obiettivi appresi. Disponibilità: ${state.availability}. Padronanza corrente: ${state.mastery}. Memoria: ${state.memory}. ${state.recommended ? 'Consigliato.' : 'Non consigliato.'}`;
 }
 
-/** Outcomes concluded on a node's suspended sessions, by node: a discreet mark, never an announcement. */
+/** Outcomes to see, by the node of their exercise (a suspended chat's, or one its chat left, ONECHAT): a discreet mark, never an announcement. */
 export function outcomesToSee(snapshot: ProjectSnapshot): Record<string, number> {
   const counts: Record<string, number> = {};
+  const targets = snapshot.roadmap?.proposal?.targets ?? [];
   for (const session of snapshot.focus.sessions) {
-    if (session.kind === 'study' && session.outcomesToSee) counts[session.nodeId] = (counts[session.nodeId] ?? 0) + session.outcomesToSee.length;
+    if (session.kind !== 'study') continue;
+    for (const exerciseId of session.outcomesToSee ?? []) {
+      const targetId = session.activities.find((activity) => activity.exerciseId === exerciseId)?.targetId;
+      const nodeId = targets.find((target) => target.id === targetId)?.conceptId ?? session.nodeId;
+      counts[nodeId] = (counts[nodeId] ?? 0) + 1;
+    }
   }
   return counts;
 }
