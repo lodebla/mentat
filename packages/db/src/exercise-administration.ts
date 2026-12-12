@@ -173,7 +173,7 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     // A pretest question (a run that is not a test-out) is a probe, starting easy; it may wait for its preparation, unlike a review. A failed
     // or held probe preparation blocks only within its run: an explicit restart prepares the probe again.
     const pretest = input.assessmentRunId !== undefined && !input.testOut;
-    const probe = pretest ? { runStartedAt: (await client.query<{ started_at: Date }>('SELECT started_at FROM assessment_runs WHERE id = $1', [input.assessmentRunId])).rows[0]!.started_at } : undefined;
+    const probe = pretest ? { runId: input.assessmentRunId! } : undefined;
     const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.review ? 'review' : input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
       ...(input.review ? { maxDurationSeconds: input.review.maxDurationSeconds } : {}), ...(pretest ? { pretest } : {}),
       items: poolItems.rows.map(({ final_item, retired, probe }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version), ...(probe ? { probe } : {}) })), evidence, validityEvents, learnerMessages, learnerRequest: input.learnerRequest ?? null,

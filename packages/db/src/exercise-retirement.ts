@@ -141,10 +141,13 @@ export async function retireContestedItem(client: PoolClient, input: { accountId
   const item = (await poolRows(client, input.projectId, 'item_id = $2', [input.itemId])).rows[0];
   if (!item) return { retired: false, replacementWorkId: null };
   const chain: ChainEntry[] = [{ itemId: item.item_id, exerciseId: input.exerciseId, reason: input.reason, retiredAt: input.now.toISOString() }, ...await contestedAncestors(client, input.projectId, item)];
-  const underReview = await isTargetUnderReview(client, { projectId: input.projectId, targetId: item.target_id, targetRevision: item.target_revision, level: item.level });
+  // A probe chain is the pretest's own: past the threshold it stops replacing, and never marks the ordinary target for review (a probe
+  // serves no study, so the study of the target is not held by it).
+  const probe = (await client.query('SELECT 1 FROM exercise_preparations WHERE work_id = $1 AND purpose = $2', [item.work_id, 'pretest_probe'])).rowCount !== 0;
+  const underReview = !probe && await isTargetUnderReview(client, { projectId: input.projectId, targetId: item.target_id, targetRevision: item.target_revision, level: item.level });
   const stop = underReview || chain.length >= CONTEST_CHAIN_THRESHOLD;
   const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: input.commandId, reason: 'contested', note: null, newRevision: null, item, queueReplacement: !stop });
-  if (retired && stop && !underReview) {
+  if (retired && stop && !underReview && !probe) {
     const eventId = randomUUID();
     const ordered = chain.slice().reverse();
     await client.query(

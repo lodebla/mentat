@@ -7,10 +7,10 @@ export interface PreparationInput {
   target: { id: string; revision: string; statement: string }; level: 1 | 2 | 3; roadmapVersion: number;
   priority: 'interactive' | 'background'; difficultyBand?: ExerciseDifficultyBand; unlockOrdinal?: number;
   /**
-   * A pretest probe for the run started at `runStartedAt`: prepared for the pretest only, within its duration; only a probe preparation is
+   * A pretest probe for the run `runId`: prepared for the pretest only, within its duration; only a probe preparation is
    * joined or blocks it, and a failed or held probe blocks only within its run (an explicit restart of the pretest prepares it again).
    */
-  probe?: { runStartedAt: Date };
+  probe?: { runId: string };
   /** Only answer whether a preparation would be requested: no row is written. */
   dryRun?: boolean;
 }
@@ -22,7 +22,7 @@ export async function isTargetUnderReview(client: Pool | PoolClient, key: { proj
 }
 
 /** A combination of the pool; `probe` tells a pretest probe of a run from an ordinary item (absent: ordinary). */
-interface PreparationKey { projectId: string; targetId: string; targetRevision: string; level: number; probe?: { runStartedAt: Date } }
+interface PreparationKey { projectId: string; targetId: string; targetRevision: string; level: number; probe?: { runId: string } }
 
 /**
  * The last preparation of a combination of the same purpose, by the order the requests use: a pending one first, then the most recent.
@@ -30,7 +30,7 @@ interface PreparationKey { projectId: string; targetId: string; targetRevision: 
  * which the worker refuses on a key under review whatever their priority (E18).
  */
 async function lastPreparation(client: Pool | PoolClient, key: PreparationKey, band: string | null, interactive: boolean, withoutPendingReplacements = false): Promise<{ rows: { work_id: string; status: string }[] }> {
-  return client.query<{ work_id: string; status: string }>(`SELECT p.work_id, p.status FROM exercise_preparations p JOIN work_items w ON w.id=p.work_id WHERE p.project_id=$1 AND p.target_id=$2 AND p.target_revision=$3 AND p.level=$4 AND ($5::text IS NULL OR p.difficulty_band=$5 OR p.difficulty_band IS NULL) AND (NOT $6::boolean OR p.status='pending' OR p.unlock_ordinal IS NULL OR p.replaces_item_id IS NOT NULL) AND (NOT $7::boolean OR p.replaces_item_id IS NULL OR p.status<>'pending') AND p.purpose=$8 AND ($9::timestamptz IS NULL OR p.status='pending' OR w.accepted_at >= $9) ORDER BY (p.status='pending') DESC, w.accepted_seq DESC, w.accepted_at DESC LIMIT 1`, [key.projectId, key.targetId, key.targetRevision, key.level, band, interactive, withoutPendingReplacements, key.probe ? 'pretest_probe' : 'study', key.probe?.runStartedAt ?? null]);
+  return client.query<{ work_id: string; status: string }>(`SELECT p.work_id, p.status FROM exercise_preparations p JOIN work_items w ON w.id=p.work_id WHERE p.project_id=$1 AND p.target_id=$2 AND p.target_revision=$3 AND p.level=$4 AND ($5::text IS NULL OR p.difficulty_band=$5 OR p.difficulty_band IS NULL) AND (NOT $6::boolean OR p.status='pending' OR p.unlock_ordinal IS NULL OR p.replaces_item_id IS NOT NULL) AND (NOT $7::boolean OR p.replaces_item_id IS NULL OR p.status<>'pending') AND p.purpose=$8 AND ($9::text IS NULL OR p.status='pending' OR p.administration_request->>'assessmentRunId' = $9) ORDER BY (p.status='pending') DESC, w.accepted_seq DESC, w.accepted_at DESC LIMIT 1`, [key.projectId, key.targetId, key.targetRevision, key.level, band, interactive, withoutPendingReplacements, key.probe ? 'pretest_probe' : 'study', key.probe?.runId ?? null]);
 }
 
 /**
