@@ -162,14 +162,17 @@ async function insertSessionFacts(input: {
   const connection = await database.pool.connect();
   try {
     await connection.query('BEGIN');
+    // An answered administration, as the answer fact below describes it (difficulty still pending): an evidence always comes from an
+    // answer (TAUGHT reads the evidence for the snapshot's covered targets, on every read of the project).
     await connection.query(
       `INSERT INTO exercise_administrations
-         (id, account_id, project_id, item, target_id, target_revision, shown_at)
-       VALUES ($1, $2, $3, $4::jsonb, $5, 1, $6)`,
+         (id, account_id, project_id, item, target_id, target_revision, shown_at, evaluation_status, answer, answered_at, answer_event_id)
+       VALUES ($1, $2, $3, $4::jsonb, $5, 1, $6, 'pending', $7::jsonb, $6, $8)`,
       [input.exerciseId, input.accountId, input.projectId, JSON.stringify({ itemId: 'erasure-fixture', knowledgeTarget: 'erasure-fixture', targetRevision: '1',
         type: 'open_short', level: 2, memoryMeasurement: 'none', difficultyBand: 'intermediate', prompt: 'Spiega il comportamento.',
         referenceAnswer: 'Risposta di riferimento.', evaluation: { criteria: [{ id: 'c1', text: 'Indica la causa.' }, { id: 'c2', text: 'Indica l’effetto.' }] },
-        estimatedDurationSeconds: 30, version: 1, status: 'validated' }), 'erasure-fixture', now],
+        estimatedDurationSeconds: 30, version: 1, status: 'validated' }), 'erasure-fixture', now,
+        JSON.stringify({ kind: 'answer', response: { type: 'open_short', text: 'Una risposta.' } }), randomUUID()],
     );
 
     const sessionEvents = await connection.query<{ seq: number }>(

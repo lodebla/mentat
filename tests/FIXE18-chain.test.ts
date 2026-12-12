@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administerExercise, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { createDatabase, requestExercisePreparation, type DatabaseConnection } from '../packages/db/src/index';
 
 let environment: TestEnvironment;
@@ -191,7 +191,7 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
     const poolSize = ((await client.getProject(id)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && entry.itemId && !entry.retirement).length;
     for (let attempt = 0; attempt < 2 * poolSize + 2; attempt += 1) {
       const before = new Set(((await client.getProject(id)).exercises ?? []).map((exercise) => exercise.exerciseId));
-      await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' });
+      await administerExercise(client, id, { commandId: newCommandId(), targetId: 't1' });
       const snapshot = await eventually(() => client.getProject(id), (project) => (project.exercises ?? []).some((exercise) => !before.has(exercise.exerciseId)), 'No new exercise.', 120_000);
       const exerciseId = snapshot.exercises!.find((exercise) => !before.has(exercise.exerciseId))!.exerciseId;
       const view = await client.getExercise(id, exerciseId);
@@ -211,7 +211,7 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
     const poolSize = ((await client.getProject(id)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && entry.itemId && !entry.retirement).length;
     for (let attempt = 0; attempt < 2 * poolSize + 2; attempt += 1) {
       const before = new Set(((await client.getProject(id)).exercises ?? []).map((exercise) => exercise.exerciseId));
-      await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' });
+      await administerExercise(client, id, { commandId: newCommandId(), targetId: 't1' });
       const snapshot = await eventually(() => client.getProject(id), (project) => (project.exercises ?? []).some((exercise) => !before.has(exercise.exerciseId)), 'No new exercise.', 120_000);
       const exerciseId = snapshot.exercises!.find((exercise) => !before.has(exercise.exerciseId))!.exerciseId;
       const itemId = (await client.getExercise(id, exerciseId)).item!.itemId;
@@ -326,7 +326,7 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
 
     const known = new Set((await rows<{ work_id: string }>('SELECT work_id FROM exercise_preparations WHERE project_id = $1', [id])).map(({ work_id }) => work_id));
     const before = new Set((project.exercises ?? []).map((exercise) => exercise.exerciseId));
-    await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' });
+    await administerExercise(client, id, { commandId: newCommandId(), targetId: 't1' });
     // The request is not tied to W: W stays a background replacement and the request has an interactive preparation of its own.
     expect((await rows<{ priority: string }>('SELECT priority FROM exercise_preparations WHERE work_id = $1', [pending.workId]))[0]!.priority).toBe('background');
     const own = (await rows<{ work_id: string; priority: string; replaces_item_id: string | null }>("SELECT work_id, priority, replaces_item_id FROM exercise_preparations WHERE project_id = $1 AND target_id = 't1' AND level = 1", [id]))
