@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, listSessions, readHistory, searchHistory, type DatabaseConnection } from '../packages/db/src/index';
 import { readLimits } from '../packages/instance/src/limits';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, tutorRequestContext, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, tutorRequestContext, tutorTurnDone, type TestEnvironment } from '../packages/testing/src/index';
 
 type ScriptedTool = { name: string; args: object };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content?: string | { text?: string }[] | null }[] };
@@ -140,17 +140,12 @@ async function approvedProject(topic: string): Promise<string> {
   return id;
 }
 
-/** The project's conversation settles: no Tutor turn running or queued. */
-async function settled(id: string): Promise<void> {
-  await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 120_000 }).toBe('idle');
-}
-
 /** The Tutor opens the section the chat is on now (the client's `start_tutor` on an empty section); the context of that turn. */
 async function openSection(id: string, sessionId: string): Promise<Record<string, unknown>> {
   const before = tutorCalls.length;
   await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: (await client.getProject(id)).focus.activationVersion });
   await expect.poll(() => tutorCalls.length, { timeout: 120_000 }).toBeGreaterThan(before);
-  await settled(id);
+  await tutorTurnDone(client, id);
   return tutorCalls[before]!.context;
 }
 
@@ -166,7 +161,7 @@ async function say(id: string, sessionId: string, words: string, script: readonl
   const before = tutorCalls.length;
   await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: (await client.getProject(id)).focus.activationVersion, text: words });
   await expect.poll(() => tutorCalls.slice(before).some((call) => call.message === words), { timeout: 120_000 }).toBe(true);
-  await settled(id);
+  await tutorTurnDone(client, id);
   return tutorCalls.slice(before).find((call) => call.message === words)!.context;
 }
 
@@ -176,7 +171,7 @@ async function answerRight(id: string, exerciseId: string): Promise<void> {
   await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
   await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
   await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
-  await settled(id);
+  await tutorTurnDone(client, id);
 }
 
 describe('ONECHAT: one study chat across the nodes of the map', () => {
@@ -261,7 +256,7 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     await expect(choose(id, 'subquery')).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_answer_required' } });
     expect(await choose(id, 'subquery', { dontKnowExerciseId: exerciseId })).toEqual({ projectId: id, sessionId });
     await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
-    await settled(id);
+    await tutorTurnDone(client, id);
     expect(await client.getExercise(id, exerciseId)).toMatchObject({ targetId: 'b1', sessionId });
     expect((await client.getProject(id)).focus.sessions.find((session) => session.sessionId === sessionId)).toMatchObject({ nodeId: 'subquery', nodes: ['basi', 'subquery', 'basi', 'subquery'] });
     // Left behind (decision of the orchestrator): the outcome is «da vedere» on «basi», and the section on «subquery» gets no return turn.
@@ -271,7 +266,7 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     // Back on «basi», the Tutor's comment of that outcome opens the section, and the mark goes.
     await choose(id, 'basi');
     await expect.poll(returnTurns, { timeout: 60_000 }).toEqual([expect.objectContaining({ status: expect.any(String) })]);
-    await settled(id);
+    await tutorTurnDone(client, id);
     expect((await client.getProject(id)).focus.sessions.find((session) => session.sessionId === sessionId)).not.toHaveProperty('outcomesToSee');
   }, 900_000);
 
@@ -353,7 +348,7 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     const before = tutorCalls.length;
     await choose(id, 'basi', { sessionId });
     await expect.poll(() => tutorCalls.length, { timeout: 120_000 }).toBeGreaterThan(before);
-    await settled(id);
+    await tutorTurnDone(client, id);
     expect(tutorCalls[before]!.context.ripasso).toEqual({ data: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       obiettivi: [{ targetId: 'b1', enunciato: 'Scrivere una SELECT con WHERE', livello: expect.any(Number), esito: 'Corretta' }] });
     expect(await say(id, sessionId, 'Andiamo avanti.')).not.toHaveProperty('ripasso');
