@@ -164,9 +164,9 @@ export function tutorConversationContext(input: {
     const active = known.filter((attachment) => attachment.status === 'active').map(({ attachmentId, name }) => ({ attachmentId, name }));
     return { ...entry, ...(active.length ? { attachments: active } : {}), ...(placeholders.length ? { attachmentPlaceholders: placeholders } : {}) };
   });
-  const { sections: _sections, ...conversation } = input.conversation;
   return {
-    conversation: { ...conversation, entries },
+    // The sections are the view's: the Tutor reads the node of each entry (an undefined key is not sent).
+    conversation: { ...input.conversation, entries, sections: undefined },
     ...(input.compaction ? { riassunto_conversazione: input.compaction.text } : {}),
     ...(input.chat ? { riassunto_chat: input.chat.text } : {}),
     ...(input.continuity ? { riassunto_continuita: input.continuity.text } : {}),

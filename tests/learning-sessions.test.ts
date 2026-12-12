@@ -331,8 +331,8 @@ describe('learner focus and suspended session continuity', () => {
     if (!originalSessionId) throw new Error('The first activation did not return its session ID.');
 
     const competingCommands = [
-      { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' },
-      { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-c' },
+      { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', newChat: true },
+      { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-c', newChat: true },
     ] as const;
     const outcomes = await Promise.all(competingCommands.map(async (command) => {
       try {
@@ -368,7 +368,7 @@ describe('learner focus and suspended session continuity', () => {
     const firstId = first.refs.sessionId;
     if (!firstId) throw new Error('Missing first session ID.');
     const second = await client.activateSession(projectId, {
-      commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b',
+      commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', newChat: true,
     });
     const secondId = second.refs.sessionId;
     if (!secondId) throw new Error('Missing second session ID.');
@@ -449,7 +449,7 @@ describe('learner focus and suspended session continuity', () => {
     await providerStarted.promise;
 
     const switched = await client.activateSession(projectId, {
-      commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b',
+      commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', newChat: true,
     });
     const pending = await client.getProject(projectId);
     const suspended = pending.focus.sessions.find((session) => session.sessionId === sessionId);
