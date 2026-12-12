@@ -329,8 +329,8 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     if (admitted && cited.length > 0 && (await client.query<{ active: number }>(`SELECT count(*)::int AS active FROM project_attachments WHERE id = ANY($1::uuid[]) AND project_id = $2 AND status = 'active'`, [cited, work.project_id])).rows[0]?.active !== cited.length) {
       status = 'failed'; failure = 'source_archived'; admitted = null;
     }
-    // E18: a target stopped for review while this automatic work ran (a pending replacement, a background refill) gets no new item;
-    // the work keeps its trace and its costs. A preparation a waiting learner asked for (interactive) is still admitted.
+    // E18: a target stopped for review while this automatic work ran (a pending replacement, a background refill, the attempt of an
+    // outcome, D28) gets no new item; the work keeps its trace and its costs. A preparation a waiting learner asked for (interactive) is still admitted.
     if (admitted) {
       const automatic = (await client.query<{ automatic: boolean }>(`SELECT replaces_item_id IS NOT NULL OR priority = 'background' AS automatic FROM exercise_preparations WHERE work_id = $1`, [workId])).rows[0]?.automatic;
       if (automatic && await isTargetUnderReview(client, { projectId: work.project_id, targetId: work.target_id, targetRevision: work.target_revision, level: work.level })) {

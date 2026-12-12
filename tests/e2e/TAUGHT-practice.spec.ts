@@ -1,7 +1,7 @@
 // TAUGHT in the browser, with coverage read from the facts (`specEnvironments` in packages/testing/src/run-playwright.ts): a target the
 // Tutor has not explained has no «Inizia» in «Mettiti alla prova», which says the explanation comes first and offers «Lo so già», also
-// while its item is still being prepared; a question of the Tutor that declares a target covers it only once the learner writes after it
-// (D27: an exercise answer is no reply), and the panel follows that message without a reload; the exercise started with «Lo so già» gets
+// while its item is still being prepared; a question of the Tutor that declares a target covers it only once the learner replies to it
+// (D27: neither an exercise answer nor the composer's exercise request is a reply), and the panel follows that message without a reload; the exercise started with «Lo so già» gets
 // the Tutor's comment, during which nothing new starts and the panel and the composer button say why; the old «Esercizio pronto» card is
 // gone; the composer button sends its request alone (no draft text, files or question being answered), and the explanation it gets opens
 // the target's exercise in the open panel without a reload; on a phone the composer button keeps the send button in its row.
@@ -160,9 +160,8 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     expect(command).not.toHaveProperty('attachments');
     expect(command).not.toHaveProperty('replyToEntryId');
     await expect(chat.getByText('Vorrei fare un esercizio.', { exact: true })).toBeVisible();
-    // The learner wrote after the opening question: t3 is covered now, without a reload, and waits for its item.
-    await expect(goalT3.getByText('In preparazione…')).toBeVisible();
-    await expect(practice.getByTestId('practice-known-t3')).toHaveCount(0);
+    // The composer's exercise request answers no question: t3 still asks for the explanation first.
+    await expect(practice.getByTestId('practice-known-t3')).toBeVisible();
     await expect(composer).toHaveValue('Una bozza da finire');
     await expect(page.getByLabel('File da inviare').getByText('appunti.txt')).toBeVisible();
     // The browser's project reads are answered with what the server said when they were made, but only once released.
@@ -184,10 +183,14 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion, text: 'Ancora una domanda.' });
     await expect(chat.getByText('Ancora una domanda.', { exact: true })).toBeVisible();
     await expect(practice.getByTestId('practice-known-t2')).toBeVisible();
+    await expect(practice.getByTestId('practice-known-t3')).toBeVisible();
     holding = false;
     release.resolve();
     await expect(practice.getByTestId('practice-start-t2')).toBeVisible();
     await expect(practice.getByTestId('practice-known-t2')).toHaveCount(0);
+    // That message replied to the opening question: t3 is covered now, without a reload, and waits for its item.
+    await expect(goalT3.getByText('In preparazione…')).toBeVisible();
+    await expect(practice.getByTestId('practice-known-t3')).toHaveCount(0);
 
     // On a phone the composer button sits in the row with the send button, which stays visible.
     await page.setViewportSize({ width: 360, height: 740 });

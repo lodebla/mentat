@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import type { Conversation, ProjectSnapshot, ProviderDisclosure, RephraseChoice, SendTutorMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
+import { EXERCISE_REQUEST_MESSAGE, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RephraseChoice, type SendTutorMessageRequest, type StartTutorRequest, type StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePanel } from './exercise-panel';
@@ -200,7 +200,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     atEnd.current = true;
     setPending(true);
     setMessage('');
-    const value = 'Vorrei fare un esercizio.';
+    const value = EXERCISE_REQUEST_MESSAGE;
     await deliver({ commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value }, value, false, false);
   }
   async function resend(entry: UnsentMessage) {

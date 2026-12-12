@@ -1,10 +1,10 @@
 // TAUGHT: a study exercise starts only on a covered target, from every origin (side panel, the Tutor's action). Covered: a delivered
-// Tutor explanation or block declares it (`targetIds`), a delivered question declares it and the learner wrote after it in its session
-// (D27: an exercise answer is no reply), a valid pass of a study exercise or test-out, or a pretest that verified its concept
+// Tutor explanation or block declares it (`targetIds`), a delivered question declares it and the learner replied after it in its session
+// (D27: neither an exercise answer nor the composer's exercise request is a reply), a valid pass of a study exercise or test-out, or a pretest that verified its concept
 // (`verified_l2`); a pretest answer alone is not. The learner's claim to know it already opens the gate: the panel's «Lo so già», or the
 // learner's own words the Tutor quotes. Pretest and test-out are not gated. Every exercise of the active study session has one return turn
 // of the Tutor after its outcome, whatever started it; an old side-panel outcome (from before every exercise had one) gets none on resume.
-// D28: an outcome prepares the next exercise of its target once, even past a failed or held preparation; nothing else retries it.
+// D28: an outcome prepares the next exercise of its target once, as background work, even past a failed or held preparation; nothing else retries it.
 // Seam: public API with real Postgres, web and worker, a controlled HTTP provider; coverage read from the facts (`coverage: 'recorded'`).
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -12,6 +12,7 @@ import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { administerExercise, createDatabase, readCoveredTargetIds, startExerciseReturnTurn, type CommandOutcome, type DatabaseConnection } from '../packages/db/src/index';
+import { EXERCISE_REQUEST_MESSAGE } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, tutorRequestContext, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -52,6 +53,10 @@ let tutorGate: PromiseWithResolvers<void> | undefined;
 let failTutorRequests: ((context: Record<string, unknown>) => boolean) | null = null;
 /** The items (`target:level`) the final decision holds: their preparations end in `hold`. */
 const holdKeys = new Set<string>();
+/** The items (`target:level`) whose drafts come back at the wrong level: their preparations fail. */
+const failKeys = new Set<string>();
+/** While set, the draft of its item (`target:level`) waits at the provider until released. */
+let draftGate: { key: string; reached: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> } | null = null;
 const explainAction = (message: string, targetIds?: string[]) => ({ name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message }, ...(targetIds ? { targetIds } : {}) } });
 const exerciseAction = (target: string, extra: object = {}) => ({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: target, intent: 'Verificare', presentation: { message: `Una prova su ${target}.` }, ...extra } });
 
@@ -97,7 +102,10 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
           output = next.args;
         } else if (name === 'submit_exercise_draft') {
           const requested = JSON.parse(text) as { itemId: string; level: number; targetId: string };
-          output = { item: requested.level === 2 ? writtenItemFor(requested.targetId, requested.itemId) : itemFor(requested.targetId, requested.level, requested.itemId) };
+          const key = `${requested.targetId}:${requested.level}`;
+          if (draftGate?.key === key) { draftGate.reached.resolve(); await draftGate.release.promise; }
+          output = { item: failKeys.has(key) ? itemFor(requested.targetId, 1, requested.itemId)
+            : requested.level === 2 ? writtenItemFor(requested.targetId, requested.itemId) : itemFor(requested.targetId, requested.level, requested.itemId) };
         } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else {
           const draft = (JSON.parse(text) as { draft: { knowledgeTarget: string; level: number } }).draft;
@@ -310,6 +318,18 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     expect(coveredInContext(tutorRequests.at(-1)!)).toBe(false);
     expect((await client.getProject(id)).coveredTargets).toEqual(['t2']);
 
+    // The composer's exercise request is no reply either: the Tutor's `exercise` on t1 in that turn is refused, and so is the side panel.
+    const requested = tutorRequests.length;
+    tutorScript.push(exerciseAction('t1'), { name: 'ask', args: { conceptId: 'joins', intent: 'Capire', presentation: { message: 'Prima rispondi alla domanda.' }, response: { kind: 'free_text' } } });
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: EXERCISE_REQUEST_MESSAGE });
+    const shortcut = await eventually(() => client.getProject(id), (view) => JSON.stringify(view.conversation).includes('Prima rispondi alla domanda.') && view.conversation?.status === 'idle', 'The request was not answered.');
+    expect(tutorRequests.length - requested).toBe(2);
+    expect(coveredInContext(tutorRequests.at(-1)!)).toBe(false);
+    expect(JSON.stringify(shortcut.conversation)).not.toContain('Una prova su t1.');
+    expect(shortcut.exercises).toHaveLength(1);
+    expect(shortcut.coveredTargets).toEqual(['t2']);
+    await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' })).rejects.toMatchObject(refusal('target_not_covered'));
+
     // A message in another session is not a reply to this question either.
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'subquery' });
     const away = (await client.getProject(id)).focus;
@@ -352,22 +372,23 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     await eventually(() => returnTurns(exerciseId), (turns) => turns.length === 1 && turns[0]!.status === 'completed', 'The outcome was not commented.');
   }
 
-  /** The level-2 preparations of t1, in the order they were requested. */
-  const levelTwo = async (id: string) => (await database.pool.query<{ status: string; pool: boolean }>(
-    `SELECT p.status, p.unlock_ordinal IS NOT NULL AS pool FROM exercise_preparations p JOIN work_items w ON w.id = p.work_id
-     WHERE p.project_id = $1 AND p.target_id = 't1' AND p.level = 2 ORDER BY w.accepted_seq, w.accepted_at`, [id])).rows;
+  /** The level-2 preparations of a target, in the order they were requested. */
+  const levelTwo = async (id: string, targetId = 't1') => (await database.pool.query<{ status: string; pool: boolean; priority: string; failure: string | null }>(
+    `SELECT p.status, p.unlock_ordinal IS NOT NULL AS pool, p.priority, p.failure FROM exercise_preparations p JOIN work_items w ON w.id = p.work_id
+     WHERE p.project_id = $1 AND p.target_id = $2 AND p.level = 2 ORDER BY w.accepted_seq, w.accepted_at`, [id, targetId])).rows;
   const settled = (count: number) => (rows: { status: string }[]) => rows.length === count && rows.every(({ status }) => status !== 'pending');
+  const stateOf = ({ status, pool, priority }: { status: string; pool: boolean; priority: string }) => ({ status, pool, priority });
 
   it('after an outcome prepares the next level once past a held preparation, of the pool or of the learner; that attempt, held too, waits for the next outcome', async () => {
     holdKeys.add('t1:2');
     try {
       const { id } = await study('Un tentativo per esito', explainAction('Una LEFT JOIN conserva le righe.', ['t1']));
       // The pool's level-2 items were held: the side panel says «Verifica non disponibile» for level 2.
-      expect(await levelTwo(id)).toEqual([{ status: 'hold', pool: true }, { status: 'hold', pool: true }, { status: 'hold', pool: true }]);
+      expect((await levelTwo(id)).map(stateOf)).toEqual(Array(3).fill({ status: 'hold', pool: true, priority: 'background' }));
 
-      // A pass at level 1: its outcome asks for level 2 once. That attempt is held too.
+      // A pass at level 1: its outcome asks for level 2 once, as background work outside the pool's slots. That attempt is held too.
       await answer(id, await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' }), { type: 'multiple_choice', selectedOptionIds: ['o1'] });
-      expect((await eventually(() => levelTwo(id), settled(4), 'The outcome did not prepare level 2.')).at(-1)).toEqual({ status: 'hold', pool: false });
+      expect(stateOf((await eventually(() => levelTwo(id), settled(4), 'The outcome did not prepare level 2.')).at(-1)!)).toEqual({ status: 'hold', pool: false, priority: 'background' });
       // No learner command asked for it: the history publishes no cause for its end.
       const ended = (await client.getProjectEventHistory(id, undefined, 100)).events.filter(({ type }) => type === 'exercise_preparation_completed');
       expect(ended.at(-1)).not.toHaveProperty('causedBy');
@@ -386,8 +407,37 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
       await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 2 });
       await eventually(() => levelTwo(id), settled(6), 'The explicit preparation did not end.');
       await answer(id, second, { type: 'completion', answers: [{ spaceId: 's1', value: 'INNER JOIN' }] });
-      expect((await eventually(() => levelTwo(id), settled(7), 'The second outcome did not prepare level 2.')).slice(4).map(({ status }) => status)).toEqual(['admitted', 'hold', 'hold']);
+      const after = await eventually(() => levelTwo(id), settled(7), 'The second outcome did not prepare level 2.');
+      expect(after.slice(4).map(({ status }) => status)).toEqual(['admitted', 'hold', 'hold']);
+      expect(after.at(-1)!.priority).toBe('background');
     } finally { holdKeys.delete('t1:2'); }
+  }, 420_000);
+
+  it('after an outcome retries a failed level once, and that attempt failing too asks nothing more; a target stopped for review meanwhile gets no item', async () => {
+    failKeys.add('t1:2');
+    failKeys.add('t2:2');
+    try {
+      const { id } = await study('Due guasti di fila', explainAction('Le join, passo per passo.', ['t1', 't2']));
+      expect((await eventually(() => levelTwo(id), settled(3), 'The pool did not settle.')).map(({ status }) => status)).toEqual(['failed', 'failed', 'failed']);
+
+      // Failed, then failed again after one outcome: exactly one new preparation.
+      await answer(id, await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' }), { type: 'multiple_choice', selectedOptionIds: ['o1'] });
+      expect(stateOf((await eventually(() => levelTwo(id), settled(4), 'The outcome did not prepare level 2.')).at(-1)!)).toEqual({ status: 'failed', pool: false, priority: 'background' });
+      await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' })).rejects.toMatchObject(refusal('exercise_unavailable'));
+      await delay(6_000);
+      expect(await levelTwo(id)).toHaveLength(4);
+
+      // The attempt of an outcome on t2 is running when t2's level 2 is stopped for review (E18): it is admitted to no pool.
+      expect((await eventually(() => levelTwo(id, 't2'), settled(3), 'The pool did not settle.')).map(({ status }) => status)).toEqual(['failed', 'failed', 'failed']);
+      failKeys.delete('t2:2');
+      draftGate = { key: 't2:2', reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+      await answer(id, await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't2' }), { type: 'multiple_choice', selectedOptionIds: ['o1'] });
+      await draftGate.reached.promise;
+      await database.pool.query("INSERT INTO target_reviews (project_id, target_id, target_revision, level, chain, event_id, marked_at) VALUES ($1, 't2', '1', 2, '[]'::jsonb, $2, now())", [id, randomUUID()]);
+      draftGate.release.resolve();
+      const stopped = (await eventually(() => levelTwo(id, 't2'), settled(4), 'The attempt did not end.')).at(-1)!;
+      expect({ ...stateOf(stopped), failure: stopped.failure }).toEqual({ status: 'failed', pool: false, priority: 'background', failure: 'target_under_review' });
+    } finally { failKeys.clear(); draftGate?.release.resolve(); draftGate = null; }
   }, 420_000);
 
   it('gives a side-panel exercise one return turn after its outcome, refuses a new exercise while it runs, and never comments it twice', async () => {
