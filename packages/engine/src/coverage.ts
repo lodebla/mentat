@@ -10,7 +10,10 @@ export type EvidenceOrigin = 'study' | 'review' | 'pretest' | 'test_out';
 
 export interface CoverageInput {
   readonly targets: readonly { readonly id: string; readonly conceptId: string }[];
-  /** The targets the delivered, uninterrupted Tutor entries of the project declared (`targetIds` of explain, ask, artifact). */
+  /**
+   * The targets the delivered, uninterrupted Tutor entries of the project declared (`targetIds`): of an explanation or a block at once, of
+   * a question only once the learner wrote after it in its session (D27, `readCoverage` in packages/db/src/target-coverage.ts).
+   */
   readonly declaredTargetIds: readonly string[];
   readonly evidence: readonly Evidence[];
   readonly validityEvents: readonly EvidenceValidityEvent[];
@@ -38,9 +41,10 @@ export function probeVerifiedConceptIds(
 }
 
 /**
- * TAUGHT: the targets a study exercise may be given on. A target is covered when a delivered Tutor entry declared it, when it has a valid
- * pass of an exercise that is not a pretest question (study, review, test-out), or when its concept was verified by its own passed pretest
- * probe (`probeVerifiedConceptIds`: the learner showed experience of the node). A single pretest evidence is not coverage by itself.
+ * TAUGHT: the targets a study exercise may be given on. A target is covered when a delivered Tutor entry declared it (`declaredTargetIds`),
+ * when it has a valid pass of an exercise that is not a pretest question (study, review, test-out), or when its concept was verified by its
+ * own passed pretest probe (`probeVerifiedConceptIds`: the learner showed experience of the node). A single pretest evidence is not
+ * coverage by itself.
  */
 export function coveredTargetIds(input: CoverageInput): Set<string> {
   const declared = new Set(input.declaredTargetIds);

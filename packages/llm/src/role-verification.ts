@@ -253,8 +253,13 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   },
   {
     id: 'exercise_on_request',
-    // An explicit request of the learner is satisfied in the same turn; the target is covered, so the exercise may start.
-    context: tutorContext({ covered: true, pretestVerified: false }, { learner: 'Mettimi alla prova: voglio un esercizio valutato su questo obiettivo.' }),
+    // An explicit request of the learner is satisfied in the same turn. The target is covered as an instance covers it: the Tutor's
+    // delivered explanation of joins-left, which declared it (targetIds), comes before the request (D27: an explanation covers at once).
+    context: tutorContext({ covered: true, pretestVerified: false },
+      { learner: 'Ciao, iniziamo.' },
+      { explain: 'Una LEFT JOIN restituisce tutte le righe della tabella di sinistra; dove a destra non c’è corrispondenza, le colonne di destra valgono NULL.' },
+      { learner: 'Mettimi alla prova: voglio un esercizio valutato su questo obiettivo.' },
+    ),
     evaluate: ({ action }) => {
       if (action?.action !== 'exercise') return `Ha risposto con ${actionName(action)} invece di exercise.`;
       return action.args.knowledgeTarget === 'joins-left' ? null : 'L’esercizio non è sul target richiesto.';

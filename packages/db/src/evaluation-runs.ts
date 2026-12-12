@@ -9,6 +9,7 @@ import { readCurrentEloState } from './elo-state';
 import { settleAssessmentRunAfterEvaluation } from './assessment-runs';
 import { distributeReentryResiduals, type ReviewPlanSettings } from './review-plan';
 import { readProjectMemoryPolicy } from './memory-policies';
+import { requestPreparationAfterOutcome } from './exercise-administration';
 
 /**
  * Worker side of the evaluation contract. A lease is the possession token of one acquisition of the
@@ -399,6 +400,9 @@ export async function commitEvaluation(
       type: 'exercise_evaluation_completed', now, refs: { exerciseId: lease.exerciseId, workId: lease.workId, evaluationRunId: lease.runId }, data: view });
     await settleAssessmentRunAfterEvaluation(client, lease.exerciseId, now);
     await startExerciseReturnTurn(client, { exerciseId: lease.exerciseId, trigger: { kind: 'outcome' }, now });
+    // D28: the outcome prepares the next exercise of its target, once, even past a failed or held preparation. A pretest answer is a hint
+    // of the run, not an outcome of study.
+    if (!target.pretest) await requestPreparationAfterOutcome(client, { accountId: lease.accountId, projectId: lease.projectId, targetId: target.target_id, now });
     await distributeReentryResiduals(client, { exerciseId: lease.exerciseId, now, settings });
     return { result: { status: 'committed', evidenceId, seq }, commit: true };
   });

@@ -1,3 +1,4 @@
+import { EXERCISE_REQUEST_MESSAGE } from '@mentat/contract';
 import { coveredTargetIds, targetExerciseStates, type EvidenceOrigin, type TargetExerciseState } from '@mentat/engine';
 import type { Pool, PoolClient } from 'pg';
 import { readTestMode } from '../../instance/src/test-mode';
@@ -18,7 +19,9 @@ async function readOrigins(client: Queryable, projectId: string): Promise<Map<st
 
 /**
  * TAUGHT: the facts coverage is read from, and the covered targets of the approved roadmap (`coveredTargetIds`). Under the test switch
- * `MENTAT_TEST_TARGETS_COVERED` (test mode only) every target counts as covered.
+ * `MENTAT_TEST_TARGETS_COVERED` (test mode only) every target counts as covered. D27: a delivered explanation or block declares its targets
+ * at once; a question only once the learner replied to it, i.e. wrote a message after it in its session. An exercise answer is no message
+ * of the conversation, and the composer's exercise request (`EXERCISE_REQUEST_MESSAGE`) asks for an exercise, it answers nothing.
  */
 async function readCoverage(client: Queryable, projectId: string, now: Date) {
   const roadmap = await client.query<{ proposal: { targets: RoadmapTarget[] } }>(`SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId]);
@@ -28,8 +31,10 @@ async function readCoverage(client: Queryable, projectId: string, now: Date) {
   const origins = await readOrigins(client, projectId);
   if (readTestMode().targetsCovered) return { targets, evidence, validityEvents, origins, covered: new Set(targets.map((target) => target.id)) };
   const declared = await client.query<{ target_id: string }>(
-    `SELECT DISTINCT unnest(covered_target_ids) AS target_id FROM tutor_entries
-     WHERE project_id = $1 AND author = 'tutor' AND delivery_status = 'delivered' AND NOT interrupted`, [projectId]);
+    `SELECT DISTINCT unnest(a.covered_target_ids) AS target_id FROM tutor_entries a
+     WHERE a.project_id = $1 AND a.author = 'tutor' AND a.delivery_status = 'delivered' AND NOT a.interrupted
+       AND (a.action <> 'ask' OR EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id = a.session_id AND r.author = 'learner' AND r.seq > a.seq AND r.text IS DISTINCT FROM $2))`,
+    [projectId, EXERCISE_REQUEST_MESSAGE]);
   const covered = coveredTargetIds({ targets, declaredTargetIds: declared.rows.map((row) => row.target_id), evidence, validityEvents, origins,
     pretestVerifiedConceptIds: await readPretestVerifiedConcepts(client, projectId, now), now });
   return { targets, evidence, validityEvents, origins, covered };

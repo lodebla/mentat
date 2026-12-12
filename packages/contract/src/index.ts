@@ -1513,6 +1513,11 @@ export const AttachmentUploadSchema = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 255 }),
   contentBase64: Type.String({ pattern: '^[A-Za-z0-9+/]*={0,2}$' }),
 }, { additionalProperties: false });
+/**
+ * The message the composer's «Chiedi un esercizio» sends (TAUGHT). D27: it asks for an exercise, it answers no question of the Tutor, so
+ * it never turns a question into coverage.
+ */
+export const EXERCISE_REQUEST_MESSAGE = 'Vorrei fare un esercizio.';
 export const SendTutorMessageRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   sessionId: UuidSchema,
