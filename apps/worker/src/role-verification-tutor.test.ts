@@ -49,7 +49,8 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
         targetStates: targetExerciseStates({ targets: TUTOR_SCENARIO_ROADMAP.targets, covered, pretestVerifiedConceptIds: new Set(verified ? [concept.id] : []),
           evidence: verified ? [probeEvidence] : [], validityEvents: [], origins: new Map([[question.exerciseId, 'pretest' as const]]), poolItems: [], lastItemId: null,
           now: new Date('2026-12-10T00:00:00.000Z') }),
-        // The session's Tutor messages as the web turn reads them, the latest first: explanations that declared no target.
+        // The session's Tutor messages as the web turn reads them, the latest first. An explanation's targetIds (exercise_on_request's
+        // declares joins-left, the scenario's coverage) reach no field of the context: `domandeDiFila` counts questions only.
         tutorActions: conversation.entries.filter(({ author }) => author === 'tutor').reverse().map(({ action }) => ({ action: action ?? null, targetIds: [] })),
         attachments: [], returnFact: null, suspendedAt: null, reviewsAtResumption: [], nodeChange: null, reviewReport: null, rephrase: null,
         rephraseDays: 30, rephraseCounts: {}, artifactOutcomes: [], review: null, reviewPrerequisites: undefined,
