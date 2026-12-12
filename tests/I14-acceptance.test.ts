@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, tutorTurnDone, type TestEnvironment } from '../packages/testing/src/index';
 
 type Account = { email: string; password: string; username?: string; cookie: string; client: MentatClient; accountId?: string };
 type Study = { projectId: string; sessionId: string; exerciseIds: string[] };
@@ -115,13 +115,13 @@ const provider = createServer((request, response) => {
         performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
       });
     } else if (tool === 'submit_exercise_draft') {
-      const preparation = JSON.parse(text) as { itemId: string; targetId: string };
-      streamCall(response, input.model, tool, { item: {
-        itemId: preparation.itemId, knowledgeTarget: preparation.targetId, targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
-        level: 1, type: 'multiple_choice', prompt: ITEM_TEXT,
-        options: [{ id: 'o1', text: OPTION_TEXT, correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }],
-        estimatedDurationSeconds: 45, version: 1, status: 'draft',
-      } });
+      // LADDER: the code asks the level (level 1 first, level 2 after a level 1 pass); the item is a closed one at that level.
+      const preparation = JSON.parse(text) as { itemId: string; targetId: string; level?: number };
+      const common = { itemId: preparation.itemId, knowledgeTarget: preparation.targetId, targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
+        prompt: ITEM_TEXT, estimatedDurationSeconds: 45, version: 1, status: 'draft' };
+      streamCall(response, input.model, tool, { item: preparation.level === 2
+        ? { ...common, level: 2, type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: [OPTION_TEXT] }] }
+        : { ...common, level: 1, type: 'multiple_choice', options: [{ id: 'o1', text: OPTION_TEXT, correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }] } });
     } else if (tool === 'submit_exercise_decision') {
       const preparation = JSON.parse(text) as { draft?: object };
       streamCall(response, input.model, tool, { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft });
@@ -181,7 +181,13 @@ async function answerNewExercise(owner: Account, current: Study): Promise<string
   await expect.poll(fresh, { timeout: 60_000 }).toBeTruthy();
   const exerciseId = (await fresh())!;
   current.exerciseIds.push(exerciseId);
-  await owner.client.submitExerciseAnswer(current.projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+  // A pass at level 1, then a wrong completion at level 2: the target stays to be learned, so the Tutor may keep administering exercises
+  // (LADDER: once it is learned at its required level, no new item is served). The Tutor's comment after each outcome is the help that
+  // lets it administer again after errors.
+  const response = (await owner.client.getExercise(current.projectId, exerciseId)).item?.type === 'completion'
+    ? { type: 'completion' as const, answers: [{ spaceId: 's1', value: 'INNER JOIN' }] }
+    : { type: 'multiple_choice' as const, selectedOptionIds: ['o1'] };
+  await owner.client.submitExerciseAnswer(current.projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response } });
   await expect.poll(async () => (await owner.client.getExercise(current.projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
   await owner.client.closeExerciseDifficulty(current.projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
   await expect.poll(async () => (await owner.client.getExercise(current.projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
@@ -209,6 +215,9 @@ async function study(owner: Account, projectId: string, prefix: string, beforeSe
 }
 
 async function another(owner: Account, current: Study, prefix: string, attachments?: { name: string; contentBase64: string }[]): Promise<string> {
+  // TAUGHT: the last outcome started the Tutor's return turn; the learner writes once it has closed, so that the scripted exercise is the
+  // answer to this message and not taken by the return turn.
+  await tutorTurnDone(owner.client, current.projectId);
   tutorScript.push({ target: `${prefix}-t1`, call: exerciseCall(prefix) });
   await owner.client.sendTutorMessage(current.projectId, { commandId: newCommandId(), sessionId: current.sessionId, expectedActivationVersion: 1, text: LEARNER_TEXT, ...(attachments ? { attachments } : {}) });
   return answerNewExercise(owner, current);
@@ -370,7 +379,7 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
       expect(sent()).not.toContain(absent);
     }
     expect(sent()).not.toMatch(FORBIDDEN_KEYS);
-    expect(records().find((record) => record.kind === 'exercise_outcomes' && record.target?.id === 'admin-t1')).toMatchObject({
+    expect(records().find((record) => record.kind === 'exercise_outcomes' && record.target?.id === 'admin-t1' && record.level === 1)).toMatchObject({
       itemPseudonym: expect.any(String), level: 1, band: 'intermediate', type: 'multiple_choice', pass: expect.any(Number), contested: 1,
     });
     for (const comparison of records().filter((record) => record.kind === 'prediction_comparison')) {
