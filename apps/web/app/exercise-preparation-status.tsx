@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { PROVIDER_ROLE_NAMES, type ProjectSnapshot } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
+import { stoppingPreparation } from './preparation-stop';
 
 /** The worker's preparation failure codes, said in words. A held item carries a written explanation, shown as written; a failed one
  * with any other reason carries the provider's own error text, which is replaced by what the learner can do. */
@@ -27,7 +28,7 @@ export function ExercisePreparationStatus({ snapshot, targetId, level, client, o
   const [message, setMessage] = useState('');
   // Study readiness: a pretest probe is prepared for the pretest only.
   const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => !entry.purpose && entry.targetId === targetId && entry.level === level);
-  const latest = preparations.at(-1);
+  const latest = stoppingPreparation(preparations);
   if (!latest) return null;
   const pending = preparations.some((entry) => entry.status === 'pending');
   const unavailable = !pending && (latest.status === 'failed' || latest.status === 'hold');

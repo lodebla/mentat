@@ -190,13 +190,13 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
 
 /**
  * D28: after an evaluated outcome the code wants the next study exercise of its target as the side panel would ask for it now (the same gate,
- * level and selection). When no item is ready at that level and the last preparation of it ended in `hold` or failed (the panel says
- * «Verifica non disponibile»), the outcome requests it once, past that preparation: each outcome is worth one automatic attempt, if the
- * target still needs evidence. The attempt only adds an item to the pool: it is background work (the pool's slot, the stop of a target
- * under review at request and at admission, E18), which a learner asking for that exercise takes over as interactive; an administration
- * conflict of the moment (a review session running) does not concern it. Every other request keeps the rule that failed automatic work
- * is not retried, so a failure of this attempt stays until the next outcome or the learner's «Prepara un nuovo esercizio». Caller holds
- * the project lock (the evaluation's commit). Returns the new preparation, if any.
+ * level and selection). When no item is ready at that level and the last preparation of it ended in `hold` or failed, the outcome
+ * requests it once, past that preparation: each outcome is worth one automatic attempt, if the target still needs evidence. The attempt
+ * only adds an item to the pool: it is background work (the pool's slot, the stop of a target under review at request and at admission,
+ * E18), which a learner asking for that exercise takes over as interactive; an administration conflict of the moment (a review session
+ * running) does not concern it. Automatic work that failed is not retried on its own, so a failure of this attempt asks nothing more until
+ * the next outcome; it never stops a learner's request either, which starts one interactive preparation of its own. Caller holds the
+ * project lock (the evaluation's commit). Returns the new preparation, if any.
  */
 export async function requestPreparationAfterOutcome(client: PoolClient, input: { accountId: string; projectId: string; targetId: string; now: Date }): Promise<string | null> {
   // Most outcomes meet no stopped preparation of their target: the selection is not run for them.

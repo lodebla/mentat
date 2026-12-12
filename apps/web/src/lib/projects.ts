@@ -9,7 +9,7 @@ import type {
   RepositoryReference,
   RepositoryUpdateState,
 } from '@mentat/contract';
-import { abandonedTrial, buildExerciseView, calculateProjectLearning, readConversation, readCoveredTargetIds, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readStudyLevels, readTestOutView, type DatabaseConnection } from '@mentat/db';
+import { abandonedTrial, automaticPreparation, buildExerciseView, calculateProjectLearning, readConversation, readCoveredTargetIds, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readStudyLevels, readTestOutView, type DatabaseConnection } from '@mentat/db';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { instanceClock } from '../../../../packages/instance/src/clock';
 import { PRIVATE_SOURCE_CONTENT_NOTICE } from '../../../../packages/instance/src/telemetry';
@@ -234,7 +234,7 @@ export async function readProjectSnapshot(
                 'workId', ep.work_id, 'targetId', ep.target_id, 'targetRevision', ep.target_revision,
                 'level', ep.level, 'status', ep.status, 'itemId', ep.item_id, 'failure', ep.failure
               ) || jsonb_strip_nulls(jsonb_build_object('replacesItemId', ep.replaces_item_id, 'retryOfWorkId', ep.retry_of_work_id,
-                'purpose', CASE WHEN ep.purpose = 'pretest_probe' THEN ep.purpose END))
+                'purpose', CASE WHEN ep.purpose = 'pretest_probe' THEN ep.purpose END, 'automatic', CASE WHEN ${automaticPreparation('ep')} THEN true END))
               || COALESCE((SELECT jsonb_build_object('retirement', jsonb_build_object(
                 'reason', r.reason, 'note', r.note, 'retiredAt', r.retired_at, 'newRevision', r.new_revision,
                 'evidenceIds', COALESCE((SELECT jsonb_agg(ev.id ORDER BY ev.created_at, ev.id) FROM exercise_evidences ev JOIN exercise_administrations ad ON ad.id = ev.exercise_id

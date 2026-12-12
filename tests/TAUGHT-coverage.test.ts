@@ -4,7 +4,9 @@
 // (`verified_l2`); a pretest answer alone is not. The learner's claim to know it already opens the gate: the panel's «Lo so già», or the
 // learner's own words the Tutor quotes. Pretest and test-out are not gated. Every exercise of the active study session has one return turn
 // of the Tutor after its outcome, whatever started it; an old side-panel outcome (from before every exercise had one) gets none on resume.
-// D28: an outcome prepares the next exercise of its target once, as background work, even past a failed or held preparation; nothing else retries it.
+// D28: an outcome prepares the next exercise of its target once, as background work, even past a failed or held preparation; no automatic
+// work retries it. Automatic work that failed or was held never stops a learner's request: it starts one interactive preparation, and only
+// that one, failed or held, stops the next request (the panel says «Verifica non disponibile» only then).
 // Seam: public API with real Postgres, web and worker, a controlled HTTP provider; coverage read from the facts (`coverage: 'recorded'`).
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -15,6 +17,7 @@ import { administerExercise, createDatabase, readCoveredTargetIds, startExercise
 import { EXERCISE_REQUEST_MESSAGE } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, tutorRequestContext, type TestEnvironment } from '../packages/testing/src/index';
+import { stoppingPreparation } from '../apps/web/app/preparation-stop';
 
 let environment: TestEnvironment;
 let database: DatabaseConnection;
@@ -378,6 +381,24 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
      WHERE p.project_id = $1 AND p.target_id = $2 AND p.level = 2 ORDER BY w.accepted_seq, w.accepted_at`, [id, targetId])).rows;
   const settled = (count: number) => (rows: { status: string }[]) => rows.length === count && rows.every(({ status }) => status !== 'pending');
   const stateOf = ({ status, pool, priority }: { status: string; pool: boolean; priority: string }) => ({ status, pool, priority });
+  /** The preparation the side panel reads for t1 at level 2: «Verifica non disponibile» only when it ended in `hold` or failed. */
+  const panelStop = async (id: string) => stoppingPreparation(((await client.getProject(id)).exercisePreparations ?? []).filter(({ targetId, level }) => targetId === 't1' && level === 2));
+
+  /**
+   * After automatic work only failed or was held: the panel offers the normal start, and the learner's request starts exactly one
+   * interactive preparation; that one, stopped too, stops the next request, and nothing asks again by itself.
+   */
+  async function learnerRequestPastAutomaticStop(id: string, rows: number, stopped: 'hold' | 'failed'): Promise<void> {
+    expect(await panelStop(id)).toBeUndefined();
+    expect((await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' })).status).toBe('accepted');
+    expect(stateOf((await eventually(() => levelTwo(id), settled(rows + 1), 'The learner\'s request did not prepare level 2.')).at(-1)!))
+      .toEqual({ status: stopped, pool: false, priority: 'interactive' });
+    expect(await panelStop(id)).toMatchObject({ status: stopped });
+    expect((await panelStop(id))?.automatic).toBeUndefined();
+    await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' })).rejects.toMatchObject(refusal('exercise_unavailable'));
+    await delay(6_000);
+    expect(await levelTwo(id)).toHaveLength(rows + 1);
+  }
 
   it('after an outcome prepares the next level once past a held preparation, of the pool or of the learner; that attempt, held too, waits for the next outcome', async () => {
     holdKeys.add('t1:2');
@@ -392,23 +413,22 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
       // No learner command asked for it: the history publishes no cause for its end.
       const ended = (await client.getProjectEventHistory(id, undefined, 100)).events.filter(({ type }) => type === 'exercise_preparation_completed');
       expect(ended.at(-1)).not.toHaveProperty('causedBy');
-      // Two failures in a row after one outcome, one new preparation: neither the side panel nor the pool's reconciliation asks again.
-      await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' })).rejects.toMatchObject(refusal('exercise_unavailable'));
-      await delay(6_000);
-      expect(await levelTwo(id)).toHaveLength(4);
+      // Two automatic failures in a row after one outcome, one new preparation: the pool's reconciliation does not ask again; the
+      // learner's request starts one interactive preparation, held too, and nothing more follows.
+      await learnerRequestPastAutomaticStop(id, 4, 'hold');
 
       // The learner's «Prepara un nuovo esercizio» readies one. While it is answered, a second explicit request is held: failed work the
       // learner asked for is not retried by any request either, but the outcome of that exercise is worth a new attempt of its own.
       holdKeys.delete('t1:2');
       await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 2 });
-      await eventually(() => levelTwo(id), settled(5), 'The explicit preparation did not end.');
+      await eventually(() => levelTwo(id), settled(6), 'The explicit preparation did not end.');
       const second = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' });
       holdKeys.add('t1:2');
       await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 2 });
-      await eventually(() => levelTwo(id), settled(6), 'The explicit preparation did not end.');
+      await eventually(() => levelTwo(id), settled(7), 'The explicit preparation did not end.');
       await answer(id, second, { type: 'completion', answers: [{ spaceId: 's1', value: 'INNER JOIN' }] });
-      const after = await eventually(() => levelTwo(id), settled(7), 'The second outcome did not prepare level 2.');
-      expect(after.slice(4).map(({ status }) => status)).toEqual(['admitted', 'hold', 'hold']);
+      const after = await eventually(() => levelTwo(id), settled(8), 'The second outcome did not prepare level 2.');
+      expect(after.slice(5).map(({ status }) => status)).toEqual(['admitted', 'hold', 'hold']);
       expect(after.at(-1)!.priority).toBe('background');
     } finally { holdKeys.delete('t1:2'); }
   }, 420_000);
@@ -420,12 +440,11 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
       const { id } = await study('Due guasti di fila', explainAction('Le join, passo per passo.', ['t1', 't2']));
       expect((await eventually(() => levelTwo(id), settled(3), 'The pool did not settle.')).map(({ status }) => status)).toEqual(['failed', 'failed', 'failed']);
 
-      // Failed, then failed again after one outcome: exactly one new preparation.
+      // Failed, then failed again after one outcome: exactly one new preparation. The learner's request starts one interactive
+      // preparation, which fails too: it stops the next request, and no automatic attempt follows.
       await answer(id, await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' }), { type: 'multiple_choice', selectedOptionIds: ['o1'] });
       expect(stateOf((await eventually(() => levelTwo(id), settled(4), 'The outcome did not prepare level 2.')).at(-1)!)).toEqual({ status: 'failed', pool: false, priority: 'background' });
-      await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' })).rejects.toMatchObject(refusal('exercise_unavailable'));
-      await delay(6_000);
-      expect(await levelTwo(id)).toHaveLength(4);
+      await learnerRequestPastAutomaticStop(id, 4, 'failed');
 
       // The attempt of an outcome on t2 is running when t2's level 2 is stopped for review (E18): it is admitted to no pool.
       expect((await eventually(() => levelTwo(id, 't2'), settled(3), 'The pool did not settle.')).map(({ status }) => status)).toEqual(['failed', 'failed', 'failed']);

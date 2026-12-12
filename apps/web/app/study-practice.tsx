@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { ExercisePreparationStatus } from './exercise-preparation-status';
+import { stoppingPreparation } from './preparation-stop';
 import { Badge } from './ui';
 import { Icon } from './icons';
 
@@ -44,7 +45,7 @@ export function practiceTargets(snapshot: ProjectSnapshot, conceptId: string | u
     // A pretest probe is prepared for the pretest only: it neither readies nor holds a study exercise.
     const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => !entry.purpose && entry.targetId === target.id && entry.targetRevision === target.revision && entry.level === level);
     const ready = preparations.find((entry) => entry.status === 'admitted' && entry.itemId !== null && !entry.retirement && !seen.has(entry.itemId));
-    const latest = preparations.at(-1);
+    const latest = stoppingPreparation(preparations);
     const state = ready ? 'ready' : preparations.some((entry) => entry.status === 'pending') ? 'preparing'
       : latest && (latest.status === 'failed' || latest.status === 'hold') ? 'unavailable' : 'none';
     const lastOutcome = outcomes.get(target.id)?.outcome;

@@ -30,18 +30,26 @@ export async function isTargetUnderReview(client: Pool | PoolClient, key: { proj
 interface PreparationKey { projectId: string; targetId: string; targetRevision: string; level: number; probe?: { runId: string } }
 
 /**
+ * SQL (over the preparation alias): automatic study work, which no learner's request started or took over (a pool refill, a missing band,
+ * the attempt after an outcome). A request takes a pending one over as interactive; a replacement is the one a retirement asked for.
+ */
+export const automaticPreparation = (alias: string) => `(${alias}.purpose = 'study' AND ${alias}.priority = 'background' AND ${alias}.replaces_item_id IS NULL)`;
+
+/**
  * The last preparation of a combination of the same purpose, by the order the requests use: a pending one first, then the most recent.
  * For a probe, a finished preparation of an earlier run does not count. `withoutPendingReplacements` leaves out the pending replacements,
- * which the worker refuses on a key under review whatever their priority (E18).
+ * which the worker refuses on a key under review whatever their priority (E18). For an interactive request only what a learner's request
+ * started counts once it ended (not the pool's items, and no automatic work that failed or was held: that never stops a learner).
  */
 async function lastPreparation(client: Pool | PoolClient, key: PreparationKey, band: string | null, interactive: boolean, withoutPendingReplacements = false): Promise<{ rows: { work_id: string; status: string }[] }> {
-  return client.query<{ work_id: string; status: string }>(`SELECT p.work_id, p.status FROM exercise_preparations p JOIN work_items w ON w.id=p.work_id WHERE p.project_id=$1 AND p.target_id=$2 AND p.target_revision=$3 AND p.level=$4 AND ($5::text IS NULL OR p.difficulty_band=$5 OR p.difficulty_band IS NULL) AND (NOT $6::boolean OR p.status='pending' OR p.unlock_ordinal IS NULL OR p.replaces_item_id IS NOT NULL) AND (NOT $7::boolean OR p.replaces_item_id IS NULL OR p.status<>'pending') AND p.purpose=$8 AND ($9::text IS NULL OR p.status='pending' OR p.administration_request->>'assessmentRunId' = $9) ORDER BY (p.status='pending') DESC, w.accepted_seq DESC, w.accepted_at DESC LIMIT 1`, [key.projectId, key.targetId, key.targetRevision, key.level, band, interactive, withoutPendingReplacements, key.probe ? 'pretest_probe' : 'study', key.probe?.runId ?? null]);
+  return client.query<{ work_id: string; status: string }>(`SELECT p.work_id, p.status FROM exercise_preparations p JOIN work_items w ON w.id=p.work_id WHERE p.project_id=$1 AND p.target_id=$2 AND p.target_revision=$3 AND p.level=$4 AND ($5::text IS NULL OR p.difficulty_band=$5 OR p.difficulty_band IS NULL) AND (NOT $6::boolean OR p.status='pending' OR ((p.unlock_ordinal IS NULL OR p.replaces_item_id IS NOT NULL) AND NOT (p.status IN ('hold', 'failed') AND ${automaticPreparation('p')}))) AND (NOT $7::boolean OR p.replaces_item_id IS NULL OR p.status<>'pending') AND p.purpose=$8 AND ($9::text IS NULL OR p.status='pending' OR p.administration_request->>'assessmentRunId' = $9) ORDER BY (p.status='pending') DESC, w.accepted_seq DESC, w.accepted_at DESC LIMIT 1`, [key.projectId, key.targetId, key.targetRevision, key.level, band, interactive, withoutPendingReplacements, key.probe ? 'pretest_probe' : 'study', key.probe?.runId ?? null]);
 }
 
 /**
- * The preparations a request cannot queue: the last one ended in `hold` or failed (only the learner's explicit action repeats it). On a key
- * under review (E18) no background preparation starts for any band: the selection must say so, not declare one queued. An interactive
- * request decides as `requestExercisePreparation`: on a key under review a pending replacement does not count.
+ * The preparations a request cannot queue: the last one ended in `hold` or failed (only the learner's explicit action repeats it). For a
+ * learner's (interactive) request only a preparation that a learner's request started stops it; automatic work that failed never does. On
+ * a key under review (E18) no background preparation starts for any band: the selection must say so, not declare one queued. An
+ * interactive request decides as `requestExercisePreparation`: on a key under review a pending replacement does not count.
  */
 export async function blockedPreparations(client: Pool | PoolClient, key: PreparationKey): Promise<{ interactive: boolean; bands: ExerciseDifficultyBand[] }> {
   const blocked = (rows: { status: string }[]) => rows[0] !== undefined && (rows[0].status === 'hold' || rows[0].status === 'failed');
@@ -69,8 +77,10 @@ export async function requestExercisePreparation(client: PoolClient, input: Prep
     const existing = await client.query('SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND target_id=$2 AND target_revision=$3 AND level=$4 AND unlock_ordinal=$5', [input.projectId, input.target.id, input.target.revision, input.level, input.unlockOrdinal]);
     if (existing.rowCount) return null;
   } else {
-    // A failed or held pool preparation never blocks an interactive request: only a failed request stops automatic retries. A failed
-    // replacement is such a request even when it took the pool slot of the retired item: only «Riprova generazione» repeats it.
+    // Only a failed or held preparation that a learner's request started (an interactive request, or the replacement a retirement asked
+    // for) stops the next interactive request; automatic work that failed or was held (a pool refill, a missing band, the attempt after an
+    // outcome) never does, and is never repeated on its own: a background request still stops at it. A failed replacement is a request
+    // even when it took the pool slot of the retired item: only «Riprova generazione» repeats it.
     // On a key under review the worker refuses a pending replacement whatever its priority (E18): a waiting learner does not join it, the
     // request gets (or reuses) a preparation of its own, and a dry run answers the same way.
     const key = { projectId: input.projectId, targetId: input.target.id, targetRevision: input.target.revision, level: input.level, ...(input.probe ? { probe: input.probe } : {}) };

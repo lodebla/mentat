@@ -970,6 +970,11 @@ export const ExercisePreparationViewSchema = Type.Object({
   retirement: Type.Optional(ExerciseItemRetirementViewSchema),
   /** Present when this preparation is a pretest probe: only the pretest serves it, and no study readiness counts it. */
   purpose: Type.Optional(Type.Literal('pretest_probe')),
+  /**
+   * Present when automatic work started this preparation and no learner's request took it over (a pool refill, a missing band, the attempt
+   * after an outcome): its failure or hold never stops a learner's request, which starts a preparation of its own.
+   */
+  automatic: Type.Optional(Type.Literal(true)),
 }, { additionalProperties: false });
 export const ExercisePreparationRequestedSchema = Type.Object({
   workId: UuidSchema,
