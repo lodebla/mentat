@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { getCurrentProviderDisclosure } from './provider-disclosures';
-import { abandonedTrial } from './abandoned-trial';
+import { concludedRunTrial } from './abandoned-trial';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import { accountNow } from './test-qa';
@@ -265,11 +265,12 @@ export async function readConversationPage(pool: Pool, input: { accountId: strin
 
 /**
  * An exercise started by the Tutor is open or still being prepared: no ordinary Tutor turn may start until its outcome or failure. A
- * sessionless trial (pretest, test-out) left unanswered by its concluded run (`abandonedTrial`) holds nothing.
+ * sessionless trial (pretest, test-out) holds the Tutor only while its run runs (`concludedRunTrial`): once the run is concluded, neither
+ * an unanswered question nor an answer still waiting for its difficulty or its evaluation does.
  */
 export async function exerciseInFlight(client: Queryable, projectId: string, sessionId: string): Promise<boolean> {
   const result = await client.query<{ open: boolean }>(
-    `SELECT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR session_id IS NULL) AND NOT ${abandonedTrial('exercise_administrations')}
+    `SELECT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')}))
        AND evaluation_status IN ('awaiting_answer','pending'))
      OR EXISTS (SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND status='pending'
        AND administration_request->>'sessionId'=$2::text AND administration_request->>'tutorTurnId' IS NOT NULL) AS open`, [projectId, sessionId]);
@@ -380,7 +381,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       sessionId = opened.sessionId;
     }
     const exercise = await scope.client.query<{ id: string }>(
-      `SELECT id FROM exercise_administrations WHERE project_id = $1 AND (session_id = $2 OR session_id IS NULL) AND NOT ${abandonedTrial('exercise_administrations')}
+      `SELECT id FROM exercise_administrations WHERE project_id = $1 AND (session_id = $2 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')}))
        AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC LIMIT 1`, [projectId, sessionId],
     );
     if (exercise.rows[0]) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: exercise.rows[0].id, message: 'The tutor cannot provide help during an exercise.' };
@@ -522,7 +523,7 @@ export async function deliverQueuedTutorMessages(client: PoolClient, sessionId: 
      WHERE s.id=$1 AND s.status='active'
        AND NOT EXISTS (SELECT 1 FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running'))
        AND NOT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=s.project_id
-         AND (session_id=$1 OR session_id IS NULL) AND NOT ${abandonedTrial('exercise_administrations')} AND evaluation_status IN ('awaiting_answer','pending'))
+         AND (session_id=$1 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')})) AND evaluation_status IN ('awaiting_answer','pending'))
        AND NOT EXISTS (SELECT 1 FROM exercise_preparations WHERE project_id=s.project_id AND status='pending'
          AND administration_request->>'sessionId'=$1::text AND administration_request->>'tutorTurnId' IS NOT NULL)
        AND EXISTS (SELECT 1 FROM tutor_entries WHERE session_id=$1 AND delivery_status='queued')`, [sessionId]);
@@ -607,7 +608,7 @@ export async function startDeferredExerciseReturn(client: PoolClient, sessionId:
      WHERE d.session_id=$1
        AND NOT EXISTS (SELECT 1 FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running'))
        AND NOT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=s.project_id
-         AND (session_id=$1 OR session_id IS NULL) AND NOT ${abandonedTrial('exercise_administrations')} AND evaluation_status IN ('awaiting_answer','pending'))
+         AND (session_id=$1 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')})) AND evaluation_status IN ('awaiting_answer','pending'))
      ORDER BY d.created_at, d.trigger_key LIMIT 1`, [sessionId]);
   const next = due.rows[0];
   if (!next) return null;
@@ -635,7 +636,7 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
   const disclosure = await getCurrentProviderDisclosure(client, 'tutor', true);
   if (!disclosure) return null;
   const open = await client.query(
-    `SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR session_id IS NULL) AND NOT ${abandonedTrial('exercise_administrations')}
+    `SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')}))
        AND (evaluation_status IN ('awaiting_answer','pending') OR (evaluation_status='evaluated' AND difficulty_status='pending'))`, [projectId, sessionId]);
   if (open.rowCount || await exerciseInFlight(client, projectId, sessionId)) return null;
   // T21: a review resumes in the same conversation with its separator, without an opening of the Tutor (the code leads its rhythm,

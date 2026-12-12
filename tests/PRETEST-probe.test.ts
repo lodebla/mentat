@@ -4,7 +4,7 @@
 // and the administrations are the real ones.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { administerExercise, calculateProjectLearning, choosePretest, contestEvaluation, createDatabase, exerciseInFlight, projectCandidates, readCoveredTargetIds, readPretestView, readProgressReading, readTesterPoolDiagnostics, reserveQualityReport, retireContestedItem, retireExerciseItem, settleAssessmentRunAfterPreparation, stopPretest, submitExerciseAnswer, type DatabaseConnection } from '../packages/db/src/index';
+import { activateLearningSession, administerExercise, calculateProjectLearning, choosePretest, contestEvaluation, createDatabase, exerciseInFlight, projectCandidates, readCoveredTargetIds, readPretestView, readProgressReading, readTesterPoolDiagnostics, reserveQualityReport, retireContestedItem, retireExerciseItem, sendTutorMessage, settleAssessmentRunAfterPreparation, stopPretest, submitExerciseAnswer, type DatabaseConnection } from '../packages/db/src/index';
 import { readProjectSnapshot } from '../apps/web/src/lib/projects';
 import { readPretestVerifiedConcepts } from '../packages/db/src/learning-progress';
 import { applyMigrations, MIGRATION_ADVISORY_LOCK } from '../packages/db/src/migrations';
@@ -422,6 +422,27 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     expect(reading.measures.find(({ id }) => id === 'reconfirmations')).toMatchObject({ value: 0 });
     // The raw answers are still there.
     expect((await database.pool.query("SELECT 1 FROM exercise_evidences WHERE project_id = $1 AND target_id IN ('b-1', 'j-1')", [learner.projectId])).rowCount).toBe(2);
+  });
+
+  it('stopped at «Quanto ti è sembrato difficile?»: the answered question holds no Tutor message in a study node, and stays in the panel to complete', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    const open = await question(learner);
+    // Answered; the difficulty is still to choose, so the evaluation waits for it.
+    expect((await submitExerciseAnswer(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), exerciseId: open.exerciseId,
+      answer: { kind: 'answer', response: { type: 'open_short', text: 'Una risposta.' } }, validateAnswer: () => null, now: tick() })).kind).toBe('accepted');
+    expect((await database.pool.query('SELECT evaluation_status, difficulty_status FROM exercise_administrations WHERE id = $1', [open.exerciseId])).rows).toEqual([{ evaluation_status: 'pending', difficulty_status: 'pending' }]);
+    expect((await stopPretest(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), now: tick() })).kind).toBe('completed');
+    const activated = await activateLearningSession(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'basi', now: tick() });
+    if (activated.kind !== 'completed') throw new Error(activated.kind);
+    const sessionId = (activated.receipt.refs as { sessionId: string }).sessionId;
+    const sent = await sendTutorMessage(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Spiegami gli ordinamenti.', now: tick() });
+    expect(sent).not.toMatchObject({ kind: 'conflict', conflictType: 'exercise_answer_required' });
+    expect(await exerciseInFlight(database.pool, learner.projectId, sessionId)).toBe(false);
+    // The answer is no abandoned question: the snapshot keeps it, so the node's panel shows it with its difficulty to choose.
+    const snapshot = await readProjectSnapshot({ pool: database.pool }, learner.accountId, learner.projectId);
+    expect(snapshot!.exercises!.map(({ exerciseId }) => exerciseId)).toContain(open.exerciseId);
   });
 
   it('a question left open by «Interrompi» holds nothing: the target can be verified, the plan and the panel ignore it, it takes no answer', async () => {
