@@ -490,8 +490,7 @@ describe('E17: archiving an attachment retires and replaces the items citing it,
 
     // FIXE17 finding 1: the next message is answered without the passage the Tutor had cited or the excerpt of the recent evidence.
     const next = tutorRequests.length;
-    // Since the exercise, three ordinary explains in a row (its return turn, «Mostrami la nota», the retry): a fourth is refused by the
-    // explain limit, so the Tutor answers with a question.
+    // The Tutor answers with a question.
     scripts.push([{ name: 'ask', args: { conceptId: 'replica', intent: 'Verificare', presentation: { message: 'Che cosa ricordi del ritardo?' }, response: { kind: 'free_text' } } }]);
     await say(projectId, sessionId, 1, 'Andiamo avanti');
     const later = tutorRequests.slice(next);

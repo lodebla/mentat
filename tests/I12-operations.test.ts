@@ -151,7 +151,7 @@ describe('I12: operations diagnostics, access and history before I12', () => {
     // A turn closed by the correction limit, after a frequency refusal that was never executed.
     const refusedTurn = await turn(60);
     await tutorAttempt(refusedTurn, 1, 60, { attemptClass: 'rejected', unavailability: 'provider_busy', status: 429 });
-    for (const number of [2, 3, 4]) await tutorAttempt(refusedTurn, number, 60, { attemptClass: 'received', validation: 'refused', rejection: 'explain_limit' });
+    for (const number of [2, 3, 4]) await tutorAttempt(refusedTurn, number, 60, { attemptClass: 'received', validation: 'refused', rejection: 'next_without_request' });
     const stoppedTurn = await turn(100, true);
     await tutorAttempt(stoppedTurn, 1, 100, { attemptClass: 'failed', cause: 'stopped', stopReason: 'cancelled' });
 
@@ -201,7 +201,7 @@ describe('I12: operations diagnostics, access and history before I12', () => {
     expect(job(silentTurn)).toMatchObject([{ type: 'tutor_turn', attempt: 2, outcome: 'failed', interruptionReason: 'silence' }]);
     expect(job(cancelledTurn)).toMatchObject([{ attempt: 1, interruptionReason: 'cancelled' }]);
     expect(job(legacyTurn)).toMatchObject([{ attempt: 1, interruptionReason: 'stopped' }]);
-    expect(job(refusedTurn)).toMatchObject([{ attempt: 3, interruptionReason: 'explain_limit' }]);
+    expect(job(refusedTurn)).toMatchObject([{ attempt: 3, interruptionReason: 'next_without_request' }]);
     expect(job(stoppedTurn)).toMatchObject([{ interruptionReason: 'stopped_by_learner' }]);
     // Most recent first: the second execution, which sent two invocations (the refused one was never executed), then the first, which sent one.
     expect(job(roadmapWork)).toMatchObject([

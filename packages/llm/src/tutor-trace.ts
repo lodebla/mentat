@@ -52,10 +52,10 @@ function shape(value: unknown): string {
  * sections and their size), never its contents. The context carries the conversation, reads of the repository, earlier answers and, after
  * an answer, its criteria: none of them belongs to a technical log.
  */
-export function describeTutorPrompt(input: { modelConfigId: string; mode: string; consecutiveExplains: number; internalReads: number; context: unknown }): string {
+export function describeTutorPrompt(input: { modelConfigId: string; mode: string; internalReads: number; context: unknown }): string {
   const sections = input.context && typeof input.context === 'object' ? Object.entries(input.context) : [];
   return [
-    `Istruzioni di sistema del Tutor della configurazione ${input.modelConfigId}; modalità ${input.mode}, spiegazioni di fila ${input.consecutiveExplains}, letture interne ${input.internalReads}.`,
+    `Istruzioni di sistema del Tutor della configurazione ${input.modelConfigId}; modalità ${input.mode}, letture interne ${input.internalReads}.`,
     `Contesto inviato fra i delimitatori dei dati non attendibili (solo la forma): ${sections.map(([name, value]) => `${name} (${shape(value)})`).join('; ') || 'vuoto'}.`,
   ].join('\n');
 }

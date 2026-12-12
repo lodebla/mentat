@@ -376,7 +376,6 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
       },
       context: scenario.context,
       conceptId: TUTOR_SCENARIO_NODE.concept.id,
-      consecutiveExplains: scenario.consecutiveExplains,
       hasRepository: scenario.repository !== undefined,
       registry,
       internalTools,

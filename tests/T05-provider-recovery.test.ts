@@ -198,7 +198,7 @@ describe('T05 provider recovery through the public API', () => {
     expect(requests.slice(first)).toHaveLength(4);
   }, 120_000);
 
-  it('does not treat interrupted text as confirmed context or reset the consecutive explanation limit', async () => {
+  it('does not treat interrupted text as confirmed context or as one of the Tutor actions', async () => {
     const focus = await study('Confirmed explanations survive interruption');
     const explain: Call = { name: 'explain', args: { conceptId: 'node-a', intent: 'Spiegare', presentation: { message: 'Spiegazione confermata' } } };
     for (let index = 0; index < 2; index++) {
@@ -221,13 +221,11 @@ describe('T05 provider recovery through the public API', () => {
       replies.push({ calls: [explain] });
       const first = requests.length;
       await client.retryTutor(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1 });
-      await settled(focus.projectId);
-      expect(requests[first]).not.toContain('La replica parziale');
-      replies.push({ calls: [explain] }, {});
-      await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'E poi?' });
       const conversation = await settled(focus.projectId);
-      expect(conversation.entries.filter((entry) => entry.action === 'explain')).toHaveLength(3);
-      expect(conversation.entries.at(-1)).toMatchObject({ action: 'ask' });
+      expect(requests[first]).not.toContain('La replica parziale');
+      // The interrupted text stays as an interrupted entry, never an action: the explanations are the two confirmed ones and the retried one.
+      expect(conversation.entries.filter((entry) => entry.action === 'explain').map((entry) => entry.text)).toEqual(['Spiegazione confermata', 'Spiegazione confermata', 'Spiegazione confermata']);
+      expect(conversation.entries.filter((entry) => entry.text === 'La replica parziale')).toEqual([expect.objectContaining({ interrupted: true })]);
     } finally { release.resolve(); }
   }, 120_000);
 

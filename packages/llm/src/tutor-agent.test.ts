@@ -49,7 +49,7 @@ function run() {
   return runTutorAgent({
     session: createPiModelSession({ configuration, endpoint }),
     context: { node: { concept: { id: 'joins' }, targets: [{ id: 'joins-left', conceptId: 'joins' }] } },
-    conceptId: 'joins', consecutiveExplains: 0, readNode: async () => null, silenceTimeoutMs: 5_000,
+    conceptId: 'joins', readNode: async () => null, silenceTimeoutMs: 5_000,
   });
 }
 

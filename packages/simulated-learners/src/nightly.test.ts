@@ -17,7 +17,7 @@ describe('I23 nightly configuration of the simulated learners', () => {
   it('starts only when enabled and fully configured, with every scenario by default', () => {
     const configuration = nightlyConfiguration(configured);
     expect(configuration).toMatchObject({ ok: true, input: { baseUrl: 'https://qa.example.test', learnerModel: { endpoint: 'https://llm.example.test/v1', model: 'learner-model' } } });
-    expect(configuration.ok && configuration.input.scenarios).toEqual(['help_during_exercise', 'clarification_explain_only', 'explain_streak', 'repeatable_clarifications', 'next_by_code']);
+    expect(configuration.ok && configuration.input.scenarios).toEqual(['help_during_exercise', 'clarification_explain_only', 'repeatable_clarifications', 'next_by_code']);
   });
 
   it('does not start without the activation or with a missing value', () => {

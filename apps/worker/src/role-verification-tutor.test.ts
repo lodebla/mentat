@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { HISTORY_TOOL_TEXTS } from '@mentat/db';
-import { targetExerciseStates } from '@mentat/engine';
-import { TUTOR_SCENARIO_NODE, TUTOR_SCENARIO_ROADMAP, TUTOR_SCENARIOS } from '@mentat/llm';
-import { tutorContextEntries, tutorConversationContext, tutorNode, tutorTurnContext } from '../../web/src/lib/tutor-context';
+import { targetExerciseStates, type Evidence, type LearningResult, type PretestOrientation } from '@mentat/engine';
+import { TUTOR_SCENARIO_NODES, TUTOR_SCENARIO_PRETEST_EVIDENCE, TUTOR_SCENARIO_PRETEST_QUESTION, TUTOR_SCENARIO_ROADMAP, TUTOR_SCENARIO_VERIFIED_NODE, TUTOR_SCENARIOS } from '@mentat/llm';
+import { NODE_UNAVAILABLE, tutorContextEntries, tutorConversationContext, tutorNode, tutorTurnContext, type NodeEvidenceRow } from '../../web/src/lib/tutor-context';
 import { tutorScenarioTools } from './tutor-scenario-tools';
 
 // The Tutor scenarios judge the model on what the web turn gives it (`apps/web/src/lib/tutor-conversation.ts`): the context its builders
@@ -11,19 +11,47 @@ import { tutorScenarioTools } from './tutor-scenario-tools';
 // no history tools: the model took the target id as `conceptId` in 7 of 15 runs, which no turn of the instance had ever done.
 
 const concept = TUTOR_SCENARIO_ROADMAP.concepts[0]!;
-type ScenarioContext = { goal: unknown; exercises: { targetId: string; covered: boolean }[]; conversation: Record<string, unknown> & { entries: { author: string; action?: string }[] } };
+type ScenarioContext = {
+  goal: unknown; exercises: { targetId: string; covered: boolean }[];
+  conversation: Record<string, unknown> & { entries: { author: string; action?: string }[] };
+};
+// The projections the map reads of a roadmap where nothing is learned yet: the root node available, the node that needs it blocked.
+const learning = { projections: { concepts: [], availability: [{ conceptId: 'joins', availability: 'available' }, { conceptId: 'aggregazioni', availability: 'locked' }] } } as unknown as LearningResult;
+// A pretest whose question on «joins» was answered right: its own probe passed, so the node is verified (`probeVerifiedConceptIds`). One
+// fact, read three ways as the web turn reads it: the orientation, the evidence of the exercise states and the node's evidence row.
+const question = TUTOR_SCENARIO_PRETEST_QUESTION;
+const probe = TUTOR_SCENARIO_PRETEST_EVIDENCE;
+const verifiedJoins: PretestOrientation = { id: 'pretest-joins', conceptId: 'joins', origin: 'direct', status: 'verified_l2', roadmapVersion: '1',
+  targetRevisions: [{ targetId: 'joins-left', revision: '1' }], supportEvidenceIds: [probe.evidenceId], supportOrientationIds: [],
+  supportResponses: [{ evidenceId: probe.evidenceId, targetId: 'joins-left', targetRevision: '1', response: 'correct', verdict: 'pass',
+    occurredAt: question.answeredAt, administrationId: question.exerciseId, source: 'pretest' }], occurredAt: question.answeredAt };
+const probeEvidence: Evidence = { id: probe.evidenceId, administrationId: question.exerciseId, poolItemId: question.item.itemId, poolItemVersion: '1',
+  targetId: 'joins-left', targetRevision: '1', snapshotId: null, level: 2, administrationType: 'pretest', response: 'correct', verdict: 'pass',
+  answeredAt: question.answeredAt, recordedAt: question.answeredAt, sequence: 1, afterClarification: false, perceivedDifficulty: null,
+  reviewerVersion: probe.reviewerVersion, engineVersion: probe.engineVersion, policyVersion: 'scenario-policy' };
+const probeRow: NodeEvidenceRow = { id: probe.evidenceId, target_id: 'joins-left', outcome: 'pass', answered_at: new Date(question.answeredAt), item: question.item,
+  answer: question.answer, criteria: question.criteria, detail: question.detail, reviewer_version: probe.reviewerVersion, engine_version: probe.engineVersion, closed_scorer_version: null };
 
 describe('Tutor scenarios: what the web turn gives the Tutor', () => {
   it('reads the node and the context the web turn builds, byte for byte', () => {
-    const node = tutorNode({ roadmap: TUTOR_SCENARIO_ROADMAP, concept, learning: null, evidence: [], inactive: new Map() });
-    expect(node).toEqual(TUTOR_SCENARIO_NODE);
+    const nodes = TUTOR_SCENARIO_ROADMAP.concepts.map((item) => tutorNode({ roadmap: TUTOR_SCENARIO_ROADMAP, concept: item, learning: null, evidence: [], inactive: new Map() }));
+    expect(nodes).toEqual(TUTOR_SCENARIO_NODES);
+    expect(tutorNode({ roadmap: TUTOR_SCENARIO_ROADMAP, concept, learning: null, evidence: [probeRow], inactive: new Map() })).toEqual(TUTOR_SCENARIO_VERIFIED_NODE);
     for (const scenario of TUTOR_SCENARIOS) {
       const { goal, exercises, conversation } = scenario.context as ScenarioContext;
-      // The exercises as the engine reads them for a target with no evidence and no ready item, covered as the scenario says.
+      // The exercises as the engine reads them for targets with no evidence and no ready item, covered and verified as the scenario says.
       const covered = new Set(exercises.filter((entry) => entry.covered).map((entry) => entry.targetId));
+      // The pretest the context reports is the one `read_pretest` gives.
+      const verified = scenario.pretestVerified === true;
       const expected = tutorTurnContext({
-        roadmap: TUTOR_SCENARIO_ROADMAP, nodeId: concept.id, goal, node, attachments: [], returnFact: null, suspendedAt: null, rephrase: null,
-        exercises: targetExerciseStates({ targets: TUTOR_SCENARIO_ROADMAP.targets, covered, pretestVerifiedConceptIds: new Set(), evidence: [], validityEvents: [], origins: new Map(), poolItems: [], lastItemId: null, now: new Date('2026-12-10T00:00:00.000Z') }),
+        roadmap: TUTOR_SCENARIO_ROADMAP, nodeId: concept.id, goal, learning, pretestOrientations: verified ? [verifiedJoins] : [],
+        node: tutorNode({ roadmap: TUTOR_SCENARIO_ROADMAP, concept, learning: null, evidence: verified ? [probeRow] : [], inactive: new Map() }),
+        targetStates: targetExerciseStates({ targets: TUTOR_SCENARIO_ROADMAP.targets, covered, pretestVerifiedConceptIds: new Set(verified ? [concept.id] : []),
+          evidence: verified ? [probeEvidence] : [], validityEvents: [], origins: new Map([[question.exerciseId, 'pretest' as const]]), poolItems: [], lastItemId: null,
+          now: new Date('2026-12-10T00:00:00.000Z') }),
+        // The session's Tutor messages as the web turn reads them, the latest first: explanations that declared no target.
+        tutorActions: conversation.entries.filter(({ author }) => author === 'tutor').reverse().map(({ action }) => ({ action: action ?? null, targetIds: [] })),
+        attachments: [], returnFact: null, suspendedAt: null, reviewsAtResumption: [], rephrase: null,
         rephraseDays: 30, rephraseCounts: {}, artifactOutcomes: [], review: null, reviewPrerequisites: undefined,
         conversation: tutorConversationContext({ conversation, entries: tutorContextEntries(conversation, null), attachments: new Map(), inactive: new Map(), compaction: null, chat: null, continuity: null }),
       });
@@ -31,7 +59,7 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
     }
   });
 
-  it('gives the conversation entries as readConversation does, and counts the explanations in a row as the web turn does', () => {
+  it('gives the conversation entries as readConversation does, the learner’s message last', () => {
     for (const scenario of TUTOR_SCENARIOS) {
       const { entries } = (scenario.context as ScenarioContext).conversation;
       for (const entry of entries) {
@@ -39,16 +67,10 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
           ? ['entryId', 'sessionId', 'seq', 'author', 'text', 'delivery'] : ['entryId', 'sessionId', 'seq', 'author', 'text', 'action']);
       }
       expect(entries.at(-1)?.author, scenario.id).toBe('learner');
-      let consecutiveExplains = 0;
-      for (const entry of entries.filter(({ author }) => author === 'tutor').reverse()) {
-        if (entry.action !== 'explain') break;
-        consecutiveExplains++;
-      }
-      expect(consecutiveExplains, scenario.id).toBe(scenario.consecutiveExplains);
     }
   });
 
-  it('offers the tools of the web turn, which answer as on a project with no history, pretest or reusable artifact', async () => {
+  it('offers the tools of the web turn, which answer as on a project with no history or reusable artifact and the scenario’s pretest', async () => {
     const pedagogical = ['ask', 'explain', 'artifact', 'exercise', 'next'];
     const reads = ['read_node', 'list_artifacts', 'list_sessions', 'search_history', 'read_history', 'read_pretest'];
     for (const scenario of TUTOR_SCENARIOS) {
@@ -56,13 +78,18 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
       const { offered, internalTools, readNode } = tutorScenarioTools(scenario, (name) => recorded.push(name));
       expect(offered.map(({ name }) => name).sort(), scenario.id)
         .toEqual([...pedagogical, ...reads, ...scenario.repository ? ['list_files', 'read_file', 'search_code'] : []].sort());
-      expect(await readNode(concept.id)).toEqual(TUTOR_SCENARIO_NODE);
+      // The node in study as its context gives it: with the passed probe when the pretest verified it.
+      expect(await readNode(concept.id), scenario.id).toEqual((scenario.context as { node: unknown }).node);
+      expect(await readNode('aggregazioni')).toEqual(TUTOR_SCENARIO_NODES.find(({ concept: item }) => item.id === 'aggregazioni'));
+      expect(await readNode('joins-left')).toBe(NODE_UNAVAILABLE);
       expect(await internalTools.list_artifacts!({ conceptId: concept.id })).toEqual([]);
       expect(await internalTools.list_sessions!({})).toEqual({ sessions: [] });
       expect(await internalTools.search_history!({ query: 'join' })).toEqual({ results: [] });
       expect(await internalTools.read_history!({ sessionId: '00000000-0000-4000-8000-000000000000' })).toEqual({ error: HISTORY_TOOL_TEXTS.unavailableSession });
-      expect(await internalTools.read_pretest!({})).toEqual({ questions: [] });
-      expect(recorded).toEqual(['read_node', 'list_artifacts', 'list_sessions', 'search_history', 'read_history', 'read_pretest']);
+      const pretest = await internalTools.read_pretest!({}) as { questions: { exerciseId: string; conceptId: string | null; outcome: string }[] };
+      expect(pretest.questions.map(({ exerciseId, conceptId, outcome }) => ({ exerciseId, conceptId, outcome })), scenario.id).toEqual(scenario.pretestVerified
+        ? [{ exerciseId: question.exerciseId, conceptId: 'joins', outcome: 'pass' }] : []);
+      expect(recorded).toEqual(['read_node', 'read_node', 'read_node', 'list_artifacts', 'list_sessions', 'search_history', 'read_history', 'read_pretest']);
     }
   });
 });

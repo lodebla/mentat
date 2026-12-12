@@ -684,43 +684,32 @@ describe('persistent tutor conversation', () => {
     } finally { await database.pool.end(); }
   }, 60_000);
 
-  it('blocks a fourth consecutive explanation, whatever the learner writes in between, and accepts the ask that follows', async () => {
+  it('accepts a fourth explanation in a row: no code limit on consecutive explanations (TUTORCTX)', async () => {
     await useLocalTutor();
-    const { projectId, sessionId } = await startStudy('Explanation streak');
+    const { projectId, sessionId } = await startStudy('Explanations in a row');
     const explain = (message: string): ScriptedCall => ({ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: { message } } });
-    const freeAsk: ScriptedCall = { name: 'ask', args: { conceptId: 'node-a', intent: 'Check understanding', presentation: { message: 'Che cosa succede se la replica è in ritardo?' }, response: { kind: 'free_text' } } };
     const say = async (text: string) => {
       const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
       await waitForEvent(projectId, receipt.seq, 'conversation_updated');
     };
-    scripts.push([explain('Prima spiegazione.')]);
-    await say('Streak uno');
-    scripts.push([explain('Seconda spiegazione.')]);
-    await say('Streak due');
-    scripts.push([explain('Terza spiegazione.')]);
-    await say('Streak tre');
+    for (const [index, message] of ['Prima spiegazione.', 'Seconda spiegazione.', 'Terza spiegazione.'].entries()) {
+      scripts.push([explain(message)]);
+      await say(`Spiegami ancora ${index + 1}`);
+    }
 
     const firstRequest = requests.length;
-    // The model insists on explaining; the code must reject it and accept the corrected ask.
-    scripts.push([explain('Quarta spiegazione vietata.')], [freeAsk]);
-    await say('Streak quattro');
+    scripts.push([explain('Quarta spiegazione.')]);
+    await say('Spiegami ancora 4');
 
     const entries = (await client.getProject(projectId)).conversation?.entries ?? [];
-    const tutor = entries.filter((entry) => entry.author === 'tutor' && entry.action !== undefined).map((entry) => [entry.action, entry.text]);
-    expect(tutor).toEqual([
+    expect(entries.filter((entry) => entry.author === 'tutor' && entry.action !== undefined).map((entry) => [entry.action, entry.text])).toEqual([
       ['explain', 'Prima spiegazione.'],
       ['explain', 'Seconda spiegazione.'],
       ['explain', 'Terza spiegazione.'],
-      ['ask', 'Che cosa succede se la replica è in ritardo?'],
+      ['explain', 'Quarta spiegazione.'],
     ]);
-    expect(JSON.stringify(entries)).not.toContain('Quarta spiegazione vietata.');
-    expect(requests.slice(firstRequest).filter((body) => body.includes('Streak quattro'))).toHaveLength(2);
-
-    // The ask reset the streak: an explanation is admitted again.
-    scripts.push([explain('Spiegazione dopo la domanda.')]);
-    await say('Streak cinque');
-    const last = ((await client.getProject(projectId)).conversation?.entries ?? []).at(-1);
-    expect(last).toEqual(expect.objectContaining({ author: 'tutor', action: 'explain', text: 'Spiegazione dopo la domanda.' }));
+    // Accepted at the first request: the code asked no correction.
+    expect(requests.slice(firstRequest).filter((body) => body.includes('Spiegami ancora 4'))).toHaveLength(1);
   }, 120_000);
 
   it('withdraws provisional text when the action is rejected and never confirms it', async () => {
