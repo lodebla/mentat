@@ -49,6 +49,10 @@ interface UnsentMessage { command: SendTutorMessageRequest; retryable: boolean }
 /** The session a tab keeps showing after another tab moved the project elsewhere: its conversation as last seen, kept up to date, read-only. */
 export interface AwayView { readonly sessionId: string; readonly nodeId: string; readonly conversation: NonNullable<ProjectSnapshot['conversation']> }
 
+function readDraft(key: string): string {
+  try { return window.sessionStorage.getItem(key) ?? ''; } catch { return ''; }
+}
+
 /** `holdStart` keeps the Tutor's first turn from starting (V10: the «se… allora» box comes first when it is due). */
 export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, holdStart = false, cards, start }: {
   snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; away: AwayView | null; onFollow: (stale: boolean) => void; holdStart?: boolean;
@@ -60,12 +64,24 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // What is being written belongs to the active session, never to the one this tab keeps showing read-only.
   const provisionals = away ? [] : projectProvisionals;
   const client = useMemo(() => new MentatClient(), []);
-  // The message being written survives leaving the conversation (the map, a node, a reload): it is kept per session in this tab.
-  const draftKey = `mentat-tutor-draft:${away?.sessionId ?? snapshot.focus.activeSessionId ?? ''}`;
-  const [text, setText] = useState(() => { try { return window.sessionStorage.getItem(draftKey) ?? ''; } catch { return ''; } });
+  // The message being written survives leaving the conversation (the map, a node, a reload): it is kept per session in this tab, and per
+  // node of a chat (ONECHAT): a real change of node gets a fresh composer, as a new session did.
+  const draftSession = away?.sessionId ?? snapshot.focus.activeSessionId ?? '';
+  const draftKey = `mentat-tutor-draft:${draftSession}:${snapshot.focus.sessions.find((session) => session.sessionId === draftSession)?.nodeId ?? ''}`;
+  const [text, setText] = useState(() => readDraft(draftKey));
+  const textKey = useRef(draftKey);
   useEffect(() => {
+    if (textKey.current !== draftKey) return;
     try { if (text) window.sessionStorage.setItem(draftKey, text); else window.sessionStorage.removeItem(draftKey); } catch { /* the draft stays only on screen */ }
   }, [draftKey, text]);
+  // After the saving effect, so the text of the section left is never saved under the new one.
+  useEffect(() => {
+    if (textKey.current === draftKey) return;
+    textKey.current = draftKey;
+    setText(readDraft(draftKey));
+    setFiles([]);
+    setReplyTo(null);
+  }, [draftKey]);
   const composerText = useRef('');
   composerText.current = text;
   const [unsent, setUnsent] = useState<readonly UnsentMessage[]>([]);

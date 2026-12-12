@@ -167,14 +167,13 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
       [session.id, projectId],
     )).rows.map((row) => row.id) : [];
     const leftOutcomes = session.kind === 'study' ? (await client.query<{ id: string }>(
-      // ONECHAT (decision of the orchestrator): an outcome concluded after its chat left the exercise's node is «da vedere» on that node
-      // until the chat comes back there.
+      // ONECHAT (decision of the orchestrator): an outcome of an exercise its chat left behind, not commented yet, is «da vedere» on that
+      // node until the chat comes back there.
       `SELECT a.id FROM exercise_administrations a
-       WHERE a.session_id = $1::uuid AND ${exerciseLeftBehind('a')} AND EXISTS (
-         SELECT 1 FROM project_events completed
-         WHERE completed.project_id = $2 AND completed.event_type = 'exercise_evaluation_completed' AND completed.data->>'exerciseId' = a.id::text
-           AND completed.seq > (SELECT min(c.seq) FROM tutor_node_changes c WHERE c.session_id = a.session_id
-             AND c.seq > (SELECT min(e.seq) FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text)))
+       WHERE a.session_id = $1::uuid AND ${exerciseLeftBehind('a')}
+         AND EXISTS (SELECT 1 FROM project_events completed WHERE completed.project_id = $2 AND completed.event_type = 'exercise_evaluation_completed'
+           AND completed.data->>'exerciseId' = a.id::text)
+         AND NOT EXISTS (SELECT 1 FROM tutor_turns t WHERE t.exercise_id = a.id AND t.trigger_key LIKE 'outcome:%' AND t.status = 'completed')
        ORDER BY a.shown_at, a.id`,
       [session.id, projectId],
     )).rows.map((row) => row.id) : [];

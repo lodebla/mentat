@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
-import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
+import { openOnlyProject, openTab, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const prompt = 'Quale join conserva tutte le righe a sinistra?';
@@ -115,12 +115,12 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     await expect(chat2.getByText('Seconda in coda')).toBeVisible();
     await expect(chat2.getByText('in coda', { exact: true })).toBeVisible();
 
-    // The second tab changes node: the first one says where the session went and stays on the node left, read-only.
+    // The second tab starts a new chat on another node: the first one says where the session went and stays on the chat left, read-only.
     await second.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await second.getByRole('button', { name: 'Subquery: disponibile' }).click();
-    await second.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Studia questo nodo' }).click();
+    await second.getByRole('dialog', { name: 'Vista della roadmap' }).getByTestId('new-chat-node-subquery').click();
     await expect.poll(activeNodes).toEqual(['subquery']);
-    // R13: «Studia questo nodo» opened the study view of the new node.
+    // R13: «Nuova chat» opened the study view of the new node.
     await second.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Roadmap', exact: true }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'La sessione è passata a Subquery in un’altra scheda.' })).toBeVisible();
     await expect(composer(page)).toBeDisabled();
@@ -139,12 +139,16 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     await expect(chat1.getByText('Benvenuto sulle subquery.', { exact: true })).toBeVisible();
     await expect(composer(page)).toBeEnabled();
 
-    // Resuming the node from the first tab: separator, one short Tutor turn that takes the queued message, and the other tab is told.
+    // Resuming the first chat from «Sessioni» (ONECHAT: on the map «Studia questo nodo» would move the active chat): separator, one short
+    // Tutor turn that takes the queued message, and the other tab is told.
     await page.getByRole('button', { name: 'Roadmap', exact: true }).click();
+    await openTab(page, 'Sessioni');
+    await page.getByTestId(`session-resume-node-${first.refs.sessionId}`).click();
+    await expect.poll(activeNodes).toEqual(['joins']);
+    // Its node on the map opens the study view of the resumed chat, which stays the active one.
+    await openTab(page, 'Roadmap');
     await page.getByRole('button', { name: /^Join: / }).click();
     await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Studia questo nodo' }).click();
-    await expect.poll(activeNodes).toEqual(['joins']);
-    // R13: the resumed node opens its study view at once.
     await expect.poll(async () => (await client.getProject(projectId)).focus.activeSessionId).toBe(first.refs.sessionId);
     await expect(chat1.getByRole('separator')).toContainText(/^Ripresa · in pausa dal /);
     await expect(chat1.getByText('Riprendiamo da dove eravamo.', { exact: true })).toBeVisible();

@@ -273,15 +273,12 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(mirrorPage.getByTestId(focusVersionTestId)).toHaveText('2');
     await expect(page.getByTestId(activeFocusTestId)).toContainText(winnerNode);
     await expect(mirrorPage.getByTestId(activeFocusTestId)).toContainText(winnerNode);
-    const originalSessionMarker = page.locator('[data-testid^="session-readonly-"]');
-    const originalSessionTestId = await originalSessionMarker.getAttribute('data-testid');
-    expect(originalSessionTestId).toMatch(/^session-readonly-/);
-    const originalSessionId = originalSessionTestId?.replace('session-readonly-', '');
-    if (!originalSessionId) throw new Error('The previous session ID was not shown as suspended.');
-    await expect(page.getByTestId(originalSessionTestId!)).toHaveText('Questa sessione è in pausa e in sola lettura.');
-    await expect(mirrorPage.getByTestId(`session-readonly-${originalSessionId}`)).toHaveText('Questa sessione è in pausa e in sola lettura.');
-    await expect(page.getByTestId(`learning-session-${originalSessionId}`)).toContainText('node-base');
-    await expect(mirrorPage.getByTestId(`learning-session-${originalSessionId}`)).toContainText('node-base');
+    // ONECHAT: the winning change moves the one chat; no chat is suspended, and both tabs list the nodes it touched.
+    await expect(page.locator('[data-testid^="session-readonly-"]')).toHaveCount(0);
+    for (const tab of [page, mirrorPage]) {
+      await expect(tab.getByTestId(/^session-nodes-/)).toContainText('node-base');
+      await expect(tab.getByTestId(/^session-nodes-/)).toContainText(winnerNode);
+    }
 
     let forcedResync = false;
     const streamCursors: string[] = [];

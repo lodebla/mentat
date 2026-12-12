@@ -117,7 +117,11 @@ export async function readConversation(client: Queryable, projectId: string, req
      FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
      LEFT JOIN LATERAL (SELECT unavailability, retry_after_ms, completed_at FROM provider_attempts
        WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
-     WHERE t.session_id = $1 GROUP BY t.id, attempt.unavailability, attempt.retry_after_ms, attempt.completed_at
+     WHERE t.session_id = $1
+       -- ONECHAT: a turn closed before the latest change of node (one the move superseded) is the previous section's, not this one's state.
+       AND (t.status IN ('accepted', 'running') OR COALESCE((SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text), 0)
+         > COALESCE((SELECT max(c.seq) FROM tutor_node_changes c WHERE c.session_id = $1), 0))
+     GROUP BY t.id, attempt.unavailability, attempt.retry_after_ms, attempt.completed_at
      ORDER BY (t.status IN ('accepted', 'running')) DESC,
        (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
        max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
@@ -279,7 +283,7 @@ export async function readConversationPage(pool: Pool, input: { accountId: strin
 export async function exerciseInFlight(client: Queryable, projectId: string, sessionId: string): Promise<boolean> {
   const result = await client.query<{ open: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')}))
-       AND evaluation_status IN ('awaiting_answer','pending'))
+       AND evaluation_status IN ('awaiting_answer','pending') AND NOT ${exerciseLeftBehind('exercise_administrations')})
      OR EXISTS (SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND status='pending'
        AND administration_request->>'sessionId'=$2::text AND administration_request->>'tutorTurnId' IS NOT NULL) AS open`, [projectId, sessionId]);
   return result.rows[0]!.open;
@@ -390,7 +394,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     }
     const exercise = await scope.client.query<{ id: string }>(
       `SELECT id FROM exercise_administrations WHERE project_id = $1 AND (session_id = $2 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')}))
-       AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC LIMIT 1`, [projectId, sessionId],
+       AND evaluation_status IN ('awaiting_answer', 'pending') AND NOT ${exerciseLeftBehind('exercise_administrations')} ORDER BY shown_at DESC LIMIT 1`, [projectId, sessionId],
     );
     if (exercise.rows[0]) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: exercise.rows[0].id, message: 'The tutor cannot provide help during an exercise.' };
     // T21: in a review session the learner may also ask to study; the kind of the session decides which words the code takes. A message
@@ -538,7 +542,8 @@ export async function deliverQueuedTutorMessages(client: PoolClient, sessionId: 
      WHERE s.id=$1 AND s.status='active'
        AND NOT EXISTS (SELECT 1 FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running'))
        AND NOT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=s.project_id
-         AND (session_id=$1 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')})) AND evaluation_status IN ('awaiting_answer','pending'))
+         AND (session_id=$1 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')})) AND evaluation_status IN ('awaiting_answer','pending')
+         AND NOT ${exerciseLeftBehind('exercise_administrations')})
        AND NOT EXISTS (SELECT 1 FROM exercise_preparations WHERE project_id=s.project_id AND status='pending'
          AND administration_request->>'sessionId'=$1::text AND administration_request->>'tutorTurnId' IS NOT NULL)
        AND EXISTS (SELECT 1 FROM tutor_entries WHERE session_id=$1 AND delivery_status='queued')`, [sessionId]);
@@ -639,7 +644,8 @@ export async function startDeferredExerciseReturn(client: PoolClient, sessionId:
      WHERE d.session_id=$1 AND NOT ${exerciseLeftBehind('a')}
        AND NOT EXISTS (SELECT 1 FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running'))
        AND NOT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=s.project_id
-         AND (session_id=$1 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')})) AND evaluation_status IN ('awaiting_answer','pending'))
+         AND (session_id=$1 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')})) AND evaluation_status IN ('awaiting_answer','pending')
+         AND NOT ${exerciseLeftBehind('exercise_administrations')})
      ORDER BY d.created_at, d.trigger_key LIMIT 1`, [sessionId]);
   const next = due.rows[0];
   if (!next) return null;
@@ -668,7 +674,7 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
   if (!disclosure) return null;
   const open = await client.query(
     `SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')}))
-       AND (evaluation_status IN ('awaiting_answer','pending') OR (evaluation_status='evaluated' AND difficulty_status='pending'))`, [projectId, sessionId]);
+       AND (evaluation_status IN ('awaiting_answer','pending') OR (evaluation_status='evaluated' AND difficulty_status='pending')) AND NOT ${exerciseLeftBehind('exercise_administrations')}`, [projectId, sessionId]);
   if (open.rowCount || await exerciseInFlight(client, projectId, sessionId)) return null;
   // T21: a review resumes in the same conversation with its separator, without an opening of the Tutor (the code leads its rhythm,
   // V05); the messages left queued when the learner went elsewhere are read now, by one ordinary turn.
@@ -710,8 +716,14 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
  */
 export async function moveChatToNode(client: PoolClient, input: { projectId: string; sessionId: string; fromNodeId: string; toNodeId: string; by: 'learner' | 'tutor'; turnId?: string; activationVersion: number; now: Date }): Promise<void> {
   const { projectId, sessionId, now } = input;
-  // First, so that what it publishes precedes the new section.
+  // First, so that what it publishes precedes the new section. The return of an outcome it cuts short stays due (its exercise is now left behind).
+  const cut = await client.query<{ exercise_id: string }>(
+    "SELECT exercise_id FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running') AND exercise_id IS NOT NULL AND trigger_key LIKE 'outcome:%'", [sessionId]);
   await supersedeActiveTutorTurns(client, projectId, now);
+  for (const { exercise_id: exerciseId } of cut.rows) {
+    await client.query('INSERT INTO tutor_deferred_returns (trigger_key, session_id, exercise_id, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT (trigger_key) DO NOTHING',
+      [`outcome:${exerciseId}:moved:${randomUUID()}`, sessionId, exerciseId, now]);
+  }
   await client.query(
     `INSERT INTO tutor_node_changes (id, project_id, session_id, seq, node_id, previous_node_id, changed_by, turn_id, changed_at)
      VALUES ($1,$2,$3,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$2),$4,$5,$6,$7,$8)`,
