@@ -2,9 +2,11 @@
 // with its state, its access and its prerequisites, and the targets of the active node and of its direct neighbours; for each target of
 // the active node, how to open it (`partenza`, decided by the code: a problem when the pretest verified its concept or the target has a
 // valid pass, an explanation otherwise) and the Tutor's questions in a row that declared it (`domandeDiFila`). A study chat that resumes
-// lists the targets the review plan gives to review now (`ripresa.daRipassare`, D14), and only that turn may ask on their nodes.
+// lists the targets the review plan gives to review now (`ripresa.daRipassare`, D14): only the first turn of the resumption may ask on
+// them, whatever that turn ends with, and on no other target of their nodes.
 // Seam: public API with real Postgres, web and worker, a controlled HTTP provider whose Tutor requests are recorded; the pretest answers
-// and the study passes are seeded as the evaluation records them; the days pass on an injected clock.
+// and the study passes are seeded as the evaluation records them; coverage read from the facts (`coverage: 'recorded'`); the days pass
+// on an injected clock.
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
@@ -19,7 +21,7 @@ type MapNode = { id: string; titolo: string; stato: string; accesso: string; pre
 type MapTarget = { id: string; pretest: string; livelloSuperato: number | null; partenza?: string; domandeDiFila?: number };
 type TutorCall = { message: string; context: Record<string, unknown> };
 
-// basi (b1) ← joins (t1, t2) ← indici (i1) ← report (r1); subquery (s1) stands alone. The Tutor studies «joins»: «basi» and «indici»
+// basi (b1, b2) ← joins (t1, t2) ← indici (i1) ← report (r1); subquery (s1) stands alone. The Tutor studies «joins»: «basi» and «indici»
 // are its neighbours, «report» and «subquery» are not.
 const CONCEPTS = [
   { id: 'basi', title: 'Basi di SQL', estimatedMinutes: 30, prerequisiteIds: [] },
@@ -30,6 +32,7 @@ const CONCEPTS = [
 ];
 const TARGETS = [
   { id: 'b1', conceptId: 'basi', revision: '1', statement: 'Scrivere una SELECT con WHERE', requiredLevel: 2 },
+  { id: 'b2', conceptId: 'basi', revision: '1', statement: 'Ordinare con ORDER BY', requiredLevel: 2 },
   { id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una LEFT JOIN', requiredLevel: 2 },
   { id: 't2', conceptId: 'joins', revision: '1', statement: 'Spiegare una INNER JOIN', requiredLevel: 2 },
   { id: 'i1', conceptId: 'indici', revision: '1', statement: 'Scegliere un indice', requiredLevel: 2 },
@@ -208,7 +211,7 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     await once(server, 'listening');
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Controlled provider did not bind.');
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => new Date(now) } });
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, coverage: 'recorded', clock: { now: () => new Date(now) } });
     database = createDatabase(environment.databaseUrl, 2);
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'tutorctx@example.test', password: PASSWORD, birthYear: 1990 });
@@ -242,7 +245,7 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     expect(map.map(({ id: nodeId, titolo, prerequisiti }) => [nodeId, titolo, prerequisiti])).toEqual(CONCEPTS.map((concept) => [concept.id, concept.title, concept.prerequisiteIds]));
     // The targets of the node and of its direct neighbours, never of the nodes further away.
     expect(map.filter((node) => node.obiettivi).map(({ id: nodeId }) => nodeId)).toEqual(['basi', 'joins', 'indici']);
-    expect(map.find((node) => node.id === 'basi')!.obiettivi!.map((target) => target.id)).toEqual(['b1']);
+    expect(map.find((node) => node.id === 'basi')!.obiettivi!.map((target) => target.id)).toEqual(['b1', 'b2']);
     // Nothing is learned: the roots are open, the node that needs an unlearned chain is blocked.
     const nodes = new Map(map.map((node) => [node.id, node]));
     expect(nodes.get('subquery')).toMatchObject({ stato: 'da iniziare', accesso: 'disponibile' });
@@ -277,9 +280,15 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     // An explanation breaks every count.
     const afterExplain = targetsOf(await say(id, sessionId, 'Cinque.'), 'joins');
     expect([afterExplain.get('t1')!.domandeDiFila, afterExplain.get('t2')!.domandeDiFila]).toEqual([0, 0]);
+    // So does a `next`, which writes no message.
+    await say(id, sessionId, 'Sei.', [ask('joins', ['t1'])]);
+    const beforeNext = targetsOf(await say(id, sessionId, 'Sette.', [{ name: 'next', args: { reason: 'objective_met' } }]), 'joins');
+    expect(beforeNext.get('t1')!.domandeDiFila).toBe(1);
+    const afterNext = targetsOf(await say(id, sessionId, 'Otto.'), 'joins');
+    expect(afterNext.get('t1')!.domandeDiFila).toBe(0);
   }, 600_000);
 
-  it('lists at resumption the targets due for review, which only the resuming turn may ask on', async () => {
+  it('lists at resumption the targets due for review, which only the first turn of the resumption may ask on, and on no other target', async () => {
     const id = await approvedProject('Richiamo alla ripresa');
     // b1 learned through a real study exercise at its required level, with a second ready item for the review to come.
     await study(id, 'basi');
@@ -296,12 +305,15 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
     await settled(id);
 
-    // The learner studies «joins», leaves it for «subquery», and comes back a month later: b1 is due.
-    const joinsSession = await study(id, 'joins');
+    // The learner studies «joins» (b2 untouched, «basi» is not learned: by the learner's request), leaves it for «subquery», and comes
+    // back a month later: b1 is due.
+    const joinsSession = await study(id, 'joins', undefined, 'learner_request');
     const opening = tutorCalls.at(-1)!.context;
     expect(opening).not.toHaveProperty('ripresa');
-    await study(id, 'subquery');
+    const subquerySession = await study(id, 'subquery');
     await travel(30);
+    // The Tutor first asks on b2, which nothing gives to review: refused; then on b1.
+    tutorScript.push({ ...ask('basi', ['b2'], 'Ricordi come si ordinano le righe?'), when: '' });
     tutorScript.push({ ...ask('basi', ['b1'], 'Prima di riprendere: come filtri le righe di una tabella?'), when: '' });
     const before = tutorCalls.length;
     await study(id, 'joins', joinsSession);
@@ -309,10 +321,13 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     await settled(id);
     const resumed = tutorCalls.slice(before).find((call) => 'ripresa' in call.context)!.context;
     expect(resumed.ripresa).toEqual({ sospesaIl: expect.any(String), daRipassare: [{ id: 'basi', titolo: 'Basi di SQL', obiettivi: [{ id: 'b1', enunciato: 'Scrivere una SELECT con WHERE', motivo: 'da ripassare' }] }] });
-    // The recall question on «basi» was the resumption's reply: accepted as it came.
-    expect(tutorCalls.length - before).toBe(1);
+    // The recall question on b1 was the resumption's reply, after the refusal of the one on b2.
+    expect(tutorCalls.length - before).toBe(2);
     const conversation = (await client.getProject(id)).conversation!;
     expect(conversation.entries.at(-1)).toMatchObject({ author: 'tutor', action: 'ask', text: expect.stringContaining('come filtri le righe') });
+    expect(JSON.stringify(conversation)).not.toContain('come si ordinano');
+    // The recall covered nothing on b2: a study exercise on it is still gated.
+    await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 'b2' })).rejects.toMatchObject({ status: 409, details: { conflictType: 'target_not_covered' } });
 
     // The next turn no longer resumes: a question on «basi» is refused, and the Tutor stays on «joins».
     const next = tutorCalls.length;
@@ -320,5 +335,21 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     expect(answered).not.toHaveProperty('ripresa');
     expect(tutorCalls.length - next).toBe(2);
     expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('E con HAVING?');
+
+    // Another resumption whose first turn ends with `next`, which writes no message: the scope of the recall ends with it all the same.
+    const toSubquery = tutorCalls.length;
+    await study(id, 'subquery', subquerySession);
+    await expect.poll(() => tutorCalls.length, { timeout: 120_000 }).toBeGreaterThan(toSubquery);
+    await settled(id);
+    tutorScript.push({ name: 'next', args: { reason: 'objective_met' }, when: '' });
+    const again = tutorCalls.length;
+    await study(id, 'joins', joinsSession);
+    await expect.poll(() => tutorCalls.slice(again).some((call) => (call.context.ripresa as { daRipassare?: unknown } | undefined)?.daRipassare), { timeout: 120_000 }).toBe(true);
+    await settled(id);
+    const afterNext = tutorCalls.length;
+    const following = await say(id, joinsSession, 'Va bene.', [ask('basi', ['b1'], 'E con LIKE?')]);
+    expect(following.ripresa ?? {}).not.toHaveProperty('daRipassare');
+    expect(tutorCalls.length - afterNext).toBe(2);
+    expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('E con LIKE?');
   }, 900_000);
 });

@@ -239,7 +239,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       roadmap, reviewConceptIds: review.items.map((item) => item.conceptId), concepts: learning.projections.concepts,
       targets: learning.projections.targets, memory: learning.projections.memory, now: learnerTime,
     }) : null;
-    const toRecall = turn.kind === 'study' && roadmap && resumed.rows[0] ? reviewsAtResumption(roadmap, await readProjectReviewNeed(pool, turn.account_id, turn.project_id, learnerTime)) : [];
+    // D14: the recall belongs to the first turn of the resumption: once a turn of this activation has completed, whatever its action
+    // (`next` writes no entry), the targets to review and the scope of their nodes are gone.
+    const recallPending = turn.kind === 'study' && resumed.rows[0] !== undefined
+      && !(await pool.query("SELECT 1 FROM tutor_turns WHERE session_id=$1 AND activation_version=$2 AND status='completed' LIMIT 1", [turn.session_id, turn.activation_version])).rowCount;
+    const toRecall = roadmap && recallPending ? reviewsAtResumption(roadmap, await readProjectReviewNeed(pool, turn.account_id, turn.project_id, learnerTime)) : [];
     const otherConceptIds = review ? [...reviewScope?.conceptIds ?? [], ...roadmap?.targets.filter((target) => target.id === explainAgain?.targetId).map((target) => target.conceptId) ?? []]
       : toRecall.map((node) => node.id).filter((conceptId) => conceptId !== turn.node_id);
     const entries = tutorContextEntries(conversation, compaction.summary);
@@ -256,9 +260,14 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       : tutorTurnContext({
         roadmap, nodeId: turn.node_id, goal: project.rows[0]?.goal, node: await readNode(turn.node_id), learning, targetStates: await readTargetExerciseStates(pool, turn.project_id, learnerTime),
         pretestOrientations: await readPretestOrientations(pool, turn.project_id, learnerTime),
-        // The session's Tutor messages, the latest first: `domandeDiFila` counts the questions in a row that declared each target.
+        // The session's Tutor actions, the latest first: its messages and its `next` proposals, which write no entry. `domandeDiFila`
+        // counts the questions in a row that declared each target; any other action breaks it.
         tutorActions: (await pool.query<{ action: string | null; covered_target_ids: string[] }>(
-          "SELECT action, covered_target_ids FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted ORDER BY seq DESC", [turn.session_id],
+          `SELECT action, covered_target_ids FROM (
+             SELECT seq, action, covered_target_ids FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted
+             UNION ALL
+             SELECT seq, 'next', '{}'::text[] FROM project_events WHERE project_id = $2 AND session_id = $1 AND event_type = 'next_step_proposed'
+           ) actions ORDER BY seq DESC`, [turn.session_id, turn.project_id],
         )).rows.map((row) => ({ action: row.action, targetIds: row.covered_target_ids })),
         attachments, returnFact, suspendedAt: resumed.rows[0]?.suspended_at ?? null, reviewsAtResumption: toRecall,
         rephrase, rephraseDays, rephraseCounts, artifactOutcomes, review, reviewPrerequisites: reviewScope?.prerequisites, conversation: conversationContext,
@@ -321,9 +330,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }
       const referenceError = (await repository.resolveReferences(args)).error;
       if (referenceError) return referenceError;
-      // TAUGHT: the targets an explanation, question or block declares it covers are targets of the node it names.
+      // TAUGHT: the targets an explanation, question or block declares it covers are targets of the node it names. TUTORCTX: on another
+      // node, in the first turn of a resumption, only its targets due for review (D14): the recall covers nothing else.
       if ('targetIds' in args && args.targetIds) {
-        const nodeTargets = roadmap?.targets.filter((target) => target.conceptId === args.conceptId).map((target) => target.id) ?? [];
+        const recall = args.conceptId === turn.node_id ? undefined : toRecall.find((node) => node.id === args.conceptId);
+        const nodeTargets = recall ? recall.obiettivi.map((target) => target.id) : roadmap?.targets.filter((target) => target.conceptId === args.conceptId).map((target) => target.id) ?? [];
         const unknown = args.targetIds.find((id) => !nodeTargets.includes(id));
         if (unknown !== undefined) return unknownTargetRefusal(unknown, nodeTargets);
       }
