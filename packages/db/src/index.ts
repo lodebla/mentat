@@ -34,6 +34,7 @@ export * from './accounts';
 export * from './account-deletion';
 export * from './deletion-register';
 export * from './runtime-heartbeats';
+export * from './abandoned-trial';
 export * from './assessment';
 export * from './exercise-administration';
 export * from './exercise-clarifications';
