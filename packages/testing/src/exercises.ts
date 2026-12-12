@@ -2,20 +2,43 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
 
-/** The two calls of the SDK client the helper needs, so that the harness does not depend on the SDK. */
-interface ExerciseClient<Request> {
-  administerExercise(projectId: string, request: Request): Promise<{ readonly refs: { readonly exerciseId?: string } }>;
-  getProject(projectId: string): Promise<{ readonly exercises?: readonly { readonly exerciseId: string }[] }>;
+/** The calls of the SDK client the helpers need, so that the harness does not depend on the SDK. */
+interface ProjectReader {
+  getProject(projectId: string): Promise<{ readonly exercises?: readonly { readonly exerciseId: string }[]; readonly conversation?: { readonly status: string } }>;
+}
+interface ExerciseClient<Request, Receipt> extends ProjectReader {
+  administerExercise(projectId: string, request: Request): Promise<Receipt>;
 }
 
 /**
- * Administers an exercise and returns its id. With a ready item the receipt names the exercise; without one (the pool is still being
- * filled, or a replacement is being prepared) the receipt only accepts a preparation and the worker administers the item when it is
- * ready: the exercise is then the one the project did not have before the command.
+ * Waits until no Tutor turn of the project's active session is running. TAUGHT: the outcome of every exercise of the active study session
+ * starts a return turn in the transaction that commits it, and the product refuses a new exercise until that turn ends (the UI disables
+ * its buttons meanwhile, `commentingExercise`): the learner asks for the next exercise once the Tutor has commented the last one.
  */
-export async function administeredExerciseId<Request>(client: ExerciseClient<Request>, projectId: string, request: Request, timeoutMs = 120_000): Promise<string> {
+export async function tutorTurnDone(client: ProjectReader, projectId: string, timeoutMs = 120_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while ((await client.getProject(projectId)).conversation?.status === 'responding') {
+    if (Date.now() >= deadline) throw new Error(`The Tutor turn of project ${projectId} did not end within ${timeoutMs} ms.`);
+    await delay(100);
+  }
+}
+
+/** «Mettimi alla prova» as the learner can ask it: once the running Tutor turn, if any, has ended (see `tutorTurnDone`). */
+export async function administerExercise<Request, Receipt>(client: ExerciseClient<Request, Receipt>, projectId: string, request: Request): Promise<Receipt> {
+  await tutorTurnDone(client, projectId);
+  return client.administerExercise(projectId, request);
+}
+
+/**
+ * Administers an exercise (see `administerExercise`) and returns its id. With a ready item the receipt names the exercise; without one
+ * (the pool is still being filled, or a replacement is being prepared) the receipt only accepts a preparation and the worker administers
+ * the item when it is ready: the exercise is then the one the project did not have before the command.
+ */
+export async function administeredExerciseId<Request>(
+  client: ExerciseClient<Request, { readonly refs: { readonly exerciseId?: string } }>, projectId: string, request: Request, timeoutMs = 120_000,
+): Promise<string> {
   const known = new Set(((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
-  const receipt = await client.administerExercise(projectId, request);
+  const receipt = await administerExercise(client, projectId, request);
   if (receipt.refs.exerciseId) return receipt.refs.exerciseId;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {

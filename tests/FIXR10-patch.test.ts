@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import type { ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administerExercise, createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -66,7 +66,7 @@ async function studying(topic: string): Promise<{ id: string; sessionId: string 
 /** A real pass on the target: exercises chosen by the code, answered correctly and evaluated, up to one of the required level (2). */
 async function passed(id: string, targetId: string): Promise<void> {
   for (let level = 0; level < 2;) {
-    const receipt = await client.administerExercise(id, { commandId: newCommandId(), targetId });
+    const receipt = await administerExercise(client, id, { commandId: newCommandId(), targetId });
     let exerciseId = receipt.refs.exerciseId;
     if (receipt.status !== 'completed') {
       const preparations = await settled(id);

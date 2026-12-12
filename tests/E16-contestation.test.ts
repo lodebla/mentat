@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ProjectSnapshot } from '../packages/contract/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
+import { administerExercise, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -350,7 +350,7 @@ describe('E16: contesting a grade in depth', () => {
   // FIXE16: the project of this test has its own roadmap (basics → outer) and completion items, selected by `chainStatement`.
   async function check(projectId: string, sessionId: string, targetId: string, right: boolean): Promise<string> {
     const known = new Set(((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId });
+    await administerExercise(client, projectId, { commandId: newCommandId(), targetId });
     const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId), 'The check was not administered.');
     const exerciseId = shown.exercises!.find((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId)!.exerciseId;
     // The code chooses the level: a multiple choice at level 1, a completion above it.
