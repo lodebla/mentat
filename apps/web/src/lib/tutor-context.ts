@@ -1,4 +1,4 @@
-import { attachmentPlaceholder, preparationContext, REPHRASE_LABELS, type LearningResult, type PreparationProjectFacts, type PrerequisiteToRevisit, type RephraseChoice, type RoadmapProposal, type SummaryAttachment, type TargetExerciseState } from '@mentat/engine';
+import { attachmentPlaceholder, preparationContext, REPHRASE_LABELS, type ConceptAvailability, type LearningResult, type PreparationProjectFacts, type PrerequisiteToRevisit, type PretestOrientation, type RephraseChoice, type ReviewNeedFact, type RoadmapProposal, type SummaryAttachment, type TargetExerciseState, type TargetProgress } from '@mentat/engine';
 import { dataDate, withoutInactiveSourceContent, type PretestQuestion, type StoredSummary } from '@mentat/db';
 
 /*
@@ -159,22 +159,108 @@ export function tutorConversationContext(input: {
   };
 }
 
+/** TUTORCTX: a node's progress and access in the map, in the words the map of the app shows them (`nodeState`, roadmap-map.tsx). */
+const PROGRESS_WORDS: Readonly<Record<TargetProgress, string>> = { unseen: 'da iniziare', learning: 'in corso', learned: 'appreso' };
+const ACCESS_WORDS: Readonly<Record<ConceptAvailability, string>> = { available: 'disponibile', available_relaxed: 'con riserva', locked: 'bloccato dai prerequisiti' };
+
+/**
+ * What the pretest says of a node (`readPretestOrientations`): verified or to check by a direct answer, presumed from a verified node
+ * that needs it, otherwise not assessed.
+ */
+function pretestReading(orientations: readonly PretestOrientation[], conceptId: string): 'verificato' | 'da verificare' | 'presunto' | 'non valutato' {
+  const own = orientations.filter((orientation) => orientation.conceptId === conceptId);
+  const direct = own.find((orientation) => orientation.origin === 'direct' && orientation.status !== 'unassessed');
+  if (direct) return direct.status === 'verified_l2' ? 'verificato' : 'da verificare';
+  return own.some((orientation) => orientation.origin === 'inferred' && orientation.status === 'presumed_known') ? 'presunto' : 'non valutato';
+}
+
+/** A Tutor message of the session, the latest first: its action and the targets it declared (`targetIds`). */
+export interface TutorActionFact {
+  readonly action: string | null;
+  readonly targetIds: readonly string[];
+}
+
+/**
+ * TUTORCTX: the approved roadmap as the Tutor reads it in every turn of a node (`mappa`, D12): every node with its progress, access and
+ * prerequisites; the node and its direct neighbours (prerequisites and dependents) also with their targets: statement, required level, the
+ * pretest of the node, covered, the highest level passed and the last outcome (`targetExerciseStates`). The Tutor reads the other nodes'
+ * targets with `read_node`. Each target of the active node says how to open it (`partenza`, D25): from a problem when the pretest verified
+ * its node or it has a valid pass, otherwise from an explanation; and how many questions in a row the Tutor asked on it (`domandeDiFila`):
+ * the latest Tutor messages that are `ask` declaring it. No rule of the code acts on either: the prompt does.
+ */
+export function tutorMap(input: {
+  roadmap: RoadmapProposal; nodeId: string; learning: LearningResult | null; targetStates: readonly TargetExerciseState[];
+  pretestOrientations: readonly PretestOrientation[]; tutorActions: readonly TutorActionFact[];
+}): Record<string, unknown>[] {
+  const { roadmap, nodeId, learning } = input;
+  const active = roadmap.concepts.find((concept) => concept.id === nodeId);
+  const withTargets = new Set([nodeId, ...active?.prerequisiteIds ?? [], ...roadmap.concepts.filter((concept) => concept.prerequisiteIds.includes(nodeId)).map((concept) => concept.id)]);
+  const states = new Map(input.targetStates.map((state) => [state.targetId, state]));
+  const asksInARow = (targetId: string) => {
+    const broken = input.tutorActions.findIndex((entry) => entry.action !== 'ask' || !entry.targetIds.includes(targetId));
+    return broken < 0 ? input.tutorActions.length : broken;
+  };
+  return roadmap.concepts.map((concept) => {
+    const progress = learning?.projections.concepts.find((entry) => entry.conceptId === concept.id)?.progress ?? 'unseen';
+    const availability = learning?.projections.availability.find((entry) => entry.conceptId === concept.id)?.availability ?? 'locked';
+    const node = { id: concept.id, titolo: concept.title, stato: PROGRESS_WORDS[progress], accesso: ACCESS_WORDS[availability], prerequisiti: concept.prerequisiteIds };
+    if (!withTargets.has(concept.id)) return node;
+    const pretest = pretestReading(input.pretestOrientations, concept.id);
+    return { ...node, obiettivi: roadmap.targets.filter((target) => target.conceptId === concept.id).map((target) => {
+      const state = states.get(target.id);
+      const objective = { id: target.id, enunciato: target.statement, livelloRichiesto: target.requiredLevel, pretest, coperto: state?.covered ?? false,
+        livelloSuperato: state?.highestPassedLevel ?? null, ultimoEsito: state?.lastOutcome ?? null };
+      if (concept.id !== nodeId) return objective;
+      return { ...objective, partenza: pretest === 'verificato' || objective.livelloSuperato !== null ? 'problema' : 'spiegazione', domandeDiFila: asksInARow(target.id) };
+    }) };
+  });
+}
+
+/** A node with targets to review when a study chat resumes, as `ripresa.daRipassare` gives it. */
+export interface ReviewAtResumption {
+  readonly id: string;
+  readonly titolo: string;
+  readonly obiettivi: readonly { readonly id: string; readonly enunciato: string; readonly motivo: 'da ripassare' | 'da riconfermare' }[];
+}
+
+/**
+ * TUTORCTX (D14): the targets the review plan gives to review now (`readProjectReviewNeed`), by node in the order of the queue, for the
+ * Tutor of a study chat that resumes: it may open with one short recall question on one of them.
+ */
+export function reviewsAtResumption(roadmap: RoadmapProposal, need: readonly Pick<ReviewNeedFact, 'targetId' | 'reason'>[]): ReviewAtResumption[] {
+  const byNode = new Map<string, { id: string; titolo: string; obiettivi: ReviewAtResumption['obiettivi'][number][] }>();
+  for (const fact of need) {
+    const target = roadmap.targets.find((entry) => entry.id === fact.targetId);
+    const concept = roadmap.concepts.find((entry) => entry.id === target?.conceptId);
+    if (!target || !concept) continue;
+    const node = byNode.get(concept.id) ?? { id: concept.id, titolo: concept.title, obiettivi: [] };
+    node.obiettivi.push({ id: target.id, enunciato: target.statement, motivo: fact.reason === 'due' ? 'da ripassare' : 'da riconfermare' });
+    byNode.set(concept.id, node);
+  }
+  return [...byNode.values()];
+}
+
 /**
  * The context of a Tutor turn, in the order the Tutor reads it: the goal, the node (`tutorNode`), the exercises of each of its targets
- * (`exercises`, TAUGHT: covered, the next level, a ready item, the highest pass, the last outcome and its origin) and the nodes it is
- * connected to by a prerequisite, the active attachments, the returned exercise (`evento`), the resumption, the «Riformula» choice being
- * answered and those of the recent window, the outcomes of the artifacts, the review with the prerequisites to revisit, and the conversation.
+ * (`exercises`, TAUGHT: covered, the next level, a ready item, the highest pass, the last outcome and its origin), the map of the roadmap
+ * (`tutorMap`), the active attachments, the returned exercise (`evento`), the resumption with the targets to review (`reviewsAtResumption`),
+ * the «Riformula» choice being answered and those of the recent window, the outcomes of the artifacts, the review with the prerequisites
+ * to revisit, and the conversation.
  */
 export function tutorTurnContext(input: {
-  roadmap: RoadmapProposal | null | undefined; nodeId: string; goal: unknown; node: unknown; exercises: readonly TargetExerciseState[]; attachments: readonly unknown[];
-  returnFact: Record<string, unknown> | null; suspendedAt: Date | null;
+  roadmap: RoadmapProposal | null | undefined; nodeId: string; goal: unknown; node: unknown; learning: LearningResult | null; targetStates: readonly TargetExerciseState[];
+  pretestOrientations: readonly PretestOrientation[]; tutorActions: readonly TutorActionFact[]; attachments: readonly unknown[];
+  returnFact: Record<string, unknown> | null; suspendedAt: Date | null; reviewsAtResumption: readonly ReviewAtResumption[];
   rephrase: { readonly choice: RephraseChoice; readonly originalText: string } | null; rephraseDays: number; rephraseCounts: Partial<Record<RephraseChoice, number>>;
   artifactOutcomes: readonly unknown[]; review: unknown; reviewPrerequisites: readonly PrerequisiteToRevisit[] | undefined; conversation: TutorConversationContext;
 }): Record<string, unknown> {
-  const concept = input.roadmap?.concepts.find((item) => item.id === input.nodeId);
-  const connected = input.roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(input.nodeId)) ?? [];
+  const { roadmap } = input;
+  const nodeTargetIds = new Set(roadmap?.targets.filter((target) => target.conceptId === input.nodeId).map((target) => target.id));
+  const mappa = roadmap ? tutorMap({ roadmap, nodeId: input.nodeId, learning: input.learning, targetStates: input.targetStates, pretestOrientations: input.pretestOrientations, tutorActions: input.tutorActions }) : [];
   const rephraseCounts = Object.entries(input.rephraseCounts).map(([choice, count]) => [REPHRASE_LABELS[choice as RephraseChoice], count]);
-  return { goal: input.goal, node: input.node, exercises: input.exercises, connected, ...(input.attachments.length > 0 ? { attachments: input.attachments } : {}), ...(input.returnFact ? { evento: input.returnFact } : {}), ...(input.suspendedAt ? { ripresa: { sospesaIl: input.suspendedAt.toISOString() } } : {}),
+  return { goal: input.goal, node: input.node, exercises: input.targetStates.filter((state) => nodeTargetIds.has(state.targetId)), mappa,
+    ...(input.attachments.length > 0 ? { attachments: input.attachments } : {}), ...(input.returnFact ? { evento: input.returnFact } : {}),
+    ...(input.suspendedAt ? { ripresa: { sospesaIl: input.suspendedAt.toISOString(), ...(input.reviewsAtResumption.length ? { daRipassare: input.reviewsAtResumption } : {}) } } : {}),
     ...(input.rephrase ? { richiesta_riformulazione: { scelta: REPHRASE_LABELS[input.rephrase.choice], messaggioOriginale: input.rephrase.originalText } } : {}),
     ...(rephraseCounts.length ? { riformulazioni_recenti: { giorni: input.rephraseDays, scelte: Object.fromEntries(rephraseCounts) } } : {}),
     ...(input.artifactOutcomes.length ? { esiti_artefatti: input.artifactOutcomes } : {}),

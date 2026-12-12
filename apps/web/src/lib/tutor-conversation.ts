@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool, PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, latestUsableSummary, listSessions, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readTargetExerciseStates, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, latestUsableSummary, listSessions, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readTargetExerciseStates, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationProjectFacts } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiAiInvocationError, PREPARATION_CONCEPT_ID, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
@@ -15,7 +15,7 @@ import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArt
 import { accountNow, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
-import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, NODE_UNAVAILABLE, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, REPOSITORY_READ_SOURCES, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow } from './tutor-context';
+import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, NODE_UNAVAILABLE, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow } from './tutor-context';
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
 import type { ProviderSimulationOutcome } from '@mentat/contract';
 import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
@@ -232,13 +232,16 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const explainAgain = await readExplainAgainIntent(pool, turn.session_id);
     // V05: between the trials of a review the Tutor knows the review and the learned prerequisites to revisit, and may address them; the
     // trials stay the plan's. In a review the concept of a «Spiegami di nuovo questo» target is in scope too: the offer stands before a
-    // planned item. A study turn keeps its node only, whatever intent the message names (FIXV05).
+    // planned item. A study turn keeps its node only, whatever intent the message names (FIXV05), except when it resumes: then the nodes of
+    // the targets the review plan gives to review now are in scope too, for one recall question (TUTORCTX, D14).
     const review = turn.kind === 'review' ? await readSessionReviewView(pool, turn.session_id, learnerTime) as { items: { conceptId: string }[] } | null : null;
     const reviewScope = review && roadmap && learning ? reviewConversationScope({
       roadmap, reviewConceptIds: review.items.map((item) => item.conceptId), concepts: learning.projections.concepts,
       targets: learning.projections.targets, memory: learning.projections.memory, now: learnerTime,
     }) : null;
-    const otherConceptIds = review ? [...reviewScope?.conceptIds ?? [], ...roadmap?.targets.filter((target) => target.id === explainAgain?.targetId).map((target) => target.conceptId) ?? []] : [];
+    const toRecall = turn.kind === 'study' && roadmap && resumed.rows[0] ? reviewsAtResumption(roadmap, await readProjectReviewNeed(pool, turn.account_id, turn.project_id, learnerTime)) : [];
+    const otherConceptIds = review ? [...reviewScope?.conceptIds ?? [], ...roadmap?.targets.filter((target) => target.id === explainAgain?.targetId).map((target) => target.conceptId) ?? []]
+      : toRecall.map((node) => node.id).filter((conceptId) => conceptId !== turn.node_id);
     const entries = tutorContextEntries(conversation, compaction.summary);
     const conversationContext = tutorConversationContext({
       conversation, entries, compaction: compaction.summary, continuity,
@@ -251,8 +254,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const context = turn.kind === 'preparation'
       ? tutorPreparationContext({ preparation: await readPreparationFacts(pool, turn.project_id), conversation: conversationContext })
       : tutorTurnContext({
-        roadmap, nodeId: turn.node_id, goal: project.rows[0]?.goal, node: await readNode(turn.node_id), exercises: await readTargetExerciseStates(pool, turn.project_id, turn.node_id, learnerTime),
-        attachments, returnFact, suspendedAt: resumed.rows[0]?.suspended_at ?? null,
+        roadmap, nodeId: turn.node_id, goal: project.rows[0]?.goal, node: await readNode(turn.node_id), learning, targetStates: await readTargetExerciseStates(pool, turn.project_id, learnerTime),
+        pretestOrientations: await readPretestOrientations(pool, turn.project_id, learnerTime),
+        // The session's Tutor messages, the latest first: `domandeDiFila` counts the questions in a row that declared each target.
+        tutorActions: (await pool.query<{ action: string | null; covered_target_ids: string[] }>(
+          "SELECT action, covered_target_ids FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted ORDER BY seq DESC", [turn.session_id],
+        )).rows.map((row) => ({ action: row.action, targetIds: row.covered_target_ids })),
+        attachments, returnFact, suspendedAt: resumed.rows[0]?.suspended_at ?? null, reviewsAtResumption: toRecall,
         rephrase, rephraseDays, rephraseCounts, artifactOutcomes, review, reviewPrerequisites: reviewScope?.prerequisites, conversation: conversationContext,
       });
     // Reads kept by an earlier attempt are made again against the current rules: an archiving in between takes the text out of them.
@@ -328,14 +336,6 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }
       return undefined;
     };
-    const prior = await pool.query<{ action: string; rephrase_of: string | null }>("SELECT action, rephrase_of FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted ORDER BY seq DESC", [turn.session_id]);
-    let consecutiveExplains = 0;
-    for (const entry of prior.rows) {
-      // A rephrasing is not an ordinary explain: it neither counts nor interrupts the series.
-      if (entry.action === 'next' || entry.rephrase_of) continue;
-      if (entry.action !== 'explain') break;
-      consecutiveExplains++;
-    }
     // An answer to «Spiegami di nuovo questo» only explains; a review turn neither administers nor closes the review; a turn in preparation only explains.
     const mode = turn.kind === 'preparation' ? 'preparation' : explainAgain ? 'explain_again' : turn.kind === 'review' ? 'review' : 'study';
     let attemptNumber = 0;
@@ -369,7 +369,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // place of the provider call of the invocation that takes it, which then follows the path of the real outcome.
     let promptPending = true;
     let simulated: ProviderSimulationOutcome | null = null;
-    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
+    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
       // A simulated timeout starts a question on the turn's concept, then falls silent: the interrupted reply of a real silence ceiling.
       fetch: (...args: Parameters<typeof fetch>) => (simulated ? simulatedProviderFetch(simulated, { name: 'ask', partialArguments: `{"conceptId":${JSON.stringify(turn.node_id)},"presentation":{"message":"Risposta interrotta (timeout simulato dalla vista tester)` }) : fetch)(...args), onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
@@ -407,7 +407,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const stopReason = message.stopReason !== 'aborted' ? null : cancellation.signal.aborted ? 'cancelled' : 'silence';
       const trace = tutorTraceSteps({
         message, known: [secrets.apiKey, secrets.endpoint], ...(refusal ? { refusal } : {}),
-        ...(promptPending ? { prompt: describeTutorPrompt({ modelConfigId: record.modelConfigId, mode, consecutiveExplains, internalReads, context: confirmedReads.length ? { ...context, confirmedReads } : context }) } : {}),
+        ...(promptPending ? { prompt: describeTutorPrompt({ modelConfigId: record.modelConfigId, mode, internalReads, context: confirmedReads.length ? { ...context, confirmedReads } : context }) } : {}),
       });
       promptPending = false;
       const attemptUpdate = "UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, stop_reason=$18, trace=$19::jsonb, raw_output=$20::jsonb WHERE id=$1 AND status='sending'";
