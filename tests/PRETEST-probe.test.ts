@@ -4,7 +4,7 @@
 // and the administrations are the real ones.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { administerExercise, calculateProjectLearning, choosePretest, contestEvaluation, createDatabase, exerciseInFlight, projectCandidates, readPretestView, retireContestedItem, retireExerciseItem, settleAssessmentRunAfterPreparation, type DatabaseConnection } from '../packages/db/src/index';
+import { administerExercise, calculateProjectLearning, choosePretest, contestEvaluation, createDatabase, exerciseInFlight, projectCandidates, readPretestView, readProgressReading, retireContestedItem, retireExerciseItem, settleAssessmentRunAfterPreparation, type DatabaseConnection } from '../packages/db/src/index';
 import { readPretestVerifiedConcepts } from '../packages/db/src/learning-progress';
 import { applyMigrations, MIGRATION_ADVISORY_LOCK } from '../packages/db/src/migrations';
 import { newCommandId } from '../packages/sdk/src/index';
@@ -326,6 +326,40 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
       client.release();
     }
     expect((await database.pool.query('SELECT 1 FROM target_reviews WHERE project_id = $1', [learner.projectId])).rowCount).toBe(0);
+  });
+
+  it('the progress reading counts no pretest answer: no faced target, no reconfirmation, no review coverage; the answer stays in history', async () => {
+    const learner = await project();
+    await database.pool.query('UPDATE project_roadmaps SET approved_at = $2 WHERE project_id = $1', [learner.projectId, T0]);
+    // b-1 was learned on revision 0; a patch then moved it to revision 1, so it needs a reconfirmation (a review need of reason reconfirm).
+    const proposal = (await database.pool.query<{ proposal: { targets: { id: string; revision: string }[] } }>('SELECT proposal FROM project_roadmaps WHERE project_id = $1', [learner.projectId])).rows[0]!.proposal;
+    const previous = { ...proposal, targets: proposal.targets.map((target) => target.id === 'b-1' ? { ...target, revision: '0' } : target) };
+    const learnedAt = tick();
+    await database.pool.query('INSERT INTO learning_concessions (project_id, fact_type, fact_key, fact) VALUES ($1, $2, $3, $4::jsonb)', [learner.projectId, 'TargetLearned', 'b-1', JSON.stringify({
+      type: 'TargetLearned', targetId: 'b-1', evidenceId: randomUUID(), targetRevision: '0', requiredLevel: 2, level: 2, answeredAt: learnedAt.toISOString(), grantedAt: learnedAt.toISOString(),
+      scope: { conceptId: 'basi', targetId: 'b-1', targetRevision: '0', requiredLevel: 2 }, support: { evidenceId: randomUUID(), sequence: 1 }, ruleVersion: 'progress-v1' })]);
+    const patchWork = randomUUID();
+    const appliedAt = tick();
+    await database.pool.query(`INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at, completed_at) VALUES ($1, $2, $1, $3, 'generate_roadmap', 'completed', 1, $4, $4)`,
+      [patchWork, learner.accountId, learner.projectId, appliedAt]);
+    await database.pool.query(`INSERT INTO roadmap_generation_runs (work_id, project_id, context, performance_version, roadmap_version, max_restarts, cycle_id) VALUES ($1, $2, '{}'::jsonb, 1, 2, 0, $1)`,
+      [patchWork, learner.projectId]);
+    await database.pool.query(`INSERT INTO roadmap_patch_proposals (work_id, project_id, version, base_version, request, status, created_at, completed_at, applied_at, applied_roadmap_version, previous_roadmap)
+      VALUES ($1, $2, 1, 1, 'Precisa', 'applied', $3, $3, $3, 2, $4::jsonb)`, [patchWork, learner.projectId, appliedAt, JSON.stringify(previous)]);
+    // Answered only in the pretest: b-1 (a pass that would reconfirm it) and j-1; f-1 answered in study.
+    const run = await pretestRun(learner);
+    await answered(learner, 'b-1', 2, 'pass', run);
+    await answered(learner, 'j-1', 2, 'fail', run);
+    await answered(learner, 'f-1', 1, 'fail', null);
+
+    const reading = (await readProgressReading(database.pool, { accountId: learner.accountId, projectId: learner.projectId, now: tick() }))!;
+    const inProgress = reading.velocity.firstMilestone.inProgress;
+    expect(inProgress.find(({ targetId }) => targetId === 'j-1')).toMatchObject({ faced: false, attempts: 0 });
+    expect(inProgress.find(({ targetId }) => targetId === 'f-1')).toMatchObject({ faced: true, attempts: 1 });
+    expect(reading.reviews!.coverage).toMatchObject({ needTargetIds: ['b-1'], verifiedTargetIds: [], byReason: { reconfirm: { needs: 1, verified: 0 } } });
+    expect(reading.measures.find(({ id }) => id === 'reconfirmations')).toMatchObject({ value: 0 });
+    // The raw answers are still there.
+    expect((await database.pool.query("SELECT 1 FROM exercise_evidences WHERE project_id = $1 AND target_id IN ('b-1', 'j-1')", [learner.projectId])).rowCount).toBe(2);
   });
 
   // Last: it takes the schema back to before 0132 and forward again.
