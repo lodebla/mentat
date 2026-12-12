@@ -258,10 +258,10 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     expect(revisedTarget.revision).not.toBe('1');
     // The old L2 observation is not proof of the new revision: the orientation of t1 is re-examined, not verified.
     expect(after.pretest?.classifications?.t1).not.toBe('verified_l2');
-    // Re-examination, not a negative verdict: t1 is unassessed for its new revision (no block), and the same backend signal
-    // the map shows as «da riconfermare» names it (one notion, from the learning projection).
+    // Re-examination, not a negative verdict: t1 is unassessed for its new revision (no block). t1 was answered only in the pretest,
+    // which grants no start, attempt or learned target (PRETEST): the learning projection has nothing on t1 to reconfirm.
     expect(after.pretest?.classifications?.t1).toBe('unassessed');
-    expect(after.focus.availability.find((entry) => entry.conceptId === 'joins')!.reconfirmTargetIds).toEqual(['t1']);
+    expect(after.focus.availability.find((entry) => entry.conceptId === 'joins')!.reconfirmTargetIds).toEqual([]);
     // The SSE fact of the commit already carries the re-examined orientation.
     const applied = (await client.getProjectEventHistory(projectId, undefined, 100)).events.find((event) => event.type === 'roadmap_patch_applied')!;
     expect((applied.data as { pretest?: { classifications?: Record<string, string> } }).pretest?.classifications?.t1).toBe('unassessed');

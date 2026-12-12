@@ -4,9 +4,9 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ExerciseView, ProjectSnapshot } from '../packages/contract/src/index';
+import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -318,7 +318,7 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     // A pretest pass is a hint, never a proof: not even ta, required at L2 and passed at L2, is learned.
     for (const targetId of ['ta', 'tb', 'tc']) expect(targetProgress(concluded, targetId)).not.toBe('learned');
     // Nor any other input of learning: no grant, no memory to review, no Elo update.
-    const database = new Pool({ connectionString: environment.databaseUrl, max: 1 });
+    const database = createDatabase(environment.databaseUrl, 1).pool;
     try {
       const derived = await database.query<{ grants: number; scheduled: number; elo: number }>(
         `SELECT (SELECT count(*) FROM learning_concessions WHERE project_id = $1)::int AS grants,
