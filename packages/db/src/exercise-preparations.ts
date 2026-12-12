@@ -13,6 +13,11 @@ export interface PreparationInput {
   probe?: { runId: string };
   /** Only answer whether a preparation would be requested: no row is written. */
   dryRun?: boolean;
+  /**
+   * D28: the request an evaluated outcome makes for the next exercise of its target (`requestPreparationAfterOutcome`). Each outcome is
+   * worth one automatic attempt: a last failed or held preparation does not stop it. No other request passes over one.
+   */
+  afterOutcome?: true;
 }
 
 /** E18: the target × revision × level is «target da rivedere»: no automatic preparation is started or admitted for it. */
@@ -46,7 +51,16 @@ export async function blockedPreparations(client: Pool | PoolClient, key: Prepar
   return { interactive: blocked((await lastPreparation(client, key, null, true, underReview)).rows), bands };
 }
 
-/** Caller holds the project lock. Failed automatic work is never silently retried. */
+/**
+ * D28: whether the last study preparation of a target × revision × level (a pending one first, then the most recent, pool preparations
+ * included, as «Mettiti alla prova» reads it) ended in `hold` or failed: the state an outcome retries once.
+ */
+export async function lastPreparationStopped(client: Pool | PoolClient, key: PreparationKey): Promise<boolean> {
+  const last = (await lastPreparation(client, key, null, false)).rows[0];
+  return last?.status === 'hold' || last?.status === 'failed';
+}
+
+/** Caller holds the project lock. Failed automatic work is never silently retried: only a new outcome gets one attempt (`afterOutcome`). */
 export async function requestExercisePreparation(client: PoolClient, input: PreparationInput): Promise<string | null> {
   // A background preparation is automatic (pool refill, missing band): none starts on a key under review (E18). An interactive request
   // for a learner who is waiting stays possible.
@@ -72,12 +86,12 @@ export async function requestExercisePreparation(client: PoolClient, input: Prep
       }
       return last.work_id;
     }
-    if (last?.status === 'hold' || last?.status === 'failed') return null;
+    if ((last?.status === 'hold' || last?.status === 'failed') && !input.afterOutcome) return null;
   }
   if (input.dryRun) return 'dry-run';
   const workId = randomUUID();
   await client.query(`INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at) SELECT $1,$2,$3,$4,'prepare_exercise','accepted',COALESCE(max(seq),0)+1,$5 FROM project_events WHERE project_id=$4`, [workId, input.accountId, input.commandId, input.projectId, input.now]);
-  await client.query(`INSERT INTO exercise_preparations (work_id, project_id, target_id, target_revision, target_statement, level, roadmap_version, status, priority, difficulty_band, unlock_ordinal, purpose, max_duration_seconds) VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$11,$12)`, [workId, input.projectId, input.target.id, input.target.revision, input.target.statement, input.level, input.roadmapVersion, input.priority, input.difficultyBand ?? null, input.unlockOrdinal ?? null, input.probe ? 'pretest_probe' : 'study', input.probe ? PRETEST_MAX_DURATION_SECONDS : null]);
+  await client.query(`INSERT INTO exercise_preparations (work_id, project_id, target_id, target_revision, target_statement, level, roadmap_version, status, priority, difficulty_band, unlock_ordinal, purpose, max_duration_seconds, after_outcome) VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$11,$12,$13)`, [workId, input.projectId, input.target.id, input.target.revision, input.target.statement, input.level, input.roadmapVersion, input.priority, input.difficultyBand ?? null, input.unlockOrdinal ?? null, input.probe ? 'pretest_probe' : 'study', input.probe ? PRETEST_MAX_DURATION_SECONDS : null, input.afterOutcome === true]);
   return workId;
 }
 

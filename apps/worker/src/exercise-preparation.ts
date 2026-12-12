@@ -370,12 +370,13 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     if (!next) throw new Error('Project unavailable');
     // A preparation requested by a Tutor turn that no learner command started (a return turn) has no cause but the Tutor: its technical
     // command id is not a learner command and must not be published as `causedBy`. Neither has one requested for a sampled recall of a
-    // return after a pause (V07): the plan asked for it, not a command.
-    const origin = await client.query<{ administration_request: { tutorTurnId?: string; causedBy?: string | null } | null; for_reentry: boolean }>(
-      'SELECT administration_request, EXISTS (SELECT 1 FROM review_reentry_preparations WHERE work_id = $1) AS for_reentry FROM exercise_preparations WHERE work_id=$1', [workId],
+    // return after a pause (V07): the plan asked for it, not a command; nor one an evaluated outcome requested (D28).
+    const origin = await client.query<{ administration_request: { tutorTurnId?: string; causedBy?: string | null } | null; for_reentry: boolean; after_outcome: boolean }>(
+      'SELECT administration_request, EXISTS (SELECT 1 FROM review_reentry_preparations WHERE work_id = $1) AS for_reentry, after_outcome FROM exercise_preparations WHERE work_id=$1', [workId],
     );
     const originRequest = origin.rows[0]?.administration_request;
-    const causedBy = originRequest?.tutorTurnId ? originRequest.causedBy ?? undefined : work.unlock_ordinal === null && !origin.rows[0]?.for_reentry ? work.command_id : undefined;
+    const causedBy = originRequest?.tutorTurnId ? originRequest.causedBy ?? undefined
+      : work.unlock_ordinal === null && !origin.rows[0]?.for_reentry && !origin.rows[0]?.after_outcome ? work.command_id : undefined;
     const event = await appendProjectEvent(client, { projectId: work.project_id, type: status === 'failed' ? 'exercise_preparation_failed' : 'exercise_preparation_completed', now: now(), causedBy, refs: { projectId: work.project_id, workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
     await client.query('UPDATE work_items SET status = $2, completed_seq = $3, completed_at = $4, outcome = $5::jsonb WHERE id = $1', [workId, status === 'failed' ? 'failed' : 'completed', event.seq, now(), JSON.stringify({ status, ...(failure ? { reason: failure } : {}) })]);
     await client.query('COMMIT');

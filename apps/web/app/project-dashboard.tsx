@@ -512,11 +512,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           for (const attachmentId of unknown) knownAttachments.current.delete(attachmentId);
         });
       }
-      // TAUGHT: a delivered explanation, question or artifact of the Tutor in the study session may cover targets; «Mettiti alla prova»
-      // reads the covered ones from the project snapshot, so it is read again through the one coalesced read, whose sequence guard keeps
-      // an older answer from replacing a newer one.
-      if (event.data.sessionId !== null && event.data.sessionId === snapshotsRef.current.get(event.projectId)?.focus.activeSessionId
-          && event.data.entries.some((entry) => entry.entryId === event.refs.entryId && entry.author === 'tutor' && !entry.interrupted && entry.action !== undefined && entry.action !== 'exercise')) {
+      // TAUGHT: a delivered explanation or artifact of the Tutor in the study session may cover targets, and so may the learner's message
+      // after a question of the Tutor (D27); «Mettiti alla prova» reads the covered ones from the project snapshot, so it is read again
+      // through the one coalesced read, whose sequence guard keeps an older answer from replacing a newer one.
+      const added = event.data.entries.find((entry) => entry.entryId === event.refs.entryId);
+      if (added && event.data.sessionId !== null && event.data.sessionId === snapshotsRef.current.get(event.projectId)?.focus.activeSessionId
+          && (added.author === 'tutor' ? !added.interrupted && (added.action === 'explain' || added.action === 'artifact')
+            : event.data.entries.some((entry) => entry.author === 'tutor' && entry.action === 'ask' && entry.seq < added.seq))) {
         refreshProject(event.projectId, 'Ricarica il progetto per vedere gli obiettivi pronti per la prova.');
       }
       setProjectSnapshots((current) => {

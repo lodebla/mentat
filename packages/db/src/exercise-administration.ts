@@ -5,7 +5,7 @@ import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, st
 import { abandonedTrial } from './abandoned-trial';
 import { readCurrentEloState } from './elo-state';
 import { calculateProjectLearning, readEvidenceValidityEvents, readPretestVerifiedConcepts, readProjectEvidence, readTargetMemory } from './learning-progress';
-import { blockedPreparations, requestExercisePreparation } from './exercise-preparations';
+import { blockedPreparations, isTargetUnderReview, lastPreparationStopped, requestExercisePreparation } from './exercise-preparations';
 import { readCoveredTargetIds } from './target-coverage';
 
 function shuffled<T>(values: readonly T[]): T[] {
@@ -89,8 +89,11 @@ export async function administerExercise(pool: Pool, input: AdministrationInput)
   });
 }
 
-/** `preparationCompleted`: the continuation of a preparation, which delivers what was admitted when it was asked for (the gate is not asked again). */
-interface DecisionInput extends AdministrationInput { conceptId?: string; sessionId?: string | null; preparationCompleted?: boolean }
+/**
+ * `preparationCompleted`: the continuation of a preparation, which delivers what was admitted when it was asked for (the gate is not asked
+ * again). `afterOutcome`: the decision an evaluated outcome takes for the next exercise (D28), which a failed or held preparation does not block.
+ */
+interface DecisionInput extends AdministrationInput { conceptId?: string; sessionId?: string | null; preparationCompleted?: boolean; afterOutcome?: boolean }
 
 /**
  * The explanations and artifacts the Tutor gave on the node of the target after each of its evidence, in any session. Only these count as help:
@@ -175,13 +178,42 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     // or held probe preparation blocks only within its run: an explicit restart prepares the probe again.
     const pretest = input.assessmentRunId !== undefined && !input.testOut;
     const probe = pretest ? { runId: input.assessmentRunId! } : undefined;
+    const targetNeedsEvidence = !progress || progress.progress !== 'learned' || progress.needsVerification || reviewDue;
+    const blocked = await blockedPreparations(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level, ...(probe ? { probe } : {}) });
     const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.review ? 'review' : input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
       ...(input.review ? { maxDurationSeconds: input.review.maxDurationSeconds } : {}), ...(pretest ? { pretest } : {}),
       items: poolItems.rows.map(({ final_item, retired, probe }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version), ...(probe ? { probe } : {}) })), evidence, validityEvents, learnerMessages, learnerRequest: input.learnerRequest ?? null,
       lastExercise, seenItemIds: seen.rows.map((row) => row.item_id), helpSinceEvidence: await readHelpSinceEvidence(client, input.projectId, target, evidence), memory, eloRating: ratingState?.rating ?? null,
-      targetNeedsEvidence: !progress || progress.progress !== 'learned' || progress.needsVerification || reviewDue,
-      blockedPreparations: await blockedPreparations(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level, ...(probe ? { probe } : {}) }) });
-    return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision, probe };
+      targetNeedsEvidence, blockedPreparations: input.afterOutcome ? { ...blocked, interactive: false } : blocked });
+    return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision, probe, targetNeedsEvidence };
+}
+
+/**
+ * D28: after an evaluated outcome the code wants the next study exercise of its target as the side panel would ask for it now (the same gate,
+ * level and selection). When no item is ready at that level and the last preparation of it ended in `hold` or failed (the panel says
+ * «Verifica non disponibile»), the outcome requests it once, past that preparation: each outcome is worth one automatic attempt, if the
+ * target still needs evidence and is not under review (E18). Every other request keeps the rule that failed automatic work is not
+ * retried, so a failure of this attempt stays until the next outcome or the learner's «Prepara un nuovo esercizio». Caller holds the
+ * project lock (the evaluation's commit). Returns the new preparation, if any.
+ */
+export async function requestPreparationAfterOutcome(client: PoolClient, input: { accountId: string; projectId: string; targetId: string; now: Date }): Promise<string | null> {
+  // Most outcomes meet no stopped preparation of their target: the selection is not run for them.
+  const stopped = await client.query("SELECT 1 FROM exercise_preparations WHERE project_id = $1 AND target_id = $2 AND purpose = 'study' AND status IN ('hold', 'failed') LIMIT 1",
+    [input.projectId, input.targetId]);
+  if (!stopped.rowCount) return null;
+  const decided = await decideAdministration(client, { projectId: input.projectId, targetId: input.targetId, now: input.now, afterOutcome: true });
+  if (decided.conflict || !decided.targetNeedsEvidence) return null;
+  const { target, level, roadmapVersion, sessionId } = decided;
+  const decision = decided.decision;
+  if (decision.status !== 'preparation_required') return null;
+  const key = { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level };
+  if (!await lastPreparationStopped(client, key) || await isTargetUnderReview(client, key)) return null;
+  const workId = await requestExercisePreparation(client, { accountId: input.accountId, projectId: input.projectId, commandId: randomUUID(), now: input.now, target, level, roadmapVersion,
+    priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, afterOutcome: true });
+  if (!workId) return null;
+  await appendProjectEvent(client, { projectId: input.projectId, sessionId, type: 'exercise_preparation_requested', now: input.now, causedBy: null, refs: { workId },
+    data: { workId, targetId: target.id, level, status: 'pending' } });
+  return workId;
 }
 
 /**

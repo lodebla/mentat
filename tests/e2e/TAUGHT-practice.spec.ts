@@ -1,9 +1,10 @@
 // TAUGHT in the browser, with coverage read from the facts (`specEnvironments` in packages/testing/src/run-playwright.ts): a target the
 // Tutor has not explained has no «Inizia» in «Mettiti alla prova», which says the explanation comes first and offers «Lo so già», also
-// while its item is still being prepared; the exercise started that way gets the Tutor's comment, during which nothing new starts and the
-// panel and the composer button say why; the old «Esercizio pronto» card is gone; the composer button sends its request alone (no draft
-// text, files or question being answered), and the explanation it gets opens the target's exercise in the open panel without a reload; on
-// a phone the composer button keeps the send button in its row.
+// while its item is still being prepared; a question of the Tutor that declares a target covers it only once the learner writes after it
+// (D27: an exercise answer is no reply), and the panel follows that message without a reload; the exercise started with «Lo so già» gets
+// the Tutor's comment, during which nothing new starts and the panel and the composer button say why; the old «Esercizio pronto» card is
+// gone; the composer button sends its request alone (no draft text, files or question being answered), and the explanation it gets opens
+// the target's exercise in the open panel without a reload; on a phone the composer button keeps the send button in its row.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
@@ -35,13 +36,14 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
       let args: unknown;
       if (names.includes('ask')) {
         tutorBodies.push(body);
-        // The opening asks a question without covering anything; the second turn is the comment of the outcome, held at the provider (it
-        // leaves the question open); the third answers the exercise request by explaining t2 first, and declares it.
+        // The opening asks a question that declares t3 (it covers t3 only once the learner writes); the second turn is the comment of the
+        // outcome, held at the provider (it leaves the question open); the third answers the exercise request by explaining t2 first, and
+        // declares it.
         if (tutorBodies.length === 2) await commentGate.promise;
         if (tutorBodies.length === 3) await explainGate.promise;
         if (tutorBodies.length >= 4) await laterGate.promise;
         name = tutorBodies.length === 1 ? 'ask' : 'explain';
-        args = tutorBodies.length === 1 ? { conceptId: 'joins', intent: 'Capire', presentation: { message: 'Benvenuto: quale join usi di solito?' }, response: { kind: 'free_text' }, targetIds: [] }
+        args = tutorBodies.length === 1 ? { conceptId: 'joins', intent: 'Capire', presentation: { message: 'Benvenuto: quale join usi di solito?' }, response: { kind: 'free_text' }, targetIds: ['t3'] }
           : tutorBodies.length === 2 ? { conceptId: 'joins', intent: 'Commentare', presentation: { message: 'Commento del Tutor sull’esito della prova.' }, targetIds: [] }
           : { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Prima vediamo la FULL JOIN.' }, targetIds: ['t2'] };
       } else if (name === 'propose_roadmap') args = { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 }, { id: 't2', conceptId: 'joins', revision: '1', statement: 'Usare la FULL JOIN', requiredLevel: 2 }, { id: 't3', conceptId: 'joins', revision: '1', statement: 'Scrivere una CROSS JOIN', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] };
@@ -107,7 +109,8 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     await expect(goalT1.getByText('Prima la spiegazione: chiedila al Tutor.')).toBeVisible();
     await expect(practice.getByTestId('practice-start-t1')).toHaveCount(0);
     await expect(page.getByTestId('practice-offer')).toHaveCount(0);
-    // A goal whose item is still being prepared and that nothing covered: the same notice and «Lo so già», not a passive wait.
+    // A goal whose item is still being prepared and that nothing covered (the opening question declared it, but the learner has not
+    // written yet): the same notice and «Lo so già», not a passive wait.
     const goalT3 = practice.getByRole('listitem').filter({ hasText: 'Scrivere una CROSS JOIN' });
     await expect(goalT3).toHaveAttribute('data-state', 'preparing');
     await expect(goalT3.getByText('Prima la spiegazione: chiedila al Tutor.')).toBeVisible();
@@ -138,6 +141,8 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     await expect(goalT1.getByText('Prima la spiegazione: chiedila al Tutor.')).toHaveCount(0);
     await expect(practice.getByTestId('practice-known-t1')).toHaveCount(0);
     expect(tutorBodies).toHaveLength(2);
+    // The exercise answer is no reply to the opening question: t3 still asks for the explanation first.
+    await expect(practice.getByTestId('practice-known-t3')).toBeVisible();
 
     // The composer button asks for an exercise on its own: with a draft, a file and the open question chosen for the reply, its request
     // carries none of them, and the draft and the file stay. The Tutor explains t2 first and declares it, and the open panel offers t2's
@@ -155,6 +160,9 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     expect(command).not.toHaveProperty('attachments');
     expect(command).not.toHaveProperty('replyToEntryId');
     await expect(chat.getByText('Vorrei fare un esercizio.', { exact: true })).toBeVisible();
+    // The learner wrote after the opening question: t3 is covered now, without a reload, and waits for its item.
+    await expect(goalT3.getByText('In preparazione…')).toBeVisible();
+    await expect(practice.getByTestId('practice-known-t3')).toHaveCount(0);
     await expect(composer).toHaveValue('Una bozza da finire');
     await expect(page.getByLabel('File da inviare').getByText('appunti.txt')).toBeVisible();
     // The browser's project reads are answered with what the server said when they were made, but only once released.

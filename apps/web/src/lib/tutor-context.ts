@@ -15,7 +15,7 @@ export const EXERCISE_REFUSALS: Record<string, string> = {
   history_item_missing: 'Verifica non disponibile: l’item dell’ultima prova non è più nel pool. Scegli ask o explain.',
   exercise_preparation_in_progress: 'Lo stesso esercizio è già in preparazione per un’altra richiesta (non quella che hai citato): l’azione exercise non può partire ora. Scegli ask o explain; l’esercizio già richiesto arriverà quando sarà pronto.',
   verification_unavailable: 'Verifica non disponibile per questo target e livello. Scegli ask o explain; solo il learner può richiedere esplicitamente un nuovo esercizio.',
-  target_not_covered: 'Questo target non è ancora coperto (exercises[].covered è false): nessuna tua spiegazione lo ha dichiarato e il learner non lo ha superato. Prima spiegalo con explain, ask o artifact indicando il suo id in targetIds; oppure, se il learner ha scritto di saperlo già, ripeti exercise con alreadyKnown e le sue parole esatte.',
+  target_not_covered: 'Questo target non è ancora coperto (exercises[].covered è false): nessuna tua spiegazione lo ha dichiarato e il learner non lo ha superato. Prima spiegalo con explain o artifact indicando il suo id in targetIds (una domanda ask lo copre solo dopo che il learner ha risposto); oppure, se il learner ha scritto di saperlo già, ripeti exercise con alreadyKnown e le sue parole esatte.',
 };
 
 /** What the Tutor is told when it names an artifact, or a version of it, that this node cannot reuse. */
