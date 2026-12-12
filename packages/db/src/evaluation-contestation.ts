@@ -75,7 +75,9 @@ export async function contestEvaluation(
       [eventId, input.projectId, evidence.id, exercise.id, seq, reason, item.type === 'open_short' ? causeNotDistinguished : null, JSON.stringify(caseRecord), input.now],
     );
 
-    if ((await client.query('SELECT 1 FROM exercise_administrations WHERE id = $1 AND elo_prediction IS NOT NULL', [exercise.id])).rowCount) {
+    // Only an answer that fed the rating recalculates it: a pretest answer fed none (`feedsLearning`), unless a legacy one already did.
+    if ((await client.query(`SELECT 1 FROM exercise_administrations a WHERE a.id = $1 AND a.elo_prediction IS NOT NULL
+        AND (a.elo_update IS NOT NULL OR NOT EXISTS (SELECT 1 FROM assessment_runs r WHERE r.id = a.assessment_run_id AND r.kind = 'pretest'))`, [exercise.id])).rowCount) {
       await recalculateEloFor(client, { projectId: input.projectId, targetId: exercise.target_id, targetRevision: exercise.target_revision, level: item.level, evidenceId: evidence.id, eventId, seq, now: input.now });
     }
     const memory = await reconstructMemory({ targetId: exercise.target_id, targetRevision: exercise.target_revision, observations: await readMemoryObservations(client, input.projectId) },
