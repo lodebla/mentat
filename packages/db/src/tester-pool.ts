@@ -8,10 +8,11 @@ export type TesterPoolDiagnosticsOutcome = { kind: 'ok'; view: TesterPoolDiagnos
 
 interface PreparationRow {
   work_id: string; target_id: string; target_revision: string; level: 1 | 2 | 3; status: 'pending' | 'admitted' | 'hold' | 'failed'; item_id: string | null;
-  failure: string | null; replaces_item_id: string | null; retry_of_work_id: string | null; band: PoolItemDiagnostic['band'];
+  failure: string | null; replaces_item_id: string | null; retry_of_work_id: string | null; band: PoolItemDiagnostic['band']; purpose: 'study' | 'pretest_probe';
 }
 
-const keyOf = (row: { target_id: string; target_revision: string; level: number; band: unknown }) => JSON.stringify([row.target_id, row.target_revision, row.level, row.band]);
+/** Peers share target × revision × level × band and purpose: a pretest probe is compared with probes only. */
+const keyOf = (row: { target_id: string; target_revision: string; level: number; band: unknown; purpose: string }) => JSON.stringify([row.target_id, row.target_revision, row.level, row.band, row.purpose]);
 
 export interface ErrorEvidence { readonly itemId: string; readonly targetId: string; readonly targetRevision: string; readonly answeredAt: number }
 
@@ -41,7 +42,7 @@ export async function requestedOpeningsAfterErrors(client: PoolClient, projectId
 export async function readTesterPoolDiagnostics(pool: Pool, accountId: string, projectId: string, thresholds: PoolSignalThresholds): Promise<TesterPoolDiagnosticsOutcome> {
   const outcome = await inTesterSnapshot(pool, accountId, projectId, async (client): Promise<TesterPoolDiagnosticsView> => {
     const preparations = (await client.query<PreparationRow>(
-      `SELECT ep.work_id, ep.target_id, ep.target_revision, ep.level, ep.status, ep.item_id, ep.failure, ep.replaces_item_id, ep.retry_of_work_id, ep.final_item->>'difficultyBand' AS band
+      `SELECT ep.work_id, ep.target_id, ep.target_revision, ep.level, ep.status, ep.item_id, ep.failure, ep.replaces_item_id, ep.retry_of_work_id, ep.final_item->>'difficultyBand' AS band, ep.purpose
        FROM exercise_preparations ep JOIN work_items w ON w.id = ep.work_id WHERE ep.project_id = $1 ORDER BY w.accepted_seq`, [projectId])).rows;
     const retirements = new Map((await client.query<{ item_id: string; reason: 'revision_changed' | 'contested' | 'manual' | 'source_archived'; note: string | null; retired_at: Date; new_revision: string | null }>(
       'SELECT item_id, reason, note, retired_at, new_revision FROM exercise_item_retirements WHERE project_id = $1', [projectId])).rows.map((row) => [row.item_id, row]));

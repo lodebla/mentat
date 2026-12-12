@@ -79,8 +79,9 @@ async function readFacts(client: PoolClient, selection: Selection) {
   const item = `x.item->>'itemId' AS item_id, (x.item->>'level')::int AS level, x.item->>'difficultyBand' AS band, COALESCE(x.item->>'type', 'unknown') AS type`;
   const [evidences, contestations, rephrases, concessions, reports, verifications, retirements] = await Promise.all([
     client.query<{ id: string; project_id: string; account_id: string; seq: string; exercise_id: string; target_id: string; target_revision: string;
-      outcome: 'pass' | 'partial' | 'fail'; recall_outcome: string | null; evidence_open: boolean; prediction_open: boolean } & ItemRow>(
+      outcome: 'pass' | 'partial' | 'fail'; recall_outcome: string | null; evidence_open: boolean; prediction_open: boolean; pretest: boolean } & ItemRow>(
       `SELECT v.id, v.project_id, p.account_id, v.content_seq AS seq, x.id AS exercise_id, v.target_id, v.target_revision, v.outcome, v.recall_outcome, ${item},
+              EXISTS (SELECT 1 FROM assessment_runs r WHERE r.id = x.assessment_run_id AND r.kind = 'pretest') AS pretest,
               ${unseen ? 'true AS evidence_open, true AS prediction_open' : 'v.id::text = ANY($3::text[]) AS evidence_open, v.id::text = ANY($4::text[]) AS prediction_open'}
        FROM exercise_evidences v JOIN exercise_administrations x ON x.id = v.exercise_id JOIN projects p ON p.id = v.project_id ${scope('v', 'content_seq')}
        WHERE ${which(['evidence'], 'v', 'v.id::text')} ${order('v', 'content_seq')}`,
@@ -199,7 +200,8 @@ async function reportInput(client: PoolClient, found: Facts): Promise<{ input: M
       const fact = see('evidence', row);
       const named = target(row.project_id, row.target_id);
       input.outcomes.push({ ...fact, target: named, targetRevision: row.target_revision, item: itemOf(row.project_id, row), outcome: row.outcome });
-      input.measures.push({ ...fact, target: named, targetRevision: row.target_revision, fact: 'attempt', recall: row.recall_outcome === 'success' || row.recall_outcome === 'failure' ? row.recall_outcome : null });
+      // A pretest answer is a fact about the item, not a learning attempt: it stays in the outcomes, out of the learning measures.
+      if (!row.pretest) input.measures.push({ ...fact, target: named, targetRevision: row.target_revision, fact: 'attempt', recall: row.recall_outcome === 'success' || row.recall_outcome === 'failure' ? row.recall_outcome : null });
     }
     if (row.prediction_open) predicted.set(row.project_id, (predicted.get(row.project_id) ?? new Map<string, string>()).set(row.exercise_id, row.id));
   }
