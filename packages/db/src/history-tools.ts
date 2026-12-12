@@ -71,8 +71,10 @@ export interface ListedSession {
   readonly sessionId: string;
   readonly projectId: string;
   readonly project: string;
-  /** Null for the conversation of the preparation (`kind: 'preparation'`, TUTORPREP): it has no node. */
+  /** Null for the conversation of the preparation (`kind: 'preparation'`, TUTORPREP): it has no node. For a chat that moved, its node now. */
   readonly nodeId: string | null;
+  /** ONECHAT: the nodes a study chat crossed, in order; absent while it stayed on one node. */
+  readonly nodes?: readonly string[];
   readonly kind: SessionKind;
   readonly startedAt: string;
   readonly endedAt: string | null;
@@ -86,9 +88,10 @@ export async function listSessions(client: Queryable, caller: HistoryCaller, inp
   const projects = await reachableProjects(client, caller, input.scope);
   if (isError(projects)) return projects;
   const limit = clamp(input.limit, caller.limits.listSessionsDefault, caller.limits.listSessionsMax);
-  const rows = await client.query<{ id: string; project_id: string; topic: string; node_id: string | null; kind: SessionKind; status: string; started_at: Date; suspended_at: Date | null; messages: string; recap: string | null }>(
+  const rows = await client.query<{ id: string; project_id: string; topic: string; node_id: string | null; kind: SessionKind; status: string; started_at: Date; suspended_at: Date | null; messages: string; recap: string | null; nodes: string[] | null }>(
     `SELECT s.id, s.project_id, p.topic, s.node_id, s.kind, s.status, s.started_at, s.suspended_at,
             (SELECT count(*) FROM tutor_entries e WHERE e.session_id = s.id AND ${VISIBLE_ENTRY}) AS messages,
+            (SELECT array_agg(c.previous_node_id ORDER BY c.seq) || array_agg(c.node_id ORDER BY c.seq) FROM tutor_node_changes c WHERE c.session_id = s.id) AS nodes,
             (SELECT c.text FROM context_summaries c
              WHERE c.session_id = s.id AND c.kind = 'continuity' AND c.invalidated_at IS NULL
                AND NOT EXISTS (SELECT 1 FROM unnest(c.attachment_ids) dependency WHERE NOT EXISTS (SELECT 1 FROM project_attachments a WHERE a.id = dependency AND a.status = 'active'))
@@ -100,7 +103,8 @@ export async function listSessions(client: Queryable, caller: HistoryCaller, inp
   );
   return {
     sessions: rows.rows.map((row) => ({
-      sessionId: row.id, projectId: row.project_id, project: row.topic, nodeId: row.node_id, kind: row.kind, startedAt: row.started_at.toISOString(), endedAt: iso(row.suspended_at),
+      sessionId: row.id, projectId: row.project_id, project: row.topic, nodeId: row.node_id, ...(row.nodes ? { nodes: [row.nodes[0]!, ...row.nodes.slice(row.nodes.length / 2)] } : {}),
+      kind: row.kind, startedAt: row.started_at.toISOString(), endedAt: iso(row.suspended_at),
       active: row.status === 'active', messages: Number(row.messages), recap: row.recap === null ? null : summaryProse(row.recap),
     })),
   };
@@ -129,7 +133,7 @@ export async function searchHistory(client: Queryable, caller: HistoryCaller, in
   if (to && 'error' in to) return to;
   const limit = clamp(input.limit, caller.limits.searchDefault, caller.limits.searchMax);
   const rows = await client.query<{ id: string; seq: number; author: 'learner' | 'tutor'; text: string; session_id: string; project_id: string; node_id: string | null; kind: SessionKind; topic: string; at: Date | null }>(
-    `SELECT e.id, e.seq, e.author, e.text, e.session_id, e.project_id, s.node_id, s.kind, p.topic, ev.occurred_at AS at
+    `SELECT e.id, e.seq, e.author, e.text, e.session_id, e.project_id, COALESCE(e.node_id, s.node_id) AS node_id, s.kind, p.topic, ev.occurred_at AS at
      FROM tutor_entries e
      JOIN learning_sessions s ON s.id = e.session_id
      JOIN projects p ON p.id = e.project_id

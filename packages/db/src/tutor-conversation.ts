@@ -69,13 +69,14 @@ export const CONVERSATION_PAGE_ENTRIES = 50;
 
 /**
  * An open question, for `a` (the entry) in `s` (its session): a Tutor `ask` nobody answered, which the conversation went past, because
- * a later Tutor entry superseded it, the session was resumed after it, or the session is no longer the active one. The question the
- * learner is simply expected to answer next is not open: it is the current turn.
+ * a later Tutor entry superseded it, the session was resumed after it, the chat moved to another node after it (ONECHAT), or the session
+ * is no longer the active one. The question the learner is simply expected to answer next is not open: it is the current turn.
  */
 const OPEN_QUESTION = `a.author = 'tutor' AND a.action = 'ask' AND NOT a.interrupted
   AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id = a.id)
   AND (s.status <> 'active'
     OR EXISTS (SELECT 1 FROM tutor_resumptions u WHERE u.session_id = a.session_id AND u.seq > a.seq)
+    OR EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id = a.session_id AND c.seq > a.seq)
     OR EXISTS (SELECT 1 FROM tutor_entries t WHERE t.session_id = a.session_id AND t.author = 'tutor' AND NOT t.interrupted AND t.seq > a.seq)
     OR EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=a.project_id AND e.session_id=a.session_id
       AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq > a.seq))`;
@@ -96,9 +97,9 @@ export async function readConversation(client: Queryable, projectId: string, req
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
   const pageSize = window === 'all' ? null : window.limit ?? CONVERSATION_PAGE_ENTRIES;
   const before = window === 'all' ? null : window.before ?? null;
-  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null }>(
+  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; node_id: string | null }>(
     `SELECT * FROM (
-       SELECT id, session_id, seq, author, text, action, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice
+       SELECT id, session_id, seq, author, text, action, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id
        FROM tutor_entries WHERE session_id = $1 AND ($2::int IS NULL OR seq < $2) ORDER BY seq DESC LIMIT $3
      ) latest ORDER BY seq`, [sessionId, before, pageSize === null ? null : pageSize + 1],
   ) : { rows: [] };
@@ -213,11 +214,14 @@ export async function readConversation(client: Queryable, projectId: string, req
           : 'Il Tutor non è riuscito a rispondere';
   const behindExercise = sessionId ? await exerciseInFlight(client, projectId, sessionId) : false;
   const resumptions = sessionId ? await client.query<{ seq: number; suspended_at: Date }>('SELECT seq, suspended_at FROM tutor_resumptions WHERE session_id=$1 ORDER BY seq', [sessionId]) : { rows: [] };
-  // A pending turn does not replace the last confirmed teaching step.
+  const changes = sessionId ? await client.query<{ seq: number; node_id: string; previous_node_id: string; changed_by: 'learner' | 'tutor' }>(
+    'SELECT seq, node_id, previous_node_id, changed_by FROM tutor_node_changes WHERE session_id=$1 ORDER BY seq', [sessionId]) : { rows: [] };
+  // A pending turn does not replace the last confirmed teaching step; a resumption or a change of node does.
   const nextStep = sessionId && before === null ? (await client.query<{ data: unknown }>(
     `SELECT step.data FROM project_events step
      WHERE step.project_id=$1 AND step.session_id=$2 AND step.event_type='next_step_proposed'
        AND step.seq > COALESCE((SELECT max(seq) FROM tutor_resumptions WHERE session_id=$2), 0)
+       AND step.seq > COALESCE((SELECT max(seq) FROM tutor_node_changes WHERE session_id=$2), 0)
        AND NOT EXISTS (SELECT 1 FROM tutor_entries e WHERE e.session_id=$2 AND e.author='tutor' AND NOT e.interrupted AND e.seq>step.seq)
      ORDER BY step.seq DESC LIMIT 1`, [projectId, sessionId],
   )).rows[0]?.data : undefined;
@@ -229,8 +233,12 @@ export async function readConversation(client: Queryable, projectId: string, req
     ...(nextStep ? { nextStep } : {}),
     ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),
     ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: resumptionLabel(row.suspended_at) })) } : {}),
+    // ONECHAT: a chat that crossed nodes is divided in sections, the first from the start of the log; all of them, whatever page this is.
+    ...(changes.rows.length ? { sections: [{ seq: 0, nodeId: changes.rows[0]!.previous_node_id },
+      ...changes.rows.map((row) => ({ seq: Number(row.seq), nodeId: row.node_id, by: row.changed_by }))] } : {}),
     ...(hasOlder ? { olderCursor: Number(entries.rows[0]!.seq) } : {}),
     entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text,
+      ...(entry.node_id ? { nodeId: entry.node_id } : {}),
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
       ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.author === 'learner' && entry.delivery_status === 'queued' && behindExercise ? { deliveryNote: 'arriverà dopo l’esercizio' } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),
       ...(entry.rephrase_of ? { rephraseOf: entry.rephrase_of } : {}), ...(entry.rephrase_choice ? { choice: entry.rephrase_choice } : {}),
@@ -478,7 +486,13 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       confirmedReads = latest.rows[0].confirmed_reads;
       if (latest.rows[0].exercise_id) retriedReturn = { exerciseId: latest.rows[0].exercise_id, kind: exerciseReturnKind(latest.rows[0].trigger_key) };
     } else if (text === undefined) {
-      const existing = await scope.client.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id = $1 LIMIT 1', [sessionId]);
+      // A chat is opened once per section (ONECHAT): no turn of it was published since its latest change of node, the Tutor's turn that
+      // moved it aside (its completion is published after the move).
+      const existing = await scope.client.query<{ id: string }>(
+        `SELECT t.id FROM tutor_turns t WHERE t.session_id = $1 AND (NOT EXISTS (SELECT 1 FROM tutor_node_changes WHERE session_id = $1) OR EXISTS (
+           SELECT 1 FROM project_events e WHERE e.project_id = t.project_id AND e.refs->>'turnId' = t.id::text
+             AND e.seq > (SELECT max(seq) FROM tutor_node_changes WHERE session_id = $1))
+           AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id = $1 AND c.turn_id = t.id)) LIMIT 1`, [sessionId]);
       if (existing.rows[0]) return { kind: 'conflict', conflictType: 'tutor_already_started', factId: existing.rows[0].id, message: 'The conversation has already started.' };
     }
     const turnId = randomUUID();
@@ -508,6 +522,7 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
      VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,
        COALESCE($11::uuid, (SELECT a.id FROM tutor_entries a WHERE a.session_id=$2 AND a.action='ask' AND NOT $12::boolean
         AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=a.session_id AND r.author='learner' AND r.seq>a.seq)
+        AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=a.session_id AND c.seq>a.seq)
         AND NOT EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=$3 AND e.session_id=$2
           AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq)
         ORDER BY a.seq DESC LIMIT 1)),$7::jsonb,$8,$9,$10)`,
@@ -669,6 +684,23 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
       [keyOf(other), sessionId, other.id, now]);
   }
   return first ? insertReturnTurn(client, row, first.id, keyOf(first), now) : insertReturnTurn(client, row, null, `resume:${resumptionId}`, now);
+}
+
+/**
+ * ONECHAT: the active study chat moves to another node (caller holds the project lock and has bumped the project's activation version to
+ * `activationVersion`). The log gets the point where the new section starts (`tutor_node_changes`), the chat's node becomes the
+ * destination, and a Tutor turn still running on the node left can no longer commit. The Tutor opens the new section as it opens a new
+ * chat: `start_tutor`, accepted once per section. `turnId`: the Tutor turn whose `open_node` moved the chat, already completed.
+ */
+export async function moveChatToNode(client: PoolClient, input: { projectId: string; sessionId: string; fromNodeId: string; toNodeId: string; by: 'learner' | 'tutor'; turnId?: string; activationVersion: number; now: Date }): Promise<void> {
+  const { projectId, sessionId, now } = input;
+  // First, so that what it publishes precedes the new section.
+  await supersedeActiveTutorTurns(client, projectId, now);
+  await client.query(
+    `INSERT INTO tutor_node_changes (id, project_id, session_id, seq, node_id, previous_node_id, changed_by, turn_id, changed_at)
+     VALUES ($1,$2,$3,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$2),$4,$5,$6,$7,$8)`,
+    [randomUUID(), projectId, sessionId, input.toNodeId, input.fromNodeId, input.by, input.turnId ?? null, now]);
+  await client.query('UPDATE learning_sessions SET node_id = $2, activation_version = $3 WHERE id = $1', [sessionId, input.toNodeId, input.activationVersion]);
 }
 
 /** The exercise could not be administered (no suitable item and no generation): the held messages go to a normal turn. */

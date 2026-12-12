@@ -3,10 +3,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool, PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, latestUsableSummary, listSessions, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readTargetExerciseStates, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, latestUsableSummary, listSessions, moveChatByTutor, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readProjectSessionFocus, readReviewReport, readTargetExerciseStates, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationProjectFacts } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
-import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiAiInvocationError, PREPARATION_CONCEPT_ID, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
+import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, PiAiInvocationError, PREPARATION_CONCEPT_ID, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
+import { newCommandId } from '@mentat/sdk';
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { learnerNow } from './account-clock';
@@ -15,7 +16,7 @@ import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArt
 import { accountNow, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
-import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, NODE_UNAVAILABLE, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow } from './tutor-context';
+import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow } from './tutor-context';
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
 import type { ProviderSimulationOutcome } from '@mentat/contract';
 import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
@@ -93,7 +94,7 @@ async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<boolea
     locked = claim.rows[0]?.locked === true;
     if (!locked) return false;
     const interrupted = await owner.query<TutorTurn>(
-      `SELECT t.*, COALESCE(s.node_id, $2) AS node_id, s.kind FROM tutor_turns t JOIN learning_sessions s ON s.id=t.session_id WHERE t.id=$1 AND t.status='running'`, [turnId, PREPARATION_CONCEPT_ID],
+      `SELECT t.*, COALESCE(t.node_id, $2) AS node_id, s.kind FROM tutor_turns t JOIN learning_sessions s ON s.id=t.session_id WHERE t.id=$1 AND t.status='running'`, [turnId, PREPARATION_CONCEPT_ID],
     );
     const turn = interrupted.rows[0];
     if (!turn) { await executeTutorTurn(runtime, turnId); return true; }
@@ -131,7 +132,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   const claim = await pool.query<TutorTurn>(
     `UPDATE tutor_turns t SET status = 'running' FROM learning_sessions s
      WHERE t.id = $1 AND t.status = 'accepted' AND s.id = t.session_id
-     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, COALESCE(s.node_id, $2) AS node_id, s.kind, t.exercise_id, t.trigger_key, t.confirmed_reads`, [turnId, PREPARATION_CONCEPT_ID],
+     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, COALESCE(t.node_id, $2) AS node_id, s.kind, t.exercise_id, t.trigger_key, t.confirmed_reads`, [turnId, PREPARATION_CONCEPT_ID],
   );
   const turn = claim.rows[0];
   if (!turn) return;
@@ -253,7 +254,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       : toRecall.map((node) => node.id).filter((conceptId) => conceptId !== turn.node_id);
     const entries = tutorContextEntries(conversation, compaction.summary);
     const conversationContext = tutorConversationContext({
-      conversation, entries, compaction: compaction.summary, continuity,
+      conversation, entries, compaction: compaction.summary, continuity, ...(turn.kind === 'preparation' ? {} : { nodeId: turn.node_id }),
       attachments: await readEntryAttachments(pool, entries.flatMap((entry) => entry.attachmentIds ? [entry.entryId] : [])),
       // A passage cited before its source was archived stays readable in the chat, but is not handed to the model again: wherever the entry carries it.
       inactive: await inactiveSourcePlaceholders(pool, turn.project_id, entries),
@@ -275,6 +276,12 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
            ) actions ORDER BY seq DESC`, [turn.session_id, turn.project_id],
         )).rows.map((row) => ({ action: row.action, targetIds: row.covered_target_ids })),
         attachments, returnFact, suspendedAt: resumed.rows[0]?.suspended_at ?? null, reviewsAtResumption: toRecall,
+        // ONECHAT: the first turn of a section knows where the chat came from; a study turn knows the review ended since the Tutor last wrote.
+        nodeChange: turn.kind === 'study' ? (await pool.query<{ previous_node_id: string; changed_by: 'learner' | 'tutor' }>(
+          `SELECT previous_node_id, changed_by FROM tutor_node_changes WHERE session_id=$1
+             AND seq > COALESCE((SELECT max(seq) FROM tutor_entries WHERE session_id=$1 AND author='tutor' AND NOT interrupted), 0) ORDER BY seq DESC LIMIT 1`,
+          [turn.session_id])).rows.map((row) => ({ daNodo: row.previous_node_id, da: row.changed_by }))[0] ?? null : null,
+        reviewReport: turn.kind === 'study' ? await readReviewReport(pool, { projectId: turn.project_id, sessionId: turn.session_id }) : null,
         rephrase, rephraseDays, rephraseCounts, artifactOutcomes, review, reviewPrerequisites: reviewScope?.prerequisites, conversation: conversationContext,
       });
     // Reads kept by an earlier attempt are made again against the current rules: an archiving in between takes the text out of them.
@@ -302,8 +309,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     };
     const readNodeForTurn = (conceptId: string) => recordRead(conceptId, () => readNode(conceptId));
     const hasSources = hasRepository || attachments.length > 0;
-    // The history tools are the Tutor's alone: no generator registry carries them.
-    const registry = createTutorToolRegistry().with(hasSources ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS);
+    // The history tools are the Tutor's alone: no generator registry carries them. A study chat's Tutor may also open another node (ONECHAT).
+    const movable = turn.kind === 'study' && !explainAgain;
+    const registry = createTutorToolRegistry().with([...hasSources ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS, ...movable ? [OPEN_NODE_TUTOR_TOOL] : []]);
     const historyCaller = { accountId: turn.account_id, projectId: turn.project_id, limits: readLimits().history };
     const artifactScope = { accountId: turn.account_id, projectId: turn.project_id, conceptId: turn.node_id };
     const historyTools = {
@@ -327,7 +335,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       read_file: (args: unknown) => recordRead(REPOSITORY_READ_SOURCES.file((args as ReadFileArgs).path), () => repository.readFile(args as ReadFileArgs)),
       search_code: (args: unknown) => recordRead(REPOSITORY_READ_SOURCES.search((args as SearchCodeArgs).query), () => repository.searchCode(args as SearchCodeArgs)),
     } : historyTools;
-    const validateAction = async (args: Exclude<TutorAgentAction, { action: 'next' }>['args']) => {
+    const openNode = movable ? async (conceptId: string) => openNodeRefusal({ conceptId, activeNodeId: turn.node_id, known: roadmap?.concepts.some((concept) => concept.id === conceptId) ?? false,
+      locked: learning?.projections.availability.find((node) => node.conceptId === conceptId)?.availability === 'locked' && !learning.concessions.accessGranted.some((grant) => grant.conceptId === conceptId) }) : undefined;
+    const validateAction = async (args: Exclude<TutorAgentAction, { action: 'next' | 'open_node' }>['args']) => {
       // The words of the preparation mode are the Tutor's only: no diagram or chart is drawn before the roadmap is approved.
       if (turn.kind === 'preparation' && args.presentation.artifacts?.length) return PREPARATION_ARTIFACT_REFUSAL;
       if ('artifact' in args && 'artifactId' in args.artifact && !await canReuseTutorArtifact(pool, { ...artifactScope, conceptId: args.conceptId }, args.artifact)) {
@@ -385,7 +395,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // place of the provider call of the invocation that takes it, which then follows the path of the real outcome.
     let promptPending = true;
     let simulated: ProviderSimulationOutcome | null = null;
-    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
+    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, ...(openNode ? { openNode } : {}), context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
       // A simulated timeout starts a question on the turn's concept, then falls silent: the interrupted reply of a real silence ceiling.
       fetch: (...args: Parameters<typeof fetch>) => (simulated ? simulatedProviderFetch(simulated, { name: 'ask', partialArguments: `{"conceptId":${JSON.stringify(turn.node_id)},"presentation":{"message":"Risposta interrotta (timeout simulato dalla vista tester)` }) : fetch)(...args), onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
@@ -417,7 +427,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       history.push({ class: classification.class, ...(classification.cause ? { cause: classification.cause } : {}), ...(classification.unavailability ? { unavailability: classification.unavailability } : {}), ...(validation ? { validation } : {}) });
       const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
       const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
-      const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'artifact' || part.name === 'exercise' || part.name === 'next')) : undefined;
+      const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'artifact' || part.name === 'exercise' || part.name === 'next' || part.name === 'open_node')) : undefined;
       const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments } : null;
       // A stop by Mentat keeps why as a code the technical retention never clears (I12): the silence ceiling or a cancellation.
       const stopReason = message.stopReason !== 'aborted' ? null : cancellation.signal.aborted ? 'cancelled' : 'silence';
@@ -565,6 +575,12 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const step = await nextStep(client, turn, action.args.reason, learnerTime, reviewAvailable);
         await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'next_step_proposed', now,
           refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: step });
+      } else if (action.action === 'open_node') {
+        // ONECHAT: the announcement is the last entry of the section it closes, on the node left.
+        entryId = randomUUID();
+        const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
+        await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, citations, covered_target_ids) VALUES ($1,$2,$3,$4,$5,'tutor',$6,'open_node','[]'::jsonb,'{}'::text[])",
+          [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.message]);
       } else {
         entryId = randomUUID();
         const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
@@ -592,10 +608,19 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         }
       }
       await client.query("UPDATE tutor_turns SET status='completed', completed_at=$2 WHERE id=$1", [turnId, now]);
+      if (action.action === 'open_node' && entryId) {
+        // The entry is published first, then the chat moves (D13): its section starts after the announcement. Refused now (the node
+        // locked meanwhile, an exercise opened), the turn fails as a whole and the chat stays where it is.
+        await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now, refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId }, data: await readConversation(client, turn.project_id) });
+        const moved = await moveChatByTutor(client, { accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id, turnId, nodeId: action.args.conceptId, requestId: newCommandId(), now: learnerTime });
+        if ('refused' in moved) throw new Error(`The Tutor could not open the node: ${moved.refused}.`);
+        await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'session_switched', now, refs: { projectId: turn.project_id, sessionId: turn.session_id }, data: await readProjectSessionFocus(client, turn.project_id) });
+      }
       // A return that waited for this turn starts now (taking the queued messages too); otherwise the queue is drained as a normal turn.
       const nextTurnId = action.action === 'exercise' ? null : await startDeferredExerciseReturn(client, turn.session_id, runtime.clock.now()) ?? await deliverQueuedTutorMessages(client, turn.session_id, runtime.clock.now());
       // The turn that the queue drain created is anchored to this very event: its stream is confirmed from here on.
-      await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now, refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, ...(entryId ? { entryId } : {}), ...(nextTurnId ? { nextTurnId } : {}) }, data: await readConversation(client, turn.project_id) });
+      const announced = action.action === 'open_node' ? undefined : entryId;
+      await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now, refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, ...(announced ? { entryId: announced } : {}), ...(nextTurnId ? { nextTurnId } : {}) }, data: await readConversation(client, turn.project_id) });
       if (action.action === 'exercise') {
         const source = await client.query<{ command_id: string }>(
           `SELECT command_id FROM commands WHERE project_id=$1 AND

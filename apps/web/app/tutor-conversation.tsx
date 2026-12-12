@@ -105,17 +105,30 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // when the answer scrolls out of the latest page: the answers are read from everything loaded, not from the latest page alone.
   const answered = new Set([...(loaded?.sessionId === sessionId ? loaded.entries : []), ...conversation].flatMap((entry) => (entry.replyToEntryId ? [entry.replyToEntryId] : [])));
   const everyEntry = [...loadedBefore.map((entry) => (entry.open && answered.has(entry.entryId) ? { ...entry, open: false } : entry)), ...conversation];
+  const concepts = snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal?.concepts ?? [] : [];
+  const nodeTitle = (nodeId: string | undefined) => concepts.find((concept) => concept.id === nodeId)?.title ?? nodeId;
+  // ONECHAT: a chat that crossed nodes is in sections, one per run of entries of a node. A section's heading stands once the page that
+  // starts it is loaded: the first section's with the start of the log, a later one's once an entry before it is loaded.
+  const sections = shown?.sessionId === sessionId ? shown.sections ?? [] : [];
+  const firstLoadedSeq = everyEntry[0]?.seq;
+  const sectionLoaded = (seq: number) => olderCursor === undefined || (seq > 0 && firstLoadedSeq !== undefined && seq > firstLoadedSeq);
   const items = [
-    ...everyEntry.map((entry) => ({ seq: entry.seq, entry, resumption: undefined })),
-    ...(shown?.sessionId === sessionId ? shown.resumptions ?? [] : []).map((resumption) => ({ seq: resumption.seq, entry: undefined, resumption })),
+    ...everyEntry.map((entry) => ({ seq: entry.seq, entry, resumption: undefined, section: undefined })),
+    ...(shown?.sessionId === sessionId ? shown.resumptions ?? [] : []).map((resumption) => ({ seq: resumption.seq, entry: undefined, resumption, section: undefined })),
+    ...sections.filter((section) => sectionLoaded(section.seq)).map((section) => ({ seq: section.seq, entry: undefined, resumption: undefined, section })),
   ].sort((first, second) => first.seq - second.seq);
   const activeNodeId = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
-  const activeTitle = (snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal?.concepts.find((concept) => concept.id === activeNodeId)?.title : undefined) ?? activeNodeId;
+  const activeTitle = nodeTitle(activeNodeId);
   const latest = conversation.at(-1);
   const responding = waitingAfter !== null || (shown?.sessionId === sessionId && shown.status === 'responding');
-  const exercise = away ? undefined : snapshot.exercises?.filter((entry) => !entry.sessionId || entry.sessionId === sessionId).at(-1);
+  // The panel of a study chat shows the exercises of the node it is on: those of a node it left stay with that node (ONECHAT).
+  const chat = snapshot.focus.sessions.find((session) => session.sessionId === sessionId);
+  const targetNodes = new Map((snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal?.targets ?? [] : []).map((target) => [target.id, target.conceptId]));
+  const ofThisChat = (entry: { sessionId?: string | null; targetId: string }) => !entry.sessionId
+    || (entry.sessionId === sessionId && (chat?.kind !== 'study' || (targetNodes.get(entry.targetId) ?? chat.nodeId) === chat.nodeId));
+  const exercise = away ? undefined : snapshot.exercises?.filter(ofThisChat).at(-1);
   // Earlier outcomes of the same conversation stay reachable, and contestable like the current one.
-  const earlier = away ? [] : (snapshot.exercises ?? []).filter((entry) => (!entry.sessionId || entry.sessionId === sessionId) && entry.phase === 'evaluated' && entry.exerciseId !== exercise?.exerciseId);
+  const earlier = away ? [] : (snapshot.exercises ?? []).filter((entry) => ofThisChat(entry) && entry.phase === 'evaluated' && entry.exerciseId !== exercise?.exerciseId);
   const exerciseBlocking = exercise !== undefined && exercise.phase !== 'evaluated' && exercise.phase !== 'error';
   // The exercise the learner worked on while this conversation was open: its outcome takes the focus when it arrives. An outcome already
   // there when the conversation opens is a record: its focus scrolled the log up to it, away from the last message, which then was not followed.
@@ -127,9 +140,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       || (snapshot.asOfSeq > waitingAfter && snapshot.conversation?.nextStep)
       || conversation.some((entry) => entry.author === 'tutor' && entry.seq > waitingAfter))) setWaitingAfter(null);
   }, [conversation, snapshot.asOfSeq, snapshot.conversation?.nextStep, snapshot.conversation?.status, waitingAfter]);
+  // The Tutor opens a chat, and each section the chat moves to (ONECHAT): it starts when the current section has no entry yet.
+  const sectionStart = sections.at(-1)?.seq ?? 0;
+  const startKey = `${sessionId ?? ''}:${sectionStart}`;
   useEffect(() => {
-    if (holdStart || exerciseBlocking || !sessionId || snapshot.conversation?.sessionId !== sessionId || snapshot.conversation.status !== 'idle' || snapshot.conversation.entries.length || snapshot.conversation.nextStep || startingSession.current === sessionId) return;
-    startingSession.current = sessionId;
+    if (holdStart || exerciseBlocking || !sessionId || snapshot.conversation?.sessionId !== sessionId || snapshot.conversation.status !== 'idle' || snapshot.conversation.entries.some((entry) => entry.seq > sectionStart) || snapshot.conversation.nextStep || startingSession.current === startKey) return;
+    startingSession.current = startKey;
     setPending(true);
     void client.startTutor(snapshot.projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion })
       .then((receipt) => { setWaitingAfter(receipt.seq); })
@@ -138,7 +154,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         setMessage('Non è stato possibile avviare il Tutor.');
       })
       .finally(() => setPending(false));
-  }, [client, exerciseBlocking, holdStart, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId]);
+  }, [client, exerciseBlocking, holdStart, sectionStart, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId, startKey]);
   useEffect(() => { setWaitingAfter(null); setMessage(''); setUnsent([]); setReplyTo(null); }, [sessionId]);
   // Each snapshot replaces the latest page: what it pushed out is kept, as long as the pages touch (otherwise the log would have a hole).
   useEffect(() => {
@@ -172,6 +188,39 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       setMessage('Non è stato possibile caricare i messaggi precedenti. Riprova.');
     } finally { setLoadingOlder(false); }
   }
+  // The sections control: a section not loaded yet is reached by loading the older pages up to its start, then it takes the focus.
+  const [jumpTo, setJumpTo] = useState<number | null>(null);
+  const [sectionsOpen, setSectionsOpen] = useState(false);
+  async function showSection(seq: number) {
+    setSectionsOpen(false);
+    if (sessionId && !sectionLoaded(seq) && olderCursor !== undefined) {
+      setLoadingOlder(true);
+      setMessage('');
+      try {
+        let pages: Conversation['entries'] = [];
+        let cursor: number | undefined = olderCursor;
+        while (cursor !== undefined && (seq === 0 || (pages[0]?.seq ?? cursor) >= seq)) {
+          const page = await client.getConversationPage(snapshot.projectId, { sessionId, before: cursor });
+          pages = [...page.entries, ...pages];
+          cursor = page.olderCursor;
+        }
+        setLoaded((current) => ({ sessionId, entries: [...pages, ...(current?.sessionId === sessionId ? current.entries : conversation)], cursor }));
+      } catch {
+        setMessage('Non è stato possibile caricare i messaggi precedenti. Riprova.');
+        return;
+      } finally { setLoadingOlder(false); }
+    }
+    atEnd.current = false;
+    setJumpTo(seq);
+  }
+  useEffect(() => {
+    if (jumpTo === null) return;
+    const heading = document.getElementById(`tutor-section-${sessionId ?? ''}-${jumpTo}`);
+    if (!heading) return;
+    heading.scrollIntoView({ block: 'start' });
+    heading.focus({ preventScroll: true });
+    setJumpTo(null);
+  }, [jumpTo, items.length, sessionId]);
   async function send(value: string, optionFor?: string) {
     if (exerciseBlocking || !sessionId || !value.trim()) return;
     const replyToEntryId = optionFor ?? replyTo?.entryId;
@@ -339,7 +388,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // An exercise still to answer is the thing to do, so it closes the log.
   const exercisePlace = exercise && !exerciseBlocking ? exercise.administeredSeq ?? Infinity : Infinity;
   const logOf = (shownItems: typeof items) => <div className="tutor-log" aria-live="polite" aria-relevant="additions text">
-    {shownItems.map(({ seq, entry, resumption }) => resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
+    {shownItems.map(({ seq, entry, resumption, section }) => section ? <h3 key={`section:${seq}`} id={`tutor-section-${sessionId ?? ''}-${seq}`} tabIndex={-1} className="tutor-section-heading" data-testid="tutor-section-heading">{nodeTitle(section.nodeId)}</h3> : resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
       {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}
       {entry.author === 'tutor'
         ? <div className="tutor-text"><strong>Tutor:</strong> <TutorMarkdown text={entry.text} /></div>
@@ -380,6 +429,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     </section> : null;
   return <section className="tutor-conversation" aria-label="Conversazione di studio">
     <h2 className="visually-hidden">Conversazione</h2>
+    {sessionId && sections.length > 1 && <div className="tutor-sections">
+      <button type="button" className="ghost small tutor-sections-toggle" data-testid="tutor-sections-toggle" aria-expanded={sectionsOpen} aria-controls={`tutor-sections-${sessionId}`} onClick={() => setSectionsOpen((open) => !open)}><Icon name="map" />Sezioni ({sections.length})</button>
+      <nav id={`tutor-sections-${sessionId}`} className="tutor-sections-list" data-open={sectionsOpen || undefined} aria-label="Sezioni della chat">
+        <ol>{sections.map((section) => <li key={section.seq}><button type="button" className="ghost small" data-testid="tutor-section-link" disabled={loadingOlder} onClick={() => void showSection(section.seq)}>{nodeTitle(section.nodeId)}</button></li>)}</ol>
+      </nav>
+    </div>}
     {away && <div role="alert" className="tutor-callout" data-tone="warning"><Icon name="alert" /><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" className="primary" data-testid="tutor-follow-active-session" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></div>}
     {!away && snapshot.conversation?.status === 'failed' && <div role="alert" className="tutor-callout" data-tone="danger"><Icon name="error" /><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account" data-testid="tutor-failure-account">Account</a></>}</p><button type="button" data-testid="tutor-retry-turn" disabled={pending || responding} aria-busy={pending} onClick={() => void retryTurn()}><Icon name="repeat" />Riprova</button></div>}
     {!sessionId ? <div className="tutor-scroll">{preparationHistory}{cards && <div className="tutor-cards">{cards}</div>}{start ?? <EmptyState icon="map" title="Scegli un nodo dalla mappa per iniziare." />}</div> : <>

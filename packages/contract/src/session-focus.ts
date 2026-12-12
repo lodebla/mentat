@@ -16,7 +16,10 @@ export const LearningSessionKindSchema = Type.Union([Type.Literal('study'), Type
 export const LearningSessionSchema = Type.Object(
   {
     sessionId: Uuid,
+    /** The node of the session now: a study chat can move from node to node (ONECHAT); a review follows its current item. */
     nodeId: Type.String({ minLength: 1, maxLength: 128, pattern: '\\S' }),
+    /** ONECHAT: the nodes a study chat touched, in order (a node it came back to appears again); absent while it stayed on one node. */
+    nodes: Type.Optional(Type.Array(Type.String(), { minItems: 2 })),
     status: LearningSessionStatusSchema,
     kind: LearningSessionKindSchema,
     activationVersion: Type.Integer({ minimum: 1 }),
@@ -82,7 +85,10 @@ export const ActivateSessionRequestSchema = Type.Object(
     commandId: UuidV7,
     expectedActivationVersion: Type.Integer({ minimum: 0 }),
     nodeId: Type.String({ minLength: 1, maxLength: 128, pattern: '\\S' }),
+    /** Resume this suspended chat, on its current node. */
     sessionId: Type.Optional(Uuid),
+    /** ONECHAT «Nuova chat»: the active session is suspended and a new chat starts on the node, instead of the active chat moving there. */
+    newChat: Type.Optional(Type.Literal(true)),
     access: Type.Optional(Type.Union([Type.Literal('recommendation'), Type.Literal('learner_request')])),
     /** «Rispondo “Non lo so” e cambio nodo»: the open exercise of the session being left, answered with that explicit choice only. */
     dontKnowExerciseId: Type.Optional(Uuid),

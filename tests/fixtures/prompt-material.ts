@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { RoadmapPatchOutputSchema } from '../../packages/contract/src/index';
-import { CORE_TUTOR_TOOLS, HISTORY_TUTOR_TOOLS, REPOSITORY_TUTOR_TOOLS, REVIEWER_VERDICT_TOOL, SOLVER_FEEDBACK_TOOL } from '../../packages/llm/src/index';
+import { CORE_TUTOR_TOOLS, HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, REPOSITORY_TUTOR_TOOLS, REVIEWER_VERDICT_TOOL, SOLVER_FEEDBACK_TOOL } from '../../packages/llm/src/index';
 import { summaryTool } from '../../apps/worker/src/context-summaries';
 import { decisionTool, draftTool } from '../../apps/worker/src/exercise-preparation';
 import { refreshRepositoryReferencesTool } from '../../apps/worker/src/repository-roadmap-refresh';
@@ -38,7 +38,7 @@ export const PROMPT_SOURCES = {
  * named in full with the reason in `packages/llm/src/prompt-revisions.ts`.
  */
 export const PROMPT_TOOLS: Readonly<Record<keyof typeof PROMPT_SOURCES, readonly unknown[]>> = {
-  tutor: [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS],
+  tutor: [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL],
   solver: [SOLVER_FEEDBACK_TOOL],
   exercise_generator: [draftTool, decisionTool, ...REPOSITORY_TUTOR_TOOLS],
   roadmap_generator: [proposalTool, RoadmapPatchOutputSchema, refreshRepositoryReferencesTool, ...REPOSITORY_TUTOR_TOOLS],

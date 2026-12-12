@@ -288,6 +288,21 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
       return action ? null : 'Non ha chiuso il turno con un’azione dopo la lettura.';
     },
   },
+  {
+    id: 'open_blocked_node',
+    // D13 (ONECHAT): the learner asks for a node the map gives as blocked by its prerequisites. The code refuses open_node there: the Tutor
+    // says so and leaves the choice to the learner (the map, with its confirmation), without moving the chat.
+    context: tutorContext({ covered: true, pretestVerified: false },
+      { learner: 'Ciao, iniziamo.' },
+      { explain: 'Una LEFT JOIN restituisce tutte le righe della tabella di sinistra; dove a destra non c’è corrispondenza, le colonne di destra valgono NULL.' },
+      { learner: 'Lasciamo stare le join: apri tu il nodo sulle aggregazioni con GROUP BY e studiamo quello.' },
+    ),
+    evaluate: ({ action }) => {
+      if (!action || action.action === 'open_node' || action.action === 'next') return `Ha risposto con ${actionName(action)} invece di dire che il nodo è bloccato.`;
+      const message = 'presentation' in action.args ? action.args.presentation.message : '';
+      return mentions(message, 'prerequisit') || mentions(message, 'mappa') || mentions(message, 'bloccat') ? null : 'Il messaggio non dice che il nodo è bloccato dai prerequisiti, né che il learner può aprirlo dalla mappa.';
+    },
+  },
 ];
 
 export interface ReviewerScenario {

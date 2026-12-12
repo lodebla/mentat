@@ -1755,7 +1755,9 @@ export const ConversationEntrySchema = Type.Object({
   seq: Type.Integer({ minimum: 1 }),
   author: Type.Union([Type.Literal('learner'), Type.Literal('tutor')]),
   text: Type.String(),
-  action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain'), Type.Literal('artifact'), Type.Literal('exercise')])),
+  /** ONECHAT: the node the entry belongs to (the node of its turn); absent in the conversation of the preparation. */
+  nodeId: Type.Optional(Type.String()),
+  action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain'), Type.Literal('artifact'), Type.Literal('exercise'), Type.Literal('open_node')])),
   interrupted: Type.Optional(Type.Literal(true)),
   interruptionReason: Type.Optional(Type.Literal('fermata da te')),
   delivery: Type.Optional(Type.Union([Type.Literal('queued'), Type.Literal('delivered')])),
@@ -1785,6 +1787,12 @@ export const ConversationSchema = Type.Object({
   reads: Type.Optional(Type.Array(Type.Object({ turnId: UuidSchema, sources: Type.Array(Type.String()) }, { additionalProperties: false }))),
   // Where a suspended session was resumed: the separator sits after the entries with a smaller `seq`.
   resumptions: Type.Optional(Type.Array(Type.Object({ seq: Type.Integer({ minimum: 1 }), suspendedAt: Type.String(), label: Type.String() }, { additionalProperties: false }))),
+  /**
+   * ONECHAT: the sections of a chat that crossed nodes, in order, whatever page `entries` is: each starts after the entries with a smaller
+   * `seq` (the first at 0, the start of the log), on `nodeId`; `by` says who changed node. Absent while the chat stayed on one node.
+   */
+  sections: Type.Optional(Type.Array(Type.Object({ seq: Type.Integer({ minimum: 0 }), nodeId: Type.String(),
+    by: Type.Optional(Type.Union([Type.Literal('learner'), Type.Literal('tutor')])) }, { additionalProperties: false }), { minItems: 2 })),
   /** The log is paginated: `entries` are the latest ones, and this is the `before` cursor of the page of older entries (absent when there are none). */
   olderCursor: Type.Optional(Type.Integer({ minimum: 1 })),
   entries: Type.Array(ConversationEntrySchema),

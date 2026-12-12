@@ -13,7 +13,7 @@ import {
 } from './assessment';
 import { calculateProjectLearning, isArchivedNode, persistProjectLearning, readPretestOrientations } from './learning-progress';
 import { recordAssessmentNodeChoice } from './assessment-runs';
-import { closePreparationSession, readOpenQuestions, resumeTutorSession } from './tutor-conversation';
+import { closePreparationSession, moveChatToNode, readOpenQuestions, resumeTutorSession } from './tutor-conversation';
 import { accountPlanDay } from './review-plan';
 
 type Queryable = Pool | PoolClient;
@@ -39,9 +39,9 @@ export async function lockActiveSessionForSwitch(
   projectId: string,
   dontKnowExerciseId: string | undefined,
   purpose: 'switch' | 'end' = 'switch',
-): Promise<{ readonly conflict: CommandOutcome } | { readonly previous: { readonly id: string; readonly kind: 'study' | 'review' } | null; readonly openExerciseId: string | null }> {
-  const active = await client.query<{ id: string; kind: 'study' | 'review' }>(
-    `SELECT id, kind FROM learning_sessions WHERE project_id = $1 AND status = 'active' FOR UPDATE`,
+): Promise<{ readonly conflict: CommandOutcome } | { readonly previous: { readonly id: string; readonly kind: 'study' | 'review'; readonly node_id: string } | null; readonly openExerciseId: string | null }> {
+  const active = await client.query<{ id: string; kind: 'study' | 'review'; node_id: string }>(
+    `SELECT id, kind, node_id FROM learning_sessions WHERE project_id = $1 AND status = 'active' FOR UPDATE`,
     [projectId],
   );
   const previous = active.rows[0] ?? null;
@@ -104,6 +104,18 @@ export async function suspendLearningSession(client: PoolClient, sessionId: stri
   );
 }
 
+/**
+ * ONECHAT: whether the study chat an exercise was asked in has moved to another node than its target's since: an item prepared for the
+ * node left is not administered in the chat any more (its panel shows the current node only), the request ends like an unavailable one.
+ */
+export async function chatLeftTargetNode(client: Queryable, input: { projectId: string; sessionId: string; targetId: string }): Promise<boolean> {
+  const left = await client.query(
+    `SELECT 1 FROM learning_sessions s, project_roadmaps r, jsonb_array_elements(r.proposal->'targets') target
+     WHERE s.id = $2 AND s.kind = 'study' AND r.project_id = $1 AND r.status = 'approved' AND target->>'id' = $3
+       AND target->>'conceptId' IS DISTINCT FROM s.node_id`, [input.projectId, input.sessionId, input.targetId]);
+  return left.rowCount !== 0;
+}
+
 export async function readProjectSessionFocus(client: Queryable, projectId: string): Promise<JsonObject> {
   const project = await client.query<{ activation_version: number }>(
     'SELECT activation_version FROM projects WHERE id = $1',
@@ -151,9 +163,13 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
        ORDER BY a.shown_at, a.id`,
       [session.id, projectId],
     )).rows.map((row) => row.id) : [];
+    // ONECHAT: the nodes a chat touched, in order: where it started, then every change.
+    const changes = await client.query<{ node_id: string; previous_node_id: string }>(
+      'SELECT node_id, previous_node_id FROM tutor_node_changes WHERE session_id = $1 ORDER BY seq', [session.id]);
     views.push({
       sessionId: session.id,
       nodeId: session.node_id,
+      ...(changes.rows.length ? { nodes: [changes.rows[0]!.previous_node_id, ...changes.rows.map((row) => row.node_id)] } : {}),
       status: session.status,
       kind: session.kind,
       activationVersion: session.activation_version,
@@ -215,6 +231,36 @@ export function requestNextNode(
     await storeCommand(scope, receipt, event.seq, null);
     return { kind: 'completed', receipt, queueWorkId: null };
   });
+}
+
+/**
+ * ONECHAT (D13): the Tutor's `open_node` moves the active study chat to another node of the map, inside the commit of its turn (caller holds
+ * the project lock; the turn's entry is written and the turn completed). Accepted only on a node the learner could open without
+ * confirming: open already, or available (with reservation too), as a recommendation; a node blocked by its prerequisites, an archived
+ * one, the chat's own node or an unanswered exercise refuse it, with the reason. `requestId` (a command id, version 7) names the access request.
+ */
+export async function moveChatByTutor(
+  client: PoolClient,
+  input: { readonly accountId: string; readonly projectId: string; readonly sessionId: string; readonly turnId: string; readonly nodeId: string; readonly requestId: string; readonly now: Date },
+): Promise<{ readonly refused: string } | { readonly activationVersion: number }> {
+  const project = await client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id = $1', [input.projectId]);
+  const currentVersion = project.rows[0]!.activation_version;
+  if (await isArchivedNode(client, input.projectId, input.nodeId)) return { refused: 'node_archived' };
+  const locked = await lockActiveSessionForSwitch(client, input.projectId, undefined);
+  if ('conflict' in locked) return { refused: 'exercise_answer_required' };
+  const chat = locked.previous;
+  if (!chat || chat.id !== input.sessionId || chat.kind !== 'study') return { refused: 'session_not_active' };
+  if (chat.node_id === input.nodeId) return { refused: 'session_already_active' };
+  const currentLearning = await calculateProjectLearning(client, input.projectId, input.now);
+  const alreadyOpen = currentLearning?.concessions.accessGranted.some((grant) => grant.conceptId === input.nodeId);
+  const learning = alreadyOpen ? currentLearning : await calculateProjectLearning(client, input.projectId, input.now, { id: input.requestId, conceptId: input.nodeId, kind: 'recommendation' });
+  if (learning && !alreadyOpen && !learning.accessRequest?.granted) return { refused: learning.accessRequest?.reason ?? 'access_denied' };
+  if (learning) await persistProjectLearning(client, input.projectId, learning);
+  await recordAssessmentNodeChoice(client, input.projectId, input.nodeId, input.now);
+  const activationVersion = currentVersion + 1;
+  await moveChatToNode(client, { projectId: input.projectId, sessionId: chat.id, fromNodeId: chat.node_id, toNodeId: input.nodeId, by: 'tutor', turnId: input.turnId, activationVersion, now: input.now });
+  await client.query('UPDATE projects SET activation_version = $2 WHERE id = $1', [input.projectId, activationVersion]);
+  return { activationVersion };
 }
 
 /**
@@ -321,6 +367,15 @@ async function readSessionClosure(
   };
 }
 
+/**
+ * `activate_session`, the one node change of the learner (ONECHAT, D15-D17). A study session is a chat whose node can change:
+ * - `sessionId`: the suspended chat is resumed (its current node must be `nodeId`), the active session is suspended;
+ * - `newChat`: the active session is suspended and a new chat starts on the node;
+ * - neither, with a study chat active: that chat moves to the node (a section of its log starts there, `tutor_node_changes`);
+ * - neither, with no study chat active (none, or a review): a new chat starts on the node. The client resumes instead the most recently
+ *   suspended chat whose current node is that node (`suspendedStudySession`), so choosing a node never duplicates a chat.
+ * The access rules are the same for all: activation version, archived node, access request, unanswered exercise («Non lo so»).
+ */
 export async function activateLearningSession(
   pool: Pool,
   input: {
@@ -330,6 +385,7 @@ export async function activateLearningSession(
     readonly expectedActivationVersion: number;
     readonly nodeId: string;
     readonly sessionId?: string;
+    readonly newChat?: boolean;
     readonly access?: 'recommendation' | 'learner_request';
     readonly dontKnowExerciseId?: string;
     readonly now: Date;
@@ -339,6 +395,7 @@ export async function activateLearningSession(
     expectedActivationVersion: input.expectedActivationVersion,
     nodeId: input.nodeId,
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(input.newChat ? { newChat: true } : {}),
     ...(input.access ? { access: input.access } : {}),
     ...(input.dontKnowExerciseId ? { dontKnowExerciseId: input.dontKnowExerciseId } : {}),
   };
@@ -353,6 +410,7 @@ export async function activateLearningSession(
       now: input.now,
     },
     async (scope) => {
+      if (input.sessionId && input.newChat) return { kind: 'invalid_request', message: 'Resume a chat or start a new one, not both.' };
       const project = await scope.client.query<{ activation_version: number }>(
         'SELECT activation_version FROM projects WHERE id = $1 AND account_id = $2',
         [input.projectId, input.accountId],
@@ -393,7 +451,12 @@ export async function activateLearningSession(
       await closePreparationSession(scope.client, input.projectId, input.now);
       const locked = await lockActiveSessionForSwitch(scope.client, input.projectId, input.dontKnowExerciseId);
       if ('conflict' in locked) return locked.conflict;
-      const previousSessionId = locked.previous?.id;
+      // The active study chat moves to the node, unless another chat was asked for (resumed or new).
+      const moving = !destinationId && !input.newChat && locked.previous?.kind === 'study' ? locked.previous : null;
+      if (moving && moving.node_id === input.nodeId) {
+        return { kind: 'conflict', conflictType: 'session_already_active', factId: moving.id, message: 'The active chat is already on this node.' };
+      }
+      const previousSessionId = moving ? undefined : locked.previous?.id;
       if (destinationId && destinationId === previousSessionId) {
         return {
           kind: 'conflict',
@@ -426,7 +489,9 @@ export async function activateLearningSession(
       const nextVersion = currentVersion + 1;
       if (previousSessionId) await suspendLearningSession(scope.client, previousSessionId, input.projectId, input.now);
 
-      if (destinationId) {
+      if (moving) {
+        destinationId = moving.id;
+      } else if (destinationId) {
         await scope.client.query(
           `UPDATE learning_sessions
            SET status = 'active', activation_version = $2, activated_at = $3, suspended_at = NULL
@@ -443,7 +508,9 @@ export async function activateLearningSession(
         );
       }
       await scope.client.query('UPDATE projects SET activation_version = $2 WHERE id = $1', [input.projectId, nextVersion]);
-      if (resumedFrom !== undefined) {
+      if (moving) {
+        await moveChatToNode(scope.client, { projectId: input.projectId, sessionId: moving.id, fromNodeId: moving.node_id, toNodeId: input.nodeId, by: 'learner', activationVersion: nextVersion, now: input.now });
+      } else if (resumedFrom !== undefined) {
         await resumeTutorSession(scope.client, { projectId: input.projectId, accountId: input.accountId, sessionId: destinationId, suspendedAt: resumedFrom, activationVersion: nextVersion, now: input.now });
       }
 
