@@ -274,8 +274,9 @@ export function pretestQuestionLimit(roadmap: RoadmapStructure): number {
 
 /**
  * The next concept of a pretest: start from the foundations and climb only on correct answers. Candidates are the unoriented
- * concepts whose direct prerequisites were all passed in this run (their probe answered `pass`); roots always qualify. The
- * candidate with the fewest transitive ancestors comes first, then the earliest in roadmap order. `null` when none qualifies.
+ * concepts whose direct prerequisites were all passed in this run (one of their targets answered `pass`: the probe chosen when it was
+ * asked, whatever a later patch makes the probe); roots always qualify. The candidate with the fewest transitive ancestors comes first,
+ * then the earliest in roadmap order. `null` when none qualifies.
  */
 export function selectPretestConcept(
   roadmap: RoadmapStructure,
@@ -288,9 +289,9 @@ export function selectPretestConcept(
   const ancestorsByConcept = transitiveAncestorsByConcept(roadmap, conceptsById);
   // A concept without targets cannot be answered: it counts as passed when its own prerequisites are (the graph is acyclic).
   const passed = (conceptId: string): boolean => {
-    const probe = pretestProbeTarget(roadmap, conceptId);
-    if (!probe) return (conceptsById.get(conceptId)?.prerequisiteIds ?? []).every(passed);
-    return passedTargets.has(probe.id);
+    const targets = roadmap.targets.filter((target) => target.conceptId === conceptId);
+    if (targets.length === 0) return (conceptsById.get(conceptId)?.prerequisiteIds ?? []).every(passed);
+    return targets.some((target) => passedTargets.has(target.id));
   };
 
   let selectedId: string | null = null;

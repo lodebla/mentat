@@ -66,12 +66,14 @@ function sortedTargets(roadmap: ApprovedRoadmap, conceptId: string): ApprovedRoa
 
 /**
  * The next target a run must observe. A test-out asks every target of its node. A pretest asks each node once, on its probe target,
- * and climbs only past nodes whose probe was passed in the run (`passedTargetIds`: evaluated `pass` outcomes only).
+ * and climbs only past nodes passed in the run (`passedTargetIds`: evaluated `pass` outcomes only). A node is asked (passed) when any of its
+ * targets was asked (passed) in the run: a patch that changes a node's probe during the run does not ask that node again.
  */
 function nextTarget(run: RunRow, roadmap: ApprovedRoadmap, askedTargetIds: readonly string[], passedTargetIds: readonly string[]): ApprovedRoadmap['targets'][number] | null {
   const asked = new Set(askedTargetIds);
   if (run.kind === 'test_out') return sortedTargets(roadmap, run.concept_id!).find((target) => !asked.has(target.id)) ?? null;
-  const oriented = roadmap.concepts.filter((concept) => { const probe = pretestProbeTarget(roadmap, concept.id); return !probe || asked.has(probe.id); }).map(({ id }) => id);
+  const askedConcepts = new Set(roadmap.targets.filter((target) => asked.has(target.id)).map(({ conceptId }) => conceptId));
+  const oriented = roadmap.concepts.filter((concept) => !pretestProbeTarget(roadmap, concept.id) || askedConcepts.has(concept.id)).map(({ id }) => id);
   const conceptId = selectPretestConcept(roadmap, oriented, passedTargetIds);
   return conceptId ? pretestProbeTarget(roadmap, conceptId) : null;
 }
