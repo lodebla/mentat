@@ -45,7 +45,7 @@ export function tutorScenarioTools(scenario: TutorScenario, record: (name: strin
   // `open_node` is judged as the web turn judges it, on the scenarios' map: nothing learned yet, so a node with prerequisites is blocked.
   const openNode = async (conceptId: string) => {
     const concept = TUTOR_SCENARIO_ROADMAP.concepts.find((item) => item.id === conceptId);
-    return openNodeRefusal({ conceptId, activeNodeId: TUTOR_SCENARIO_NODE.concept.id, known: concept !== undefined, locked: (concept?.prerequisiteIds.length ?? 0) > 0 });
+    return openNodeRefusal({ conceptId, activeNodeId: TUTOR_SCENARIO_NODE.concept.id, known: concept !== undefined, locked: (concept?.prerequisiteIds.length ?? 0) > 0, idleSection: false });
   };
   return { registry, offered, internalTools, readNode, openNode };
 }

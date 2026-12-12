@@ -289,6 +289,22 @@ export async function exerciseInFlight(client: Queryable, projectId: string, ses
   return result.rows[0]!.open;
 }
 
+/**
+ * ONECHAT: the section the chat is on was opened by a change of node and the learner has done nothing in it since (no message of theirs,
+ * no outcome of an exercise of the chat): the Tutor may not move the chat again from there (no chain of moves without the learner).
+ */
+export async function chatSectionIdle(client: Queryable, sessionId: string): Promise<boolean> {
+  const result = await client.query<{ idle: boolean }>(
+    `WITH change AS (SELECT max(seq) AS seq FROM tutor_node_changes WHERE session_id = $1)
+     SELECT change.seq IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM tutor_entries e WHERE e.session_id = $1 AND e.author = 'learner' AND e.seq > change.seq)
+       AND NOT EXISTS (SELECT 1 FROM exercise_administrations a JOIN project_events ev ON ev.project_id = a.project_id
+         AND ev.event_type = 'exercise_evaluation_completed' AND ev.data->>'exerciseId' = a.id::text
+         WHERE a.session_id = $1 AND ev.seq > change.seq) AS idle
+     FROM change`, [sessionId]);
+  return result.rows[0]?.idle ?? false;
+}
+
 /** A visible interruption is product history, independent of expiring provider logs. */
 export async function recordTutorInterruption(pool: Pool, turnId: string, attemptId: string, now: Date): Promise<void> {
   const client = await pool.connect();

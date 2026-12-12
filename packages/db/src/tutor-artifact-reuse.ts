@@ -16,13 +16,14 @@ export const ARTIFACT_CONTENT_VERSION = 1;
 async function reusableArtifacts(client: Pick<Pool, 'query'>, scope: ArtifactScope, artifactId?: string): Promise<ReusableRow[]> {
   const result = await client.query<ReusableRow>(
     `WITH sources AS (
-       SELECT s.id FROM learning_sessions s JOIN projects p ON p.id=s.project_id
-       WHERE p.account_id=$1 AND p.id=$2 AND s.node_id=$3
+       -- ONECHAT: an artifact is of the node its entry was written on (a chat crosses nodes), the session's node for older rows.
+       SELECT s.id, s.node_id FROM learning_sessions s JOIN projects p ON p.id=s.project_id
+       WHERE p.account_id=$1 AND p.id=$2
      ), available AS (
        SELECT a.id, CASE WHEN a.fixed_fallback THEN 'chart' ELSE a.type END AS type, a.semantic_summary,
               true AS static, a.content_version AS version, e.seq
        FROM static_artifacts a JOIN sources s ON s.id=a.session_id JOIN tutor_entries e ON e.id=a.entry_id
-       WHERE a.status='ready' AND a.retired_at IS NULL AND ($4::uuid IS NULL OR a.id=$4)
+       WHERE a.status='ready' AND a.retired_at IS NULL AND ($4::uuid IS NULL OR a.id=$4) AND COALESCE(e.node_id, s.node_id)=$3
          AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.chart_id=a.id AND x.kind IN ('report','browser_failure'))
          AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id=a.block_id AND b.type='predict'
            AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='prediction_chosen'))
@@ -32,7 +33,7 @@ async function reusableArtifacts(client: Pick<Pool, 'query'>, scope: ArtifactSco
        UNION ALL
        SELECT b.id, b.type, b.semantic_summary, false, ${ARTIFACT_CONTENT_VERSION}, e.seq
        FROM tutor_blocks b JOIN sources s ON s.id=b.session_id JOIN tutor_entries e ON e.id=b.entry_id
-       WHERE ($4::uuid IS NULL OR b.id=$4)
+       WHERE ($4::uuid IS NULL OR b.id=$4) AND COALESCE(e.node_id, s.node_id)=$3
          AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind IN ('report','browser_failure'))
          AND NOT EXISTS (SELECT 1 FROM jsonb_path_query(b.content, '$.steps[*].citations[*]') c
            WHERE c#>>'{source,attachmentId}' IS NOT NULL AND NOT EXISTS (

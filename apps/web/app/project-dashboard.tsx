@@ -190,7 +190,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [reviewFocus, setReviewFocus] = useState<{ projectId: string; plan: ReviewPlanView }>();
   // V11: the reviews «Non ora» hid in this visit; a new load of the page is a new visit and shows them again.
   const [notNow, setNotNow] = useState<ReadonlySet<string>>(() => new Set());
-  const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string; expectedActivationVersion: number; onConfirmation?: (message: string) => void } | null>(null);
+  const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string; expectedActivationVersion: number; onConfirmation?: (message: string) => void; newChat?: true } | null>(null);
   // «Parti da qui», «Studia questo nodo» and «Prosegui comunque» open the study view when the confirmed focus reaches `atVersion` on that node, never from the command's answer.
   const [studyRequest, setStudyRequest] = useState<{ projectId: string; nodeId: string; atVersion: number } | null>(null);
   // I11: «vai al nodo» of the personal dashboard is `#nodo/<projectId>/<nodeId>`: the roadmap of that project opens the node by its id.
@@ -794,7 +794,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         const exerciseId = error.details && 'factId' in error.details ? error.details.factId : null;
         if (conflictType === 'exercise_answer_required' && typeof exerciseId === 'string') {
           // Opening the window records nothing: the learner decides there.
-          setLeaving({ projectId, nodeId: destinationNodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), exerciseId, expectedActivationVersion: version, ...(onConfirmation ? { onConfirmation } : {}) });
+          setLeaving({ projectId, nodeId: destinationNodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), exerciseId, expectedActivationVersion: version, ...(onConfirmation ? { onConfirmation } : {}), ...(newChat ? { newChat } : {}) });
         } else dropStudyRequest();
         report(conflictType === 'exercise_answer_required'
           ? 'Rispondi all’esercizio aperto o scegli «Non lo so» prima di cambiare nodo.'
@@ -1100,7 +1100,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         <LeaveExerciseDialog
           busy={busy}
           onBack={() => { setStudyRequest(null); setResumeRequest({ projectId: leaving.projectId, exerciseId: leaving.exerciseId, nonce: Date.now() }); setLeaving(null); }}
-          onDontKnow={() => { const choice = leaving; setLeaving(null); void changeFocus(choice.projectId, choice.nodeId, choice.sessionId, choice.access, choice.exerciseId, choice.expectedActivationVersion, choice.onConfirmation); }}
+          onDontKnow={() => { const choice = leaving; setLeaving(null); void changeFocus(choice.projectId, choice.nodeId, choice.sessionId, choice.access, choice.exerciseId, choice.expectedActivationVersion, choice.onConfirmation, choice.newChat); }}
         />
       )}
       <h1 className="visually-hidden">Mentat</h1>

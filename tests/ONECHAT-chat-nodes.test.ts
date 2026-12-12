@@ -9,12 +9,13 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDatabase, listSessions, readHistory, searchHistory, type DatabaseConnection } from '../packages/db/src/index';
+import { createDatabase, listSessions, readHistory, type DatabaseConnection } from '../packages/db/src/index';
+import { suspendedStudySession } from '../apps/web/app/session-choice';
 import { readLimits } from '../packages/instance/src/limits';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, tutorRequestContext, tutorTurnDone, type TestEnvironment } from '../packages/testing/src/index';
 
-type ScriptedTool = { name: string; args: object };
+type ScriptedTool = { name: string; args: object; hold?: Promise<void> };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content?: string | { text?: string }[] | null }[] };
 type TutorCall = { message: string; node: string; context: Record<string, unknown>; tools: string[] };
 type ContextEntry = { author: string; text: string; nodeId?: string };
@@ -78,7 +79,7 @@ const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
-  request.on('end', () => {
+  request.on('end', async () => {
     const input = JSON.parse(body) as ProviderInput;
     let name = input.tools[0]!.function.name;
     const last = text(input.messages.findLast((message) => message.role === 'user')?.content);
@@ -94,6 +95,8 @@ const provider = createServer((request, response) => {
       name = next.name;
       output = next.args;
       tutorCalls.push({ message, node, context, tools: input.tools.map((tool) => tool.function.name) });
+      // A held step keeps its turn running until the test releases it.
+      if (next.hold) await next.hold;
     } else if (name === 'propose_roadmap') {
       output = { version: '1', concepts: CONCEPTS, targets: TARGETS, performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: CONCEPTS.map(({ id }) => id) }] };
     } else if (name === 'submit_exercise_draft') {
@@ -289,6 +292,13 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     await openSection(id, second.sessionId);
     expect(await choose(id, 'subquery', { sessionId: first })).toEqual({ projectId: id, sessionId: first, previousSessionId: second.sessionId });
     await expect(choose(id, 'basi', { sessionId: second.sessionId })).rejects.toMatchObject({ status: 409, details: { conflictType: 'session_not_resumable' } });
+    // No chat active («Metti in pausa»): choosing a node resumes the chat suspended there, the latest one, and makes no other.
+    await client.endSession(id, { commandId: newCommandId(), sessionId: first, expectedActivationVersion: (await client.getProject(id)).focus.activationVersion });
+    expect((await client.getProject(id)).focus.activeSessionId).toBeNull();
+    const resumed = suspendedStudySession((await client.getProject(id)).focus.sessions, 'subquery');
+    expect(resumed?.sessionId).toBe(first);
+    expect(await choose(id, 'subquery', { sessionId: resumed!.sessionId })).toEqual({ projectId: id, sessionId: first });
+    expect((await client.getProject(id)).focus.sessions.filter((session) => session.kind === 'study')).toHaveLength(2);
   }, 900_000);
 
   it('lets the Tutor open an available node, which moves the chat, and refuses a node blocked by its prerequisites', async () => {
@@ -317,8 +327,67 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     expect(announcement).toMatchObject({ author: 'tutor', action: 'open_node', nodeId: 'basi', text: 'Passiamo alle subquery: ti servono per i report.' });
     expect(snapshot.conversation!.sections).toEqual([{ seq: 0, nodeId: 'basi' }, { seq: expect.any(Number), nodeId: 'subquery', by: 'tutor' }]);
     expect(snapshot.conversation!.sections![1]!.seq).toBeGreaterThan(announcement.seq);
-    // Exercises and the Tutor's next turn follow the chat: «subquery» opens, told the Tutor moved it.
+    // Exercises and the Tutor's next turn follow the chat: «subquery» opens, told the Tutor moved it. From that opening, with nothing
+    // done by the learner since the change, the Tutor may not move the chat again: refused, it works on «subquery».
+    const calls = tutorCalls.length;
+    tutorScript.push({ ...openNode('basi', 'Torniamo alle basi.'), when: '' }, { ...explain('subquery', 'Partiamo dalle subquery.'), when: '' });
     expect(await openSection(id, sessionId)).toMatchObject({ node: { concept: { id: 'subquery' } }, cambioNodo: { daNodo: 'basi', da: 'tutor' } });
+    expect(tutorCalls.length - calls).toBe(2);
+    snapshot = await client.getProject(id);
+    expect(snapshot.focus).toMatchObject({ activationVersion: version + 1 });
+    expect(snapshot.focus.sessions.find((session) => session.sessionId === sessionId)).toMatchObject({ nodeId: 'subquery', nodes: ['basi', 'subquery'] });
+    expect(JSON.stringify(snapshot.conversation)).not.toContain('Torniamo alle basi.');
+  }, 900_000);
+
+  it('comments an outcome left on a node when the Tutor brings the chat back there', async () => {
+    const id = await approvedProject('Il Tutor riporta la chat');
+    const sessionId = (await choose(id, 'basi')).sessionId;
+    await openSection(id, sessionId);
+    await say(id, sessionId, 'Spiegami WHERE.', [explain('basi', 'WHERE filtra le righe.', ['b1'])]);
+    await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 'b1', at: now });
+    const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 'b1' });
+    await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
+    await choose(id, 'subquery', { dontKnowExerciseId: exerciseId });
+    await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
+    await tutorTurnDone(client, id);
+    const returnTurns = async () => (await database.pool.query('SELECT status FROM tutor_turns WHERE exercise_id = $1', [exerciseId])).rows;
+    expect(await returnTurns()).toEqual([]);
+    // The Tutor brings the chat back to «basi» after a learner message: the move is committed at the new version, then the outcome left
+    // there is commented by a return turn that completes.
+    await openSection(id, sessionId);
+    await say(id, sessionId, 'Torniamo a WHERE?', [openNode('basi', 'Torniamo alle basi.')]);
+    await expect.poll(returnTurns, { timeout: 60_000 }).toEqual([{ status: 'completed' }]);
+    expect((await client.getProject(id)).focus.sessions.find((session) => session.sessionId === sessionId)).toMatchObject({ nodeId: 'basi', nodes: ['basi', 'subquery', 'basi'] });
+    expect((await client.getProject(id)).focus.sessions.find((session) => session.sessionId === sessionId)).not.toHaveProperty('outcomesToSee');
+  }, 900_000);
+
+  it('keeps a message queued during a move with the node it was written on, and the next section reads it with that node', async () => {
+    const id = await approvedProject('Coda e spostamento');
+    const sessionId = (await choose(id, 'basi')).sessionId;
+    await openSection(id, sessionId);
+    // A Tutor turn runs on «basi»; the learner writes again (queued behind it), then moves the chat while the turn runs.
+    const held = Promise.withResolvers<void>();
+    tutorScript.push({ ...explain('basi', 'Risposta lenta.'), when: 'Prima domanda', hold: held.promise });
+    const before = tutorCalls.length;
+    const version = (await client.getProject(id)).focus.activationVersion;
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: 'Prima domanda' });
+    await expect.poll(() => tutorCalls.slice(before).some((call) => call.message === 'Prima domanda'), { timeout: 120_000 }).toBe(true);
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: 'In coda' });
+    const queued = () => client.getProject(id).then((snapshot) => snapshot.conversation!.entries.find((entry) => entry.text === 'In coda'));
+    expect(await queued()).toMatchObject({ delivery: 'queued', nodeId: 'basi' });
+    expect(await choose(id, 'subquery')).toEqual({ projectId: id, sessionId });
+    held.resolve();
+    // The turn the move cut short wrote nothing; the queued message keeps «basi» and is the next section's first learner entry.
+    await tutorTurnDone(client, id);
+    expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('Risposta lenta.');
+    expect(await queued()).toMatchObject({ nodeId: 'basi' });
+    const opening = tutorCalls.length;
+    await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version + 1 }).catch(() => undefined);
+    await expect.poll(() => tutorCalls.slice(opening).some((call) => call.node === 'subquery'), { timeout: 120_000 }).toBe(true);
+    await tutorTurnDone(client, id);
+    const turn = tutorCalls.slice(opening).find((call) => call.node === 'subquery')!;
+    expect(entriesOf(turn.context).find((entry) => entry.text === 'In coda')).toMatchObject({ author: 'learner', nodeId: 'basi' });
+    expect(await queued()).toMatchObject({ delivery: 'delivered', nodeId: 'basi' });
   }, 900_000);
 
   it('tells a study chat how the review ended since the Tutor last wrote, and the history tools reach its results', async () => {
@@ -360,8 +429,9 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     expect('sessions' in listed && listed.sessions.find((session) => session.sessionId === reviewSessionId)).toMatchObject({ kind: 'review', nodeId: 'basi' });
     const read = await readHistory(database.pool, caller, { sessionId: reviewSessionId });
     expect('items' in read && read.items.filter((item) => item.kind === 'outcome')).toEqual([expect.objectContaining({ targetId: 'b1', result: 'Corretta' })]);
-    // A message of the study chat is found with the node it was written on.
-    const found = await searchHistory(database.pool, caller, { query: 'avanti' });
-    expect('results' in found && found.results.find((hit) => hit.sessionId === sessionId)).toMatchObject({ nodeId: 'basi', kind: 'study' });
+    // Review results are not in `search_history` (it searches messages): they are reached with `list_sessions` and `read_history`, as above.
+    // The study chat's messages read back with the node they were written on.
+    const study = await readHistory(database.pool, caller, { sessionId });
+    expect('items' in study && study.items.filter((item) => item.kind === 'message').every((item) => item.nodeId === 'basi')).toBe(true);
   }, 900_000);
 });

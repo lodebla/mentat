@@ -49,8 +49,32 @@ interface UnsentMessage { command: SendTutorMessageRequest; retryable: boolean }
 /** The session a tab keeps showing after another tab moved the project elsewhere: its conversation as last seen, kept up to date, read-only. */
 export interface AwayView { readonly sessionId: string; readonly nodeId: string; readonly conversation: NonNullable<ProjectSnapshot['conversation']> }
 
+/**
+ * ONECHAT: the exercises a chat shows and is held by, in the conversation and in the side panel alike: those of the node it is on, and
+ * those given since its latest change of node (`sectionStart`); those of a node it left stay with that node.
+ */
+export function chatExercise(snapshot: ProjectSnapshot, sessionId: string | null | undefined, sectionStart: number) {
+  const chat = snapshot.focus.sessions.find((session) => session.sessionId === sessionId);
+  const targetNodes = new Map((snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal?.targets ?? [] : []).map((target) => [target.id, target.conceptId]));
+  return (entry: { sessionId?: string | null; targetId: string; administeredSeq?: number }) => !entry.sessionId
+    || (entry.sessionId === sessionId && (chat?.kind !== 'study' || (targetNodes.get(entry.targetId) ?? chat.nodeId) === chat.nodeId || (entry.administeredSeq ?? 0) > sectionStart));
+}
+
+/**
+ * The draft kept under `key` (`mentat-tutor-draft:<session>:<node>`). A draft saved before ONECHAT, under `mentat-tutor-draft:<session>`,
+ * moves once to the node the chat is on.
+ */
 function readDraft(key: string): string {
-  try { return window.sessionStorage.getItem(key) ?? ''; } catch { return ''; }
+  try {
+    const draft = window.sessionStorage.getItem(key);
+    if (draft !== null) return draft;
+    const legacyKey = key.slice(0, key.lastIndexOf(':'));
+    const legacy = window.sessionStorage.getItem(legacyKey);
+    if (legacy === null) return '';
+    window.sessionStorage.setItem(key, legacy);
+    window.sessionStorage.removeItem(legacyKey);
+    return legacy;
+  } catch { return ''; }
 }
 
 /** `holdStart` keeps the Tutor's first turn from starting (V10: the «se… allora» box comes first when it is due). */
@@ -137,12 +161,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const activeTitle = nodeTitle(activeNodeId);
   const latest = conversation.at(-1);
   const responding = waitingAfter !== null || (shown?.sessionId === sessionId && shown.status === 'responding');
-  // The panel of a study chat shows the exercises of the node it is on, and those given since its latest change of node: those of a
-  // node it left stay with that node (ONECHAT).
-  const chat = snapshot.focus.sessions.find((session) => session.sessionId === sessionId);
-  const targetNodes = new Map((snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal?.targets ?? [] : []).map((target) => [target.id, target.conceptId]));
-  const ofThisChat = (entry: { sessionId?: string | null; targetId: string; administeredSeq?: number }) => !entry.sessionId
-    || (entry.sessionId === sessionId && (chat?.kind !== 'study' || (targetNodes.get(entry.targetId) ?? chat.nodeId) === chat.nodeId || (entry.administeredSeq ?? 0) > (sections.at(-1)?.seq ?? 0)));
+  const ofThisChat = chatExercise(snapshot, sessionId, sections.at(-1)?.seq ?? 0);
   const exercise = away ? undefined : snapshot.exercises?.filter(ofThisChat).at(-1);
   // Earlier outcomes of the same conversation stay reachable, and contestable like the current one.
   const earlier = away ? [] : (snapshot.exercises ?? []).filter((entry) => ofThisChat(entry) && entry.phase === 'evaluated' && entry.exerciseId !== exercise?.exerciseId);

@@ -6,7 +6,7 @@ import { isRecommendedNode, layoutRoadmapMap, recommendedNextNodes } from '@ment
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { openWorkspace, screenTrail, workspaceHash, workspaceScreen, workspaceScreenUrl, type WorkspaceTab } from './workspace-nav';
 import { RoadmapPatchCard } from './roadmap-patch';
-import { TutorConversation, type AwayView } from './tutor-conversation';
+import { chatExercise, TutorConversation, type AwayView } from './tutor-conversation';
 import { ExercisePanel } from './exercise-panel';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePreparationStatus } from './exercise-preparation-status';
@@ -576,8 +576,10 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     <button type="button" className="ghost" data-testid={`resume-evaluation-${exercise.exerciseId}`} onClick={() => openResume(exercise.exerciseId, back)}>Riprendi la valutazione: {exercise.item?.prompt ?? exercise.exerciseId}</button>
   </li>)}</ul>;
   const activeState = active ? states[active] : undefined;
-  // An exercise still to answer in the session on screen: no other one starts beside it.
-  const exerciseOpen = (snapshot.exercises ?? []).some((exercise) => (!exercise.sessionId || exercise.sessionId === activeSessionId) && exercise.phase !== 'evaluated' && exercise.phase !== 'error');
+  // An exercise still to answer in the session on screen, on the node it is on (ONECHAT: the same exercises the conversation shows): no
+  // other one starts beside it.
+  const ofChat = chatExercise(snapshot, activeSessionId, snapshot.conversation?.sessionId === activeSessionId ? snapshot.conversation.sections?.at(-1)?.seq ?? 0 : 0);
+  const exerciseOpen = (snapshot.exercises ?? []).some((exercise) => ofChat(exercise) && exercise.phase !== 'evaluated' && exercise.phase !== 'error');
   const backButton = (testId: string, onClick: () => void, label = 'Indietro') => <button type="button" className="ghost roadmap-back" data-testid={testId} onClick={onClick}><Icon name="arrowLeft" />{label}</button>;
   return <>
     {leaveToEnd && <LeaveExerciseDialog ending busy={nextStatus.busy}

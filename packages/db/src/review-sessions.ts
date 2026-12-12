@@ -364,7 +364,7 @@ export interface ReviewReport {
 }
 
 /**
- * ONECHAT (D16): the report of the latest review whose answers came after the last message the Tutor delivered in this study chat: the
+ * ONECHAT (D16): the report of the latest review completed (its `review_completed` fact) after the last message the Tutor delivered in this study chat: the
  * review's day and, in the order they were answered, the targets asked with statement, level and outcome. A chat where the Tutor has not
  * written yet gets none: it has nothing to catch up on.
  */
@@ -373,11 +373,10 @@ export async function readReviewReport(client: Queryable, input: { projectId: st
     `WITH last AS (
        SELECT max(seq) AS seq FROM tutor_entries WHERE session_id = $2 AND author = 'tutor' AND delivery_status = 'delivered' AND NOT interrupted
      ), latest AS (
-       SELECT r.session_id, r.plan_day FROM reviews r, last
-       WHERE r.project_id = $1 AND r.session_id IS NOT NULL AND last.seq IS NOT NULL AND EXISTS (
-         SELECT 1 FROM exercise_administrations a JOIN project_events ev ON ev.event_id = a.answer_event_id
-         WHERE a.session_id = r.session_id AND a.evaluation_status = 'evaluated' AND ev.seq > last.seq)
-       ORDER BY r.started_at DESC, r.id DESC LIMIT 1
+       SELECT r.session_id, r.plan_day FROM reviews r JOIN project_events done ON done.project_id = r.project_id AND done.event_type = 'review_completed'
+         AND done.refs->>'reviewId' = r.id::text, last
+       WHERE r.project_id = $1 AND r.session_id IS NOT NULL AND last.seq IS NOT NULL AND done.seq > last.seq
+       ORDER BY done.seq DESC LIMIT 1
      )
      SELECT latest.plan_day::text, a.target_id::text, target->>'statement' AS statement, (a.item->>'level')::int AS level, x.outcome::text,
             (a.answer->>'kind' = 'dont_know') AS dont_know

@@ -4,9 +4,10 @@
 ALTER TABLE tutor_turns ADD COLUMN node_id text;
 ALTER TABLE tutor_entries ADD COLUMN node_id text;
 
--- Existing chats were on one node each (a review moved its node with its items, the best known is its current one).
-UPDATE tutor_turns t SET node_id = s.node_id FROM learning_sessions s WHERE s.id = t.session_id AND s.node_id IS NOT NULL;
-UPDATE tutor_entries e SET node_id = s.node_id FROM learning_sessions s WHERE s.id = e.session_id AND s.node_id IS NOT NULL;
+-- Existing study chats were on one node each. A review moved its node with its items and the node of its earlier turns is not recorded:
+-- its turns and entries stay without a node (readers fall back to the session's node), never labelled with its last item's.
+UPDATE tutor_turns t SET node_id = s.node_id FROM learning_sessions s WHERE s.id = t.session_id AND s.node_id IS NOT NULL AND s.kind = 'study';
+UPDATE tutor_entries e SET node_id = s.node_id FROM learning_sessions s WHERE s.id = e.session_id AND s.node_id IS NOT NULL AND s.kind = 'study';
 
 -- Written by the database, whatever inserts the row: a turn starts on the current node of its session, an entry belongs to the node of its turn.
 CREATE FUNCTION tutor_turn_node() RETURNS trigger LANGUAGE plpgsql AS $$

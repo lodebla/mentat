@@ -33,10 +33,12 @@ export const NODE_UNAVAILABLE = 'Nodo non disponibile';
  * ONECHAT (D13): why the Tutor cannot open a node, or nothing when it can: a node of the map other than the active one, not blocked by
  * its prerequisites unless the learner already opened it. A blocked node stays the learner's choice, on the map.
  */
-export function openNodeRefusal(input: { conceptId: string; activeNodeId: string; known: boolean; locked: boolean }): string | undefined {
+export function openNodeRefusal(input: { conceptId: string; activeNodeId: string; known: boolean; locked: boolean; idleSection: boolean }): string | undefined {
   if (!input.known) return `Il nodo «${input.conceptId}» non è nella mappa: usa uno degli id di mappa[].id.`;
   if (input.conceptId === input.activeNodeId) return 'La chat è già su questo nodo: scegli un’altra azione.';
   if (input.locked) return `Il nodo «${input.conceptId}» è bloccato dai prerequisiti e non puoi aprirlo tu: dillo al learner e lascia a lui la scelta; se vuole, può aprirlo dalla mappa confermando.`;
+  // ONECHAT: a section opened by a change of node is worked before the chat moves again (no chain of moves without the learner).
+  if (input.idleSection) return 'La chat è appena arrivata su questo nodo e il learner non ha ancora fatto nulla qui: lavora su questo nodo con lui; potrai aprirne un altro dopo un suo messaggio o un suo esercizio.';
   return undefined;
 }
 

@@ -297,6 +297,10 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       await route.continue({ url: url.toString() });
     });
 
+    // The performance proposal accepted at creation fails in the background (no generator configured): its fact lands about two seconds
+    // after creation, whatever the test does meanwhile. Settled first, so that the snapshot read below is the latest fact when the stream reconnects.
+    await expect.poll(() => page.evaluate(async (projectId) => ((await (await fetch(`/api/projects/${projectId}/events/history?limit=20`)).json()) as { events: { type: string }[] })
+      .events.some((event) => event.type === 'performance_proposal_failed'), receipt.projectId), { timeout: 30_000 }).toBe(true);
     const setup = await page.evaluate(async ({ endpoint, projectId }) => {
       const credentialResponse = await fetch('/api/admin/credentials', {
         method: 'PUT',

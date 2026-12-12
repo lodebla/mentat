@@ -337,6 +337,16 @@ describe('E19 policy over the real signals of the trial', () => {
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins', newChat: true });
     expect(await propose(id, 'Eccomi di nuovo.')).toBeNull();
     expect(await exerciseCount(id)).toBe(2);
+    // The same chat (ONECHAT): moved to «subquery», an explanation there is help on «subquery», not on «joins»; back on «joins», the
+    // block holds.
+    const moving = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: moving.activationVersion, nodeId: 'subquery' });
+    await converse(id, 'Spiegami le subquery.', { name: 'explain', args: { conceptId: 'subquery', intent: 'Spiegare', presentation: { message: 'Una subquery è una query dentro un’altra.' } } });
+    const returning = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: returning.activationVersion, nodeId: 'joins' });
+    expect((await focusOf(id)).activeSessionId).toBe(moving.activeSessionId);
+    expect(await propose(id, 'Riproviamo la join.')).toBeNull();
+    expect(await exerciseCount(id)).toBe(2);
 
     // An explanation on the target is help, even when the learner changes session afterwards: the trial starts again from the same band.
     await converse(id, 'Mi rispieghi la join?', explain);

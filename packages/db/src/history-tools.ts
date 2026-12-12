@@ -190,18 +190,18 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
   const backwards = input.after === undefined;
   // One ordered log of messages and outcomes: the limit and the cursors apply to it as a whole, so an outcome is never between two pages.
   const log = `SELECT * FROM (
-       SELECT 'message' AS kind, e.seq, e.id, e.author, e.text, e.action, e.turn_id, e.reply_to_entry_id, ev.occurred_at AS at, NULL::text AS target_id, NULL::int AS level, NULL::text AS outcome, NULL::boolean AS dont_know
+       SELECT 'message' AS kind, e.seq, e.id, e.author, e.text, e.action, e.turn_id, e.reply_to_entry_id, ev.occurred_at AS at, NULL::text AS target_id, NULL::int AS level, NULL::text AS outcome, NULL::boolean AS dont_know, e.node_id
        FROM tutor_entries e LEFT JOIN project_events ev ON ev.project_id = e.project_id AND ev.seq = e.seq
        WHERE e.session_id = $1 AND ${VISIBLE_ENTRY}
        UNION ALL
-       SELECT 'outcome', ev.seq, a.id, NULL, NULL, NULL, NULL, NULL, a.answered_at, a.target_id::text, (a.item->>'level')::int, x.outcome::text, (a.answer->>'kind' = 'dont_know')
+       SELECT 'outcome', ev.seq, a.id, NULL, NULL, NULL, NULL, NULL, a.answered_at, a.target_id::text, (a.item->>'level')::int, x.outcome::text, (a.answer->>'kind' = 'dont_know'), NULL
        FROM exercise_administrations a
        JOIN exercise_evidences x ON x.exercise_id = a.id
        JOIN project_events ev ON ev.event_id = a.answer_event_id
        WHERE a.session_id = $1 AND a.evaluation_status = 'evaluated'
      ) stream`;
   const page = await client.query<{ kind: 'message' | 'outcome'; id: string; seq: number; author: 'learner' | 'tutor' | null; text: string | null; action: string | null; turn_id: string | null; reply_to_entry_id: string | null; at: Date | null;
-    target_id: string | null; level: number | null; outcome: string | null; dont_know: boolean | null }>(
+    target_id: string | null; level: number | null; outcome: string | null; dont_know: boolean | null; node_id: string | null }>(
     `SELECT * FROM (
        SELECT * FROM (${log}) log WHERE ($2::int IS NULL OR seq < $2) AND ($3::int IS NULL OR seq > $3)
        ORDER BY CASE WHEN $4 THEN seq END DESC, seq ASC LIMIT $5
@@ -221,12 +221,15 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
     if (row.kind === 'outcome') return { kind: 'outcome', seq: Number(row.seq), at: iso(row.at), targetId: row.target_id, level: row.level, result: row.dont_know ? HISTORY_TOOL_TEXTS.dontKnow : OUTCOME_LABELS[row.outcome ?? ''] ?? row.outcome };
     const sent = attachments.get(row.id) ?? [];
     const sources = row.turn_id && row.author === 'tutor' ? reads.get(row.turn_id) ?? [] : [];
-    const foreignReads = sources.flatMap((source) => { const kind = sourceKind(source); return kind ? [foreignSource(found.topic, found.node_id, kind)] : []; });
+    // ONECHAT: a message is of the node it was written on (a chat crosses nodes); the session's node for one written before.
+    const nodeId = row.node_id ?? found.node_id;
+    const foreignReads = sources.flatMap((source) => { const kind = sourceKind(source); return kind ? [foreignSource(found.topic, nodeId, kind)] : []; });
     return {
       kind: 'message', seq: Number(row.seq), at: iso(row.at), entryId: row.id, author: row.author, text: row.text,
+      ...(nodeId ? { nodeId } : {}),
       ...(row.action ? { action: row.action } : {}),
       ...(row.reply_to_entry_id ? { replyTo: row.reply_to_entry_id } : {}),
-      ...(sent.length ? { attachments: own ? sent.map(placeholder) : sent.map(() => foreignAttachment(found.topic, found.node_id)) } : {}),
+      ...(sent.length ? { attachments: own ? sent.map(placeholder) : sent.map(() => foreignAttachment(found.topic, nodeId)) } : {}),
       ...(own ? (sources.length ? { sourcesRead: sources } : {}) : (foreignReads.length ? { sourcesRead: [...new Set(foreignReads)] } : {})),
     };
   });

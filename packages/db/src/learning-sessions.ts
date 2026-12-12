@@ -273,8 +273,9 @@ export async function moveChatByTutor(
   if (learning) await persistProjectLearning(client, input.projectId, learning);
   await recordAssessmentNodeChoice(client, input.projectId, input.nodeId, input.now);
   const activationVersion = currentVersion + 1;
-  await moveChatToNode(client, { projectId: input.projectId, sessionId: chat.id, fromNodeId: chat.node_id, toNodeId: input.nodeId, by: 'tutor', turnId: input.turnId, activationVersion, now: input.now });
+  // The version first, as for the learner's move: a deferred return the move starts carries the new version.
   await client.query('UPDATE projects SET activation_version = $2 WHERE id = $1', [input.projectId, activationVersion]);
+  await moveChatToNode(client, { projectId: input.projectId, sessionId: chat.id, fromNodeId: chat.node_id, toNodeId: input.nodeId, by: 'tutor', turnId: input.turnId, activationVersion, now: input.now });
   return { activationVersion };
 }
 
