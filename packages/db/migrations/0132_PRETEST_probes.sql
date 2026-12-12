@@ -19,8 +19,9 @@ SELECT e.id::text AS id, e.project_id FROM exercise_evidences e
 JOIN exercise_administrations a ON a.id = e.exercise_id JOIN assessment_runs r ON r.id = a.assessment_run_id
 WHERE r.kind = 'pretest';
 
--- A learned target granted on a pretest pass keeps its grant when the learner has a valid pass outside the pretest at the required
--- level, of any revision: the grant is bound to the earliest such pass, and the node milestones that cited the pretest pass follow it.
+-- A learned target granted on a pretest pass keeps its grant when the learner has a valid pass outside the pretest on the grant's own
+-- revision, at the level that revision requires: the grant is bound to the earliest such pass, and the node milestones that cited the
+-- pretest pass follow it.
 CREATE TEMPORARY TABLE pretest_rebound_learned AS
 SELECT c.project_id, c.fact_key, c.fact->>'evidenceId' AS old_evidence_id, s.id::text AS new_evidence_id, s.level, s.answered_at, s.sequence
 FROM learning_concessions c
@@ -30,7 +31,7 @@ CROSS JOIN LATERAL (
   FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id
   LEFT JOIN assessment_runs r ON r.id = a.assessment_run_id
   LEFT JOIN exercise_evaluation_runs er ON er.id = e.evaluation_run_id LEFT JOIN work_items w ON w.id = er.work_id
-  WHERE e.project_id = c.project_id AND e.target_id = c.fact->>'targetId' AND r.kind IS DISTINCT FROM 'pretest'
+  WHERE e.project_id = c.project_id AND e.target_id = c.fact->>'targetId' AND e.target_revision = c.fact->>'targetRevision' AND r.kind IS DISTINCT FROM 'pretest'
     AND e.outcome = 'pass' AND a.answer->>'kind' IS DISTINCT FROM 'dont_know'
     AND NOT (COALESCE(e.detail->'flags', '[]'::jsonb) ?| ARRAY['empty', 'off_topic'])
     AND NOT e.after_clarification AND (a.item->>'level')::int >= (c.fact->>'requiredLevel')::int
