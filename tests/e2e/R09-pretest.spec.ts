@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { expect, test, type Locator } from '@playwright/test';
 import { openOnlyProject } from '../../packages/testing/src/browser';
-import { probeDraft, probeVerdict } from '../../packages/testing/src/exercises';
+import { PROBE_RIGHT_ANSWER, probeDraft, probeVerdict } from '../../packages/testing/src/exercises';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 test.describe.configure({ mode: 'serial' });
 
@@ -39,7 +39,7 @@ test.beforeAll(async ({ baseURL }) => {
               estimatedDurationSeconds: 45, version: 1, status: 'draft', memoryMeasurement: 'recall',
               prompt: `Completa il nome della join (${preparation.targetId} ${generated}).`, type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } };
       } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-      // Every open answer of this file is wrong.
+      // An open answer passes only when it holds PROBE_RIGHT_ANSWER; the other answers of this file are wrong.
       else if (name === 'submit_verdict') output = probeVerdict(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join(''));
       else output = { decision: 'keep', rationale: 'Esercizio determinabile.', unresolvedSubstantialIssue: false, item: preparation.draft };
       response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -188,4 +188,27 @@ test('after «Non lo so» the pretest goes on by itself, without «Prossima doma
   await expect(pretest.getByText('Pretest concluso: per ora non ci sono altre domande utili. Risposte: 1 di 2.')).toBeVisible();
   await expect(next).toHaveCount(0);
   await expect(pretest.getByRole('button', { name: 'Interrompi' })).toHaveCount(0);
+});
+
+test('a passed probe opens the dependent node «con riserva» from the pretest, and its prerequisite is still not learned', async ({ page }) => {
+  const pretest = page.getByRole('region', { name: 'Pretest' });
+  await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
+  const next = pretest.getByRole('button', { name: 'Prossima domanda' });
+  const panel = pretest.getByTestId('exercise-panel');
+  // Earlier tests left non-pass outcomes: the offer to explain again may come first, and it waits for the learner.
+  await expect(panel.or(next)).toBeVisible();
+  if (await next.isVisible()) await next.click();
+  await panel.getByTestId('exercise-open-answer').fill(PROBE_RIGHT_ANSWER);
+  await panel.getByTestId('exercise-submit').click();
+  await panel.getByTestId('exercise-difficulty-easy').click();
+  // The pass orients «Join»: the pretest goes on to «Sottoquery», and the learner stops it there.
+  await expect.poll(async () => (await client.getProject(projectId)).pretest?.classifications.t1).toBe('verified_l2');
+  await pretest.getByRole('button', { name: 'Interrompi' }).click();
+  await expect(pretest.getByRole('list', { name: 'Esito del pretest' })).toContainText('Riconoscere le join: verificato a livello 2');
+  await expect(page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: 'Sottoquery: con riserva' })).toBeVisible();
+  const snapshot = await client.getProject(projectId);
+  const learning = snapshot.learning as { projections: { targets: { targetId: string; progress: string }[]; availability: { conceptId: string; availability: string; prerequisites: { reason: string }[] }[] } };
+  // The reserve comes from the pretest's orientation, not from the learner's earlier choice; the passed probe made nothing learned.
+  expect(learning.projections.availability.find(({ conceptId }) => conceptId === 'subqueries')).toMatchObject({ availability: 'available_relaxed', prerequisites: [{ reason: 'pretest' }] });
+  expect(learning.projections.targets.find(({ targetId }) => targetId === 't1')?.progress).not.toBe('learned');
 });
