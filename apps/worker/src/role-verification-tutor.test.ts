@@ -17,10 +17,11 @@ type ScenarioContext = {
 };
 // The projections the map reads of a roadmap where nothing is learned yet: the root node available, the node that needs it blocked.
 const learning = { projections: { concepts: [], availability: [{ conceptId: 'joins', availability: 'available' }, { conceptId: 'aggregazioni', availability: 'locked' }] } } as unknown as LearningResult;
-// A pretest whose question on «joins» was answered right: the node is verified.
+// A pretest whose question on «joins» was answered right: its own probe passed, so the node is verified (`probeVerifiedConceptIds`).
 const verifiedJoins: PretestOrientation = { id: 'pretest-joins', conceptId: 'joins', origin: 'direct', status: 'verified_l2', roadmapVersion: '1',
   targetRevisions: [{ targetId: 'joins-left', revision: '1' }], supportEvidenceIds: [TUTOR_SCENARIO_PRETEST_QUESTION.exerciseId], supportOrientationIds: [],
-  supportResponses: [], occurredAt: TUTOR_SCENARIO_PRETEST_QUESTION.answeredAt };
+  supportResponses: [{ evidenceId: TUTOR_SCENARIO_PRETEST_QUESTION.exerciseId, targetId: 'joins-left', targetRevision: '1', response: 'correct', verdict: 'pass',
+    occurredAt: TUTOR_SCENARIO_PRETEST_QUESTION.answeredAt, source: 'pretest' }], occurredAt: TUTOR_SCENARIO_PRETEST_QUESTION.answeredAt };
 
 describe('Tutor scenarios: what the web turn gives the Tutor', () => {
   it('reads the node and the context the web turn builds, byte for byte', () => {
