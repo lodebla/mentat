@@ -323,9 +323,8 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       { kind: 'call', name: 'read_file', args: { path: 'query.ts' } },
       { kind: 'call', name: 'ask', args: { conceptId: 'joins', intent: 'Ragionare', presentation: { message: 'Argomento sbagliato' }, response: { kind: 'voice' } } },
       ask('Che cosa fa questa query?'));
-    // Three ordinary explanations in a row, then a fourth that the code blocks and the loop corrects.
-    for (const index of [1, 2, 3]) await say(ada, study, `Spiegami ancora ${index}`, explain(`Spiegazione ${index}`));
-    await say(ada, study, 'E ancora', explain('Quarta spiegazione'), ask('Proviamo con una domanda?'));
+    // A `next` on a request the learner never made: the code blocks it and the loop corrects it.
+    await say(ada, study, 'Spiegami ancora', { kind: 'call', name: 'next', args: { reason: 'learner_request' } }, explain('Ancora una spiegazione'));
     // The Tutor proposes an exercise: its reference answer and criteria are in the internal materials.
     await say(ada, study, 'Proponimi una prova', { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     const exerciseId = (await ada.client.getProject(study.projectId)).exercises!.at(-1)!.exerciseId;
