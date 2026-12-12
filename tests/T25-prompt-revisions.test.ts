@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ModelConfigurationRequest } from '../packages/contract/src/index';
 import { createDatabase, finishModelVerification, getCurrentProviderDisclosure, startModelVerification } from '../packages/db/src/index';
-import { createImmutableModelConfiguration, MODEL_VERIFICATION_PROMPT_VERSION, REVIEWER_PROMPT_VERSION } from '../packages/llm/src/index';
+import { createImmutableModelConfiguration, MODEL_VERIFICATION_PROMPT_VERSION, REVIEWER_PROMPT_VERSION, T25_BASE_REVISIONS } from '../packages/llm/src/index';
 import { MentatClient } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -51,7 +51,8 @@ describe('T25 revisions of prompts and rules on stored configurations', () => {
 
     const database = createDatabase(environment.databaseUrl);
     const at = environment.clock.now();
-    // The artifact generator is the example of a role still at its first revision (the roadmap generator left it with its second prompt).
+    // The artifact generator is the example of a role still at its first revision: the release below stands it in at that revision, since
+    // the real one has moved on (artifact-generator-prompt-v3) and every role may.
     const legacy = Object.fromEntries((['artifact_generator', 'continuity_summary', 'reviewer'] as const).map((role) =>
       [role, createImmutableModelConfiguration(request(role), undefined, MODEL_VERIFICATION_PROMPT_VERSION).modelConfigId]));
     try {
@@ -77,7 +78,7 @@ describe('T25 revisions of prompts and rules on stored configurations', () => {
     }
 
     // A release changes the prompts of the solver, of the summaries and of the Reviewer; the artifact generator stays at its first revision.
-    await environment.restart({ promptRevisions: { solver: 'solver-t25-next', continuity_summary: 'continuity-t25-next', reviewer: 'reviewer-t25-next' } });
+    await environment.restart({ promptRevisions: { solver: 'solver-t25-next', continuity_summary: 'continuity-t25-next', reviewer: 'reviewer-t25-next', artifact_generator: T25_BASE_REVISIONS.artifact_generator } });
     // The restarted web listens on a new port.
     cookie = '';
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
