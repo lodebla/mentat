@@ -51,6 +51,8 @@ const INJECTED_TEXT = 'Contenuto iniettato dal collettore i14';
 // Neither texts nor individual Elo may leave: no text-bearing key and no rating history.
 const FORBIDDEN_KEYS = /"(rating|ratingBefore|ratingAfter|ratingDelta|eloHistory|history|text|prompt|answer|reason|note|message|options)"\s*:/;
 const performanceId = crypto.randomUUID();
+/** While set, the generator answers the replacement of a contested item only once it resolves (see the contestation in the first test). */
+let replacementHeld: Promise<void> | null = null;
 
 let environment: TestEnvironment;
 let fixtureDirectory = '';
@@ -119,9 +121,11 @@ const provider = createServer((request, response) => {
       const preparation = JSON.parse(text) as { itemId: string; targetId: string; level?: number };
       const common = { itemId: preparation.itemId, knowledgeTarget: preparation.targetId, targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
         prompt: ITEM_TEXT, estimatedDurationSeconds: 45, version: 1, status: 'draft' };
-      streamCall(response, input.model, tool, { item: preparation.level === 2
+      const answer = () => streamCall(response, input.model, tool, { item: preparation.level === 2
         ? { ...common, level: 2, type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: [OPTION_TEXT] }] }
         : { ...common, level: 1, type: 'multiple_choice', options: [{ id: 'o1', text: OPTION_TEXT, correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }] } });
+      if (replacementHeld && text.includes('"replaces"')) void replacementHeld.then(answer);
+      else answer();
     } else if (tool === 'submit_exercise_decision') {
       const preparation = JSON.parse(text) as { draft?: object };
       streamCall(response, input.model, tool, { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft });
@@ -347,9 +351,18 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
     await study(optedOut, await readyProject(optedOut, 'Escluso', 'escluso'), 'escluso');
     const adultStudy = await study(adult, await readyProject(adult, 'Adulto', 'adulto'), 'adulto');
 
-    // Contestation, replacement and «Riformula» on the administrator's project.
+    // Contestation, replacement and «Riformula» on the administrator's project. The administrator's evidence predates the consent, so the
+    // adult's outcome waits alone below K; the contestation brings it along. The retirement of the contested item is a fact once its
+    // replacement is no longer pending: the replacement is held until the contestation has left, so the retirement waits alone too and
+    // the companion's answer brings it along (otherwise one report could take both, and the companion's answer would wait alone).
+    const replacement = Promise.withResolvers<void>();
+    replacementHeld = replacement.promise;
     const contestedItem = (await admin.client.getExercise(adminStudy.projectId, adminStudy.exerciseIds[0]!)).item!.itemId;
     await admin.client.contestEvaluation(adminStudy.projectId, { commandId: newCommandId(), exerciseId: adminStudy.exerciseIds[0]!, reason: CONTEST_REASON });
+    await expect.poll(() => slugs(), { timeout: 60_000 }).toEqual(expect.arrayContaining(['admin-t1', 'adulto-t1']));
+    expect(records().some((record) => record.kind === 'pool_item' && record.retirementReason === 'contested')).toBe(false);
+    replacement.resolve();
+    replacementHeld = null;
     await expect.poll(async () => ((await admin.client.getProject(adminStudy.projectId)).exercisePreparations ?? [])
       .some((entry) => entry.replacesItemId === contestedItem && entry.status === 'admitted'), { timeout: 120_000 }).toBe(true);
     const tutorEntry = (await admin.client.getProject(adminStudy.projectId)).conversation!.entries.find((entry) => entry.author === 'tutor')!;
