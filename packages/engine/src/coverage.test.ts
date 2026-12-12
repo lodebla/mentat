@@ -44,13 +44,19 @@ describe('TAUGHT: covered targets', () => {
     expect([...coveredTargetIds({ ...base, pretestVerifiedConceptIds: new Set(['joins']) })]).toEqual(['t1', 't2']);
   });
 
-  it('only a direct verified_l2 that a passed pretest answer supports qualifies: not one resting on a later study pass, nor an inference', () => {
-    const support = (source: 'pretest' | 'exercise', verdict: 'pass' | 'fail' = 'pass') => ({ evidenceId: `${source}-${verdict}`, targetId: 't1', targetRevision: '1', response: 'r', verdict, occurredAt: now.toISOString(), source });
+  it('only a direct verified_l2 with a passed pretest answer of the current revision qualifies, also once a later study pass superseded it', () => {
+    const support = (source: 'pretest' | 'exercise', targetRevision = '1') => ({ evidenceId: `${source}-${targetRevision}`, targetId: 't1', targetRevision, response: 'r', verdict: 'pass' as const, occurredAt: now.toISOString(), source });
+    const targets = [{ id: 't1', revision: '1' }];
     expect([...probeVerifiedConceptIds([
       { conceptId: 'joins', status: 'verified_l2', origin: 'direct', supportResponses: [support('pretest')] },
+      // The probe passed, then a study pass on the same target superseded it: still the node's own probe.
+      { conceptId: 'orders', status: 'verified_l2', origin: 'direct', supportResponses: [support('exercise')], supersededResponses: [support('pretest')] },
+      // Never probed: a study pass alone.
       { conceptId: 'keys', status: 'verified_l2', origin: 'direct', supportResponses: [support('exercise')] },
+      // A probe passed on a revision the target no longer has.
+      { conceptId: 'sets', status: 'verified_l2', origin: 'direct', supportResponses: [support('pretest', '0')] },
       { conceptId: 'views', status: 'presumed_known', origin: 'inferred', supportResponses: [support('pretest')] },
-    ])]).toEqual(['joins']);
+    ], targets)]).toEqual(['joins', 'orders']);
   });
 });
 

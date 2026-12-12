@@ -22,13 +22,19 @@ export interface CoverageInput {
 }
 
 /**
- * The concepts whose own pretest probe passed: a direct `verified_l2` orientation supported by a pass given in the pretest. A `verified_l2`
- * that rests only on a later study pass is a check of that target, not experience of the node: it covers no sibling and starts no ladder at
- * level 2. The one qualification the coverage gate, the study panel, the ladder and the Tutor context read.
+ * The concepts whose own pretest probe passed: a direct `verified_l2` orientation with a pass given in the pretest on a target's current
+ * revision, still supporting it or superseded by a later study pass that confirmed it (a later failure leaves the concept `needs_check`).
+ * A `verified_l2` of a concept never probed rests only on study passes: a check of those targets, not experience of the node; it covers no
+ * sibling and starts no ladder at level 2. The one qualification the coverage gate, the study panel, the ladder and the Tutor context read.
  */
-export function probeVerifiedConceptIds(orientations: readonly Pick<PretestOrientation, 'conceptId' | 'status' | 'origin' | 'supportResponses'>[]): Set<string> {
+export function probeVerifiedConceptIds(
+  orientations: readonly Pick<PretestOrientation, 'conceptId' | 'status' | 'origin' | 'supportResponses' | 'supersededResponses'>[],
+  targets: readonly { readonly id: string; readonly revision: string }[],
+): Set<string> {
+  const current = new Set(targets.map(({ id, revision }) => `${id}\u0001${revision}`));
   return new Set(orientations.filter((orientation) => orientation.origin === 'direct' && orientation.status === 'verified_l2'
-    && orientation.supportResponses.some((response) => response.source === 'pretest' && response.verdict === 'pass')).map((orientation) => orientation.conceptId));
+    && [...orientation.supportResponses, ...orientation.supersededResponses ?? []].some((response) => response.source === 'pretest'
+      && response.verdict === 'pass' && current.has(`${response.targetId}\u0001${response.targetRevision}`))).map((orientation) => orientation.conceptId));
 }
 
 /**

@@ -115,7 +115,8 @@ export async function readPretestOrientations(client: Queryable, projectId: stri
 
 /** The concepts verified by their own passed pretest probe (`probeVerifiedConceptIds`): covered, and their targets start at level 2. */
 export async function readPretestVerifiedConcepts(client: Queryable, projectId: string, now: Date): Promise<Set<string>> {
-  return probeVerifiedConceptIds(await readPretestOrientations(client, projectId, now));
+  const roadmap = await client.query<{ proposal: RoadmapStructure }>(`SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId]);
+  return probeVerifiedConceptIds(await readPretestOrientations(client, projectId, now), roadmap.rows[0]?.proposal.targets ?? []);
 }
 
 /** The contestations of a project as validity events: validity is a projection of these, never a rewrite of the evidence. */
