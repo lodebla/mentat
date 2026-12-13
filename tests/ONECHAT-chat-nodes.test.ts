@@ -293,12 +293,14 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     await openSection(id, second.sessionId);
     expect(await choose(id, 'subquery', { sessionId: first })).toEqual({ projectId: id, sessionId: first, previousSessionId: second.sessionId });
     await expect(choose(id, 'basi', { sessionId: second.sessionId })).rejects.toMatchObject({ status: 409, details: { conflictType: 'session_not_resumable' } });
-    // No chat active («Metti in pausa»): choosing a node resumes the chat suspended there, the latest one, and makes no other.
+    // No chat active («Metti in pausa»): choosing a node resumes a chat suspended there, never a new one. The client picks it
+    // (`suspendedStudySession`, the latest; here both paused at the same instant of the test clock) and resumes it by id.
     await client.endSession(id, { commandId: newCommandId(), sessionId: first, expectedActivationVersion: (await client.getProject(id)).focus.activationVersion });
     expect((await client.getProject(id)).focus.activeSessionId).toBeNull();
-    const resumed = suspendedStudySession((await client.getProject(id)).focus.sessions, 'subquery');
-    expect(resumed?.sessionId).toBe(first);
-    expect(await choose(id, 'subquery', { sessionId: resumed!.sessionId })).toEqual({ projectId: id, sessionId: first });
+    const resumed = suspendedStudySession((await client.getProject(id)).focus.sessions, 'subquery')!;
+    expect([first, second.sessionId]).toContain(resumed.sessionId);
+    expect(await choose(id, 'subquery', { sessionId: resumed.sessionId })).toEqual({ projectId: id, sessionId: resumed.sessionId });
+    expect((await client.getProject(id)).focus.sessions.find((session) => session.sessionId === resumed.sessionId)).toMatchObject({ status: 'active', nodeId: 'subquery' });
     expect((await client.getProject(id)).focus.sessions.filter((session) => session.kind === 'study')).toHaveLength(2);
   }, 900_000);
 
