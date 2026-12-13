@@ -346,9 +346,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if ('knowledgeTarget' in args) {
         const targets = roadmap?.targets.filter((target) => target.conceptId === turn.node_id) ?? [];
         if (!targets.some((target) => target.id === args.knowledgeTarget)) return unknownTargetRefusal(args.knowledgeTarget, targets.map((target) => target.id));
-        const learnerCommand = await learnerCommandOfTurn(pool, turn.project_id, turnId);
+        const { learnerCause } = await causeOfTurn(pool, turn.project_id, turnId);
         const availability = await probeExerciseAdministration(pool, { accountId: turn.account_id, projectId: turn.project_id, targetId: args.knowledgeTarget, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: await learnerNow(runtime, turn.account_id),
-          ...(learnerCommand === null ? { unattended: true as const } : {}),
+          ...(learnerCause ? {} : { unattended: true as const }),
           ...('learnerRequest' in args && args.learnerRequest ? { learnerRequest: args.learnerRequest } : {}), ...(args.alreadyKnown ? { alreadyKnown: args.alreadyKnown } : {}) });
         if (!availability.available) return EXERCISE_REFUSALS[availability.reason] ?? EXERCISE_REFUSALS.verification_unavailable!;
       }
@@ -531,14 +531,18 @@ async function nextStep(client: PoolClient, turn: TutorTurn, reason: NextStep['r
 }
 
 /**
- * The learner's command that caused a Tutor turn: the message that started it, or a message it answers that was queued meanwhile. A turn
- * started by an outcome or a failure answers none: an exercise it asks for has no learner cause (`unattended`).
+ * Why a Tutor turn runs. `learnerCause`: it answers a learner's message delivered to it (the message that started it, or one drained into
+ * it before it started); a message still queued behind it is not one it answers. A turn started by an outcome, a failure, the opening of
+ * the conversation or «Riprova» with no message answers none: an exercise it asks for has no learner cause (`unattended`). `causedBy`:
+ * the command published as the cause of what the turn does, that learner's message, else the command that started the turn, if any.
  */
-async function learnerCommandOfTurn(db: Pool | PoolClient, projectId: string, turnId: string): Promise<string | null> {
-  const source = await db.query<{ command_id: string }>(
-    `SELECT command_id FROM commands WHERE project_id=$1 AND
-     (receipt->>'workId'=$2 OR receipt->'refs'->>'entryId' IN (SELECT id::text FROM tutor_entries WHERE turn_id=$2::uuid AND author='learner')) ORDER BY seq LIMIT 1`, [projectId, turnId]);
-  return source.rows[0]?.command_id ?? null;
+async function causeOfTurn(db: Pool | PoolClient, projectId: string, turnId: string): Promise<{ causedBy: string | null; learnerCause: boolean }> {
+  const source = await db.query<{ learner: string | null; started: string | null }>(
+    `SELECT (SELECT c.command_id FROM commands c WHERE c.project_id=$1 AND c.receipt->'refs'->>'entryId' IN
+              (SELECT e.id::text FROM tutor_entries e WHERE e.turn_id=$2::uuid AND e.author='learner' AND e.delivery_status='delivered') ORDER BY c.seq LIMIT 1) AS learner,
+            (SELECT c.command_id FROM commands c WHERE c.project_id=$1 AND c.receipt->>'workId'=$2::text ORDER BY c.seq LIMIT 1) AS started`, [projectId, turnId]);
+  const { learner, started } = source.rows[0]!;
+  return { causedBy: learner ?? started, learnerCause: learner !== null };
 }
 
 async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction): Promise<'completed' | 'superseded' | 'held'> {
@@ -610,10 +614,10 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       // The turn that the queue drain created is anchored to this very event: its stream is confirmed from here on.
       await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now, refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, ...(entryId ? { entryId } : {}), ...(nextTurnId ? { nextTurnId } : {}) }, data: await readConversation(client, turn.project_id) });
       if (action.action === 'exercise') {
-        // A turn started by an outcome or a failure has no learner command of its own: nothing caused the administration but the Tutor.
-        const causedBy = await learnerCommandOfTurn(client, turn.project_id, turnId);
+        // A turn that answers no learner's message (an outcome, a failure, «Riprova» of a return) asks for the exercise unattended.
+        const { causedBy, learnerCause } = await causeOfTurn(client, turn.project_id, turnId);
         const commandId = causedBy ?? randomUUID();
-        const input = { accountId: turn.account_id, projectId: turn.project_id, commandId, causedBy, ...(causedBy === null ? { unattended: true as const } : {}),
+        const input = { accountId: turn.account_id, projectId: turn.project_id, commandId, causedBy, ...(learnerCause ? {} : { unattended: true as const }),
           targetId: action.args.knowledgeTarget, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: learnerTime,
           // The words of a request an erase took away are gone: the placeholder that replaced them is not a quote, whatever a message says.
           ...(action.args.learnerRequest && !(action.args.learnerRequest as { erased?: boolean }).erased ? { learnerRequest: action.args.learnerRequest } : {}),

@@ -35,7 +35,11 @@ export async function isTargetUnderReview(client: Pool | PoolClient, key: { proj
 /** A combination of the pool; `probe` tells a pretest probe of a run from an ordinary item (absent: ordinary). */
 interface PreparationKey { projectId: string; targetId: string; targetRevision: string; level: number; probe?: { runId: string } }
 
-/** The last preparation of a key; `automatic`: study work that no request started or took over (a pool refill, a missing band, the attempt after an outcome). */
+/**
+ * The last preparation of a key; `automatic`: study work that no learner's request created or took over (a pool slot, a missing band, the
+ * attempt after an outcome, a review re-entry, also when a request without a learner cause promoted it). Recorded on the row, never read
+ * from the queue priority (migration `0134_FLAKY`).
+ */
 interface LastPreparation { work_id: string; status: string; automatic: boolean }
 
 /**
@@ -48,7 +52,7 @@ async function lastPreparations(client: Pool | PoolClient, projectId: string, ke
   scope: { band?: ExerciseDifficultyBand | null; requestsOnly?: boolean; reviewAware?: boolean; probe?: { runId: string } | undefined }): Promise<(LastPreparation | undefined)[]> {
   const rows = await client.query<{ work_id: string | null; status: string; automatic: boolean }>(
     `SELECT last.work_id, last.status, last.automatic FROM unnest($2::text[], $3::text[], $4::int[]) WITH ORDINALITY AS k(target_id, target_revision, level, ord)
-     LEFT JOIN LATERAL (SELECT p.work_id, p.status, (p.purpose = 'study' AND p.priority = 'background' AND p.replaces_item_id IS NULL) AS automatic
+     LEFT JOIN LATERAL (SELECT p.work_id, p.status, (p.purpose = 'study' AND p.automatic) AS automatic
        FROM exercise_preparations p JOIN work_items w ON w.id = p.work_id
        WHERE p.project_id = $1 AND p.target_id = k.target_id AND p.target_revision = k.target_revision AND p.level = k.level
          AND ($5::text IS NULL OR p.difficulty_band = $5 OR p.difficulty_band IS NULL)
@@ -105,13 +109,13 @@ export async function lastPreparationStopped(client: Pool | PoolClient, key: Pre
 export interface PreparationStop { targetId: string; targetRevision: string; level: 1 | 2 | 3; workId: string }
 
 /**
- * The stops of a learner's study request on every target of the approved roadmap, at the level its next study exercise is asked at
- * (`studyLevels`) and at its required level (a test-out): what `administerExercise` decides, published in the snapshot for the panels.
+ * The stops of a learner's study request on every target of the approved roadmap (`targets`, as the caller read it), at the level its next
+ * study exercise is asked at (`studyLevels`) and at its required level (a test-out): what `administerExercise` decides about preparing,
+ * published in the snapshot for the panels.
  */
-export async function readPreparationStops(client: Pool | PoolClient, projectId: string, studyLevels: Readonly<Record<string, 1 | 2 | 3>>): Promise<PreparationStop[]> {
-  const roadmap = await client.query<{ proposal: { targets: { id: string; revision: string; requiredLevel: 1 | 2 | 3 }[] } }>(
-    `SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId]);
-  const keys = (roadmap.rows[0]?.proposal.targets ?? []).flatMap((target) => [...new Set([studyLevels[target.id] ?? target.requiredLevel, target.requiredLevel])]
+export async function readPreparationStops(client: Pool | PoolClient, projectId: string, targets: readonly { id: string; revision: string; requiredLevel: 1 | 2 | 3 }[],
+  studyLevels: Readonly<Record<string, 1 | 2 | 3>>): Promise<PreparationStop[]> {
+  const keys = targets.flatMap((target) => [...new Set([studyLevels[target.id] ?? target.requiredLevel, target.requiredLevel])]
     .map((level) => ({ targetId: target.id, targetRevision: target.revision, level })));
   if (keys.length === 0) return [];
   const last = await lastForInteractive(client, projectId, keys, true);
@@ -140,7 +144,8 @@ export async function requestExercisePreparation(client: PoolClient, input: Prep
       : await lastPreparations(client, input.projectId, [key], { band: input.difficultyBand ?? null, probe: input.probe });
     if (last?.status === 'pending') {
       if (input.priority === 'interactive' && !input.dryRun) {
-        await client.query("UPDATE exercise_preparations SET priority='interactive' WHERE work_id=$1", [last.work_id]);
+        // A learner's request that takes the work over makes it a learner's request; one without a learner cause leaves it automatic.
+        await client.query("UPDATE exercise_preparations SET priority='interactive', automatic = automatic AND NOT $2::boolean WHERE work_id=$1", [last.work_id, learnerCause]);
         // A background job already queued waits behind the whole pool backlog: release the claim so the caller re-enqueues it
         // on the interactive queue. The worker claims a work only once, so the leftover background message is a no-op.
         await client.query("UPDATE work_items SET queued_at = NULL WHERE id=$1 AND status='accepted'", [last.work_id]);
@@ -152,7 +157,9 @@ export async function requestExercisePreparation(client: PoolClient, input: Prep
   if (input.dryRun) return 'dry-run';
   const workId = randomUUID();
   await client.query(`INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at) SELECT $1,$2,$3,$4,'prepare_exercise','accepted',COALESCE(max(seq),0)+1,$5 FROM project_events WHERE project_id=$4`, [workId, input.accountId, input.commandId, input.projectId, input.now]);
-  await client.query(`INSERT INTO exercise_preparations (work_id, project_id, target_id, target_revision, target_statement, level, roadmap_version, status, priority, difficulty_band, unlock_ordinal, purpose, max_duration_seconds, after_outcome) VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$11,$12,$13)`, [workId, input.projectId, input.target.id, input.target.revision, input.target.statement, input.level, input.roadmapVersion, input.priority, input.difficultyBand ?? null, input.unlockOrdinal ?? null, input.probe ? 'pretest_probe' : 'study', input.probe ? PRETEST_MAX_DURATION_SECONDS : null, input.afterOutcome === true]);
+  // Automatic: whatever no learner's request created (background work, a request without a learner cause); a pretest probe never is.
+  await client.query(`INSERT INTO exercise_preparations (work_id, project_id, target_id, target_revision, target_statement, level, roadmap_version, status, priority, difficulty_band, unlock_ordinal, purpose, max_duration_seconds, after_outcome, automatic) VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$11,$12,$13,$14)`, [workId, input.projectId, input.target.id, input.target.revision, input.target.statement, input.level, input.roadmapVersion, input.priority, input.difficultyBand ?? null, input.unlockOrdinal ?? null, input.probe ? 'pretest_probe' : 'study', input.probe ? PRETEST_MAX_DURATION_SECONDS : null, input.afterOutcome === true,
+    !input.probe && (input.priority === 'background' || input.unattended === true)]);
   return workId;
 }
 

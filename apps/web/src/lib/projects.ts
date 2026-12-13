@@ -403,7 +403,7 @@ export async function readProjectSnapshot(
       exercisePreparations: project.exercise_preparations,
       studyLevels,
       // What a learner's request meets on each key, as the server decides it: the panels read it, never a reading of their own.
-      preparationStops: await readPreparationStops(client, projectId, studyLevels),
+      preparationStops: await readPreparationStops(client, projectId, project.roadmap?.status === 'approved' ? project.roadmap.proposal?.targets ?? [] : [], studyLevels),
       coveredTargets: [...await readCoveredTargetIds(client, projectId, now)],
       ...(project.target_reviews.length > 0 ? { targetReviews: project.target_reviews } : {}),
       exercises: exercises.filter((view) => view !== null) as NonNullable<ProjectSnapshot['exercises']>,

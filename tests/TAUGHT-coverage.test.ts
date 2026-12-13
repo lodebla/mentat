@@ -18,7 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { administerExercise, createDatabase, readCoveredTargetIds, startExerciseReturnTurn, type CommandOutcome, type DatabaseConnection } from '../packages/db/src/index';
 import { EXERCISE_REQUEST_MESSAGE } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, tutorRequestContext, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, tutorRequestContext, tutorTurnDone, type TestEnvironment } from '../packages/testing/src/index';
 import { practiceTargets } from '../apps/web/app/study-practice';
 
 let environment: TestEnvironment;
@@ -466,27 +466,30 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     } finally { failKeys.clear(); draftGate?.release.resolve(); draftGate = null; }
   }, 420_000);
 
-  it('lets the Tutor’s return after an outcome stop at the failed attempt of that outcome; a learner’s message asking for an exercise passes it once', async () => {
+  it('lets the Tutor’s return after an outcome stop at the failed attempt of that outcome, even with a message queued behind it; a learner’s message asking for an exercise passes it once', async () => {
     holdKeys.add('t1:2');
     try {
       const { id, sessionId, activationVersion } = await study('Ritorno senza richiesta', explainAction('Una LEFT JOIN conserva le righe.', ['t1']));
       expect((await levelTwo(id)).map(stateOf)).toEqual(Array(3).fill({ status: 'hold', pool: true, priority: 'background' }));
       const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' });
       // The pass at level 1 asks for level 2 once; the return turn waits at the provider until that attempt was held, then asks for an
-      // exercise on t1 by itself: no learner asked, so the held attempt stops it and the Tutor says something else.
+      // exercise on t1 by itself. Meanwhile the learner writes about something else: the message waits behind the turn, which does not
+      // answer it. No learner asked, so the held attempt stops the return and the Tutor says something else; then it answers the message.
       const before = tutorRequests.length;
       tutorGate = Promise.withResolvers<void>();
-      tutorScript.push(exerciseAction('t1'), explainAction('Ne riparliamo più avanti.'));
+      tutorScript.push(exerciseAction('t1'), explainAction('Ne riparliamo più avanti.'), explainAction('Ecco la risposta alla domanda.'));
       await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
       await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
       await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(1);
       expect(stateOf((await eventually(() => levelTwo(id), settled(4), 'The outcome did not prepare level 2.')).at(-1)!)).toEqual({ status: 'hold', pool: false, priority: 'background' });
+      await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Intanto: le subquery sono lente?' });
       tutorGate.resolve();
       tutorGate = undefined;
       await eventually(() => returnTurns(exerciseId), (turns) => turns.length === 1 && turns[0]!.status === 'completed', 'The outcome was not commented.');
-      expect(tutorRequests.length - before).toBe(2);
-      expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('Una prova su t1.');
       expect(await levelTwo(id)).toHaveLength(4);
+      const answered = await eventually(() => client.getProject(id), (view) => JSON.stringify(view.conversation).includes('Ecco la risposta alla domanda.') && view.conversation?.status === 'idle', 'The queued message was not answered.');
+      expect(tutorRequests.length - before).toBe(3);
+      expect(JSON.stringify(answered.conversation)).not.toContain('Una prova su t1.');
 
       // The learner asks for an exercise: the Tutor's `exercise` in the turn that answers starts exactly one interactive preparation.
       tutorScript.push(exerciseAction('t1'));
@@ -496,6 +499,56 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
       await delay(6_000);
       expect(await levelTwo(id)).toHaveLength(5);
     } finally { holdKeys.delete('t1:2'); }
+  }, 420_000);
+
+  it('keeps a retried return unattended: with no learner message it stops at the failed attempt of its outcome', async () => {
+    holdKeys.add('t1:2');
+    try {
+      const { id } = await study('Ritorno ripreso', explainAction('Una LEFT JOIN conserva le righe.', ['t1']));
+      expect((await levelTwo(id)).map(stateOf)).toEqual(Array(3).fill({ status: 'hold', pool: true, priority: 'background' }));
+      const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' });
+      // The return of the pass fails at the provider; the outcome's attempt at level 2 is held.
+      failTutorRequests = (context) => 'evento' in context;
+      try {
+        await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+        await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+        await eventually(() => outcomeTurns(exerciseId), (turns) => turns.join() === 'failed', 'The return did not fail.');
+      } finally { failTutorRequests = null; }
+      expect(stateOf((await eventually(() => levelTwo(id), settled(4), 'The outcome did not prepare level 2.')).at(-1)!)).toEqual({ status: 'hold', pool: false, priority: 'background' });
+      // «Riprova» with no learner message: the retried return asks for an exercise on t1 by itself and is stopped like the first one.
+      const before = tutorRequests.length;
+      tutorScript.push(exerciseAction('t1'), explainAction('Ne riparliamo più avanti.'));
+      const focus = (await client.getProject(id)).focus;
+      await client.retryTutor(id, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion });
+      await eventually(() => outcomeTurns(exerciseId), (turns) => turns.join() === 'completed,failed', '«Riprova» did not comment the outcome.');
+      expect(tutorRequests.length - before).toBe(2);
+      expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('Una prova su t1.');
+      expect(await levelTwo(id)).toHaveLength(4);
+    } finally { holdKeys.delete('t1:2'); }
+  }, 420_000);
+
+  it('keeps a pool slot that a return with no learner message took over automatic: its failure does not stop the learner’s «Inizia»', async () => {
+    failKeys.add('t1:2');
+    try {
+      const { id } = await study('Slot preso dal ritorno', explainAction('Le join, passo per passo.', ['t1', 't2']));
+      expect((await eventually(() => levelTwo(id), settled(3), 'The pool did not settle.')).map(stateOf)).toEqual(Array(3).fill({ status: 'failed', pool: true, priority: 'background' }));
+      await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' });
+      // A pool slot of t1 at level 2 is filled again (freed here, so that the reconciliation fills it): its draft waits at the provider.
+      draftGate = { key: 't1:2', reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+      await database.pool.query("UPDATE exercise_preparations SET unlock_ordinal = NULL WHERE project_id = $1 AND target_id = 't1' AND level = 2 AND unlock_ordinal = 0", [id]);
+      await draftGate.reached.promise;
+      // An outcome on t2: its return, answering no learner message, asks for an exercise on t1 and takes the pending slot over.
+      tutorScript.push(exerciseAction('t1'));
+      await answer(id, await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't2' }), { type: 'multiple_choice', selectedOptionIds: ['o1'] });
+      expect(stateOf((await levelTwo(id)).at(-1)!)).toEqual({ status: 'pending', pool: true, priority: 'interactive' });
+      draftGate.release.resolve();
+      expect(stateOf((await eventually(() => levelTwo(id), settled(4), 'The slot did not end.')).at(-1)!)).toEqual({ status: 'failed', pool: true, priority: 'interactive' });
+      // That slot stays automatic work: the learner's «Inizia» is accepted and starts one interactive preparation of its own.
+      await tutorTurnDone(client, id);
+      expect((await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' })).status).toBe('accepted');
+      expect(stateOf((await eventually(() => levelTwo(id), settled(5), 'The learner\'s request did not end.')).at(-1)!)).toEqual({ status: 'failed', pool: false, priority: 'interactive' });
+      expect(await panelState(id)).toBe('unavailable');
+    } finally { failKeys.clear(); draftGate?.release.resolve(); draftGate = null; }
   }, 420_000);
 
   it('publishes the stop the server applies: the last preparation decides, not an older explicit failure behind later pool work', async () => {
