@@ -155,11 +155,14 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 .tutor-section-heading { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0 0.25rem; font-size: 0.85rem; font-weight: 600; color: var(--accent, inherit); scroll-margin-top: 1.5rem; }
 .tutor-section-heading::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .tutor-section-heading:focus-visible { outline: 2px solid var(--focus, currentColor); outline-offset: 2px; }
-/* On a phone the control sits in the conversation's header, sticky under the session head, and opens the list on demand. */
+/* On a phone the control sits in the session header (the conversation renders it into the header's slot) and opens the list on demand,
+   under the header; a section reached stays below the sticky header (tutor-conversation.tsx). */
 @media (max-width: 700px) {
-  .tutor-sections { position: sticky; top: 0; z-index: 2; display: grid; justify-items: end; gap: 0.25rem; }
+  .session-chat-nodes .tutor-sections { position: relative; }
+  .session-chat-nodes .tutor-sections-list { position: absolute; z-index: 4; inset-block-start: calc(100% + 0.25rem); inset-inline-end: 0; min-width: 12rem; max-height: 60vh; overflow-y: auto; }
   .tutor-sections-list:not([data-open]) { display: none; }
 }
+.session-chat-nodes:empty { display: none; }
 .tutor-sections-list { background: var(--surface, Canvas); border: 1px solid var(--border); border-radius: var(--r-card, 8px); padding: 0.25rem; box-shadow: 0 4px 16px rgb(0 0 0 / 0.08); }
 .tutor-sections-list ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.125rem; }
 .tutor-sections-list button { width: 100%; justify-content: flex-start; text-align: start; white-space: normal; }

@@ -6,7 +6,7 @@ import { isRecommendedNode, layoutRoadmapMap, recommendedNextNodes } from '@ment
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { openWorkspace, screenTrail, workspaceHash, workspaceScreen, workspaceScreenUrl, type WorkspaceTab } from './workspace-nav';
 import { RoadmapPatchCard } from './roadmap-patch';
-import { chatExercise, TutorConversation, type AwayView } from './tutor-conversation';
+import { chatExercise, chatNodesSlotId, TutorConversation, type AwayView } from './tutor-conversation';
 import { ExercisePanel } from './exercise-panel';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePreparationStatus } from './exercise-preparation-status';
@@ -654,6 +654,8 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
             {activeState && !away && <span className="session-progress"><progress max={Math.max(1, activeState.totalTargets)} value={activeState.learnedTargets} aria-hidden="true" /><span>{activeState.learnedTargets} di {activeState.totalTargets} obiettivi appresi</span></span>}
           </div>
           <div className="session-actions">
+            {/* On a phone the conversation puts here the control of the chat's nodes (ONECHAT). */}
+            <div className="session-chat-nodes" id={chatNodesSlotId(snapshot.projectId)} />
             <button type="button" className="ghost session-sections-toggle" data-testid={`study-sections-${snapshot.projectId}`} aria-expanded={sectionsOpen} aria-controls={sectionsId} onClick={() => setSectionsOpen((open) => !open)}>Sezioni<Icon name="chevronDown" /></button>
             {active && !away && <button type="button" data-testid={`study-next-node-${snapshot.projectId}`} disabled={nextStatus.busy} onClick={() => void requestNext()}><Icon name="arrowRight" /><span className="session-action-label">Prossimo nodo</span></button>}
             {active && !away && <SessionMenu projectId={snapshot.projectId} disabled={nextStatus.busy} onEnd={() => void endSession()} />}

@@ -730,7 +730,7 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
  * destination, and a Tutor turn still running on the node left can no longer commit. The Tutor opens the new section as it opens a new
  * chat: `start_tutor`, accepted once per section. `turnId`: the Tutor turn whose `open_node` moved the chat, already completed.
  */
-export async function moveChatToNode(client: PoolClient, input: { projectId: string; sessionId: string; fromNodeId: string; toNodeId: string; by: 'learner' | 'tutor'; turnId?: string; activationVersion: number; now: Date }): Promise<void> {
+export async function moveChatToNode(client: PoolClient, input: { projectId: string; sessionId: string; fromNodeId: string; toNodeId: string; by: 'learner' | 'tutor'; turnId?: string; activationVersion: number; now: Date }): Promise<string> {
   const { projectId, sessionId, now } = input;
   // First, so that what it publishes precedes the new section. The return of an outcome it cuts short stays due (its exercise is now left behind).
   const cut = await client.query<{ exercise_id: string }>(
@@ -740,13 +740,16 @@ export async function moveChatToNode(client: PoolClient, input: { projectId: str
     await client.query('INSERT INTO tutor_deferred_returns (trigger_key, session_id, exercise_id, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT (trigger_key) DO NOTHING',
       [`outcome:${exerciseId}:moved:${randomUUID()}`, sessionId, exerciseId, now]);
   }
+  // Its id goes in the `session_switched` of the move (`refs.nodeChangeId`): a move is no start of a session (return metric).
+  const changeId = randomUUID();
   await client.query(
     `INSERT INTO tutor_node_changes (id, project_id, session_id, seq, node_id, previous_node_id, changed_by, turn_id, changed_at)
      VALUES ($1,$2,$3,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$2),$4,$5,$6,$7,$8)`,
-    [randomUUID(), projectId, sessionId, input.toNodeId, input.fromNodeId, input.by, input.turnId ?? null, now]);
+    [changeId, projectId, sessionId, input.toNodeId, input.fromNodeId, input.by, input.turnId ?? null, now]);
   await client.query('UPDATE learning_sessions SET node_id = $2, activation_version = $3 WHERE id = $1', [sessionId, input.toNodeId, input.activationVersion]);
   // Back on a node with an outcome left behind there: its comment opens the section (the oldest; the others wait their turn).
   await startDeferredExerciseReturn(client, sessionId, now);
+  return changeId;
 }
 
 /** The exercise could not be administered (no suitable item and no generation): the held messages go to a normal turn. */

@@ -11,6 +11,7 @@ import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, listSessions, readHistory, type DatabaseConnection } from '../packages/db/src/index';
 import { suspendedStudySession } from '../apps/web/app/session-choice';
+import { dataExportCategories } from '../packages/db/src/data-export-categories';
 import { readLimits } from '../packages/instance/src/limits';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, tutorRequestContext, tutorTurnDone, type TestEnvironment } from '../packages/testing/src/index';
@@ -337,6 +338,27 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     expect(snapshot.focus).toMatchObject({ activationVersion: version + 1 });
     expect(snapshot.focus.sessions.find((session) => session.sessionId === sessionId)).toMatchObject({ nodeId: 'subquery', nodes: ['basi', 'subquery'] });
     expect(JSON.stringify(snapshot.conversation)).not.toContain('Torniamo alle basi.');
+    // The learner's export: the node changes in the structured conversation, a heading per section in the Markdown.
+    const connection = await database.pool.connect();
+    try {
+      await connection.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+      const accountId = (await connection.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = $1', [id])).rows[0]!.account_id;
+      const categories = dataExportCategories();
+      const conversations = [] as { sessionId: string; sections?: unknown; entries: { text: string; nodeId?: string }[] }[];
+      for await (const record of categories.find((category) => category.id === 'conversations')!.records({ client: connection, accountId })) conversations.push(record as typeof conversations[number]);
+      const exported = conversations.find((record) => record.sessionId === sessionId)!;
+      expect(exported.sections).toEqual([{ seq: 0, nodeId: 'basi' }, { seq: expect.any(Number), nodeId: 'subquery', by: 'tutor' }]);
+      expect(exported.entries.find((entry) => entry.text === 'Passiamo alle subquery: ti servono per i report.')).toMatchObject({ nodeId: 'basi' });
+      let markdown = '';
+      for await (const file of categories.find((category) => category.id === 'sessions')!.files!({ client: connection, accountId })) {
+        if (file.path.at(-1) === `${sessionId}.md`) for await (const chunk of file.chunks) markdown += chunk.toString();
+      }
+      expect(markdown.indexOf('## Nodo `basi`')).toBeGreaterThan(0);
+      expect(markdown.indexOf('## Nodo `subquery` — aperto dal Tutor')).toBeGreaterThan(markdown.indexOf('Passiamo alle subquery: ti servono per i report.'));
+    } finally {
+      await connection.query('ROLLBACK');
+      connection.release();
+    }
   }, 900_000);
 
   it('comments an outcome left on a node when the Tutor brings the chat back there', async () => {

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { EXERCISE_REQUEST_MESSAGE, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RephraseChoice, type SendTutorMessageRequest, type StartTutorRequest, type StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
@@ -41,6 +42,19 @@ function showEnd(log: HTMLElement | null, end: HTMLElement | null): void {
   if (!log) return;
   if (docked(log)) log.scrollTop = log.scrollHeight;
   else end?.scrollIntoView({ block: 'end' });
+}
+
+/** The phone layout, as in the stylesheet: the chat's nodes control moves into the session header. */
+const PHONE = '(max-width: 700px)';
+function subscribePhone(notify: () => void): () => void {
+  const media = window.matchMedia(PHONE);
+  media.addEventListener('change', notify);
+  return () => media.removeEventListener('change', notify);
+}
+
+/** The slot of the session header where, on a phone, the conversation puts the control of the chat's nodes. */
+export function chatNodesSlotId(projectId: string): string {
+  return `study-chat-nodes-${projectId}`;
 }
 
 /** A message that was not delivered, with the very command that failed. */
@@ -227,6 +241,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // The sections control: a section not loaded yet is reached by loading the older pages up to its start, then it takes the focus.
   const [jumpTo, setJumpTo] = useState<number | null>(null);
   const [sectionsOpen, setSectionsOpen] = useState(false);
+  // On a phone the control lives in the session header (its slot, rendered by the study view), not in the log.
+  const phone = useSyncExternalStore(subscribePhone, () => window.matchMedia(PHONE).matches, () => false);
+  const [headSlot, setHeadSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => { setHeadSlot(document.getElementById(chatNodesSlotId(snapshot.projectId))); }, [snapshot.projectId]);
   async function showSection(seq: number) {
     setSectionsOpen(false);
     if (sessionId && !sectionLoaded(seq) && olderCursor !== undefined) {
@@ -254,6 +272,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     const heading = document.getElementById(`tutor-section-${sessionId ?? ''}-${jumpTo}`);
     if (!heading) return;
     heading.scrollIntoView({ block: 'start' });
+    // Under a sticky session header (the page scrolls, as on a phone) the heading stays visible just below it.
+    const header = heading.closest('.roadmap-study-view')?.querySelector('.roadmap-session-header');
+    if (header && header.getBoundingClientRect().bottom > heading.getBoundingClientRect().top) {
+      heading.style.scrollMarginTop = `${Math.ceil(header.getBoundingClientRect().height) + 8}px`;
+      heading.scrollIntoView({ block: 'start' });
+    }
     heading.focus({ preventScroll: true });
     setJumpTo(null);
   }, [jumpTo, items.length, sessionId]);
@@ -463,14 +487,15 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       <PreparationLog projectId={snapshot.projectId} conversation={snapshot.preparation} client={client} />
       <p role="separator" className="tutor-separator"><em>Fine della preparazione · roadmap approvata</em></p>
     </section> : null;
+  const sectionsControl = sessionId && sections.length > 1 ? <div className="tutor-sections">
+    <button type="button" className="ghost small tutor-sections-toggle" data-testid="tutor-sections-toggle" aria-expanded={sectionsOpen} aria-controls={`tutor-sections-${sessionId}`} onClick={() => setSectionsOpen((open) => !open)}><Icon name="map" />Nodi della chat ({sections.length})</button>
+    <nav id={`tutor-sections-${sessionId}`} className="tutor-sections-list" data-open={sectionsOpen || undefined} aria-label="Nodi della chat">
+      <ol>{sections.map((section) => <li key={section.seq}><button type="button" className="ghost small" data-testid="tutor-section-link" disabled={loadingOlder} onClick={() => void showSection(section.seq)}>{nodeTitle(section.nodeId)}</button></li>)}</ol>
+    </nav>
+  </div> : null;
   return <section className="tutor-conversation" aria-label="Conversazione di studio">
     <h2 className="visually-hidden">Conversazione</h2>
-    {sessionId && sections.length > 1 && <div className="tutor-sections">
-      <button type="button" className="ghost small tutor-sections-toggle" data-testid="tutor-sections-toggle" aria-expanded={sectionsOpen} aria-controls={`tutor-sections-${sessionId}`} onClick={() => setSectionsOpen((open) => !open)}><Icon name="map" />Nodi della chat ({sections.length})</button>
-      <nav id={`tutor-sections-${sessionId}`} className="tutor-sections-list" data-open={sectionsOpen || undefined} aria-label="Nodi della chat">
-        <ol>{sections.map((section) => <li key={section.seq}><button type="button" className="ghost small" data-testid="tutor-section-link" disabled={loadingOlder} onClick={() => void showSection(section.seq)}>{nodeTitle(section.nodeId)}</button></li>)}</ol>
-      </nav>
-    </div>}
+    {phone && headSlot && sectionsControl ? createPortal(sectionsControl, headSlot) : sectionsControl}
     {away && <div role="alert" className="tutor-callout" data-tone="warning"><Icon name="alert" /><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" className="primary" data-testid="tutor-follow-active-session" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></div>}
     {!away && snapshot.conversation?.status === 'failed' && <div role="alert" className="tutor-callout" data-tone="danger"><Icon name="error" /><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account" data-testid="tutor-failure-account">Account</a></>}</p><button type="button" data-testid="tutor-retry-turn" disabled={pending || responding} aria-busy={pending} onClick={() => void retryTurn()}><Icon name="repeat" />Riprova</button></div>}
     {!sessionId ? <div className="tutor-scroll">{preparationHistory}{cards && <div className="tutor-cards">{cards}</div>}{start ?? <EmptyState icon="map" title="Scegli un nodo dalla mappa per iniziare." />}</div> : <>

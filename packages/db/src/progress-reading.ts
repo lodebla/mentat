@@ -111,12 +111,13 @@ async function reviewReading(
     }));
     const dueEpisodes = await memoryDueEpisodes(facts.observations, ({ sequence }) => policyAt(sequence), recorded);
     const needs = reviewNeeds({ versions: facts.versions, dueEpisodes, targetLearned: facts.targetLearned, observations: facts.observations });
-    // The return is the learner's: every project of the account. A start or resumption of a session is the learner's own command; an
-    // effective study activity shows study resumed also in a session still active.
+    // The return is the learner's: every project of the account. A start or resumption of a session is the learner's own command; a move
+    // of a chat to another node (`refs.nodeChangeId`, ONECHAT) is neither. An effective study activity shows study resumed also in a
+    // session still active.
     // The event type is written in the statement (one of two constants), so each query matches its partial index on `project_events`.
     const instants = async (type: 'session_switched' | 'study_activity_recorded') => (await client.query<{ occurred_at: Date }>(
       `SELECT e.occurred_at FROM projects p JOIN project_events e ON e.project_id = p.id
-       WHERE p.account_id = $1 AND e.event_type = '${type}' AND e.occurred_at <= $2 ORDER BY e.occurred_at`, [input.accountId, input.now])).rows
+       WHERE p.account_id = $1 AND e.event_type = '${type}' AND e.occurred_at <= $2 AND NOT e.refs ? 'nodeChangeId' ORDER BY e.occurred_at`, [input.accountId, input.now])).rows
       .map(({ occurred_at }) => occurred_at.toISOString());
     return calculateReviewReading({
       now: input.now, period: facts.period, needs, planDays: await historicalPlanDays(client, input.projectId, facts.period, (await accountPlanDay(client, input.accountId, input.now)).planDay),

@@ -615,7 +615,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now, refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId }, data: await readConversation(client, turn.project_id) });
         const moved = await moveChatByTutor(client, { accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id, turnId, nodeId: action.args.conceptId, requestId: newCommandId(), now: learnerTime });
         if ('refused' in moved) throw new Error(`The Tutor could not open the node: ${moved.refused}.`);
-        await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'session_switched', now, refs: { projectId: turn.project_id, sessionId: turn.session_id }, data: await readProjectSessionFocus(client, turn.project_id) });
+        await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'session_switched', now, refs: { projectId: turn.project_id, sessionId: turn.session_id, nodeChangeId: moved.nodeChangeId }, data: await readProjectSessionFocus(client, turn.project_id) });
       }
       // A return that waited for this turn starts now (taking the queued messages too); otherwise the queue is drained as a normal turn.
       const nextTurnId = action.action === 'exercise' ? null : await startDeferredExerciseReturn(client, turn.session_id, runtime.clock.now()) ?? await deliverQueuedTutorMessages(client, turn.session_id, runtime.clock.now());

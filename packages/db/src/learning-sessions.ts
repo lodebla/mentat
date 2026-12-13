@@ -257,7 +257,7 @@ export function requestNextNode(
 export async function moveChatByTutor(
   client: PoolClient,
   input: { readonly accountId: string; readonly projectId: string; readonly sessionId: string; readonly turnId: string; readonly nodeId: string; readonly requestId: string; readonly now: Date },
-): Promise<{ readonly refused: string } | { readonly activationVersion: number }> {
+): Promise<{ readonly refused: string } | { readonly activationVersion: number; readonly nodeChangeId: string }> {
   const project = await client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id = $1', [input.projectId]);
   const currentVersion = project.rows[0]!.activation_version;
   if (await isArchivedNode(client, input.projectId, input.nodeId)) return { refused: 'node_archived' };
@@ -275,8 +275,8 @@ export async function moveChatByTutor(
   const activationVersion = currentVersion + 1;
   // The version first, as for the learner's move: a deferred return the move starts carries the new version.
   await client.query('UPDATE projects SET activation_version = $2 WHERE id = $1', [input.projectId, activationVersion]);
-  await moveChatToNode(client, { projectId: input.projectId, sessionId: chat.id, fromNodeId: chat.node_id, toNodeId: input.nodeId, by: 'tutor', turnId: input.turnId, activationVersion, now: input.now });
-  return { activationVersion };
+  const nodeChangeId = await moveChatToNode(client, { projectId: input.projectId, sessionId: chat.id, fromNodeId: chat.node_id, toNodeId: input.nodeId, by: 'tutor', turnId: input.turnId, activationVersion, now: input.now });
+  return { activationVersion, nodeChangeId };
 }
 
 /**
@@ -524,8 +524,10 @@ export async function activateLearningSession(
         );
       }
       await scope.client.query('UPDATE projects SET activation_version = $2 WHERE id = $1', [input.projectId, nextVersion]);
+      // A move of the chat is not a start or a resumption of a session: its `session_switched` says so (`nodeChangeId`).
+      let nodeChangeId: string | undefined;
       if (moving) {
-        await moveChatToNode(scope.client, { projectId: input.projectId, sessionId: moving.id, fromNodeId: moving.node_id, toNodeId: input.nodeId, by: 'learner', activationVersion: nextVersion, now: input.now });
+        nodeChangeId = await moveChatToNode(scope.client, { projectId: input.projectId, sessionId: moving.id, fromNodeId: moving.node_id, toNodeId: input.nodeId, by: 'learner', activationVersion: nextVersion, now: input.now });
       } else if (resumedFrom !== undefined) {
         await resumeTutorSession(scope.client, { projectId: input.projectId, accountId: input.accountId, sessionId: destinationId, suspendedAt: resumedFrom, activationVersion: nextVersion, now: input.now });
       }
@@ -541,6 +543,7 @@ export async function activateLearningSession(
           projectId: input.projectId,
           sessionId: destinationId,
           ...(previousSessionId ? { previousSessionId } : {}),
+          ...(nodeChangeId ? { nodeChangeId } : {}),
         },
         data: focus,
       });

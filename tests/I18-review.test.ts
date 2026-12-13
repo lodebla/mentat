@@ -25,8 +25,8 @@ async function project(accountId: string): Promise<string> {
   return projectId;
 }
 
-async function fact(projectId: string, type: 'session_switched' | 'study_activity_recorded', when: Date): Promise<void> {
-  await appendProjectEvent(database.pool, { projectId, type, now: when, refs: { projectId }, data: type === 'session_switched' ? { sessions: [] } : { kind: 'exercise_answered', targetIds: [] } });
+async function fact(projectId: string, type: 'session_switched' | 'study_activity_recorded', when: Date, refs: Record<string, string> = {}): Promise<void> {
+  await appendProjectEvent(database.pool, { projectId, type, now: when, refs: { projectId, ...refs }, data: type === 'session_switched' ? { sessions: [] } : { kind: 'exercise_answered', targetIds: [] } });
 }
 
 /** One plan version of the day with the project's share of it, as V03 writes it. */
@@ -77,6 +77,15 @@ describe('I18 review: a learner-wide return, today not yet observable, a review 
     await fact(projectId, 'study_activity_recorded', at(3, 10));
     const reading = await readProgressReading(database.pool, { accountId, projectId, now: at(10) });
     expect(reading!.reviews!.return).toMatchObject({ returnedInFirstWeek: 'yes', sessionsPerWeek: [2, 0] });
+  }, 60_000);
+
+  it('a move of the chat to another node days later is no start of a session (ONECHAT)', async () => {
+    const accountId = await account('i18-review-move@example.test');
+    const projectId = await project(accountId);
+    await fact(projectId, 'session_switched', at(0));
+    await fact(projectId, 'session_switched', at(3), { nodeChangeId: randomUUID() });
+    const reading = await readProgressReading(database.pool, { accountId, projectId, now: at(10) });
+    expect(reading!.reviews!.return).toMatchObject({ returnedInFirstWeek: 'no', sessionsPerWeek: [1, 0] });
   }, 60_000);
 
   it('today\'s proposal not started yet is not yet observable; a past day not done is not completed', async () => {
