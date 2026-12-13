@@ -373,9 +373,7 @@ it('erases evidence references from learning concessions without removing unrela
       return exercise.evidence.evidenceId;
     }
     const erasedEvidence = await answer(firstSessionId, 't1');
-    const switched = await client.activateSession(projectId, {
-      commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'joins',
-    });
+    const switched = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'joins', newChat: true });
     const otherEvidence = await answer(switched.refs.sessionId!, 't2');
     await client.setSearchExclusion(projectId, { commandId: newCommandId(), excludeFromOtherProjectsSearch: true });
     const before = JSON.stringify((await pool.query('SELECT fact FROM learning_concessions WHERE project_id = $1', [projectId])).rows);
@@ -414,9 +412,7 @@ it('requires a voluntary request for an unrecommended node and preserves its rea
     conceptId: 'advanced', availability: 'locked', isOpen: false,
     prerequisites: [expect.objectContaining({ conceptId: 'joins', targetCount: 3, attemptedTargetCount: 0, learnedTargetCount: 0, requiredLearnedTargetCount: 2 })],
   }));
-  await expect(client.activateSession(chainedProjectId, {
-    commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'advanced', access: 'recommendation',
-  })).rejects.toMatchObject({ status: 409, code: 'conflict' });
+  await expect(client.activateSession(chainedProjectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'advanced', access: 'recommendation', newChat: true })).rejects.toMatchObject({ status: 409, code: 'conflict' });
   const command = { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'advanced', access: 'learner_request' as const };
   const receipt = await client.activateSession(chainedProjectId, command);
   const opened = await client.getProject(chainedProjectId);
@@ -448,8 +444,8 @@ it('requires a voluntary request for an unrecommended node and preserves its rea
   const history = await client.getProjectEventHistory(chainedProjectId);
   expect(history.events).toContainEqual(expect.objectContaining({ type: 'session_switched', seq: receipt.seq, data: expect.objectContaining({ access: opened.focus.access }) }));
   const outcomes = await Promise.allSettled([
-    client.activateSession(chainedProjectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'joins' }),
-    client.activateSession(chainedProjectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'expert', access: 'learner_request' }),
+    client.activateSession(chainedProjectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'joins', newChat: true }),
+    client.activateSession(chainedProjectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'expert', access: 'learner_request', newChat: true }),
   ]);
   expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
   expect(outcomes.filter((outcome) => outcome.status === 'rejected')).toEqual([expect.objectContaining({ reason: expect.objectContaining({ status: 409, code: 'stale' }) })]);

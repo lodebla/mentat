@@ -83,11 +83,13 @@ test('voluntary access explains the reservation in text and map views', async ({
     await map.getByRole('button', { name: /^Alfa\./ }).click();
     await expect(detail.getByText(/Disponibilità: disponibile/)).toBeVisible();
     await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
+    // ONECHAT: the chat in course moves to Alfa: the same chat, now across two nodes, no other one made.
     await expect.poll(async () => page.evaluate(async () => {
       const projects = await (await fetch('/api/projects')).json();
       const snapshot = await (await fetch(`/api/projects/${projects[0].projectId}`)).json();
-      return snapshot.focus.activationVersion;
-    })).toBe(2);
+      const studyChats = snapshot.focus.sessions.filter((session: { kind: string }) => session.kind === 'study');
+      return { version: snapshot.focus.activationVersion, chats: studyChats.length, kept: studyChats[0]?.sessionId === snapshot.focus.activeSessionId, nodes: studyChats[0]?.nodes };
+    })).toEqual({ version: 2, chats: 1, kept: true, nodes: ['b', 'a'] });
   } finally {
     const { promise, resolve } = Promise.withResolvers<void>();
     provider.close(() => resolve());

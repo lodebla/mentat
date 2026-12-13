@@ -273,15 +273,12 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(mirrorPage.getByTestId(focusVersionTestId)).toHaveText('2');
     await expect(page.getByTestId(activeFocusTestId)).toContainText(winnerNode);
     await expect(mirrorPage.getByTestId(activeFocusTestId)).toContainText(winnerNode);
-    const originalSessionMarker = page.locator('[data-testid^="session-readonly-"]');
-    const originalSessionTestId = await originalSessionMarker.getAttribute('data-testid');
-    expect(originalSessionTestId).toMatch(/^session-readonly-/);
-    const originalSessionId = originalSessionTestId?.replace('session-readonly-', '');
-    if (!originalSessionId) throw new Error('The previous session ID was not shown as suspended.');
-    await expect(page.getByTestId(originalSessionTestId!)).toHaveText('Questa sessione è in pausa e in sola lettura.');
-    await expect(mirrorPage.getByTestId(`session-readonly-${originalSessionId}`)).toHaveText('Questa sessione è in pausa e in sola lettura.');
-    await expect(page.getByTestId(`learning-session-${originalSessionId}`)).toContainText('node-base');
-    await expect(mirrorPage.getByTestId(`learning-session-${originalSessionId}`)).toContainText('node-base');
+    // ONECHAT: the winning change moves the one chat; no chat is suspended, and both tabs list the nodes it touched.
+    await expect(page.locator('[data-testid^="session-readonly-"]')).toHaveCount(0);
+    for (const tab of [page, mirrorPage]) {
+      await expect(tab.getByTestId(/^session-nodes-/)).toContainText('node-base');
+      await expect(tab.getByTestId(/^session-nodes-/)).toContainText(winnerNode);
+    }
 
     let forcedResync = false;
     const streamCursors: string[] = [];
@@ -300,6 +297,10 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       await route.continue({ url: url.toString() });
     });
 
+    // The performance proposal accepted at creation fails in the background (no generator configured): its fact lands about two seconds
+    // after creation, whatever the test does meanwhile. Settled first, so that the snapshot read below is the latest fact when the stream reconnects.
+    await expect.poll(() => page.evaluate(async (projectId) => ((await (await fetch(`/api/projects/${projectId}/events/history?limit=20`)).json()) as { events: { type: string }[] })
+      .events.some((event) => event.type === 'performance_proposal_failed'), receipt.projectId), { timeout: 30_000 }).toBe(true);
     const setup = await page.evaluate(async ({ endpoint, projectId }) => {
       const credentialResponse = await fetch('/api/admin/credentials', {
         method: 'PUT',
@@ -414,10 +415,13 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByText(/Servizi email assenti/)).toBeVisible();
     await expect(page.getByText(/reimpostarla dalla CLI dell’host/)).toBeVisible();
     await expect(page.getByRole('link', { name: 'Password dimenticata' })).toHaveCount(0);
-    await page.getByLabel('Email').fill('browser@example.test');
-    await page.getByLabel('Password').fill('a-browser-test-password');
-    await page.getByTestId('login-submit').click();
-    await page.waitForURL('/', { timeout: 10_000 });
+    // A submit the page drops while it is still settling after the logout (no POST reaches the server) is sent again.
+    await expect(async () => {
+      await page.getByLabel('Email').fill('browser@example.test');
+      await page.getByLabel('Password').fill('a-browser-test-password');
+      await page.getByTestId('login-submit').click();
+      await page.waitForURL('/', { timeout: 5_000 });
+    }).toPass({ timeout: 30_000 });
     await expect(page.getByRole('link', { name: 'Amministrazione' })).toBeVisible();
     // The links live in the sidebar: reached by keyboard, whatever precedes them in the shell.
     await tabTo(page, 'telemetry-link');

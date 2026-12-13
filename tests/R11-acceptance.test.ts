@@ -208,7 +208,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
 
   it('a newer direct observation prevails over the pretest orientation, keeps its origin readable and closes no access; contested, it no longer prevails and its pairing stays as observed (FIXR11×E16)', async () => {
     const { projectId, pretestExerciseId } = observed;
-    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true })).refs.sessionId!;
     const before = await client.getProject(projectId);
     const seqBefore = Math.max(0, ...(await client.getProjectEventHistory(projectId, undefined, 100)).events.map((event) => event.seq));
 
@@ -295,7 +295,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
       await client.stopPretest(projectId, { commandId: newCommandId() });
     } finally { chainRoadmap = false; }
     // Studying the dependent node: its access stays whatever the orientation becomes.
-    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'advanced', access: 'learner_request' })).refs.sessionId!;
+    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'advanced', access: 'learner_request', newChat: true })).refs.sessionId!;
     // A right check after the pretest began is a direct observation of «advanced»: the never asked «basics» is inferred from it. The
     // learner already passed a1 at level 1, so the code asks the check at level 2.
     await seedStudyPass(environment.databaseUrl, { projectId, targetId: 'a1' });
@@ -326,7 +326,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
 
     // Every check is paired with the orientation it met, on the same target and revision: direct observations and inferences apart.
     const versionNow = rebuilt.focus.activationVersion;
-    const basicsSession = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: versionNow, nodeId: 'basics' })).refs.sessionId!;
+    const basicsSession = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: versionNow, nodeId: 'basics', newChat: true })).refs.sessionId!;
     // A pairing needs a level-2 check (an L1 check meets no orientation): b1's level-1 pass is already recorded.
     await seedStudyPass(environment.databaseUrl, { projectId, targetId: 'b1' });
     const basicsCheck = await check(projectId, basicsSession, 'b1', false);
@@ -357,7 +357,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     await client.choosePretest(projectId, skip);
     const telemetry = await client.getTelemetryPreferences();
     expect(telemetry.authorized).toEqual({ diagnostics: false, quality: false, content: false });
-    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true })).refs.sessionId!;
     // A pairing needs a level-2 check (an L1 check meets no orientation): t1's level-1 pass is already recorded.
     await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1' });
     const checkId = await check(projectId, sessionId, 't1', false);
@@ -385,13 +385,13 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
       await eventually(() => client.getProject(projectId), (snapshot) => snapshot.roadmapPatch?.version === (current.roadmapPatch?.version ?? 0) + 1 && snapshot.roadmapPatch.status !== 'pending', 'Patch was not proposed.', 120_000);
     };
     // Session A answers a later check with the sentinel: the orientation now rests on it, and a snapshot fact copies it.
-    const sessionA = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+    const sessionA = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true })).refs.sessionId!;
     await check(projectId, sessionA, 't1', false, sentinel);
     const current = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications?.t1 === 'needs_check', 'The check did not prevail.');
     expect(JSON.stringify(current.pretest!.orientations.map(({ supportResponses }) => supportResponses))).toContain(sentinel);
     await askPatch('Prima copia');
     // Session B passes the same target: A's answer becomes superseded support, and another snapshot fact copies it.
-    const sessionB = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'joins' })).refs.sessionId!;
+    const sessionB = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'joins', newChat: true })).refs.sessionId!;
     expect(sessionB).not.toBe(sessionA);
     // The failed check turned the orientation to needs_check, so the ladder starts again from level 1: the learner's level-1 pass is
     // already recorded, and the check that can verify t1 again is at level 2.

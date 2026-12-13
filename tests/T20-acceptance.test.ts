@@ -179,11 +179,7 @@ async function startStudy(
   await expect.poll(async () => (await account.getProject(project.projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   await account.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: (await account.getProject(project.projectId)).roadmap!.version });
 
-  const activation = await account.activateSession(project.projectId, {
-    commandId: newCommandId(),
-    expectedActivationVersion: 0,
-    nodeId: 'node-a',
-  });
+  const activation = await account.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
   return { projectId: project.projectId, sessionId: activation.refs.sessionId! };
 }
 
@@ -498,7 +494,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     expect(await entryArtifact('Seguiamo i passi.')).toMatchObject({ step: 2 });
 
     // A new session on the same node reuses both blocks: they appear as never touched.
-    const second = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-a' })).refs.sessionId!;
+    const second = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-a', newChat: true })).refs.sessionId!;
     expect(second).not.toBe(sessionId);
     await sendTurn(client, projectId, second, 'Riprendi la previsione.', [
       [{ name: 'list_artifacts', args: { conceptId: 'node-a' } }],

@@ -4,7 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { ExerciseItemSchema, exerciseCodeRefs, validateExerciseItem, classifyProviderAttempt, costOfInvocation, type CodeRefValidation, type ExerciseItem } from '@mentat/engine';
-import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, settleAssessmentRunAfterPreparation, supersedeActiveTutorTurns, updateProviderAttempt, type ActiveModelConfigurationRecord, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
+import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, chatLeftTargetNode, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, settleAssessmentRunAfterPreparation, supersedeActiveTutorTurns, updateProviderAttempt, type ActiveModelConfigurationRecord, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
 import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, roleBlockedReason, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, SolverFeedbackSchema, solverInput, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
@@ -345,8 +345,10 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     if (admitted) {
       const continuation = await client.query<{ administration_request: { accountId: string; projectId: string; commandId: string; targetId: string; level: 1 | 2 | 3; sessionId: string | null; assessmentRunId?: string; testOut?: boolean; conceptId?: string; tutorTurnId?: string; causedBy?: string | null; learnerRequest?: { kind: 'more_challenge' | 'consolidate' | 'less_load'; quote: string } } | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1', [workId]);
       const request = continuation.rows[0]?.administration_request;
-      // A pretest or test-out question is not shown once its run was stopped or concluded.
-      if (request && (!request.assessmentRunId || await assessmentRunIsRunning(client, request.assessmentRunId))) {
+      // A pretest or test-out question is not shown once its run was stopped or concluded; an item for the node a chat left is not shown in it (ONECHAT).
+      const left = request?.sessionId ? await chatLeftTargetNode(client, { projectId: request.projectId, sessionId: request.sessionId, targetId: request.targetId, workId }) : false;
+      if (left && request?.tutorTurnId && request.sessionId) await releaseQueuedAfterUnavailableExercise(client, request.sessionId, now());
+      if (request && !left && (!request.assessmentRunId || await assessmentRunIsRunning(client, request.assessmentRunId))) {
         const input = { ...request, now: now(), preparationCompleted: true };
         const result = await administerExerciseInTransaction({ client, ...input, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level } }, input, false);
         // The selection at the continuation can refuse (a request that no longer verifies, a block): the work then ends here like an

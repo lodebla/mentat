@@ -152,7 +152,7 @@ describe('FPRINT: the Tutor context as sent', () => {
       const preparations = (await client.getProject(id)).exercisePreparations ?? [];
       return preparations.length > 0 && preparations.every((entry) => entry.status !== 'pending');
     }, { timeout: 120_000 }).toBe(true);
-    const sessionId = (await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+    const sessionId = (await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true })).refs.sessionId!;
 
     tutorScript.push(explain(ORIGINAL));
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Spiegami le join' });
@@ -173,7 +173,7 @@ describe('FPRINT: the Tutor context as sent', () => {
     await expect.poll(async () => (await client.getProject(id)).exercises?.length ?? 0, { timeout: 120_000 }).toBeGreaterThan(0);
     await settled(id);
     const exercise = (await client.getProject(id)).exercises![0]!;
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId, newChat: true });
     await expect.poll(async () => (await client.getExercise(id, exercise.exerciseId)).phase, { timeout: 120_000 }).toBe('evaluated');
     const resumed = tutorRequests.length;
     tutorScript.push(explain('Riprendiamo dalla prova.'));

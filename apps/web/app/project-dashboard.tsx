@@ -79,6 +79,7 @@ interface PendingFocusCommand {
   readonly expectedActivationVersion: number;
   readonly nodeId: string;
   readonly sessionId?: string;
+  readonly newChat?: true;
   readonly access?: 'recommendation' | 'learner_request';
   readonly dontKnowExerciseId?: string;
 }
@@ -189,7 +190,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [reviewFocus, setReviewFocus] = useState<{ projectId: string; plan: ReviewPlanView }>();
   // V11: the reviews «Non ora» hid in this visit; a new load of the page is a new visit and shows them again.
   const [notNow, setNotNow] = useState<ReadonlySet<string>>(() => new Set());
-  const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string; expectedActivationVersion: number; onConfirmation?: (message: string) => void } | null>(null);
+  const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string; expectedActivationVersion: number; onConfirmation?: (message: string) => void; newChat?: true } | null>(null);
   // «Parti da qui», «Studia questo nodo» and «Prosegui comunque» open the study view when the confirmed focus reaches `atVersion` on that node, never from the command's answer.
   const [studyRequest, setStudyRequest] = useState<{ projectId: string; nodeId: string; atVersion: number } | null>(null);
   // I11: «vai al nodo» of the personal dashboard is `#nodo/<projectId>/<nodeId>`: the roadmap of that project opens the node by its id.
@@ -731,8 +732,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     void client.getProject(projectId).then(applySnapshot).catch(() => setMessage('Ricarica il progetto per ritrovare la sessione attiva.'));
   }
 
-  /** Requests a node change and resolves with the last outcome shown to the learner. */
-  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request', dontKnowExerciseId?: string, expectedActivationVersion?: number, onConfirmation?: (message: string) => void): Promise<string> {
+  /** Requests a node change and resolves with the last outcome shown to the learner. `newChat`: «Nuova chat» on the node (ONECHAT). */
+  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request', dontKnowExerciseId?: string, expectedActivationVersion?: number, onConfirmation?: (message: string) => void, newChat?: true): Promise<string> {
     const snapshot = projectSnapshots.get(projectId);
     const destinationNodeId = nodeId.trim();
     if (!snapshot || !destinationNodeId) return '';
@@ -747,16 +748,18 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     const prior = attempt?.command;
     if (!attempt || !prior || (expectedActivationVersion !== undefined && prior.expectedActivationVersion !== version)
       || snapshot.focus.activationVersion > prior.expectedActivationVersion + 1
-      || prior.nodeId !== destinationNodeId || prior.sessionId !== sessionId || prior.access !== access || prior.dontKnowExerciseId !== dontKnowExerciseId) {
+      || prior.nodeId !== destinationNodeId || prior.sessionId !== sessionId || prior.newChat !== newChat || prior.access !== access || prior.dontKnowExerciseId !== dontKnowExerciseId) {
       const titleOf = (nodeId: string) => snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === nodeId)?.title ?? nodeId;
       const left = snapshot.focus.sessions.find((session) => session.status === 'active');
       const leftTitle = left ? titleOf(left.nodeId) : null;
+      // The active study chat moves to the node unless another chat is resumed or a new one started (ONECHAT): nothing is paused then.
+      const moving = left?.kind === 'study' && !sessionId && !newChat;
       attempt = {
         command: {
           commandId: newCommandId(), expectedActivationVersion: version, nodeId: destinationNodeId,
-          ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
+          ...(sessionId ? { sessionId } : {}), ...(newChat ? { newChat } : {}), ...(access ? { access } : {}), ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
         },
-        confirmation: leftTitle ? `Sessione su ${leftTitle} in pausa: la ritrovi dal suo nodo.` : `Ora stai studiando «${titleOf(destinationNodeId)}».`,
+        confirmation: leftTitle && !moving ? `Sessione su ${leftTitle} in pausa: la ritrovi in «Sessioni».` : `Ora stai studiando «${titleOf(destinationNodeId)}».`,
         confirmed: false,
       };
     }
@@ -791,7 +794,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         const exerciseId = error.details && 'factId' in error.details ? error.details.factId : null;
         if (conflictType === 'exercise_answer_required' && typeof exerciseId === 'string') {
           // Opening the window records nothing: the learner decides there.
-          setLeaving({ projectId, nodeId: destinationNodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), exerciseId, expectedActivationVersion: version, ...(onConfirmation ? { onConfirmation } : {}) });
+          setLeaving({ projectId, nodeId: destinationNodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), exerciseId, expectedActivationVersion: version, ...(onConfirmation ? { onConfirmation } : {}), ...(newChat ? { newChat } : {}) });
         } else dropStudyRequest();
         report(conflictType === 'exercise_answer_required'
           ? 'Rispondi all’esercizio aperto o scegli «Non lo so» prima di cambiare nodo.'
@@ -806,10 +809,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     return outcome;
   }
 
-  /** The one entry of every Roadmap action into the shared node change: a suspended study session of the node is resumed, never duplicated. */
-  function chooseNode(snapshot: ProjectSnapshot, nodeId: string, access?: 'recommendation' | 'learner_request', next?: Omit<NextNodeRequest, 'commandId'>, onConfirmation?: (message: string) => void): Promise<string> {
-    const suspended = suspendedStudySession(snapshot.focus.sessions, nodeId);
-    return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access, next?.dontKnowExerciseId, next?.expectedActivationVersion, onConfirmation);
+  /**
+   * The one entry of every Roadmap action into the shared node change (ONECHAT): the active study chat moves to the node; with no study
+   * chat active, the chat suspended on that node is resumed (the latest), never duplicated, otherwise a new one starts.
+   */
+  function chooseNode(snapshot: ProjectSnapshot, nodeId: string, access?: 'recommendation' | 'learner_request', next?: Omit<NextNodeRequest, 'commandId'>, onConfirmation?: (message: string) => void, newChat?: true): Promise<string> {
+    const chatActive = snapshot.focus.sessions.some((session) => session.status === 'active' && session.kind === 'study');
+    const suspended = chatActive || newChat ? undefined : suspendedStudySession(snapshot.focus.sessions, nodeId);
+    return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access, next?.dontKnowExerciseId, next?.expectedActivationVersion, onConfirmation, newChat);
   }
 
   function submitNodeFocus(event: FormEvent<HTMLFormElement>, projectId: string) {
@@ -1093,7 +1100,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         <LeaveExerciseDialog
           busy={busy}
           onBack={() => { setStudyRequest(null); setResumeRequest({ projectId: leaving.projectId, exerciseId: leaving.exerciseId, nonce: Date.now() }); setLeaving(null); }}
-          onDontKnow={() => { const choice = leaving; setLeaving(null); void changeFocus(choice.projectId, choice.nodeId, choice.sessionId, choice.access, choice.exerciseId, choice.expectedActivationVersion, choice.onConfirmation); }}
+          onDontKnow={() => { const choice = leaving; setLeaving(null); void changeFocus(choice.projectId, choice.nodeId, choice.sessionId, choice.access, choice.exerciseId, choice.expectedActivationVersion, choice.onConfirmation, choice.newChat); }}
         />
       )}
       <h1 className="visually-hidden">Mentat</h1>
@@ -1325,10 +1332,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       onResumeHandled={() => setResumeRequest(null)}
                       study={studyRequest?.projectId === snapshot.projectId ? studyRequest : null} onStudyHandled={() => setStudyRequest(null)}
                       open={nodeRequest?.projectId === snapshot.projectId ? nodeRequest : null} onOpenHandled={() => setNodeRequest(null)}
-                      onChoose={(nodeId, access, next, onConfirmation) => {
+                      onChoose={(nodeId, access, next, onConfirmation, newChat) => {
                         // «Studia questo nodo» and «Prosegui comunque» open the study view once the change is confirmed; the «Prossimo nodo» chooser opens it itself.
                         if (!next) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: snapshot.focus.activationVersion + 1 });
-                        return chooseNode(snapshot, nodeId, access, next, onConfirmation);
+                        return chooseNode(snapshot, nodeId, access, next, onConfirmation, newChat);
                       }} onReview={setReviewFocus} closures={closures} onToday={() => { window.location.hash = 'today'; }}
                       qa={testerView?.active && dialogProject === snapshot.projectId ? <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={dialogProject} simulations={testerView.simulations === true} /> : null}
                       onDialogChange={(open) => setDialogProject((current) => open ? snapshot.projectId : current === snapshot.projectId ? null : current)} />
@@ -1378,11 +1385,20 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                           Sessione attiva sul nodo {nodeName(snapshot, snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId)}.
                         </p>
                       ) : <p className="focus-now">Nessuna sessione didattica attiva.</p>}
+                      {/* ONECHAT: «Nuova chat» leaves the active chat in pause and starts another on the same node. */}
+                      {(() => {
+                        const active = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId && session.kind === 'study');
+                        return active && <button type="button" data-testid={`new-chat-${snapshot.projectId}`} disabled={busy || project.status !== 'ready'}
+                          onClick={() => void changeFocus(snapshot.projectId, active.nodeId, undefined, undefined, undefined, undefined, () => { window.location.hash = `project-${snapshot.projectId}:studio`; }, true)}>
+                          <Icon name="plus" />Nuova chat su {nodeName(snapshot, active.nodeId)}
+                        </button>;
+                      })()}
                       {snapshot.focus.sessions.length > 0 && (
                         <ul className="list-rows focus-sessions" aria-label={`Sessioni didattiche per ${snapshot.topic}`}>
                           {snapshot.focus.sessions.map((learningSession) => (
                             <li key={learningSession.sessionId} data-testid={`learning-session-${learningSession.sessionId}`} data-status={learningSession.status}>
                               <p><span className="status-dot" data-status={learningSession.status === 'active' ? 'ready' : 'idle'} aria-hidden="true" />{learningSession.status === 'active' ? 'Sessione attiva' : 'Sessione in pausa'} sul nodo {nodeName(snapshot, learningSession.nodeId)}.</p>
+                              {learningSession.nodes && <p className="focus-session-nodes" data-testid={`session-nodes-${learningSession.sessionId}`}>Nodi toccati: {learningSession.nodes.map((nodeId) => nodeName(snapshot, nodeId)).join(' → ')}.</p>}
                               {learningSession.status === 'suspended' && (
                                 <p aria-readonly="true" data-testid={`session-readonly-${learningSession.sessionId}`}>
                                   Questa sessione è in pausa e in sola lettura.

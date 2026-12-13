@@ -148,10 +148,10 @@ async function settled(id: string): Promise<void> {
   await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 120_000 }).toBe('idle');
 }
 
-/** A study session on `nodeId` (resumed when `sessionId` is given; a locked node by the learner's request); a new one is opened by the Tutor. */
+/** A study session on `nodeId` (resumed when `sessionId` is given, else a new chat; a locked node by the learner's request); a new one is opened by the Tutor. */
 async function study(id: string, nodeId: string, sessionId?: string, access?: 'learner_request'): Promise<string> {
   const { activationVersion } = (await client.getProject(id)).focus;
-  const opened = (await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}) })).refs.sessionId!;
+  const opened = (await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId, ...(sessionId ? { sessionId } : { newChat: true as const }), ...(access ? { access } : {}) })).refs.sessionId!;
   if (!sessionId) {
     const before = tutorCalls.length;
     await client.startTutor(id, { commandId: newCommandId(), sessionId: opened, expectedActivationVersion: activationVersion + 1 });

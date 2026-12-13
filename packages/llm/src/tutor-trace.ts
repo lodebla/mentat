@@ -5,8 +5,8 @@ import { redactSecrets } from '@mentat/engine';
 /** A step of the turn trace as the Tutor loop saves it on the invocation (I21). */
 export type TutorTraceRecord = Pick<TutorTraceStep, 'kind' | 'tool' | 'reason' | 'text'>;
 
-/** The refusals of the model's arguments: the call was malformed, named another node, or cited code that is not there. The others are blocks of the turn's rules. */
-const ARGUMENT_REFUSALS: Readonly<Record<string, true>> = { invalid_arguments: true, wrong_concept: true, invalid_code_reference: true };
+/** The refusals of the model's arguments: the call was malformed, named another node, cited code that is not there, or a node it cannot open. The others are blocks of the turn's rules. */
+const ARGUMENT_REFUSALS: Readonly<Record<string, true>> = { invalid_arguments: true, wrong_concept: true, invalid_code_reference: true, node_not_available: true };
 
 /**
  * How the trace keeps each field of the tools' arguments (I21). The trace is a technical log, which never copies texts of answers or code

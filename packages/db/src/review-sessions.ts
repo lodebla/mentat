@@ -6,6 +6,7 @@ import { answerDontKnowForSwitch, lockActiveSessionForSwitch, readProjectSession
 import { resumeTutorSession, supersedeActiveTutorTurns } from './tutor-conversation';
 import { accountPlanDay, ensureReviewPlan, publicReviewItem, readCurrentReviewPlan, readCurrentReviewPlanVersion, readReviewBudgetSeconds, reviewSessionSummary, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
 import { firstServedItem, reviewExplainAgain, reviewItemExplainAgain } from './review-explain-again';
+import { HISTORY_TOOL_TEXTS, OUTCOME_LABELS } from './model-read-texts';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
@@ -354,4 +355,38 @@ export async function nextReview(
     await storeCommand(scope, receipt, event.seq, null);
     return { kind: 'completed', receipt, queueWorkId: null };
   });
+}
+
+/** ONECHAT (D16): a review ended since the Tutor of a study chat last wrote, as its next turn reads it (`ripasso`). */
+export interface ReviewReport {
+  readonly data: string;
+  readonly obiettivi: readonly { readonly targetId: string; readonly enunciato: string | null; readonly livello: number; readonly esito: string }[];
+}
+
+/**
+ * ONECHAT (D16): the report of the latest review completed (its `review_completed` fact) after the last message the Tutor delivered in this study chat: the
+ * review's day and, in the order they were answered, the targets asked with statement, level and outcome. A chat where the Tutor has not
+ * written yet gets none: it has nothing to catch up on.
+ */
+export async function readReviewReport(client: Queryable, input: { projectId: string; sessionId: string }): Promise<ReviewReport | null> {
+  const rows = await client.query<{ plan_day: string; target_id: string; statement: string | null; level: number; outcome: string; dont_know: boolean }>(
+    `WITH last AS (
+       SELECT max(seq) AS seq FROM tutor_entries WHERE session_id = $2 AND author = 'tutor' AND delivery_status = 'delivered' AND NOT interrupted
+     ), latest AS (
+       SELECT r.session_id, r.plan_day FROM reviews r JOIN project_events done ON done.project_id = r.project_id AND done.event_type = 'review_completed'
+         AND done.refs->>'reviewId' = r.id::text, last
+       WHERE r.project_id = $1 AND r.session_id IS NOT NULL AND last.seq IS NOT NULL AND done.seq > last.seq
+       ORDER BY done.seq DESC LIMIT 1
+     )
+     SELECT latest.plan_day::text, a.target_id::text, target->>'statement' AS statement, (a.item->>'level')::int AS level, x.outcome::text,
+            (a.answer->>'kind' = 'dont_know') AS dont_know
+     FROM latest JOIN exercise_administrations a ON a.session_id = latest.session_id AND a.evaluation_status = 'evaluated'
+     JOIN exercise_evidences x ON x.exercise_id = a.id
+     JOIN project_events ev ON ev.event_id = a.answer_event_id
+     LEFT JOIN project_roadmaps rm ON rm.project_id = $1 AND rm.status = 'approved'
+     LEFT JOIN LATERAL (SELECT t AS target FROM jsonb_array_elements(rm.proposal->'targets') t WHERE t->>'id' = a.target_id::text LIMIT 1) found ON true
+     ORDER BY ev.seq`, [input.projectId, input.sessionId]);
+  if (!rows.rows.length) return null;
+  return { data: rows.rows[0]!.plan_day, obiettivi: rows.rows.map((row) => ({ targetId: row.target_id, enunciato: row.statement, livello: Number(row.level),
+    esito: row.dont_know ? HISTORY_TOOL_TEXTS.dontKnow : OUTCOME_LABELS[row.outcome] ?? row.outcome })) };
 }

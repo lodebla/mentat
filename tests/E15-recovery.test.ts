@@ -77,7 +77,7 @@ async function administered(topic: string, level: 1 | 2): Promise<{ id: string; 
   await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
   await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.');
   const seeded = level === 2 ? await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' }) : null;
-  const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+  const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true });
   const sessionId = activation.refs.sessionId!;
   const text = `Proponimi una prova (${id}).`;
   tutorSteps.push({ sentinel: text, step: { name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } } });
@@ -224,11 +224,11 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     expect(await eventsOf(pending.id, 'exercise_evaluation_completed', pending.exerciseId)).toHaveLength(1);
 
     // Leaving the node without an answer is refused, and nothing changes.
-    await expect(client.activateSession(open.id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' })).rejects.toMatchObject({ status: 409 });
+    await expect(client.activateSession(open.id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', newChat: true })).rejects.toMatchObject({ status: 409 });
     expect((await client.getProject(open.id)).focus.activeSessionId).toBe(open.sessionId);
     // An explicit «Non lo so» is an answer: the node can change and the answer is evaluated once.
     await client.submitExerciseAnswer(open.id, { commandId: newCommandId(), exerciseId: open.exerciseId, answer: { kind: 'dont_know' } });
-    await client.activateSession(open.id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' });
+    await client.activateSession(open.id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', newChat: true });
     await eventually(() => client.getExercise(open.id, open.exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
     expect(await effects(open.exerciseId)).toEqual({ evidences: 1, snapshots: 1, eloApplied: 1, completedWorks: 1 });
     expect(await eventsOf(open.id, 'exercise_answer_submitted', open.exerciseId)).toHaveLength(1);
@@ -241,7 +241,7 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     await answeredWithDifficulty(id, exerciseId, openAnswer);
     await gate.entered.promise;
 
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', newChat: true });
     expect(await client.getExercise(id, exerciseId)).toMatchObject({ phase: 'evaluating' });
     gate.release.resolve();
     const evaluated = await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');

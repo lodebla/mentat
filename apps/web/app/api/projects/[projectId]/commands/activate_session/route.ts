@@ -18,6 +18,7 @@ export async function POST(
       expectedActivationVersion: input.expectedActivationVersion,
       nodeId: input.nodeId,
       ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+      ...(input.newChat ? { newChat: true } : {}),
       ...(input.access ? { access: input.access } : {}),
       ...(input.dontKnowExerciseId ? { dontKnowExerciseId: input.dontKnowExerciseId } : {}),
       now,

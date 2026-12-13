@@ -88,15 +88,15 @@ test('reselecting the active node keeps its session even beside an older suspend
     expect(await version()).toEqual(first);
     await detail.getByRole('button', { name: 'Roadmap', exact: true }).click();
 
-    // A second session on the same node, started from the generic focus form, suspends the first one.
+    // A second chat on the same node, started with «Nuova chat», suspends the first one (ONECHAT).
     await openTab(page, 'Sessioni');
-    await page.getByText('Attiva un nodo per identificativo').click();
-    await page.getByLabel('ID del nodo per Mappe').fill('a');
-    await page.getByRole('button', { name: 'Attiva nodo' }).click();
+    await page.getByRole('button', { name: 'Nuova chat su «Alfa»' }).click();
     await expect.poll(async () => (await version()).version).toBe(2);
     const second = await version();
     expect(second.active).not.toBe(first.active);
-    await expect(page.getByText('Sessione in pausa sul nodo «Alfa».')).toBeVisible();
+    await expect(page.getByText('Sessione su Alfa in pausa: la ritrovi in «Sessioni».')).toBeVisible();
+    // «Nuova chat» opened the study view of the new chat (R13).
+    await detail.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await openTab(page, 'Roadmap');
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
     await detail.getByRole('button', { name: 'Studia questo nodo' }).click();

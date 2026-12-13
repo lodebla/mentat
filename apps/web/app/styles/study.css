@@ -146,7 +146,26 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
   /* The top edge fades so a scrolled-away message never starts cut off right under the head. */
   .tutor-conversation > .tutor-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-block: 1.5rem 1rem; padding-inline: max(0.25rem, calc((100% - 50rem) / 2)); scrollbar-width: thin; mask-image: linear-gradient(to bottom, transparent 0, transparent 0.5rem, #000 1.25rem); }
   .tutor-conversation > .tutor-dock { flex: none; max-height: 55%; overflow-y: auto; padding-block: 0.25rem 0.75rem; padding-inline: max(0.25rem, calc((100% - 50rem) / 2)); }
+  /* ONECHAT: the sections of a chat that crossed nodes stand beside the log's scrollbar, always in reach. */
+  .tutor-conversation { position: relative; }
+  .tutor-sections { position: absolute; z-index: 2; inset-block-start: 1rem; inset-inline-end: 1rem; max-width: max(8rem, calc((100% - 50rem) / 2 - 2rem)); }
+  .tutor-sections-toggle { display: none; }
+  .tutor-sections-list { display: block; }
 }
+.tutor-section-heading { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0 0.25rem; font-size: 0.85rem; font-weight: 600; color: var(--accent, inherit); scroll-margin-top: 1.5rem; }
+.tutor-section-heading::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.tutor-section-heading:focus-visible { outline: 2px solid var(--focus, currentColor); outline-offset: 2px; }
+/* On a phone the control sits in the session header (the conversation renders it into the header's slot) and opens the list on demand,
+   under the header; a section reached stays below the sticky header (tutor-conversation.tsx). */
+@media (max-width: 700px) {
+  .session-chat-nodes .tutor-sections { position: relative; }
+  .session-chat-nodes .tutor-sections-list { position: absolute; z-index: 4; inset-block-start: calc(100% + 0.25rem); inset-inline-end: 0; min-width: 12rem; max-height: 60vh; overflow-y: auto; }
+  .tutor-sections-list:not([data-open]) { display: none; }
+}
+.session-chat-nodes:empty { display: none; }
+.tutor-sections-list { background: var(--surface, Canvas); border: 1px solid var(--border); border-radius: var(--r-card, 8px); padding: 0.25rem; box-shadow: 0 4px 16px rgb(0 0 0 / 0.08); }
+.tutor-sections-list ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.125rem; }
+.tutor-sections-list button { width: 100%; justify-content: flex-start; text-align: start; white-space: normal; }
 /* The reduced map scrolls sideways inside its column; the right edge fades to say there is more of it. */
 .roadmap-graph-compact { position: relative; }
 .roadmap-graph-compact .roadmap-graph-bar { display: none; }

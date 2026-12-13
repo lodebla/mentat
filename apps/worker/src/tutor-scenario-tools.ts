@@ -1,6 +1,6 @@
 import { HISTORY_TOOL_TEXTS } from '@mentat/db';
-import { createTutorToolRegistry, HISTORY_TUTOR_TOOLS, REPOSITORY_TUTOR_TOOLS, TUTOR_SCENARIO_NODES, TUTOR_SCENARIO_PRETEST_QUESTION, TUTOR_SCENARIO_ROADMAP, TUTOR_SCENARIO_VERIFIED_NODE, type TutorScenario } from '@mentat/llm';
-import { NODE_UNAVAILABLE, tutorPretestRead } from '../../web/src/lib/tutor-context';
+import { createTutorToolRegistry, HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, REPOSITORY_TUTOR_TOOLS, TUTOR_SCENARIO_NODE, TUTOR_SCENARIO_NODES, TUTOR_SCENARIO_PRETEST_QUESTION, TUTOR_SCENARIO_ROADMAP, TUTOR_SCENARIO_VERIFIED_NODE, type TutorScenario } from '@mentat/llm';
+import { NODE_UNAVAILABLE, openNodeRefusal, tutorPretestRead } from '../../web/src/lib/tutor-context';
 
 /**
  * The tools of a Tutor scenario of the model verification as the web turn offers them (`apps/web/src/lib/tutor-conversation.ts`): the
@@ -34,7 +34,7 @@ export function tutorScenarioTools(scenario: TutorScenario, record: (name: strin
       })),
     } : {},
   };
-  const registry = createTutorToolRegistry().with(repository ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS);
+  const registry = createTutorToolRegistry().with([...repository ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL]);
   // The tools runTutorAgent offers: every pedagogical action, read_node and the internal tools that have a handler.
   const offered = registry.tools.filter((tool) => tool.kind === 'pedagogical' || tool.name === 'read_node' || tool.name in internalTools);
   const nodes = TUTOR_SCENARIO_NODES.map((node) => (scenario.pretestVerified && node.concept.id === TUTOR_SCENARIO_VERIFIED_NODE.concept.id ? TUTOR_SCENARIO_VERIFIED_NODE : node));
@@ -42,5 +42,10 @@ export function tutorScenarioTools(scenario: TutorScenario, record: (name: strin
     record('read_node', conceptId);
     return nodes.find((node) => node.concept.id === conceptId) ?? NODE_UNAVAILABLE;
   };
-  return { registry, offered, internalTools, readNode };
+  // `open_node` is judged as the web turn judges it, on the scenarios' map: nothing learned yet, so a node with prerequisites is blocked.
+  const openNode = async (conceptId: string) => {
+    const concept = TUTOR_SCENARIO_ROADMAP.concepts.find((item) => item.id === conceptId);
+    return openNodeRefusal({ conceptId, activeNodeId: TUTOR_SCENARIO_NODE.concept.id, known: concept !== undefined, locked: (concept?.prerequisiteIds.length ?? 0) > 0, idleSection: false });
+  };
+  return { registry, offered, internalTools, readNode, openNode };
 }

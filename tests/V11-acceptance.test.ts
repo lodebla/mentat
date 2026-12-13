@@ -227,7 +227,7 @@ async function passTarget(projectId: string, targetId: string): Promise<void> {
 
 /** A study session on «Repliche», where r1, r2 and then s1 are learned: the last effective study is on Sharding. */
 async function study(projectId: string): Promise<string> {
-  const activated = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replicas' });
+  const activated = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replicas', newChat: true });
   for (const targetId of ['r1', 'r2', 's1']) await passTarget(projectId, targetId);
   return activated.refs.sessionId!;
 }
@@ -296,7 +296,7 @@ describe('V11 acceptance: il rientro è un ripasso ordinario con il solo motivo 
     expect(ordinary.reentry).toBeNull();
     const studySessionId = await study(projectId);
     // The study session on «Repliche» is left suspended: the learner moved on to «Sharding» before the pause (no study there).
-    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'sharding', access: 'learner_request' });
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'sharding', access: 'learner_request', newChat: true });
     await expect.poll(async () => (await client.getProject(projectId)).focus.sessions.find(({ sessionId }) => sessionId === studySessionId)?.status, { timeout: 60_000 }).toBe('suspended');
     await travel(10);
     const plan = await reviewPlan();

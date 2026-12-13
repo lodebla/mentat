@@ -74,7 +74,7 @@ const category = (input: Omit<DataExportCategory, 'file' | 'schemaVersion'> & { 
 /** Every entry of a session, as the app shows it to the learner (the conversation view, one page holding all of it). */
 const WHOLE_SESSION = { limit: 2_147_483_646 } as const;
 
-type ShownEntry = { entryId: string; author: string; text: string; interrupted?: boolean; artifacts?: ShownArtifact[] } & Record<string, unknown>;
+type ShownEntry = { entryId: string; seq: number; author: string; text: string; interrupted?: boolean; artifacts?: ShownArtifact[] } & Record<string, unknown>;
 type ShownArtifact = {
   artifactId: string; type: string; status: string; semanticSummary?: string; svg?: string; note?: string;
   steps?: { text: string; artifacts?: ShownArtifact[] }[];
@@ -97,11 +97,15 @@ function withoutQuotedCode(value: unknown): unknown {
 /**
  * A session's conversation as the learner sees it in the app: the Tutor's visual contents come with it (steps, comparisons, predictions,
  * diagrams and charts). What the app keeps from the learner stays out the same way: the result of a prediction not yet answered and its
- * visuals, the drawing of a reported or broken artifact. Citations lose their quoted text.
+ * visuals, the drawing of a reported or broken artifact. Citations lose their quoted text. A chat that crossed nodes (ONECHAT) comes with
+ * its sections: the node of each, from the sequence where it starts, and who moved the chat there.
  */
-async function conversationEntries(client: PoolClient, projectId: string, sessionId: string): Promise<ShownEntry[]> {
-  return withoutQuotedCode((await readConversation(client, projectId, sessionId, WHOLE_SESSION)).entries) as ShownEntry[];
+async function conversationEntries(client: PoolClient, projectId: string, sessionId: string): Promise<{ entries: ShownEntry[]; sections?: ChatSection[] }> {
+  const conversation = await readConversation(client, projectId, sessionId, WHOLE_SESSION);
+  return { entries: withoutQuotedCode(conversation.entries) as ShownEntry[], ...(conversation.sections ? { sections: conversation.sections as ChatSection[] } : {}) };
 }
+
+type ChatSection = { seq: number; nodeId: string; by?: 'learner' | 'tutor' };
 
 /** Every artifact shown in the entries, nested ones (in a step, in a revealed result) included. */
 function shownArtifacts(artifacts: readonly ShownArtifact[] | undefined): ShownArtifact[] {
@@ -141,14 +145,21 @@ function artifactMarkdown(artifact: ShownArtifact, sessionId: string): string {
   return lines.join('\n');
 }
 
-/** A session as a Markdown conversation: messages and the Tutor's contents in their order, the Tutor and the learner named, with the time of each turn. */
-async function* sessionMarkdown(client: PoolClient, session: { id: string; project_id: string; project_name: string; node_id: string | null; kind: string; started_at: string }, entries: readonly ShownEntry[]): AsyncIterable<string> {
-  yield `# Sessione ${session.id}\n\n- Progetto: ${session.project_name} (\`${session.project_id}\`)\n${session.node_id === null ? '' : `- Nodo: \`${session.node_id}\`\n`}- Tipo: ${session.kind === 'review' ? 'ripasso' : session.kind === 'preparation' ? 'preparazione' : 'studio'}\n- Iniziata: ${session.started_at}\n\n`;
+/**
+ * A session as a Markdown conversation: messages and the Tutor's contents in their order, the Tutor and the learner named, with the time of
+ * each turn; a chat that crossed nodes has a heading where each section after the first starts.
+ */
+async function* sessionMarkdown(client: PoolClient, session: { id: string; project_id: string; project_name: string; node_id: string | null; kind: string; started_at: string }, entries: readonly ShownEntry[], sections: readonly ChatSection[] = []): AsyncIterable<string> {
+  yield `# Sessione ${session.id}\n\n- Progetto: ${session.project_name} (\`${session.project_id}\`)\n${session.node_id === null ? '' : `- Nodo: \`${session.node_id}\`\n`}${sections.length ? `- Nodi della chat: ${sections.map((section) => `\`${section.nodeId}\``).join(', ')}\n` : ''}- Tipo: ${session.kind === 'review' ? 'ripasso' : session.kind === 'preparation' ? 'preparazione' : 'studio'}\n- Iniziata: ${session.started_at}\n\n`;
   const times = new Map((await client.query<{ id: string; at: string | null }>(
     `SELECT e.id, to_char(t.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at
      FROM tutor_entries e LEFT JOIN tutor_turns t ON t.id = e.turn_id WHERE e.session_id = $1 AND e.project_id = $2`, [session.id, session.project_id])).rows.map((row) => [row.id, row.at]));
-  let page = '';
+  let page = sections[0] ? `## Nodo \`${sections[0].nodeId}\`\n\n` : '';
+  let section = 1;
   for (const entry of entries) {
+    for (; sections[section] && sections[section]!.seq < entry.seq; section++) {
+      page += `## Nodo \`${sections[section]!.nodeId}\` — ${sections[section]!.by === 'tutor' ? 'aperto dal Tutor' : 'scelto da te'}\n\n`;
+    }
     const at = times.get(entry.entryId);
     page += `## ${entry.author === 'learner' ? 'Tu' : 'Tutor'}${at ? ` — ${at}` : ''}\n\n${entry.text}${entry.interrupted ? '\n\n_(risposta interrotta)_' : ''}\n\n`;
     for (const artifact of entry.artifacts ?? []) page += `${artifactMarkdown(artifact, session.id)}\n`;
@@ -157,6 +168,7 @@ async function* sessionMarkdown(client: PoolClient, session: { id: string; proje
       page = '';
     }
   }
+  for (; sections[section]; section++) page += `## Nodo \`${sections[section]!.nodeId}\` — ${sections[section]!.by === 'tutor' ? 'aperto dal Tutor' : 'scelto da te'}\n\n`;
   yield page;
 }
 
@@ -228,8 +240,8 @@ const CATEGORIES: readonly DataExportCategory[] = [
       for await (const session of rows<{ id: string; project_id: string; project_name: string; node_id: string | null; kind: string; started_at: string }>(context.client,
         `SELECT s.id, s.project_id, p.topic AS project_name, s.node_id, s.kind, ${iso('s.started_at')} AS started_at
          FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE p.account_id = $1 ORDER BY s.started_at, s.id`, [context.accountId])) {
-        const entries = await conversationEntries(context.client, session.project_id, session.id);
-        yield { path: ['sessions', session.project_id, `${session.id}.md`], chunks: sessionMarkdown(context.client, session, entries) };
+        const { entries, sections } = await conversationEntries(context.client, session.project_id, session.id);
+        yield { path: ['sessions', session.project_id, `${session.id}.md`], chunks: sessionMarkdown(context.client, session, entries, sections) };
         for (const artifact of shownArtifacts(entries.flatMap((entry) => entry.artifacts ?? []))) {
           if (artifact.svg) yield { path: ['sessions', session.project_id, session.id, `${artifact.artifactId}.svg`], chunks: [artifact.svg] };
         }
@@ -239,11 +251,11 @@ const CATEGORIES: readonly DataExportCategory[] = [
   category({
     id: 'conversations', producer: 'tutor (T01, T06, T08, T10, T13, T22)',
     description: 'Le conversazioni delle sessioni come le vedi nell\'app, in forma strutturata: ogni messaggio con autore e testo, e i contenuti del Tutor che vi sono mostrati (spiegazioni a passi, confronti, previsioni con la tua scelta e il risultato, diagrammi e grafici con descrizione e disegno SVG). Il risultato di una previsione a cui non hai ancora risposto non c\'è, come nell\'app; di un diagramma segnalato o non mostrato restano stato e descrizione.',
-    fields: [['projectId', 'progetto'], ['sessionId', 'sessione'], ['entries', 'messaggi in ordine: `entryId`, `author`, `text`, e in `artifacts` i contenuti mostrati con `artifactId` (lo stesso di `artifact_interactions`)']],
+    fields: [['projectId', 'progetto'], ['sessionId', 'sessione'], ['entries', 'messaggi in ordine: `entryId`, `author`, `text`, `nodeId` (il nodo su cui è stato scritto, in una chat passata per più nodi), e in `artifacts` i contenuti mostrati con `artifactId` (lo stesso di `artifact_interactions`)'], ['sections', 'in una chat passata per più nodi, i cambi di nodo in ordine: `seq` da cui inizia la sezione, `nodeId`, `by` (`learner` o `tutor`, chi ha spostato la chat)']],
     async *records(context) {
       for await (const session of rows<{ id: string; project_id: string }>(context.client,
         'SELECT s.id, s.project_id FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE p.account_id = $1 ORDER BY s.started_at, s.id', [context.accountId])) {
-        yield { projectId: session.project_id, sessionId: session.id, entries: await conversationEntries(context.client, session.project_id, session.id) };
+        yield { projectId: session.project_id, sessionId: session.id, ...await conversationEntries(context.client, session.project_id, session.id) };
       }
     },
   }),

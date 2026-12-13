@@ -1,5 +1,5 @@
 import { attachmentPlaceholder, preparationContext, probeVerifiedConceptIds, REPHRASE_LABELS, type ConceptAvailability, type LearningResult, type PreparationProjectFacts, type PrerequisiteToRevisit, type PretestOrientation, type RephraseChoice, type ReviewNeedFact, type RoadmapProposal, type SummaryAttachment, type TargetExerciseState, type TargetProgress } from '@mentat/engine';
-import { dataDate, withoutInactiveSourceContent, type PretestQuestion, type StoredSummary } from '@mentat/db';
+import { dataDate, withoutInactiveSourceContent, type PretestQuestion, type ReviewReport, type StoredSummary } from '@mentat/db';
 
 /*
  * What the turn of the web app (`tutor-conversation.ts`) gives the Tutor to read besides its prompts and tools: the blocks of its context,
@@ -28,6 +28,19 @@ export function unknownTargetRefusal(targetId: string, nodeTargetIds: readonly s
 
 /** What `read_node` and the context give for a node the approved roadmap does not have. */
 export const NODE_UNAVAILABLE = 'Nodo non disponibile';
+
+/**
+ * ONECHAT (D13): why the Tutor cannot open a node, or nothing when it can: a node of the map other than the active one, not blocked by
+ * its prerequisites unless the learner already opened it. A blocked node stays the learner's choice, on the map.
+ */
+export function openNodeRefusal(input: { conceptId: string; activeNodeId: string; known: boolean; locked: boolean; idleSection: boolean }): string | undefined {
+  if (!input.known) return `Il nodo «${input.conceptId}» non è nella mappa: usa uno degli id di mappa[].id.`;
+  if (input.conceptId === input.activeNodeId) return 'La chat è già su questo nodo: scegli un’altra azione.';
+  if (input.locked) return `Il nodo «${input.conceptId}» è bloccato dai prerequisiti e non puoi aprirlo tu: dillo al learner e lascia a lui la scelta; se vuole, può aprirlo dalla mappa confermando.`;
+  // ONECHAT: a section opened by a change of node is worked before the chat moves again (no chain of moves without the learner).
+  if (input.idleSection) return 'La chat è appena arrivata su questo nodo e il learner non ha ancora fatto nulla qui: lavora su questo nodo con lui; potrai aprirne un altro dopo un suo messaggio o un suo esercizio.';
+  return undefined;
+}
 
 /** The source a repository read records: shown among the turn's reads and, kept for a retry, the `conceptId` of a confirmed read in the context. */
 export const REPOSITORY_READ_SOURCES = {
@@ -107,6 +120,7 @@ export interface TutorContextEntry {
   readonly seq: number;
   readonly entryId: string;
   readonly interrupted?: boolean;
+  readonly nodeId?: string;
   readonly delivery?: string;
   readonly attachmentIds?: readonly string[];
   readonly artifacts?: readonly { readonly artifactVersion?: number; readonly dataSource?: { readonly retrievedAt: string } }[];
@@ -137,14 +151,15 @@ export interface TutorConversationContext {
  * The conversation as the Tutor sees it: the log is untouched, but only `entries` (`tutorContextEntries`) are in it, the summaries stand
  * in for the rest, the text of a source no longer active (`inactive`) is its placeholder wherever an entry cites it, and an attachment
  * of a message (`attachments`, by entry) that is no longer active appears as its placeholder («[allegato archiviato: nome]», «[allegato
- * cancellato: nome]») instead of its ID. Nothing here is ever published.
+ * cancellato: nome]») instead of its ID. ONECHAT: an entry of another section than the active node's (`nodeId`) keeps its `nodeId`, the
+ * others lose it, and the sections are not repeated. Nothing here is ever published.
  */
 export function tutorConversationContext(input: {
   conversation: Record<string, unknown>; entries: readonly TutorContextEntry[]; attachments: ReadonlyMap<string, readonly SummaryAttachment[]>;
-  inactive: ReadonlyMap<string, string>; compaction: StoredSummary | null; chat: StoredSummary | null; continuity: StoredSummary | null;
+  inactive: ReadonlyMap<string, string>; compaction: StoredSummary | null; chat: StoredSummary | null; continuity: StoredSummary | null; nodeId?: string;
 }): TutorConversationContext {
-  const entries = input.entries.map(({ attachmentIds, ...rawEntry }) => {
-    const entry = withDataUpdates(withoutInactiveSourceContent(rawEntry, input.inactive));
+  const entries = input.entries.map(({ attachmentIds, nodeId, ...rawEntry }) => {
+    const entry = { ...withDataUpdates(withoutInactiveSourceContent(rawEntry, input.inactive)), ...(nodeId !== undefined && nodeId !== input.nodeId ? { nodeId } : {}) };
     if (!attachmentIds) return entry;
     const known = input.attachments.get(entry.entryId) ?? [];
     const placeholders = known.flatMap((attachment) => attachmentPlaceholder(attachment) ?? []);
@@ -152,7 +167,8 @@ export function tutorConversationContext(input: {
     return { ...entry, ...(active.length ? { attachments: active } : {}), ...(placeholders.length ? { attachmentPlaceholders: placeholders } : {}) };
   });
   return {
-    conversation: { ...input.conversation, entries },
+    // The sections are the view's: the Tutor reads the node of each entry (an undefined key is not sent).
+    conversation: { ...input.conversation, entries, sections: undefined },
     ...(input.compaction ? { riassunto_conversazione: input.compaction.text } : {}),
     ...(input.chat ? { riassunto_chat: input.chat.text } : {}),
     ...(input.continuity ? { riassunto_continuita: input.continuity.text } : {}),
@@ -243,17 +259,25 @@ export function reviewsAtResumption(roadmap: RoadmapProposal, need: readonly Pic
   return [...byNode.values()];
 }
 
+/** ONECHAT: the section of the active node has just begun: the chat came from `daNodo`, moved by the learner or by the Tutor. */
+export interface NodeChangeFact {
+  readonly daNodo: string;
+  readonly da: 'learner' | 'tutor';
+}
+
 /**
  * The context of a Tutor turn, in the order the Tutor reads it: the goal, the node (`tutorNode`), the exercises of each of its targets
  * (`exercises`, TAUGHT: covered, the next level, a ready item, the highest pass, the last outcome and its origin), the map of the roadmap
  * (`tutorMap`), the active attachments, the returned exercise (`evento`), the resumption with the targets to review (`reviewsAtResumption`),
- * the «Riformula» choice being answered and those of the recent window, the outcomes of the artifacts, the review with the prerequisites
+ * the change of node that opened this section (`cambioNodo`), the report of a review ended since the Tutor last wrote (`ripasso`), the
+ * «Riformula» choice being answered and those of the recent window, the outcomes of the artifacts, the review with the prerequisites
  * to revisit, and the conversation.
  */
 export function tutorTurnContext(input: {
   roadmap: RoadmapProposal | null | undefined; nodeId: string; goal: unknown; node: unknown; learning: LearningResult | null; targetStates: readonly TargetExerciseState[];
   pretestOrientations: readonly PretestOrientation[]; tutorActions: readonly TutorActionFact[]; attachments: readonly unknown[];
   returnFact: Record<string, unknown> | null; suspendedAt: Date | null; reviewsAtResumption: readonly ReviewAtResumption[];
+  nodeChange: NodeChangeFact | null; reviewReport: ReviewReport | null;
   rephrase: { readonly choice: RephraseChoice; readonly originalText: string } | null; rephraseDays: number; rephraseCounts: Partial<Record<RephraseChoice, number>>;
   artifactOutcomes: readonly unknown[]; review: unknown; reviewPrerequisites: readonly PrerequisiteToRevisit[] | undefined; conversation: TutorConversationContext;
 }): Record<string, unknown> {
@@ -264,6 +288,7 @@ export function tutorTurnContext(input: {
   return { goal: input.goal, node: input.node, exercises: input.targetStates.filter((state) => nodeTargetIds.has(state.targetId)), mappa,
     ...(input.attachments.length > 0 ? { attachments: input.attachments } : {}), ...(input.returnFact ? { evento: input.returnFact } : {}),
     ...(input.suspendedAt ? { ripresa: { sospesaIl: input.suspendedAt.toISOString(), ...(input.reviewsAtResumption.length ? { daRipassare: input.reviewsAtResumption } : {}) } } : {}),
+    ...(input.nodeChange ? { cambioNodo: input.nodeChange } : {}), ...(input.reviewReport ? { ripasso: input.reviewReport } : {}),
     ...(input.rephrase ? { richiesta_riformulazione: { scelta: REPHRASE_LABELS[input.rephrase.choice], messaggioOriginale: input.rephrase.originalText } } : {}),
     ...(rephraseCounts.length ? { riformulazioni_recenti: { giorni: input.rephraseDays, scelte: Object.fromEntries(rephraseCounts) } } : {}),
     ...(input.artifactOutcomes.length ? { esiti_artefatti: input.artifactOutcomes } : {}),

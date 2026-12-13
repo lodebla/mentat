@@ -167,7 +167,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     const proposed = await eventually(() => client.getProject(id), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap missing.');
     await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
     await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.', 90_000);
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true });
     const focus = (await client.getProject(id)).focus;
     const before = tutorRequests.length;
     tutorScript.push(opening);
@@ -336,7 +336,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' })).rejects.toMatchObject(refusal('target_not_covered'));
 
     // A message in another session is not a reply to this question either.
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'subquery', newChat: true });
     const away = (await client.getProject(id)).focus;
     const subquery = { name: 'explain', args: { conceptId: 'subquery', intent: 'Spiegare', presentation: { message: 'Le subquery.' } } };
     tutorScript.push(subquery, subquery);
@@ -624,7 +624,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
   it('comments on resume an outcome that arrived while its session was suspended', async () => {
     const { id, sessionId, activationVersion } = await study('Esito mentre altrove');
     const exerciseId = (await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' }))!;
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'subquery', newChat: true });
     // The outcome commits while «joins» is suspended: no turn starts now, the return is owed to that session.
     expect(await scheduleOutcome(id, exerciseId)).toBeNull();
     expect(await returnTurns(exerciseId)).toEqual([]);
@@ -682,7 +682,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
   it('comments an owed outcome once: a comment that succeeded through «Riprova» is not repeated on the next resume', async () => {
     const { id, sessionId, activationVersion } = await study('Riprova del ritorno');
     const exerciseId = (await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' }))!;
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'subquery', newChat: true });
     expect(await scheduleOutcome(id, exerciseId)).toBeNull();
     // On resume the owed comment fails.
     failTutorRequests = (context) => 'evento' in context;
@@ -696,7 +696,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     await client.retryTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: resumed.activationVersion });
     await eventually(() => outcomeTurns(exerciseId), (turns) => turns.join() === 'completed,failed', '«Riprova» did not comment the outcome.');
     // Away and back: an ordinary resumption, no second comment.
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: resumed.activationVersion, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: resumed.activationVersion, nodeId: 'subquery', newChat: true });
     const awayAgain = (await client.getProject(id)).focus;
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: awayAgain.activationVersion, nodeId: 'joins', sessionId });
     await eventually(async () => (await database.pool.query<{ status: string; exercise_id: string | null }>("SELECT status, exercise_id FROM tutor_turns WHERE session_id = $1 AND trigger_key LIKE 'resume:%'", [sessionId])).rows,
@@ -725,7 +725,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
   it('gives no return turn on resume to an old side-panel outcome, answered before every exercise had one', async () => {
     const { id, sessionId, activationVersion } = await study('Esito vecchio');
     const old = (await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' }))!;
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'subquery', newChat: true });
     const away = (await client.getProject(id)).focus;
     const before = tutorRequests.length;
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'joins', sessionId });

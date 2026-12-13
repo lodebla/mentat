@@ -69,7 +69,7 @@ async function studying(topic: string): Promise<{ id: string; sessionId: string 
     "SELECT 1 FROM tutor_turns t JOIN learning_sessions s ON s.id = t.session_id WHERE t.status = 'running' OR (t.status = 'accepted' AND s.status = 'active')",
   )).rowCount, { timeout: 120_000 }).toBe(0);
   tutorScript.length = 0;
-  const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+  const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true });
   return { id, sessionId: activation.refs.sessionId! };
 }
 
@@ -154,7 +154,7 @@ describe('T14 acceptance: changing node suspends the session with its pending fa
     const progressBefore = JSON.stringify((await client.getProject(id)).learning ?? null);
 
     // No unanswered exercise: the change is immediate.
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', newChat: true });
     const afterChange = await client.getProject(id);
     expect(active(afterChange).map((session) => session.nodeId)).toEqual(['subquery']);
     expect(afterChange.focus.sessions.find((session) => session.sessionId === sessionId)).toMatchObject({ status: 'suspended', nodeId: 'joins' });
@@ -181,11 +181,11 @@ describe('T14 acceptance: changing node suspends the session with its pending fa
     const exercise = administered.exercises![0]!;
 
     // A plain change is refused and records nothing.
-    await expect(client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' })).rejects.toMatchObject({ status: 409 });
+    await expect(client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', newChat: true })).rejects.toMatchObject({ status: 409 });
     expect((await client.getExercise(id, exercise.exerciseId)).phase).toBe('awaiting_answer');
 
     // «Rispondo “Non lo so” e cambio nodo»: the explicit choice only, no perceived difficulty, the change completes at once.
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId, newChat: true });
     const changed = await client.getProject(id);
     expect(active(changed).map((session) => session.nodeId)).toEqual(['subquery']);
     const view = await client.getExercise(id, exercise.exerciseId);
@@ -220,7 +220,7 @@ describe('T14: node change against concurrent Tutor work and answers', () => {
     expect(await queued()).toEqual(['queued']);
 
     // The change commits first; the turn answers afterwards and its action must have no effect on the old focus.
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', newChat: true });
     gate.resolve();
     tutorGate = null;
     await expect.poll(async () => (await database.pool.query<{ status: string }>('SELECT status FROM tutor_turns WHERE session_id=$1', [sessionId])).rows.map((row) => row.status).every((status) => status !== 'accepted' && status !== 'running'), { timeout: 120_000 }).toBe(true);
@@ -240,7 +240,7 @@ describe('T14: node change against concurrent Tutor work and answers', () => {
     const exercise = (await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.')).exercises![0]!;
     // Either request may commit first: whichever wins, the outcome is one answer, one evaluation and at most one active session.
     await Promise.allSettled([
-      client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId }),
+      client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId, newChat: true }),
       client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: { kind: 'dont_know' } }),
     ]);
     const settled = await client.getProject(id);
@@ -259,7 +259,7 @@ describe('FIXT14: node change findings', () => {
     tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
     const exercise = (await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.')).exercises![0]!;
-    const destination = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId });
+    const destination = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId, newChat: true });
     await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'evaluated', 'Outcome missing.');
     const evidences = () => database.pool.query('SELECT 1 FROM exercise_evidences WHERE exercise_id=$1', [exercise.exerciseId]).then((result) => result.rowCount);
     const evidenceBefore = await evidences();
@@ -280,7 +280,7 @@ describe('FIXT14: node change findings', () => {
     const accountId = (await database.pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1', [id])).rows[0]!.account_id;
 
     // The state a crash right after the commit leaves: suspended, no generation ever started.
-    const switched = await activateLearningSession(database.pool, { accountId, projectId: id, commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', now: new Date() });
+    const switched = await activateLearningSession(database.pool, { accountId, projectId: id, commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', newChat: true, now: new Date() });
     expect(switched.kind).toBe('completed');
     expect(await continuityCalls(id)).toBe(0);
     expect((await database.pool.query('SELECT 1 FROM continuity_summary_requests WHERE session_id=$1', [sessionId])).rowCount).toBe(1);
@@ -303,7 +303,7 @@ describe('FIXT14: node change findings', () => {
     summaryFault = { marker: opening, remaining: 2 };
     try {
       // The change succeeds at once and stays done although both summary attempts fail.
-      await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' });
+      await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', newChat: true });
       expect(active(await client.getProject(id)).map((session) => session.nodeId)).toEqual(['subquery']);
       await expect.poll(() => continuityCalls(id), { timeout: 120_000 }).toBe(2);
       expect(summaryFault.remaining).toBe(0);
@@ -335,7 +335,7 @@ describe('T16 acceptance: resuming a node brings back what was left half done, a
     await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'difficulty_pending', 'Difficulty phase missing.');
 
     // The learner leaves during the perceived difficulty: the outcome is not anticipated and nothing reaches node B.
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', newChat: true });
     const tutorOnB = tutorRequests.length;
     tutorScript.push({ name: 'ask', args: { conceptId: 'subquery', intent: 'Capire', presentation: { message: 'Cosa sai delle subquery?' }, response: { kind: 'free_text' } } });
     const onB = await client.getProject(id);
@@ -369,7 +369,7 @@ describe('T16 acceptance: resuming a node brings back what was left half done, a
 
     // Tab 2 changes node while tab 1 still shows «joins» and sends: one activation and the stale message race; every order is checked.
     const results = await Promise.allSettled([
-      client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' }),
+      client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', newChat: true }),
       client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Scritto dalla scheda vecchia' }),
     ]);
     const settled = await client.getProject(id);
@@ -395,7 +395,7 @@ describe('T16 acceptance: resuming a node brings back what was left half done, a
 
     // A command sent later from the stale tab is refused by activation version, not by a global sequence.
     const version = (await client.getProject(id)).focus.activationVersion;
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'subquery' }).catch(() => undefined);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'subquery', newChat: true }).catch(() => undefined);
     await expect(client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: 'Ancora dalla scheda vecchia' })).rejects.toMatchObject({ status: 409 });
   }, 400_000);
 });
@@ -415,7 +415,7 @@ describe('T16: resuming a node', () => {
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Terzo in coda' });
 
     // The learner leaves while the turn is still running, and comes back before it answered.
-    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', newChat: true });
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'joins', sessionId });
     gate.resolve();
     tutorGate = null;
@@ -444,7 +444,7 @@ describe('T16: resuming a node', () => {
     tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
     const exercise = (await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.')).exercises![0]!;
-    const switched = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId });
+    const switched = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId, newChat: true });
     const otherSession = switched.refs.sessionId!;
     await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'evaluated', 'Outcome missing.');
 
@@ -479,7 +479,7 @@ describe('FIXT16: the return of an outcome survives a second break', () => {
     tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Una prova.' } } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
     const exercise = (await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.')).exercises![0]!;
-    const switched = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId });
+    const switched = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery', dontKnowExerciseId: exercise.exerciseId, newChat: true });
     const otherSession = switched.refs.sessionId!;
     await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'evaluated', 'Outcome missing.');
 

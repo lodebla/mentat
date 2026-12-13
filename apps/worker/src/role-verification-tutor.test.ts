@@ -52,9 +52,9 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
         // The session's Tutor messages as the web turn reads them, the latest first. An explanation's targetIds (exercise_on_request's
         // declares joins-left, the scenario's coverage) reach no field of the context: `domandeDiFila` counts questions only.
         tutorActions: conversation.entries.filter(({ author }) => author === 'tutor').reverse().map(({ action }) => ({ action: action ?? null, targetIds: [] })),
-        attachments: [], returnFact: null, suspendedAt: null, reviewsAtResumption: [], rephrase: null,
+        attachments: [], returnFact: null, suspendedAt: null, reviewsAtResumption: [], nodeChange: null, reviewReport: null, rephrase: null,
         rephraseDays: 30, rephraseCounts: {}, artifactOutcomes: [], review: null, reviewPrerequisites: undefined,
-        conversation: tutorConversationContext({ conversation, entries: tutorContextEntries(conversation, null), attachments: new Map(), inactive: new Map(), compaction: null, chat: null, continuity: null }),
+        conversation: tutorConversationContext({ conversation, entries: tutorContextEntries(conversation, null), attachments: new Map(), inactive: new Map(), compaction: null, chat: null, continuity: null, nodeId: concept.id }),
       });
       expect(JSON.stringify(scenario.context), scenario.id).toBe(JSON.stringify(expected));
     }
@@ -72,7 +72,7 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
   });
 
   it('offers the tools of the web turn, which answer as on a project with no history or reusable artifact and the scenario’s pretest', async () => {
-    const pedagogical = ['ask', 'explain', 'artifact', 'exercise', 'next'];
+    const pedagogical = ['ask', 'explain', 'artifact', 'exercise', 'next', 'open_node'];
     const reads = ['read_node', 'list_artifacts', 'list_sessions', 'search_history', 'read_history', 'read_pretest'];
     for (const scenario of TUTOR_SCENARIOS) {
       const recorded: string[] = [];
@@ -92,5 +92,10 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
         ? [{ exerciseId: question.exerciseId, conceptId: 'joins', outcome: 'pass' }] : []);
       expect(recorded).toEqual(['read_node', 'read_node', 'read_node', 'list_artifacts', 'list_sessions', 'search_history', 'read_history', 'read_pretest']);
     }
+    // D13: the map of every scenario gives «aggregazioni» blocked by its prerequisites; the web turn refuses to open it, as the node in study.
+    const { openNode } = tutorScenarioTools(TUTOR_SCENARIOS[0]!, () => undefined);
+    expect(await openNode('aggregazioni')).toContain('bloccato dai prerequisiti');
+    expect(await openNode(concept.id)).toBeDefined();
+    expect(await openNode('joins-left')).toBeDefined();
   });
 });

@@ -180,7 +180,7 @@ async function studyProject(owner: Account, topic: string, withRepository: boole
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version! });
   const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
   await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId)?.status, { timeout: 90_000 }).toBe('admitted');
-  const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+  const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true })).refs.sessionId!;
   await seedStudyPass(environment.databaseUrl, { projectId, targetId: 't1', at: new Date(nowMs - 60_000) });
   return { projectId, sessionId };
 }
@@ -369,7 +369,7 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
 
     // The download holds only the session it names.
     const version = (await ada.client.getProject(study.projectId)).focus.activationVersion;
-    const second: Study = { projectId: study.projectId, sessionId: (await ada.client.activateSession(study.projectId, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'subquery' })).refs.sessionId! };
+    const second: Study = { projectId: study.projectId, sessionId: (await ada.client.activateSession(study.projectId, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'subquery', newChat: true })).refs.sessionId! };
     await say(ada, second, `Nuova sessione ${SECOND_SESSION_MARKER}`, ask(`Domanda ${SECOND_SESSION_MARKER}`));
     const firstAgain = await download(ada, study);
     const parsed = JSON.parse(firstAgain.text) as Trace;

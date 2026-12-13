@@ -209,7 +209,7 @@ async function studyProject(owner: Account, topic: string, items = 2): Promise<{
     const snapshot = await client.getProject(projectId);
     return receipts.every(({ workId }) => snapshot.exercisePreparations?.find((entry) => entry.workId === workId)?.status === 'admitted');
   }, { timeout: 180_000 }).toBe(true);
-  const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+  const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true })).refs.sessionId!;
   return { projectId, sessionId };
 }
 
@@ -350,7 +350,7 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     const tutorEntries = async () => ((await ada.client.getProject(adaStudy.projectId)).conversation?.entries ?? []).filter((entry) => entry.author === 'tutor').length;
     const entriesBefore = await tutorEntries();
     const focus = (await ada.client.getProject(adaStudy.projectId)).focus;
-    const sessionId = focus.activeSessionId ?? (await ada.client.activateSession(adaStudy.projectId, { commandId: newCommandId(), expectedActivationVersion: focus.activationVersion, nodeId: 'joins' })).refs.sessionId!;
+    const sessionId = focus.activeSessionId ?? (await ada.client.activateSession(adaStudy.projectId, { commandId: newCommandId(), expectedActivationVersion: focus.activationVersion, nodeId: 'joins', newChat: true })).refs.sessionId!;
     await ada.client.sendTutorMessage(adaStudy.projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: (await ada.client.getProject(adaStudy.projectId)).focus.activationVersion, text: 'Ecco i miei appunti',
       attachments: [{ name: 'appunti.md', contentBase64: Buffer.from('# Join\nLEFT JOIN conserva le righe di sinistra.\n').toString('base64') }] });
     await expect.poll(tutorEntries, { timeout: 60_000 }).toBeGreaterThan(entriesBefore);
@@ -426,7 +426,7 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     expect(await windowOf(ada, adaStudy.projectId, 7)).toMatchObject({ sampleSize: 0 });
 
     // The flow can be repeated from the start; the same commandId does not reset again.
-    const sessionId = (await ada.client.activateSession(adaStudy.projectId, { commandId: newCommandId(), expectedActivationVersion: snapshot.focus.activationVersion, nodeId: 'joins' })).refs.sessionId;
+    const sessionId = (await ada.client.activateSession(adaStudy.projectId, { commandId: newCommandId(), expectedActivationVersion: snapshot.focus.activationVersion, nodeId: 'joins', newChat: true })).refs.sessionId;
     expect(sessionId).toEqual(expect.any(String));
     await ada.client.prepareExercise(adaStudy.projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     const again = await practice(ada, adaStudy.projectId);

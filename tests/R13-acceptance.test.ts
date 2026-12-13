@@ -338,6 +338,7 @@ describe('R13 acceptance: cambiare nodo mantiene sessioni e attività', () => {
       expectedActivationVersion: beforeSwitch.focus.activationVersion,
       nodeId: 'node-b',
       access: 'learner_request',
+      newChat: true,
     };
     const switched = await client.activateSession(projectId, manualCommand);
     const secondSessionId = switched.refs.sessionId;
@@ -440,13 +441,13 @@ describe('R13 acceptance: cambiare nodo mantiene sessioni e attività', () => {
     const { workId } = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 'target-a', level: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === workId)?.status, { timeout: 90_000 }).toBe('admitted');
 
-    const started = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const started = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a', newChat: true });
     const firstSessionId = started.refs.sessionId!;
     const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'target-a' });
 
     // «Non lo so» is recorded by the switch itself: its evaluation can only conclude after node-a is suspended.
     const switched = await client.activateSession(projectId, {
-      commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', access: 'learner_request', dontKnowExerciseId: exerciseId,
+      commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', access: 'learner_request', dontKnowExerciseId: exerciseId, newChat: true,
     });
     const secondSessionId = switched.refs.sessionId!;
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 90_000 }).toBe('evaluated');

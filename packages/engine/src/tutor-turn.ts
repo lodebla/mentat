@@ -4,7 +4,8 @@
  * decide whether a call runs, closes the turn, or goes back to the Tutor with a reason.
  */
 
-export type PedagogicalAction = 'ask' | 'explain' | 'artifact' | 'exercise' | 'next';
+/** `open_node` (ONECHAT, D13): the Tutor opens another node of the map; the chat moves there. */
+export type PedagogicalAction = 'ask' | 'explain' | 'artifact' | 'exercise' | 'next' | 'open_node';
 
 /**
  * `study`: ordinary activity on a node. `clarification`: a «La domanda non è chiara» round on
@@ -110,7 +111,7 @@ function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kin
     // The learner chose a form of the same explanation: only an `explain` is that.
     return { reason: 'blocked_in_rephrase', feedback: 'Il learner ha chiesto di riformulare un tuo messaggio: rispondi soltanto con `explain`, nella forma scelta, senza `ask`, `artifact`, `exercise` o `next`.' };
   }
-  if (state.mode === 'review' && (call.action === 'exercise' || call.action === 'next')) {
+  if (state.mode === 'review' && (call.action === 'exercise' || call.action === 'next' || call.action === 'open_node')) {
     return { reason: 'blocked_in_review', feedback: 'Durante una review le prove e l’avanzamento li decide il piano: usa `ask`, `explain` o `artifact`.' };
   }
   if (call.action === 'next' && call.reason === 'learner_request' && !state.learnerRequestedNext) {

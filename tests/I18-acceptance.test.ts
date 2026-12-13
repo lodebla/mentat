@@ -375,7 +375,7 @@ describe('I18 acceptance: adesione e copertura distinte sui piani storici, ritor
 
     await travel(3);
     const snapshot = await client.getProject(projectId);
-    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: snapshot.focus.activationVersion, nodeId: 'indexes' });
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: snapshot.focus.activationVersion, nodeId: 'indexes', newChat: true });
     const reading = await readingOf(projectId);
     expect(reading.reviews.return).toMatchObject({ returnedInFirstWeek: 'yes', sessionsPerWeek: [2] });
     expect(Date.parse(reading.reviews.return.firstSessionAt!)).toBe(START);

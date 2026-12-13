@@ -353,7 +353,7 @@ function tutorObservation(message: AssistantMessage, status: number | undefined,
 async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<RunResult> {
   const { pool } = context.input.database;
   const reads: { name: string; args: unknown }[] = [];
-  const { registry, offered, internalTools, readNode } = tutorScenarioTools(scenario, (name, args) => reads.push({ name, args }));
+  const { registry, offered, internalTools, readNode, openNode } = tutorScenarioTools(scenario, (name, args) => reads.push({ name, args }));
 
   let attemptId = '';
   let started = 0;
@@ -380,6 +380,7 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
       registry,
       internalTools,
       readNode,
+      openNode,
       validateAction: async () => {
         if (!scenario.injectInvalidArgument || injected) return undefined;
         injected = true;

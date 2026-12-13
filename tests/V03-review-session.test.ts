@@ -194,7 +194,7 @@ describe('V03: one daily review plan for the learner and the review session it s
   /** A project studied on «joins» whose targets got the given number of right recall checks. */
   async function studied(topic: string, checks: readonly (readonly [string, number])[]): Promise<Studied> {
     const projectId = await approvedProject(topic);
-    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins', newChat: true })).refs.sessionId!;
     for (const [targetId, count] of checks) for (let index = 0; index < count; index++) await check(projectId, sessionId, targetId);
     return { projectId, sessionId };
   }

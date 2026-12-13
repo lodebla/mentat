@@ -69,13 +69,14 @@ export const CONVERSATION_PAGE_ENTRIES = 50;
 
 /**
  * An open question, for `a` (the entry) in `s` (its session): a Tutor `ask` nobody answered, which the conversation went past, because
- * a later Tutor entry superseded it, the session was resumed after it, or the session is no longer the active one. The question the
- * learner is simply expected to answer next is not open: it is the current turn.
+ * a later Tutor entry superseded it, the session was resumed after it, the chat moved to another node after it (ONECHAT), or the session
+ * is no longer the active one. The question the learner is simply expected to answer next is not open: it is the current turn.
  */
 const OPEN_QUESTION = `a.author = 'tutor' AND a.action = 'ask' AND NOT a.interrupted
   AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id = a.id)
   AND (s.status <> 'active'
     OR EXISTS (SELECT 1 FROM tutor_resumptions u WHERE u.session_id = a.session_id AND u.seq > a.seq)
+    OR EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id = a.session_id AND c.seq > a.seq)
     OR EXISTS (SELECT 1 FROM tutor_entries t WHERE t.session_id = a.session_id AND t.author = 'tutor' AND NOT t.interrupted AND t.seq > a.seq)
     OR EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=a.project_id AND e.session_id=a.session_id
       AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq > a.seq))`;
@@ -96,9 +97,9 @@ export async function readConversation(client: Queryable, projectId: string, req
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
   const pageSize = window === 'all' ? null : window.limit ?? CONVERSATION_PAGE_ENTRIES;
   const before = window === 'all' ? null : window.before ?? null;
-  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null }>(
+  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; node_id: string | null }>(
     `SELECT * FROM (
-       SELECT id, session_id, seq, author, text, action, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice
+       SELECT id, session_id, seq, author, text, action, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id
        FROM tutor_entries WHERE session_id = $1 AND ($2::int IS NULL OR seq < $2) ORDER BY seq DESC LIMIT $3
      ) latest ORDER BY seq`, [sessionId, before, pageSize === null ? null : pageSize + 1],
   ) : { rows: [] };
@@ -116,7 +117,11 @@ export async function readConversation(client: Queryable, projectId: string, req
      FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
      LEFT JOIN LATERAL (SELECT unavailability, retry_after_ms, completed_at FROM provider_attempts
        WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
-     WHERE t.session_id = $1 GROUP BY t.id, attempt.unavailability, attempt.retry_after_ms, attempt.completed_at
+     WHERE t.session_id = $1
+       -- ONECHAT: a turn closed before the latest change of node (one the move superseded) is the previous section's, not this one's state.
+       AND (t.status IN ('accepted', 'running') OR COALESCE((SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text), 0)
+         > COALESCE((SELECT max(c.seq) FROM tutor_node_changes c WHERE c.session_id = $1), 0))
+     GROUP BY t.id, attempt.unavailability, attempt.retry_after_ms, attempt.completed_at
      ORDER BY (t.status IN ('accepted', 'running')) DESC,
        (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
        max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
@@ -213,11 +218,14 @@ export async function readConversation(client: Queryable, projectId: string, req
           : 'Il Tutor non è riuscito a rispondere';
   const behindExercise = sessionId ? await exerciseInFlight(client, projectId, sessionId) : false;
   const resumptions = sessionId ? await client.query<{ seq: number; suspended_at: Date }>('SELECT seq, suspended_at FROM tutor_resumptions WHERE session_id=$1 ORDER BY seq', [sessionId]) : { rows: [] };
-  // A pending turn does not replace the last confirmed teaching step.
+  const changes = sessionId ? await client.query<{ seq: number; node_id: string; previous_node_id: string; changed_by: 'learner' | 'tutor' }>(
+    'SELECT seq, node_id, previous_node_id, changed_by FROM tutor_node_changes WHERE session_id=$1 ORDER BY seq', [sessionId]) : { rows: [] };
+  // A pending turn does not replace the last confirmed teaching step; a resumption or a change of node does.
   const nextStep = sessionId && before === null ? (await client.query<{ data: unknown }>(
     `SELECT step.data FROM project_events step
      WHERE step.project_id=$1 AND step.session_id=$2 AND step.event_type='next_step_proposed'
        AND step.seq > COALESCE((SELECT max(seq) FROM tutor_resumptions WHERE session_id=$2), 0)
+       AND step.seq > COALESCE((SELECT max(seq) FROM tutor_node_changes WHERE session_id=$2), 0)
        AND NOT EXISTS (SELECT 1 FROM tutor_entries e WHERE e.session_id=$2 AND e.author='tutor' AND NOT e.interrupted AND e.seq>step.seq)
      ORDER BY step.seq DESC LIMIT 1`, [projectId, sessionId],
   )).rows[0]?.data : undefined;
@@ -229,8 +237,12 @@ export async function readConversation(client: Queryable, projectId: string, req
     ...(nextStep ? { nextStep } : {}),
     ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),
     ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: resumptionLabel(row.suspended_at) })) } : {}),
+    // ONECHAT: a chat that crossed nodes is divided in sections, the first from the start of the log; all of them, whatever page this is.
+    ...(changes.rows.length ? { sections: [{ seq: 0, nodeId: changes.rows[0]!.previous_node_id },
+      ...changes.rows.map((row) => ({ seq: Number(row.seq), nodeId: row.node_id, by: row.changed_by }))] } : {}),
     ...(hasOlder ? { olderCursor: Number(entries.rows[0]!.seq) } : {}),
     entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text,
+      ...(entry.node_id ? { nodeId: entry.node_id } : {}),
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
       ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.author === 'learner' && entry.delivery_status === 'queued' && behindExercise ? { deliveryNote: 'arriverà dopo l’esercizio' } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),
       ...(entry.rephrase_of ? { rephraseOf: entry.rephrase_of } : {}), ...(entry.rephrase_choice ? { choice: entry.rephrase_choice } : {}),
@@ -271,10 +283,27 @@ export async function readConversationPage(pool: Pool, input: { accountId: strin
 export async function exerciseInFlight(client: Queryable, projectId: string, sessionId: string): Promise<boolean> {
   const result = await client.query<{ open: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')}))
-       AND evaluation_status IN ('awaiting_answer','pending'))
+       AND evaluation_status IN ('awaiting_answer','pending') AND NOT ${exerciseLeftBehind('exercise_administrations')})
      OR EXISTS (SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND status='pending'
        AND administration_request->>'sessionId'=$2::text AND administration_request->>'tutorTurnId' IS NOT NULL) AS open`, [projectId, sessionId]);
   return result.rows[0]!.open;
+}
+
+/**
+ * ONECHAT: the section the chat is on was opened by a change of node and the learner has done nothing in it since (no message of theirs,
+ * no outcome of an exercise of this section; the outcome of an exercise left on another node does not count): the Tutor may not move the
+ * chat again from there (no chain of moves without the learner).
+ */
+export async function chatSectionIdle(client: Queryable, sessionId: string): Promise<boolean> {
+  const result = await client.query<{ idle: boolean }>(
+    `WITH change AS (SELECT max(seq) AS seq FROM tutor_node_changes WHERE session_id = $1)
+     SELECT change.seq IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM tutor_entries e WHERE e.session_id = $1 AND e.author = 'learner' AND e.seq > change.seq)
+       AND NOT EXISTS (SELECT 1 FROM exercise_administrations a JOIN project_events ev ON ev.project_id = a.project_id
+         AND ev.event_type = 'exercise_evaluation_completed' AND ev.data->>'exerciseId' = a.id::text
+         WHERE a.session_id = $1 AND ev.seq > change.seq AND NOT ${exerciseLeftBehind('a')}) AS idle
+     FROM change`, [sessionId]);
+  return result.rows[0]?.idle ?? false;
 }
 
 /** A visible interruption is product history, independent of expiring provider logs. */
@@ -382,7 +411,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     }
     const exercise = await scope.client.query<{ id: string }>(
       `SELECT id FROM exercise_administrations WHERE project_id = $1 AND (session_id = $2 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')}))
-       AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC LIMIT 1`, [projectId, sessionId],
+       AND evaluation_status IN ('awaiting_answer', 'pending') AND NOT ${exerciseLeftBehind('exercise_administrations')} ORDER BY shown_at DESC LIMIT 1`, [projectId, sessionId],
     );
     if (exercise.rows[0]) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: exercise.rows[0].id, message: 'The tutor cannot provide help during an exercise.' };
     // T21: in a review session the learner may also ask to study; the kind of the session decides which words the code takes. A message
@@ -478,7 +507,13 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       confirmedReads = latest.rows[0].confirmed_reads;
       if (latest.rows[0].exercise_id) retriedReturn = { exerciseId: latest.rows[0].exercise_id, kind: exerciseReturnKind(latest.rows[0].trigger_key) };
     } else if (text === undefined) {
-      const existing = await scope.client.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id = $1 LIMIT 1', [sessionId]);
+      // A chat is opened once per section (ONECHAT): no turn of it was published since its latest change of node, the Tutor's turn that
+      // moved it aside (its completion is published after the move).
+      const existing = await scope.client.query<{ id: string }>(
+        `SELECT t.id FROM tutor_turns t WHERE t.session_id = $1 AND (NOT EXISTS (SELECT 1 FROM tutor_node_changes WHERE session_id = $1) OR EXISTS (
+           SELECT 1 FROM project_events e WHERE e.project_id = t.project_id AND e.refs->>'turnId' = t.id::text
+             AND e.seq > (SELECT max(seq) FROM tutor_node_changes WHERE session_id = $1))
+           AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id = $1 AND c.turn_id = t.id)) LIMIT 1`, [sessionId]);
       if (existing.rows[0]) return { kind: 'conflict', conflictType: 'tutor_already_started', factId: existing.rows[0].id, message: 'The conversation has already started.' };
     }
     const turnId = randomUUID();
@@ -508,6 +543,7 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
      VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,
        COALESCE($11::uuid, (SELECT a.id FROM tutor_entries a WHERE a.session_id=$2 AND a.action='ask' AND NOT $12::boolean
         AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=a.session_id AND r.author='learner' AND r.seq>a.seq)
+        AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=a.session_id AND c.seq>a.seq)
         AND NOT EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=$3 AND e.session_id=$2
           AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq)
         ORDER BY a.seq DESC LIMIT 1)),$7::jsonb,$8,$9,$10)`,
@@ -523,7 +559,8 @@ export async function deliverQueuedTutorMessages(client: PoolClient, sessionId: 
      WHERE s.id=$1 AND s.status='active'
        AND NOT EXISTS (SELECT 1 FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running'))
        AND NOT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=s.project_id
-         AND (session_id=$1 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')})) AND evaluation_status IN ('awaiting_answer','pending'))
+         AND (session_id=$1 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')})) AND evaluation_status IN ('awaiting_answer','pending')
+         AND NOT ${exerciseLeftBehind('exercise_administrations')})
        AND NOT EXISTS (SELECT 1 FROM exercise_preparations WHERE project_id=s.project_id AND status='pending'
          AND administration_request->>'sessionId'=$1::text AND administration_request->>'tutorTurnId' IS NOT NULL)
        AND EXISTS (SELECT 1 FROM tutor_entries WHERE session_id=$1 AND delivery_status='queued')`, [sessionId]);
@@ -545,12 +582,25 @@ export function exerciseReturnKind(triggerKey: string | null): ExerciseReturnKin
 
 interface ReturnTarget { project_id: string; account_id: string; session_id: string; activation_version: number }
 
+/**
+ * ONECHAT (decision of the orchestrator, option b): an exercise keeps the node it was given on. The first change of node of its chat after
+ * it was given (`tutor_node_changes`, by seq) says which node that was (`previous_node_id`); while the chat is on another node the exercise
+ * is left behind, and its outcome is treated like one of a suspended session: «esito da vedere» on that node, no return turn in the current
+ * section, the comment when the chat comes back there. `a` is the alias of `exercise_administrations`.
+ */
+export function exerciseLeftBehind(a: string): string {
+  return `EXISTS (SELECT 1 FROM learning_sessions ls, LATERAL (SELECT c.previous_node_id FROM tutor_node_changes c WHERE c.session_id = ls.id
+      AND c.seq > (SELECT min(e.seq) FROM project_events e WHERE e.project_id = ${a}.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = ${a}.id::text)
+      ORDER BY c.seq LIMIT 1) first_change
+    WHERE ls.id = ${a}.session_id AND ls.node_id <> first_change.previous_node_id)`;
+}
+
 /** TAUGHT: every exercise of the active study session has a return, whatever started it (side panel, the Tutor's action). */
 async function findReturnTarget(client: PoolClient, exerciseId: string): Promise<ReturnTarget | null> {
   const found = await client.query<ReturnTarget>(
     `SELECT a.project_id, a.account_id, a.session_id, p.activation_version FROM exercise_administrations a
      JOIN learning_sessions s ON s.id=a.session_id AND s.status='active' AND s.kind='study' JOIN projects p ON p.id=a.project_id
-     WHERE a.id=$1`, [exerciseId]);
+     WHERE a.id=$1 AND NOT ${exerciseLeftBehind('a')}`, [exerciseId]);
   return found.rows[0] ?? null;
 }
 
@@ -571,7 +621,8 @@ async function insertReturnTurn(client: PoolClient, row: ReturnTarget, exerciseI
  * A session has one active turn: if one is still running, the return is stored and starts when that turn ends
  * (`startDeferredExerciseReturn`), so the commit of the outcome never depends on the free place.
  * The outcome of an exercise of a suspended study session is stored the same way (TAUGHT): it is commented when that node is resumed
- * (`resumeTutorSession`). Without a configured Tutor model no turn starts.
+ * (`resumeTutorSession`); so is the outcome of an exercise its chat left behind on another node (ONECHAT): it is commented when the chat
+ * comes back to that node (`moveChatToNode`). Without a configured Tutor model no turn starts.
  */
 export async function startExerciseReturnTurn(client: PoolClient, input: { exerciseId: string; trigger: { kind: 'outcome' } | { kind: 'failure'; evaluationRunId: string }; now: Date }): Promise<string | null> {
   if (!await getCurrentProviderDisclosure(client, 'tutor', true)) return null;
@@ -581,7 +632,8 @@ export async function startExerciseReturnTurn(client: PoolClient, input: { exerc
     if (input.trigger.kind === 'outcome') {
       await client.query(
         `INSERT INTO tutor_deferred_returns (trigger_key, session_id, exercise_id, created_at)
-         SELECT $1, a.session_id, a.id, $3 FROM exercise_administrations a JOIN learning_sessions s ON s.id=a.session_id AND s.status='suspended' AND s.kind='study'
+         SELECT $1, a.session_id, a.id, $3 FROM exercise_administrations a JOIN learning_sessions s ON s.id=a.session_id AND s.kind='study'
+           AND (s.status='suspended' OR ${exerciseLeftBehind('a')})
          WHERE a.id=$2 AND NOT EXISTS (SELECT 1 FROM tutor_turns WHERE trigger_key=$1) ON CONFLICT (trigger_key) DO NOTHING`,
         [key, input.exerciseId, input.now]);
     }
@@ -605,10 +657,12 @@ export async function startExerciseReturnTurn(client: PoolClient, input: { exerc
 export async function startDeferredExerciseReturn(client: PoolClient, sessionId: string, now: Date): Promise<string | null> {
   const due = await client.query<{ trigger_key: string; exercise_id: string }>(
     `SELECT d.trigger_key, d.exercise_id FROM tutor_deferred_returns d JOIN learning_sessions s ON s.id=d.session_id AND s.status='active'
-     WHERE d.session_id=$1
+     JOIN exercise_administrations a ON a.id=d.exercise_id
+     WHERE d.session_id=$1 AND NOT ${exerciseLeftBehind('a')}
        AND NOT EXISTS (SELECT 1 FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running'))
        AND NOT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=s.project_id
-         AND (session_id=$1 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')})) AND evaluation_status IN ('awaiting_answer','pending'))
+         AND (session_id=$1 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')})) AND evaluation_status IN ('awaiting_answer','pending')
+         AND NOT ${exerciseLeftBehind('exercise_administrations')})
      ORDER BY d.created_at, d.trigger_key LIMIT 1`, [sessionId]);
   const next = due.rows[0];
   if (!next) return null;
@@ -637,7 +691,7 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
   if (!disclosure) return null;
   const open = await client.query(
     `SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')}))
-       AND (evaluation_status IN ('awaiting_answer','pending') OR (evaluation_status='evaluated' AND difficulty_status='pending'))`, [projectId, sessionId]);
+       AND (evaluation_status IN ('awaiting_answer','pending') OR (evaluation_status='evaluated' AND difficulty_status='pending')) AND NOT ${exerciseLeftBehind('exercise_administrations')}`, [projectId, sessionId]);
   if (open.rowCount || await exerciseInFlight(client, projectId, sessionId)) return null;
   // T21: a review resumes in the same conversation with its separator, without an opening of the Tutor (the code leads its rhythm,
   // V05); the messages left queued when the learner went elsewhere are read now, by one ordinary turn.
@@ -652,7 +706,7 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
   const late = await client.query<{ id: string; attempted: boolean }>(
     `SELECT a.id, EXISTS (SELECT 1 FROM tutor_turns t WHERE t.exercise_id=a.id AND t.trigger_key LIKE 'outcome:%') AS attempted
      FROM exercise_administrations a
-     WHERE a.session_id=$1 AND a.evaluation_status='evaluated' AND a.difficulty_status<>'pending'
+     WHERE a.session_id=$1 AND a.evaluation_status='evaluated' AND a.difficulty_status<>'pending' AND NOT ${exerciseLeftBehind('a')}
        -- An exercise the Tutor started, one whose return was started, or one whose return was stored (TAUGHT: an outcome that arrived while
        -- the session was suspended or a turn was running); a side-panel outcome from before every exercise had a return is history.
        AND (a.tutor_turn_id IS NOT NULL OR EXISTS (SELECT 1 FROM tutor_turns t WHERE t.exercise_id=a.id AND t.trigger_key LIKE 'outcome:%')
@@ -669,6 +723,34 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
       [keyOf(other), sessionId, other.id, now]);
   }
   return first ? insertReturnTurn(client, row, first.id, keyOf(first), now) : insertReturnTurn(client, row, null, `resume:${resumptionId}`, now);
+}
+
+/**
+ * ONECHAT: the active study chat moves to another node (caller holds the project lock and has bumped the project's activation version to
+ * `activationVersion`). The log gets the point where the new section starts (`tutor_node_changes`), the chat's node becomes the
+ * destination, and a Tutor turn still running on the node left can no longer commit. The Tutor opens the new section as it opens a new
+ * chat: `start_tutor`, accepted once per section. `turnId`: the Tutor turn whose `open_node` moved the chat, already completed.
+ */
+export async function moveChatToNode(client: PoolClient, input: { projectId: string; sessionId: string; fromNodeId: string; toNodeId: string; by: 'learner' | 'tutor'; turnId?: string; activationVersion: number; now: Date }): Promise<string> {
+  const { projectId, sessionId, now } = input;
+  // First, so that what it publishes precedes the new section. The return of an outcome it cuts short stays due (its exercise is now left behind).
+  const cut = await client.query<{ exercise_id: string }>(
+    "SELECT exercise_id FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running') AND exercise_id IS NOT NULL AND trigger_key LIKE 'outcome:%'", [sessionId]);
+  await supersedeActiveTutorTurns(client, projectId, now);
+  for (const { exercise_id: exerciseId } of cut.rows) {
+    await client.query('INSERT INTO tutor_deferred_returns (trigger_key, session_id, exercise_id, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT (trigger_key) DO NOTHING',
+      [`outcome:${exerciseId}:moved:${randomUUID()}`, sessionId, exerciseId, now]);
+  }
+  // Its id goes in the `session_switched` of the move (`refs.nodeChangeId`): a move is no start of a session (return metric).
+  const changeId = randomUUID();
+  await client.query(
+    `INSERT INTO tutor_node_changes (id, project_id, session_id, seq, node_id, previous_node_id, changed_by, turn_id, changed_at)
+     VALUES ($1,$2,$3,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$2),$4,$5,$6,$7,$8)`,
+    [changeId, projectId, sessionId, input.toNodeId, input.fromNodeId, input.by, input.turnId ?? null, now]);
+  await client.query('UPDATE learning_sessions SET node_id = $2, activation_version = $3 WHERE id = $1', [sessionId, input.toNodeId, input.activationVersion]);
+  // Back on a node with an outcome left behind there: its comment opens the section (the oldest; the others wait their turn).
+  await startDeferredExerciseReturn(client, sessionId, now);
+  return changeId;
 }
 
 /** The exercise could not be administered (no suitable item and no generation): the held messages go to a normal turn. */

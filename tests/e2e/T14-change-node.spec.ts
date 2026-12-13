@@ -106,7 +106,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
     await expect(screen.getByText(prompt)).toBeVisible();
     await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
 
-    // The explicit choice: only «Non lo so» is recorded, the change completes and the suspended session is announced.
+    // The explicit choice: only «Non lo so» is recorded, and the chat moves to the new node (ONECHAT).
     await askToChange();
     await expect(leave).toBeVisible();
     await leave.getByRole('button', { name: 'Rispondo “Non lo so” e cambio nodo' }).click();
@@ -114,9 +114,9 @@ test('a node change meets an unanswered exercise: the window opens without recor
     const exercise = await client.getExercise(projectId, exerciseId);
     expect(exercise).toMatchObject({ answer: { kind: 'dont_know' } });
     expect(JSON.stringify(exercise)).not.toMatch(/perceivedDifficulty"\s*:\s*"(easy|right|hard)/);
-    await expect(page.getByText('Sessione su Join in pausa: la ritrovi dal suo nodo.').first()).toBeVisible();
-    const joins = (await client.getProject(projectId)).focus.sessions.find((session) => session.sessionId === activation.refs.sessionId);
-    expect(joins).toMatchObject({ status: 'suspended', nodeId: 'joins' });
+    await expect(page.getByText('Ora stai studiando «Subquery».').first()).toBeVisible();
+    const chat = (await client.getProject(projectId)).focus.sessions.find((session) => session.sessionId === activation.refs.sessionId);
+    expect(chat).toMatchObject({ status: 'active', nodeId: 'subquery', nodes: ['joins', 'subquery'] });
 
     // «Roadmap» leads from the study of the new node back to the project page.
     await screen.getByRole('button', { name: 'Roadmap', exact: true }).click();
@@ -142,7 +142,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
     await expect.poll(async () => (await client.getProject(projectId)).focus.activationVersion).toBe(version + 1);
     await expect(page.getByTestId(`activation-version-${projectId}`)).toHaveText(String(version + 1));
     await expect(activate).toBeEnabled();
-    await expect.soft(page.getByText('Sessione su Subquery in pausa: la ritrovi dal suo nodo.').first()).toBeVisible();
+    await expect.soft(page.getByText('Ora stai studiando «Join».').first()).toBeVisible();
     await activate.click();
     await expect.poll(() => sentIds.length).toBe(2);
     await expect(activate).toBeEnabled();
@@ -179,7 +179,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
     await askToChange();
     await expect(screen.getByRole('status').filter({ hasText: 'Il cambio non è stato confermato.' })).toBeVisible();
     await client.activateSession(projectId, await delayed.promise);
-    await expect(screen.getByRole('status').filter({ hasText: 'Sessione su Join in pausa: la ritrovi dal suo nodo.' })).toBeVisible();
+    await expect(page.getByText('Ora stai studiando «Subquery».').first()).toBeVisible();
     await expect(screen.getByRole('status').filter({ hasText: 'Il cambio non è stato confermato.' })).toHaveCount(0);
   } finally {
     
