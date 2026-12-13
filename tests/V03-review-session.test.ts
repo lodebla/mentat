@@ -241,6 +241,11 @@ describe('V03: one daily review plan for the learner and the review session it s
     first = await studied('Ripasso delle join', [['t1', 2], ['t2', 1]]);
     second = await studied('Ripasso bis', [['t1', 1]]);
     third = await studied('Ripasso ter', [['t2', 1]]);
+    // The plan counts only ready items: every pool slot (2 targets × levels 1 and 2 × 3) is admitted before the clock moves, or a slow
+    // worker leaves a project's only ready item the one just served and the plan leaves that target out.
+    await eventually(async () => (await database.pool.query<{ ready: number }>(
+      "SELECT count(*)::int AS ready FROM exercise_preparations WHERE project_id = ANY($1::uuid[]) AND unlock_ordinal IS NOT NULL AND status = 'admitted'",
+      [[first.projectId, second.projectId, third.projectId]])).rows[0]!.ready, (ready) => ready === 36, 'The pools were not ready.', 180_000);
     // Nothing is due yet: the plan is empty, within the budget, with the default of 10 minutes in UTC.
     const fresh = await planOf();
     expect(fresh).toMatchObject({ budgetSeconds: 600, timeZone: 'UTC', totalEstimatedSeconds: 0, projects: [] });
