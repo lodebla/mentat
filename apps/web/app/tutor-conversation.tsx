@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { draftKeys } from './draft-keys';
 import { EXERCISE_REQUEST_MESSAGE, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RephraseChoice, type SendTutorMessageRequest, type StartTutorRequest, type StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
@@ -74,15 +75,11 @@ export function chatExercise(snapshot: ProjectSnapshot, sessionId: string | null
     || (entry.sessionId === sessionId && (chat?.kind !== 'study' || (targetNodes.get(entry.targetId) ?? chat.nodeId) === chat.nodeId || (entry.administeredSeq ?? 0) > sectionStart));
 }
 
-/**
- * The draft kept under `key` (`mentat-tutor-draft:<session>:<node>`). A draft saved before ONECHAT, under `mentat-tutor-draft:<session>`,
- * moves once to the node the chat is on.
- */
-function readDraft(key: string): string {
+/** The draft of a chat on a node. A draft saved before ONECHAT, under the session's key, moves once to the node the chat is on. */
+function readDraft({ key, legacyKey }: { key: string; legacyKey: string }): string {
   try {
     const draft = window.sessionStorage.getItem(key);
     if (draft !== null) return draft;
-    const legacyKey = key.slice(0, key.lastIndexOf(':'));
     const legacy = window.sessionStorage.getItem(legacyKey);
     if (legacy === null) return '';
     window.sessionStorage.setItem(key, legacy);
@@ -105,8 +102,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // The message being written survives leaving the conversation (the map, a node, a reload): it is kept per session in this tab, and per
   // node of a chat (ONECHAT): a real change of node gets a fresh composer, as a new session did.
   const draftSession = away?.sessionId ?? snapshot.focus.activeSessionId ?? '';
-  const draftKey = `mentat-tutor-draft:${draftSession}:${snapshot.focus.sessions.find((session) => session.sessionId === draftSession)?.nodeId ?? ''}`;
-  const [text, setText] = useState(() => readDraft(draftKey));
+  const { key: draftKey, legacyKey: legacyDraftKey } = draftKeys(draftSession, snapshot.focus.sessions.find((session) => session.sessionId === draftSession)?.nodeId ?? '');
+  const [text, setText] = useState(() => readDraft({ key: draftKey, legacyKey: legacyDraftKey }));
   const textKey = useRef(draftKey);
   useEffect(() => {
     if (textKey.current !== draftKey) return;
@@ -116,10 +113,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   useEffect(() => {
     if (textKey.current === draftKey) return;
     textKey.current = draftKey;
-    setText(readDraft(draftKey));
+    setText(readDraft({ key: draftKey, legacyKey: legacyDraftKey }));
     setFiles([]);
     setReplyTo(null);
-  }, [draftKey]);
+  }, [draftKey, legacyDraftKey]);
   const composerText = useRef('');
   composerText.current = text;
   const [unsent, setUnsent] = useState<readonly UnsentMessage[]>([]);

@@ -291,7 +291,8 @@ export async function exerciseInFlight(client: Queryable, projectId: string, ses
 
 /**
  * ONECHAT: the section the chat is on was opened by a change of node and the learner has done nothing in it since (no message of theirs,
- * no outcome of an exercise of the chat): the Tutor may not move the chat again from there (no chain of moves without the learner).
+ * no outcome of an exercise of this section; the outcome of an exercise left on another node does not count): the Tutor may not move the
+ * chat again from there (no chain of moves without the learner).
  */
 export async function chatSectionIdle(client: Queryable, sessionId: string): Promise<boolean> {
   const result = await client.query<{ idle: boolean }>(
@@ -300,7 +301,7 @@ export async function chatSectionIdle(client: Queryable, sessionId: string): Pro
        AND NOT EXISTS (SELECT 1 FROM tutor_entries e WHERE e.session_id = $1 AND e.author = 'learner' AND e.seq > change.seq)
        AND NOT EXISTS (SELECT 1 FROM exercise_administrations a JOIN project_events ev ON ev.project_id = a.project_id
          AND ev.event_type = 'exercise_evaluation_completed' AND ev.data->>'exerciseId' = a.id::text
-         WHERE a.session_id = $1 AND ev.seq > change.seq) AS idle
+         WHERE a.session_id = $1 AND ev.seq > change.seq AND NOT ${exerciseLeftBehind('a')}) AS idle
      FROM change`, [sessionId]);
   return result.rows[0]?.idle ?? false;
 }

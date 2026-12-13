@@ -221,12 +221,13 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
     if (row.kind === 'outcome') return { kind: 'outcome', seq: Number(row.seq), at: iso(row.at), targetId: row.target_id, level: row.level, result: row.dont_know ? HISTORY_TOOL_TEXTS.dontKnow : OUTCOME_LABELS[row.outcome ?? ''] ?? row.outcome };
     const sent = attachments.get(row.id) ?? [];
     const sources = row.turn_id && row.author === 'tutor' ? reads.get(row.turn_id) ?? [] : [];
-    // ONECHAT: a message is of the node it was written on (a chat crosses nodes); the session's node for one written before.
+    // ONECHAT: a message is of the node it was written on (a chat crosses nodes); one stored without a node (a review turn before the
+    // migration) has no `nodeId`, the session's node stays on the envelope.
     const nodeId = row.node_id ?? found.node_id;
     const foreignReads = sources.flatMap((source) => { const kind = sourceKind(source); return kind ? [foreignSource(found.topic, nodeId, kind)] : []; });
     return {
       kind: 'message', seq: Number(row.seq), at: iso(row.at), entryId: row.id, author: row.author, text: row.text,
-      ...(nodeId ? { nodeId } : {}),
+      ...(row.node_id ? { nodeId: row.node_id } : {}),
       ...(row.action ? { action: row.action } : {}),
       ...(row.reply_to_entry_id ? { replyTo: row.reply_to_entry_id } : {}),
       ...(sent.length ? { attachments: own ? sent.map(placeholder) : sent.map(() => foreignAttachment(found.topic, nodeId)) } : {}),

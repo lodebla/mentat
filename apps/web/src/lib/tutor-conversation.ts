@@ -132,7 +132,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   const claim = await pool.query<TutorTurn>(
     `UPDATE tutor_turns t SET status = 'running' FROM learning_sessions s
      WHERE t.id = $1 AND t.status = 'accepted' AND s.id = t.session_id
-     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, COALESCE(t.node_id, $2) AS node_id, s.kind, t.exercise_id, t.trigger_key, t.confirmed_reads`, [turnId, PREPARATION_CONCEPT_ID],
+     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, COALESCE(t.node_id, s.node_id, $2) AS node_id, s.kind, t.exercise_id, t.trigger_key, t.confirmed_reads`, [turnId, PREPARATION_CONCEPT_ID],
   );
   const turn = claim.rows[0];
   if (!turn) return;

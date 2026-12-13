@@ -415,10 +415,13 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByText(/Servizi email assenti/)).toBeVisible();
     await expect(page.getByText(/reimpostarla dalla CLI dell’host/)).toBeVisible();
     await expect(page.getByRole('link', { name: 'Password dimenticata' })).toHaveCount(0);
-    await page.getByLabel('Email').fill('browser@example.test');
-    await page.getByLabel('Password').fill('a-browser-test-password');
-    await page.getByTestId('login-submit').click();
-    await page.waitForURL('/', { timeout: 10_000 });
+    // A submit the page drops while it is still settling after the logout (no POST reaches the server) is sent again.
+    await expect(async () => {
+      await page.getByLabel('Email').fill('browser@example.test');
+      await page.getByLabel('Password').fill('a-browser-test-password');
+      await page.getByTestId('login-submit').click();
+      await page.waitForURL('/', { timeout: 5_000 });
+    }).toPass({ timeout: 30_000 });
     await expect(page.getByRole('link', { name: 'Amministrazione' })).toBeVisible();
     // The links live in the sidebar: reached by keyboard, whatever precedes them in the shell.
     await tabTo(page, 'telemetry-link');

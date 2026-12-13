@@ -376,9 +376,14 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     await tutorTurnDone(client, id);
     const returnTurns = async () => (await database.pool.query('SELECT status FROM tutor_turns WHERE exercise_id = $1', [exerciseId])).rows;
     expect(await returnTurns()).toEqual([]);
+    // The evaluation of the exercise left on «basi» is no activity of the learner in the section of «subquery»: from its opening the
+    // Tutor may not move the chat (refused, the chat stays).
+    tutorScript.push({ ...openNode('basi', 'Torniamo subito alle basi.'), when: '' }, { ...explain('subquery', 'Partiamo dalle subquery.'), when: '' });
+    await openSection(id, sessionId);
+    expect((await client.getProject(id)).focus.sessions.find((session) => session.sessionId === sessionId)).toMatchObject({ nodeId: 'subquery', nodes: ['basi', 'subquery'] });
+    expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('Torniamo subito alle basi.');
     // The Tutor brings the chat back to «basi» after a learner message: the move is committed at the new version, then the outcome left
     // there is commented by a return turn that completes.
-    await openSection(id, sessionId);
     await say(id, sessionId, 'Torniamo a WHERE?', [openNode('basi', 'Torniamo alle basi.')]);
     await expect.poll(returnTurns, { timeout: 60_000 }).toEqual([{ status: 'completed' }]);
     expect((await client.getProject(id)).focus.sessions.find((session) => session.sessionId === sessionId)).toMatchObject({ nodeId: 'basi', nodes: ['basi', 'subquery', 'basi'] });
