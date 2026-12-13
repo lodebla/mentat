@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { PROVIDER_ROLE_NAMES, type ProjectSnapshot } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
-import { stoppingPreparation } from './preparation-stop';
 
 /** The worker's preparation failure codes, said in words. A held item carries a written explanation, shown as written; a failed one
  * with any other reason carries the provider's own error text, which is replaced by what the learner can do. */
@@ -21,22 +20,30 @@ const FAILURE_TEXT: Readonly<Record<string, string>> = {
   target_under_review: 'Questo obiettivo è in revisione: per ora non si preparano altri esercizi.',
 };
 
+type Preparation = NonNullable<ProjectSnapshot['exercisePreparations']>[number];
+
+/**
+ * The preparation that stops a learner's request on a target at a level, as the server decides it (`snapshot.preparationStops`): the panels
+ * say «Verifica non disponibile» with «Prepara un nuovo esercizio» only then. Absent: a request starts or joins a preparation.
+ */
+export function preparationStop(snapshot: ProjectSnapshot, targetId: string, level: 1 | 2 | 3): Preparation | undefined {
+  const stop = snapshot.preparationStops?.find((entry) => entry.targetId === targetId && entry.level === level);
+  return stop && snapshot.exercisePreparations?.find((entry) => entry.workId === stop.workId);
+}
+
 export function ExercisePreparationStatus({ snapshot, targetId, level, client, onReload }: {
   snapshot: ProjectSnapshot; targetId: string; level: 1 | 2 | 3; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const stop = preparationStop(snapshot, targetId, level);
   // Study readiness: a pretest probe is prepared for the pretest only.
-  const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => !entry.purpose && entry.targetId === targetId && entry.level === level);
-  const latest = stoppingPreparation(preparations);
-  if (!latest) return null;
-  const pending = preparations.some((entry) => entry.status === 'pending');
-  const unavailable = !pending && (latest.status === 'failed' || latest.status === 'hold');
-  if (!pending && !unavailable) return null;
-  return <div className="exercise-preparation" data-state={pending ? 'pending' : 'unavailable'} aria-label={`Preparazione esercizio livello ${level}`}>
-    <p role="status">{pending ? 'Preparazione della verifica in corso. Puoi continuare con la chat.' : 'Verifica non disponibile. Puoi continuare con la chat.'}</p>
-    {unavailable && <><p className="exercise-preparation-failure">{!latest.failure ? 'L’esercizio è rimasto fuori dal pool dopo la validazione.'
-      : FAILURE_TEXT[latest.failure] ?? (latest.status === 'hold' ? latest.failure : 'Il servizio del modello non ha completato la risposta. Di solito è un problema temporaneo: prepara un nuovo esercizio.')}</p><button type="button" className="small" data-testid={`exercise-prepare-${snapshot.projectId}-${targetId}-${level}`} disabled={busy} aria-busy={busy} onClick={() => {
+  const pending = !stop && (snapshot.exercisePreparations ?? []).some((entry) => !entry.purpose && entry.targetId === targetId && entry.level === level && entry.status === 'pending');
+  if (!stop && !pending) return null;
+  return <div className="exercise-preparation" data-state={stop ? 'unavailable' : 'pending'} aria-label={`Preparazione esercizio livello ${level}`}>
+    <p role="status">{stop ? 'Verifica non disponibile. Puoi continuare con la chat.' : 'Preparazione della verifica in corso. Puoi continuare con la chat.'}</p>
+    {stop && <><p className="exercise-preparation-failure">{!stop.failure ? 'L’esercizio è rimasto fuori dal pool dopo la validazione.'
+      : FAILURE_TEXT[stop.failure] ?? (stop.status === 'hold' ? stop.failure : 'Il servizio del modello non ha completato la risposta. Di solito è un problema temporaneo: prepara un nuovo esercizio.')}</p><button type="button" className="small" data-testid={`exercise-prepare-${snapshot.projectId}-${targetId}-${level}`} disabled={busy} aria-busy={busy} onClick={() => {
       setBusy(true); setMessage('');
       void client.prepareExercise(snapshot.projectId, { commandId: newCommandId(), targetId, level })
         .then(() => client.getProject(snapshot.projectId)).then(onReload)

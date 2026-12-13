@@ -346,7 +346,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if ('knowledgeTarget' in args) {
         const targets = roadmap?.targets.filter((target) => target.conceptId === turn.node_id) ?? [];
         if (!targets.some((target) => target.id === args.knowledgeTarget)) return unknownTargetRefusal(args.knowledgeTarget, targets.map((target) => target.id));
+        const learnerCommand = await learnerCommandOfTurn(pool, turn.project_id, turnId);
         const availability = await probeExerciseAdministration(pool, { accountId: turn.account_id, projectId: turn.project_id, targetId: args.knowledgeTarget, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: await learnerNow(runtime, turn.account_id),
+          ...(learnerCommand === null ? { unattended: true as const } : {}),
           ...('learnerRequest' in args && args.learnerRequest ? { learnerRequest: args.learnerRequest } : {}), ...(args.alreadyKnown ? { alreadyKnown: args.alreadyKnown } : {}) });
         if (!availability.available) return EXERCISE_REFUSALS[availability.reason] ?? EXERCISE_REFUSALS.verification_unavailable!;
       }
@@ -528,6 +530,17 @@ async function nextStep(client: PoolClient, turn: TutorTurn, reason: NextStep['r
   return { reason, proposal: nodes.length > 0 ? { kind: 'recommended_nodes', nodes } : { kind: 'optional_recap' } };
 }
 
+/**
+ * The learner's command that caused a Tutor turn: the message that started it, or a message it answers that was queued meanwhile. A turn
+ * started by an outcome or a failure answers none: an exercise it asks for has no learner cause (`unattended`).
+ */
+async function learnerCommandOfTurn(db: Pool | PoolClient, projectId: string, turnId: string): Promise<string | null> {
+  const source = await db.query<{ command_id: string }>(
+    `SELECT command_id FROM commands WHERE project_id=$1 AND
+     (receipt->>'workId'=$2 OR receipt->'refs'->>'entryId' IN (SELECT id::text FROM tutor_entries WHERE turn_id=$2::uuid AND author='learner')) ORDER BY seq LIMIT 1`, [projectId, turnId]);
+  return source.rows[0]?.command_id ?? null;
+}
+
 async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction): Promise<'completed' | 'superseded' | 'held'> {
   const pool = runtime.database.pool;
   // The learner plan can insert proposals referencing this project. Refresh it before holding any project lock.
@@ -597,13 +610,10 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       // The turn that the queue drain created is anchored to this very event: its stream is confirmed from here on.
       await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now, refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, ...(entryId ? { entryId } : {}), ...(nextTurnId ? { nextTurnId } : {}) }, data: await readConversation(client, turn.project_id) });
       if (action.action === 'exercise') {
-        const source = await client.query<{ command_id: string }>(
-          `SELECT command_id FROM commands WHERE project_id=$1 AND
-           (receipt->>'workId'=$2 OR receipt->'refs'->>'entryId' IN (SELECT id::text FROM tutor_entries WHERE turn_id=$2::uuid AND author='learner')) ORDER BY seq LIMIT 1`, [turn.project_id, turnId]);
         // A turn started by an outcome or a failure has no learner command of its own: nothing caused the administration but the Tutor.
-        const causedBy = source.rows[0]?.command_id ?? null;
+        const causedBy = await learnerCommandOfTurn(client, turn.project_id, turnId);
         const commandId = causedBy ?? randomUUID();
-        const input = { accountId: turn.account_id, projectId: turn.project_id, commandId, causedBy,
+        const input = { accountId: turn.account_id, projectId: turn.project_id, commandId, causedBy, ...(causedBy === null ? { unattended: true as const } : {}),
           targetId: action.args.knowledgeTarget, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: learnerTime,
           // The words of a request an erase took away are gone: the placeholder that replaced them is not a quote, whatever a message says.
           ...(action.args.learnerRequest && !(action.args.learnerRequest as { erased?: boolean }).erased ? { learnerRequest: action.args.learnerRequest } : {}),

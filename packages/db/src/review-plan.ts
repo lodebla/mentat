@@ -743,7 +743,7 @@ async function requestReentryPreparations(pool: Pool, accountId: string, now: Da
       const workId = target && !underReview
         ? await requestExercisePreparation(client, {
           accountId, projectId: sample.project_id, commandId, now, target: { id: target.id, revision: target.revision, statement: target.statement },
-          level: sample.level, roadmapVersion: Number(roadmap.rows[0]!.version), priority: 'interactive',
+          level: sample.level, roadmapVersion: Number(roadmap.rows[0]!.version), priority: 'interactive', unattended: true,
         })
         : null;
       // Only work this request created is linked to the return: a preparation the learner already started (and promoted here) keeps

@@ -970,11 +970,17 @@ export const ExercisePreparationViewSchema = Type.Object({
   retirement: Type.Optional(ExerciseItemRetirementViewSchema),
   /** Present when this preparation is a pretest probe: only the pretest serves it, and no study readiness counts it. */
   purpose: Type.Optional(Type.Literal('pretest_probe')),
-  /**
-   * Present when automatic work started this preparation and no learner's request took it over (a pool refill, a missing band, the attempt
-   * after an outcome): its failure or hold never stops a learner's request, which starts a preparation of its own.
-   */
-  automatic: Type.Optional(Type.Literal(true)),
+}, { additionalProperties: false });
+/**
+ * A learner's study request (the panel's «Inizia», a test-out at the required level) that the server refuses on this target × revision ×
+ * level: the last preparation of it, which a learner's request started, ended in `hold` or failed (`workId`). Only «Prepara un nuovo
+ * esercizio» or a new outcome lifts it. Automatic work that failed or was held never stops a learner's request.
+ */
+export const PreparationStopViewSchema = Type.Object({
+  targetId: Type.String({ minLength: 1 }),
+  targetRevision: Type.String({ minLength: 1 }),
+  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
+  workId: UuidSchema,
 }, { additionalProperties: false });
 export const ExercisePreparationRequestedSchema = Type.Object({
   workId: UuidSchema,
@@ -1836,6 +1842,8 @@ export const ProjectSnapshotSchema = Type.Object(
     exercisePreparations: Type.Optional(Type.Array(ExercisePreparationViewSchema)),
     /** LADDER: by target of the approved roadmap, the level its next study exercise is asked at; the code chooses it, never the caller. */
     studyLevels: Type.Optional(Type.Record(Type.String(), Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]))),
+    /** The stops of a learner's request, per target of the approved roadmap at its study level and its required level; the panels read them. */
+    preparationStops: Type.Optional(Type.Array(PreparationStopViewSchema)),
     /** TAUGHT: the targets of the approved roadmap a study exercise may start on without the learner's «Lo so già» (explained, passed, verified in the pretest). */
     coveredTargets: Type.Optional(Type.Array(Type.String())),
     /** E18: «target da rivedere» — no automatic replacement is queued for these until a roadmap patch gives the target a new revision. */

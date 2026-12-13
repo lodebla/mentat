@@ -18,6 +18,12 @@ export interface PreparationInput {
    * worth one automatic attempt: a last failed or held preparation does not stop it. No other request passes over one.
    */
   afterOutcome?: true;
+  /**
+   * The request has no learner cause: the Tutor's turn that asked for it answers no learner's message (its return after an outcome).
+   * Absent: a learner's request (the panel, «Lo so già», a test-out, a Tutor turn answering the learner), which automatic work that
+   * failed or was held does not stop.
+   */
+  unattended?: true;
 }
 
 /** E18: the target × revision × level is «target da rivedere»: no automatic preparation is started or admitted for it. */
@@ -29,43 +35,87 @@ export async function isTargetUnderReview(client: Pool | PoolClient, key: { proj
 /** A combination of the pool; `probe` tells a pretest probe of a run from an ordinary item (absent: ordinary). */
 interface PreparationKey { projectId: string; targetId: string; targetRevision: string; level: number; probe?: { runId: string } }
 
-/**
- * SQL (over the preparation alias): automatic study work, which no learner's request started or took over (a pool refill, a missing band,
- * the attempt after an outcome). A request takes a pending one over as interactive; a replacement is the one a retirement asked for.
- */
-export const automaticPreparation = (alias: string) => `(${alias}.purpose = 'study' AND ${alias}.priority = 'background' AND ${alias}.replaces_item_id IS NULL)`;
+/** The last preparation of a key; `automatic`: study work that no request started or took over (a pool refill, a missing band, the attempt after an outcome). */
+interface LastPreparation { work_id: string; status: string; automatic: boolean }
 
 /**
- * The last preparation of a combination of the same purpose, by the order the requests use: a pending one first, then the most recent.
- * For a probe, a finished preparation of an earlier run does not count. `withoutPendingReplacements` leaves out the pending replacements,
- * which the worker refuses on a key under review whatever their priority (E18). For an interactive request only what a learner's request
- * started counts once it ended (not the pool's items, and no automatic work that failed or was held: that never stops a learner).
+ * The last preparation of each key (same project and purpose), by the order the requests use: a pending one first, then the most recent.
+ * For a probe, a finished preparation of an earlier run does not count. `band`: only the preparations of that band (or of none).
+ * `requestsOnly`: the finished pool preparations do not count. `reviewAware`: on a key under review (E18) a pending replacement does not
+ * count, as the worker refuses it whatever its priority.
  */
-async function lastPreparation(client: Pool | PoolClient, key: PreparationKey, band: string | null, interactive: boolean, withoutPendingReplacements = false): Promise<{ rows: { work_id: string; status: string }[] }> {
-  return client.query<{ work_id: string; status: string }>(`SELECT p.work_id, p.status FROM exercise_preparations p JOIN work_items w ON w.id=p.work_id WHERE p.project_id=$1 AND p.target_id=$2 AND p.target_revision=$3 AND p.level=$4 AND ($5::text IS NULL OR p.difficulty_band=$5 OR p.difficulty_band IS NULL) AND (NOT $6::boolean OR p.status='pending' OR ((p.unlock_ordinal IS NULL OR p.replaces_item_id IS NOT NULL) AND NOT (p.status IN ('hold', 'failed') AND ${automaticPreparation('p')}))) AND (NOT $7::boolean OR p.replaces_item_id IS NULL OR p.status<>'pending') AND p.purpose=$8 AND ($9::text IS NULL OR p.status='pending' OR p.administration_request->>'assessmentRunId' = $9) ORDER BY (p.status='pending') DESC, w.accepted_seq DESC, w.accepted_at DESC LIMIT 1`, [key.projectId, key.targetId, key.targetRevision, key.level, band, interactive, withoutPendingReplacements, key.probe ? 'pretest_probe' : 'study', key.probe?.runId ?? null]);
+async function lastPreparations(client: Pool | PoolClient, projectId: string, keys: readonly Omit<PreparationKey, 'projectId' | 'probe'>[],
+  scope: { band?: ExerciseDifficultyBand | null; requestsOnly?: boolean; reviewAware?: boolean; probe?: { runId: string } | undefined }): Promise<(LastPreparation | undefined)[]> {
+  const rows = await client.query<{ work_id: string | null; status: string; automatic: boolean }>(
+    `SELECT last.work_id, last.status, last.automatic FROM unnest($2::text[], $3::text[], $4::int[]) WITH ORDINALITY AS k(target_id, target_revision, level, ord)
+     LEFT JOIN LATERAL (SELECT p.work_id, p.status, (p.purpose = 'study' AND p.priority = 'background' AND p.replaces_item_id IS NULL) AS automatic
+       FROM exercise_preparations p JOIN work_items w ON w.id = p.work_id
+       WHERE p.project_id = $1 AND p.target_id = k.target_id AND p.target_revision = k.target_revision AND p.level = k.level
+         AND ($5::text IS NULL OR p.difficulty_band = $5 OR p.difficulty_band IS NULL)
+         AND (NOT $6::boolean OR p.status = 'pending' OR p.unlock_ordinal IS NULL OR p.replaces_item_id IS NOT NULL)
+         AND (NOT $7::boolean OR p.replaces_item_id IS NULL OR p.status <> 'pending'
+           OR NOT EXISTS (SELECT 1 FROM target_reviews r WHERE r.project_id = p.project_id AND r.target_id = p.target_id AND r.target_revision = p.target_revision AND r.level = p.level))
+         AND p.purpose = $8 AND ($9::text IS NULL OR p.status = 'pending' OR p.administration_request->>'assessmentRunId' = $9)
+       ORDER BY (p.status = 'pending') DESC, w.accepted_seq DESC, w.accepted_at DESC LIMIT 1) last ON true
+     ORDER BY k.ord`,
+    [projectId, keys.map((key) => key.targetId), keys.map((key) => key.targetRevision), keys.map((key) => key.level), scope.band ?? null,
+      scope.requestsOnly === true, scope.reviewAware === true, scope.probe ? 'pretest_probe' : 'study', scope.probe?.runId ?? null]);
+  return rows.rows.map((row) => row.work_id === null ? undefined : { work_id: row.work_id, status: row.status, automatic: row.automatic });
 }
 
 /**
- * The preparations a request cannot queue: the last one ended in `hold` or failed (only the learner's explicit action repeats it). For a
- * learner's (interactive) request only a preparation that a learner's request started stops it; automatic work that failed never does. On
- * a key under review (E18) no background preparation starts for any band: the selection must say so, not declare one queued. An
- * interactive request decides as `requestExercisePreparation`: on a key under review a pending replacement does not count.
+ * The preparation an interactive request decides on, per key. With a learner cause, the last preparation of the key, pool included; without
+ * one (the Tutor's return after an outcome) and for a pretest probe, the last request, as before automatic work stopped counting: the
+ * finished pool preparations are left out. On a key under review a pending replacement does not count (E18).
  */
-export async function blockedPreparations(client: Pool | PoolClient, key: PreparationKey): Promise<{ interactive: boolean; bands: ExerciseDifficultyBand[] }> {
-  const blocked = (rows: { status: string }[]) => rows[0] !== undefined && (rows[0].status === 'hold' || rows[0].status === 'failed');
+function lastForInteractive(client: Pool | PoolClient, projectId: string, keys: readonly Omit<PreparationKey, 'projectId' | 'probe'>[], learnerCause: boolean, probe?: { runId: string }) {
+  return lastPreparations(client, projectId, keys, { requestsOnly: !learnerCause || probe !== undefined, reviewAware: true, probe });
+}
+
+/**
+ * The one rule of the stop: the last preparation ended in `hold` or failed. Only the learner's explicit action repeats it («Prepara un
+ * nuovo esercizio»), or a new outcome once (D28). Automatic work that failed or was held never stops a request with a learner cause, which
+ * starts one interactive preparation of its own; it still stops automatic requests and the Tutor's return, so it never repeats by itself.
+ */
+function stops(last: LastPreparation | undefined, learnerCause: boolean): boolean {
+  return last !== undefined && (last.status === 'hold' || last.status === 'failed') && !(learnerCause && last.automatic);
+}
+
+/**
+ * The preparations a request cannot queue: background work of a band whose last preparation stopped; an interactive request (`learnerCause`
+ * as `requestExercisePreparation` decides it) stopped by `stops`. On a key under review (E18) no background preparation starts for any band:
+ * the selection must say so, not declare one queued.
+ */
+export async function blockedPreparations(client: Pool | PoolClient, key: PreparationKey, learnerCause: boolean): Promise<{ interactive: boolean; bands: ExerciseDifficultyBand[] }> {
   const bands: ExerciseDifficultyBand[] = [];
   const underReview = await isTargetUnderReview(client, key);
-  for (const band of ['easy', 'intermediate', 'hard'] as const) if (underReview || blocked((await lastPreparation(client, key, band, false)).rows)) bands.push(band);
-  return { interactive: blocked((await lastPreparation(client, key, null, true, underReview)).rows), bands };
+  for (const band of ['easy', 'intermediate', 'hard'] as const) if (underReview || stops((await lastPreparations(client, key.projectId, [key], { band, probe: key.probe }))[0], false)) bands.push(band);
+  return { interactive: stops((await lastForInteractive(client, key.projectId, [key], learnerCause, key.probe))[0], learnerCause), bands };
 }
 
 /**
  * D28: whether the last study preparation of a target × revision × level (a pending one first, then the most recent, pool preparations
- * included, as «Mettiti alla prova» reads it) ended in `hold` or failed: the state an outcome retries once.
+ * included) ended in `hold` or failed: the state an outcome retries once.
  */
 export async function lastPreparationStopped(client: Pool | PoolClient, key: PreparationKey): Promise<boolean> {
-  const last = (await lastPreparation(client, key, null, false)).rows[0];
-  return last?.status === 'hold' || last?.status === 'failed';
+  return stops((await lastPreparations(client, key.projectId, [key], { probe: key.probe }))[0], false);
+}
+
+/** A study request of the learner stopped on a target × revision × level, and the preparation that stops it (`stops`). */
+export interface PreparationStop { targetId: string; targetRevision: string; level: 1 | 2 | 3; workId: string }
+
+/**
+ * The stops of a learner's study request on every target of the approved roadmap, at the level its next study exercise is asked at
+ * (`studyLevels`) and at its required level (a test-out): what `administerExercise` decides, published in the snapshot for the panels.
+ */
+export async function readPreparationStops(client: Pool | PoolClient, projectId: string, studyLevels: Readonly<Record<string, 1 | 2 | 3>>): Promise<PreparationStop[]> {
+  const roadmap = await client.query<{ proposal: { targets: { id: string; revision: string; requiredLevel: 1 | 2 | 3 }[] } }>(
+    `SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId]);
+  const keys = (roadmap.rows[0]?.proposal.targets ?? []).flatMap((target) => [...new Set([studyLevels[target.id] ?? target.requiredLevel, target.requiredLevel])]
+    .map((level) => ({ targetId: target.id, targetRevision: target.revision, level })));
+  if (keys.length === 0) return [];
+  const last = await lastForInteractive(client, projectId, keys, true);
+  return keys.flatMap((key, index) => stops(last[index], true) ? [{ ...key, workId: last[index]!.work_id }] : []);
 }
 
 /** Caller holds the project lock. Failed automatic work is never silently retried: only a new outcome gets one attempt (`afterOutcome`). */
@@ -77,16 +127,17 @@ export async function requestExercisePreparation(client: PoolClient, input: Prep
     const existing = await client.query('SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND target_id=$2 AND target_revision=$3 AND level=$4 AND unlock_ordinal=$5', [input.projectId, input.target.id, input.target.revision, input.level, input.unlockOrdinal]);
     if (existing.rowCount) return null;
   } else {
-    // Only a failed or held preparation that a learner's request started (an interactive request, or the replacement a retirement asked
-    // for) stops the next interactive request; automatic work that failed or was held (a pool refill, a missing band, the attempt after an
-    // outcome) never does, and is never repeated on its own: a background request still stops at it. A failed replacement is a request
-    // even when it took the pool slot of the retired item: only «Riprova generazione» repeats it.
+    // An interactive request decides with `lastForInteractive` and `stops`: automatic work that failed or was held does not stop a
+    // learner's request, which starts one interactive preparation; the Tutor's return after an outcome still stops at it. A failed
+    // replacement is a request even when it took the pool slot of the retired item: only «Riprova generazione» repeats it. A background
+    // request stops at the last preparation of its band, whatever started it.
     // On a key under review the worker refuses a pending replacement whatever its priority (E18): a waiting learner does not join it, the
     // request gets (or reuses) a preparation of its own, and a dry run answers the same way.
-    const key = { projectId: input.projectId, targetId: input.target.id, targetRevision: input.target.revision, level: input.level, ...(input.probe ? { probe: input.probe } : {}) };
+    const key = { targetId: input.target.id, targetRevision: input.target.revision, level: input.level };
     const interactive = input.priority === 'interactive';
-    const existing = await lastPreparation(client, key, interactive ? null : input.difficultyBand ?? null, interactive, interactive && await isTargetUnderReview(client, key));
-    const last = existing.rows[0];
+    const learnerCause = interactive && !input.unattended;
+    const [last] = interactive ? await lastForInteractive(client, input.projectId, [key], learnerCause, input.probe)
+      : await lastPreparations(client, input.projectId, [key], { band: input.difficultyBand ?? null, probe: input.probe });
     if (last?.status === 'pending') {
       if (input.priority === 'interactive' && !input.dryRun) {
         await client.query("UPDATE exercise_preparations SET priority='interactive' WHERE work_id=$1", [last.work_id]);
@@ -96,7 +147,7 @@ export async function requestExercisePreparation(client: PoolClient, input: Prep
       }
       return last.work_id;
     }
-    if ((last?.status === 'hold' || last?.status === 'failed') && !input.afterOutcome) return null;
+    if (stops(last, learnerCause) && !input.afterOutcome) return null;
   }
   if (input.dryRun) return 'dry-run';
   const workId = randomUUID();

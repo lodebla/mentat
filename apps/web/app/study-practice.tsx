@@ -3,8 +3,7 @@
 import { useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
-import { ExercisePreparationStatus } from './exercise-preparation-status';
-import { stoppingPreparation } from './preparation-stop';
+import { ExercisePreparationStatus, preparationStop } from './exercise-preparation-status';
 import { Badge } from './ui';
 import { Icon } from './icons';
 
@@ -45,9 +44,9 @@ export function practiceTargets(snapshot: ProjectSnapshot, conceptId: string | u
     // A pretest probe is prepared for the pretest only: it neither readies nor holds a study exercise.
     const preparations = (snapshot.exercisePreparations ?? []).filter((entry) => !entry.purpose && entry.targetId === target.id && entry.targetRevision === target.revision && entry.level === level);
     const ready = preparations.find((entry) => entry.status === 'admitted' && entry.itemId !== null && !entry.retirement && !seen.has(entry.itemId));
-    const latest = stoppingPreparation(preparations);
-    const state = ready ? 'ready' : preparations.some((entry) => entry.status === 'pending') ? 'preparing'
-      : latest && (latest.status === 'failed' || latest.status === 'hold') ? 'unavailable' : 'none';
+    // The server's stop of a learner's request (`preparationStops`) decides «unavailable»; the panel does not read one of its own.
+    const state = ready ? 'ready' : preparationStop(snapshot, target.id, level) ? 'unavailable'
+      : preparations.some((entry) => entry.status === 'pending') ? 'preparing' : 'none';
     const lastOutcome = outcomes.get(target.id)?.outcome;
     return { targetId: target.id, statement: target.statement, level, state, covered: snapshot.coveredTargets?.includes(target.id) ?? false, ...(lastOutcome ? { lastOutcome } : {}) };
   });

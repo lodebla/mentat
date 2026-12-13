@@ -43,6 +43,12 @@ interface AdministrationInput {
    * request against the learner's messages since the last exercise.
    */
   alreadyKnown?: true | { quote: string };
+  /**
+   * No learner caused this request: the Tutor's `exercise` in a turn that answers no learner's message (its return after an outcome).
+   * Automatic work that failed or was held stops it, as it stops automatic requests; absent, it stops only what a learner's request started
+   * (`requestExercisePreparation`).
+   */
+  unattended?: true;
 }
 
 /** The project's last exercise, as the selection reads it: Exercises never administers its item twice in a row. */
@@ -179,7 +185,7 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     const pretest = input.assessmentRunId !== undefined && !input.testOut;
     const probe = pretest ? { runId: input.assessmentRunId! } : undefined;
     const targetNeedsEvidence = !progress || progress.progress !== 'learned' || progress.needsVerification || reviewDue;
-    const blocked = await blockedPreparations(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level, ...(probe ? { probe } : {}) });
+    const blocked = await blockedPreparations(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level, ...(probe ? { probe } : {}) }, !input.unattended);
     const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.review ? 'review' : input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
       ...(input.review ? { maxDurationSeconds: input.review.maxDurationSeconds } : {}), ...(pretest ? { pretest } : {}),
       items: poolItems.rows.map(({ final_item, retired, probe }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version), ...(probe ? { probe } : {}) })), evidence, validityEvents, learnerMessages, learnerRequest: input.learnerRequest ?? null,
@@ -195,8 +201,8 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
  * only adds an item to the pool: it is background work (the pool's slot, the stop of a target under review at request and at admission,
  * E18), which a learner asking for that exercise takes over as interactive; an administration conflict of the moment (a review session
  * running) does not concern it. Automatic work that failed is not retried on its own, so a failure of this attempt asks nothing more until
- * the next outcome; it never stops a learner's request either, which starts one interactive preparation of its own. Caller holds the
- * project lock (the evaluation's commit). Returns the new preparation, if any.
+ * the next outcome (the Tutor's return after it stops there too); it never stops a learner's request, which starts one interactive
+ * preparation of its own. Caller holds the project lock (the evaluation's commit). Returns the new preparation, if any.
  */
 export async function requestPreparationAfterOutcome(client: PoolClient, input: { accountId: string; projectId: string; targetId: string; now: Date }): Promise<string | null> {
   // Most outcomes meet no stopped preparation of their target: the selection is not run for them.
