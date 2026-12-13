@@ -38,7 +38,7 @@ interface PreparationKey { projectId: string; targetId: string; targetRevision: 
 /**
  * The last preparation of a key; `automatic`: study work that no learner's request created or took over (a pool slot, a missing band, the
  * attempt after an outcome, a review re-entry, also when a request without a learner cause promoted it). Recorded on the row, never read
- * from the queue priority (migration `0134_FLAKY`).
+ * from the queue priority (migration `0135_FLAKY`).
  */
 interface LastPreparation { work_id: string; status: string; automatic: boolean }
 
