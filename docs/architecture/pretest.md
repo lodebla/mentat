@@ -5,7 +5,7 @@ knowledge:
   - intent
   - decision
   - observed
-verified_against_commit: 2c4223b
+verified_against_commit: c9fc00a
 sources:
   - ".scratch/mentat-roadmap/issues/03-formalizzare-frontiera-e-classificazioni-del-pretest.md | 7abbae6c1c8b9fe4483ea36b142221ceaa0ea498 | lines 11-23"
   - ".scratch/mentat-roadmap/spec.md | cea6cfcc24a7193d68484cb56a2fd9b8c405b2b8 | lines 213-236"

@@ -1,4 +1,4 @@
-{"commit":"7ead96398cd9d2835635edb8c92ee8035183300d","subject":"V14: fix migration refs, robust episodes test, lint","date":"2026-11-27","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
+{"commit":"e8f948403a00646ae46a37dce1995199af2ae5b0","subject":"V14: fix migration refs, robust episodes test, lint","date":"2026-11-27","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
  "data":{
   "7633228456715eca":{"version":1,"planDay":"2026-01-02","calculatedAt":"2026-01-02T03:04:05.000Z","budgetSeconds":0,"timeZone":"corpus","trigger":"policy_migration","reentryEventId":"0190f3a2-7b1c-7d4e-8f00-00000000000c","estimatedSeconds":0,"items":[{"targetId":"corpus","targetRevision":"corpus","conceptId":"corpus","level":3,"reason":"due","estimatedDurationSeconds":0}]},
   "4acaabba9e38a199":{"policyVersion":"corpus","previousPolicyVersion":"corpus"}

@@ -1,4 +1,4 @@
-{"commit":"58edcc25c00b8fcf8551baad6c53a66bb4d38319","subject":"V09: queue keeps the residuals (plan only), docs","date":"2026-11-24","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
+{"commit":"7cc640f1774663bafbf6f19a4d1d7b6c51e50393","subject":"V09: queue keeps the residuals (plan only), docs","date":"2026-11-24","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
  "data":{
   "c24ce55e5c60e58e":{"version":1,"planDay":"2026-01-02","calculatedAt":"2026-01-02T03:04:05.000Z","budgetSeconds":0,"timeZone":"corpus","trigger":"reentry_distribution","reentryEventId":"0190f3a2-7b1c-7d4e-8f00-00000000000c","estimatedSeconds":0,"items":[{"targetId":"corpus","targetRevision":"corpus","conceptId":"corpus","level":3,"reason":"due","estimatedDurationSeconds":0}]},
   "29a5d766e2c35532":{"eventId":"0190f3a2-7b1c-7d4e-8f00-000000000009","reentryEventId":"0190f3a2-7b1c-7d4e-8f00-00000000000a","horizonDays":1,"days":[{"planDay":"2026-01-02","targetIds":["corpus"],"estimatedSeconds":0}],"deferredTargetIds":["corpus"]},

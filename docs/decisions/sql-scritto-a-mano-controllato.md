@@ -5,7 +5,7 @@ knowledge:
   - decision
   - intent
   - observed
-verified_against_commit: 59ea3ced
+verified_against_commit: a3412914
 sources:
   - "package.json | b95ae3069810fc915da9a1fa508185fd57092e9c | lines 13"
   - ".github/workflows/ci.yml | 709c5cd9466e679c7e2b85e43c1036f91cac1fad | lines 48"
@@ -62,7 +62,7 @@ Un secondo modello, di un altro fornitore, ha giudicato le due varianti in modo 
 
 ## Conseguenze
 
-- Alla chiusura della decisione (commit `ad365b17`, numeri riportati dall'esecuzione del comando) il controllo copre l'SQL di 2.141 chiamate. Altre 13 sono istruzioni di servizio (`ALTER`, `TRUNCATE` e simili), che Postgres verifica solo quando le esegue, e 48 non sono controllate: quasi tutte hanno un SQL non dimostrabile dal codice, una contiene più istruzioni in un solo testo. L'elenco contiene 84 chiamate: queste 61, più 23 di cui è controllato l'SQL ma non i parametri.
+- Alla chiusura della decisione (commit `eaeb3394`, numeri riportati dall'esecuzione del comando) il controllo copre l'SQL di 2.141 chiamate. Altre 13 sono istruzioni di servizio (`ALTER`, `TRUNCATE` e simili), che Postgres verifica solo quando le esegue, e 48 non sono controllate: quasi tutte hanno un SQL non dimostrabile dal codice, una contiene più istruzioni in un solo testo. L'elenco contiene 84 chiamate: queste 61, più 23 di cui è controllato l'SQL ma non i parametri.
 - Il controllo ha trovato un difetto reale: `listEvaluationAttempts` dichiarava campi `partialText*` che la query non leggeva. È corretto.
 - Chi aggiunge una query non controllabile deve renderla controllabile oppure aggiornare l'elenco nella stessa modifica.
 - Non è una prova formale: i limiti noti sono elencati in [Sviluppo](../development.md#controllo-sql-pnpm-sqlcheck). Non controlla la logica di una query valida, né l'SQL dei test.

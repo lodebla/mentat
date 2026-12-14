@@ -1,4 +1,4 @@
-{"commit":"0be5a7a9301d51591db36ae14fe013ba532d2a6c","subject":"Merge fix/FIXI09: I09 review fixes (erase during summary, failed summaries, historical attempts, panel refresh, session titles)","date":"2026-11-22","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
+{"commit":"27696123c0a0d31371480bf5cf0efbc4839eaa79","subject":"Merge fix/FIXI09: I09 review fixes (erase during summary, failed summaries, historical attempts, panel refresh, session titles)","date":"2026-11-22","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
  "data":{
   "5cc44d48b6563013":{"sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000009"},
   "2e2d861d7e48ffce":{"sessionId":null},

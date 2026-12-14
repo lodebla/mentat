@@ -1,4 +1,4 @@
-{"commit":"424f984f18ba3611bb5c6931b47d98381fc66a5b","subject":"Merge ticket/V06: 06: Registrare lo studio effettivo e inviare promemoria email","date":"2026-11-23","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
+{"commit":"7f810ae8003f788e86258fc33435de4150198b37","subject":"Merge ticket/V06: 06: Registrare lo studio effettivo e inviare promemoria email","date":"2026-11-23","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
  "data":{
   "eb674c0b8c720b23":{"activityId":"0190f3a2-7b1c-7d4e-8f00-000000000009","kind":"exercise_answered","occurredAt":"2026-01-02T03:04:05.000Z","projectId":"0190f3a2-7b1c-7d4e-8f00-00000000000b","targetIds":["corpus"]},
   "23ce6a5a7d8c8f16":{"activityId":"0190f3a2-7b1c-7d4e-8f00-000000000009","kind":"exercise_clarification","occurredAt":"2026-01-02T03:04:05.000Z","projectId":"0190f3a2-7b1c-7d4e-8f00-00000000000b","targetIds":["corpus"]},

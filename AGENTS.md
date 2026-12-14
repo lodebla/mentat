@@ -47,3 +47,4 @@ pnpm -s test:e2e <nome del file spec>
 - Un lavoro sta sul ramo `node/<ID>`, nato da `integration/next`. Commit piccoli, messaggio `<ID>: …`.
 - Consegna: `integration/next` unita nel ramo, controlli verdi su quell'HEAD, albero pulito, e un rapporto con i comandi eseguiti e il loro codice di uscita.
 - Mai `git stash`. Mai push su `integration/next` o `main`.
+- Il repository non ha una licenza: tutti i diritti sono riservati. Non aggiungere file di licenza, intestazioni di licenza nei sorgenti o regole per i contributi senza una decisione dell'autore.

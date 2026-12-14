@@ -14,9 +14,9 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // the Tutor loop into a variable (packages/llm/src/tutor-agent.ts), which changes the order of the strings and not what the model reads.
 // B-TESTMODE recorded the Reviewer hash again: `reviewerPromptVersion` (packages/llm/src/reviewer-tool.ts) reads its test switch through
 // packages/instance/src/test-mode.ts, which drops the literal '1' of MENTAT_TEST_MODE from that file and not what the model reads.
-// SQL2 made the Tutor hash change (82763bb4): a row type of apps/worker/src/performance-proposals.ts gained the literal 'retry_after_ms',
+// SQL2 made the Tutor hash change (d59473d7): a row type of apps/worker/src/performance-proposals.ts gained the literal 'retry_after_ms',
 // a TypeScript type and not what the model reads. The hash was recorded again.
-// The disclosure cutover (f99d8c93) dropped the acknowledgement checks and their failure literals from the workers of the roadmap,
+// The disclosure cutover (a09c309b) dropped the acknowledgement checks and their failure literals from the workers of the roadmap,
 // artifact and continuity generators, and read_pretest added a Tutor-only history tool to packages/llm/src/tutor-tools.ts, which the
 // exercise and roadmap generators share but are never offered: what those models read is the same. Their hashes were recorded again.
 // TUTORPREP added the preparation mode: tutor-prompt-v3 is v2 with its section, tutor-rules-v2 the rules that allow only `explain` in it.

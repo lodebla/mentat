@@ -1,4 +1,4 @@
-{"commit":"ae45a25cea69d4cab4a09d3834ac4cb27aa7a607","subject":"Merge ticket/F14: 14: Contratti transazionali e recupero dei lavori valutativi","date":"2026-11-12","dataMigrations":["0003_public_event_delivery.sql"],
+{"commit":"4b95fc9d9231e1bcda01b50646d877c7e038e823","subject":"Merge ticket/F14: 14: Contratti transazionali e recupero dei lavori valutativi","date":"2026-11-12","dataMigrations":["0003_public_event_delivery.sql"],
  "data":{
   "32e051122c5eafb2":{"exerciseId":"0190f3a2-7b1c-7d4e-8f00-000000000009","projectId":"0190f3a2-7b1c-7d4e-8f00-00000000000a","targetId":"corpus","targetRevision":1,"version":1,"phase":"awaiting_answer","shownAt":"2026-01-02T03:04:05.000Z"},
   "7ebf878cbb315d61":{"exerciseId":"0190f3a2-7b1c-7d4e-8f00-000000000009","projectId":"0190f3a2-7b1c-7d4e-8f00-00000000000a","targetId":"corpus","targetRevision":1,"version":1,"answer":{"kind":"answer","response":{"corpus":{}}},"answeredAt":"2026-01-02T03:04:05.000Z","workId":"0190f3a2-7b1c-7d4e-8f00-00000000000e","evaluationRunId":"0190f3a2-7b1c-7d4e-8f00-00000000000f","phase":"difficulty_pending","difficulty":{"status":"pending"}},
