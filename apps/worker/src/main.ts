@@ -49,7 +49,7 @@ import { alignFollowingProjects, recordInstalledBuild } from './follow-installed
 import { processLocalRepositoryListings } from './local-repository-listings';
 import { processPerformanceProposal } from './performance-proposals';
 import { processRoadmapGeneration } from './roadmap-generation';
-import { processExercisePreparation } from './exercise-preparation';
+import { runPreparationDelivery } from './exercise-preparation';
 import { dispatchPending } from './dispatch';
 import { WorkerSlots } from './worker-slots';
 import { processStaticArtifact } from './static-artifacts';
@@ -454,15 +454,15 @@ async function main(): Promise<void> {
       await slots.run({ jobId: job.id, type: 'generate_roadmap', interactive: true, workId: job.data.workId }, () => processRoadmapGeneration(database, vault, () => clock.now(), job.data.workId));
     }
   });
-  await boss.work<CreateProjectJob>(exercisePreparationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
+  const preparationPolling = { localConcurrency: slots.capacity, pollingIntervalSeconds: readLimits().preparationPollingIntervalSeconds };
+  await boss.work<CreateProjectJob>(exercisePreparationQueue, preparationPolling, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
-      await slots.run({ jobId: job.id, type: 'prepare_exercise', interactive: true, workId: job.data.workId }, () => processExercisePreparation(database, vault, () => clock.now(), job.data.workId));
+      await runPreparationDelivery({ database, vault, now: () => clock.now(), monotonic: () => performance.now(), slots, delivery: job, background: false });
     }
   });
-  await boss.work<CreateProjectJob>(exerciseBackgroundPreparationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
+  await boss.work<CreateProjectJob>(exerciseBackgroundPreparationQueue, preparationPolling, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
-      const priority = await database.pool.query<{ priority: string }>('SELECT priority FROM exercise_preparations WHERE work_id=$1', [job.data.workId]);
-      await slots.run({ jobId: job.id, type: 'prepare_exercise', interactive: priority.rows[0]?.priority === 'interactive', workId: job.data.workId }, () => processExercisePreparation(database, vault, () => clock.now(), job.data.workId));
+      await runPreparationDelivery({ database, vault, now: () => clock.now(), monotonic: () => performance.now(), slots, delivery: job, background: true });
     }
   });
   await boss.work<CreateProjectJob>(artifactGenerationQueue, { localConcurrency: slots.capacity }, async ([job]) => {

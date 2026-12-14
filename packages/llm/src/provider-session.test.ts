@@ -45,7 +45,7 @@ describe('pi-ai provider requests', () => {
       const result = await invokePiAi({
         ...session,
         input: 'Verifica l’invocazione del reviewer.',
-        silenceTimeoutMs: 1_000,
+        silenceTimeoutMs: 1_000, firstContentTimeoutMs: 1_000, totalTimeoutMs: 5_000,
       });
       const payload = await requestObserved.promise;
       const tools = payload.tools as Array<{ function?: Record<string, unknown> }>;
@@ -96,7 +96,7 @@ describe('pi-ai provider requests', () => {
       ...session,
       fetch: controlledFetch,
       input: 'Verifica i controlli del payload Responses.',
-      silenceTimeoutMs: 1_000,
+      silenceTimeoutMs: 1_000, firstContentTimeoutMs: 1_000, totalTimeoutMs: 5_000,
     })).rejects.toMatchObject({ status: 401 });
     const payload = await requestObserved.promise;
 
@@ -136,7 +136,7 @@ describe('pi-ai provider requests', () => {
       await expect(invokePiAi({
         ...session,
         input: 'Verifica il rifiuto della credenziale.',
-        silenceTimeoutMs: 1_000,
+        silenceTimeoutMs: 1_000, firstContentTimeoutMs: 1_000, totalTimeoutMs: 5_000,
       })).rejects.toMatchObject({ status: 401 });
     } finally {
       server.close();
@@ -162,7 +162,7 @@ describe('pi-ai provider requests', () => {
       await expect(invokePiAi({
         ...session,
         input: 'Verifica il limite del provider.',
-        silenceTimeoutMs: 1_000,
+        silenceTimeoutMs: 1_000, firstContentTimeoutMs: 1_000, totalTimeoutMs: 5_000,
       })).rejects.toMatchObject({ status: 429, retryAfterMs: 45_000 });
     } finally {
       server.close();

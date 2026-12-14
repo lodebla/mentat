@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { getCurrentProviderDisclosure } from './provider-disclosures';
+import type { StopReason } from '@mentat/engine';
 
 export const modelVerificationQueue = 'models.verify';
 
@@ -731,10 +732,13 @@ export async function updateProviderAttempt(
     readonly tokenUsage?: Record<string, number> | null;
     readonly catalogEstimateUsd?: number | null;
     readonly providerReportedUsd?: number | null;
+    /**
+     * For `cause = 'stopped'`, why Mentat stopped the request (the classification's `stopReason`): kept as a code the retention never
+     * clears (I12), whatever the message says or a reference case replaces (L3POOL).
+     */
+    readonly stopReason: StopReason | null;
   },
 ): Promise<void> {
-  // A stop by Mentat keeps why as a code the retention never clears (I12): the silence ceiling of `PiAiInvocationError`, or a cancellation.
-  const stopReason = input.cause !== 'stopped' ? null : input.errorMessage !== null && SILENCE_STOP_MESSAGE.test(input.errorMessage) ? 'silence' : 'cancelled';
   await pool.query(
     `UPDATE provider_attempts SET status = $2, attempt_class = $2, cause = $3, unavailability = $4,
        provider_status = $5, retry_after_ms = $6, error_message = $7, cost_usd = $8, cost_provenance = $9,
@@ -742,12 +746,9 @@ export async function updateProviderAttempt(
      WHERE id = $1 AND status = 'sending'`,
     [input.providerAttemptId, input.attemptClass, input.cause, input.unavailability, input.providerStatus,
       input.retryAfterMs, input.errorMessage, input.costUsd, input.costProvenance, input.completedAt,
-      input.durationMs, input.firstTokenMs ?? null, input.tokenUsage ?? null, input.catalogEstimateUsd ?? null, input.providerReportedUsd ?? null, stopReason],
+      input.durationMs, input.firstTokenMs ?? null, input.tokenUsage ?? null, input.catalogEstimateUsd ?? null, input.providerReportedUsd ?? null, input.stopReason],
   );
 }
-
-/** The text of the silence ceiling of `PiAiInvocationError` (packages/llm `provider-runtime.ts`). */
-const SILENCE_STOP_MESSAGE = /silence limit/i;
 
 export async function recordProviderRejectionAndRequeue(
   pool: Pool,

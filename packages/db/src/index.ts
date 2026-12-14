@@ -102,14 +102,27 @@ export function queueForWorkType(workType: string): string {
 }
 
 /**
+ * L3POOL: pg-boss priority of a pool preparation `p` in the background queue (higher is taken first, then the oldest): first those of
+ * the learner's active node, the node of the active chat, by level (-1, -2, -3); then the others by level (-4, -5, -6), each in the
+ * order the roadmap scheduled them. A learner's request never waits here: it goes to the interactive queue, and so does a pool
+ * preparation it promotes (`requestExercisePreparation`), whose message left in this queue is a no-op.
+ */
+const BACKGROUND_PREPARATION_PRIORITY = `CASE
+  WHEN (SELECT t->>'conceptId' FROM project_roadmaps r, jsonb_array_elements(r.proposal->'targets') t
+        WHERE r.project_id = p.project_id AND r.status = 'approved' AND t->>'id' = p.target_id LIMIT 1)
+     = (SELECT s.node_id FROM learning_sessions s WHERE s.project_id = p.project_id AND s.status = 'active' AND s.kind <> 'preparation' LIMIT 1)
+  THEN -p.level ELSE -3 - p.level END`;
+
+/**
  * Queue and pg-boss priority for a work the caller has just claimed (`claimWorkForQueue`). The preparation priority is read here,
  * after the claim took the row lock: a pool preparation promoted to interactive since the caller listed it is then never delivered
  * to the background queue, where it would wait behind the whole pool backlog while background jobs yield to it.
  */
-export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, workId: string, workType: string): Promise<{ queue: string; priority: 1 | -1 }> {
+export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, workId: string, workType: string): Promise<{ queue: string; priority: number }> {
   if (workType === 'prepare_exercise') {
-    const preparation = await client.query<{ priority: string }>('SELECT priority FROM exercise_preparations WHERE work_id=$1', [workId]);
-    return preparation.rows[0]?.priority === 'background' ? { queue: exerciseBackgroundPreparationQueue, priority: -1 } : { queue: exercisePreparationQueue, priority: 1 };
+    const preparation = await client.query<{ priority: string; queue_priority: number }>(`SELECT p.priority, ${BACKGROUND_PREPARATION_PRIORITY} AS queue_priority FROM exercise_preparations p WHERE p.work_id=$1`, [workId]);
+    const row = preparation.rows[0];
+    return row?.priority === 'background' ? { queue: exerciseBackgroundPreparationQueue, priority: row.queue_priority } : { queue: exercisePreparationQueue, priority: 1 };
   }
   if (workType === repositoryImportWorkType) {
     // The learner's updates are interactive; the update of «Impara Mentat» the worker accepts at startup is background work (G20).
@@ -118,6 +131,21 @@ export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, 
       ? { queue: repositoryInteractiveImportQueue, priority: 1 } : { queue: repositoryImportQueue, priority: -1 };
   }
   return { queue: queueForWorkType(workType), priority: 1 };
+}
+
+/**
+ * L3POOL: re-ranks the pool preparations still waiting in the background queue after the active node changed, with the priority
+ * `deliveryForClaimedWork` gives them. A job a worker already took is left alone. Returns how many jobs moved.
+ */
+export async function reorderQueuedPoolPreparations(client: Pick<PoolClient, 'query'>): Promise<number> {
+  if (!(await client.query<{ present: boolean }>("SELECT to_regclass('pgboss.job') IS NOT NULL AS present")).rows[0]?.present) return 0;
+  const moved = await client.query(
+    `UPDATE pgboss.job j SET priority = ranked.queue_priority
+     FROM (SELECT p.work_id::text AS work_id, ${BACKGROUND_PREPARATION_PRIORITY} AS queue_priority FROM exercise_preparations p WHERE p.status = 'pending' AND p.priority = 'background') ranked
+     WHERE j.name = $1 AND j.state IN ('created', 'retry') AND j.data->>'workId' = ranked.work_id AND j.priority <> ranked.queue_priority`,
+    [exerciseBackgroundPreparationQueue],
+  );
+  return moved.rowCount ?? 0;
 }
 export * from './attachment-archive';
 export * from './attachment-erasure';

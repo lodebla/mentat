@@ -123,6 +123,36 @@ La coda `exercise.prepare.background` usa i posti ordinari; `exercise.prepare` e
 La coda di un lavoro si sceglie dentro il claim (`deliveryForClaimedWork`, uguale per dispatcher e web), mai dall’elenco letto prima: una promozione a interattivo committata nel frattempo non può finire nella coda di fondo, dove aspetterebbe dietro al pool mentre i lavori di fondo cedono il posto proprio a lei.
 Tutte le preparazioni attraversano la pipeline E04, con un solo risolutore e una sola decisione finale.
 
+**Ordine del pool (L3POOL).**
+Nella coda di fondo la priorità pg-boss di una preparazione dipende dal nodo attivo del progetto (il nodo della sessione attiva che non è di preparazione) e dal livello: −1, −2, −3 per i livelli del nodo attivo, −4, −5, −6 per gli altri nodi; a parità vale l'ordine di pianificazione.
+`deliveryForClaimedWork` la calcola alla consegna, e all'inizio di ogni giro del dispatcher (5 s), prima della scansione e delle consegne, `reorderQueuedPoolPreparations` la ricalcola per i lavori ancora in coda (`created`, `retry`): quando il learner cambia nodo, l'ordine lo segue senza toccare i lavori già presi da un worker.
+Limite accettato: un lavoro che un worker prende fra il cambio di nodo e il giro successivo (al più un giro, o il giro in corso se ne salta uno) parte con la priorità del nodo precedente; non c'è un blocco che lo impedisca.
+Le richieste interattive restano sulla coda `exercise.prepare` con priorità 1 e `WorkerSlots` fa cedere loro il posto.
+
+**Tetti di una chiamata e ripetizione (L3POOL).**
+`invokePiAi` ferma una chiamata dopo `modelSilenceMs` senza eventi, dopo `modelFirstContentMs` (90 s) senza un delta non vuoto di testo, ragionamento o argomenti, e dopo `modelTotalMs` (180 s) in tutto, anche se il flusso resta vivo.
+I tre valori stanno in `config/limits.json` (`modelCallLimits`) e valgono per ogni ruolo che passa da `invokePiAi`; il Tutor e il chiarimento hanno il loro ciclo e non cambiano.
+Il tetto totale vale anche per una risposta lenta che avanza: in tutta la storia di produzione una sola chiamata riuscita lo supera (459 s, con 22 844 token di output per 2 257 caratteri di argomenti, la stessa anomalia delle chiamate appese).
+È una scelta: quella chiamata oggi sarebbe fermata e ripetuta, e un learner non aspetta 7 minuti un esercizio.
+Prima del tetto totale una chiamata appesa del generatore restava aperta finché il provider chiudeva il flusso dopo 15 minuti («stream ended before a terminal response event»), occupando un posto del worker.
+La chiamata fermata è registrata come `failed`, `cause = 'stopped'`, con `stop_reason` `no_content` o `total_duration` (migrazione `0136_L3POOL_call_limits`), distinta da un flusso chiuso dal provider (`provider_fault`).
+Il motivo viaggia come codice (`stopReason` della classificazione, `updateProviderAttempt`), non dal testo del messaggio: resta anche quando un caso di riferimento del Reviewer sostituisce il messaggio, e lo stato operativo dice quale tetto ha fermato la chiamata.
+In una verifica di ruolo una chiamata fermata prima del primo contenuto manca il requisito di streaming; fermata dopo, il run è non valutabile e si ripete.
+Nella preparazione un guasto accertato della chiamata (errore o flusso interrotto, silenzio, tetto, connessione caduta prima della risposta) ripete la stessa chiamata una sola volta in tutta la preparazione, a ogni livello (`preparationRepeatsCall`, `PREPARATION_FAULT_REPETITION_LIMIT`): è una ripetizione tecnica, distinta dal limite di invocazioni del ruolo.
+Un output non valido, un rifiuto, un annullamento, un esito incerto dopo un crash e un errore nel salvare un output ricevuto non si ripetono.
+La chiamata il cui output non risulta salvato resta `sending` fino al commit finale del lavoro, che la chiude `uncertain`; una riga `received` resta com'è.
+Senza letture del repository una preparazione invia così al massimo quattro chiamate, 4 × 180 s = 720 s, entro la scadenza di 900 s del suo lavoro pg-boss.
+La scadenza si conta da quando il worker riceve il lavoro, anche mentre aspetta un posto (`runPreparationDelivery`).
+Ogni chiamata della preparazione, letture del repository e riepilogo della chat compresi, ha come tetto totale il minore fra 180 s e il tempo che resta prima della scadenza meno un margine di 60 s per il salvataggio (`preparationCallLimit`).
+Il tetto si ricalcola al confine della chiamata, dopo la lettura delle credenziali e l'inserimento del tentativo; una chiamata che a quel punto non parte non lascia tentativi.
+Se quel tetto scende sotto 30 s (`PREPARATION_MIN_CALL_MS`), a qualunque fase, la preparazione non invia la chiamata e fallisce con `preparation_time_exhausted`, che il learner legge come «La preparazione è rimasta in coda troppo a lungo: preparane un altro».
+Il minimo pesa due costi: un tentativo con poco tempo costa una chiamata, una rinuncia costa l'esercizio; in produzione una chiamata di preparazione dura in media circa 20 s e il Risolutore ha sempre risposto entro 30 s.
+Così la preparazione di produzione che aveva atteso 776 s il posto, con bozza di 22 s, Risolutore di 4 s e decisione di 20 s, è ammessa a 824 s.
+Il segnale di scadenza del lavoro (`job.signal`) arriva alla chiamata in corso, anche del riepilogo, che si annulla senza ripetizione.
+Limite accettato: un lavoro tardivo può aspettare il lock delle credenziali OAuth dell'account, e quell'attesa non osserva il segnale di scadenza; neppure `WorkerSlots.run` lo osserva mentre il lavoro aspetta un posto.
+Il lock non ha un tetto proprio: chi lo tiene può rinnovare il token (fino a 30 s) e, in una valutazione, inserire il tentativo e invocare il modello; i 180 s sono il tetto dell'invocazione, non del lock.
+Le code delle preparazioni cercano un lavoro ogni `preparationPollingIntervalSeconds` di `config/limits.json` (2 s, la cadenza predefinita di pg-boss), letto all'avvio del worker.
+
 `administer_exercise` può restituire `accepted` quando manca un item: la richiesta resta associata al lavoro e la somministrazione è confermata solo dopo l’ammissione.
 Una preparazione in corso conserva una sola continuazione: una richiesta con un altro intento (ordinaria, test-out, richiesta citata dal learner, un altro run ancora attivo) riceve il conflitto `exercise_preparation_in_progress` invece di essere accettata senza seguito; la continuazione di un run fermato viene sostituita.
 `testOut: true` usa il `requiredLevel` della roadmap senza creare o attivare una learning session; la somministrazione conserva `test_out` (migrazione `0039_FIXI03`), anche quando la completa il worker dopo la preparazione, e la lettura personale (I03) conta il suo pass come conoscenza già dimostrata, come in un run di test-out.

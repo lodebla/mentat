@@ -70,7 +70,7 @@ import {
   type TutorAgentAction,
   type TutorScenario,
 } from '@mentat/llm';
-import { readLimits } from '../../../packages/instance/src/limits';
+import { modelCallLimits, readLimits } from '../../../packages/instance/src/limits';
 import { artifactControlCapability } from '../../../packages/instance/src/capabilities';
 import { deploymentMode, telemetryDestination, telemetryInformationVersion } from '../../../packages/instance/src/telemetry';
 import { ArtifactControlUnavailableError } from './artifact-process';
@@ -207,7 +207,7 @@ async function failedRequest(context: RunContext, failure: ProviderFailure): Pro
   await updateProviderAttempt(pool, {
     providerAttemptId: failure.attemptId,
     attemptClass: classification.class,
-    cause: classification.cause ?? null,
+    cause: classification.cause ?? null, stopReason: classification.stopReason ?? null,
     unavailability: classification.unavailability ?? null,
     providerStatus: failure.status,
     retryAfterMs: failure.retryAfterMs,
@@ -223,8 +223,9 @@ async function failedRequest(context: RunContext, failure: ProviderFailure): Pro
   });
   if (classification.class === 'configuration_error') return { kind: 'stop', status: 'configuration_error', failure: failure.message };
   if (classification.unavailability === 'quota_exhausted') return { kind: 'stop', status: 'quota_exhausted', failure: failure.message };
-  // A response that never starts streaming within the silence limit misses the streaming requirement.
-  if (classification.cause === 'stopped') return { kind: 'evaluated', passed: false, eliminatory: 'streaming', failure: failure.message };
+  // A response stopped before any content misses the streaming requirement; one stopped after content streamed (the total duration
+  // limit, a silence midway) says nothing about streaming and leaves the run unevaluable (L3POOL).
+  if (classification.cause === 'stopped' && failure.firstTokenMs === undefined) return { kind: 'evaluated', passed: false, eliminatory: 'streaming', failure: failure.message };
   return { kind: 'unevaluable', failure: failure.message };
 }
 
@@ -261,7 +262,7 @@ async function invokeOnce(context: RunContext, tool: Tool, systemPrompt: string,
       systemPrompt,
       tools: [tool],
       input: userMessage,
-      silenceTimeoutMs: readLimits().modelSilenceMs,
+      ...modelCallLimits(),
       fetch: (...args) => {
         httpRequests += 1;
         return (context.input.fetch ?? globalThis.fetch)(...args);

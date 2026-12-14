@@ -17,7 +17,12 @@ export interface PiAiInvocationInput {
   readonly model: Model<Api>;
   readonly input: string;
   readonly apiKey?: string;
+  /** Longest pause between two events of the stream. */
   readonly silenceTimeoutMs: number;
+  /** Longest wait, from the request, for the first text, thinking or tool-call delta: events that carry nothing do not count. */
+  readonly firstContentTimeoutMs: number;
+  /** Longest duration of the whole invocation, however steadily the stream keeps arriving. */
+  readonly totalTimeoutMs: number;
   readonly signal?: AbortSignal;
   readonly systemPrompt?: string;
   readonly tools?: readonly Tool[];
@@ -41,7 +46,7 @@ export class PiAiInvocationError extends Error {
   override readonly name = 'PiAiInvocationError';
 
   constructor(
-    readonly kind: 'silence' | 'cancelled' | 'provider_error' | 'empty_response',
+    readonly kind: 'silence' | 'no_content' | 'total_duration' | 'cancelled' | 'provider_error' | 'empty_response',
     message: string,
     readonly status?: number,
     readonly retryAfterMs?: number,
@@ -106,11 +111,18 @@ function retryAfterMilliseconds(response: ProviderResponse | undefined, now: Dat
   return Number.isNaN(date) ? undefined : Math.max(0, date - now.getTime());
 }
 
-/** One pi-ai HTTP invocation, bounded by silence rather than a total request duration. */
+/** Why Mentat stops an invocation, with the message stored on the attempt (`stop_reason` reads it, packages/db). */
+const STOPS = {
+  silence: 'Provider exceeded the silence limit.',
+  no_content: 'Provider sent no content within the first-content limit.',
+  total_duration: 'Provider exceeded the total duration limit.',
+} as const;
+
+/** One pi-ai HTTP invocation, bounded by silence between events, by the wait for the first content and by a total duration. */
 export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvocationResult> {
   assertUtf8(input.input);
-  if (!Number.isFinite(input.silenceTimeoutMs) || input.silenceTimeoutMs <= 0) {
-    throw new RangeError('silenceTimeoutMs must be a positive finite number.');
+  for (const key of ['silenceTimeoutMs', 'firstContentTimeoutMs', 'totalTimeoutMs'] as const) {
+    if (!Number.isFinite(input[key]) || input[key] <= 0) throw new RangeError(`${key} must be a positive finite number.`);
   }
   if (input.signal?.aborted) {
     throw new PiAiInvocationError('cancelled', 'Provider invocation was cancelled.');
@@ -124,6 +136,8 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
   const controller = new AbortController();
   const abortFromParent = (): void => controller.abort(input.signal?.reason);
   input.signal?.addEventListener('abort', abortFromParent, { once: true });
+  /** The total and first-content timers, in this order. */
+  const limits: NodeJS.Timeout[] = [];
 
   try {
     const providerFetch: FetchFunction = async (...args) => {
@@ -158,25 +172,29 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
       },
     );
     const iterator = stream[Symbol.asyncIterator]();
+    // Three limits stop the call: the total from the start, the first content from the start until a delta arrives, the silence from
+    // the last event of any kind. The first one to expire aborts the request.
+    const stopped = Promise.withResolvers<never>();
+    const stopAfter = (stop: keyof typeof STOPS, ms: number) => setTimeout(() => {
+      controller.abort(stop);
+      stopped.reject(new PiAiInvocationError(stop, STOPS[stop]));
+    }, ms);
+    limits.push(stopAfter('total_duration', input.totalTimeoutMs), stopAfter('no_content', input.firstContentTimeoutMs));
     while (true) {
-      let timeout: ReturnType<typeof setTimeout> | undefined;
-      const nextEvent = iterator.next();
-      const silence = new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => {
-          controller.abort('silence');
-          reject(new PiAiInvocationError('silence', 'Provider exceeded the silence limit.'));
-        }, input.silenceTimeoutMs);
-      });
+      const silence = stopAfter('silence', input.silenceTimeoutMs);
       let item: IteratorResult<AssistantMessageEvent>;
       try {
-        item = await Promise.race([nextEvent, silence]);
+        item = await Promise.race([iterator.next(), stopped.promise]);
       } finally {
-        if (timeout !== undefined) clearTimeout(timeout);
+        clearTimeout(silence);
       }
       if (item.done) break;
       input.onEvent?.(item.value);
-      if (['text_delta', 'thinking_delta', 'toolcall_delta'].includes(item.value.type) && firstTokenMs === undefined) {
+      // Only a delta that carries something is the first content: an empty one only resets the silence, like any other event (L3POOL).
+      const event = item.value;
+      if ((event.type === 'text_delta' || event.type === 'thinking_delta' || event.type === 'toolcall_delta') && event.delta.length > 0 && firstTokenMs === undefined) {
         firstTokenMs = performance.now() - started;
+        clearTimeout(limits[1]);
       }
       if (item.value.type === 'done') {
         message = item.value.message;
@@ -239,5 +257,6 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
     );
   } finally {
     input.signal?.removeEventListener('abort', abortFromParent);
+    for (const limit of limits) clearTimeout(limit);
   }
 }

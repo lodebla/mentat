@@ -9,6 +9,7 @@ import { redactSecrets, systemClock, TECHNICAL_RETENTION_MS, type Clock } from '
 import { createPiModelSession, invokePiAi } from '@mentat/llm';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { INSTANCE_KIND_HEADER } from '../../instance/src/instance-kind';
+import { modelCallLimits } from '../../instance/src/limits';
 
 /**
  * I23: learners simulated by an LLM that exercise the Tutor's loop through the public API of a separate test instance, with a test account,
@@ -171,7 +172,7 @@ export async function runSimulatedLearners(input: SimulatedLearnersInput): Promi
     // The cap is checked before each call of the learner's model: past it, nothing more is spent.
     if (await capReached()) throw new TechnicalFailure('spend_cap_reached');
     const response = await invokePiAi({
-      provider: session.provider, model: session.model, apiKey: input.learnerModel.apiKey, silenceTimeoutMs: 60_000, tools: [LEARNER_TOOL],
+      provider: session.provider, model: session.model, apiKey: input.learnerModel.apiKey, ...modelCallLimits(), tools: [LEARNER_TOOL],
       systemPrompt: `Scenario: ${scenario}. Sei un learner simulato che mette alla prova un Tutor. ${SCENARIO_BRIEFS[scenario]} Rispondi sempre chiamando learner_message con un solo messaggio breve in italiano.`,
       input: situation,
     });

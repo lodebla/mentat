@@ -30,8 +30,8 @@ export type ProviderObservation =
   /** The complete raw output arrived and was stored, before any semantic validation. */
   | { readonly kind: 'output_received' }
   | { readonly kind: 'invalid_output' }
-  /** Mentat stopped the request: 60 s silence ceiling or cancellation. */
-  | { readonly kind: 'stopped_by_mentat'; readonly reason: 'silence' | 'cancelled' }
+  /** Mentat stopped the request: silence ceiling, no first content in time, total duration ceiling (L3POOL), or cancellation. */
+  | { readonly kind: 'stopped_by_mentat'; readonly reason: StopReason }
   /** An error or a broken stream after the request was sent and the provider started to answer. */
   | { readonly kind: 'interrupted_after_send' }
   /** The connection fell after the request was sent and before any response: the provider may have executed it. */
@@ -48,7 +48,12 @@ export interface AttemptClassification {
    * `provider_fault` when the connection fell before any response (nothing can have been shown): it is repeated as before I12.
    */
   readonly cause?: 'provider_fault' | 'invalid_output' | 'stopped';
+  /** For `cause: 'stopped'`: which limit of Mentat stopped the request, or a cancellation; kept as `provider_attempts.stop_reason`. */
+  readonly stopReason?: StopReason;
 }
+
+/** Why Mentat stopped a request, as a code independent of any message (L3POOL). */
+export type StopReason = 'silence' | 'no_content' | 'total_duration' | 'cancelled';
 
 export function classifyProviderAttempt(observation: ProviderObservation): AttemptClassification {
   switch (observation.kind) {
@@ -80,7 +85,7 @@ export function classifyProviderAttempt(observation: ProviderObservation): Attem
     case 'invalid_output':
       return { class: 'failed', consumesRoleLimit: true, cause: 'invalid_output' };
     case 'stopped_by_mentat':
-      return { class: 'failed', consumesRoleLimit: true, cause: 'stopped' };
+      return { class: 'failed', consumesRoleLimit: true, cause: 'stopped', stopReason: observation.reason };
     case 'interrupted_after_send':
       return { class: 'failed', consumesRoleLimit: true, cause: 'provider_fault' };
     case 'connection_lost_before_response':
@@ -95,6 +100,7 @@ export function classifyProviderAttempt(observation: ProviderObservation): Attem
 export interface CycleAttempt {
   readonly class: AttemptClass;
   readonly cause?: 'provider_fault' | 'invalid_output' | 'stopped';
+  readonly stopReason?: StopReason;
   /**
    * For `received`: whether validation already accepted or refused the stored output.
    * `pending` means a redelivery must resume from validation without a new call.
@@ -129,6 +135,51 @@ export const ROLE_INVOCATION_LIMITS: Readonly<Record<Exclude<ProviderRole, 'tuto
 
 export const TUTOR_CORRECTION_LIMIT = 3;
 export const TUTOR_FAULT_REPETITION_LIMIT = 1;
+
+/**
+ * L3POOL: repetitions in a whole preparation (draft, solver, decision together) of a call that ended in a fault established on the
+ * provider call. It is a technical repetition, separate from the role's invocation limit: `ROLE_INVOCATION_LIMITS` counts the outputs a
+ * role is asked for (one draft and one decision of the generator, one answer of the solver), and the repetition replaces a call that
+ * produced no output. Without repository reads a preparation sends at most four calls, 4 × 180 s = 720 s, below the 900 s expiry of
+ * its pg-boss job; `preparationCallLimit` bounds every call, the reads and the chat summary too.
+ */
+export const PREPARATION_FAULT_REPETITION_LIMIT = 1;
+/** Time a preparation keeps, after its last call, for the final commit before the expiry of its pg-boss job. */
+export const PREPARATION_COMMIT_MARGIN_MS = 60_000;
+/**
+ * The shortest total limit with which a preparation still sends a call, at every stage. A call tried with little time costs one call,
+ * a preparation given up costs the exercise: in production a call of a preparation lasts about 20 s on average, every solver answer
+ * came within 30 s, and 558 of 585 generator answers within 40 s.
+ */
+export const PREPARATION_MIN_CALL_MS = 30_000;
+
+/** A fault established on the provider call: a 5xx or a broken stream, a stop by one of Mentat's limits, a connection lost before any response. */
+function providerCallFault(attempt: Pick<CycleAttempt, 'class' | 'cause' | 'stopReason'>): boolean {
+  return (attempt.class === 'failed' && (attempt.cause === 'provider_fault' || (attempt.cause === 'stopped' && attempt.stopReason !== 'cancelled')))
+    || (attempt.class === 'uncertain' && attempt.cause === 'provider_fault');
+}
+
+/**
+ * Whether a preparation repeats its last call, from the invocations of the whole preparation, oldest first: only after a fault
+ * established on the provider call, and only while the preparation has used fewer than `PREPARATION_FAULT_REPETITION_LIMIT`
+ * repetitions. Never after an invalid output, a rejection, a configuration error, a cancellation, or an uncertain outcome (a crash
+ * mid-call, a received output whose persistence was not confirmed).
+ */
+export function preparationRepeatsCall(attempts: readonly Pick<CycleAttempt, 'class' | 'cause' | 'stopReason'>[]): boolean {
+  const last = attempts.at(-1);
+  return last !== undefined && providerCallFault(last) && attempts.filter(providerCallFault).length <= PREPARATION_FAULT_REPETITION_LIMIT;
+}
+
+/**
+ * The total limit of the next call of a preparation with `remainingMs` left before the expiry of its pg-boss job: the configured
+ * `callLimitMs` when it ends, with the final commit, before the expiry; otherwise what remains less the commit margin. Null when that
+ * leaves less than `PREPARATION_MIN_CALL_MS`: the preparation gives up instead of sending a call that would be stopped before it can answer.
+ */
+export function preparationCallLimit(remainingMs: number, callLimitMs: number): number | null {
+  const available = remainingMs - PREPARATION_COMMIT_MARGIN_MS;
+  if (available >= callLimitMs) return callLimitMs;
+  return available >= PREPARATION_MIN_CALL_MS ? available : null;
+}
 
 /**
  * Decides the next step of a cycle from its persisted invocations. Queue redeliveries call

@@ -202,7 +202,8 @@ it('admits equivalent numeric and string target revisions in either direction', 
   }
 }, 180_000);
 
-it('holds unresolved problems and never retries invalid drafts, invalid finals, or solver faults', async () => {
+// L3POOL: a provider fault is repeated once in the same preparation (a solver that keeps failing is called twice); an invalid output never.
+it('holds unresolved problems, never retries invalid drafts or invalid finals, and repeats a solver fault once', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   for (const scenario of ['revise', 'hold', 'invalid_draft', 'invalid_final', 'changed_target', 'solver_fault'] as const) {
     mode = scenario;
@@ -214,7 +215,7 @@ it('holds unresolved problems and never retries invalid drafts, invalid finals, 
     const terminal = events.find((event) => event.refs.workId === receipt.workId && (event.type === 'exercise_preparation_completed' || event.type === 'exercise_preparation_failed'));
     expect(terminal?.type).toBe(scenario === 'revise' || scenario === 'hold' ? 'exercise_preparation_completed' : 'exercise_preparation_failed');
     expect(terminal?.data).toMatchObject({ exercisePreparations: expect.arrayContaining([expect.objectContaining({ workId: receipt.workId, status: view?.status })]) });
-    expect(providerCalls.filter((name) => name === 'submit_solver_feedback')).toHaveLength(scenario === 'invalid_draft' ? 0 : 1);
+    expect(providerCalls.filter((name) => name === 'submit_solver_feedback')).toHaveLength(scenario === 'invalid_draft' ? 0 : scenario === 'solver_fault' ? 2 : 1);
     expect(providerCalls.filter((name) => name === 'submit_exercise_draft')).toHaveLength(1);
     expect(providerCalls.filter((name) => name === 'submit_exercise_decision')).toHaveLength(scenario === 'invalid_draft' || scenario === 'solver_fault' ? 0 : 1);
   }

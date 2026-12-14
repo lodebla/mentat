@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import type { PgBoss } from 'pg-boss';
 import type { Clock } from '@mentat/engine';
-import { claimWorkForQueue, deliveryForClaimedWork, queueForWorkType, type DatabaseConnection } from '@mentat/db';
+import { claimWorkForQueue, deliveryForClaimedWork, queueForWorkType, reorderQueuedPoolPreparations, type DatabaseConnection } from '@mentat/db';
 import { recoverInterruptedRepositoryImports } from './repository-import';
 import { scheduleUnlockedExercisePools } from './exercise-preparation';
 
 /** Schedules the pools of unlocked nodes and delivers every accepted work that no queue holds yet. */
 export async function dispatchPending(database: DatabaseConnection, boss: PgBoss, clock: Clock): Promise<void> {
+  // The pool already queued follows the learner's active node, also after a change of node (L3POOL): first, so that the scan and the
+  // deliveries of every project never delay it. A job a worker claims between two ticks keeps the priority it had.
+  await reorderQueuedPoolPreparations(database.pool);
   await recoverInterruptedRepositoryImports(database);
   await scheduleUnlockedExercisePools(database, () => clock.now());
   const pending = await database.pool.query<{ id: string; work_type: string; priority: string | null }>(
