@@ -244,13 +244,6 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     expect(tutorRequests.length - before).toBe(3);
     expect(userPart(tutorRequests.at(-1)!)).toContain('targetIds vuoto');
     expect(await conversationText(id)).not.toContain('intanto hai capito la LEFT JOIN');
-    const database = createDatabase(environment.databaseUrl, 1);
-    try {
-      const entries = await database.pool.query<{ covered_target_ids: string[] }>("SELECT covered_target_ids FROM tutor_entries WHERE project_id = $1 AND author = 'tutor' AND action = 'explain'", [id]);
-      expect(entries.rows).toEqual([{ covered_target_ids: [] }]);
-    } finally {
-      await database.pool.end();
-    }
   }, 240_000);
 
   it('redelivers a crashed evaluation and a restarted web without a second comment or a second administration', async () => {

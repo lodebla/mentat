@@ -332,8 +332,10 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     expect(snapshot.conversation!.sections).toEqual([{ seq: 0, nodeId: 'basi' }, { seq: expect.any(Number), nodeId: 'subquery', by: 'tutor' }]);
     expect(snapshot.conversation!.sections![1]!.seq).toBeGreaterThan(announcement.seq);
     // Exercises and the Tutor's next turn follow the chat: «subquery» opens, told the Tutor moved it. From that opening, with nothing
-    // done by the learner since the change, the Tutor may not move the chat again: refused, it works on «subquery».
+    // done by the learner since the change, the Tutor may not move the chat again: refused, it works on «subquery». «subquery» is
+    // learned (a seeded pass at its required level, no evaluation in this section): only the idle section refuses, not TUTOR12's rule.
     const calls = tutorCalls.length;
+    await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 's1', level: 2, at: now });
     tutorScript.push({ ...openNode('basi', 'Torniamo alle basi.'), when: '' }, { ...explain('subquery', 'Partiamo dalle subquery.'), when: '' });
     expect(await openSection(id, sessionId)).toMatchObject({ node: { concept: { id: 'subquery' } }, cambioNodo: { daNodo: 'basi', da: 'tutor' } });
     expect(tutorCalls.length - calls).toBe(2);
@@ -378,7 +380,8 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     const returnTurns = async () => (await database.pool.query('SELECT status FROM tutor_turns WHERE exercise_id = $1', [exerciseId])).rows;
     expect(await returnTurns()).toEqual([]);
     // The evaluation of the exercise left on «basi» is no activity of the learner in the section of «subquery»: from its opening the
-    // Tutor may not move the chat (refused, the chat stays).
+    // Tutor may not move the chat (refused, the chat stays). «subquery» is learned: only the idle section refuses.
+    await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 's1', level: 2, at: now });
     tutorScript.push({ ...openNode('basi', 'Torniamo subito alle basi.'), when: '' }, { ...explain('subquery', 'Partiamo dalle subquery.'), when: '' });
     await openSection(id, sessionId);
     expect((await client.getProject(id)).focus.sessions.find((session) => session.sessionId === sessionId)).toMatchObject({ nodeId: 'subquery', nodes: ['basi', 'subquery'] });
