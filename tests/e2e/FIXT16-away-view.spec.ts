@@ -159,6 +159,9 @@ test('the same chat moved to another node by another tab: this tab follows it on
   const chat = await openChat(page, 'Stessa chat su Beta');
   await expect(chat.getByText(message)).toBeVisible();
   const before = (await client.getProject(projectId)).focus;
+  // The Tutor opens the new section on Beta, and then answers the message of this tab: both on Beta.
+  tutorActions.push({ name: 'explain', args: { conceptId: 'b', intent: 'Spiegare', presentation: { message: 'Benvenuto su Beta.' } } },
+    { name: 'explain', args: { conceptId: 'b', intent: 'Spiegare', presentation: { message: 'Risposta su Beta.' } } });
   await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: before.activationVersion, nodeId: 'b' });
   // The server fact first: the same chat is active, on Beta, with a new activation version and a section of its own.
   await expect.poll(async () => {
@@ -175,6 +178,9 @@ test('the same chat moved to another node by another tab: this tab follows it on
   await expect(page.getByRole('alert').filter({ hasText: 'in un’altra scheda' })).toHaveCount(0);
   const box = chat.getByLabel('Messaggio al Tutor');
   await expect(box).toBeEnabled();
+  // The opening of Beta is delivered and the chat is idle before this tab writes: the message is not queued behind a running turn.
+  await expect.poll(async () => { const conversation = (await client.getProject(projectId)).conversation; return conversation?.status === 'idle' && conversation.entries.some((entry) => entry.author === 'tutor' && entry.nodeId === 'b' && entry.text === 'Benvenuto su Beta.'); }, { timeout: 30_000 }).toBe(true);
+  await expect(chat.getByText('Benvenuto su Beta.')).toBeVisible();
 
   // A message sent from this tab is accepted with the new version and belongs to Beta.
   await box.fill('Scrivo dalla scheda rimasta');
