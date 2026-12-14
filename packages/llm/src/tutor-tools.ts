@@ -2,6 +2,7 @@ import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import type { PedagogicalAction, TutorToolCall } from '@mentat/engine';
 import { CodeRefSchema, NextReasonSchema, UuidSchema } from '@mentat/contract';
+import { TUTOR_QUESTION_ARGUMENTS } from './tutor-questions';
 
 /**
  * The Tutor's tools (product spec §12): the tool name is the action. Schemas and registry
@@ -68,9 +69,13 @@ export const ArtifactSpecSchema = Type.Union([
 ]);
 
 const base = { conceptId: Text, intent: Text, presentation: PresentationSchema };
-/** TAUGHT: the targets of the node the turn explains or demonstrates; the code records them and gives an exercise only on a covered target. */
+/**
+ * TAUGHT: the targets of the node the turn explains or demonstrates; the code records them and gives an exercise only on a covered target.
+ * TUTOR12: the question the message leaves to the learner and the verdict on the reply to the open one (`tutor-questions.ts`).
+ */
 const taught = {
   targetIds: Type.Optional(Type.Array(Text, { description: 'Gli id dei target del nodo (node.targets[].id) che questo messaggio spiega o mostra; lista vuota se non ne copre nessuno.' })),
+  ...TUTOR_QUESTION_ARGUMENTS,
 };
 
 export const AskArgsSchema = Type.Object(

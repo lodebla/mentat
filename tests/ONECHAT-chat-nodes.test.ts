@@ -67,7 +67,8 @@ const explain = (conceptId: string, message: string, targetIds: string[] = []): 
   ({ name: 'explain', args: { conceptId, intent: 'Spiegare', presentation: { message }, ...(targetIds.length ? { targetIds } : {}) } });
 const ask = (conceptId: string, targetIds: string[], message: string): ScriptedTool =>
   ({ name: 'ask', args: { conceptId, intent: 'Verificare', presentation: { message }, response: { kind: 'free_text' }, targetIds } });
-const openNode = (conceptId: string, message: string): ScriptedTool => ({ name: 'open_node', args: { conceptId, message } });
+// TUTOR12: on a node not learned, the Tutor opens another one on the learner's request, whose words it quotes (`learnerRequest`).
+const openNode = (conceptId: string, message: string, quote?: string): ScriptedTool => ({ name: 'open_node', args: { conceptId, message, ...quote ? { learnerRequest: { quote } } : {} } });
 
 /** The learner message a Tutor turn answers: the last entry of its conversation when the learner wrote it; '' for an opening or a return. */
 function turnMessage(context: Record<string, unknown>): string {
@@ -322,7 +323,7 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
 
     // Available: the announcement ends the section of «basi», and the chat is on «subquery», moved by the Tutor.
     const version = snapshot.focus.activationVersion;
-    await say(id, sessionId, 'Possiamo fare le subquery?', [openNode('subquery', 'Passiamo alle subquery: ti servono per i report.')]);
+    await say(id, sessionId, 'Possiamo fare le subquery?', [openNode('subquery', 'Passiamo alle subquery: ti servono per i report.', 'Possiamo fare le subquery?')]);
     snapshot = await client.getProject(id);
     expect(snapshot.focus).toMatchObject({ activeSessionId: sessionId, activationVersion: version + 1 });
     expect(snapshot.focus.sessions.find((session) => session.sessionId === sessionId)).toMatchObject({ nodeId: 'subquery', nodes: ['basi', 'subquery'] });
@@ -384,7 +385,7 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('Torniamo subito alle basi.');
     // The Tutor brings the chat back to «basi» after a learner message: the move is committed at the new version, then the outcome left
     // there is commented by a return turn that completes.
-    await say(id, sessionId, 'Torniamo a WHERE?', [openNode('basi', 'Torniamo alle basi.')]);
+    await say(id, sessionId, 'Torniamo a WHERE?', [openNode('basi', 'Torniamo alle basi.', 'Torniamo a WHERE?')]);
     await expect.poll(returnTurns, { timeout: 60_000 }).toEqual([{ status: 'completed' }]);
     expect((await client.getProject(id)).focus.sessions.find((session) => session.sessionId === sessionId)).toMatchObject({ nodeId: 'basi', nodes: ['basi', 'subquery', 'basi'] });
     expect((await client.getProject(id)).focus.sessions.find((session) => session.sessionId === sessionId)).not.toHaveProperty('outcomesToSee');

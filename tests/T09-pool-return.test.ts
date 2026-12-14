@@ -226,6 +226,33 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     expect((await client.getProject(id)).exercises?.filter(({ exerciseId }) => !seeded.includes(exerciseId))).toHaveLength(1);
   }, 240_000);
 
+  it('refuses targets on the message that answers a failed evaluation: it covers nothing (TUTOR12)', async () => {
+    const { id, sessionId, activationVersion, seeded } = await tutorStudy('Guasto senza copertura', [1]);
+    const before = tutorRequests.length;
+    tutorScript.push(exerciseAction('Proviamo con una domanda aperta.'),
+      { name: 'explain', args: { conceptId: 'joins', intent: 'Commentare', presentation: { message: 'Valutazione non riuscita, ma intanto hai capito la LEFT JOIN.' }, targetIds: ['t1'] } },
+      explainAction('La valutazione non è riuscita: puoi riprovare.'));
+    await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    const administered = await eventually(() => client.getProject(id), (view) => (view.exercises ?? []).some(({ exerciseId }) => !seeded.includes(exerciseId)), 'Open exercise missing.');
+    const exercise = administered.exercises!.find(({ exerciseId }) => !seeded.includes(exerciseId))!;
+    reviewerFailures = 2;
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: openAnswer } } });
+    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
+    await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'error', 'Technical failure missing.');
+    // The failure turn's first message declares t1: refused, the Tutor rewrites it without targets, and only that one reaches the chat.
+    await eventually(() => conversationText(id), (text) => text.includes('puoi riprovare.'), 'Failure message missing.');
+    expect(tutorRequests.length - before).toBe(3);
+    expect(userPart(tutorRequests.at(-1)!)).toContain('targetIds vuoto');
+    expect(await conversationText(id)).not.toContain('intanto hai capito la LEFT JOIN');
+    const database = createDatabase(environment.databaseUrl, 1);
+    try {
+      const entries = await database.pool.query<{ covered_target_ids: string[] }>("SELECT covered_target_ids FROM tutor_entries WHERE project_id = $1 AND author = 'tutor' AND action = 'explain'", [id]);
+      expect(entries.rows).toEqual([{ covered_target_ids: [] }]);
+    } finally {
+      await database.pool.end();
+    }
+  }, 240_000);
+
   it('redelivers a crashed evaluation and a restarted web without a second comment or a second administration', async () => {
     const { id, sessionId, activationVersion } = await tutorStudy('Riconsegna degli eventi');
     tutorScript.push(exerciseAction('Una prova a risposta chiusa.'));

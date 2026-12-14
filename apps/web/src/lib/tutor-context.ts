@@ -29,16 +29,25 @@ export function unknownTargetRefusal(targetId: string, nodeTargetIds: readonly s
 /** What `read_node` and the context give for a node the approved roadmap does not have. */
 export const NODE_UNAVAILABLE = 'Nodo non disponibile';
 
+/** TUTOR12: what the Tutor is told when it gives `previousAnswer` with no open question the learner replied to. */
+export const PREVIOUS_ANSWER_REFUSAL = 'previousAnswer vale solo per la domanda di domandaAperta, dopo che il learner le ha risposto in chat: qui non c’è una domanda aperta con una sua risposta. Ripeti l’azione senza previousAnswer.';
+
+/** TUTOR12: what the Tutor is told when the message that answers a failed evaluation declares targets: that message covers nothing. */
+export const FAILED_EVALUATION_COVERAGE_REFUSAL = 'Questo messaggio risponde a una valutazione non riuscita: dice solo che il learner può riprovare la valutazione e non spiega né copre obiettivi. Ripeti l’azione con targetIds vuoto.';
+
 /**
  * ONECHAT (D13): why the Tutor cannot open a node, or nothing when it can: a node of the map other than the active one, not blocked by
- * its prerequisites unless the learner already opened it. A blocked node stays the learner's choice, on the map.
+ * its prerequisites unless the learner already opened it. A blocked node stays the learner's choice, on the map. TUTOR12: while the active
+ * node is not learned (`activeLearned`, the map's «appreso»), only on the learner's request, whose words the Tutor quoted and the code
+ * found in a message of theirs after its last one (`learnerAsked`).
  */
-export function openNodeRefusal(input: { conceptId: string; activeNodeId: string; known: boolean; locked: boolean; idleSection: boolean }): string | undefined {
+export function openNodeRefusal(input: { conceptId: string; activeNodeId: string; known: boolean; locked: boolean; idleSection: boolean; activeLearned: boolean; learnerAsked: boolean }): string | undefined {
   if (!input.known) return `Il nodo «${input.conceptId}» non è nella mappa: usa uno degli id di mappa[].id.`;
   if (input.conceptId === input.activeNodeId) return 'La chat è già su questo nodo: scegli un’altra azione.';
   if (input.locked) return `Il nodo «${input.conceptId}» è bloccato dai prerequisiti e non puoi aprirlo tu: dillo al learner e lascia a lui la scelta; se vuole, può aprirlo dalla mappa confermando.`;
   // ONECHAT: a section opened by a change of node is worked before the chat moves again (no chain of moves without the learner).
   if (input.idleSection) return 'La chat è appena arrivata su questo nodo e il learner non ha ancora fatto nulla qui: lavora su questo nodo con lui; potrai aprirne un altro dopo un suo messaggio o un suo esercizio.';
+  if (!input.activeLearned && !input.learnerAsked) return 'Il nodo attivo non è ancora appreso (in mappa il suo stato non è «appreso»): un altro nodo si apre solo se il learner lo chiede in un suo messaggio dopo il tuo ultimo, e allora indica learnerRequest con le sue parole esatte. Altrimenti resta su questo nodo, senza proporre il successivo.';
   return undefined;
 }
 
@@ -200,11 +209,12 @@ export interface TutorActionFact {
 /**
  * TUTORCTX: the approved roadmap as the Tutor reads it in every turn of a node (`mappa`, D12): every node with its progress, access and
  * prerequisites; the node and its direct neighbours (prerequisites and dependents) also with their targets: statement, required level, the
- * pretest of the node, covered, the highest level passed and the last outcome (`targetExerciseStates`). The Tutor reads the other nodes'
- * targets with `read_node`. Each target of the active node says how to open it (`partenza`, D25): from a problem when its node's own
- * pretest probe passed (`probeVerifiedConceptIds`) or it has a valid pass, otherwise from an explanation; and how many questions in a row
- * the Tutor asked on it (`domandeDiFila`): the latest Tutor messages that are `ask` declaring it. No rule of the code acts on either: the
- * prompt does.
+ * pretest of the node, covered, the highest level passed and the last outcome (`targetExerciseStates`). TUTOR12: every other node with the
+ * id and statement of its targets, so that the Tutor finds in the map the node where a topic is treated (a question or request that belongs
+ * to another node is pointed there by the map, never by a name in the conversation); the rest of them it reads with `read_node`. Each
+ * target of the active node says how to open it (`partenza`, D25): from a problem when its node's own pretest probe passed
+ * (`probeVerifiedConceptIds`) or it has a valid pass, otherwise from an explanation; and how many questions in a row the Tutor asked on it
+ * (`domandeDiFila`): the latest Tutor messages that are `ask` declaring it. No rule of the code acts on either: the prompt does.
  */
 export function tutorMap(input: {
   roadmap: RoadmapProposal; nodeId: string; learning: LearningResult | null; targetStates: readonly TargetExerciseState[];
@@ -223,7 +233,7 @@ export function tutorMap(input: {
     const progress = learning?.projections.concepts.find((entry) => entry.conceptId === concept.id)?.progress ?? 'unseen';
     const availability = learning?.projections.availability.find((entry) => entry.conceptId === concept.id)?.availability ?? 'locked';
     const node = { id: concept.id, titolo: concept.title, stato: PROGRESS_WORDS[progress], accesso: ACCESS_WORDS[availability], prerequisiti: concept.prerequisiteIds };
-    if (!withTargets.has(concept.id)) return node;
+    if (!withTargets.has(concept.id)) return { ...node, obiettivi: roadmap.targets.filter((target) => target.conceptId === concept.id).map((target) => ({ id: target.id, enunciato: target.statement })) };
     const pretest = pretestReading(input.pretestOrientations, concept.id, verified);
     return { ...node, obiettivi: roadmap.targets.filter((target) => target.conceptId === concept.id).map((target) => {
       const state = states.get(target.id);
@@ -259,6 +269,28 @@ export function reviewsAtResumption(roadmap: RoadmapProposal, need: readonly Pic
   return [...byNode.values()];
 }
 
+/** TUTOR12: a question a Tutor message left to the learner (`question`), with its node and the Tutor's verdict on the reply, if any. */
+export interface TutorQuestionFact {
+  readonly seq: number;
+  readonly question: string;
+  readonly nodeId: string | null;
+  readonly outcome: 'correct' | 'incorrect' | null;
+}
+
+/**
+ * TUTOR12: the Tutor's questions as it reads them. `domandeRisolte`: those of the active node the learner solved (the Tutor answered their
+ * reply `correct`), in every chat of the project, the oldest first; `domandaAperta`: the latest question of this chat while it is not
+ * solved, with its node when it is another one and «sbagliata» once a reply was not right. Both are absent when empty.
+ */
+export function tutorQuestions(input: { solved: readonly TutorQuestionFact[]; open: TutorQuestionFact | null; nodeId: string }): Record<string, unknown> {
+  const { open } = input;
+  return {
+    ...(input.solved.length ? { domandeRisolte: input.solved.map(({ seq, question }) => ({ seq, domanda: question })) } : {}),
+    ...(open ? { domandaAperta: { seq: open.seq, domanda: open.question, ...(open.nodeId !== null && open.nodeId !== input.nodeId ? { nodeId: open.nodeId } : {}),
+      ...(open.outcome === 'incorrect' ? { ultimaRisposta: 'sbagliata' } : {}) } } : {}),
+  };
+}
+
 /** ONECHAT: the section of the active node has just begun: the chat came from `daNodo`, moved by the learner or by the Tutor. */
 export interface NodeChangeFact {
   readonly daNodo: string;
@@ -268,14 +300,15 @@ export interface NodeChangeFact {
 /**
  * The context of a Tutor turn, in the order the Tutor reads it: the goal, the node (`tutorNode`), the exercises of each of its targets
  * (`exercises`, TAUGHT: covered, the next level, a ready item, the highest pass, the last outcome and its origin), the map of the roadmap
- * (`tutorMap`), the active attachments, the returned exercise (`evento`), the resumption with the targets to review (`reviewsAtResumption`),
- * the change of node that opened this section (`cambioNodo`), the report of a review ended since the Tutor last wrote (`ripasso`), the
- * «Riformula» choice being answered and those of the recent window, the outcomes of the artifacts, the review with the prerequisites
- * to revisit, and the conversation.
+ * (`tutorMap`), the Tutor's solved and open questions (`tutorQuestions`), the active attachments, the returned exercise (`evento`), the
+ * resumption with the targets to review (`reviewsAtResumption`), the change of node that opened this section (`cambioNodo`), the report of
+ * a review ended since the Tutor last wrote (`ripasso`), the «Riformula» choice being answered and those of the recent window, the outcomes
+ * of the artifacts, the review with the prerequisites to revisit, and the conversation.
  */
 export function tutorTurnContext(input: {
   roadmap: RoadmapProposal | null | undefined; nodeId: string; goal: unknown; node: unknown; learning: LearningResult | null; targetStates: readonly TargetExerciseState[];
-  pretestOrientations: readonly PretestOrientation[]; tutorActions: readonly TutorActionFact[]; attachments: readonly unknown[];
+  pretestOrientations: readonly PretestOrientation[]; tutorActions: readonly TutorActionFact[]; questions: { readonly solved: readonly TutorQuestionFact[]; readonly open: TutorQuestionFact | null };
+  attachments: readonly unknown[];
   returnFact: Record<string, unknown> | null; suspendedAt: Date | null; reviewsAtResumption: readonly ReviewAtResumption[];
   nodeChange: NodeChangeFact | null; reviewReport: ReviewReport | null;
   rephrase: { readonly choice: RephraseChoice; readonly originalText: string } | null; rephraseDays: number; rephraseCounts: Partial<Record<RephraseChoice, number>>;
@@ -286,6 +319,7 @@ export function tutorTurnContext(input: {
   const mappa = roadmap ? tutorMap({ roadmap, nodeId: input.nodeId, learning: input.learning, targetStates: input.targetStates, pretestOrientations: input.pretestOrientations, tutorActions: input.tutorActions }) : [];
   const rephraseCounts = Object.entries(input.rephraseCounts).map(([choice, count]) => [REPHRASE_LABELS[choice as RephraseChoice], count]);
   return { goal: input.goal, node: input.node, exercises: input.targetStates.filter((state) => nodeTargetIds.has(state.targetId)), mappa,
+    ...tutorQuestions({ ...input.questions, nodeId: input.nodeId }),
     ...(input.attachments.length > 0 ? { attachments: input.attachments } : {}), ...(input.returnFact ? { evento: input.returnFact } : {}),
     ...(input.suspendedAt ? { ripresa: { sospesaIl: input.suspendedAt.toISOString(), ...(input.reviewsAtResumption.length ? { daRipassare: input.reviewsAtResumption } : {}) } } : {}),
     ...(input.nodeChange ? { cambioNodo: input.nodeChange } : {}), ...(input.reviewReport ? { ripasso: input.reviewReport } : {}),

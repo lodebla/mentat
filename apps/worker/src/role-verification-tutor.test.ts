@@ -52,6 +52,8 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
         // The session's Tutor messages as the web turn reads them, the latest first. An explanation's targetIds (exercise_on_request's
         // declares joins-left, the scenario's coverage) reach no field of the context: `domandeDiFila` counts questions only.
         tutorActions: conversation.entries.filter(({ author }) => author === 'tutor').reverse().map(({ action }) => ({ action: action ?? null, targetIds: [] })),
+        // TUTOR12: no scenario records a question of the Tutor.
+        questions: { solved: [], open: null },
         attachments: [], returnFact: null, suspendedAt: null, reviewsAtResumption: [], nodeChange: null, reviewReport: null, rephrase: null,
         rephraseDays: 30, rephraseCounts: {}, artifactOutcomes: [], review: null, reviewPrerequisites: undefined,
         conversation: tutorConversationContext({ conversation, entries: tutorContextEntries(conversation, null), attachments: new Map(), inactive: new Map(), compaction: null, chat: null, continuity: null, nodeId: concept.id }),
@@ -94,8 +96,8 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
     }
     // D13: the map of every scenario gives «aggregazioni» blocked by its prerequisites; the web turn refuses to open it, as the node in study.
     const { openNode } = tutorScenarioTools(TUTOR_SCENARIOS[0]!, () => undefined);
-    expect(await openNode('aggregazioni')).toContain('bloccato dai prerequisiti');
-    expect(await openNode(concept.id)).toBeDefined();
-    expect(await openNode('joins-left')).toBeDefined();
+    expect(await openNode({ conceptId: 'aggregazioni', message: 'Apro le aggregazioni.' })).toContain('bloccato dai prerequisiti');
+    expect(await openNode({ conceptId: concept.id, message: 'Restiamo qui.' })).toBeDefined();
+    expect(await openNode({ conceptId: 'joins-left', message: 'Apro.' })).toBeDefined();
   });
 });
