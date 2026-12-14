@@ -7,11 +7,11 @@ knowledge:
   - observed
 verified_against_commit: 19f46ae
 sources:
-  - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 413-435, 477-506, 511-523"
+  - "learning-harness-mvp-spec.md | 78af0645c19dc22de60666903bfd68a72a9cbee3 | lines 311-313, 413-435, 477-506, 511-523"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
-  - ".scratch/mentat-roadmap/spec.md | 15cbf64bbcbcb83fdc0fd240dd688ee464c597f7 | lines 136-159, 254-268"
+  - ".scratch/mentat-roadmap/spec.md | cea6cfcc24a7193d68484cb56a2fd9b8c405b2b8 | lines 136-159, 254-268"
   - ".scratch/mentat-roadmap/issues/02-validare-deterministicamente-una-struttura-proposta.md | 4154716328ca10c220bd4b1af4c7e93cb8ac6cff | lines 11-25"
-  - ".scratch/mentat-fondamenta/spec.md | 26adaa02513cfe8bd9b0ae1b01c76a16b0d48384 | lines 221-233, 306-318"
+  - ".scratch/mentat-fondamenta/spec.md | 0117c31d14a99f43558d86f03ce569eec8b8147b | lines 221-233, 306-318"
   - ".scratch/mentat-fondamenta/issues/07-engine-di-validita-e-riconferma.md | b3251eee0659febb46dd3f49def0cae0c191c33a | lines 11-28"
   - ".scratch/mentat-mvp/issues/16-account-segreti-consensi-cancellazione.md | ea2f722b787b994f7762ba76066a0e546382e66e | lines 119-125"
   - "apps/web/src/lib/config.ts | b3a02765609be9e3c2cd6b1aeb19128701d75982"
