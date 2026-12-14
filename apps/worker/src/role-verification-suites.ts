@@ -70,7 +70,7 @@ import {
   type TutorAgentAction,
   type TutorScenario,
 } from '@mentat/llm';
-import { readLimits } from '../../../packages/instance/src/limits';
+import { modelCallLimits, readLimits } from '../../../packages/instance/src/limits';
 import { artifactControlCapability } from '../../../packages/instance/src/capabilities';
 import { deploymentMode, telemetryDestination, telemetryInformationVersion } from '../../../packages/instance/src/telemetry';
 import { ArtifactControlUnavailableError } from './artifact-process';
@@ -261,7 +261,7 @@ async function invokeOnce(context: RunContext, tool: Tool, systemPrompt: string,
       systemPrompt,
       tools: [tool],
       input: userMessage,
-      silenceTimeoutMs: readLimits().modelSilenceMs,
+      ...modelCallLimits(),
       fetch: (...args) => {
         httpRequests += 1;
         return (context.input.fetch ?? globalThis.fetch)(...args);

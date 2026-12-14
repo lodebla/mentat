@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PgBoss } from 'pg-boss';
 import type { Clock } from '@mentat/engine';
-import { claimWorkForQueue, deliveryForClaimedWork, queueForWorkType, type DatabaseConnection } from '@mentat/db';
+import { claimWorkForQueue, deliveryForClaimedWork, queueForWorkType, reorderQueuedPoolPreparations, type DatabaseConnection } from '@mentat/db';
 import { recoverInterruptedRepositoryImports } from './repository-import';
 import { scheduleUnlockedExercisePools } from './exercise-preparation';
 
@@ -31,4 +31,6 @@ export async function dispatchPending(database: DatabaseConnection, boss: PgBoss
       [id, clock.now()],
     );
   }
+  // The pool already queued follows the learner's active node, also after a change of node (L3POOL).
+  await reorderQueuedPoolPreparations(database.pool);
 }

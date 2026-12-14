@@ -10,6 +10,7 @@ import { readProjectSnapshot } from '../../web/src/lib/projects';
 import { failureMessage, observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
 import { checkRepositoryReferenceRefresh, persistRepositoryReferenceRefresh, refreshRepositoryReferencesTool, type CheckedRepositoryRefresh, type RepositoryRefreshContext } from './repository-roadmap-refresh';
 import { readChangedRepositoryExcerpts } from './repository-reference-update';
+import { modelCallLimits } from '../../../packages/instance/src/limits';
 
 export const proposalTool: Tool = { name: 'propose_roadmap', description: 'Submit the complete roadmap and its targets.', parameters: RoadmapProposalSchema };
 /** What a new roadmap is asked for, with the rules every roadmap request carries (also the T24 verification). */
@@ -211,7 +212,7 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
                 : ROADMAP_PROPOSAL_PROMPT) +
                 ROADMAP_COMMON_PROMPT +
                 (attachments.length > 0 ? ' The learner attached text files, listed in attachments and readable under allegati/ with the same tools; use them as sources of the project.' : ''),
-              tools: [refresh ? refreshRepositoryReferencesTool : work.context.kind === 'patch' ? patchTool : proposalTool, ...(hasSources ? REPOSITORY_TUTOR_TOOLS : [])], silenceTimeoutMs: 60_000, now,
+              tools: [refresh ? refreshRepositoryReferencesTool : work.context.kind === 'patch' ? patchTool : proposalTool, ...(hasSources ? REPOSITORY_TUTOR_TOOLS : [])], ...modelCallLimits(), now,
               onPayload: async (payload, model) => { const adjusted = session.onPayload(payload, model); await recordProviderAttemptRequestCapabilities(database.pool, attemptId, session.capabilities); return adjusted; } });
             const usage = usageForCost(response.observedUsage);
             const estimate = costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });

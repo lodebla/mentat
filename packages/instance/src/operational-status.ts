@@ -155,12 +155,12 @@ interface AttemptRow {
 
 /**
  * Invocations that say nothing about the provider of a role: a QA simulation (I21), an invocation Mentat cancelled itself (graceful stop,
- * cancelled work; a silence beyond the ceiling stays a fault) and, for a role in `subscription` mode, a failure of the learner's own
+ * cancelled work; a stop by the silence, first-content or total duration limit stays a fault) and, for a role in `subscription` mode, a failure of the learner's own
  * account (reconnection, personal quota, refused credential): each invocation of such a role uses the personal ChatGPT access of the
  * learner who asked, so its failure is individual diagnostics (`packages/db/src/provider-status.ts`), never an instance state.
  */
 const RELEVANT_ATTEMPT = `completed_at IS NOT NULL AND simulation_id IS NULL
-  AND NOT (cause IS NOT DISTINCT FROM 'stopped' AND stop_reason IS DISTINCT FROM 'silence')
+  AND NOT (cause IS NOT DISTINCT FROM 'stopped' AND stop_reason IS DISTINCT FROM 'silence' AND stop_reason IS DISTINCT FROM 'no_content' AND stop_reason IS DISTINCT FROM 'total_duration')
   AND NOT ($3::boolean AND (unavailability IS NOT NULL OR provider_status IN (401, 403, 429)))`;
 
 /**

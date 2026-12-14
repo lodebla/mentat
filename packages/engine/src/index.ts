@@ -246,6 +246,8 @@ export {
   classifyProviderAttempt,
   decideNextInvocation,
   DEFAULT_REJECTION_WAIT,
+  PREPARATION_FAULT_REPETITION_LIMIT,
+  preparationRepeatsCall,
   ROLE_INVOCATION_LIMITS,
   TUTOR_CORRECTION_LIMIT,
   TUTOR_FAULT_REPETITION_LIMIT,

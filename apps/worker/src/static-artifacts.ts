@@ -16,7 +16,7 @@ import { artifactControlCapability } from '../../../packages/instance/src/capabi
 import { isRecord } from '../../../packages/artifacts/src/type-guards';
 import { readChangedRepositoryExcerpts } from './repository-reference-update';
 import { downloadChartData, embedChartData, generatorChartSpec } from './chart-data';
-import { readLimits } from '../../../packages/instance/src/limits';
+import { modelCallLimits, readLimits } from '../../../packages/instance/src/limits';
 import { checkChartRules } from '../../../packages/artifacts/src/chart-rules';
 
 const DataSourceSchema = Type.Object({ url: Type.String({ minLength: 1, maxLength: 2000 }), format: Type.Union([Type.Literal('csv'), Type.Literal('json')]) }, { additionalProperties: false });
@@ -218,7 +218,7 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
         let response;
         try {
           // The first request of the work has no failure to report; every retry carries the reason of the previous refusal.
-          response = await invokePiAi({ ...session, input: artifactRequestInput({ type: phase, goal: work.goal, citations: work.citations, previousFailure: rows.length === 0 ? null : previous, ...(refresh ? { referenceChanges: refresh.affected, changedFileExcerpts } : {}) }), systemPrompt: artifactSystemPrompt(phase) + (refresh ? ' Regenerate for the current copy, not the retired visual. Cite the current code actually used; do not teach deleted code as current.' : ''), tools: [ARTIFACT_TOOL], silenceTimeoutMs: 60_000, now });
+          response = await invokePiAi({ ...session, input: artifactRequestInput({ type: phase, goal: work.goal, citations: work.citations, previousFailure: rows.length === 0 ? null : previous, ...(refresh ? { referenceChanges: refresh.affected, changedFileExcerpts } : {}) }), systemPrompt: artifactSystemPrompt(phase) + (refresh ? ' Regenerate for the current copy, not the retired visual. Cite the current code actually used; do not teach deleted code as current.' : ''), tools: [ARTIFACT_TOOL], ...modelCallLimits(), now });
         } catch (error) {
           const classification = classifyProviderAttempt(observationForError(error));
           const providerError = error instanceof PiAiInvocationError ? error : undefined;

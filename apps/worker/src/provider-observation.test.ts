@@ -41,7 +41,7 @@ afterAll(async () => {
 
 async function invocationError(): Promise<unknown> {
   try {
-    await invokePiAi({ ...createPiModelSession({ configuration, endpoint }), input: 'ping', silenceTimeoutMs: 5_000 });
+    await invokePiAi({ ...createPiModelSession({ configuration, endpoint }), input: 'ping', silenceTimeoutMs: 5_000, firstContentTimeoutMs: 5_000, totalTimeoutMs: 5_000 });
   } catch (error) {
     return error;
   }

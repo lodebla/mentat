@@ -3,7 +3,12 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_CHART_LIMITS, type ChartLimits } from '../../artifacts/src/chart-rules';
 
 export interface InstanceLimits {
+  /** Longest pause between two events of a provider stream. */
   modelSilenceMs: number;
+  /** Longest wait for the first content (text, thinking or tool-call delta) of a provider invocation (L3POOL). */
+  modelFirstContentMs: number;
+  /** Longest duration of one provider invocation of `invokePiAi`, however steadily it streams (L3POOL). */
+  modelTotalMs: number;
   repositorySilenceMs: number;
   repositoryMaxFiles: number;
   repositoryMaxTextBytes: number;
@@ -116,8 +121,10 @@ function parseLimits(value: unknown): InstanceLimits {
   limits.accountDeletionPasswordAttempts ??= 5;
   limits.providerSimulationMinutes ??= 15;
   limits.simulatedLearnersSpendCapUsd ??= 2;
+  limits.modelFirstContentMs ??= 90_000;
+  limits.modelTotalMs ??= 180_000;
   if (!Number.isFinite(limits.simulatedLearnersSpendCapUsd) || (limits.simulatedLearnersSpendCapUsd as number) <= 0) throw new Error('Invalid resource limit: simulatedLearnersSpendCapUsd.');
-  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch', 'dataExportLinkDays', 'reviewerCalibrationMinimumCases', 'accountDeletionGraceDays', 'accountDeletionPasswordAttempts', 'providerSimulationMinutes']) {
+  for (const key of ['modelSilenceMs', 'modelFirstContentMs', 'modelTotalMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch', 'dataExportLinkDays', 'reviewerCalibrationMinimumCases', 'accountDeletionGraceDays', 'accountDeletionPasswordAttempts', 'providerSimulationMinutes']) {
     if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) < 1) throw new Error(`Invalid resource limit: ${key}.`);
   }
   if (!Number.isSafeInteger(limits.roadmapRestarts) || (limits.roadmapRestarts as number) < 0 ||
@@ -126,4 +133,9 @@ function parseLimits(value: unknown): InstanceLimits {
     throw new Error('Invalid resource limits.');
   }
   return limits as unknown as InstanceLimits;
+}
+
+/** The three limits of one provider invocation of `invokePiAi`, the same for every role on that runtime (the Tutor's agent loop has its own silence). */
+export function modelCallLimits(limits: InstanceLimits = readLimits()): { silenceTimeoutMs: number; firstContentTimeoutMs: number; totalTimeoutMs: number } {
+  return { silenceTimeoutMs: limits.modelSilenceMs, firstContentTimeoutMs: limits.modelFirstContentMs, totalTimeoutMs: limits.modelTotalMs };
 }

@@ -9,7 +9,7 @@ import {
   recordSummaryAttempt, storeSummary, type StoredSummary, type SummarySourceEntry,
 } from '@mentat/db';
 import { createPiModelSession, invokePiAi, PiAiInvocationError, type PiModelSession } from '@mentat/llm';
-import { readLimits } from '../../../packages/instance/src/limits';
+import { modelCallLimits, readLimits } from '../../../packages/instance/src/limits';
 import { observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
 
 const summaryFields = { summary: Type.String({ minLength: 1, pattern: '\\S' }), attachments: Type.Optional(Type.Array(Type.Object({ attachmentId: Type.String(), relevance: Type.String() }))) };
@@ -136,7 +136,7 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
       accountId: input.accountId, projectId: input.projectId, kind, sessionId, attemptNumber, modelConfigId: active.modelConfigId, outcome, startedAt: attemptStart, durationMs: Math.round(performance.now() - clock), recordedAt: input.now(), ...extra,
     });
     try {
-      const response = await invokePiAi({ ...session, input: body, systemPrompt: summarySystemPrompt(kind), tools: [summaryTool], silenceTimeoutMs: readLimits().modelSilenceMs, ...(input.signal ? { signal: input.signal } : {}), now: input.now });
+      const response = await invokePiAi({ ...session, input: body, systemPrompt: summarySystemPrompt(kind), tools: [summaryTool], ...modelCallLimits(), ...(input.signal ? { signal: input.signal } : {}), now: input.now });
       const usage = usageForCost(response.observedUsage);
       const cost = response.providerReportedUsd === undefined
         ? costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) })

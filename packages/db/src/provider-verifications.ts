@@ -733,8 +733,9 @@ export async function updateProviderAttempt(
     readonly providerReportedUsd?: number | null;
   },
 ): Promise<void> {
-  // A stop by Mentat keeps why as a code the retention never clears (I12): the silence ceiling of `PiAiInvocationError`, or a cancellation.
-  const stopReason = input.cause !== 'stopped' ? null : input.errorMessage !== null && SILENCE_STOP_MESSAGE.test(input.errorMessage) ? 'silence' : 'cancelled';
+  // A stop by Mentat keeps why as a code the retention never clears (I12): one of the limits of `PiAiInvocationError` (silence, first
+  // content, total duration: L3POOL), or a cancellation.
+  const stopReason = input.cause !== 'stopped' ? null : STOP_MESSAGES.find(([, pattern]) => input.errorMessage !== null && pattern.test(input.errorMessage))?.[0] ?? 'cancelled';
   await pool.query(
     `UPDATE provider_attempts SET status = $2, attempt_class = $2, cause = $3, unavailability = $4,
        provider_status = $5, retry_after_ms = $6, error_message = $7, cost_usd = $8, cost_provenance = $9,
@@ -746,8 +747,8 @@ export async function updateProviderAttempt(
   );
 }
 
-/** The text of the silence ceiling of `PiAiInvocationError` (packages/llm `provider-runtime.ts`). */
-const SILENCE_STOP_MESSAGE = /silence limit/i;
+/** The texts of the limits of `PiAiInvocationError` (packages/llm `provider-runtime.ts`), with the code each one is kept as. */
+const STOP_MESSAGES = [['silence', /silence limit/i], ['no_content', /first-content limit/i], ['total_duration', /total duration limit/i]] as const;
 
 export async function recordProviderRejectionAndRequeue(
   pool: Pool,

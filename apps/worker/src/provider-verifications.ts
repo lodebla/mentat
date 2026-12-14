@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PgBoss } from 'pg-boss';
-import { readLimits } from '../../../packages/instance/src/limits';
+import { modelCallLimits } from '../../../packages/instance/src/limits';
 import {
   classifyProviderAttempt,
   costOfInvocation,
@@ -254,8 +254,9 @@ export const CONNECTION_LOST = /UND_ERR_SOCKET|ECONNRESET|EPIPE|socket hang up|o
 
 export function observationForError(error: unknown): ProviderObservation {
   if (error instanceof PiAiInvocationError) {
-    if (error.kind === 'silence') return { kind: 'stopped_by_mentat', reason: 'silence' };
-    if (error.kind === 'cancelled') return { kind: 'stopped_by_mentat', reason: 'cancelled' };
+    if (error.kind === 'silence' || error.kind === 'no_content' || error.kind === 'total_duration' || error.kind === 'cancelled') {
+      return { kind: 'stopped_by_mentat', reason: error.kind };
+    }
     if (error.status !== undefined) {
       const quota = /insufficient[_ -]quota|quota[_ -]exhausted|billing[_ -](?:hard[_ -])?limit|out of credits|subscription[_ -]sharing[_ -]usage[_ -]limit[_ -]exceeded/i.test(`${error.code ?? ''} ${error.message}`);
       return { kind: 'http_error', status: error.status, quotaExhausted: quota };
@@ -483,7 +484,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
       const result = await invokePiAi({
         ...session,
         input: prompt,
-        silenceTimeoutMs: readLimits().modelSilenceMs,
+        ...modelCallLimits(),
         fetch: input.fetch,
         now: input.now,
         onPayload: async (payload, model) => {

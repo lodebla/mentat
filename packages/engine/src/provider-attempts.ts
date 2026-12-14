@@ -30,8 +30,8 @@ export type ProviderObservation =
   /** The complete raw output arrived and was stored, before any semantic validation. */
   | { readonly kind: 'output_received' }
   | { readonly kind: 'invalid_output' }
-  /** Mentat stopped the request: 60 s silence ceiling or cancellation. */
-  | { readonly kind: 'stopped_by_mentat'; readonly reason: 'silence' | 'cancelled' }
+  /** Mentat stopped the request: silence ceiling, no first content in time, total duration ceiling (L3POOL), or cancellation. */
+  | { readonly kind: 'stopped_by_mentat'; readonly reason: 'silence' | 'no_content' | 'total_duration' | 'cancelled' }
   /** An error or a broken stream after the request was sent and the provider started to answer. */
   | { readonly kind: 'interrupted_after_send' }
   /** The connection fell after the request was sent and before any response: the provider may have executed it. */
@@ -129,6 +129,17 @@ export const ROLE_INVOCATION_LIMITS: Readonly<Record<Exclude<ProviderRole, 'tuto
 
 export const TUTOR_CORRECTION_LIMIT = 3;
 export const TUTOR_FAULT_REPETITION_LIMIT = 1;
+/** Repetitions, per call of a preparation (draft, solver, decision), of a call that ended in a provider fault (L3POOL). */
+export const PREPARATION_FAULT_REPETITION_LIMIT = 1;
+
+/**
+ * Whether a preparation repeats this call: a provider fault (an interrupted stream, a 5xx, a stop by one of Mentat's limits) or a
+ * connection lost before any response. Never an invalid output, a rejection, a configuration error, or an uncertain call that may
+ * have reached the provider (a crash mid-call).
+ */
+export function preparationRepeatsCall(attempt: Pick<CycleAttempt, 'class' | 'cause'>): boolean {
+  return (attempt.class === 'failed' && attempt.cause !== 'invalid_output') || (attempt.class === 'uncertain' && attempt.cause === 'provider_fault');
+}
 
 /**
  * Decides the next step of a cycle from its persisted invocations. Queue redeliveries call

@@ -1,5 +1,7 @@
 {
   "modelSilenceMs": 60000,
+  "modelFirstContentMs": 90000,
+  "modelTotalMs": 180000,
   "repositorySilenceMs": 60000,
   "repositoryMaxFiles": 20000,
   "repositoryMaxTextBytes": 50000000,

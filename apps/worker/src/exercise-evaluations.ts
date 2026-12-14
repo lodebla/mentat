@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { PgBoss } from 'pg-boss';
-import { readLimits } from '../../../packages/instance/src/limits';
+import { modelCallLimits } from '../../../packages/instance/src/limits';
 import { reviewPlanSettings } from '../../../packages/instance/src/review-settings';
 import { Value } from '@sinclair/typebox/value';
 import {
@@ -319,7 +319,7 @@ async function runReviewerCycle(
         fetch: simulated ? simulatedProviderFetch(simulated) : input.fetch,
         systemPrompt: REVIEWER_SYSTEM_PROMPT,
         tools: [REVIEWER_VERDICT_TOOL],
-        silenceTimeoutMs: readLimits().modelSilenceMs,
+        ...modelCallLimits(),
         now: input.now,
         onPayload: async (payload, model) => {
           const requestPayload = session.onPayload(payload, model);

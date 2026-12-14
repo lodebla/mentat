@@ -8,6 +8,7 @@ import {
   recordProviderAttemptReceived, updateProviderAttempt, updateProviderAttemptValidation, type DatabaseConnection,
 } from '@mentat/db';
 import { createPiModelSession, invokePiAi, PiAiInvocationError } from '@mentat/llm';
+import { modelCallLimits } from '../../../packages/instance/src/limits';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type AttemptClass, type CycleAttempt, type ProviderUnavailability } from '@mentat/engine';
 import { configurationUnavailability, failureMessage, observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
 import { validateStaticArtifactInChild } from './artifact-process';
@@ -123,7 +124,7 @@ async function describeNewData(database: DatabaseConnection, vault: WorkerCreden
       let response;
       try {
         response = await invokePiAi({ ...session, input: `<dati_non_attendibili>\n${JSON.stringify(input).replaceAll('<', '\\u003c')}\n</dati_non_attendibili>`, systemPrompt: SUMMARY_RULES,
-          tools: [{ name: 'submit_semantic_summary', description: 'Submit the description of the chart with its new data.', parameters: summarySchema }], silenceTimeoutMs: 60_000, now });
+          tools: [{ name: 'submit_semantic_summary', description: 'Submit the description of the chart with its new data.', parameters: summarySchema }], ...modelCallLimits(), now });
       } catch (error) {
         const classification = classifyProviderAttempt(observationForError(error));
         const providerError = error instanceof PiAiInvocationError ? error : undefined;

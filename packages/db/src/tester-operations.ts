@@ -30,7 +30,7 @@ const newestFirst = <T extends { startedAt: string }>(entries: T[]): T[] => entr
 interface AttemptRow {
   id: string; tutor_turn_id: string | null; work_id: string | null; evaluation_run_id: string | null; roadmap_generation_work_id: string | null; cycle_id: string | null;
   model_config_id: string; role: string; attempt_number: number; status: OperationsInvocation['status']; attempt_class: string | null; cause: string | null; validation: string | null;
-  unavailability: string | null; rejection_reason: string | null; provider_status: number | null; stop_reason: 'silence' | 'cancelled' | null; started_at: Date; completed_at: Date | null; duration_ms: number | null;
+  unavailability: string | null; rejection_reason: string | null; provider_status: number | null; stop_reason: 'silence' | 'no_content' | 'total_duration' | 'cancelled' | null; started_at: Date; completed_at: Date | null; duration_ms: number | null;
   /** I21: a QA simulation replaced the provider call. */
   simulated: boolean;
   /** Its technical content is expired by the retention's own rule (`technicalContentExpired`). */
