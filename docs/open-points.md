@@ -57,9 +57,10 @@ I due nodi sono in produzione dal 14 dicembre. Il codice e i test coprono i punt
 
 - `readEvidenceRows` (`packages/db/src/learning-progress.ts`) legge `row.answer.kind` senza controllo sul valore nullo. Oggi lo protegge un vincolo del database.
 - `tests/V12-acceptance.test.ts` («push: lavori pendenti a worker fermo…») fallisce a volte: una preparazione del pool finisce `invalid_draft` dove il test aspetta `pending`. È una gara con il worker, presente anche prima di questo lavoro.
-- **La suite intera non è mai passata per intero sul commit finale.** GitHub non avvia i lavori (pagamenti o limite di spesa); la corsa di riserva sul sandbox si è interrotta due volte. Sull'ultimo tentativo: controlli e test unitari verdi; integrazione con due file rossi (`tests/FPRINT-tutor-context.test.ts`, corretto in `SUITE3`; `tests/E19-policy.test.ts`, caso «keeps an overdue level 2 review a recall exercise», rosso una volta nella corsa intera e verde da solo, 13 su 13); test e2e non eseguiti.
+- **Suite intera sul codice in produzione (14 dicembre, sandbox): un solo test rosso.** Controlli, test unitari e tutta l'integrazione verdi. Dei test e2e è fallito solo `tests/e2e/project-creation.spec.ts` («a self-hosted administrator manages an account…», 45,6 s); da solo passa (2 corse su 2, 24,9 s e 44,3 s). GitHub non ha ancora eseguito la suite (pagamenti o limite di spesa).
+- `tests/E19-policy.test.ts`, caso «keeps an overdue level 2 review a recall exercise»: rosso una volta in una corsa intera del 14 dicembre, verde da solo (13 su 13) e nella corsa intera seguente. Il motivo non era nel registro.
 - Le spec e2e `G07`, `G09`, `G10`, `G11`, `FIXG`, `FIXT13` e `FIXTB` scrivono fixture nella cartella temporanea di sistema.
-- `tests/e2e/project-creation.spec.ts`: il test ripete l'invio del login dopo il logout, perché la pagina perde il primo invio. Il codice del login non è stato toccato.
+- `tests/e2e/project-creation.spec.ts`: il test ripete l'invio del login dopo il logout, perché la pagina perde il primo invio. Il codice del login non è stato toccato. Il motivo del rosso nella suite intera (vedi sopra) non è stato cercato.
 - Nodi rimandati nel meta-progetto: `EPOCH0` (codice morto di F10 e compatibilità con stati mai rilasciati), `NAMES` (eccezioni per i nomi nelle copie inviate, I13).
 - Il ramo `exp/tutor-flow` (prove sul prompt) non è unito.
 
