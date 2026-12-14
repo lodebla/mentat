@@ -454,12 +454,13 @@ async function main(): Promise<void> {
       await slots.run({ jobId: job.id, type: 'generate_roadmap', interactive: true, workId: job.data.workId }, () => processRoadmapGeneration(database, vault, () => clock.now(), job.data.workId));
     }
   });
-  await boss.work<CreateProjectJob>(exercisePreparationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
+  const preparationPolling = { localConcurrency: slots.capacity, pollingIntervalSeconds: readLimits().preparationPollingIntervalSeconds };
+  await boss.work<CreateProjectJob>(exercisePreparationQueue, preparationPolling, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
       await runPreparationDelivery({ database, vault, now: () => clock.now(), monotonic: () => performance.now(), slots, delivery: job, background: false });
     }
   });
-  await boss.work<CreateProjectJob>(exerciseBackgroundPreparationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
+  await boss.work<CreateProjectJob>(exerciseBackgroundPreparationQueue, preparationPolling, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
       await runPreparationDelivery({ database, vault, now: () => clock.now(), monotonic: () => performance.now(), slots, delivery: job, background: true });
     }

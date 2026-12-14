@@ -9,6 +9,8 @@ export interface InstanceLimits {
   modelFirstContentMs: number;
   /** Longest duration of one provider invocation of `invokePiAi`, however steadily it streams (L3POOL). */
   modelTotalMs: number;
+  /** Seconds between two fetches of a worker loop of the exercise preparation queues, pg-boss's default (2); lowered only by tests. */
+  preparationPollingIntervalSeconds: number;
   repositorySilenceMs: number;
   repositoryMaxFiles: number;
   repositoryMaxTextBytes: number;
@@ -123,6 +125,8 @@ function parseLimits(value: unknown): InstanceLimits {
   limits.simulatedLearnersSpendCapUsd ??= 2;
   limits.modelFirstContentMs ??= 90_000;
   limits.modelTotalMs ??= 180_000;
+  limits.preparationPollingIntervalSeconds ??= 2;
+  if (!Number.isFinite(limits.preparationPollingIntervalSeconds) || (limits.preparationPollingIntervalSeconds as number) < 0.5) throw new Error('Invalid resource limit: preparationPollingIntervalSeconds.');
   if (!Number.isFinite(limits.simulatedLearnersSpendCapUsd) || (limits.simulatedLearnersSpendCapUsd as number) <= 0) throw new Error('Invalid resource limit: simulatedLearnersSpendCapUsd.');
   for (const key of ['modelSilenceMs', 'modelFirstContentMs', 'modelTotalMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch', 'dataExportLinkDays', 'reviewerCalibrationMinimumCases', 'accountDeletionGraceDays', 'accountDeletionPasswordAttempts', 'providerSimulationMinutes']) {
     if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) < 1) throw new Error(`Invalid resource limit: ${key}.`);

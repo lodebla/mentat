@@ -19,11 +19,12 @@ const originalLimits = process.env.MENTAT_LIMITS_FILE;
 const limitsDirectory = mkdtempSync(join(tmpdir(), 'mentat-l3pool-'));
 /**
  * The limits file is read at each provider invocation: replacing it changes the limits of the next calls. One worker place, so the
- * order in which the queue hands out the pool is the order of the provider calls.
+ * order in which the queue hands out the pool is the order of the provider calls. The preparation queues, read once when the worker
+ * starts, are polled every half second instead of every two, so a pool of twelve passes in a few seconds.
  */
 const writeLimits = (overrides: Record<string, number> = {}) => {
   const file = join(limitsDirectory, 'limits.json');
-  writeFileSync(`${file}.next`, JSON.stringify({ ...JSON.parse(readFileSync('config/limits.json', 'utf8')) as object, workerConcurrency: 1, workerInteractiveReserved: 0, ...overrides }));
+  writeFileSync(`${file}.next`, JSON.stringify({ ...JSON.parse(readFileSync('config/limits.json', 'utf8')) as object, workerConcurrency: 1, workerInteractiveReserved: 0, preparationPollingIntervalSeconds: 0.5, ...overrides }));
   renameSync(`${file}.next`, file);
 };
 /** The double answers every call that does not hang within milliseconds; a hung call meets these limits, seconds later. */

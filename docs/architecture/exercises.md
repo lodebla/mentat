@@ -149,7 +149,9 @@ Se quel tetto scende sotto 30 s (`PREPARATION_MIN_CALL_MS`), a qualunque fase, l
 Il minimo pesa due costi: un tentativo con poco tempo costa una chiamata, una rinuncia costa l'esercizio; in produzione una chiamata di preparazione dura in media circa 20 s e il Risolutore ha sempre risposto entro 30 s.
 Così la preparazione di produzione che aveva atteso 776 s il posto, con bozza di 22 s, Risolutore di 4 s e decisione di 20 s, è ammessa a 824 s.
 Il segnale di scadenza del lavoro (`job.signal`) arriva alla chiamata in corso, anche del riepilogo, che si annulla senza ripetizione.
-Limite accettato: un lavoro tardivo può aspettare il lock delle credenziali OAuth, che un'altra chiamata tiene al massimo per il suo tetto di 180 s, e quell'attesa non osserva il segnale; neppure `WorkerSlots.run` lo osserva mentre il lavoro aspetta un posto.
+Limite accettato: un lavoro tardivo può aspettare il lock delle credenziali OAuth dell'account, e quell'attesa non osserva il segnale di scadenza; neppure `WorkerSlots.run` lo osserva mentre il lavoro aspetta un posto.
+Il lock non ha un tetto proprio: chi lo tiene può rinnovare il token (fino a 30 s) e, in una valutazione, inserire il tentativo e invocare il modello; i 180 s sono il tetto dell'invocazione, non del lock.
+Le code delle preparazioni cercano un lavoro ogni `preparationPollingIntervalSeconds` di `config/limits.json` (2 s, la cadenza predefinita di pg-boss), letto all'avvio del worker.
 
 `administer_exercise` può restituire `accepted` quando manca un item: la richiesta resta associata al lavoro e la somministrazione è confermata solo dopo l’ammissione.
 Una preparazione in corso conserva una sola continuazione: una richiesta con un altro intento (ordinaria, test-out, richiesta citata dal learner, un altro run ancora attivo) riceve il conflitto `exercise_preparation_in_progress` invece di essere accettata senza seguito; la continuazione di un run fermato viene sostituita.
