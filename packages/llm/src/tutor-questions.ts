@@ -1,13 +1,14 @@
 import { Type } from '@sinclair/typebox';
 
 /**
- * TUTOR12: the Tutor's verdict on the learner's reply to the open question of the chat (`domandaAperta` in the context, `rispostaOra`
- * when a message of the turn answers it); the code records it on that question, and a question answered `correct` is one of its node's
- * solved ones (`domandeRisolte`). Every closing action that writes a message takes it, `exercise` too: a right answer in chat is recorded
- * when the turn goes on with a graded exercise (the exercise's own answer is never a reply to the chat's question).
+ * TUTOR12: the Tutor's verdict on the learner's reply to the open question of the chat (`domandaAperta` in the context; `rispostaOra`
+ * when a message of the turn follows it, a fact: the Tutor decides whether it is an answer); the code records it on that question, and a
+ * question answered `correct` is one of its node's solved ones (`domandeRisolte`). Every closing action that writes a message takes it,
+ * `exercise` too: a right answer in chat is recorded when the turn goes on with a graded exercise (the exercise's own answer is never a
+ * reply to the chat's question).
  */
 export const TUTOR_VERDICT_ARGUMENT = {
-  previousAnswer: Type.Optional(Type.Union([Type.Literal('correct'), Type.Literal('incorrect')], { description: 'Solo quando domandaAperta ha rispostaOra (il learner le ha appena risposto in chat): correct se l’ha risolta, incorrect se no. Ometti altrimenti.' })),
+  previousAnswer: Type.Optional(Type.Union([Type.Literal('correct'), Type.Literal('incorrect')], { description: 'Solo quando domandaAperta ha rispostaOra e il messaggio del learner risponde davvero alla domanda: correct se l’ha risolta, incorrect se no. Ometti altrimenti, senza giudicare la domanda.' })),
 };
 
 /**
