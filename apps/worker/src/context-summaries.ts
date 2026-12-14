@@ -34,6 +34,11 @@ export interface SummaryRuntime {
   readonly vault: WorkerCredentialVault;
   readonly now: () => Date;
   readonly signal?: AbortSignal;
+  /**
+   * The limits of each call, when the caller has a time budget of its own (a preparation, L3POOL): it may shorten the total limit or
+   * throw to stop the summary before the call; the configured limits otherwise.
+   */
+  readonly callLimits?: () => ReturnType<typeof modelCallLimits>;
 }
 
 export interface EnsureSummaryInput extends SummaryRuntime {
@@ -130,13 +135,14 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
   const history: CycleAttempt[] = [];
   for (let attemptNumber = 1; ; attemptNumber++) {
     input.signal?.throwIfAborted();
+    const limits = (input.callLimits ?? modelCallLimits)();
     const attemptStart = input.now();
     const clock = performance.now();
     const settle = (outcome: 'stored' | 'discarded' | 'failed', extra: { failure?: string; tokenUsage?: Record<string, number> | null; costUsd?: number | null; costProvenance?: string | null } = {}) => recordSummaryAttempt(pool, {
       accountId: input.accountId, projectId: input.projectId, kind, sessionId, attemptNumber, modelConfigId: active.modelConfigId, outcome, startedAt: attemptStart, durationMs: Math.round(performance.now() - clock), recordedAt: input.now(), ...extra,
     });
     try {
-      const response = await invokePiAi({ ...session, input: body, systemPrompt: summarySystemPrompt(kind), tools: [summaryTool], ...modelCallLimits(), ...(input.signal ? { signal: input.signal } : {}), now: input.now });
+      const response = await invokePiAi({ ...session, input: body, systemPrompt: summarySystemPrompt(kind), tools: [summaryTool], ...limits, ...(input.signal ? { signal: input.signal } : {}), now: input.now });
       const usage = usageForCost(response.observedUsage);
       const cost = response.providerReportedUsd === undefined
         ? costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) })

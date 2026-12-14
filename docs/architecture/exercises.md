@@ -140,9 +140,13 @@ Il motivo viaggia come codice (`stopReason` della classificazione, `updateProvid
 In una verifica di ruolo una chiamata fermata prima del primo contenuto manca il requisito di streaming; fermata dopo, il run è non valutabile e si ripete.
 Nella preparazione un guasto accertato della chiamata (errore o flusso interrotto, silenzio, tetto, connessione caduta prima della risposta) ripete la stessa chiamata una sola volta in tutta la preparazione, a ogni livello (`preparationRepeatsCall`, `PREPARATION_FAULT_REPETITION_LIMIT`): è una ripetizione tecnica, distinta dal limite di invocazioni del ruolo.
 Un output non valido, un rifiuto, un annullamento, un esito incerto dopo un crash e un errore nel salvare un output ricevuto non si ripetono.
+La chiamata il cui output non risulta salvato resta `sending` fino al commit finale del lavoro, che la chiude `uncertain`; una riga `received` resta com'è.
 Senza letture del repository una preparazione invia così al massimo quattro chiamate, 4 × 180 s = 720 s, entro la scadenza di 900 s del suo lavoro pg-boss.
-Le letture aggiungono chiamate: prima di ognuna `preparationCallFits` controlla che la chiamata, al suo tetto totale, e un margine di 60 s per il salvataggio finiscano prima della scadenza, contata da quando il worker riceve il lavoro; altrimenti la preparazione fallisce con `preparation_time_exhausted`.
-Il segnale di scadenza del lavoro (`job.signal`) arriva alla chiamata in corso, che si annulla senza ripetizione.
+La scadenza si conta da quando il worker riceve il lavoro, anche mentre aspetta un posto (`runPreparationDelivery`).
+Ogni chiamata della preparazione, letture del repository e riepilogo della chat compresi, ha come tetto totale il minore fra 180 s e il tempo che resta prima della scadenza meno un margine di 60 s per il salvataggio (`preparationCallLimit`).
+Se quel tetto scende sotto 60 s (`PREPARATION_MIN_CALL_MS`), la preparazione non invia la chiamata e fallisce con `preparation_time_exhausted`, che il learner legge come «La preparazione è rimasta in coda troppo a lungo: preparane un altro».
+Il minimo viene dalla produzione: il 99 % delle chiamate ricevute da una preparazione finisce entro 60 s, e una chiamata più corta sarebbe quasi sempre fermata prima di rispondere.
+Il segnale di scadenza del lavoro (`job.signal`) arriva alla chiamata in corso, anche del riepilogo, che si annulla senza ripetizione.
 
 `administer_exercise` può restituire `accepted` quando manca un item: la richiesta resta associata al lavoro e la somministrazione è confermata solo dopo l’ammissione.
 Una preparazione in corso conserva una sola continuazione: una richiesta con un altro intento (ordinaria, test-out, richiesta citata dal learner, un altro run ancora attivo) riceve il conflitto `exercise_preparation_in_progress` invece di essere accettata senza seguito; la continuazione di un run fermato viene sostituita.

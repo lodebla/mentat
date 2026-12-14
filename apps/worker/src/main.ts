@@ -49,7 +49,7 @@ import { alignFollowingProjects, recordInstalledBuild } from './follow-installed
 import { processLocalRepositoryListings } from './local-repository-listings';
 import { processPerformanceProposal } from './performance-proposals';
 import { processRoadmapGeneration } from './roadmap-generation';
-import { processExercisePreparation } from './exercise-preparation';
+import { runPreparationDelivery } from './exercise-preparation';
 import { dispatchPending } from './dispatch';
 import { WorkerSlots } from './worker-slots';
 import { processStaticArtifact } from './static-artifacts';
@@ -456,16 +456,12 @@ async function main(): Promise<void> {
   });
   await boss.work<CreateProjectJob>(exercisePreparationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
-      // The expiry runs from the fetch, also while the job waits for a place (L3POOL).
-      const delivery = { signal: job.signal, expiresAt: performance.now() + job.expireInSeconds * 1_000 };
-      await slots.run({ jobId: job.id, type: 'prepare_exercise', interactive: true, workId: job.data.workId }, () => processExercisePreparation(database, vault, () => clock.now(), job.data.workId, delivery));
+      await runPreparationDelivery({ database, vault, now: () => clock.now(), monotonic: () => performance.now(), slots, delivery: job, background: false });
     }
   });
   await boss.work<CreateProjectJob>(exerciseBackgroundPreparationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
-      const delivery = { signal: job.signal, expiresAt: performance.now() + job.expireInSeconds * 1_000 };
-      const priority = await database.pool.query<{ priority: string }>('SELECT priority FROM exercise_preparations WHERE work_id=$1', [job.data.workId]);
-      await slots.run({ jobId: job.id, type: 'prepare_exercise', interactive: priority.rows[0]?.priority === 'interactive', workId: job.data.workId }, () => processExercisePreparation(database, vault, () => clock.now(), job.data.workId, delivery));
+      await runPreparationDelivery({ database, vault, now: () => clock.now(), monotonic: () => performance.now(), slots, delivery: job, background: true });
     }
   });
   await boss.work<CreateProjectJob>(artifactGenerationQueue, { localConcurrency: slots.capacity }, async ([job]) => {

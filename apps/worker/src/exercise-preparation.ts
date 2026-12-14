@@ -3,7 +3,7 @@ import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { ExerciseItemSchema, exerciseCodeRefs, validateExerciseItem, classifyProviderAttempt, costOfInvocation, preparationCallFits, preparationRepeatsCall, type AttemptClass, type CodeRefValidation, type CycleAttempt, type ExerciseItem, type StopReason } from '@mentat/engine';
+import { ExerciseItemSchema, exerciseCodeRefs, validateExerciseItem, classifyProviderAttempt, costOfInvocation, preparationCallLimit, preparationRepeatsCall, type AttemptClass, type CodeRefValidation, type CycleAttempt, type ExerciseItem, type StopReason } from '@mentat/engine';
 import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, chatLeftTargetNode, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, settleAssessmentRunAfterPreparation, supersedeActiveTutorTurns, updateProviderAttempt, type ActiveModelConfigurationRecord, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
 import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, roleBlockedReason, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, SolverFeedbackSchema, solverInput, type ListFilesArgs, type PiAiInvocationResult, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
 import { modelCallLimits } from '../../../packages/instance/src/limits';
@@ -12,6 +12,7 @@ import { chatSummaryForGenerators } from './context-summaries';
 import { acceptRepositoryRead, generationProvenance, KEPT_READS, registerGenerationContext, relevantTargets } from './generation-context';
 import { ArtifactControlUnavailableError, validateStaticArtifactInChild } from './artifact-process';
 import { failureMessage, observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
+import type { WorkerSlots } from './worker-slots';
 
 export const decisionSchema = Type.Object({ decision: Type.Union([Type.Literal('keep'), Type.Literal('revise'), Type.Literal('hold')]), rationale: Type.String({ minLength: 1, pattern: '\\S' }), unresolvedSubstantialIssue: Type.Boolean(), item: ExerciseItemSchema }, { additionalProperties: false });
 const draftSchema = Type.Object({ item: ExerciseItemSchema }, { additionalProperties: false });
@@ -53,10 +54,30 @@ interface Attempt { id: string; attempt_number: number; status: string; cause: C
 class RepeatableCallFault extends Error {}
 
 /**
- * The pg-boss job that delivers a preparation (L3POOL): its signal aborts at the job's expiry, and `expiresAt` (on the `performance.now()`
- * clock, the one of the expiry) is when that happens, measured from the moment the handler received the job.
+ * The pg-boss job that delivers a preparation (L3POOL): its signal aborts at the job's expiry, and `expiresAt`, on the `monotonic`
+ * clock, is when that happens, measured from the moment the handler received the job.
  */
-export interface PreparationJob { readonly signal: AbortSignal; readonly expiresAt: number }
+export interface PreparationJob { readonly signal: AbortSignal; readonly expiresAt: number; readonly monotonic: () => number }
+
+/** What pg-boss hands the handler of a preparation queue. */
+export interface PreparationDelivery { readonly id: string; readonly signal: AbortSignal; readonly expireInSeconds: number; readonly data: { readonly workId: string } }
+
+/**
+ * Runs a delivered preparation on a worker place. Its time runs from the delivery, also while it waits for a place: pg-boss expires
+ * the job `expireInSeconds` after handing it out, whatever the wait (L3POOL). A background job promoted to interactive meanwhile takes
+ * an interactive place.
+ */
+export async function runPreparationDelivery(input: {
+  readonly database: DatabaseConnection; readonly vault: WorkerCredentialVault; readonly now: () => Date; readonly monotonic: () => number;
+  readonly slots: WorkerSlots; readonly delivery: PreparationDelivery; readonly background: boolean;
+}): Promise<void> {
+  const { delivery } = input;
+  const job: PreparationJob = { signal: delivery.signal, expiresAt: input.monotonic() + delivery.expireInSeconds * 1_000, monotonic: input.monotonic };
+  const interactive = !input.background
+    || (await input.database.pool.query<{ priority: string }>('SELECT priority FROM exercise_preparations WHERE work_id=$1', [delivery.data.workId])).rows[0]?.priority === 'interactive';
+  await input.slots.run({ jobId: delivery.id, type: 'prepare_exercise', interactive, workId: delivery.data.workId },
+    () => processExercisePreparation(input.database, input.vault, input.now, delivery.data.workId, job));
+}
 
 function argumentsOf(message: unknown, name: string): unknown {
   if (!message || typeof message !== 'object' || !('content' in message) || !Array.isArray(message.content)) return null;
@@ -202,8 +223,18 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     const hasRepository = await repository.available();
     const hasSources = await repository.hasSources();
     const attachments = await repository.activeAttachments();
+    /**
+     * The limits of the next call of this preparation, the chat summary's included: the total ceiling is what remains before the expiry
+     * of the job, less the margin of the final commit, and below the shortest useful call the preparation gives up (L3POOL).
+     */
+    const callLimits = () => {
+      const limits = modelCallLimits();
+      const totalTimeoutMs = preparationCallLimit(job.expiresAt - job.monotonic(), limits.totalTimeoutMs);
+      if (totalTimeoutMs === null) throw new Error('preparation_time_exhausted');
+      return { ...limits, totalTimeoutMs };
+    };
     // Generators get the summary of the chat, never the transcript; made outside any transaction, and absent when no summary could be made.
-    const summary = await chatSummaryForGenerators({ pool: database.pool, vault, now, accountId: work.account_id, projectId: work.project_id });
+    const summary = await chatSummaryForGenerators({ pool: database.pool, vault, now, signal: job.signal, callLimits, accountId: work.account_id, projectId: work.project_id });
     const chatSummary = summary?.text ?? null;
     // What the learner already met on the relevant targets and the pertinent passages of the active attachments: read by the code, offered as data.
     const roadmap = (await readProjectSnapshot(database.pool, work.account_id, work.project_id))?.roadmap?.proposal ?? null;
@@ -232,9 +263,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         if (preparationRepeatsCall(preparationCalls)) throw new RepeatableCallFault(saved.error_message ?? `invocation_${saved.status}`);
         throw new Error(`invocation_${saved.status}`);
       }
-      const limits = modelCallLimits();
-      // No call starts that could still run, with the final commit, past the expiry of the job (L3POOL): repository reads add calls.
-      if (!preparationCallFits(job.expiresAt - performance.now(), limits.totalTimeoutMs)) throw new Error('preparation_time_exhausted');
+      const limits = callLimits();
       const candidate = { role: config.role, provider: config.provider, api: config.api, accessMode: config.accessMode, model: config.model, endpointCredentialId: config.endpointCredentialId, apiKeyCredentialId: config.apiKeyCredentialId, parameters: config.parameters };
       if (!Value.Check(ModelConfigurationRequestSchema, candidate)) throw new Error('misconfigured');
       const configuration: ModelConfigurationRequest = candidate;
@@ -413,6 +442,9 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     const causedBy = originRequest?.tutorTurnId ? originRequest.causedBy ?? undefined
       : work.unlock_ordinal === null && !origin.rows[0]?.for_reentry && !origin.rows[0]?.after_outcome ? work.command_id : undefined;
     const event = await appendProjectEvent(client, { projectId: work.project_id, type: status === 'failed' ? 'exercise_preparation_failed' : 'exercise_preparation_completed', now: now(), causedBy, refs: { projectId: work.project_id, workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
+    // A call whose output was not confirmed saved (L3POOL) is left `sending` by a preparation that went on failing: nothing sends it
+    // again, so it ends uncertain with the work; a `received` row stays as it is.
+    await client.query(`UPDATE provider_attempts SET status = 'uncertain', attempt_class = 'uncertain', completed_at = $2, cost_provenance = 'unknown' WHERE exercise_preparation_work_id = $1 AND status = 'sending'`, [workId, now()]);
     await client.query('UPDATE work_items SET status = $2, completed_seq = $3, completed_at = $4, outcome = $5::jsonb WHERE id = $1', [workId, status === 'failed' ? 'failed' : 'completed', event.seq, now(), JSON.stringify({ status, ...(failure ? { reason: failure } : {}) })]);
     await client.query('COMMIT');
   } catch (error) { await client.query('ROLLBACK').catch(() => undefined); throw error; } finally { client.release(); }

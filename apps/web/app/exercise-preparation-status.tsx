@@ -18,6 +18,7 @@ const FAILURE_TEXT: Readonly<Record<string, string>> = {
   roadmap_changed: 'La roadmap è cambiata durante la preparazione: preparane un altro.',
   source_archived: 'Il materiale usato dall’esercizio è stato archiviato: preparane un altro.',
   target_under_review: 'Questo obiettivo è in revisione: per ora non si preparano altri esercizi.',
+  preparation_time_exhausted: 'La preparazione è rimasta in coda troppo a lungo: preparane un altro.',
 };
 
 type Preparation = NonNullable<ProjectSnapshot['exercisePreparations']>[number];

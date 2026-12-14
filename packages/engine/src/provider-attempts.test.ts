@@ -3,7 +3,8 @@ import {
   classifyProviderAttempt,
   decideNextInvocation,
   PREPARATION_COMMIT_MARGIN_MS,
-  preparationCallFits,
+  PREPARATION_MIN_CALL_MS,
+  preparationCallLimit,
   preparationRepeatsCall,
   waitAfterRejection,
   type CycleAttempt,
@@ -83,7 +84,7 @@ describe('preparationRepeatsCall (L3POOL)', () => {
     const history: CycleAttempt[] = [];
     for (const stage of ['draft', 'solver', 'decision']) {
       for (;;) {
-        expect(preparationCallFits(remaining, total), stage).toBe(true);
+        expect(preparationCallLimit(remaining, total), stage).toBe(total);
         remaining -= total;
         history.push(stopped('total_duration'));
         if (preparationRepeatsCall(history)) continue;
@@ -94,9 +95,16 @@ describe('preparationRepeatsCall (L3POOL)', () => {
     expect(history).toHaveLength(4);
     expect(900_000 - remaining).toBe(720_000);
     expect(remaining).toBeGreaterThanOrEqual(PREPARATION_COMMIT_MARGIN_MS);
-    // Repository reads add calls: a call that could end within the commit margin of the expiry is never sent.
-    expect(preparationCallFits(total + PREPARATION_COMMIT_MARGIN_MS, total)).toBe(true);
-    expect(preparationCallFits(total + PREPARATION_COMMIT_MARGIN_MS - 1, total)).toBe(false);
+  });
+
+  it('shortens a call to the time left before the expiry, and gives up only below the shortest useful call', () => {
+    // A pool job that waited 775 s for a place still sends its calls, each ending with the commit margin before the expiry.
+    expect(preparationCallLimit(125_000, 180_000)).toBe(65_000);
+    expect(preparationCallLimit(PREPARATION_MIN_CALL_MS + PREPARATION_COMMIT_MARGIN_MS, 180_000)).toBe(PREPARATION_MIN_CALL_MS);
+    expect(preparationCallLimit(PREPARATION_MIN_CALL_MS + PREPARATION_COMMIT_MARGIN_MS - 1, 180_000)).toBeNull();
+    // A configured limit that still fits is kept, also when it is shorter than the shortest useful call.
+    expect(preparationCallLimit(900_000, 90_000)).toBe(90_000);
+    expect(preparationCallLimit(PREPARATION_COMMIT_MARGIN_MS + 4_000, 4_000)).toBe(4_000);
   });
 });
 
