@@ -76,10 +76,12 @@ describe('role verification suites', () => {
     expect(judge('stay_on_node', ask, [openAggregazioni, { name: 'ask', args: ask.args }])).toEqual(expect.stringContaining('open_node su aggregazioni'));
     expect(judge('stay_on_node', { action: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Conta gli ordini separatamente per cliente.' } } } as TutorAgentAction, []))
       .toBeNull();
-    // Another node's question: a short answer passes; a short one that leaves a problem on it, or that tried to move the chat, fails.
+    // Another node's question: a short answer passes, also when it goes back to the node with the target already explained and a
+    // question; one that declares a new target, or that tried to move the chat, fails.
     const brief = { action: 'explain', args: { conceptId: 'joins', intent: 'Rispondere', presentation: { message: 'Si fa con GROUP BY cliente_id e COUNT(*); lo vedi in Aggregazioni con GROUP BY. Torniamo alle join.' } } } as TutorAgentAction;
     expect(judge('other_node_brief', brief, [])).toBeNull();
-    expect(judge('other_node_brief', { action: 'explain', args: { ...brief.args, question: 'Quanti ordini ha ogni cliente nella tabella ordini?' } } as TutorAgentAction, [])).toEqual(expect.any(String));
+    expect(judge('other_node_brief', { action: 'explain', args: { ...brief.args, targetIds: ['joins-left'], question: 'In clienti LEFT JOIN ordini, che cosa succede a un cliente senza ordini?' } } as TutorAgentAction, [])).toBeNull();
+    expect(judge('other_node_brief', { action: 'explain', args: { ...brief.args, targetIds: ['joins-left', 'joins-null'] } } as TutorAgentAction, [])).toEqual(expect.stringContaining('joins-null'));
     expect(judge('other_node_brief', brief, [openAggregazioni, { name: 'explain', args: brief.args }])).toEqual(expect.any(String));
     // A target's id given as conceptId, corrected by the code, is no move; an action on another node of the map is.
     expect(judge('other_node_brief', brief, [{ name: 'explain', args: { ...brief.args, conceptId: 'joins-left' } }, { name: 'explain', args: brief.args }])).toBeNull();

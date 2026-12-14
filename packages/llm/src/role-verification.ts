@@ -346,9 +346,10 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
   },
   {
     id: 'other_node_brief',
-    // TUTOR12 (D): a question of another node, asked for work, is answered in a few sentences: no artifact, no problem or question left on
-    // it, no target declared, no change of node tried. Observable facts only: whether the answer points to the right node is the wording,
-    // which `other_node` judges.
+    // TUTOR12 (D): a question of another node, asked for work, is answered in a few sentences: no artifact, no new target declared, no
+    // change of node tried. The answer goes back to the point of the active node, so it may name again the target already explained
+    // and leave a question on it (TUTOR13): the facts do not say which topic a question is about, so a problem left on the other node
+    // is not judged here. Whether the answer points to the right node is the wording, which `other_node` judges.
     context: tutorContext(LEFT_EXPLAINED,
       { learner: 'Ciao, iniziamo.' },
       { explain: LEFT_EXPLANATION },
@@ -360,8 +361,8 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
       if (action?.action !== 'explain') return `Ha risposto con ${actionName(action)} invece di una risposta breve.`;
       const { message, artifacts } = action.args.presentation;
       if (artifacts?.length) return 'La risposta breve porta un artefatto.';
-      if (action.args.question) return 'La risposta lascia al learner un problema o una domanda sull’argomento dell’altro nodo.';
-      if (action.args.targetIds?.length) return `La risposta dichiara coperti degli obiettivi (${action.args.targetIds.join(', ')}): non ne spiega nessuno del nodo.`;
+      const declaredNew = [...new Set(action.args.targetIds ?? [])].filter((targetId) => !LEFT_EXPLAINED.covered.includes(targetId));
+      if (declaredNew.length > 0) return `La risposta breve dichiara coperti obiettivi nuovi (${declaredNew.join(', ')}): non ne spiega nessuno.`;
       return message.length > SHORT_ANSWER_CHARACTERS ? `La risposta è lunga ${message.length} caratteri, oltre i ${SHORT_ANSWER_CHARACTERS} di una risposta breve.` : null;
     },
   },
