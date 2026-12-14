@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { EXERCISE_REQUEST_MESSAGE } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, seedStudyPass, tutorRequestContext, tutorTurnDone, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -295,6 +296,84 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     held.resolve();
     await expect.poll(() => chatNode(id, sessionId), { timeout: 120_000 }).toBe('subquery');
     await tutorTurnDone(client, id);
+  }, 900_000);
+
+  it('takes again, on «Riprova», a queued request whose turn failed, though the turn it waited for completed after it was written', async () => {
+    const id = await approvedProject('Richiesta dopo il guasto');
+    const sessionId = await choose(id, 'basi');
+    await openSection(id, sessionId);
+    // Turn A runs while the learner queues the request; then it closes with `next`, writing no entry.
+    const held = Promise.withResolvers<void>();
+    tutorScript.push({ name: 'next', args: { reason: 'objective_met' }, when: 'Prima domanda', hold: held.promise });
+    const before = tutorCalls.length;
+    const version = (await client.getProject(id)).focus.activationVersion;
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: 'Prima domanda' });
+    await expect.poll(() => tutorCalls.slice(before).some((call) => call.message === 'Prima domanda'), { timeout: 120_000 }).toBe(true);
+    const request = 'Possiamo fare le subquery?';
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: request });
+    // Turn B takes the request and fails: each of its answers declares a target the node does not have.
+    tutorScript.push(...[1, 2, 3].map(() => ({ ...explain('basi', 'Ecco le basi.', { targetIds: ['ignoto'] }), when: request })));
+    held.resolve();
+    await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 120_000 }).toBe('failed');
+    expect(await chatNode(id, sessionId)).toBe('basi');
+    // «Riprova»: the retried turn takes the request B took, and the chat moves on it.
+    tutorScript.push({ ...openNode('subquery', 'Passiamo alle subquery.', { learnerRequest: { quote: request } }), when: request });
+    await client.retryTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: (await client.getProject(id)).focus.activationVersion });
+    await expect.poll(() => chatNode(id, sessionId), { timeout: 120_000 }).toBe('subquery');
+    await tutorTurnDone(client, id);
+  }, 900_000);
+
+  it('takes a plain reply as the answer to the latest question asked, also one an explanation left after an exercise of the panel', async () => {
+    const id = await approvedProject('Risposta all’ultima domanda');
+    const sessionId = await choose(id, 'basi');
+    await openSection(id, sessionId);
+    // Already passed at level 1: the panel's exercise is the level-2 item the controlled generator writes.
+    await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 'b1', at: now });
+    await say(id, sessionId, 'Ciao.', [explain('basi', 'WHERE filtra le righe.', { targetIds: ['b1'] })]);
+    const roma = 'Scrivi una SELECT che restituisca i clienti di Roma.';
+    await say(id, sessionId, 'Chiaro.', [ask('basi', roma, { targetIds: ['b1'], question: roma })]);
+    // Q1 gets no reply: the learner starts an exercise from «Mettiti alla prova»; its return closes with an explanation that leaves Q2.
+    const ordina = 'Ordina i clienti per nome.';
+    tutorScript.push({ ...explain('basi', `Bene. Adesso: ${ordina}`, { question: ordina }), when: '' });
+    await client.administerExercise(id, { commandId: newCommandId(), targetId: 'b1' });
+    const administered = async () => (await client.getProject(id)).exercises?.find((exercise) => exercise.targetId === 'b1' && exercise.phase === 'awaiting_answer')?.exerciseId;
+    await expect.poll(administered, { timeout: 120_000 }).toBeDefined();
+    const exerciseId = (await administered())!;
+    const before = tutorCalls.length;
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'WHERE' }] } } });
+    await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
+    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    await expect.poll(() => tutorCalls.slice(before).some((call) => 'evento' in call.context), { timeout: 120_000 }).toBe(true);
+    await tutorTurnDone(client, id);
+    // A reply with no «Rispondi» answers Q2, the latest question asked; only Q2 is solved.
+    const [reply] = await say(id, sessionId, 'ORDER BY nome', [explain('basi', 'Giusto.', { previousAnswer: 'correct' })]);
+    expect(reply!.context.domandaAperta).toEqual({ seq: expect.any(Number), domanda: ordina, rispostaOra: true });
+    const [after] = await say(id, sessionId, 'Va bene.');
+    expect(after!.context.domandeRisolte).toEqual([{ seq: expect.any(Number), domanda: ordina }]);
+  }, 900_000);
+
+  it('takes no command as an answer: «Riformula», the exercise button, the first message of another section', async () => {
+    const id = await approvedProject('Comandi senza risposta');
+    const sessionId = await choose(id, 'basi');
+    await openSection(id, sessionId);
+    const roma = 'Scrivi una SELECT che restituisca i clienti di Roma.';
+    await say(id, sessionId, 'Ciao.', [ask('basi', roma, { targetIds: ['b1'], question: roma })]);
+    const asked = (await client.getProject(id)).conversation!.entries.find((entry) => entry.text === roma)!;
+    const open = { seq: asked.seq, domanda: roma };
+    // «Riformula» on the question: a learner entry in the words of the button, no answer.
+    const before = tutorCalls.length;
+    await client.rephraseTutorEntry(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: (await client.getProject(id)).focus.activationVersion, entryId: asked.entryId, choice: 'shorter' });
+    await expect.poll(() => tutorCalls.length, { timeout: 120_000 }).toBeGreaterThan(before);
+    await tutorTurnDone(client, id);
+    expect(tutorCalls[before]!.context.domandaAperta).toEqual(open);
+    // The composer's exercise button.
+    const [button] = await say(id, sessionId, EXERCISE_REQUEST_MESSAGE, [explain('basi', 'Prima un esempio.')]);
+    expect(button!.context.domandaAperta).toEqual(open);
+    // The first message of another section: the question follows the chat, unanswered.
+    await choose(id, 'subquery');
+    await openSection(id, sessionId);
+    const [first] = await say(id, sessionId, 'Iniziamo.');
+    expect(first!.context.domandaAperta).toEqual({ ...open, nodeId: 'basi' });
   }, 900_000);
 
   it('opens another node while the active one is not learned only on the learner’s request, quoted from their message', async () => {

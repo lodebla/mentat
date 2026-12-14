@@ -33,23 +33,27 @@ async function withoutInactiveSources<T>(pool: Pool, projectId: string, value: T
 /** `node_id`: the session's node; for a `preparation` session, which has none, {@link PREPARATION_CONCEPT_ID}, the concept its actions name. */
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review' | 'preparation'; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
 
-/** A learner message a turn takes (`readTakenMessages`). `reply_to_entry_id`: the entry it replies to (the «Rispondi» of the chat, or the open question it followed). */
-type TakenMessage = { id: string; seq: number; text: string; reply_to_entry_id: string | null };
+/**
+ * A learner message a turn takes (`readTakenMessages`). `reply_to_entry_id`: the entry it replies to (the «Rispondi» of the chat, or the
+ * latest question it followed); `rephrase_of`: the Tutor entry a «Riformula» choice redoes.
+ */
+type TakenMessage = { id: string; seq: number; text: string; reply_to_entry_id: string | null; rephrase_of: string | null };
 
 /**
  * TUTOR12: the learner messages a turn takes, by delivery, not by their place in the chat: those delivered to it (`turn_id`; a message
  * queued behind a running turn is delivered to the next one, whatever its seq), and, for a retry or the next message after a failure,
- * those of a failed turn that no completed turn of the chat and no change of node followed. A message an earlier turn took belongs to
- * that turn, answered or not (a request of the learner already served, or the deterministic «Cambiamo nodo»).
+ * those of a failed turn that no completed turn of the chat and no change of node followed. Turns are in the order they took their
+ * messages (`ordinal`); a change of node follows the failed turn when it comes after the turn's last event, its failure. A message an
+ * earlier turn took belongs to that turn, answered or not (a request of the learner already served, or the deterministic «Cambiamo nodo»).
  */
 async function readTakenMessages(db: Pool | PoolClient, sessionId: string, turnId: string): Promise<TakenMessage[]> {
   const taken = await db.query<TakenMessage>(
-    `SELECT e.id, e.seq, e.text, e.reply_to_entry_id FROM tutor_entries e JOIN tutor_turns t ON t.id = e.turn_id
+    `SELECT e.id, e.seq, e.text, e.reply_to_entry_id, e.rephrase_of FROM tutor_entries e JOIN tutor_turns t ON t.id = e.turn_id
      WHERE e.session_id = $1 AND e.author = 'learner' AND e.delivery_status = 'delivered'
        AND (t.id = $2 OR (t.status = 'failed'
-         AND NOT EXISTS (SELECT 1 FROM tutor_turns c JOIN project_events ev ON ev.project_id = c.project_id AND ev.refs->>'turnId' = c.id::text
-           WHERE c.session_id = $1 AND c.status = 'completed' AND ev.seq > e.seq)
-         AND NOT EXISTS (SELECT 1 FROM tutor_node_changes n WHERE n.session_id = $1 AND n.seq > e.seq)))
+         AND NOT EXISTS (SELECT 1 FROM tutor_turns c WHERE c.session_id = $1 AND c.status = 'completed' AND c.ordinal > t.ordinal)
+         AND NOT EXISTS (SELECT 1 FROM tutor_node_changes n WHERE n.session_id = $1
+           AND n.seq > (SELECT max(ev.seq) FROM project_events ev WHERE ev.project_id = t.project_id AND ev.refs->>'turnId' = t.id::text))))
      ORDER BY e.seq`, [sessionId, turnId]);
   return taken.rows.map((row) => ({ ...row, seq: Number(row.seq) }));
 }
@@ -61,20 +65,25 @@ type TutorQuestions = { solved: TutorQuestionFact[]; open: (TutorQuestionFact & 
  * TUTOR12: the Tutor's questions a turn reads (`tutorQuestions`): those on the turn's node the learner solved, in every chat of the
  * project (by the node the question is on, not the section of its entry: a recall question of a resumption is on its own node, D14), and
  * the open question of this chat. The open one is the question that a message this turn takes answers (the entry it replies to, else the
- * latest question before it; the composer's exercise request answers nothing), while it is not solved: only then is a verdict admitted;
- * otherwise it is the latest question of the chat while it is not solved.
+ * latest question before it in the same section of the chat), while it is not solved: only then is a verdict admitted; otherwise it is the
+ * latest question of the chat while it is not solved. A command answers nothing: a «Riformula» choice, the composer's exercise request.
  */
 async function readTutorQuestions(db: Pool | PoolClient, turn: TutorTurn, taken: readonly TakenMessage[]): Promise<TutorQuestions> {
   const solved = await db.query<{ seq: number; question: string; question_node_id: string }>(
     `SELECT seq, question, question_node_id FROM tutor_entries WHERE project_id=$1 AND question_node_id=$2 AND author='tutor' AND NOT interrupted AND question_outcome='correct' ORDER BY seq`,
     [turn.project_id, turn.node_id]);
-  // The chat's questions, the latest first.
+  // The chat's questions, the latest first, and where its sections start.
   const questions = (await db.query<{ id: string; seq: number; question: string; question_node_id: string | null; question_outcome: 'correct' | 'incorrect' | null }>(
     `SELECT id, seq, question, question_node_id, question_outcome FROM tutor_entries
      WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted AND question IS NOT NULL ORDER BY seq DESC`, [turn.session_id])).rows;
-  const answeredBy = (reply: TakenMessage) => reply.reply_to_entry_id !== null ? questions.find((question) => question.id === reply.reply_to_entry_id)
-    : questions.find((question) => Number(question.seq) < reply.seq);
-  const answered = taken.filter((message) => message.text !== EXERCISE_REQUEST_MESSAGE).reverse().map(answeredBy).find((question) => question !== undefined);
+  const sectionStarts = (await db.query<{ seq: number }>('SELECT seq FROM tutor_node_changes WHERE session_id = $1', [turn.session_id])).rows.map((row) => Number(row.seq));
+  const answeredBy = (reply: TakenMessage) => {
+    if (reply.reply_to_entry_id !== null) return questions.find((question) => question.id === reply.reply_to_entry_id);
+    const latest = questions.find((question) => Number(question.seq) < reply.seq);
+    return latest && !sectionStarts.some((seq) => seq > Number(latest.seq) && seq < reply.seq) ? latest : undefined;
+  };
+  const answered = taken.filter((message) => message.rephrase_of === null && message.text !== EXERCISE_REQUEST_MESSAGE).reverse().map(answeredBy)
+    .find((question) => question !== undefined);
   const open = answered && answered.question_outcome !== 'correct' ? answered : questions[0]?.question_outcome !== 'correct' ? questions[0] : undefined;
   return {
     solved: solved.rows.map((entry) => ({ seq: Number(entry.seq), question: entry.question, nodeId: entry.question_node_id, outcome: 'correct' })),
