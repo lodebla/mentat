@@ -200,7 +200,7 @@ describe('T23 acceptance: explicit verification of the Tutor, Reviewer and solve
     const tutorReceipt = await client.verifyModel({ role: 'tutor', approved: true }) as unknown as Receipt;
     const reviewerReceipt = JSON.parse(await environment!.runCli(['models', 'verify', 'reviewer'])) as Receipt;
     const solverReceipt = JSON.parse(await environment!.runCli(['models', 'verify', 'solver'])) as Receipt;
-    for (const [receipt, scenarios] of [[tutorReceipt, 10], [reviewerReceipt, 5], [solverReceipt, 5]] as const) {
+    for (const [receipt, scenarios] of [[tutorReceipt, 11], [reviewerReceipt, 5], [solverReceipt, 5]] as const) {
       expect(receipt).toMatchObject({ status: 'accepted', declaredConsumption: { scenarios, runsPerScenario: 3, maxInvocations: expect.any(Number) } });
       expect(receipt.declaredConsumption.maxInvocations).toBeGreaterThanOrEqual(15);
     }
