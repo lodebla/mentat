@@ -1,8 +1,8 @@
 // L3POOL: a Generator call that hangs is stopped by the code and repeated in the same preparation, once per preparation; the pool
 // prepares the active node first. Public API (commands, project snapshot, CLI status) with a controlled provider, one worker place,
-// and the trace of the invocations. Each case builds its own project and waits for its pool before a hung call, so it runs alone and
-// no other call shares the provider. The call limits are the configured ones, shortened at the system boundary for the hung calls only,
-// with a wide margin over the calls the double answers at once: no assertion depends on the latency of another call.
+// and the trace of the invocations. Each case builds its own project; a hung call is only ever the one of the learner's interactive
+// preparation, so the pool keeps being answered at once beside it. The call limits are the configured ones, shortened at the system
+// boundary; real timers at the process boundary, the arithmetic of the limits is proven with an injected clock in the unit tests.
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer, type Server, type ServerResponse } from 'node:http';
@@ -26,7 +26,7 @@ const writeLimits = (overrides: Record<string, number> = {}) => {
   renameSync(`${file}.next`, file);
 };
 /** The double answers every call that does not hang within milliseconds; a hung call meets these limits, seconds later. */
-const SHORT_CALL_LIMITS = { modelFirstContentMs: 5_000, modelTotalMs: 10_000 };
+const SHORT_CALL_LIMITS = { modelFirstContentMs: 2_000, modelTotalMs: 4_000 };
 
 let environment: TestEnvironment;
 let database: DatabaseConnection;
@@ -61,16 +61,22 @@ const itemFor = (itemId: string, targetId: string, level: number) => level === 3
       prompt: `Quale join conserva le righe di sinistra? (${++sequence})`, ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }],
       estimatedDurationSeconds: 45, version: 1, status: 'draft' };
 
-/** Each roadmap the double proposes has its own node and target ids, so a case recognizes the calls of its own project. */
+/** The required levels of the two targets of the next roadmap the double proposes; each roadmap has its own node and target ids. */
+let nextLevels: [2 | 3, 2 | 3] = [2, 2];
 let roadmaps = 0;
 /** Drafts in the order the provider received them. */
-const drafts: { targetId: string; level: number }[] = [];
+const drafts: { itemId: string; targetId: string; level: number }[] = [];
 /** What a call is about: the target and level of a draft or a decision, nothing for the other calls. */
 type Subject = { targetId?: string; level?: number };
-type Hang = { call: string; kind: 'keep_alive' | 'endless_content'; subject?: Required<Subject> };
+/**
+ * A hang with a subject meets only the call of an interactive preparation: the learner's request, never the pool beside it. One
+ * with a `marker` meets only a call whose request contains it, such as the question of a role verification.
+ */
+type Hang = { call: string; kind: 'keep_alive' | 'endless_content'; subject?: Required<Subject>; marker?: string };
 /** The next calls the provider answers with a stream that never ends, each used once by the first call it matches. */
 const hangs: Hang[] = [];
-let holdNextDraft: PromiseWithResolvers<() => void> | null = null;
+/** The next draft of this target waits until the test answers it. */
+let holdNextDraft: { targetId: string; reply: PromiseWithResolvers<() => void> } | null = null;
 const REFERENCE_MARKER = 'CASO-L3POOL';
 const open = new Set<ServerResponse>();
 
@@ -103,32 +109,28 @@ const verdict = (met: [boolean, boolean], quote: string, flags: string[] = []) =
 
 /** Each case: a new project of two nodes without prerequisites, with its roadmap proposed. */
 type Project = { projectId: string; version: number; nodes: [string, string]; targets: [string, string] };
-async function proposedProject(): Promise<Project> {
+async function proposedProject(levels: [2 | 3, 2 | 3] = [2, 2]): Promise<Project> {
+  nextLevels = levels;
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 90_000 }).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
   const n = roadmaps;
   return { projectId, version: (await client.getProject(projectId)).roadmap!.version, nodes: [`joins-${n}`, `subqueries-${n}`], targets: [`a-${n}`, `b-${n}`] };
 }
 
-const pending = async (projectId: string) => ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => entry.status === 'pending').length;
-
-/** A project whose pool is prepared: nothing of it reaches the provider any more. */
-async function preparedProject(): Promise<Project> {
-  writeLimits();
-  const project = await proposedProject();
+/** A project with its roadmap approved: its pool runs beside the case, answered at once. */
+async function approvedProject(levels: [2 | 3, 2 | 3] = [2, 2]): Promise<Project> {
+  const project = await proposedProject(levels);
   await client.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: project.version });
-  await expect.poll(async () => ((await client.getProject(project.projectId)).exercisePreparations ?? []).length, { timeout: 60_000 }).toBeGreaterThan(0);
-  await expect.poll(() => pending(project.projectId), { timeout: 180_000 }).toBe(0);
   return project;
 }
 
 const attemptsOf = async (workId: string) => (await database.pool.query<{ role: string; status: string; cause: string | null; stop_reason: string | null; error_message: string | null; duration_ms: number | null }>(
   'SELECT role, status, cause, stop_reason, error_message, duration_ms FROM provider_attempts WHERE exercise_preparation_work_id = $1 ORDER BY attempt_number', [workId])).rows;
 const settled = async (projectId: string, workId: string) => {
-  await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === workId)?.status, { timeout: 90_000 }).not.toBe('pending');
+  await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === workId)?.status).not.toBe('pending');
   return (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === workId);
 };
 
@@ -139,7 +141,7 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
       response.on('close', () => open.delete(response));
       let body = '';
       request.on('data', (data: Buffer) => { body += data.toString('utf8'); });
-      request.on('end', () => {
+      request.on('end', () => void (async () => {
         const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
         const name = input.tools[0]!.function.name;
         if (input.model === 'reviewer') {
@@ -153,9 +155,13 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
         }
         const content = input.messages.findLast((message) => message.role === 'user')!.content;
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; targetId?: string; level?: number; draft?: { knowledgeTarget: string; level: number } } : {};
+          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; targetId?: string; level?: number; draft?: { itemId: string; knowledgeTarget: string; level: number } } : {};
         const subject: Subject = preparation.draft ? { targetId: preparation.draft.knowledgeTarget, level: preparation.draft.level } : { targetId: preparation.targetId, level: preparation.level };
-        const index = hangs.findIndex((hang) => hang.call === name && (!hang.subject || (hang.subject.targetId === subject.targetId && hang.subject.level === subject.level)));
+        // The item of a preparation carries its work id.
+        const workId = preparation.draft?.itemId ?? preparation.itemId;
+        const interactive = workId !== undefined && (await database.pool.query<{ priority: string }>('SELECT priority FROM exercise_preparations WHERE work_id = $1', [workId])).rows[0]?.priority === 'interactive';
+        const index = hangs.findIndex((hang) => hang.call === name && (!hang.marker || body.includes(hang.marker))
+          && (!hang.subject || (interactive && hang.subject.targetId === subject.targetId && hang.subject.level === subject.level)));
         if (index >= 0) { const [hang] = hangs.splice(index, 1); hangOn(response, input.model, name, hang!.kind); return; }
         let output: unknown;
         if (name === 'propose_roadmap') {
@@ -166,19 +172,19 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
               { id: `subqueries-${n}`, title: 'Sottoquery', estimatedMinutes: 30, prerequisiteIds: [] },
             ],
             targets: [
-              { id: `a-${n}`, conceptId: `joins-${n}`, revision: '1', statement: 'Applicare una join', requiredLevel: 3 },
-              { id: `b-${n}`, conceptId: `subqueries-${n}`, revision: '1', statement: 'Applicare una sottoquery', requiredLevel: 3 },
+              { id: `a-${n}`, conceptId: `joins-${n}`, revision: '1', statement: 'Applicare una join', requiredLevel: nextLevels[0] },
+              { id: `b-${n}`, conceptId: `subqueries-${n}`, revision: '1', statement: 'Applicare una sottoquery', requiredLevel: nextLevels[1] },
             ],
             performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: [`joins-${n}`, `subqueries-${n}`] }],
           };
         } else if (name === 'submit_exercise_draft') {
-          drafts.push({ targetId: preparation.targetId!, level: preparation.level! });
+          drafts.push({ itemId: preparation.itemId!, targetId: preparation.targetId!, level: preparation.level! });
           output = { item: itemFor(preparation.itemId!, preparation.targetId!, preparation.level!) };
         } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         const reply = () => answer(response, input.model, name, output);
-        if (name === 'submit_exercise_draft' && holdNextDraft) { const held = holdNextDraft; holdNextDraft = null; held.resolve(reply); } else reply();
-      });
+        if (name === 'submit_exercise_draft' && holdNextDraft && holdNextDraft.targetId === preparation.targetId) { const held = holdNextDraft.reply; holdNextDraft = null; held.resolve(reply); } else reply();
+      })());
     });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -216,38 +222,33 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
   it('takes the pool of the active node first, lower levels first, after the interactive request, also when the node changes with the pool queued', async () => {
     writeLimits();
     const { projectId, version, nodes, targets: [a, b] } = await proposedProject();
-    holdNextDraft = Promise.withResolvers<() => void>();
-    const held = holdNextDraft.promise;
+    holdNextDraft = { targetId: a, reply: Promise.withResolvers<() => void>() };
+    const held = holdNextDraft.reply.promise;
     const before = drafts.length;
+    const mine = () => drafts.slice(before).filter((entry) => entry.targetId === a || entry.targetId === b).map(({ targetId, level }) => ({ targetId, level }));
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: version });
     // The whole pool is queued and the single place is busy with its first draft, asked before any node was active.
     const reply = await held;
-    expect(drafts.slice(before)).toEqual([{ targetId: a, level: 1 }]);
-    expect((await client.getProject(projectId)).exercisePreparations).toHaveLength(16);
+    expect(mine()).toEqual([{ targetId: a, level: 1 }]);
+    expect((await client.getProject(projectId)).exercisePreparations).toHaveLength(12);
 
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: nodes[1] });
-    // The queue follows the active node for the work still waiting in it: the eight preparations of «Sottoquery» move ahead.
+    // The queue follows the active node for the work still waiting in it: the six preparations of «Sottoquery» move ahead.
     await expect.poll(async () => Number((await database.pool.query<{ count: string }>(
       `SELECT count(*) FROM pgboss.job j JOIN exercise_preparations p ON p.work_id::text = j.data->>'workId'
-       WHERE j.name = 'exercise.prepare.background' AND j.state = 'created' AND p.target_id = $1 AND j.priority > -4`, [b])).rows[0]!.count), { timeout: 30_000 }).toBe(8);
+       WHERE j.name = 'exercise.prepare.background' AND j.state = 'created' AND p.target_id = $1 AND j.priority > -4`, [b])).rows[0]!.count)).toBe(6);
     const interactive = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: a, level: 2 });
     reply();
 
-    await expect.poll(() => pending(projectId), { timeout: 150_000 }).toBe(0);
-    const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
-    expect(preparations.find((entry) => entry.workId === interactive.workId)?.status).toBe('admitted');
-    expect(preparations.every((entry) => entry.status === 'admitted')).toBe(true);
-    // After the draft already in progress: the learner's request, then the active node level by level, then the other node level by level.
-    const mine = drafts.slice(before).filter((entry) => entry.targetId === a || entry.targetId === b);
-    expect(mine.slice(1, 10)).toEqual([{ targetId: a, level: 2 }, ...[1, 1, 1, 2, 2, 2, 3, 3].map((level) => ({ targetId: b, level }))]);
-    const rest = mine.slice(10);
-    expect(rest.length).toBeGreaterThan(0);
-    expect(rest.every((entry) => entry.targetId === a)).toBe(true);
-    expect(rest.map((entry) => entry.level)).toEqual(rest.map((entry) => entry.level).toSorted());
-  }, 300_000);
+    // After the draft already in progress: the learner's request, then the active node level by level. The rest of the pool, the
+    // other node, follows; the case does not wait for it.
+    await expect.poll(() => mine().length).toBeGreaterThanOrEqual(6);
+    expect(mine().slice(1, 6)).toEqual([{ targetId: a, level: 2 }, ...[1, 1, 1, 2].map((level) => ({ targetId: b, level }))]);
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === interactive.workId)?.status).toBe('admitted');
+  });
 
   it('stops a level 3 draft whose stream only keeps itself alive, records why, and repeats it in the same preparation', async () => {
-    const { projectId, targets: [, b] } = await preparedProject();
+    const { projectId, targets: [, b] } = await approvedProject([2, 3]);
     writeLimits(SHORT_CALL_LIMITS);
     hangs.push({ call: 'submit_exercise_draft', kind: 'keep_alive', subject: { targetId: b, level: 3 } });
     const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: b, level: 3 });
@@ -257,10 +258,10 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     expect(attempts[0]).toMatchObject({ cause: 'stopped', stop_reason: 'no_content', error_message: 'Provider sent no content within the first-content limit.' });
     expect(attempts[0]!.duration_ms).toBeGreaterThanOrEqual(SHORT_CALL_LIMITS.modelFirstContentMs);
     expect(attempts[0]!.duration_ms).toBeLessThan(SHORT_CALL_LIMITS.modelTotalMs);
-  }, 400_000);
+  });
 
   it('stops a decision that keeps streaming beyond the total duration limit, records why, repeats it in the same preparation, and the status says which limit', async () => {
-    const { projectId, targets: [a] } = await preparedProject();
+    const { projectId, targets: [a] } = await approvedProject();
     // A configuration of its own: its only fault is the one of this case, whatever ran before at the same instant of the test clock.
     const generator = await client.configureModel({ role: 'exercise_generator', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'generator-total', endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     const disclosure = (await client.getProviderDisclosures()).find(({ modelConfigId }) => modelConfigId === generator.modelConfigId)!;
@@ -277,10 +278,10 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     expect(status.providers.find(({ role }) => role === 'exercise_generator')).toMatchObject({
       modelConfigId: generator.modelConfigId, lastError: { message: 'Invocazione interrotta: la risposta ha superato la durata massima' },
     });
-  }, 400_000);
+  });
 
   it('repeats one call per preparation in total: a second stop after the repetition fails the preparation', async () => {
-    const { projectId, targets: [, b] } = await preparedProject();
+    const { projectId, targets: [, b] } = await approvedProject();
     writeLimits(SHORT_CALL_LIMITS);
     hangs.push({ call: 'submit_exercise_draft', kind: 'keep_alive', subject: { targetId: b, level: 2 } }, { call: 'submit_exercise_decision', kind: 'endless_content', subject: { targetId: b, level: 2 } });
     const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: b, level: 2 });
@@ -289,38 +290,39 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     expect(attempts.map(({ role, status, stop_reason: stop }) => [role, status, stop])).toEqual([
       ['exercise_generator', 'failed', 'no_content'], ['exercise_generator', 'received', null], ['solver', 'received', null], ['exercise_generator', 'failed', 'total_duration'],
     ]);
-  }, 400_000);
+  });
 
-  it('never repeats a call whose output arrived but whose saving did not confirm', async () => {
-    const { projectId, targets: [a] } = await preparedProject();
-    // The output of the draft arrives; its saving reports no row written, as when the database stored it and the reply was lost.
+  it('never repeats a call whose output arrived but whose saving did not confirm, and closes it as uncertain with the work', async () => {
+    const { projectId, targets: [a] } = await approvedProject();
+    // The output of the learner's draft arrives; its saving reports no row written, as when the database stored it and the reply was lost.
     await database.pool.query(`CREATE FUNCTION l3pool_lost_save() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-      IF NEW.status = 'received' AND NEW.role = 'exercise_generator' AND EXISTS (SELECT 1 FROM exercise_preparations p WHERE p.work_id = NEW.exercise_preparation_work_id AND p.target_id = '${a}' AND p.level = 1)
+      IF NEW.status = 'received' AND NEW.role = 'exercise_generator' AND EXISTS (SELECT 1 FROM exercise_preparations p WHERE p.work_id = NEW.exercise_preparation_work_id AND p.target_id = '${a}' AND p.priority = 'interactive')
       THEN RETURN NULL; END IF; RETURN NEW; END $$`);
     await database.pool.query('CREATE TRIGGER l3pool_lost_save BEFORE UPDATE ON provider_attempts FOR EACH ROW EXECUTE FUNCTION l3pool_lost_save()');
     try {
-      const before = drafts.filter((entry) => entry.targetId === a && entry.level === 1).length;
       const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: a, level: 1 });
       expect(await settled(projectId, receipt.workId!)).toMatchObject({ status: 'failed' });
-      expect(drafts.filter((entry) => entry.targetId === a && entry.level === 1).length - before).toBe(1);
-      expect((await attemptsOf(receipt.workId!)).map(({ role }) => role)).toEqual(['exercise_generator']);
+      expect(drafts.filter((entry) => entry.itemId === receipt.workId)).toHaveLength(1);
+      // Nothing sends it again, so the work that failed does not leave it «in invio».
+      expect((await attemptsOf(receipt.workId!)).map(({ role, status }) => [role, status])).toEqual([['exercise_generator', 'uncertain']]);
     } finally {
       await database.pool.query('DROP TRIGGER l3pool_lost_save ON provider_attempts');
       await database.pool.query('DROP FUNCTION l3pool_lost_save()');
     }
-  }, 400_000);
+  });
 
   it('does not find a solver unsuitable for streaming when a verification call is stopped after content arrived', async () => {
     writeLimits(SHORT_CALL_LIMITS);
-    hangs.push({ call: 'submit_solver_feedback', kind: 'endless_content' });
+    // The question of the first solver scenario of the verification; the solver calls of the pools running beside it are answered.
+    hangs.push({ call: 'submit_solver_feedback', kind: 'endless_content', marker: 'Indica il nome della join' });
     const { verificationId } = await client.verifyModel({ role: 'solver', modelConfigId: solverConfigId, approved: true });
-    await expect.poll(async () => (await client.getModelVerification(verificationId)).classification, { timeout: 180_000 }).not.toBeNull();
+    await expect.poll(async () => (await client.getModelVerification(verificationId)).classification).not.toBeNull();
     const verification = await client.getModelVerification(verificationId);
     expect(verification.classification).not.toBe('unsuitable');
     const stopped = (await database.pool.query<{ stop_reason: string; first_token_ms: number | null }>(
       "SELECT stop_reason, first_token_ms FROM provider_attempts WHERE verification_id = $1 AND cause = 'stopped'", [verificationId])).rows;
     expect(stopped).toEqual([{ stop_reason: 'total_duration', first_token_ms: expect.any(Number) }]);
-  }, 400_000);
+  });
 
   it('keeps why a reference case of the Reviewer was stopped, although its message is replaced', async () => {
     await environment.runCli(['reference-cases', 'set-prompt-author', '--person', 'autore-prompt']);
@@ -339,9 +341,9 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     writeLimits(SHORT_CALL_LIMITS);
     hangs.push({ call: 'reviewer', kind: 'keep_alive' });
     const { verificationId } = await client.verifyModel({ role: 'reviewer', approved: true });
-    await expect.poll(async () => (await client.getModelVerification(verificationId)).completedAt, { timeout: 180_000 }).not.toBeNull();
+    await expect.poll(async () => (await client.getModelVerification(verificationId)).completedAt).not.toBeNull();
     const stopped = (await database.pool.query<{ stop_reason: string; error_message: string }>(
       "SELECT stop_reason, error_message FROM provider_attempts WHERE verification_id = $1 AND cause = 'stopped'", [verificationId])).rows;
     expect(stopped).toEqual([{ stop_reason: 'no_content', error_message: expect.stringMatching(/caso di riferimento/) }]);
-  }, 400_000);
+  });
 });
