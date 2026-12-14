@@ -151,3 +151,40 @@ test('a session erased while a tab shows it read-only disappears from that tab t
   await expect(page.getByText(message)).toHaveCount(0);
   await expect(page.getByRole('alert').filter({ hasText: 'in un’altra scheda' })).toHaveCount(0);
 });
+
+test('the same chat moved to another node by another tab: this tab follows it on the new node, with no notice, and writes there', async ({ page }) => {
+  // ONECHAT (D15-D17): the notice and the disabled composer are for another chat only; a move of the same chat is followed.
+  const message = 'Messaggio della sezione Alfa.';
+  const { projectId, sessionId } = await newStudy('Stessa chat su Beta', message);
+  const chat = await openChat(page, 'Stessa chat su Beta');
+  await expect(chat.getByText(message)).toBeVisible();
+  const before = (await client.getProject(projectId)).focus;
+  await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: before.activationVersion, nodeId: 'b' });
+  // The server fact first: the same chat is active, on Beta, with a new activation version and a section of its own.
+  await expect.poll(async () => {
+    const snapshot = await client.getProject(projectId);
+    return { sessionId: snapshot.focus.activeSessionId, node: snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId,
+      newVersion: snapshot.focus.activationVersion > before.activationVersion, sections: snapshot.conversation?.sections?.map((section) => section.nodeId) };
+  }).toEqual({ sessionId, node: 'b', newVersion: true, sections: ['a', 'b'] });
+  const moved = (await client.getProject(projectId)).focus;
+
+  // This tab follows: Beta in the header, the new section under the old one, no notice, a usable composer.
+  await expect(page.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
+  await expect(chat.getByTestId('tutor-section-heading')).toHaveText(['Alfa', 'Beta']);
+  await expect(chat.getByText(message)).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'in un’altra scheda' })).toHaveCount(0);
+  const box = chat.getByLabel('Messaggio al Tutor');
+  await expect(box).toBeEnabled();
+
+  // A message sent from this tab is accepted with the new version and belongs to Beta.
+  await box.fill('Scrivo dalla scheda rimasta');
+  await chat.getByRole('button', { name: 'Invia', exact: true }).click();
+  await expect.poll(async () => {
+    const snapshot = await client.getProject(projectId);
+    const sent = snapshot.conversation?.entries.find((entry) => entry.text === 'Scrivo dalla scheda rimasta');
+    return sent ? { sessionId: sent.sessionId, nodeId: sent.nodeId, queued: sent.delivery === 'queued', version: snapshot.focus.activationVersion } : null;
+  }).toEqual({ sessionId, nodeId: 'b', queued: false, version: moved.activationVersion });
+  await expect(chat.getByText('Scrivo dalla scheda rimasta')).toBeVisible();
+  await expect(page.getByText('Questa scheda non era aggiornata', { exact: false })).toHaveCount(0);
+  await expect(page.getByRole('alert').filter({ hasText: 'in un’altra scheda' })).toHaveCount(0);
+});
