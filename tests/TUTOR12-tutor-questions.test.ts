@@ -395,8 +395,8 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     expect(first!.context.domandaAperta).toEqual({ ...open, nodeId: 'basi' });
     // The closure card lists no question the learner replied to.
     const { activationVersion } = (await client.getProject(id)).focus;
-    const receipt = await client.endSession(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
-    const [ended] = (await client.getProjectEventHistory(id, receipt.seq - 1, 20)).events.flatMap((event) => event.type === 'session_ended' ? [event.data] : []);
+    await client.endSession(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    const [ended] = (await client.getProjectEventHistory(id, undefined, 20)).events.flatMap((event) => event.type === 'session_ended' ? [event.data] : []);
     expect(ended!.openQuestions.map((question) => question.entryId)).not.toContain(asked.entryId);
   }, 900_000);
 
