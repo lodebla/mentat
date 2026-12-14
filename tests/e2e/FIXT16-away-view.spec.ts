@@ -80,10 +80,10 @@ async function newStudy(topic: string, message: string, predict = false): Promis
   return { projectId, sessionId };
 }
 
-/** What another tab does: moves the project to node «b», which this tab did not ask for. */
+/** What another tab does: starts a new chat on node «b», which this tab did not ask for (ONECHAT: choosing a node alone moves this chat). */
 async function movedElsewhere(projectId: string): Promise<void> {
   const focus = (await client.getProject(projectId)).focus;
-  await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: focus.activationVersion, nodeId: 'b' });
+  await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: focus.activationVersion, nodeId: 'b', newChat: true });
 }
 
 /** Earlier tests leave their projects on the dashboard: the conversation opened is the one of the project with this topic. */
