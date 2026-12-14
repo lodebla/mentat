@@ -1,6 +1,6 @@
 ---
 title: Punti aperti del flusso di apprendimento
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-14
 knowledge:
   - intent
   - decision
@@ -62,7 +62,7 @@ Le prove citate come «SIM2» vengono dalla seconda simulazione con una learner 
 
 ### 2.4 Non provato in produzione
 
-Coperti solo dai test: «Nuova chat»; ritorno a un nodo con il commento differito del Tutor; nodo aperto dal Tutor (`open_node`); controllo «Nodi della chat» a 360 px; D27; D28; la regola delle preparazioni automatiche fallite (sezione 3).
+Coperti solo dai test: «Nuova chat»; ritorno a un nodo con il commento differito del Tutor; nodo aperto dal Tutor (`open_node`); controllo «Nodi della chat» a 360 px; D27; D28; la regola delle preparazioni automatiche fallite ([exercises.md](architecture/exercises.md), «Chi ferma una richiesta»).
 
 ### 2.5 Misure
 
@@ -71,19 +71,7 @@ Coperti solo dai test: «Nuova chat»; ritorno a un nodo con il commento differi
 - Il primo richiamo ritardato di un obiettivo appreso non è mai stato osservato (sessioni singole).
 - In produzione restano due progetti di simulazione dell'account di prova: `ea9a2b69-5d05-432c-8fcd-88461c390cd1` e `d811199f-6c98-43ad-ab69-140f5e13a6ae`.
 
-## 3. Decisioni confermate dall'autore il 13 dicembre
-
-Sono chiuse. Stanno qui finché non entrano nelle specifiche (sezione 5).
-
-1. Il pulsante «Chiedi un esercizio» non vale come risposta a una domanda del Tutor (D27). Si riconosce dal testo del messaggio.
-2. D28: dopo un esito, la preparazione automatica parte solo se quella di prima era fallita. Altrimenti il livello seguente si prepara alla richiesta.
-3. L'esito di un esercizio lasciato su un altro nodo aspetta su quel nodo; il Tutor lo commenta quando la chat torna lì.
-4. «Studia questo nodo» sposta la chat attiva; le chat sospese si riprendono da «Sessioni».
-5. Il Tutor può aprire un nodo solo da una sezione dove lo studente ha fatto qualcosa.
-6. I risultati del ripasso si trovano con l'elenco delle sessioni e la lettura della cronologia, non con la ricerca nel testo.
-7. Una preparazione automatica fallita non ferma mai una richiesta dello studente; ferma solo le richieste automatiche ([exercises.md](architecture/exercises.md), «Chi ferma una richiesta»).
-
-## 4. Limiti accettati
+## 3. Limiti accettati
 
 Comportamenti noti, lasciati così per scelta. Vanno ripresi solo se danno un problema reale.
 
@@ -96,19 +84,3 @@ Comportamenti noti, lasciati così per scelta. Vanno ripresi solo se danno un pr
 - «Nella stessa sessione» per la copertura vuol dire «nella stessa sezione».
 - Sotto un blocco «da rivedere» (E18) una richiesta interattiva nuova può ancora essere ammessa.
 - Migrazione `0135_FLAKY`: una preparazione interattiva più vecchia della migrazione resta «dello studente», anche se l'aveva creata un rientro del ripasso.
-
-## 5. Specifiche da allineare
-
-I file di specifica sono dell'autore e non sono stati modificati. [README.md](README.md) dice che la specifica dell'MVP prevale sulle pagine di questa cartella: per le righe qui sotto oggi vale il contrario, finché l'autore non le rivede.
-
-- `.scratch/mentat-esercizi/spec.md`: 112, 174, 247–249, 255, 257, 292, 295, 296, 299, 497, 661, 663.
-- `.scratch/mentat-esercizi/issues/06-pool-allo-sblocco-e-preparazione-interattiva-dei.md`: 22.
-- `.scratch/mentat-tutor/spec.md`: 15, 26, 28, 38, 44, 47, 85, 100, 106, 221–224, 253, 260, 320, 325, 330–333, 341–357, 365, 367, 375, 381–391, 429, 442, 478, 790.
-- `.scratch/mentat-roadmap/spec.md`: 215–228, 232, 240–248.
-- `.scratch/mentat-roadmap/issues/09-…`: 17.
-- `.scratch/mentat-fondamenta/spec.md`: 256–263.
-- `.scratch/mentat-mvp/issues/08-ritiro-e-rigenerazione-pool.md`: 31, 32, 72, 73.
-- `.scratch/mentat-mvp/issues/11-prototipo-sessione-review-ripresa.md`: 61, 97.
-- `learning-harness-mvp-spec.md`: 326–329, 335, 469, 710, 897, 910, 1101, 1137–1141, 1171, 1174, 1177–1193, 1337–1346, 1481–1491, 2987.
-
-I numeri di riga valgono al commit `0c148f50`.
