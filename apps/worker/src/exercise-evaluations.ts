@@ -385,7 +385,7 @@ async function runReviewerCycle(
       await updateProviderAttempt(database.pool, {
         providerAttemptId,
         attemptClass: classification.class,
-        cause: classification.cause ?? null,
+        cause: classification.cause ?? null, stopReason: classification.stopReason ?? null,
         unavailability: classification.unavailability ?? null,
         providerStatus: status,
         retryAfterMs,

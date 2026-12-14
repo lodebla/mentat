@@ -230,11 +230,17 @@ const STATUS_MESSAGES: Record<string, string> = {
   uncertain: 'Esito incerto: la richiesta è partita, la risposta non è arrivata',
 };
 
+const STOP_MESSAGES = {
+  silence: 'Invocazione interrotta: il provider è rimasto in silenzio oltre il limite',
+  no_content: 'Invocazione interrotta: il provider non ha inviato contenuto entro il limite',
+  total_duration: 'Invocazione interrotta: la risposta ha superato la durata massima',
+} as const;
+
 /** Written by Mentat from the class of the failure and the HTTP status: the provider's own text may repeat what it was sent. */
 function attemptFailureMessage(attempt: AttemptRow): string {
-  // Only a silence beyond the ceiling reaches here among the stopped invocations (`RELEVANT_ATTEMPT`).
+  // Among the stopped invocations only the three limits reach here (`RELEVANT_ATTEMPT`), each told by its code (L3POOL).
   const base = attempt.cause === 'stopped'
-    ? 'Invocazione interrotta: il provider è rimasto in silenzio oltre il limite'
+    ? STOP_MESSAGES[attempt.stop_reason as keyof typeof STOP_MESSAGES]
     : (attempt.unavailability && UNAVAILABILITY_MESSAGES[attempt.unavailability]) ?? STATUS_MESSAGES[attempt.status] ?? 'Errore del provider';
   return attempt.provider_status ? `${base} (HTTP ${attempt.provider_status})` : base;
 }

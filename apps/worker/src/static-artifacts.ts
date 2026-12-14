@@ -226,7 +226,7 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
           const estimate = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
           const cost = providerError?.providerReportedUsd === undefined ? estimate : costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, providerReportedUsd: providerError.providerReportedUsd });
           await updateProviderAttempt(database.pool, {
-            providerAttemptId: attemptId, attemptClass: classification.class, cause: classification.cause ?? null, unavailability: classification.unavailability ?? null,
+            providerAttemptId: attemptId, attemptClass: classification.class, cause: classification.cause ?? null, stopReason: classification.stopReason ?? null, unavailability: classification.unavailability ?? null,
             providerStatus: providerError?.status ?? null, retryAfterMs: providerError?.retryAfterMs ?? null, errorMessage: failureMessage(error), costUsd: cost.usd,
             tokenUsage: storedUsage(providerError?.observedUsage), catalogEstimateUsd: estimate.usd, providerReportedUsd: providerError?.providerReportedUsd ?? null, costProvenance: cost.provenance,
             completedAt: now(), durationMs: Math.round(providerError?.durationMs ?? 0), firstTokenMs: providerError?.firstTokenMs === undefined ? null : Math.round(providerError.firstTokenMs),

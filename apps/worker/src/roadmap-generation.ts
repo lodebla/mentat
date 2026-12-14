@@ -222,7 +222,7 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
           } catch (error) {
             const classification = classifyProviderAttempt(observationForError(error));
             const cost = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode });
-            await updateProviderAttempt(database.pool, { providerAttemptId: attemptId, attemptClass: classification.class, cause: classification.cause ?? null, unavailability: classification.unavailability ?? null, providerStatus: error instanceof PiAiInvocationError ? error.status ?? null : null, retryAfterMs: error instanceof PiAiInvocationError ? error.retryAfterMs ?? null : null, errorMessage: failureMessage(error), costUsd: cost.usd, costProvenance: cost.provenance, completedAt: now(), durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0 });
+            await updateProviderAttempt(database.pool, { providerAttemptId: attemptId, attemptClass: classification.class, cause: classification.cause ?? null, stopReason: classification.stopReason ?? null, unavailability: classification.unavailability ?? null, providerStatus: error instanceof PiAiInvocationError ? error.status ?? null : null, retryAfterMs: error instanceof PiAiInvocationError ? error.retryAfterMs ?? null : null, errorMessage: failureMessage(error), costUsd: cost.usd, costProvenance: cost.provenance, completedAt: now(), durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0 });
           }
         }
       } catch (error) { failure = failureMessage(error); }
