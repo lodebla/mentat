@@ -6,7 +6,7 @@ const LIMITS = { silenceTimeoutMs: 60_000, firstContentTimeoutMs: 90_000, totalT
 const FAKE_TIME = { toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] satisfies ('setTimeout' | 'clearTimeout' | 'setInterval' | 'clearInterval' | 'performance')[] };
 
 /** A provider whose stream opens, then sends one event every `everyMs` of the test's fake clock and never ends. */
-function endlessProvider(event: 'keep_alive' | 'thinking', everyMs: number): { provider: Provider; aborted: () => boolean } {
+function endlessProvider(event: 'keep_alive' | 'empty_delta' | 'thinking', everyMs: number): { provider: Provider; aborted: () => boolean } {
   const fake = fauxProvider();
   let signal: AbortSignal | undefined;
   const streamSimple: Provider['streamSimple'] = (_model, _context, options) => {
@@ -17,7 +17,7 @@ function endlessProvider(event: 'keep_alive' | 'thinking', everyMs: number): { p
     const timer = setInterval(() => {
       const next: AssistantMessageEvent = event === 'thinking'
         ? { type: 'thinking_delta', contentIndex: 0, delta: ' ', partial }
-        : { type: 'start', partial };
+        : event === 'empty_delta' ? { type: 'text_delta', contentIndex: 0, delta: '', partial } : { type: 'start', partial };
       stream.push(next);
     }, everyMs);
     signal?.addEventListener('abort', () => {
@@ -80,6 +80,17 @@ describe('invokePiAi', () => {
 
     const invocation = invokePiAi({ provider, model: fauxProvider().getModel(), input: 'Solo keep-alive.', ...LIMITS });
     const outcome = expect(invocation).rejects.toMatchObject({ kind: 'no_content', message: 'Provider sent no content within the first-content limit.', durationMs: 90_000 });
+    await vi.advanceTimersByTimeAsync(90_000);
+    await outcome;
+    expect(aborted()).toBe(true);
+  });
+
+  it('does not take an empty delta for the first content', async () => {
+    vi.useFakeTimers(FAKE_TIME);
+    const { provider, aborted } = endlessProvider('empty_delta', 1_000);
+
+    const invocation = invokePiAi({ provider, model: fauxProvider().getModel(), input: 'Delta vuoti.', ...LIMITS });
+    const outcome = expect(invocation).rejects.toMatchObject({ kind: 'no_content', durationMs: 90_000, firstTokenMs: undefined });
     await vi.advanceTimersByTimeAsync(90_000);
     await outcome;
     expect(aborted()).toBe(true);

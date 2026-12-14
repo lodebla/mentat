@@ -190,7 +190,9 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
       }
       if (item.done) break;
       input.onEvent?.(item.value);
-      if (['text_delta', 'thinking_delta', 'toolcall_delta'].includes(item.value.type) && firstTokenMs === undefined) {
+      // Only a delta that carries something is the first content: an empty one only resets the silence, like any other event (L3POOL).
+      const event = item.value;
+      if ((event.type === 'text_delta' || event.type === 'thinking_delta' || event.type === 'toolcall_delta') && event.delta.length > 0 && firstTokenMs === undefined) {
         firstTokenMs = performance.now() - started;
         clearTimeout(limits[1]);
       }
