@@ -211,9 +211,12 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
 
   afterAll(async () => {
     for (const response of open) response.destroy();
+    // The pools of the cases may still be running: the worker stops first, then the provider, which reads the database, then the
+    // database connections of the test, before the environment drops the database.
+    await environment?.stopWorkersGracefully();
+    if (server) { const closed = once(server, 'close'); server.close(); await closed; }
     await database?.pool.end();
     await environment?.close();
-    if (server) { const closed = once(server, 'close'); server.close(); await closed; }
     if (originalLimits === undefined) delete process.env.MENTAT_LIMITS_FILE;
     else process.env.MENTAT_LIMITS_FILE = originalLimits;
     rmSync(limitsDirectory, { recursive: true, force: true });
