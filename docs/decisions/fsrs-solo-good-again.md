@@ -6,7 +6,7 @@ knowledge:
   - intent
 sources:
   - ".scratch/mentat-mvp/issues/13-integrazione-fsrs-storico.md | 0612ac3695d7c1e51dbc80ac74378d4c406fbe59 | lines 30-64"
-  - "learning-harness-mvp-spec.md | 949fb2efae510f58b668a891428b348ec4ae6b50 | lines 509-546, 2337-2360, 2475-2515"
+  - "learning-harness-mvp-spec.md | 78af0645c19dc22de60666903bfd68a72a9cbee3 | lines 511-548, 2346-2369, 2484-2524"
 ---
 
 # FSRS riceve solo `Good`/`Again`

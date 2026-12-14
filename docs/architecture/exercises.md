@@ -127,7 +127,8 @@ Tutte le preparazioni attraversano la pipeline E04, con un solo risolutore e una
 Una preparazione in corso conserva una sola continuazione: una richiesta con un altro intento (ordinaria, test-out, richiesta citata dal learner, un altro run ancora attivo) riceve il conflitto `exercise_preparation_in_progress` invece di essere accettata senza seguito; la continuazione di un run fermato viene sostituita.
 `testOut: true` usa il `requiredLevel` della roadmap senza creare o attivare una learning session; la somministrazione conserva `test_out` (migrazione `0039_FIXI03`), anche quando la completa il worker dopo la preparazione, e la lettura personale (I03) conta il suo pass come conoscenza già dimostrata, come in un run di test-out.
 Una fascia vuota mantiene il ripiego dichiarato dall’engine e accoda il riempimento per la fascia richiesta; un livello vuoto è interattivo.
-L’ultimo `hold` o guasto blocca nuovi tentativi automatici: «Prepara un nuovo esercizio» invia soltanto il comando esplicito E04.
+L’ultimo `hold` o guasto blocca nuovi tentativi automatici, salvo il solo tentativo concesso da ogni nuovo esito (`afterOutcome`, D28, sotto); un lavoro automatico fallito non ferma una richiesta del learner («Chi ferma una richiesta»).
+«Prepara un nuovo esercizio» invia soltanto il comando esplicito E04.
 
 **Un tentativo per esito (D28).**
 Nella transazione di `commitEvaluation`, dopo ogni esito che non sia una domanda del pretest, `requestPreparationAfterOutcome` chiede il prossimo esercizio di studio del target come lo chiederebbe il pannello in quel momento (stesso controllo di copertura, livello di `studyExerciseLevel`, stessa selezione), senza sessione: un conflitto della somministrazione del momento (una sessione di ripasso in corso) non la riguarda, perché aggiunge soltanto un item al pool.

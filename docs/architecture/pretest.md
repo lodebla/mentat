@@ -8,8 +8,8 @@ knowledge:
 verified_against_commit: 2c4223b
 sources:
   - ".scratch/mentat-roadmap/issues/03-formalizzare-frontiera-e-classificazioni-del-pretest.md | 7abbae6c1c8b9fe4483ea36b142221ceaa0ea498 | lines 11-23"
-  - ".scratch/mentat-roadmap/spec.md | 15cbf64bbcbcb83fdc0fd240dd688ee464c597f7 | lines 213-236"
-  - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 326-337"
+  - ".scratch/mentat-roadmap/spec.md | cea6cfcc24a7193d68484cb56a2fd9b8c405b2b8 | lines 213-236"
+  - "learning-harness-mvp-spec.md | 78af0645c19dc22de60666903bfd68a72a9cbee3 | lines 326-337"
   - "packages/engine/src/index.ts | 3eaba9ecbe0b2e5a86ed8ccdcecec85ad56d07dc | lines 28-30, 129-130"
   - "packages/engine/src/pretest.ts | 58b5d605da393bc7fab69d6a61119377abff6bee | lines 11-29, 77-286"
   - "packages/engine/src/pretest.test.ts | 9ae88893690c533bf71cfb466882b5ec38d6ea8b | lines 5-481"
