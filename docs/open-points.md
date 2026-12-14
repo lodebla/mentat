@@ -9,30 +9,31 @@ knowledge:
 
 # Punti aperti del flusso di apprendimento
 
-Riferimento unico dei punti rimasti aperti dopo il lavoro sul flusso di apprendimento (decisioni D1–D28, 10–13 dicembre 2026). Stato del codice: commit `0c148f50`, 135 migrazioni.
+Riferimento unico dei punti rimasti aperti dopo il lavoro sul flusso di apprendimento (decisioni D1–D28, 10–13 dicembre 2026) e dopo i nodi `TUTOR12`, `L3POOL`, `SUITE2`, `SUITE3` e `TUTOR13` (14 dicembre). Stato del codice: 14 dicembre 2026, 137 migrazioni, in produzione.
 
 Regola della pagina: un punto chiuso si toglie da qui; la sua descrizione va nella pagina di architettura che lo riguarda. Un punto nuovo si aggiunge nella sezione giusta, con la prova (file, riga, voce della simulazione).
 
 Le prove citate come «SIM2» vengono dalla seconda simulazione con una learner simulata (13 dicembre). I file stanno fuori da questo repository, in `/workspace/headquarters/.artifacts/pedagogy/`: `metriche-flusso-2.md`, `simulazione-percentuali-2.md`, `report-finale.md`, `decisioni.md`. I numeri fra parentesi sono i `seq` delle voci della chat in quella trascrizione.
 
-## 1. Lavoro previsto
+## 1. Da misurare dopo `TUTOR12` e `L3POOL`
 
-### 1.1 Prompt del Tutor (nodo `TUTOR12`)
+I due nodi sono in produzione dal 14 dicembre. Il codice e i test coprono i punti di questa sezione. L'effetto con una learner non è ancora misurato: serve una terza simulazione.
 
-- **Obiettivi dichiarati troppo larghi.** Nel primo turno di un nodo il Tutor dichiara «trattati» quasi tutti gli obiettivi, anche uno mai spiegato (SIM2: 19 voci su 33; voce 200, 4 obiettivi su 4). Effetto: la regola «esercizi solo su obiettivi trattati» si svuota e «Lo so già» quasi non compare.
-- **Esercizio diverso da quello annunciato.** Il Tutor descrive il contenuto dell'esercizio («con un prezzo da negozio», «un po' più impegnativa»), ma l'item lo sceglie il codice (SIM2: 89, 143, 240, 253).
-- **Domande già risolte riproposte** (SIM2: 152, 222, 302). Una volta il Tutor risolve lui il problema che aveva dato (316).
-- **Domanda su un altro nodo trattata per intero.** Atteso (D13): risposta breve e rimando al nodo. SIM2: una volta giusto (164), una volta lezione di 3 turni con diagramma e problema (226–236).
-- **Deriva verso il nodo successivo avviata dal Tutor** (SIM2: 122, 125, 128, 158, 161).
-- **Rimando al nodo sbagliato** quando rinvia una richiesta di esercizio (SIM2: 155).
+### 1.1 Tutor (prompt v12)
 
-### 1.2 Livello 3 e coda del pool (nodo `L3POOL`)
+- **Da rimisurare con una simulazione:** obiettivi dichiarati troppo larghi (SIM2: 19 voci su 33); esercizio diverso da quello annunciato (SIM2: 89, 143, 240, 253); domande già risolte riproposte (SIM2: 152, 222, 302, 316); domanda su un altro nodo trattata per intero (SIM2: 226–236); deriva verso il nodo successivo (SIM2: 122, 125, 128, 158, 161); rimando al nodo sbagliato (SIM2: 155). La verifica dei modelli li prova con gli scenari `open_unverified`, `confirmation_coverage`, `other_node_brief`, `stay_on_node` e `try_without_explanation`: in produzione passano tutti, 3 corse su 3.
+- **`open_node` cambia D13, da confermare con l'autore.** Finché il nodo attivo non è appreso, il codice rifiuta `open_node` senza le parole dello studente che chiede di cambiare nodo ([history.md](architecture/history.md)).
+- **`other_node_brief` non giudica una domanda lasciata sull'altro argomento.** I fatti dell'azione non dicono su quale argomento è la domanda: lo scenario accetta la domanda con cui il Tutor torna al nodo attivo (`TUTOR13`).
+- **Una richiesta di cambiare sessione toglie il collegamento alla risposta che la segue.** Nella voce salvata niente la distingue da una risposta ([history.md](architecture/history.md)).
+- **La copertura D27 non usa il collegamento fra risposta e domanda** (`packages/db/src/target-coverage.ts`): una riformulazione può dare copertura a una domanda senza risposta vera. Presente anche prima di `TUTOR12`.
 
-- **Il livello 3 fallisce una volta su due.** 6 preparazioni su 12 chiuse dall'11 dicembre, tutte con «OpenAI Responses stream ended before a terminal response event». Anche 4 su 29 a livello 2.
-- **Chiamate del Generatore che restano appese circa 15 minuti** prima di fallire. Tengono occupato un posto del worker.
-- **Il pool di un progetto nuovo si riempie piano.** 92 preparazioni, 3 alla volta: dopo 30 minuti 46 erano in coda; tre obiettivi del secondo nodo sono rimasti «In preparazione…». La coda non dà precedenza al nodo attivo.
-- **Nessun nodo si chiude.** In SIM2, dopo 22 mosse e 3 risposte giuste, il primo nodo dice «0 di 4 obiettivi appresi»; nessun livello 3 è stato servito su 4 obiettivi che lo richiedono.
-- **«Prossimo nodo» non propone nulla** finché il nodo attivo non è appreso (D3). Con il punto sopra la learner passa solo dalla mappa, con «Prosegui comunque». Da rivedere dopo che il livello 3 arriva.
+### 1.2 Livello 3 e coda del pool
+
+- **Chiamate appese: fermate, non evitate.** Una chiamata senza contenuto dopo 90 s o più lunga di 180 s viene fermata e ripetuta una volta per preparazione ([exercises.md](architecture/exercises.md)). Visto in produzione il 14 dicembre: una chiamata del Generatore fermata a 180,0 s (`stop_reason = total_duration`), la corsa ripetuta, verifica passata. Prima restava appesa 900 s. La causa resta: il Generatore continua a trasmettere dopo il primo contenuto.
+- **Proposta: sforzo di ragionamento del Generatore da «high» a «medium».** La spec (§16.7) indica «medium»; con «high» 62 chiamate nella storia sono rimaste appese (11 a livello 1, 36 a livello 2, 15 a livello 3).
+- **Costo del limite di 180 s:** una chiamata riuscita nella storia è durata 459 s; oggi sarebbe fermata.
+- **Da rimisurare con una simulazione:** quanti livelli 3 arrivano; se un nodo si chiude (SIM2: «0 di 4 obiettivi appresi» dopo 22 mosse); se «Prossimo nodo» propone qualcosa (D3); quanto ci mette il pool di un progetto nuovo ora che il nodo attivo passa per primo.
+- `tester-operations.ts` riporta solo l'arresto per silenzio, non i due motivi nuovi.
 
 ## 2. Aperti senza un nodo
 
@@ -45,6 +46,7 @@ Le prove citate come «SIM2» vengono dalla seconda simulazione con una learner 
 - **«Chiedi un esercizio» con una domanda del Tutor aperta.** Oggi il pulsante lascia la domanda senza risposta. Da decidere se va bene.
 - **Stesso scenario in due livelli.** Livello 1 e livello 2 dello stesso obiettivo con gli stessi numeri (SIM2: 242 e 255, «scarpe 84 €, sconto 5%»).
 - **Piano del ripasso e pool lento.** Un obiettivo studiato pochi minuti prima può mancare dal piano del giorno finché il suo pool non è pronto (`composeReviewPlan`, `packages/engine/src/review-plan.ts`). Trovato con il test V03.
+- **Tutor in silenzio dopo una preparazione fallita.** Quando la preparazione chiesta dallo studente fallisce e non ci sono messaggi in coda, il Tutor non dice niente: lo studente vede solo il pannello (`tests/T09-pool-return.test.ts`, `preparationStops`).
 
 ### 2.2 Interfaccia
 
@@ -55,14 +57,15 @@ Le prove citate come «SIM2» vengono dalla seconda simulazione con una learner 
 
 - `readEvidenceRows` (`packages/db/src/learning-progress.ts`) legge `row.answer.kind` senza controllo sul valore nullo. Oggi lo protegge un vincolo del database.
 - `tests/V12-acceptance.test.ts` («push: lavori pendenti a worker fermo…») fallisce a volte: una preparazione del pool finisce `invalid_draft` dove il test aspetta `pending`. È una gara con il worker, presente anche prima di questo lavoro.
-- La suite di integrazione intera è passata una volta sul commit `3be55c57`. Non è stata rieseguita sul commit finale.
+- **La suite intera non è mai passata per intero sul commit finale.** GitHub non avvia i lavori (pagamenti o limite di spesa); la corsa di riserva sul sandbox si è interrotta due volte. Sull'ultimo tentativo: controlli e test unitari verdi; integrazione con due file rossi (`tests/FPRINT-tutor-context.test.ts`, corretto in `SUITE3`; `tests/E19-policy.test.ts`, caso «keeps an overdue level 2 review a recall exercise», rosso una volta nella corsa intera e verde da solo, 13 su 13); test e2e non eseguiti.
+- Le spec e2e `G07`, `G09`, `G10`, `G11`, `FIXG`, `FIXT13` e `FIXTB` scrivono fixture nella cartella temporanea di sistema.
 - `tests/e2e/project-creation.spec.ts`: il test ripete l'invio del login dopo il logout, perché la pagina perde il primo invio. Il codice del login non è stato toccato.
 - Nodi rimandati nel meta-progetto: `EPOCH0` (codice morto di F10 e compatibilità con stati mai rilasciati), `NAMES` (eccezioni per i nomi nelle copie inviate, I13).
 - Il ramo `exp/tutor-flow` (prove sul prompt) non è unito.
 
 ### 2.4 Non provato in produzione
 
-Coperti solo dai test: «Nuova chat»; ritorno a un nodo con il commento differito del Tutor; nodo aperto dal Tutor (`open_node`); controllo «Nodi della chat» a 360 px; D27; D28; la regola delle preparazioni automatiche fallite ([exercises.md](architecture/exercises.md), «Chi ferma una richiesta»).
+Coperti solo dai test: «Nuova chat»; ritorno a un nodo con il commento differito del Tutor; nodo aperto dal Tutor (`open_node`); controllo «Nodi della chat» a 360 px; D27; D28; la regola delle preparazioni automatiche fallite ([exercises.md](architecture/exercises.md), «Chi ferma una richiesta»); l'ordine del pool con il nodo attivo per primo; la scheda che segue lo spostamento della stessa chat fatto in un'altra scheda; il tempo di una preparazione finito prima della scadenza del lavoro (`preparation_time_exhausted`).
 
 ### 2.5 Misure
 
@@ -84,3 +87,6 @@ Comportamenti noti, lasciati così per scelta. Vanno ripresi solo se danno un pr
 - «Nella stessa sessione» per la copertura vuol dire «nella stessa sezione».
 - Sotto un blocco «da rivedere» (E18) una richiesta interattiva nuova può ancora essere ammessa.
 - Migrazione `0135_FLAKY`: una preparazione interattiva più vecchia della migrazione resta «dello studente», anche se l'aveva creata un rientro del ripasso.
+- Fra due giri del dispatcher (circa 2 s) un lavoro del pool già consegnato tiene la priorità vecchia.
+- L'attesa del lock delle credenziali OAuth e del posto nel worker non osserva la scadenza del lavoro ([exercises.md](architecture/exercises.md)).
+- Una previsione di una sezione precedente della stessa chat resta utilizzabile dopo il cambio di nodo, come «Rispondi» a una domanda vecchia.
