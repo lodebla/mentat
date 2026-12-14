@@ -56,6 +56,18 @@ describe('I21: the turn trace is structural', () => {
     expect(JSON.parse(steps.find(({ kind }) => kind === 'tool_call')!.text!)).toEqual({ redacted: 'text', length: expect.any(Number) });
   });
 
+  it('keeps a verdict only as one of its two values and redacts any other text written in its place (TUTOR12)', () => {
+    const reply = 'Bruno compare lo stesso, con NULL nelle colonne degli ordini';
+    const steps = tutorTraceSteps({ known: [], refusal: { reason: 'invalid_arguments', corrected: true }, message: message([
+      { type: 'toolCall', id: 'c1', name: 'explain', arguments: { conceptId: 'joins', intent: 'Commentare', presentation: { message: 'Giusto.' }, previousAnswer: reply } },
+      { type: 'toolCall', id: 'c2', name: 'exercise', arguments: { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare', presentation: { message: 'Prova.' }, previousAnswer: 'correct' } },
+    ]) });
+    const [refused, kept] = steps.filter(({ kind }) => kind === 'tool_call').map(({ text }) => JSON.parse(text!) as { previousAnswer: unknown });
+    expect(JSON.stringify(steps)).not.toContain('Bruno compare');
+    expect(refused!.previousAnswer).toEqual({ redacted: 'learner', length: expect.any(Number) });
+    expect(kept!.previousAnswer).toBe('correct');
+  });
+
   it('redacts the provider error and keeps no prose of the model', () => {
     const steps = tutorTraceSteps({ known: ['sk-known-secret-value'], message: { ...message([{ type: 'text', text: 'prosa del modello' }], 'error'), errorMessage: 'bad key sk-known-secret-value' } });
     const saved = JSON.stringify(steps);

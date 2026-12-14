@@ -11,12 +11,13 @@ const ARGUMENT_REFUSALS: Readonly<Record<string, true>> = { invalid_arguments: t
 /**
  * How the trace keeps each field of the tools' arguments (I21). The trace is a technical log, which never copies texts of answers or code
  * of the repository: it is structural. `keep` are names, ids, enums, paths and line ranges; every free text (`text`), the learner's words
- * (`learner`), solutions (`solution`) and criteria (`criterion`) become `{ redacted, length }`. A field not listed counts as free text; the
- * test of this module fails when a tool schema has a string field that is not listed.
+ * (`learner`), solutions (`solution`) and criteria (`criterion`) become `{ redacted, length }`. `verdict` (TUTOR12, `previousAnswer`) keeps
+ * only one of its two values: anything else the model wrote there, as the learner's answer itself, is redacted as the learner's words. A
+ * field not listed counts as free text; the test of this module fails when a tool schema has a string field that is not listed.
  */
-export const TRACE_FIELDS: Readonly<Record<string, 'keep' | 'text' | 'learner' | 'solution' | 'criterion'>> = {
+export const TRACE_FIELDS: Readonly<Record<string, 'keep' | 'verdict' | 'text' | 'learner' | 'solution' | 'criterion'>> = {
   conceptId: 'keep', knowledgeTarget: 'keep', type: 'keep', kind: 'keep', reason: 'keep', scope: 'keep', path: 'keep', from: 'keep', to: 'keep',
-  artifactId: 'keep', sessionId: 'keep', targetIds: 'keep', previousAnswer: 'keep',
+  artifactId: 'keep', sessionId: 'keep', targetIds: 'keep', previousAnswer: 'verdict',
   intent: 'text', message: 'text', goal: 'text', options: 'text', text: 'text', alternatives: 'text', cells: 'text', question: 'text',
   pattern: 'text', query: 'text',
   quote: 'learner', learnerRequest: 'learner', alreadyKnown: 'learner',
@@ -33,7 +34,8 @@ export function structuralArguments(value: unknown, key: string | null = null): 
   // Arguments that are not an object at the root (sent encoded twice, a bare string): free text, never kept.
   if (key === null && (!value || typeof value !== 'object' || Array.isArray(value))) return { redacted: 'text', length: JSON.stringify(value ?? null).length };
   const field = key === null ? 'keep' : TRACE_FIELDS[key] ?? 'text';
-  if (field === 'learner' || field === 'solution' || field === 'criterion') return { redacted: field, length: JSON.stringify(value ?? null).length };
+  if (field === 'verdict' && (value === 'correct' || value === 'incorrect')) return value;
+  if (field === 'learner' || field === 'solution' || field === 'criterion' || field === 'verdict') return { redacted: field === 'verdict' ? 'learner' : field, length: JSON.stringify(value ?? null).length };
   if (Array.isArray(value)) return value.map((entry) => structuralArguments(entry, key));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, structuralArguments(entry, name)]));
   if (typeof value === 'string') return field === 'keep' ? redactSecrets(value) : { redacted: 'text', length: value.length };
