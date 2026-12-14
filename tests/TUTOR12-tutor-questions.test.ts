@@ -9,9 +9,10 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, tutorRequestContext, tutorTurnDone, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, seedStudyPass, tutorRequestContext, tutorTurnDone, type TestEnvironment } from '../packages/testing/src/index';
 
-type ScriptedTool = { name: string; args: object };
+// `hold`: the provider answers that request once the promise resolves, so that a turn stays running while the learner writes.
+type ScriptedTool = { name: string; args: object; hold?: Promise<void> };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content?: string | { text?: string }[] | null }[] };
 type TutorCall = { message: string; context: Record<string, unknown>; body: string };
 
@@ -69,7 +70,7 @@ const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
-  request.on('end', () => {
+  request.on('end', async () => {
     const input = JSON.parse(body) as ProviderInput;
     let name = input.tools[0]!.function.name;
     const last = text(input.messages.findLast((message) => message.role === 'user')?.content);
@@ -85,6 +86,7 @@ const provider = createServer((request, response) => {
       name = next.name;
       output = next.args;
       tutorCalls.push({ message, context, body });
+      if (next.hold) await next.hold;
     } else if (name === 'propose_roadmap') {
       output = { version: '1', concepts: CONCEPTS, targets: TARGETS, performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: CONCEPTS.map(({ id }) => id) }] };
     } else if (name === 'submit_exercise_draft') {
@@ -138,10 +140,10 @@ async function choose(id: string, nodeId: string): Promise<string> {
 }
 
 /** One learner message and the Tutor's settled reply; the requests of the turn. */
-async function say(id: string, sessionId: string, words: string, script: readonly ScriptedTool[] = []): Promise<TutorCall[]> {
+async function say(id: string, sessionId: string, words: string, script: readonly ScriptedTool[] = [], reply: { replyToEntryId?: string } = {}): Promise<TutorCall[]> {
   tutorScript.push(...script.map((step) => ({ ...step, when: words })));
   const before = tutorCalls.length;
-  await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: (await client.getProject(id)).focus.activationVersion, text: words });
+  await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: (await client.getProject(id)).focus.activationVersion, text: words, ...reply });
   await expect.poll(() => tutorCalls.slice(before).some((call) => call.message === words), { timeout: 120_000 }).toBe(true);
   await tutorTurnDone(client, id);
   return tutorCalls.slice(before);
@@ -188,8 +190,11 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
 
     const roma = 'Scrivi una SELECT che restituisca i clienti di Roma.';
     await say(id, sessionId, 'Ciao.', [ask('basi', `Prova tu. ${roma}`, { targetIds: ['b1'], question: roma })]);
+    // D27 on the panel: the question declares b1, which is covered only once the learner replied.
+    expect((await client.getProject(id)).coveredTargets ?? []).not.toContain('b1');
     const [reply] = await say(id, sessionId, "SELECT * FROM clienti WHERE citta = 'Roma'", [explain('basi', 'Giusto.', { previousAnswer: 'correct' })]);
-    expect(reply!.context.domandaAperta).toEqual({ seq: expect.any(Number), domanda: roma });
+    expect(reply!.context.domandaAperta).toEqual({ seq: expect.any(Number), domanda: roma, rispostaOra: true });
+    expect((await client.getProject(id)).coveredTargets).toContain('b1');
     const [after] = await say(id, sessionId, 'Va bene.');
     expect(after!.context.domandeRisolte).toEqual([{ seq: expect.any(Number), domanda: roma }]);
     expect(after!.context).not.toHaveProperty('domandaAperta');
@@ -199,7 +204,12 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     await say(id, sessionId, 'Altro?', [ask('basi', ordina, { targetIds: ['b2'], question: ordina })]);
     await say(id, sessionId, 'ORDER BY id', [explain('basi', 'Non ancora: guarda la colonna.', { previousAnswer: 'incorrect' })]);
     await choose(id, 'subquery');
+    // The wrong answer, taken by the turn that judged it, allows no verdict in the opening of the next section, which takes no message.
+    tutorScript.push({ ...explain('subquery', 'Adesso la tua risposta è giusta.', { previousAnswer: 'correct' }), when: '' });
+    const opened = tutorCalls.length;
     const elsewhere = await openSection(id, sessionId);
+    expect(tutorCalls.length - opened).toBe(2);
+    expect(await tutorTexts(id)).not.toContain('Adesso la tua risposta è giusta.');
     expect(elsewhere.domandaAperta).toEqual({ seq: expect.any(Number), domanda: ordina, nodeId: 'basi', ultimaRisposta: 'sbagliata' });
     expect(elsewhere).not.toHaveProperty('domandeRisolte');
     // Back on «basi», in a new section: the question solved there is still known.
@@ -209,14 +219,82 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     expect(back.domandeRisolte).toEqual([{ seq: expect.any(Number), domanda: roma }]);
   }, 900_000);
 
-  it('refuses a verdict with no open question the learner replied to', async () => {
+  it('refuses a verdict with no reply in the turn, and gives it to the question the learner replies to, also an older one on another node', async () => {
     const id = await approvedProject('Verdetto senza domanda');
     const sessionId = await choose(id, 'basi');
     await openSection(id, sessionId);
     const calls = await say(id, sessionId, 'Ciao.', [explain('basi', 'Bravo, risposta giusta.', { previousAnswer: 'correct' }), explain('basi', 'Iniziamo da WHERE.')]);
     expect(calls).toHaveLength(2);
-    expect(calls[1]!.body).toContain('previousAnswer vale solo per la domanda di domandaAperta');
     expect(await tutorTexts(id)).not.toContain('Bravo, risposta giusta.');
+
+    // A question on «basi», left open by a move to «subquery», where the Tutor asks another one.
+    const roma = 'Scrivi una SELECT che restituisca i clienti di Roma.';
+    const conta = 'Scrivi una subquery che conti gli ordini di ogni cliente.';
+    await say(id, sessionId, 'Partiamo.', [ask('basi', roma, { targetIds: ['b1'], question: roma })]);
+    await choose(id, 'subquery');
+    await openSection(id, sessionId);
+    await say(id, sessionId, 'Ok.', [ask('subquery', conta, { targetIds: ['s1'], question: conta })]);
+    // «Rispondi» on the older question: the verdict goes to it, not to the latest question of the chat.
+    const older = (await client.getProject(id)).conversation!.entries.find((entry) => entry.text === roma)!;
+    const [reply] = await say(id, sessionId, "SELECT * FROM clienti WHERE citta = 'Roma'", [explain('subquery', 'Giusto. Torniamo alla subquery.', { previousAnswer: 'correct' })],
+      { replyToEntryId: older.entryId });
+    expect(reply!.context.domandaAperta).toEqual({ seq: older.seq, domanda: roma, nodeId: 'basi', rispostaOra: true });
+    const [after] = await say(id, sessionId, 'Va bene.');
+    expect(after!.context.domandaAperta).toMatchObject({ domanda: conta });
+    expect(after!.context).not.toHaveProperty('domandeRisolte');
+    // The question solved is one of «basi».
+    await choose(id, 'basi');
+    expect((await openSection(id, sessionId)).domandeRisolte).toEqual([{ seq: older.seq, domanda: roma }]);
+  }, 900_000);
+
+  it('records the verdict on the answer in chat of a turn that closes with an exercise', async () => {
+    const id = await approvedProject('Verdetto ed esercizio');
+    const sessionId = await choose(id, 'basi');
+    await openSection(id, sessionId);
+    // Already passed at level 1: the exercise is the level-2 item the controlled generator writes.
+    await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 'b1', at: now });
+    const roma = 'Scrivi una SELECT che restituisca i clienti di Roma.';
+    await say(id, sessionId, 'Ciao.', [ask('basi', roma, { targetIds: ['b1'], question: roma })]);
+    const exercising = await say(id, sessionId, "SELECT * FROM clienti WHERE citta = 'Roma'. Adesso mettimi alla prova con un esercizio valutato.", [{ name: 'exercise',
+      args: { conceptId: 'basi', knowledgeTarget: 'b1', intent: 'Verificare', presentation: { message: 'Giusto. Ecco una prova su questo obiettivo.' }, previousAnswer: 'correct' } }]);
+    expect(exercising).toHaveLength(1);
+    const administered = async () => (await client.getProject(id)).exercises?.find((exercise) => exercise.targetId === 'b1' && exercise.phase === 'awaiting_answer')?.exerciseId;
+    await expect.poll(administered, { timeout: 120_000 }).toBeDefined();
+    const exerciseId = (await administered())!;
+    const before = tutorCalls.length;
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'WHERE' }] } } });
+    await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
+    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    // The return turn of the exercise reads the question as solved.
+    await expect.poll(() => tutorCalls.slice(before).some((call) => 'evento' in call.context), { timeout: 120_000 }).toBe(true);
+    await tutorTurnDone(client, id);
+    const returned = tutorCalls.slice(before).find((call) => 'evento' in call.context)!.context;
+    expect(returned.domandeRisolte).toEqual([{ seq: expect.any(Number), domanda: roma }]);
+    expect(returned).not.toHaveProperty('domandaAperta');
+  }, 900_000);
+
+  it('takes a request written while the Tutor answered in the next turn, and no request an earlier turn took', async () => {
+    const id = await approvedProject('Richiesta presa dal turno');
+    const sessionId = await choose(id, 'basi');
+    await openSection(id, sessionId);
+    // «Cambiamo nodo» is taken by its own turn, which the code closes with the choice of node; the learner stays on «basi».
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: (await client.getProject(id)).focus.activationVersion, text: 'Cambiamo nodo' });
+    await tutorTurnDone(client, id);
+    const stayed = await say(id, sessionId, 'No, restiamo qui.', [openNode('subquery', 'Passiamo alle subquery.', { learnerRequest: { quote: 'Cambiamo nodo' } }), explain('basi', 'Restiamo sulle basi.')]);
+    expect(stayed).toHaveLength(2);
+    expect(await chatNode(id, sessionId)).toBe('basi');
+    // A request written while a turn runs is queued and taken by the next turn, though the Tutor's reply comes after it in the chat.
+    const held = Promise.withResolvers<void>();
+    tutorScript.push({ ...explain('basi', 'Risposta lenta.'), when: 'Prima domanda', hold: held.promise });
+    const before = tutorCalls.length;
+    const version = (await client.getProject(id)).focus.activationVersion;
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: 'Prima domanda' });
+    await expect.poll(() => tutorCalls.slice(before).some((call) => call.message === 'Prima domanda'), { timeout: 120_000 }).toBe(true);
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: 'Possiamo fare le subquery?' });
+    tutorScript.push({ ...openNode('subquery', 'Passiamo alle subquery.', { learnerRequest: { quote: 'Possiamo fare le subquery?' } }), when: '' });
+    held.resolve();
+    await expect.poll(() => chatNode(id, sessionId), { timeout: 120_000 }).toBe('subquery');
+    await tutorTurnDone(client, id);
   }, 900_000);
 
   it('opens another node while the active one is not learned only on the learner’s request, quoted from their message', async () => {

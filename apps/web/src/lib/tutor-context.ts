@@ -29,8 +29,8 @@ export function unknownTargetRefusal(targetId: string, nodeTargetIds: readonly s
 /** What `read_node` and the context give for a node the approved roadmap does not have. */
 export const NODE_UNAVAILABLE = 'Nodo non disponibile';
 
-/** TUTOR12: what the Tutor is told when it gives `previousAnswer` with no open question the learner replied to. */
-export const PREVIOUS_ANSWER_REFUSAL = 'previousAnswer vale solo per la domanda di domandaAperta, dopo che il learner le ha risposto in chat: qui non c’è una domanda aperta con una sua risposta. Ripeti l’azione senza previousAnswer.';
+/** TUTOR12: what the Tutor is told when it gives `previousAnswer` while no message the turn takes answers an open question. */
+export const PREVIOUS_ANSWER_REFUSAL = 'previousAnswer vale solo quando domandaAperta ha rispostaOra, cioè quando un messaggio del learner a cui rispondi adesso risponde a quella domanda: qui non è così. Ripeti l’azione senza previousAnswer.';
 
 /** TUTOR12: what the Tutor is told when the message that answers a failed evaluation declares targets: that message covers nothing. */
 export const FAILED_EVALUATION_COVERAGE_REFUSAL = 'Questo messaggio risponde a una valutazione non riuscita: dice solo che il learner può riprovare la valutazione e non spiega né copre obiettivi. Ripeti l’azione con targetIds vuoto.';
@@ -39,7 +39,7 @@ export const FAILED_EVALUATION_COVERAGE_REFUSAL = 'Questo messaggio risponde a u
  * ONECHAT (D13): why the Tutor cannot open a node, or nothing when it can: a node of the map other than the active one, not blocked by
  * its prerequisites unless the learner already opened it. A blocked node stays the learner's choice, on the map. TUTOR12: while the active
  * node is not learned (`activeLearned`, the map's «appreso»), only on the learner's request, whose words the Tutor quoted and the code
- * found in a message of theirs after its last one (`learnerAsked`).
+ * found in a message the turn takes (`learnerAsked`).
  */
 export function openNodeRefusal(input: { conceptId: string; activeNodeId: string; known: boolean; locked: boolean; idleSection: boolean; activeLearned: boolean; learnerAsked: boolean }): string | undefined {
   if (!input.known) return `Il nodo «${input.conceptId}» non è nella mappa: usa uno degli id di mappa[].id.`;
@@ -47,7 +47,7 @@ export function openNodeRefusal(input: { conceptId: string; activeNodeId: string
   if (input.locked) return `Il nodo «${input.conceptId}» è bloccato dai prerequisiti e non puoi aprirlo tu: dillo al learner e lascia a lui la scelta; se vuole, può aprirlo dalla mappa confermando.`;
   // ONECHAT: a section opened by a change of node is worked before the chat moves again (no chain of moves without the learner).
   if (input.idleSection) return 'La chat è appena arrivata su questo nodo e il learner non ha ancora fatto nulla qui: lavora su questo nodo con lui; potrai aprirne un altro dopo un suo messaggio o un suo esercizio.';
-  if (!input.activeLearned && !input.learnerAsked) return 'Il nodo attivo non è ancora appreso (in mappa il suo stato non è «appreso»): un altro nodo si apre solo se il learner lo chiede in un suo messaggio dopo il tuo ultimo, e allora indica learnerRequest con le sue parole esatte. Altrimenti resta su questo nodo, senza proporre il successivo.';
+  if (!input.activeLearned && !input.learnerAsked) return 'Il nodo attivo non è ancora appreso (in mappa il suo stato non è «appreso»): un altro nodo si apre solo se il learner lo chiede in un messaggio a cui rispondi adesso, e allora indica learnerRequest con le sue parole esatte. Altrimenti resta su questo nodo, senza proporre il successivo.';
   return undefined;
 }
 
@@ -277,17 +277,21 @@ export interface TutorQuestionFact {
   readonly outcome: 'correct' | 'incorrect' | null;
 }
 
+/** TUTOR12: the open question of the chat; `answered`: a message this turn takes answers it (the Tutor may then give its verdict). */
+export type OpenTutorQuestionFact = TutorQuestionFact & { readonly answered: boolean };
+
 /**
- * TUTOR12: the Tutor's questions as it reads them. `domandeRisolte`: those of the active node the learner solved (the Tutor answered their
- * reply `correct`), in every chat of the project, the oldest first; `domandaAperta`: the latest question of this chat while it is not
- * solved, with its node when it is another one and «sbagliata» once a reply was not right. Both are absent when empty.
+ * TUTOR12: the Tutor's questions as it reads them. `domandeRisolte`: those on the active node the learner solved (the Tutor answered their
+ * reply `correct`), in every chat of the project, the oldest first; `domandaAperta`: the question a message of this turn answers
+ * (`rispostaOra`), else the latest question of this chat, while it is not solved, with its node when it is another one and «sbagliata»
+ * once a reply was not right. Both are absent when empty.
  */
-export function tutorQuestions(input: { solved: readonly TutorQuestionFact[]; open: TutorQuestionFact | null; nodeId: string }): Record<string, unknown> {
+export function tutorQuestions(input: { solved: readonly TutorQuestionFact[]; open: OpenTutorQuestionFact | null; nodeId: string }): Record<string, unknown> {
   const { open } = input;
   return {
     ...(input.solved.length ? { domandeRisolte: input.solved.map(({ seq, question }) => ({ seq, domanda: question })) } : {}),
     ...(open ? { domandaAperta: { seq: open.seq, domanda: open.question, ...(open.nodeId !== null && open.nodeId !== input.nodeId ? { nodeId: open.nodeId } : {}),
-      ...(open.outcome === 'incorrect' ? { ultimaRisposta: 'sbagliata' } : {}) } } : {}),
+      ...(open.outcome === 'incorrect' ? { ultimaRisposta: 'sbagliata' } : {}), ...(open.answered ? { rispostaOra: true } : {}) } } : {}),
   };
 }
 
@@ -307,7 +311,7 @@ export interface NodeChangeFact {
  */
 export function tutorTurnContext(input: {
   roadmap: RoadmapProposal | null | undefined; nodeId: string; goal: unknown; node: unknown; learning: LearningResult | null; targetStates: readonly TargetExerciseState[];
-  pretestOrientations: readonly PretestOrientation[]; tutorActions: readonly TutorActionFact[]; questions: { readonly solved: readonly TutorQuestionFact[]; readonly open: TutorQuestionFact | null };
+  pretestOrientations: readonly PretestOrientation[]; tutorActions: readonly TutorActionFact[]; questions: { readonly solved: readonly TutorQuestionFact[]; readonly open: OpenTutorQuestionFact | null };
   attachments: readonly unknown[];
   returnFact: Record<string, unknown> | null; suspendedAt: Date | null; reviewsAtResumption: readonly ReviewAtResumption[];
   nodeChange: NodeChangeFact | null; reviewReport: ReviewReport | null;

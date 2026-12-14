@@ -243,8 +243,9 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     expect(context).not.toHaveProperty('connected');
     const map = mapOf(context);
     expect(map.map(({ id: nodeId, titolo, prerequisiti }) => [nodeId, titolo, prerequisiti])).toEqual(CONCEPTS.map((concept) => [concept.id, concept.title, concept.prerequisiteIds]));
-    // The targets of the node and of its direct neighbours, never of the nodes further away.
-    expect(map.filter((node) => node.obiettivi).map(({ id: nodeId }) => nodeId)).toEqual(['basi', 'joins', 'indici']);
+    // TUTOR12: every node gives its targets; a node further away than the direct neighbours gives only their id and statement.
+    expect(map.filter((node) => node.obiettivi).map(({ id: nodeId }) => nodeId)).toEqual(CONCEPTS.map((concept) => concept.id));
+    expect(map.find((node) => node.id === 'report')!.obiettivi).toEqual([{ id: 'r1', enunciato: 'Comporre un report' }]);
     expect(map.find((node) => node.id === 'basi')!.obiettivi!.map((target) => target.id)).toEqual(['b1', 'b2']);
     // Nothing is learned: the roots are open, the node that needs an unlearned chain is blocked.
     const nodes = new Map(map.map((node) => [node.id, node]));
@@ -291,7 +292,7 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
   it('lists at resumption the targets due for review, which only the first turn of the resumption may ask on, and on no other target', async () => {
     const id = await approvedProject('Richiamo alla ripresa');
     // b1 learned through a real study exercise at its required level, with a second ready item for the review to come.
-    await study(id, 'basi');
+    const basiSession = await study(id, 'basi');
     for (let index = 0; index < 2; index += 1) {
       const preparation = await client.prepareExercise(id, { commandId: newCommandId(), targetId: 'b1', level: 2 });
       await expect.poll(async () => (await client.getProject(id)).exercisePreparations?.some((entry) => entry.workId === preparation.workId && entry.status === 'admitted'), { timeout: 120_000 }).toBe(true);
@@ -314,7 +315,9 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     await travel(30);
     // The Tutor first asks on b2, which nothing gives to review: refused; then on b1.
     tutorScript.push({ ...ask('basi', ['b2'], 'Ricordi come si ordinano le righe?'), when: '' });
-    tutorScript.push({ ...ask('basi', ['b1'], 'Prima di riprendere: come filtri le righe di una tabella?'), when: '' });
+    // TUTOR12: the recall question is recorded on its own node, «basi», not on the section of «joins» its entry belongs to.
+    const recall = 'Come filtri le righe di una tabella?';
+    tutorScript.push({ name: 'ask', args: { ...ask('basi', ['b1'], 'Prima di riprendere: come filtri le righe di una tabella?').args, question: recall }, when: '' });
     const before = tutorCalls.length;
     await study(id, 'joins', joinsSession);
     await expect.poll(() => tutorCalls.slice(before).some((call) => 'ripresa' in call.context), { timeout: 120_000 }).toBe(true);
@@ -331,8 +334,11 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
 
     // The next turn no longer resumes: a question on «basi» is refused, and the Tutor stays on «joins».
     const next = tutorCalls.length;
-    const answered = await say(id, joinsSession, 'Con WHERE.', [ask('basi', ['b1'], 'E con HAVING?')]);
+    // The learner answers the recall right: the Tutor, back on «joins», records it.
+    const answered = await say(id, joinsSession, 'Con WHERE.', [ask('basi', ['b1'], 'E con HAVING?'),
+      { name: 'explain', args: { conceptId: 'joins', intent: 'Commentare', presentation: { message: 'Giusto: con WHERE. Torniamo alle join.' }, previousAnswer: 'correct' } }]);
     expect(answered).not.toHaveProperty('ripresa');
+    expect(answered.domandaAperta).toEqual({ seq: expect.any(Number), domanda: recall, nodeId: 'basi', rispostaOra: true });
     expect(tutorCalls.length - next).toBe(2);
     expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('E con HAVING?');
 
@@ -352,7 +358,14 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     const afterNext = tutorCalls.length;
     const following = await say(id, joinsSession, 'Va bene.', [ask('basi', ['b1'], 'E con LIKE?')]);
     expect(following.ripresa ?? {}).not.toHaveProperty('daRipassare');
+    // The solved recall is a question of «basi»: «joins» does not list it.
+    expect(following).not.toHaveProperty('domandeRisolte');
     expect(tutorCalls.length - afterNext).toBe(2);
     expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('E con LIKE?');
+    // Back on «basi», the recall solved in the chat of «joins» is one of the node's solved questions.
+    const toBasi = tutorCalls.length;
+    await study(id, 'basi', basiSession);
+    await expect.poll(() => tutorCalls.length, { timeout: 120_000 }).toBeGreaterThan(toBasi);
+    expect(tutorCalls[toBasi]!.context.domandeRisolte).toEqual([{ seq: expect.any(Number), domanda: recall }]);
   }, 900_000);
 });

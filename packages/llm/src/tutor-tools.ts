@@ -2,7 +2,7 @@ import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import type { PedagogicalAction, TutorToolCall } from '@mentat/engine';
 import { CodeRefSchema, NextReasonSchema, UuidSchema } from '@mentat/contract';
-import { TUTOR_QUESTION_ARGUMENTS } from './tutor-questions';
+import { TUTOR_QUESTION_ARGUMENTS, TUTOR_VERDICT_ARGUMENT } from './tutor-questions';
 
 /**
  * The Tutor's tools (product spec §12): the tool name is the action. Schemas and registry
@@ -99,8 +99,9 @@ export const LearnerRequestSchema = Type.Object(
 );
 /** The learner says they already know the target: their exact words, which the code checks against the learner's messages. */
 export const AlreadyKnownSchema = Type.Object({ quote: Text }, { additionalProperties: false });
+/** TUTOR12: `exercise` also takes the verdict on the learner's reply in chat, when the turn goes on with the exercise (`tutor-questions.ts`). */
 export const ExerciseArgsSchema = Type.Object(
-  { ...base, knowledgeTarget: Text, learnerRequest: Type.Optional(LearnerRequestSchema), alreadyKnown: Type.Optional(AlreadyKnownSchema) },
+  { ...base, knowledgeTarget: Text, learnerRequest: Type.Optional(LearnerRequestSchema), alreadyKnown: Type.Optional(AlreadyKnownSchema), ...TUTOR_VERDICT_ARGUMENT },
   { additionalProperties: false },
 );
 export const NextArgsSchema = Type.Object(

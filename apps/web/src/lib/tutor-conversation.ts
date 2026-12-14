@@ -33,25 +33,52 @@ async function withoutInactiveSources<T>(pool: Pool, projectId: string, value: T
 /** `node_id`: the session's node; for a `preparation` session, which has none, {@link PREPARATION_CONCEPT_ID}, the concept its actions name. */
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review' | 'preparation'; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
 
+/** A learner message a turn takes (`readTakenMessages`). `reply_to_entry_id`: the entry it replies to (the «Rispondi» of the chat, or the open question it followed). */
+type TakenMessage = { id: string; seq: number; text: string; reply_to_entry_id: string | null };
+
 /**
- * TUTOR12: the Tutor's questions a turn reads (`tutorQuestions`): those of the node the learner solved, in every chat of the project, and
- * the latest question of this chat while it is not solved, with whether the learner replied to it since (a verdict is admitted only then):
- * a delivered message after it, besides the composer's exercise request, which answers nothing.
+ * TUTOR12: the learner messages a turn takes, by delivery, not by their place in the chat: those delivered to it (`turn_id`; a message
+ * queued behind a running turn is delivered to the next one, whatever its seq), and, for a retry or the next message after a failure,
+ * those of a failed turn that no completed turn of the chat and no change of node followed. A message an earlier turn took belongs to
+ * that turn, answered or not (a request of the learner already served, or the deterministic «Cambiamo nodo»).
  */
-async function readTutorQuestions(pool: Pool, turn: TutorTurn): Promise<{ solved: TutorQuestionFact[]; open: (TutorQuestionFact & { answered: boolean }) | null }> {
-  const solved = await pool.query<{ seq: number; question: string; node_id: string | null }>(
-    `SELECT seq, question, node_id FROM tutor_entries WHERE project_id=$1 AND node_id=$2 AND author='tutor' AND NOT interrupted AND question_outcome='correct' ORDER BY seq`,
+async function readTakenMessages(db: Pool | PoolClient, sessionId: string, turnId: string): Promise<TakenMessage[]> {
+  const taken = await db.query<TakenMessage>(
+    `SELECT e.id, e.seq, e.text, e.reply_to_entry_id FROM tutor_entries e JOIN tutor_turns t ON t.id = e.turn_id
+     WHERE e.session_id = $1 AND e.author = 'learner' AND e.delivery_status = 'delivered'
+       AND (t.id = $2 OR (t.status = 'failed'
+         AND NOT EXISTS (SELECT 1 FROM tutor_turns c JOIN project_events ev ON ev.project_id = c.project_id AND ev.refs->>'turnId' = c.id::text
+           WHERE c.session_id = $1 AND c.status = 'completed' AND ev.seq > e.seq)
+         AND NOT EXISTS (SELECT 1 FROM tutor_node_changes n WHERE n.session_id = $1 AND n.seq > e.seq)))
+     ORDER BY e.seq`, [sessionId, turnId]);
+  return taken.rows.map((row) => ({ ...row, seq: Number(row.seq) }));
+}
+
+/** The Tutor's questions a turn reads; `open.id` is the entry a verdict of this turn goes on, when `open.answered`. */
+type TutorQuestions = { solved: TutorQuestionFact[]; open: (TutorQuestionFact & { id: string; answered: boolean }) | null };
+
+/**
+ * TUTOR12: the Tutor's questions a turn reads (`tutorQuestions`): those on the turn's node the learner solved, in every chat of the
+ * project (by the node the question is on, not the section of its entry: a recall question of a resumption is on its own node, D14), and
+ * the open question of this chat. The open one is the question that a message this turn takes answers (the entry it replies to, else the
+ * latest question before it; the composer's exercise request answers nothing), while it is not solved: only then is a verdict admitted;
+ * otherwise it is the latest question of the chat while it is not solved.
+ */
+async function readTutorQuestions(db: Pool | PoolClient, turn: TutorTurn, taken: readonly TakenMessage[]): Promise<TutorQuestions> {
+  const solved = await db.query<{ seq: number; question: string; question_node_id: string }>(
+    `SELECT seq, question, question_node_id FROM tutor_entries WHERE project_id=$1 AND question_node_id=$2 AND author='tutor' AND NOT interrupted AND question_outcome='correct' ORDER BY seq`,
     [turn.project_id, turn.node_id]);
-  const open = await pool.query<{ seq: number; question: string; node_id: string | null; question_outcome: 'incorrect' | null; answered: boolean }>(
-    `SELECT q.seq, q.question, q.node_id, q.question_outcome,
-            EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id = q.session_id AND r.author = 'learner' AND r.delivery_status = 'delivered' AND r.seq > q.seq AND r.text IS DISTINCT FROM $2) AS answered
-     FROM tutor_entries q
-     WHERE q.id = (SELECT id FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted AND question IS NOT NULL ORDER BY seq DESC LIMIT 1)
-       AND q.question_outcome IS DISTINCT FROM 'correct'`, [turn.session_id, EXERCISE_REQUEST_MESSAGE]);
-  const row = open.rows[0];
+  // The chat's questions, the latest first.
+  const questions = (await db.query<{ id: string; seq: number; question: string; question_node_id: string | null; question_outcome: 'correct' | 'incorrect' | null }>(
+    `SELECT id, seq, question, question_node_id, question_outcome FROM tutor_entries
+     WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted AND question IS NOT NULL ORDER BY seq DESC`, [turn.session_id])).rows;
+  const answeredBy = (reply: TakenMessage) => reply.reply_to_entry_id !== null ? questions.find((question) => question.id === reply.reply_to_entry_id)
+    : questions.find((question) => Number(question.seq) < reply.seq);
+  const answered = taken.filter((message) => message.text !== EXERCISE_REQUEST_MESSAGE).reverse().map(answeredBy).find((question) => question !== undefined);
+  const open = answered && answered.question_outcome !== 'correct' ? answered : questions[0]?.question_outcome !== 'correct' ? questions[0] : undefined;
   return {
-    solved: solved.rows.map((entry) => ({ seq: Number(entry.seq), question: entry.question, nodeId: entry.node_id, outcome: 'correct' })),
-    open: row ? { seq: Number(row.seq), question: row.question, nodeId: row.node_id, outcome: row.question_outcome, answered: row.answered } : null,
+    solved: solved.rows.map((entry) => ({ seq: Number(entry.seq), question: entry.question, nodeId: entry.question_node_id, outcome: 'correct' })),
+    open: open ? { id: open.id, seq: Number(open.seq), question: open.question, nodeId: open.question_node_id, outcome: open.question_outcome, answered: open === answered } : null,
   };
 }
 
@@ -275,7 +302,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const otherConceptIds = review ? [...reviewScope?.conceptIds ?? [], ...roadmap?.targets.filter((target) => target.id === explainAgain?.targetId).map((target) => target.conceptId) ?? []]
       : toRecall.map((node) => node.id).filter((conceptId) => conceptId !== turn.node_id);
     const entries = tutorContextEntries(conversation, compaction.summary);
-    const questions = await readTutorQuestions(pool, turn);
+    const taken = await readTakenMessages(pool, turn.session_id, turnId);
+    const questions = await readTutorQuestions(pool, turn, taken);
     const conversationContext = tutorConversationContext({
       conversation, entries, compaction: compaction.summary, continuity, ...(turn.kind === 'preparation' ? {} : { nodeId: turn.node_id }),
       attachments: await readEntryAttachments(pool, entries.flatMap((entry) => entry.attachmentIds ? [entry.entryId] : [])),
@@ -360,16 +388,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       search_code: (args: unknown) => recordRead(REPOSITORY_READ_SOURCES.search((args as SearchCodeArgs).query), () => repository.searchCode(args as SearchCodeArgs)),
     } : historyTools;
     const idleSection = movable && await chatSectionIdle(pool, turn.session_id);
-    // TUTOR12: while the active node is not learned, the Tutor moves the chat only on the learner's request, quoted from a message of
-    // theirs after its last one (the messages this turn answers).
+    // TUTOR12: while the active node is not learned, the Tutor moves the chat only on the learner's request, quoted from a message this
+    // turn takes (`readTakenMessages`): a request an earlier turn took, served or followed by the learner's choice to stay, is no request.
     const activeLearned = learning?.projections.concepts.find((concept) => concept.conceptId === turn.node_id)?.progress === 'learned';
-    const learnerAsked = async (quote: string) => learnerClaimVerified(quote, (await pool.query<{ seq: number; text: string }>(
-      `SELECT seq, text FROM tutor_entries WHERE session_id=$1 AND author='learner' AND delivery_status='delivered'
-         AND seq > COALESCE((SELECT max(seq) FROM tutor_entries WHERE session_id=$1 AND author='tutor' AND NOT interrupted), 0)`, [turn.session_id],
-    )).rows.map((row) => ({ role: 'learner' as const, content: row.text, sequence: Number(row.seq) })), null);
+    const takenMessages = taken.map((message) => ({ role: 'learner' as const, content: message.text, sequence: message.seq }));
     const openNode = movable ? async ({ conceptId, learnerRequest }: OpenNodeArgs) => openNodeRefusal({ conceptId, activeNodeId: turn.node_id, known: roadmap?.concepts.some((concept) => concept.id === conceptId) ?? false,
       locked: learning?.projections.availability.find((node) => node.conceptId === conceptId)?.availability === 'locked' && !learning.concessions.accessGranted.some((grant) => grant.conceptId === conceptId), idleSection,
-      activeLearned, learnerAsked: learnerRequest !== undefined && await learnerAsked(learnerRequest.quote) }) : undefined;
+      activeLearned, learnerAsked: learnerRequest !== undefined && learnerClaimVerified(learnerRequest.quote, takenMessages, null) }) : undefined;
     const validateAction = async (args: Exclude<TutorAgentAction, { action: 'next' | 'open_node' }>['args']) => {
       // The words of the preparation mode are the Tutor's only: no diagram or chart is drawn before the roadmap is approved.
       if (turn.kind === 'preparation' && args.presentation.artifacts?.length) return PREPARATION_ARTIFACT_REFUSAL;
@@ -647,17 +672,15 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const rephrase = action.action === 'explain' ? await readRephraseIntent(client, turn.session_id) : null;
         // TAUGHT: the targets the entry covers, as the Tutor declared them (validated against its node before the action was accepted).
         const covered = 'targetIds' in action.args && action.args.targetIds ? [...new Set(action.args.targetIds)] : [];
-        // TUTOR12: the verdict goes on the open question of the chat, still open and replied to (as when the action was accepted).
+        // TUTOR12: the verdict goes on the question a message this turn takes answers, still not solved: the same reading that admitted
+        // the action, under the project's lock. Gone meanwhile (an erasure), it is not written anywhere else.
         if ('previousAnswer' in action.args && action.args.previousAnswer) {
-          await client.query(
-            `UPDATE tutor_entries q SET question_outcome = $2
-             WHERE q.id = (SELECT id FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted AND question IS NOT NULL ORDER BY seq DESC LIMIT 1)
-               AND q.question_outcome IS DISTINCT FROM 'correct'
-               AND EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id = q.session_id AND r.author = 'learner' AND r.delivery_status = 'delivered' AND r.seq > q.seq AND r.text IS DISTINCT FROM $3)`,
-            [turn.session_id, action.args.previousAnswer, EXERCISE_REQUEST_MESSAGE]);
+          const { open } = await readTutorQuestions(client, turn, await readTakenMessages(client, turn.session_id, turnId));
+          if (open?.answered) await client.query('UPDATE tutor_entries SET question_outcome = $2 WHERE id = $1', [open.id, action.args.previousAnswer]);
         }
+        // TUTOR12: the question is on the node its action names (a recall of a resumption: another node than the section's, D14).
         const question = 'question' in action.args && action.args.question ? action.args.question : null;
-        await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations, rephrase_of, covered_target_ids, question) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12)", [entryId, turn.session_id, turn.project_id, turnId, entrySeq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null, covered, question]);
+        await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations, rephrase_of, covered_target_ids, question, question_node_id) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13)", [entryId, turn.session_id, turn.project_id, turnId, entrySeq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null, covered, question, question === null ? null : action.args.conceptId]);
         const artifactEntry = { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: entrySeq, now };
         await requestStaticArtifacts(client, { ...artifactEntry, requests: action.args.presentation.artifacts ?? [] });
         if (action.action === 'artifact') {
