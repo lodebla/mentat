@@ -17,8 +17,9 @@ let server: Server;
 let client: MentatClient;
 let cookie = '';
 const performanceId = crypto.randomUUID();
-const roadmap = {
-  concepts: [{ id: 'a', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }],
+/** The roadmap the double proposes for the next project. */
+let roadmap = {
+  concepts: [{ id: 'a', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] as string[] }],
   targets: [{ id: 'ta', conceptId: 'a', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }],
 };
 
@@ -63,7 +64,7 @@ beforeAll(async () => {
       const content = input.messages.findLast((message) => message.role === 'user')!.content;
       const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
         ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; draft?: object } : {};
-      const output = name === 'propose_roadmap' ? { version: '1', ...roadmap, performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['a'] }] }
+      const output = name === 'propose_roadmap' ? { version: '1', ...roadmap, performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: roadmap.concepts.map(({ id }) => id) }] }
         : name === 'submit_exercise_draft' ? { item: itemFor(preparation.targetId!, preparation.level!, ++generated) }
         : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
         : { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
@@ -146,5 +147,70 @@ it('delivers a pool preparation promoted to interactive while the dispatcher is 
     holder.release();
     await boss.stop({ graceful: true, timeout: 5_000 });
     await database.pool.end();
+  }
+}, 180_000);
+
+// L3POOL: the queued pool follows a change of the active node at the start of the next dispatcher tick, before the tick scans and
+// delivers the accepted works, so a slow or blocked delivery never holds the old order.
+it('re-ranks the queued pool for the new active node at the start of a dispatcher tick, before its deliveries', async () => {
+  roadmap = {
+    concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }, { id: 'subqueries', title: 'Sottoquery', estimatedMinutes: 30, prerequisiteIds: [] }],
+    targets: [
+      { id: 'tj', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 },
+      { id: 'ts', conceptId: 'subqueries', revision: '1', statement: 'Spiegare una sottoquery', requiredLevel: 2 },
+    ],
+  };
+  const project = await client.createProject({ commandId: newCommandId(), topic: 'Riordino', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+  const projectId = project.projectId;
+  await eventually(() => client.getProject(projectId), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
+  await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+  await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+  const proposed = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap was not proposed.');
+  // The test drives the dispatcher itself: no worker takes a job while the queue is read.
+  await environment.stopWorkersGracefully();
+  await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
+  await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+
+  const database = createDatabase(environment.databaseUrl);
+  const boss = new PgBoss(environment.databaseUrl);
+  const holder = await database.pool.connect();
+  const dispatches: Promise<void>[] = [];
+  const claimsWaiting = async () => (await database.pool.query<{ waiting: number }>(
+    "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'UPDATE work_items SET queued_at%'")).rows[0]!.waiting;
+  /** The pool of this project still waiting in the background queue, with its pg-boss priority. */
+  const ranks = async () => (await database.pool.query<{ target_id: string; priority: number }>(
+    `SELECT p.target_id, j.priority FROM pgboss.job j JOIN exercise_preparations p ON p.work_id::text = j.data->>'workId'
+     WHERE j.name = $1 AND j.state = 'created' AND p.project_id = $2`, [exerciseBackgroundPreparationQueue, projectId])).rows;
+  try {
+    await boss.start();
+    await boss.createQueue(exercisePreparationQueue);
+    await boss.createQueue(exerciseBackgroundPreparationQueue);
+    await scheduleUnlockedExercisePools(database, () => environment.clock.now());
+    const pool = (await database.pool.query<{ id: string }>("SELECT id FROM work_items WHERE project_id = $1 AND work_type = 'prepare_exercise' ORDER BY accepted_seq", [projectId])).rows.map(({ id }) => id);
+    expect(pool.length).toBeGreaterThan(2);
+
+    // A tick delivers the pool with «Join» active, then waits on the claim of its last work.
+    await holder.query('BEGIN');
+    await holder.query('SELECT id FROM work_items WHERE id = $1 FOR UPDATE', [pool.at(-1)]);
+    dispatches.push(dispatchPending(database, boss, environment.clock));
+    await eventually(claimsWaiting, (waiting) => waiting === 1, 'The first tick did not reach its last claim.');
+    const delivered = await ranks();
+    expect(delivered).toHaveLength(pool.length - 1);
+    expect(delivered.filter(({ target_id: target, priority }) => (target === 'tj') !== (priority > -4))).toEqual([]);
+
+    // The learner moves to «Sottoquery»; the next tick re-ranks the queued pool before it reaches the same blocked claim.
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subqueries', newChat: true });
+    dispatches.push(dispatchPending(database, boss, environment.clock));
+    await eventually(claimsWaiting, (waiting) => waiting === 2, 'The second tick did not reach the blocked claim.');
+    const reranked = await ranks();
+    expect(reranked).toHaveLength(pool.length - 1);
+    expect(reranked.filter(({ target_id: target, priority }) => (target === 'ts') !== (priority > -4))).toEqual([]);
+  } finally {
+    await holder.query('ROLLBACK').catch(() => undefined);
+    holder.release();
+    await Promise.all(dispatches);
+    await boss.stop({ graceful: true, timeout: 5_000 });
+    await database.pool.end();
+    await environment.startWorker();
   }
 }, 180_000);
