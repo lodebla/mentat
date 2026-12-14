@@ -341,7 +341,9 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     const before = tutorRequests.length;
     tutorScript.push(exerciseAction('Una prova impegnativa.'), exerciseAction('Ancora una prova impegnativa.'), explainAction('Allora continuiamo a parlare di join.'));
     tutorGate = Promise.withResolvers<void>();
-    await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    // The learner asks: the exercise of that turn is a learner's request (FLAKY: the opening turn, which answers no message, would ask
+    // for it as automatic work, and its failure would not stop the next learner's request).
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Mettimi alla prova' });
     await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(1);
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Una domanda che aspetta' });
     tutorGate.resolve();
@@ -352,7 +354,10 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     expect(tutorRequests[before + 1]).toContain('Una domanda che aspetta');
     const own = (exercises: readonly { exerciseId: string }[] | undefined) => (exercises ?? []).filter(({ exerciseId }) => !seeded.includes(exerciseId));
     expect(own(settled.exercises)).toHaveLength(0);
-    expect(settled.exercisePreparations?.filter((entry) => entry.level === 3 && entry.status === 'failed' && !failedPool.has(entry.workId))).toHaveLength(1);
+    const failed = settled.exercisePreparations?.filter((entry) => entry.level === 3 && entry.status === 'failed' && !failedPool.has(entry.workId));
+    expect(failed).toHaveLength(1);
+    // The verification shows as unavailable: the failed learner's request stops the next one on the panel too.
+    expect(settled.preparationStops).toContainEqual(expect.objectContaining({ targetId: 't1', level: 3, workId: failed![0]!.workId }));
     expect(JSON.stringify(settled.conversation)).not.toContain('Ancora una prova impegnativa.');
     expect(((settled.learning?.evidence ?? []) as { administrationId: string }[]).filter(({ administrationId }) => !seeded.includes(administrationId))).toHaveLength(0);
     // Chat keeps working.

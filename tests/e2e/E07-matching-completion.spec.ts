@@ -22,6 +22,8 @@ const recall = {
   spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }, { id: 's2', acceptedAnswers: ['INNER JOIN'], measurement: 'recall' }],
 };
 let draft: typeof matching | typeof options | typeof recall = matching;
+/** The Tutor's turns: the first opens the conversation, each later one comments an outcome (D6). */
+let tutorTurns = 0;
 let client: MentatClient;
 let projectId = '';
 let cookie = '';
@@ -34,7 +36,7 @@ const provider = createServer((request, response) => {
     const input = JSON.parse(body) as { tools: { function: { name: string } }[] };
     const name = input.tools.some((tool) => tool.function.name === 'ask') ? 'ask' : input.tools[0]!.function.name;
     const args = name === 'propose_roadmap' ? { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] }
-      : name === 'ask' ? { conceptId: 'joins', intent: 'Ragionare', presentation: { message: 'Parliamo delle join.' }, response: { kind: 'free_text' } }
+      : name === 'ask' ? { conceptId: 'joins', intent: 'Ragionare', presentation: { message: tutorTurns++ === 0 ? 'Parliamo delle join.' : `Commento all’esito ${tutorTurns - 1}.` }, response: { kind: 'free_text' } }
       : name === 'submit_exercise_draft' ? { item: draft }
       : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
       : { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item: draft };
@@ -92,12 +94,24 @@ async function openExercise(page: Page) {
   // The project's link opens its conversation.
   await page.locator('[data-testid^="home-project-"]').click();
   await expect(page.getByText('Parliamo delle join.')).toBeVisible();
+  await outcomesCommented();
   const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
   return receipt.refs.exerciseId!;
 }
 
+/** D6 (TAUGHT): the Tutor comments every evaluated outcome before the next exercise; the server fact is one Tutor entry per outcome after the opening one. */
+async function outcomesCommented(): Promise<void> {
+  await expect.poll(async () => {
+    const snapshot = await client.getProject(projectId);
+    const evaluated = (snapshot.exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length;
+    const tutor = snapshot.conversation?.status === 'idle' ? snapshot.conversation.entries.filter((entry) => entry.author === 'tutor').length : -1;
+    return tutor - evaluated;
+  }).toBe(1);
+}
+
 /** The code serves level 2 only after a level-1 pass: the learner answers the next level-1 exercise correctly. */
 async function passLevelOne(): Promise<void> {
+  await outcomesCommented();
   const exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' })).refs.exerciseId!;
   const view = await client.getExercise(projectId, exerciseId);
   const response = view.item?.itemId === matching.itemId

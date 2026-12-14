@@ -93,11 +93,15 @@ test('offers «Spiegami di nuovo questo» before the third review trial, never b
     // The study exercise is one level above the highest pass: a level-1 pass, before the server's fixed clock (2026-01-02T03:04:05Z),
     // brings the recall items.
     await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId: 't1', at: new Date('2026-01-02T03:00:00.000Z') });
-    for (const value of ['LEFT JOIN', 'INNER JOIN', 'RIGHT JOIN']) {
+    for (const [index, value] of ['LEFT JOIN', 'INNER JOIN', 'RIGHT JOIN'].entries()) {
       const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
       await expect.poll(async () => (await client.getExercise(projectId, refs.exerciseId!)).phase).toBe('awaiting_answer');
       await answer(refs.exerciseId!, value);
+      // D6 (TAUGHT): the Tutor comments each outcome of the study chat before the next exercise.
+      await expect.poll(async () => { const conversation = (await client.getProject(projectId)).conversation; return conversation?.status === 'idle' ? conversation.entries.filter((entry) => entry.author === 'tutor').length : -1; }).toBe(index + 1);
     }
+    expect(tutorCalls).toEqual(['explain', 'explain', 'explain']);
+    tutorCalls.length = 0;
     const { pool } = createDatabase(process.env.DATABASE_URL);
     try {
       const moved = await pool.query(
@@ -134,6 +138,7 @@ test('offers «Spiegami di nuovo questo» before the third review trial, never b
     expect(explained.conversation?.entries.filter((entry) => entry.author === 'tutor').map((entry) => entry.action)).toEqual(['explain']);
     expect(explained.review).toMatchObject({ reviewId: offered.reviewId, status: 'started', position: 0, currentExerciseId: null, explainAgain: { targetId: 't1' } });
     expect(await evaluated()).toBe(4);
+    // The review called the Tutor once, for the explanation.
     expect(tutorCalls).toEqual(['explain']);
 
     // Ignoring it: «Prossimo ripasso» presents the planned trial as is; beside the open trial there is neither the offer nor the conversation.

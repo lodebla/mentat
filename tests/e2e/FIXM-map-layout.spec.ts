@@ -75,7 +75,7 @@ test('the study view gives the sheet to the conversation, opens the reduced map 
     const chat = await conversation.boundingBox();
     expect(chat!.width * chat!.height / (1280 * 720)).toBeGreaterThan(0.55);
     await expect(page.getByRole('navigation', { name: 'Navigazione principale' })).toBeVisible();
-    await page.screenshot({ path: '/workspace/headquarters/.artifacts/ux3/b1-studio-1280.png' });
+    await page.screenshot({ path: test.info().outputPath('b1-studio-1280.png') });
     // The reduced map and the exercises are a panel the learner opens: on this window it lies over the conversation, which keeps its width.
     const mini = screen.getByRole('region', { name: 'Mappa ridotta' });
     await expect(mini).toHaveCount(0);
@@ -87,7 +87,7 @@ test('the study view gives the sheet to the conversation, opens the reduced map 
     const aside = await screen.getByRole('complementary', { name: 'Mappa ed esercizi' }).boundingBox();
     expect(aside!.x).toBeGreaterThan(chat!.x);
     expect((await conversation.boundingBox())!.width).toBe(chat!.width);
-    await page.screenshot({ path: '/workspace/headquarters/.artifacts/ux3/b2-studio-pannello-1280.png' });
+    await page.screenshot({ path: test.info().outputPath('b2-studio-pannello-1280.png') });
     const viewport = mini.getByLabel('Area navigabile della mappa');
     const centred = await viewport.evaluate((element) => element.scrollTop);
     expect(centred).toBeGreaterThan(0);
@@ -106,10 +106,10 @@ test('the study view gives the sheet to the conversation, opens the reduced map 
     await expect(mini).toHaveCount(0);
     await expect(conversation).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: '/workspace/headquarters/.artifacts/ux3/b3-studio-390.png' });
+    await page.screenshot({ path: test.info().outputPath('b3-studio-390.png') });
     // On the phone the sections of the project are a list under «Sezioni».
     await screen.getByRole('button', { name: 'Sezioni' }).click();
-    await page.screenshot({ path: '/workspace/headquarters/.artifacts/ux3/b4-studio-sezioni-390.png' });
+    await page.screenshot({ path: test.info().outputPath('b4-studio-sezioni-390.png') });
     await screen.getByRole('button', { name: 'Mappa', exact: true }).click();
     const map = screen.getByRole('region', { name: 'Mappa della roadmap' });
     const full = map.getByLabel('Area navigabile della mappa');

@@ -78,10 +78,11 @@ test('pages the log by cursor: the latest entries first, the older ones on reque
 test('an open question offers «Rispondi», which cites it in the composer, and the answer is linked to it', async ({ browser }) => {
   if (!signedIn) throw new Error('The first test did not leave a signed-in session.');
   const api = learnerApi(signedIn);
-  // Leaving the node and coming back resumes the session: its last question was never answered and the conversation went past it.
+  // Leaving the chat for a new one and coming back resumes it (ONECHAT: choosing a node alone moves the active chat): its last question
+  // was never answered and the conversation went past it.
   const first = (await api.getProject(projectId)).focus;
   const sessionId = first.activeSessionId!;
-  await api.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: first.activationVersion, nodeId: 'b' });
+  await api.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: first.activationVersion, nodeId: 'b', newChat: true });
   const away = (await api.getProject(projectId)).focus;
   await api.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'a', sessionId });
   await expect.poll(async () => (await api.getProject(projectId)).conversation?.entries.some((entry) => entry.open)).toBe(true);
@@ -105,6 +106,12 @@ test('an open question offers «Rispondi», which cites it in the composer, and 
     await expect.poll(async () => (await api.getProject(projectId)).conversation?.entries.find((entry) => entry.text === 'Preferisco la replica sincrona')?.replyToEntryId).toBe(open.entryId);
     await expect(citation).toHaveCount(0);
     // The answered question is no longer open. The one the resumption asked in the meantime went unanswered, and stays open: it is not counted or repeated.
+    // The server fact first: the Tutor has answered the reply.
+    await expect.poll(async () => {
+      const conversation = (await api.getProject(projectId)).conversation!;
+      const reply = conversation.entries.find((entry) => entry.text === 'Preferisco la replica sincrona')!;
+      return conversation.status === 'idle' && conversation.entries.at(-1)!.author === 'tutor' && conversation.entries.at(-1)!.seq > reply.seq;
+    }).toBe(true);
     const stillOpen = (await api.getProject(projectId)).conversation!.entries.filter((entry) => entry.open);
     expect(stillOpen.map((entry) => entry.entryId)).not.toContain(open.entryId);
     await expect(chat.getByText('domanda aperta')).toHaveCount(stillOpen.length);
