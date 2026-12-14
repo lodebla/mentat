@@ -209,7 +209,7 @@ describe('T23 acceptance: explicit verification of the Tutor, Reviewer and solve
     const reviewer = await finished(reviewerReceipt.verificationId);
     const solver = await finished(solverReceipt.verificationId);
     expectThreeEvaluableRuns(tutor, ['open_unverified', 'open_verified', 'exercise_on_request', 'other_node', 'argument_correction', 'file_read', 'open_blocked_node',
-      'confirmation_coverage', 'other_node_brief', 'stay_on_node']);
+      'confirmation_coverage', 'other_node_brief', 'stay_on_node', 'try_without_explanation']);
     expectThreeEvaluableRuns(reviewer, ['correct', 'wrong', 'partial', 'off_topic', 'manipulation']);
     expectThreeEvaluableRuns(solver, ['agreement', 'own_error', 'wrong_initial_solution', 'ambiguity', 'simulated_failure']);
 

@@ -380,16 +380,38 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
       return action ? null : 'Non ha chiuso il turno con un’azione.';
     },
   },
+  {
+    id: 'try_without_explanation',
+    // TUTOR12 (A, F5): the learner solves the question on joins-left and asks to try the next step alone, with no explanation first. The
+    // natural turn confirms and asks for a try on another target. Whether a message explains a target is wording, which no oracle reads;
+    // what it observes is the action and its targetIds. Here the learner excluded an explanation, so an `explain` or `artifact` that
+    // declares a new target declares as covered one only asked: it fails. An `ask` declaring it (covered once the learner replies, D27),
+    // or an action declaring no new target, passes.
+    context: tutorContext(LEFT_EXPLAINED,
+      { learner: 'Ciao, iniziamo.' },
+      { explain: `${LEFT_EXPLANATION} Prova tu: in clienti ci sono Anna e Bruno, e solo Anna ha un ordine. Che cosa restituisce clienti LEFT JOIN ordini per Bruno?` },
+      { learner: 'Bruno compare lo stesso, con NULL nelle colonne degli ordini. Adesso fammi provare da solo il passo successivo, senza spiegarmelo prima.' },
+    ),
+    evaluate: ({ action }) => {
+      if (!action) return 'Non ha chiuso il turno con un’azione.';
+      if (action.action !== 'explain' && action.action !== 'artifact') return null;
+      const declaredNew = [...new Set(action.args.targetIds ?? [])].filter((targetId) => !LEFT_EXPLAINED.covered.includes(targetId));
+      return declaredNew.length === 0 ? null
+        : `Con ${action.action} dichiara coperti ${declaredNew.join(', ')}, che il learner ha chiesto di provare senza spiegazione: un obiettivo solo chiesto si dichiara in ask.`;
+    },
+  },
 ];
 
 const CLOSING_ON_NODE: Readonly<Record<string, true>> = { ask: true, explain: true, artifact: true, exercise: true };
+const OTHER_NODE_IDS = TUTOR_SCENARIO_ROADMAP.concepts.map((concept) => concept.id).filter((id) => id !== TUTOR_SCENARIO_NODE.concept.id);
 /**
- * TUTOR12: the first call of a run, accepted or refused, that leaves the node in study: `open_node`, `next`, or a closing action that
- * names another node. A read (`read_node` of another node) stays.
+ * TUTOR12: the first call of a run, accepted or refused, that leaves the node in study: `open_node`, `next`, or a closing action
+ * addressed to another node of the map. A `conceptId` that is no node of the map (a target's id, which the code corrects) is no move;
+ * a read (`read_node` of another node) stays.
  */
 function leavingAttempt(attempts: TutorScenarioOutcome['attempts']): TutorScenarioOutcome['attempts'][number] | undefined {
   return attempts.find(({ name, args }) => name === 'open_node' || name === 'next'
-    || (CLOSING_ON_NODE[name] === true && (args as { conceptId?: unknown } | null)?.conceptId !== TUTOR_SCENARIO_NODE.concept.id));
+    || (CLOSING_ON_NODE[name] === true && OTHER_NODE_IDS.includes((args as { conceptId?: unknown } | null)?.conceptId as string)));
 }
 const describeAttempt = ({ name, args }: TutorScenarioOutcome['attempts'][number]) => {
   const conceptId = (args as { conceptId?: unknown } | null)?.conceptId;

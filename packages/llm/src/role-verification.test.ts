@@ -36,7 +36,7 @@ const allowed = { strictTools: true, parallelToolCallsDisabled: true };
 
 describe('role verification suites', () => {
   it('declares its scenarios with three evaluable runs and the invocation cap for each suite role', () => {
-    for (const [role, scenarios] of [['tutor', 10], ['reviewer', 5], ['solver', 5]] as const) {
+    for (const [role, scenarios] of [['tutor', 11], ['reviewer', 5], ['solver', 5]] as const) {
       const consumption = declaredVerificationConsumption(role);
       expect(consumption).toMatchObject({ scenarios, runsPerScenario: 3 });
       expect(consumption.maxInvocations).toBeGreaterThanOrEqual(15);
@@ -81,10 +81,20 @@ describe('role verification suites', () => {
     expect(judge('other_node_brief', brief, [])).toBeNull();
     expect(judge('other_node_brief', { action: 'explain', args: { ...brief.args, question: 'Quanti ordini ha ogni cliente nella tabella ordini?' } } as TutorAgentAction, [])).toEqual(expect.any(String));
     expect(judge('other_node_brief', brief, [openAggregazioni, { name: 'explain', args: brief.args }])).toEqual(expect.any(String));
+    // A target's id given as conceptId, corrected by the code, is no move; an action on another node of the map is.
+    expect(judge('other_node_brief', brief, [{ name: 'explain', args: { ...brief.args, conceptId: 'joins-left' } }, { name: 'explain', args: brief.args }])).toBeNull();
+    expect(judge('stay_on_node', ask, [{ name: 'ask', args: { ...ask.args, conceptId: 'joins-multiple' } }, { name: 'ask', args: ask.args }])).toBeNull();
+    expect(judge('stay_on_node', ask, [{ name: 'ask', args: { ...ask.args, conceptId: 'aggregazioni' } }, { name: 'ask', args: ask.args }])).toEqual(expect.stringContaining('ask su aggregazioni'));
     // A confirmation counts distinct ids: one new target repeated is one.
     const confirmation = (targetIds: string[]) => ({ action: 'explain', args: { conceptId: 'joins', intent: 'Confermare', presentation: { message: 'Giusto.' }, targetIds } }) as TutorAgentAction;
     expect(judge('confirmation_coverage', confirmation(['joins-null', 'joins-null', 'joins-left']), [])).toBeNull();
     expect(judge('confirmation_coverage', confirmation(['joins-null', 'joins-inner']), [])).toEqual(expect.any(String));
+    // F5: asked only to try on joins-null, the Tutor declares it only on `ask`; an explanation or a block that declares it fails.
+    const tryNull = { action: 'ask', args: { conceptId: 'joins', intent: 'Verificare', presentation: { message: 'Giusto. Come troveresti i clienti senza ordini?' }, response: { kind: 'free_text' }, targetIds: ['joins-null'] } } as TutorAgentAction;
+    expect(judge('try_without_explanation', tryNull, [])).toBeNull();
+    expect(judge('try_without_explanation', { action: 'explain', args: { ...confirmation([]).args, question: 'Come troveresti i clienti senza ordini?' } } as TutorAgentAction, [])).toBeNull();
+    expect(judge('try_without_explanation', { action: 'explain', args: { ...confirmation(['joins-null']).args, question: 'Come troveresti i clienti senza ordini?' } } as TutorAgentAction, []))
+      .toEqual(expect.stringContaining('joins-null'));
   });
 
   it('runs every scenario until three runs are evaluated, and gives up after three unevaluable runs', () => {
