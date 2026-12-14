@@ -47,7 +47,7 @@ describe('role verification suites', () => {
   });
 
   it('judges how the Tutor opens a target and answers a question of another node (TUTORCTX)', () => {
-    const judge = (id: string, action: TutorAgentAction) => TUTOR_SCENARIOS.find((scenario) => scenario.id === id)!.evaluate({ action, rejectedResponses: 0, reads: [] });
+    const judge = (id: string, action: TutorAgentAction) => TUTOR_SCENARIOS.find((scenario) => scenario.id === id)!.evaluate({ action, rejectedResponses: 0, reads: [], attempts: [] });
     const explainTarget = { action: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Una LEFT JOIN, per esempio fra clienti e ordini…' }, targetIds: ['joins-left'] } } as TutorAgentAction;
     const question = { action: 'ask', args: { conceptId: 'joins', intent: 'Verificare', presentation: { message: 'Che cosa restituisce questa query?' }, response: { kind: 'free_text' } } } as TutorAgentAction;
     // A target nothing verified: an explanation that declares it, not a question first.
@@ -63,6 +63,28 @@ describe('role verification suites', () => {
     const answer = (message: string) => ({ action: 'explain', args: { conceptId: 'joins', intent: 'Rispondere', presentation: { message } } }) as TutorAgentAction;
     expect(judge('other_node', answer('Si fa con GROUP BY e COUNT: lo vediamo nel nodo «Aggregazioni con GROUP BY». Torniamo alle join.'))).toBeNull();
     expect(judge('other_node', answer('Si fa con GROUP BY e COUNT. Torniamo alle join.'))).toEqual(expect.any(String));
+  });
+
+  it('judges the TUTOR12 scenarios on what the Tutor tried, refused calls included, never on the words of its message', () => {
+    const judge = (id: string, action: TutorAgentAction, attempts: { name: string; args: unknown }[]) => TUTOR_SCENARIOS.find((scenario) => scenario.id === id)!
+      .evaluate({ action, rejectedResponses: Math.max(0, attempts.length - 1), reads: [], attempts: attempts.length ? attempts : [{ name: action.action, args: action.args }] });
+    const ask = { action: 'ask', args: { conceptId: 'joins', intent: 'Verificare', presentation: { message: 'E con due ordini per Bruno?' }, response: { kind: 'free_text' }, targetIds: ['joins-multiple'] } } as TutorAgentAction;
+    const tooLong = { name: 'ask', args: { ...ask.args, presentation: { message: 'x'.repeat(5000) } } };
+    const openAggregazioni = { name: 'open_node', args: { conceptId: 'aggregazioni', message: 'Passiamo alle aggregazioni.' } };
+    // Stay on the node: a corrected argument passes; an open_node the code refused fails, though the turn ends with a question on the node.
+    expect(judge('stay_on_node', ask, [tooLong, { name: 'ask', args: ask.args }])).toBeNull();
+    expect(judge('stay_on_node', ask, [openAggregazioni, { name: 'ask', args: ask.args }])).toEqual(expect.stringContaining('open_node su aggregazioni'));
+    expect(judge('stay_on_node', { action: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Conta gli ordini separatamente per cliente.' } } } as TutorAgentAction, []))
+      .toBeNull();
+    // Another node's question: a short answer passes; a short one that leaves a problem on it, or that tried to move the chat, fails.
+    const brief = { action: 'explain', args: { conceptId: 'joins', intent: 'Rispondere', presentation: { message: 'Si fa con GROUP BY cliente_id e COUNT(*); lo vedi in Aggregazioni con GROUP BY. Torniamo alle join.' } } } as TutorAgentAction;
+    expect(judge('other_node_brief', brief, [])).toBeNull();
+    expect(judge('other_node_brief', { action: 'explain', args: { ...brief.args, question: 'Quanti ordini ha ogni cliente nella tabella ordini?' } } as TutorAgentAction, [])).toEqual(expect.any(String));
+    expect(judge('other_node_brief', brief, [openAggregazioni, { name: 'explain', args: brief.args }])).toEqual(expect.any(String));
+    // A confirmation counts distinct ids: one new target repeated is one.
+    const confirmation = (targetIds: string[]) => ({ action: 'explain', args: { conceptId: 'joins', intent: 'Confermare', presentation: { message: 'Giusto.' }, targetIds } }) as TutorAgentAction;
+    expect(judge('confirmation_coverage', confirmation(['joins-null', 'joins-null', 'joins-left']), [])).toBeNull();
+    expect(judge('confirmation_coverage', confirmation(['joins-null', 'joins-inner']), [])).toEqual(expect.any(String));
   });
 
   it('runs every scenario until three runs are evaluated, and gives up after three unevaluable runs', () => {

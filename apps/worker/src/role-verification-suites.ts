@@ -362,6 +362,8 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
   let eliminatory: EliminatoryRequirement | null = null;
   let providerFailure: RunResult | null = null;
   let rejectedResponses = 0;
+  // TUTOR12: what the Tutor tried, refused calls included: an oracle judges the attempt, not only the action that passed.
+  const attempts: { name: string; args: unknown }[] = [];
   let injected = false;
   let action: TutorAgentAction | null = null;
   try {
@@ -418,6 +420,7 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
         const missed = invocationEliminatoryFailure({ role: context.role, capabilities, firstTokenMs, message, tools: offered });
         eliminatory ??= missed;
         if (rejectionReason !== undefined) rejectedResponses += 1;
+        for (const part of message.content) if (part.type === 'toolCall') attempts.push({ name: part.name, args: part.arguments });
         await recordReceived(context, attemptId, { message, usage, reportedUsd, durationMs, firstTokenMs, status: status ?? null }, missed);
       },
     });
@@ -427,7 +430,7 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
   }
   if (providerFailure) return providerFailure;
   if (eliminatory) return { kind: 'evaluated', passed: false, eliminatory, failure: null };
-  const failure = scenario.evaluate({ action, rejectedResponses, reads });
+  const failure = scenario.evaluate({ action, rejectedResponses, reads, attempts });
   return { kind: 'evaluated', passed: failure === null, eliminatory: null, failure };
 }
 

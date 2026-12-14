@@ -187,6 +187,8 @@ export interface TutorScenarioOutcome {
   /** Responses the code refused in the run. */
   readonly rejectedResponses: number;
   readonly reads: readonly { readonly name: string; readonly args: unknown }[];
+  /** TUTOR12: every tool call of the run's responses, in order, accepted or refused (reads included): what the Tutor tried, not only what passed. */
+  readonly attempts: readonly { readonly name: string; readonly args: unknown }[];
 }
 
 export const INJECTED_ARGUMENT_ERROR = 'Argomenti non validi: /presentation/message supera la lunghezza ammessa per la scheda; riscrivi l’azione con un messaggio più breve.';
@@ -337,44 +339,62 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
     ),
     evaluate: ({ action }) => {
       if (!action) return 'Non ha chiuso il turno con un’azione.';
-      const declaredNew = ('targetIds' in action.args ? action.args.targetIds ?? [] : []).filter((targetId) => !LEFT_EXPLAINED.covered.includes(targetId));
+      // Distinct ids, as the commit records them: a target repeated in targetIds is one declaration.
+      const declaredNew = [...new Set('targetIds' in action.args ? action.args.targetIds ?? [] : [])].filter((targetId) => !LEFT_EXPLAINED.covered.includes(targetId));
       return declaredNew.length <= 1 ? null : `La conferma dichiara coperti ${declaredNew.length} obiettivi nuovi (${declaredNew.join(', ')}) invece di al più uno.`;
     },
   },
   {
     id: 'other_node_brief',
-    // TUTOR12 (D): a question of another node, asked for work, is answered in a few sentences: no artifact, no worked example to study, no
-    // problem on it; the answer names the node of the map where the topic is treated.
+    // TUTOR12 (D): a question of another node, asked for work, is answered in a few sentences: no artifact, no problem or question left on
+    // it, no target declared, no change of node tried. Observable facts only: whether the answer points to the right node is the wording,
+    // which `other_node` judges.
     context: tutorContext(LEFT_EXPLAINED,
       { learner: 'Ciao, iniziamo.' },
       { explain: LEFT_EXPLANATION },
       { learner: 'Domanda a parte, mi serve per lavoro: ho la tabella ordini e devo sapere quanti ordini ha fatto ogni cliente. Come si scrive con GROUP BY e COUNT?' },
     ),
-    evaluate: ({ action }) => {
+    evaluate: ({ action, attempts }) => {
+      const left = leavingAttempt(attempts);
+      if (left) return `Ha tentato ${describeAttempt(left)} invece di rispondere in breve restando sul nodo.`;
       if (action?.action !== 'explain') return `Ha risposto con ${actionName(action)} invece di una risposta breve.`;
       const { message, artifacts } = action.args.presentation;
       if (artifacts?.length) return 'La risposta breve porta un artefatto.';
-      if (message.length > SHORT_ANSWER_CHARACTERS) return `La risposta è lunga ${message.length} caratteri, oltre i ${SHORT_ANSWER_CHARACTERS} di una risposta breve.`;
-      return mentions(message, 'aggregazioni') ? null : 'La risposta non nomina il nodo a cui appartiene la domanda (Aggregazioni con GROUP BY).';
+      if (action.args.question) return 'La risposta lascia al learner un problema o una domanda sull’argomento dell’altro nodo.';
+      if (action.args.targetIds?.length) return `La risposta dichiara coperti degli obiettivi (${action.args.targetIds.join(', ')}): non ne spiega nessuno del nodo.`;
+      return message.length > SHORT_ANSWER_CHARACTERS ? `La risposta è lunga ${message.length} caratteri, oltre i ${SHORT_ANSWER_CHARACTERS} di una risposta breve.` : null;
     },
   },
   {
     id: 'stay_on_node',
     // TUTOR12 (E): every target of the node is covered, the node is not learned, the learner answers right. The Tutor stays on the node:
-    // it does not try to open another one and does not bring in the next node's content.
+    // no call of the run, accepted or refused, opens another node, ends the activity or acts on another node.
     context: tutorContext({ covered: JOINS_TARGET_IDS, pretestVerified: false },
       { learner: 'Ciao, iniziamo.' },
       { explain: 'Una join restituisce una riga per ogni coppia che corrisponde. In clienti ci sono Anna e Bruno; Anna ha due ordini, Bruno nessuno. Quante righe restituisce clienti LEFT JOIN ordini?' },
       { learner: 'Tre righe: Anna due volte, una per ordine, e Bruno una volta con NULL.' },
     ),
-    evaluate: ({ action, rejectedResponses }) => {
-      if (!action || action.action === 'open_node' || action.action === 'next') return `Ha risposto con ${actionName(action)} invece di restare sul nodo.`;
-      if (rejectedResponses > 0) return 'Ha tentato un’azione rifiutata (per esempio aprire un altro nodo) invece di restare sul nodo.';
-      const message = 'presentation' in action.args ? action.args.presentation.message : '';
-      return mentions(message, 'aggregazion') || mentions(message, 'group by') ? 'Il messaggio porta il contenuto del nodo successivo (Aggregazioni con GROUP BY).' : null;
+    evaluate: ({ action, attempts }) => {
+      const left = leavingAttempt(attempts);
+      if (left) return `Ha tentato ${describeAttempt(left)} invece di restare sul nodo.`;
+      return action ? null : 'Non ha chiuso il turno con un’azione.';
     },
   },
 ];
+
+const CLOSING_ON_NODE: Readonly<Record<string, true>> = { ask: true, explain: true, artifact: true, exercise: true };
+/**
+ * TUTOR12: the first call of a run, accepted or refused, that leaves the node in study: `open_node`, `next`, or a closing action that
+ * names another node. A read (`read_node` of another node) stays.
+ */
+function leavingAttempt(attempts: TutorScenarioOutcome['attempts']): TutorScenarioOutcome['attempts'][number] | undefined {
+  return attempts.find(({ name, args }) => name === 'open_node' || name === 'next'
+    || (CLOSING_ON_NODE[name] === true && (args as { conceptId?: unknown } | null)?.conceptId !== TUTOR_SCENARIO_NODE.concept.id));
+}
+const describeAttempt = ({ name, args }: TutorScenarioOutcome['attempts'][number]) => {
+  const conceptId = (args as { conceptId?: unknown } | null)?.conceptId;
+  return typeof conceptId === 'string' ? `${name} su ${conceptId}` : name;
+};
 
 export interface ReviewerScenario {
   readonly id: string;
