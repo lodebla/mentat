@@ -35,9 +35,9 @@ type TutorTurn = { project_id: string; session_id: string; account_id: string; a
 
 /**
  * A learner message a turn takes (`readTakenMessages`). `reply_to_entry_id`: the entry it replies to (the «Rispondi» of the chat, or the
- * latest question it followed); `rephrase_of`: the Tutor entry a «Riformula» choice redoes.
+ * latest question it followed); `rephrase_of`: the Tutor entry a «Riformula» choice redoes; `explain_again`: a «Spiegami di nuovo questo».
  */
-type TakenMessage = { id: string; seq: number; text: string; reply_to_entry_id: string | null; rephrase_of: string | null };
+type TakenMessage = { id: string; seq: number; text: string; reply_to_entry_id: string | null; rephrase_of: string | null; explain_again: boolean };
 
 /**
  * TUTOR12: the learner messages a turn takes, by delivery, not by their place in the chat: those delivered to it (`turn_id`; a message
@@ -48,7 +48,7 @@ type TakenMessage = { id: string; seq: number; text: string; reply_to_entry_id: 
  */
 async function readTakenMessages(db: Pool | PoolClient, sessionId: string, turnId: string): Promise<TakenMessage[]> {
   const taken = await db.query<TakenMessage>(
-    `SELECT e.id, e.seq, e.text, e.reply_to_entry_id, e.rephrase_of FROM tutor_entries e JOIN tutor_turns t ON t.id = e.turn_id
+    `SELECT e.id, e.seq, e.text, e.reply_to_entry_id, e.rephrase_of, e.explain_again IS NOT NULL AS explain_again FROM tutor_entries e JOIN tutor_turns t ON t.id = e.turn_id
      WHERE e.session_id = $1 AND e.author = 'learner' AND e.delivery_status = 'delivered'
        AND (t.id = $2 OR (t.status = 'failed'
          AND NOT EXISTS (SELECT 1 FROM tutor_turns c WHERE c.session_id = $1 AND c.status = 'completed' AND c.ordinal > t.ordinal)
@@ -66,7 +66,8 @@ type TutorQuestions = { solved: TutorQuestionFact[]; open: (TutorQuestionFact & 
  * project (by the node the question is on, not the section of its entry: a recall question of a resumption is on its own node, D14), and
  * the open question of this chat. The open one is the question that a message this turn takes answers (the entry it replies to, else the
  * latest question before it in the same section of the chat), while it is not solved: only then is a verdict admitted; otherwise it is the
- * latest question of the chat while it is not solved. A command answers nothing: a «Riformula» choice, the composer's exercise request.
+ * latest question of the chat while it is not solved. A command answers nothing: a «Riformula» choice, «Spiegami di nuovo questo», the
+ * composer's exercise request.
  */
 async function readTutorQuestions(db: Pool | PoolClient, turn: TutorTurn, taken: readonly TakenMessage[]): Promise<TutorQuestions> {
   const solved = await db.query<{ seq: number; question: string; question_node_id: string }>(
@@ -82,7 +83,7 @@ async function readTutorQuestions(db: Pool | PoolClient, turn: TutorTurn, taken:
     const latest = questions.find((question) => Number(question.seq) < reply.seq);
     return latest && !sectionStarts.some((seq) => seq > Number(latest.seq) && seq < reply.seq) ? latest : undefined;
   };
-  const answered = taken.filter((message) => message.rephrase_of === null && message.text !== EXERCISE_REQUEST_MESSAGE).reverse().map(answeredBy)
+  const answered = taken.filter((message) => message.rephrase_of === null && !message.explain_again && message.text !== EXERCISE_REQUEST_MESSAGE).reverse().map(answeredBy)
     .find((question) => question !== undefined);
   const open = answered && answered.question_outcome !== 'correct' ? answered : questions[0]?.question_outcome !== 'correct' ? questions[0] : undefined;
   return {

@@ -538,24 +538,26 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
 
 /**
  * A learner message with no «Rispondi» replies to the latest question the Tutor asked in its chat (an `ask`, or a message that left one in
- * `question`, TUTOR12), while no learner message, change of node or end of the activity followed it. A command replies to nothing: a
- * request to change session, a «Riformula» choice, the composer's exercise request.
+ * `question`, TUTOR12), while no other learner reply, change of node or end of the activity followed it. A command replies to nothing and
+ * leaves the question to the reply that follows it: a request to change session, a «Riformula» choice, «Spiegami di nuovo questo», the
+ * composer's exercise request.
  */
 async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explicitlyMoving: boolean; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; now: Date }): Promise<string> {
   const entryId = randomUUID();
-  const command = input.explicitlyMoving || input.rephrase !== undefined || input.text === EXERCISE_REQUEST_MESSAGE;
+  const command = input.explicitlyMoving || input.rephrase !== undefined || input.explainAgain !== undefined || input.text === EXERCISE_REQUEST_MESSAGE;
   await client.query(
     `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again, rephrase_of, rephrase_choice, rephrase_at)
      VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,
        COALESCE($11::uuid, (SELECT a.id FROM (SELECT q.id, q.seq FROM tutor_entries q WHERE q.session_id=$2 AND q.author='tutor' AND NOT q.interrupted
           AND (q.action='ask' OR q.question IS NOT NULL) ORDER BY q.seq DESC LIMIT 1) a
         WHERE NOT $12::boolean
-        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=$2 AND r.author='learner' AND r.seq>a.seq)
+        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=$2 AND r.author='learner' AND r.seq>a.seq
+          AND r.rephrase_of IS NULL AND r.explain_again IS NULL AND r.text <> $13)
         AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=$2 AND c.seq>a.seq)
         AND NOT EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=$3 AND e.session_id=$2
           AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq))),$7::jsonb,$8,$9,$10)`,
     [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null,
-      input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, command]);
+      input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, command, EXERCISE_REQUEST_MESSAGE]);
   return entryId;
 }
 

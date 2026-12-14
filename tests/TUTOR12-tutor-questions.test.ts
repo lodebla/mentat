@@ -352,7 +352,7 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     expect(after!.context.domandeRisolte).toEqual([{ seq: expect.any(Number), domanda: ordina }]);
   }, 900_000);
 
-  it('takes no command as an answer: «Riformula», the exercise button, the first message of another section', async () => {
+  it('takes no command as an answer, and leaves the question to the reply that follows: «Riformula», the exercise button, «Spiegami di nuovo questo», another section', async () => {
     const id = await approvedProject('Comandi senza risposta');
     const sessionId = await choose(id, 'basi');
     await openSection(id, sessionId);
@@ -369,11 +369,35 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     // The composer's exercise button.
     const [button] = await say(id, sessionId, EXERCISE_REQUEST_MESSAGE, [explain('basi', 'Prima un esempio.')]);
     expect(button!.context.domandaAperta).toEqual(open);
-    // The first message of another section: the question follows the chat, unanswered.
+    // «Spiegami di nuovo questo» on a target of the roadmap: no reply, and no verdict admitted on it.
+    const again = 'Spiegami di nuovo questo: Scrivere una SELECT con WHERE';
+    tutorScript.push({ ...explain('basi', 'Esatto, risposta giusta.', { previousAnswer: 'correct' }), when: again }, { ...explain('basi', 'Riprendiamo WHERE.'), when: again });
+    const beforeAgain = tutorCalls.length;
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: (await client.getProject(id)).focus.activationVersion, text: again,
+      explainAgain: { label: 'Spiegami di nuovo questo', targetId: 'b1', targetRevision: '1', level: 2 } });
+    await expect.poll(() => tutorCalls.slice(beforeAgain).filter((call) => call.message === again).length, { timeout: 120_000 }).toBe(2);
+    await tutorTurnDone(client, id);
+    expect(tutorCalls[beforeAgain]!.context.domandaAperta).toEqual(open);
+    expect(await tutorTexts(id)).not.toContain('Esatto, risposta giusta.');
+    // No command took the question: it is still open in the chat, and the free reply that follows replies to it and closes it.
+    const entries = async () => (await client.getProject(id)).conversation!.entries;
+    expect((await entries()).filter((entry) => entry.author === 'learner' && entry.seq > asked.seq).map((entry) => entry.replyToEntryId)).toEqual([undefined, undefined, undefined]);
+    expect((await entries()).find((entry) => entry.entryId === asked.entryId)!.open).toBe(true);
+    const answer = "SELECT * FROM clienti WHERE citta = 'Roma'";
+    const [reply] = await say(id, sessionId, answer);
+    expect(reply!.context.domandaAperta).toEqual({ ...open, rispostaOra: true });
+    expect((await entries()).find((entry) => entry.text === answer)!.replyToEntryId).toBe(asked.entryId);
+    expect((await entries()).find((entry) => entry.entryId === asked.entryId)!.open).toBeFalsy();
+    // The first message of another section: the question follows the chat, not solved, and the message does not answer it.
     await choose(id, 'subquery');
     await openSection(id, sessionId);
     const [first] = await say(id, sessionId, 'Iniziamo.');
     expect(first!.context.domandaAperta).toEqual({ ...open, nodeId: 'basi' });
+    // The closure card lists no question the learner replied to.
+    const { activationVersion } = (await client.getProject(id)).focus;
+    const receipt = await client.endSession(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    const [ended] = (await client.getProjectEventHistory(id, receipt.seq - 1, 20)).events.flatMap((event) => event.type === 'session_ended' ? [event.data] : []);
+    expect(ended!.openQuestions.map((question) => question.entryId)).not.toContain(asked.entryId);
   }, 900_000);
 
   it('opens another node while the active one is not learned only on the learner’s request, quoted from their message', async () => {
