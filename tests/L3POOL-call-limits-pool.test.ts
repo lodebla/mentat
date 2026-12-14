@@ -2,12 +2,39 @@
 // first. Public API (commands, project snapshot) with a controlled provider, one worker place, and the trace of the invocations.
 // The limits are the configured ones, shortened at the system boundary as for the silence ceiling (E04, E10): no test waits for 90 or
 // 180 s, and the worker runs as in production.
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer, type Server, type ServerResponse } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import type { ProjectSnapshot } from '../packages/contract/src/index';
+
+const originalLimits = process.env.MENTAT_LIMITS_FILE;
+const limitsDirectory = mkdtempSync(join(tmpdir(), 'mentat-l3pool-'));
+/**
+ * The limits file is read at each provider invocation: replacing it changes the limits of the next calls. One worker place, so the
+ * order in which the queue hands out the pool is the order of the provider calls; the call limits stay those of production until the
+ * tests of the limits shorten them.
+ */
+const writeLimits = (overrides: Record<string, number> = {}) => {
+  const file = join(limitsDirectory, 'limits.json');
+  writeFileSync(`${file}.next`, JSON.stringify({ ...JSON.parse(readFileSync('config/limits.json', 'utf8')) as object, workerConcurrency: 1, workerInteractiveReserved: 0, ...overrides }));
+  renameSync(`${file}.next`, file);
+};
+const SHORT_CALL_LIMITS = { modelFirstContentMs: 1_500, modelTotalMs: 3_000 };
+/** `expect.poll` is not available in `beforeAll`: the setup waits for the project on its own, for at most 90 s. */
+async function projectReaches(ready: (snapshot: ProjectSnapshot) => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 900; attempt += 1) {
+    if (ready(await client.getProject(projectId))) return;
+    await delay(100);
+  }
+  throw new Error('The project did not reach the expected state.');
+}
 
 let environment: TestEnvironment;
 let database: DatabaseConnection;
@@ -109,8 +136,9 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Provider not listening');
 
-    // One worker place, so the order in which the queue hands out the pool is the order of the provider calls.
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true, limits: { workerConcurrency: 1, workerInteractiveReserved: 0, modelFirstContentMs: 1_500, modelTotalMs: 3_000 } });
+    writeLimits();
+    process.env.MENTAT_LIMITS_FILE = join(limitsDirectory, 'limits.json');
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true });
     database = createDatabase(environment.databaseUrl);
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'l3pool@example.test', password: 'a-long-l3pool-password', birthYear: 1990 });
@@ -125,10 +153,10 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     }
     const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
     projectId = project.projectId;
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
+    await projectReaches((snapshot) => snapshot.status === 'ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 90_000 }).toBe('proposed');
+    await projectReaches((snapshot) => snapshot.roadmap?.status === 'proposed');
   }, 180_000);
 
   afterAll(async () => {
@@ -136,6 +164,9 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     await database?.pool.end();
     await environment?.close();
     if (server) { const closed = once(server, 'close'); server.close(); await closed; }
+    if (originalLimits === undefined) delete process.env.MENTAT_LIMITS_FILE;
+    else process.env.MENTAT_LIMITS_FILE = originalLimits;
+    rmSync(limitsDirectory, { recursive: true, force: true });
   }, 60_000);
 
   it('takes the pool of the active node first, lower levels first, after the interactive request, also when the node changes with the pool queued', async () => {
@@ -161,8 +192,7 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     expect(preparations.find((entry) => entry.workId === interactive.workId)?.status).toBe('admitted');
     expect(preparations.every((entry) => entry.status === 'admitted')).toBe(true);
     // After the draft already in progress: the learner's request, then the active node level by level, then the other node level by level.
-    expect(drafts[1]).toEqual({ targetId: 't1', level: 2 });
-    expect(drafts.slice(2, 10)).toEqual([1, 1, 1, 2, 2, 2, 3, 3].map((level) => ({ targetId: 't2', level })));
+    expect(drafts.slice(1, 10)).toEqual([{ targetId: 't1', level: 2 }, ...[1, 1, 1, 2, 2, 2, 3, 3].map((level) => ({ targetId: 't2', level }))]);
     const rest = drafts.slice(10);
     expect(rest.length).toBeGreaterThan(0);
     expect(rest.every((entry) => entry.targetId === 't1')).toBe(true);
@@ -177,6 +207,7 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
   };
 
   it('stops a level 3 draft whose stream only keeps itself alive, records why, and repeats it in the same preparation', async () => {
+    writeLimits(SHORT_CALL_LIMITS);
     hang = { call: 'submit_exercise_draft', kind: 'keep_alive' };
     const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 3 });
     expect(await settled(receipt.workId!)).toMatchObject({ status: 'admitted', level: 3 });
@@ -187,6 +218,7 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
   }, 90_000);
 
   it('stops a decision that keeps streaming beyond the total duration limit, records why, and repeats it in the same preparation', async () => {
+    writeLimits(SHORT_CALL_LIMITS);
     hang = { call: 'submit_exercise_decision', kind: 'endless_content' };
     const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     expect(await settled(receipt.workId!)).toMatchObject({ status: 'admitted', level: 2 });

@@ -123,6 +123,18 @@ La coda `exercise.prepare.background` usa i posti ordinari; `exercise.prepare` e
 La coda di un lavoro si sceglie dentro il claim (`deliveryForClaimedWork`, uguale per dispatcher e web), mai dall’elenco letto prima: una promozione a interattivo committata nel frattempo non può finire nella coda di fondo, dove aspetterebbe dietro al pool mentre i lavori di fondo cedono il posto proprio a lei.
 Tutte le preparazioni attraversano la pipeline E04, con un solo risolutore e una sola decisione finale.
 
+**Ordine del pool (L3POOL).**
+Nella coda di fondo la priorità pg-boss di una preparazione dipende dal nodo attivo del progetto (il nodo della sessione attiva che non è di preparazione) e dal livello: −1, −2, −3 per i livelli del nodo attivo, −4, −5, −6 per gli altri nodi; a parità vale l'ordine di pianificazione.
+`deliveryForClaimedWork` la calcola alla consegna, e a ogni giro del dispatcher (5 s) `reorderQueuedPoolPreparations` la ricalcola per i lavori ancora in coda (`created`, `retry`): quando il learner cambia nodo, l'ordine lo segue senza toccare i lavori già presi da un worker.
+Le richieste interattive restano sulla coda `exercise.prepare` con priorità 1 e `WorkerSlots` fa cedere loro il posto.
+
+**Tetti di una chiamata e ripetizione (L3POOL).**
+`invokePiAi` ferma una chiamata dopo `modelSilenceMs` senza eventi, dopo `modelFirstContentMs` (90 s) senza un delta di testo, ragionamento o argomenti, e dopo `modelTotalMs` (180 s) in tutto, anche se il flusso resta vivo.
+I tre valori stanno in `config/limits.json` (`modelCallLimits`) e valgono per ogni ruolo che passa da `invokePiAi`; il Tutor e il chiarimento hanno il loro ciclo e non cambiano.
+Prima del tetto totale una chiamata appesa del generatore restava aperta finché il provider chiudeva il flusso dopo 15 minuti («stream ended before a terminal response event»), occupando un posto del worker.
+La chiamata fermata è registrata come `failed`, `cause = 'stopped'`, con `stop_reason` `no_content` o `total_duration` (migrazione `0136_L3POOL_call_limits`) e il suo messaggio, distinta da un flusso chiuso dal provider (`provider_fault`).
+Nella preparazione un guasto del provider (errore, silenzio, tetto) ripete una sola volta la stessa chiamata, bozza, risolutore o decisione, a ogni livello (`PREPARATION_FAULT_REPETITION_LIMIT`); un output non valido, un rifiuto o un esito incerto dopo un crash non si ripetono.
+
 `administer_exercise` può restituire `accepted` quando manca un item: la richiesta resta associata al lavoro e la somministrazione è confermata solo dopo l’ammissione.
 Una preparazione in corso conserva una sola continuazione: una richiesta con un altro intento (ordinaria, test-out, richiesta citata dal learner, un altro run ancora attivo) riceve il conflitto `exercise_preparation_in_progress` invece di essere accettata senza seguito; la continuazione di un run fermato viene sostituita.
 `testOut: true` usa il `requiredLevel` della roadmap senza creare o attivare una learning session; la somministrazione conserva `test_out` (migrazione `0039_FIXI03`), anche quando la completa il worker dopo la preparazione, e la lettura personale (I03) conta il suo pass come conoscenza già dimostrata, come in un run di test-out.
