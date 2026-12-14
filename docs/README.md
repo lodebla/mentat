@@ -33,4 +33,4 @@ Indice per persone e agenti; `observed` indica ciò che codice e test dimostrano
 - [Matrice di sicurezza](security-matrix.md): minacce, controlli, prove e accesso di ogni rotta.
 - [Iterazione](iteration.md): lettura delle iterazioni.
 - [Prerequisiti di apertura](opening-prerequisites.md): cosa va verificato prima di aprire l’istanza ad altri.
-- [Punti aperti del flusso di apprendimento](open-points.md): lavoro previsto, punti da decidere, limiti accettati e righe delle specifiche da allineare.
+- [Punti aperti del flusso di apprendimento](open-points.md): lavoro previsto, punti da decidere e limiti accettati.
