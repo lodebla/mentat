@@ -34,6 +34,7 @@ let server: Server;
 let client: MentatClient;
 let cookie = '';
 let solverConfigId = '';
+let endpointCredentialId = '';
 const performanceId = crypto.randomUUID();
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
@@ -192,7 +193,7 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'l3pool@example.test', password: 'a-long-l3pool-password', birthYear: 1990 });
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
-    const endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
+    endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
     for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer']] as const) {
       const configured = await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
       if (role === 'solver') solverConfigId = configured.modelConfigId;
@@ -258,8 +259,12 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     expect(attempts[0]!.duration_ms).toBeLessThan(SHORT_CALL_LIMITS.modelTotalMs);
   }, 400_000);
 
-  it('stops a decision that keeps streaming beyond the total duration limit, records why, and repeats it in the same preparation', async () => {
+  it('stops a decision that keeps streaming beyond the total duration limit, records why, repeats it in the same preparation, and the status says which limit', async () => {
     const { projectId, targets: [a] } = await preparedProject();
+    // A configuration of its own: its only fault is the one of this case, whatever ran before at the same instant of the test clock.
+    const generator = await client.configureModel({ role: 'exercise_generator', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'generator-total', endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
+    const disclosure = (await client.getProviderDisclosures()).find(({ modelConfigId }) => modelConfigId === generator.modelConfigId)!;
+    await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
     writeLimits(SHORT_CALL_LIMITS);
     hangs.push({ call: 'submit_exercise_decision', kind: 'endless_content', subject: { targetId: a, level: 2 } });
     const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: a, level: 2 });
@@ -268,9 +273,13 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     expect(attempts.map(({ role, status }) => [role, status])).toEqual([['exercise_generator', 'received'], ['solver', 'received'], ['exercise_generator', 'failed'], ['exercise_generator', 'received']]);
     expect(attempts[2]).toMatchObject({ cause: 'stopped', stop_reason: 'total_duration', error_message: 'Provider exceeded the total duration limit.' });
     expect(attempts[2]!.duration_ms).toBeGreaterThanOrEqual(SHORT_CALL_LIMITS.modelTotalMs);
+    const status = JSON.parse(await environment.runCli(['status', '--json'])) as { providers: { role: string; modelConfigId: string; lastError: { message: string } | null }[] };
+    expect(status.providers.find(({ role }) => role === 'exercise_generator')).toMatchObject({
+      modelConfigId: generator.modelConfigId, lastError: { message: 'Invocazione interrotta: la risposta ha superato la durata massima' },
+    });
   }, 400_000);
 
-  it('repeats one call per preparation in total: a second stop fails the preparation, and the status says which limit stopped it', async () => {
+  it('repeats one call per preparation in total: a second stop after the repetition fails the preparation', async () => {
     const { projectId, targets: [, b] } = await preparedProject();
     writeLimits(SHORT_CALL_LIMITS);
     hangs.push({ call: 'submit_exercise_draft', kind: 'keep_alive', subject: { targetId: b, level: 2 } }, { call: 'submit_exercise_decision', kind: 'endless_content', subject: { targetId: b, level: 2 } });
@@ -280,8 +289,6 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     expect(attempts.map(({ role, status, stop_reason: stop }) => [role, status, stop])).toEqual([
       ['exercise_generator', 'failed', 'no_content'], ['exercise_generator', 'received', null], ['solver', 'received', null], ['exercise_generator', 'failed', 'total_duration'],
     ]);
-    const status = JSON.parse(await environment.runCli(['status', '--json'])) as { providers: { role: string; state: string; lastError: { message: string } | null }[] };
-    expect(status.providers.find(({ role }) => role === 'exercise_generator')?.lastError?.message).toBe('Invocazione interrotta: la risposta ha superato la durata massima');
   }, 400_000);
 
   it('never repeats a call whose output arrived but whose saving did not confirm', async () => {
