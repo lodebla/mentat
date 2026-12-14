@@ -144,9 +144,12 @@ La chiamata il cui output non risulta salvato resta `sending` fino al commit fin
 Senza letture del repository una preparazione invia così al massimo quattro chiamate, 4 × 180 s = 720 s, entro la scadenza di 900 s del suo lavoro pg-boss.
 La scadenza si conta da quando il worker riceve il lavoro, anche mentre aspetta un posto (`runPreparationDelivery`).
 Ogni chiamata della preparazione, letture del repository e riepilogo della chat compresi, ha come tetto totale il minore fra 180 s e il tempo che resta prima della scadenza meno un margine di 60 s per il salvataggio (`preparationCallLimit`).
-Se quel tetto scende sotto 60 s (`PREPARATION_MIN_CALL_MS`), la preparazione non invia la chiamata e fallisce con `preparation_time_exhausted`, che il learner legge come «La preparazione è rimasta in coda troppo a lungo: preparane un altro».
-Il minimo viene dalla produzione: il 99 % delle chiamate ricevute da una preparazione finisce entro 60 s, e una chiamata più corta sarebbe quasi sempre fermata prima di rispondere.
+Il tetto si ricalcola al confine della chiamata, dopo la lettura delle credenziali e l'inserimento del tentativo; una chiamata che a quel punto non parte non lascia tentativi.
+Se quel tetto scende sotto 30 s (`PREPARATION_MIN_CALL_MS`), a qualunque fase, la preparazione non invia la chiamata e fallisce con `preparation_time_exhausted`, che il learner legge come «La preparazione è rimasta in coda troppo a lungo: preparane un altro».
+Il minimo pesa due costi: un tentativo con poco tempo costa una chiamata, una rinuncia costa l'esercizio; in produzione una chiamata di preparazione dura in media circa 20 s e il Risolutore ha sempre risposto entro 30 s.
+Così la preparazione di produzione che aveva atteso 776 s il posto, con bozza di 22 s, Risolutore di 4 s e decisione di 20 s, è ammessa a 824 s.
 Il segnale di scadenza del lavoro (`job.signal`) arriva alla chiamata in corso, anche del riepilogo, che si annulla senza ripetizione.
+Limite accettato: un lavoro tardivo può aspettare il lock delle credenziali OAuth, che un'altra chiamata tiene al massimo per il suo tetto di 180 s, e quell'attesa non osserva il segnale; neppure `WorkerSlots.run` lo osserva mentre il lavoro aspetta un posto.
 
 `administer_exercise` può restituire `accepted` quando manca un item: la richiesta resta associata al lavoro e la somministrazione è confermata solo dopo l’ammissione.
 Una preparazione in corso conserva una sola continuazione: una richiesta con un altro intento (ordinaria, test-out, richiesta citata dal learner, un altro run ancora attivo) riceve il conflitto `exercise_preparation_in_progress` invece di essere accettata senza seguito; la continuazione di un run fermato viene sostituita.

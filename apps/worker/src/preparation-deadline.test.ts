@@ -1,6 +1,7 @@
 // L3POOL: a preparation ends before pg-boss expires its job. Its time runs from the delivery, also while it waits for a worker place,
 // and every call it makes, the chat summary's included, gets as total limit what remains before the expiry less the commit margin.
-// Real Postgres and worker places; the time of the job is a controlled clock; the provider is a local server that answers at once.
+// Real Postgres and worker places; the time of the job is a controlled clock, which the provider double moves on as a call of
+// production would last; the provider answers at once.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -20,8 +21,13 @@ let cookie = '';
 const performanceId = crypto.randomUUID();
 /** The calls the provider received, by tool name. */
 const requests: string[] = [];
-/** The two projects of the cases, each with an approved roadmap, an active node and one learner message to summarize. */
-const projects: string[] = [];
+/** One project with a learner message to summarize, then the projects without chat; each has an approved roadmap and an active node. */
+const projects: { chat: string; plain: string[] } = { chat: '', plain: [] };
+
+/** The clock of the job, in milliseconds since its delivery. */
+let elapsed = 0;
+/** When a call reaches the provider, the clock moves to the instant it ends, as the call lasted in production. */
+const callEnds = new Map<string, number>();
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -49,7 +55,7 @@ async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean, me
   throw new Error(message);
 }
 
-async function projectWithChat(): Promise<string> {
+async function proposedProject(): Promise<string> {
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Scadenza', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
   await until(() => client.getProject(projectId), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
@@ -66,20 +72,24 @@ async function acceptedPreparation(projectId: string): Promise<string> {
 
 /**
  * Delivers a preparation to a single worker place that another job holds: the clock of the job advances by `waitMs` while the
- * preparation waits for the place, then the place is released.
+ * preparation waits for the place, then the place is released. With `readingMs`, every later reading of the clock finds that much
+ * more time gone, as the steps of the preparation take their time.
  */
-async function deliverAfterWait(workId: string, waitMs: number): Promise<void> {
+async function deliverAfterWait(workId: string, waitMs: number, readingMs = 0): Promise<void> {
   const slots = new WorkerSlots(database, () => environment.clock.now(), { ...process.env, MENTAT_WORKER_SLOTS: '1', MENTAT_WORKER_RESERVED_INTERACTIVE: '0' });
-  let elapsed = 0;
+  elapsed = 0;
+  let step = 0;
+  const monotonic = () => { const now = elapsed; elapsed += step; return now; };
   const held = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   // Another job holds the only place; as an interactive one, it does not yield it to the accepted preparation.
   const holder = slots.run({ jobId: crypto.randomUUID(), type: 'evaluate_exercise', interactive: true }, async () => { held.resolve(); await release.promise; });
   await held.promise;
   const delivery = { id: crypto.randomUUID(), signal: new AbortController().signal, expireInSeconds: 900, data: { workId } };
-  const running = runPreparationDelivery({ database, vault: new CredentialVault(database.pool, environment.masterKeyFile, () => environment.clock.now()), now: () => environment.clock.now(), monotonic: () => elapsed, slots, delivery, background: false });
+  const running = runPreparationDelivery({ database, vault: new CredentialVault(database.pool, environment.masterKeyFile, () => environment.clock.now()), now: () => environment.clock.now(), monotonic, slots, delivery, background: false });
   await expect.poll(async () => (await database.pool.query('SELECT 1 FROM worker_executions WHERE job_id = $1', [delivery.id])).rowCount).toBe(1);
   elapsed += waitMs;
+  step = readingMs;
   release.resolve();
   await holder;
   await running;
@@ -98,6 +108,8 @@ beforeAll(async () => {
       const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
       const name = input.tools[0]!.function.name;
       requests.push(name);
+      const end = callEnds.get(name);
+      if (end !== undefined) elapsed = end;
       const content = input.messages.findLast((message) => message.role === 'user')!.content;
       const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
         ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; targetId?: string; draft?: object } : {};
@@ -133,22 +145,24 @@ beforeAll(async () => {
   for (const disclosure of await client.getProviderDisclosures()) {
     await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
   }
-  const proposed = [await projectWithChat(), await projectWithChat()];
+  const proposed = [await proposedProject(), await proposedProject(), await proposedProject(), await proposedProject()];
   // From here the test is the only worker: no dispatcher hands out the pool or the preparations.
   await environment.stopWorkersGracefully();
   for (const projectId of proposed) {
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'a' });
-    // One message of the learner not yet summarized: a generator asks for the chat summary before its draft.
-    const session = (await database.pool.query<{ id: string; account_id: string }>(
-      'SELECT s.id, p.account_id FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE s.project_id = $1 LIMIT 1', [projectId])).rows[0]!;
-    const turnId = crypto.randomUUID();
-    await database.pool.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, completed_at) VALUES ($1, $2, $3, $4, 1, 'completed', $5, $5)",
-      [turnId, session.id, projectId, session.account_id, environment.clock.now()]);
-    await database.pool.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text) VALUES ($1, $2, $3, $4, 1, 'learner', 'Come funziona una LEFT JOIN?')",
-      [crypto.randomUUID(), session.id, projectId, turnId]);
-    projects.push(projectId);
   }
+  // One message of the learner not yet summarized in the first project: its generator asks for the chat summary before the draft.
+  const [chat, ...plain] = proposed as [string, ...string[]];
+  const session = (await database.pool.query<{ id: string; account_id: string }>(
+    'SELECT s.id, p.account_id FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE s.project_id = $1 LIMIT 1', [chat])).rows[0]!;
+  const turnId = crypto.randomUUID();
+  await database.pool.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, completed_at) VALUES ($1, $2, $3, $4, 1, 'completed', $5, $5)",
+    [turnId, session.id, chat, session.account_id, environment.clock.now()]);
+  await database.pool.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text) VALUES ($1, $2, $3, $4, 1, 'learner', 'Come funziona una LEFT JOIN?')",
+    [crypto.randomUUID(), session.id, chat, turnId]);
+  projects.chat = chat;
+  projects.plain = plain;
 }, 180_000);
 
 afterAll(async () => {
@@ -158,21 +172,47 @@ afterAll(async () => {
 }, 60_000);
 
 it('gives up a preparation whose wait for a place left no useful call before the expiry, without the chat summary or any call', async () => {
-  const workId = await acceptedPreparation(projects[0]!);
+  const workId = await acceptedPreparation(projects.chat);
   const before = requests.length;
-  // 790 s of the 900 s pass waiting for the place: 110 s remain, 50 s once the commit margin is kept, less than the shortest useful call.
-  await deliverAfterWait(workId, 790_000);
+  // 815 s of the 900 s pass waiting for the place: 85 s remain, 25 s once the commit margin is kept, less than the shortest useful call.
+  await deliverAfterWait(workId, 815_000);
   expect(await preparationOf(workId)).toEqual({ status: 'failed', failure: 'preparation_time_exhausted' });
   expect(requests.slice(before)).toEqual([]);
   expect(await attemptsOf(workId)).toEqual([]);
 });
 
-it('still prepares a job that waited long for its place, with the calls shortened to the time left', async () => {
-  const workId = await acceptedPreparation(projects[1]!);
+it('admits the preparation of production that waited 776 s for its place, with the durations its calls had', async () => {
+  const workId = await acceptedPreparation(projects.plain[0]!);
   const before = requests.length;
-  // 775 s pass waiting: 125 s remain, enough for calls of 65 s each; the configured 180 s would not fit and was the old requirement.
-  await deliverAfterWait(workId, 775_000);
+  // Draft from 776.17 s for 21.88 s, solver from 798.33 s for 4.38 s, decision from 802.98 s for 20.48 s, commit at 824.46 s.
+  callEnds.set('submit_exercise_draft', 798_330).set('submit_solver_feedback', 802_980).set('submit_exercise_decision', 824_460);
+  try {
+    await deliverAfterWait(workId, 776_170);
+  } finally { callEnds.clear(); }
   expect(await preparationOf(workId)).toMatchObject({ status: 'admitted' });
-  expect(requests.slice(before)).toContain('submit_summary');
-  expect((await attemptsOf(workId)).map(({ role, status }) => [role, status])).toEqual([['exercise_generator', 'received'], ['solver', 'received'], ['exercise_generator', 'received']]);
+  expect(requests.slice(before)).toEqual(['submit_exercise_draft', 'submit_solver_feedback', 'submit_exercise_decision']);
+});
+
+it('stops between two calls when the time left after the draft is less than the shortest useful call', async () => {
+  const workId = await acceptedPreparation(projects.plain[1]!);
+  const before = requests.length;
+  // The draft ends at 812 s: 88 s remain, 28 s once the commit margin is kept; the solver is not called.
+  callEnds.set('submit_exercise_draft', 812_000);
+  try {
+    await deliverAfterWait(workId, 776_170);
+  } finally { callEnds.clear(); }
+  expect(await preparationOf(workId)).toEqual({ status: 'failed', failure: 'preparation_time_exhausted' });
+  expect(requests.slice(before)).toEqual(['submit_exercise_draft']);
+  expect((await attemptsOf(workId)).map(({ role, status }) => [role, status])).toEqual([['exercise_generator', 'received']]);
+});
+
+it('takes the ceiling again at the boundary of the call, after the credentials and the insert of the attempt', async () => {
+  const workId = await acceptedPreparation(projects.plain[2]!);
+  const before = requests.length;
+  // 805 s pass waiting: the first reading leaves 35 s of useful call; the next, 10 s later at the boundary of the call, 25 s.
+  await deliverAfterWait(workId, 805_000, 10_000);
+  expect(await preparationOf(workId)).toEqual({ status: 'failed', failure: 'preparation_time_exhausted' });
+  expect(requests.slice(before)).toEqual([]);
+  // The call not sent leaves no attempt.
+  expect(await attemptsOf(workId)).toEqual([]);
 });

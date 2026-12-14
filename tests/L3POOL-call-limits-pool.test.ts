@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { REVIEWER_SCENARIOS } from '../packages/llm/src/role-verification';
@@ -107,18 +108,29 @@ const verdict = (met: [boolean, boolean], quote: string, flags: string[] = []) =
   criteria: [{ id: 'c1', met: met[0], quote: met[0] ? quote : null }, { id: 'c2', met: met[1], quote: met[1] ? quote : null }], misconceptions: [], flags,
 });
 
+/** Waits for a fact of the worker, also in a hook, where `expect.poll` is not available: up to 60 s, every 100 ms. */
+async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string): Promise<T> {
+  for (let tries = 0; tries < 600; tries++) {
+    const value = await read();
+    if (ready(value)) return value;
+    await delay(100);
+  }
+  throw new Error(message);
+}
+
 /** Each case: a new project of two nodes without prerequisites, with its roadmap proposed. */
 type Project = { projectId: string; version: number; nodes: [string, string]; targets: [string, string] };
 async function proposedProject(levels: [2 | 3, 2 | 3] = [2, 2]): Promise<Project> {
   nextLevels = levels;
   const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
-  await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
+  await until(() => client.getProject(projectId), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
+  const proposed = await until(() => client.getProject(projectId), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap was not proposed.');
   const n = roadmaps;
-  return { projectId, version: (await client.getProject(projectId)).roadmap!.version, nodes: [`joins-${n}`, `subqueries-${n}`], targets: [`a-${n}`, `b-${n}`] };
+  return { projectId, version: proposed.roadmap!.version, nodes: [`joins-${n}`, `subqueries-${n}`], targets: [`a-${n}`, `b-${n}`] };
 }
+const pending = async (projectId: string) => ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => entry.status === 'pending').length;
 
 /** A project with its roadmap approved: its pool runs beside the case, answered at once. */
 async function approvedProject(levels: [2 | 3, 2 | 3] = [2, 2]): Promise<Project> {
@@ -222,32 +234,51 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     rmSync(limitsDirectory, { recursive: true, force: true });
   }, 60_000);
 
-  it('takes the pool of the active node first, lower levels first, after the interactive request, also when the node changes with the pool queued', async () => {
-    writeLimits();
-    const { projectId, version, nodes, targets: [a, b] } = await proposedProject();
-    holdNextDraft = { targetId: a, reply: Promise.withResolvers<() => void>() };
-    const held = holdNextDraft.reply.promise;
-    const before = drafts.length;
-    const mine = () => drafts.slice(before).filter((entry) => entry.targetId === a || entry.targetId === b).map(({ targetId, level }) => ({ targetId, level }));
-    await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: version });
-    // The whole pool is queued and the single place is busy with its first draft, asked before any node was active.
-    const reply = await held;
-    expect(mine()).toEqual([{ targetId: a, level: 1 }]);
-    expect((await client.getProject(projectId)).exercisePreparations).toHaveLength(12);
+  describe('order of the pool', () => {
+    // The barrier on the delivery: the whole pool is queued while the single place is busy with its first draft, held until the case
+    // has moved the learner to the other node and asked for an exercise. Only this suite runs it, so no other case waits on the place.
+    let project: Project;
+    let before = 0;
+    let reply: (() => void) | null = null;
+    beforeAll(async () => {
+      writeLimits();
+      project = await proposedProject();
+      holdNextDraft = { targetId: project.targets[0], reply: Promise.withResolvers<() => void>() };
+      const held = holdNextDraft.reply.promise;
+      before = drafts.length;
+      await client.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: project.version });
+      reply = await held;
+    });
+    afterAll(() => { reply?.(); });
 
-    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: nodes[1] });
-    // The queue follows the active node for the work still waiting in it: the six preparations of «Sottoquery» move ahead.
-    await expect.poll(async () => Number((await database.pool.query<{ count: string }>(
-      `SELECT count(*) FROM pgboss.job j JOIN exercise_preparations p ON p.work_id::text = j.data->>'workId'
-       WHERE j.name = 'exercise.prepare.background' AND j.state = 'created' AND p.target_id = $1 AND j.priority > -4`, [b])).rows[0]!.count)).toBe(6);
-    const interactive = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: a, level: 2 });
-    reply();
+    it('takes the pool of the active node first, lower levels first, after the interactive request, also when the node changes with the pool queued', async () => {
+      const { projectId, nodes, targets: [a, b] } = project;
+      const mine = () => drafts.slice(before).filter((entry) => entry.targetId === a || entry.targetId === b).map(({ targetId, level }) => ({ targetId, level }));
+      // The first draft was asked before any node was active.
+      expect(mine()).toEqual([{ targetId: a, level: 1 }]);
+      expect((await client.getProject(projectId)).exercisePreparations).toHaveLength(12);
 
-    // After the draft already in progress: the learner's request, then the active node level by level. The rest of the pool, the
-    // other node, follows; the case does not wait for it.
-    await expect.poll(() => mine().length).toBeGreaterThanOrEqual(6);
-    expect(mine().slice(1, 6)).toEqual([{ targetId: a, level: 2 }, ...[1, 1, 1, 2].map((level) => ({ targetId: b, level }))]);
-    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === interactive.workId)?.status).toBe('admitted');
+      await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: nodes[1] });
+      // The queue follows the active node for the work still waiting in it: the six preparations of «Sottoquery» move ahead.
+      await expect.poll(async () => Number((await database.pool.query<{ count: string }>(
+        `SELECT count(*) FROM pgboss.job j JOIN exercise_preparations p ON p.work_id::text = j.data->>'workId'
+         WHERE j.name = 'exercise.prepare.background' AND j.state = 'created' AND p.target_id = $1 AND j.priority > -4`, [b])).rows[0]!.count)).toBe(6);
+      const interactive = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: a, level: 2 });
+      reply!();
+      reply = null;
+
+      await expect.poll(() => pending(projectId)).toBe(0);
+      const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
+      expect(preparations.find((entry) => entry.workId === interactive.workId)?.status).toBe('admitted');
+      expect(preparations.every((entry) => entry.status === 'admitted')).toBe(true);
+      // After the draft already in progress: the learner's request, then the whole active node level by level, then the other node
+      // level by level.
+      expect(mine().slice(1, 8)).toEqual([{ targetId: a, level: 2 }, ...[1, 1, 1, 2, 2, 2].map((level) => ({ targetId: b, level }))]);
+      const rest = mine().slice(8);
+      expect(rest.length).toBeGreaterThan(0);
+      expect(rest.every((entry) => entry.targetId === a)).toBe(true);
+      expect(rest.map((entry) => entry.level)).toEqual(rest.map((entry) => entry.level).toSorted());
+    });
   });
 
   it('stops a level 3 draft whose stream only keeps itself alive, records why, and repeats it in the same preparation', async () => {

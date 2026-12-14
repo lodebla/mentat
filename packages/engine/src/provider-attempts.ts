@@ -147,10 +147,11 @@ export const PREPARATION_FAULT_REPETITION_LIMIT = 1;
 /** Time a preparation keeps, after its last call, for the final commit before the expiry of its pg-boss job. */
 export const PREPARATION_COMMIT_MARGIN_MS = 60_000;
 /**
- * The shortest total limit with which a preparation still sends a call: in production 99 % of the calls received by a preparation
- * end within 60 s (the generator's p99 is 59.9 s, the solver's longest 29.6 s); a shorter ceiling would mostly stop calls that finish.
+ * The shortest total limit with which a preparation still sends a call, at every stage. A call tried with little time costs one call,
+ * a preparation given up costs the exercise: in production a call of a preparation lasts about 20 s on average, every solver answer
+ * came within 30 s, and 558 of 585 generator answers within 40 s.
  */
-export const PREPARATION_MIN_CALL_MS = 60_000;
+export const PREPARATION_MIN_CALL_MS = 30_000;
 
 /** A fault established on the provider call: a 5xx or a broken stream, a stop by one of Mentat's limits, a connection lost before any response. */
 function providerCallFault(attempt: Pick<CycleAttempt, 'class' | 'cause' | 'stopReason'>): boolean {

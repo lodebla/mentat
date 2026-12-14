@@ -263,7 +263,8 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         if (preparationRepeatsCall(preparationCalls)) throw new RepeatableCallFault(saved.error_message ?? `invocation_${saved.status}`);
         throw new Error(`invocation_${saved.status}`);
       }
-      const limits = callLimits();
+      // No credentials are read, and no OAuth refresh is waited for, when no useful call is left.
+      callLimits();
       const candidate = { role: config.role, provider: config.provider, api: config.api, accessMode: config.accessMode, model: config.model, endpointCredentialId: config.endpointCredentialId, apiKeyCredentialId: config.apiKeyCredentialId, parameters: config.parameters };
       if (!Value.Check(ModelConfigurationRequestSchema, candidate)) throw new Error('misconfigured');
       const configuration: ModelConfigurationRequest = candidate;
@@ -272,6 +273,10 @@ export async function processExercisePreparation(database: DatabaseConnection, v
       const attemptId = randomUUID();
       const inserted = await database.pool.query(`INSERT INTO provider_attempts (id, exercise_preparation_work_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance) SELECT $1, w.id, w.id, $3, $4, $5, $6, 'sending', $7, 'unknown' FROM work_items w JOIN accounts a ON a.id = w.account_id WHERE w.id = $2 AND w.status = 'running' AND w.lease_token = $8 AND a.deactivated_at IS NULL`, [attemptId, workId, randomUUID(), config.modelConfigId, config.role, number, now(), token]);
       if (!inserted.rowCount) throw new Error('work_superseded');
+      // The ceiling is taken again at the boundary of the call: reading the credentials (an OAuth refresh) and the insert took their time.
+      // A call that is not sent leaves no attempt.
+      let limits: ReturnType<typeof callLimits>;
+      try { limits = callLimits(); } catch (error) { await database.pool.query('DELETE FROM provider_attempts WHERE id = $1', [attemptId]); throw error; }
       let response: PiAiInvocationResult;
       try {
         response = await invokePiAi({ ...session, input: JSON.stringify(input), systemPrompt, tools, ...limits, signal: job.signal, now, onPayload: async (payload, model) => { const adjusted = session.onPayload(payload, model); await recordProviderAttemptRequestCapabilities(database.pool, attemptId, session.capabilities); return adjusted; } });
