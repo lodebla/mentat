@@ -57,6 +57,7 @@ Nessun promemoria né contatore.
 
 Il contesto di un turno di studio o di review porta `mappa` (`tutorMap`, `apps/web/src/lib/tutor-context.ts`): ogni nodo della roadmap, nell'ordine della roadmap, con `id`, `titolo`, `stato` («da iniziare», «in corso», «appreso»), `accesso` («disponibile», «con riserva», «bloccato dai prerequisiti», dalle proiezioni di `calculateProjectLearning`) e `prerequisiti`.
 Il nodo attivo e i suoi vicini diretti (prerequisiti e nodi che lo richiedono) portano anche `obiettivi`: per target `id`, `enunciato`, `livelloRichiesto`, `pretest` («verificato», «da verificare», «presunto», «non valutato», dall'orientamento corrente del nodo), `coperto`, `livelloSuperato`, `ultimoEsito` (da `readTargetExerciseStates`, ora su tutti i target approvati).
+Ogni altro nodo porta `obiettivi` con solo `id` ed `enunciato` (TUTOR12): il Tutor trova nella mappa il nodo in cui si tratta un argomento, e una domanda o un rinvio a un altro nodo lo nomina dalla mappa, mai da un nome detto prima nella conversazione.
 Solo i target del nodo attivo portano:
 
 - `partenza`, decisa dal codice: `problema` se il nodo è verificato dalla sua prova del pretest (`probeVerifiedConceptIds`: orientamento diretto `verified_l2` con un superamento del pretest sulla revisione corrente di un suo target, la stessa qualifica della copertura e della scala dei livelli; anche `pretest` dice «verificato» solo allora) o il target ha un superamento valido (`livelloSuperato`), altrimenti `spiegazione`.
@@ -66,6 +67,16 @@ Solo i target del nodo attivo portano:
 
 Il blocco `connected` (i nodi collegati) non c'è più.
 Il codice non limita più le spiegazioni di fila (`tutor-rules-v3`).
+
+**Domande del Tutor (TUTOR12).**
+`ask`, `explain` e `artifact` hanno due campi facoltativi: `question`, la domanda o il problema che il messaggio lascia al learner, e `previousAnswer` («correct» o «incorrect»), il giudizio del Tutor sulla risposta che il learner ha dato in chat alla domanda aperta.
+Il codice salva la domanda sulla voce (`tutor_entries.question`) e il giudizio sulla domanda a cui si riferisce (`tutor_entries.question_outcome`, migrazione `0136_TUTOR12`); il giudizio è accettato solo se la chat ha una domanda aperta (l'ultima domanda della chat, non risolta) e il learner le ha scritto dopo un messaggio che non sia la richiesta del pulsante «Chiedi un esercizio», altrimenti l'azione torna al Tutor.
+Il contesto porta `domandeRisolte` (`{ seq, domanda }`: le domande del nodo attivo giudicate «correct», in tutte le chat del progetto) e `domandaAperta` (`{ seq, domanda, nodeId?, ultimaRisposta? }`: l'ultima domanda della chat finché non è risolta, con il suo nodo se è un altro e «sbagliata» dopo una risposta giudicata «incorrect»); le due chiavi mancano quando sono vuote.
+Le domande restano nel contesto anche dopo la compattazione della conversazione e dopo un cambio di nodo: il Tutor non ripropone una domanda risolta e non risolve da sé una domanda aperta.
+Il giudizio è del Tutor, non del codice: una risposta in chat non è una prova valutata e non diventa evidenza.
+
+**Messaggio dopo una valutazione non riuscita (TUTOR12).**
+Il messaggio che risponde a una valutazione non riuscita (`evento.tipo` «valutazione_non_riuscita») dice solo che il learner può riprovare: se dichiara `targetIds` il codice lo rifiuta, perché non copre nulla.
 
 **Richiamo alla ripresa (D14).**
 Quando una chat di studio riprende (c'è una `tutor_resumptions` dopo l'ultima voce del Tutor), il primo turno della ripresa (nessun turno della sessione completato dopo la sua ultima ripresa, qualunque sia stata la sua azione, anche un `next` che non scrive voci: lo dice l'evento `conversation_updated` che chiude il turno, non la versione di attivazione del progetto, che una cancellazione di un'altra sessione sposta) riceve in `ripresa` anche `daRipassare`: i target di questo progetto che il piano dei ripassi dà da ripassare adesso, raggruppati per nodo nell'ordine della coda (`readProjectReviewNeed`, `packages/db/src/review-plan.ts`: la composizione del piano, `composeReviewPlan(...).need`, senza tetto di tempo e senza i target già tenuti da una review del giorno), ciascuno con `motivo` «da ripassare» o «da riconfermare».
@@ -127,7 +138,8 @@ Una domanda (`ask`) senza risposta fatta prima di un cambio diventa aperta (`ope
 La proposta `next` sparisce al cambio.
 Un messaggio scritto mentre un turno del Tutor è in corso e messo in coda resta del nodo su cui è stato scritto anche se la chat si sposta prima che sia consegnato: il turno d'apertura della nuova sezione lo prende, con il suo `nodeId`.
 
-Il Tutor apre un nodo con l'azione `open_node` (`{ conceptId, message }`, solo nelle chat di studio, mai nel ripasso): il codice rifiuta un nodo sconosciuto, quello corrente o uno bloccato dai prerequisiti (il Tutor lo dice e lascia la scelta al learner, sulla mappa), e rifiuta lo spostamento da una sezione in cui il learner non ha ancora fatto nulla dopo il cambio (nessun suo messaggio, nessun esito di esercizio: `chatSectionIdle`), dicendo al Tutor di lavorare su quel nodo; così il Tutor non rimbalza la chat da un nodo all'altro.
+Il Tutor apre un nodo con l'azione `open_node` (`{ conceptId, message, learnerRequest? }`, solo nelle chat di studio, mai nel ripasso): il codice rifiuta un nodo sconosciuto, quello corrente o uno bloccato dai prerequisiti (il Tutor lo dice e lascia la scelta al learner, sulla mappa), e rifiuta lo spostamento da una sezione in cui il learner non ha ancora fatto nulla dopo il cambio (nessun suo messaggio, nessun esito di esercizio: `chatSectionIdle`), dicendo al Tutor di lavorare su quel nodo; così il Tutor non rimbalza la chat da un nodo all'altro.
+Finché il nodo attivo non è appreso (in mappa `stato` non è «appreso»), il Tutor apre un altro nodo solo se il learner lo chiede (TUTOR12): `learnerRequest.quote` porta le sue parole esatte, che il codice cerca nei messaggi del learner dopo l'ultima voce del Tutor; senza, o con parole che il learner non ha scritto, il codice rifiuta e il Tutor resta sul nodo.
 Al commit `moveChatByTutor` ricontrolla accesso, archiviazione e prova senza risposta, scrive il messaggio di annuncio sul nodo di partenza, porta la versione di attivazione alla nuova e poi sposta la chat, così un ritorno rimandato che lo spostamento avvia porta la versione nuova.
 Un nodo archiviato fra la scelta e il commit fa fallire il turno.
 
