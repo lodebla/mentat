@@ -45,11 +45,15 @@ sources:
 
 # Panoramica dell'architettura
 
-Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; F09 aggiunge la selezione deterministica della coda di review entro il budget; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; E02 implementa calcolo e ricalcolo Elo puri, senza somministrazione o persistenza; V01 aggiunge la derivazione pura del richiamo e la ricostruzione FSRS; E03 implementa il selettore puro e versionato della difficoltà produttiva. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo.
+F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; F09 aggiunge la selezione deterministica della coda di review entro il budget; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; E02 implementa calcolo e ricalcolo Elo puri, senza somministrazione o persistenza; V01 aggiunge la derivazione pura del richiamo e la ricostruzione FSRS; E03 implementa il selettore puro e versionato della difficoltà produttiva.
+Pool, somministrazione e le altre funzionalità pedagogiche restano previste.
+Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
-L'LLM è il controller di un ambiente di apprendimento persistente, non il prodotto. Le regole pedagogiche (progresso, sblocchi, coda di review, FSRS, Elo) sono funzioni deterministiche dell'engine; il Tutor sceglie una delle cinque azioni (`ask`, `explain`, `artifact`, `exercise`, `next`) e il codice la valida ed esegue.
+L'LLM è il controller di un ambiente di apprendimento persistente, non il prodotto.
+Le regole pedagogiche (progresso, sblocchi, coda di review, FSRS, Elo) sono funzioni deterministiche dell'engine; il Tutor sceglie una delle cinque azioni (`ask`, `explain`, `artifact`, `exercise`, `next`) e il codice la valida ed esegue.
 
 ## Stack deciso
 
@@ -66,7 +70,8 @@ L'LLM è il controller di un ambiente di apprendimento persistente, non il prodo
 
 ## Struttura prevista
 
-Monorepo: app `web` (interfaccia, API, loop del Tutor) e `worker` (lavori pg-boss, generatori, controlli); pacchetti `engine` (funzioni pure), `llm`, `db`, `contract` (API pubblica), `sdk`. La CLI `mentat` usa l'API pubblica.
+Monorepo: app `web` (interfaccia, API, loop del Tutor) e `worker` (lavori pg-boss, generatori, controlli); pacchetti `engine` (funzioni pure), `llm`, `db`, `contract` (API pubblica), `sdk`.
+La CLI `mentat` usa l'API pubblica.
 
 ## Ordine di costruzione
 
@@ -93,66 +98,115 @@ Decisione dell'autore: quattro seam soltanto.
 
 ## Coda di review e budget (F09)
 
-`planReviewQueue(candidates, now, budgetSeconds)` è una funzione pura dell’engine: considera scaduti i target con `dueAt <= now` e aggiunge quelli con `needsVerification`, anche senza `dueAt`; esclude target archiviati, con esercizio attivo o in valutazione. Ordina prima le riconferme, poi per ritardo relativo (`max(0, now - dueAt) / (dueAt - lastRecallAt)`), infine per `targetId`. Somma `estimatedDurationSeconds` entro il budget in secondi ricevuto esplicitamente; la preferenza iniziale di Review vale 10 minuti.
+`planReviewQueue(candidates, now, budgetSeconds)` è una funzione pura dell’engine: considera scaduti i target con `dueAt <= now` e aggiunge quelli con `needsVerification`, anche senza `dueAt`; esclude target archiviati, con esercizio attivo o in valutazione.
+Ordina prima le riconferme, poi per ritardo relativo (`max(0, now - dueAt) / (dueAt - lastRecallAt)`), infine per `targetId`.
+Somma `estimatedDurationSeconds` entro il budget in secondi ricevuto esplicitamente; la preferenza iniziale di Review vale 10 minuti.
 
-Il risultato contiene gli ID selezionati e quelli idonei esclusi dalla capienza; gli esclusi restano pendenti e non ricevono esiti impliciti. Il planner non modifica `dueAt`, ultima risposta o tempo trascorso. Review integra FSRS e persiste il piano versionato con `plannedFor`: spostare la proposta non sposta la scadenza di memoria.
+Il risultato contiene gli ID selezionati e quelli idonei esclusi dalla capienza; gli esclusi restano pendenti e non ricevono esiti impliciti.
+Il planner non modifica `dueAt`, ultima risposta o tempo trascorso.
+Review integra FSRS e persiste il piano versionato con `plannedFor`: spostare la proposta non sposta la scadenza di memoria.
 
 ## Implementazione F01
 
-`apps/web` valida il contratto TypeBox e usa `packages/sdk`; la creazione di un progetto è una ricevuta `accepted`, completata dal worker e confermata da SSE/snapshot. `packages/db` contiene le query SQL `pg` e le migrazioni SQL incrementali, che sono la fonte dello schema ([perché non un ORM](../decisions/sql-scritto-a-mano-controllato.md)). `apps/cli` emette il codice monouso iniziale. I test API ed e2e avviano web e worker reali con database temporanei Postgres.
+`apps/web` valida il contratto TypeBox e usa `packages/sdk`; la creazione di un progetto è una ricevuta `accepted`, completata dal worker e confermata da SSE/snapshot.
+`packages/db` contiene le query SQL `pg` e le migrazioni SQL incrementali, che sono la fonte dello schema ([perché non un ORM](../decisions/sql-scritto-a-mano-controllato.md)).
+`apps/cli` emette il codice monouso iniziale.
+I test API ed e2e avviano web e worker reali con database temporanei Postgres.
 
-Sostituti ammessi solo ai confini del sistema: provider controllato al confine di pi-ai, orologio iniettato, origini Git/HTTP e DNS locali di test, cattura di email e push. Nessun seam sul worker e nessun test degli interni.
+Sostituti ammessi solo ai confini del sistema: provider controllato al confine di pi-ai, orologio iniettato, origini Git/HTTP e DNS locali di test, cattura di email e push.
+Nessun seam sul worker e nessun test degli interni.
 
 ## Implementazione F02
 
-Gli account hanno ruoli amministratore e learner. Il bootstrap self-hosted richiede un codice monouso e si chiude dopo il primo account; l’amministratore gestisce gli account da una vista che espone solo metadati. Le autorizzazioni per proprietario valgono anche per API e SSE; non danno però protezione dai responsabili dell’host o del database, che possono leggere i dati. Email e password sono sempre richieste; nel self-hosted configurato lo username è un alias di login.
+Gli account hanno ruoli amministratore e learner.
+Il bootstrap self-hosted richiede un codice monouso e si chiude dopo il primo account; l’amministratore gestisce gli account da una vista che espone solo metadati.
+Le autorizzazioni per proprietario valgono anche per API e SSE; non danno però protezione dai responsabili dell’host o del database, che possono leggere i dati.
+Email e password sono sempre richieste; nel self-hosted configurato lo username è un alias di login.
 
-SMTP è facoltativo nel self-hosted e obbligatorio in modalità managed. Quando attivo, verifica dell’email e reset password usano link monouso; senza SMTP il login con password funziona e il recupero self-hosted usa la CLI. Variabili e procedure sono descritte in [Sviluppo](../development.md).
+SMTP è facoltativo nel self-hosted e obbligatorio in modalità managed.
+Quando attivo, verifica dell’email e reset password usano link monouso; senza SMTP il login con password funziona e il recupero self-hosted usa la CLI.
+Variabili e procedure sono descritte in [Sviluppo](../development.md).
 
 ## Engine del progresso e dello storico (F03/F07)
 
-`calculateLearningState` riceve separatamente la struttura immutabile della roadmap (`concepts`, prerequisiti, target, revisione e `requiredLevel`), lo stato personale già persistito, nuovi fatti, parametri con versioni esplicite e l'ora. Non legge database, provider o orologio globale; il calcolo di progresso consuma il grafo e non applica patch.
+`calculateLearningState` riceve separatamente la struttura immutabile della roadmap (`concepts`, prerequisiti, target, revisione e `requiredLevel`), lo stato personale già persistito, nuovi fatti, parametri con versioni esplicite e l'ora.
+Non legge database, provider o orologio globale; il calcolo di progresso consuma il grafo e non applica patch.
 
-`Evidence` conserva somministrazione, item/versione, target/revisione, snapshot, risposta originale, verdetto, `perceivedDifficulty`, `answeredAt` e versioni applicate. Contestazione e invalidazione sono eventi separati con motivo; `projectEvidenceValidity` ne proietta lo stato senza riscrivere l'evidenza. Il ritiro di un item non ne cambia la validità. Le evidenze `afterClarification` possono registrare un tentativo reale ma non sostengono una nuova milestone `learned`, padronanza, memoria o la finestra del selettore E03.
+`Evidence` conserva somministrazione, item/versione, target/revisione, snapshot, risposta originale, verdetto, `perceivedDifficulty`, `answeredAt` e versioni applicate.
+Contestazione e invalidazione sono eventi separati con motivo; `projectEvidenceValidity` ne proietta lo stato senza riscrivere l'evidenza.
+Il ritiro di un item non ne cambia la validità.
+Le evidenze `afterClarification` possono registrare un tentativo reale ma non sostengono una nuova milestone `learned`, padronanza, memoria o la finestra del selettore E03.
 
-Le concessioni storiche (`TargetStarted`, `TargetAttempted`, `TargetLearned`, `ConceptLearned`, `AccessGranted`, `RelaxedUnlock`) restano distinte dalle proiezioni correnti. Un supporto perso o una revisione nuova lascia intatta la milestone storica e imposta `needsVerification`; una prova attiva, non assistita, sulla revisione corrente e al livello richiesto la elimina. Un concetto è `consolidated` solo se già appreso e ogni target corrente ha una review differita superata e valida sulla propria revisione.
+Le concessioni storiche (`TargetStarted`, `TargetAttempted`, `TargetLearned`, `ConceptLearned`, `AccessGranted`, `RelaxedUnlock`) restano distinte dalle proiezioni correnti.
+Un supporto perso o una revisione nuova lascia intatta la milestone storica e imposta `needsVerification`; una prova attiva, non assistita, sulla revisione corrente e al livello richiesto la elimina.
+Un concetto è `consolidated` solo se già appreso e ogni target corrente ha una review differita superata e valida sulla propria revisione.
 
-La disponibilità standard richiede prerequisiti storicamente appresi. La raccomandazione rilassata controlla ogni prerequisito separatamente: orientamento corrente utilizzabile dal pretest, oppure tentativi reali su tutti i target distinti e almeno metà dei target appresi, arrotondata per eccesso. Una richiesta esplicita apre senza soglia e produce un audit per ogni lacuna; l'accesso persistente non diventa una raccomandazione per i successori. Il pretest orienta soltanto e non aggiunge evidenze.
+La disponibilità standard richiede prerequisiti storicamente appresi.
+La raccomandazione rilassata controlla ogni prerequisito separatamente: orientamento corrente utilizzabile dal pretest, oppure tentativi reali su tutti i target distinti e almeno metà dei target appresi, arrotondata per eccesso.
+Una richiesta esplicita apre senza soglia e produce un audit per ogni lacuna; l'accesso persistente non diventa una raccomandazione per i successori.
+Il pretest orienta soltanto e non aggiunge evidenze.
 
-Padronanza ed FSRS restano proiezioni separate. `calculateLearningState` conserva le proiezioni di padronanza e la validità del supporto senza ricalcolare gli intervalli FSRS. E02 aggiunge calcolo Elo e replay cronologico per target, revisione e livello, ma non concede progresso, modifica la memoria FSRS o sceglie la difficoltà produttiva. FSRS mantiene una stima o pianificazione solo quando il supporto dichiarato è presente, attivo, sulla revisione corrente e non successivo a un chiarimento; altrimenti restituisce `unknown`. V01 aggiunge la derivazione pura di `recallOutcome` e rating e la ricostruzione della scheda, separate da progresso e padronanza.
+Padronanza ed FSRS restano proiezioni separate.
+`calculateLearningState` conserva le proiezioni di padronanza e la validità del supporto senza ricalcolare gli intervalli FSRS.
+E02 aggiunge calcolo Elo e replay cronologico per target, revisione e livello, ma non concede progresso, modifica la memoria FSRS o sceglie la difficoltà produttiva.
+FSRS mantiene una stima o pianificazione solo quando il supporto dichiarato è presente, attivo, sulla revisione corrente e non successivo a un chiarimento; altrimenti restituisce `unknown`.
+V01 aggiunge la derivazione pura di `recallOutcome` e rating e la ricostruzione della scheda, separate da progresso e padronanza.
 
-`replayLearningHistory(events, sequence)` ricostruisce i fatti di dominio e i risultati con le regole registrate fino alla sequenza inclusa, deduplicando gli eventi e ordinandoli per sequenza. Include evidenze e validità, concessioni, revisioni, pretest, attività, ritiro di item, patch, versioni dei piani, istantanee storiche di memoria e migrazioni di policy. Non rivaluta risposte né chiama modelli, e non ricostruisce log diagnostici o trascrizioni scadute.
+`replayLearningHistory(events, sequence)` ricostruisce i fatti di dominio e i risultati con le regole registrate fino alla sequenza inclusa, deduplicando gli eventi e ordinandoli per sequenza.
+Include evidenze e validità, concessioni, revisioni, pretest, attività, ritiro di item, patch, versioni dei piani, istantanee storiche di memoria e migrazioni di policy.
+Non rivaluta risposte né chiama modelli, e non ricostruisce log diagnostici o trascrizioni scadute.
 
-`recalculateCurrentLearningState` ricalcola sulle evidenze valide e sulle revisioni fornite come correnti, ordinate per `answeredAt` e poi sequenza; conserva concessioni e accessi storici e sostituisce soltanto piani `proposed`, aggiungendo le proposte fornite dal chiamante. Un cambio di policy richiede una migrazione esplicita e versionata. Le istantanee di memoria sono contratti storici: FSRS e la migrazione pedagogica restano fuori da F07.
+`recalculateCurrentLearningState` ricalcola sulle evidenze valide e sulle revisioni fornite come correnti, ordinate per `answeredAt` e poi sequenza; conserva concessioni e accessi storici e sostituisce soltanto piani `proposed`, aggiungendo le proposte fornite dal chiamante.
+Un cambio di policy richiede una migrazione esplicita e versionata.
+Le istantanee di memoria sono contratti storici: FSRS e la migrazione pedagogica restano fuori da F07.
 
 ## Validazione e anteprima Roadmap (R02)
 
-`validateRoadmap` restituisce stato utilizzabile, utilizzabile con avvisi o bloccato, con problemi che identificano controlli e posizioni degli elementi interessati. Zero target e violazioni strutturali bloccano; conteggi non nulli fuori 3–7, utilità, copertura, titoli duplicati dopo normalizzazione e durate fuori 20–45 minuti producono avvisi. Conserva gli archi pedagogici espliciti e mantiene soltanto i `CodeRef` verificati dai fatti forniti da Repository; quelli non verificati o invalidi sono rimossi e segnalati.
+`validateRoadmap` restituisce stato utilizzabile, utilizzabile con avvisi o bloccato, con problemi che identificano controlli e posizioni degli elementi interessati.
+Zero target e violazioni strutturali bloccano; conteggi non nulli fuori 3–7, utilità, copertura, titoli duplicati dopo normalizzazione e durate fuori 20–45 minuti producono avvisi.
+Conserva gli archi pedagogici espliciti e mantiene soltanto i `CodeRef` verificati dai fatti forniti da Repository; quelli non verificati o invalidi sono rimossi e segnalati.
 
-La generazione da repository usa lo snapshot registrato all'accettazione per tutte le letture e la verifica dei riferimenti. Se la fonte avanza, il worker non pubblica un risultato della copia precedente e l'aggiornamento invalida una proposta non ancora approvata. I fatti della generazione conservano l'ID della copia letta; gli aggiornamenti di un percorso approvato mantengono i fatti storici e rinnovano le revisioni dei target legati al codice. La lettura del progresso conserva le versioni della struttura in vigore nel periodo e distingue gli snapshot citati dagli esercizi misurati.
+La generazione da repository usa lo snapshot registrato all'accettazione per tutte le letture e la verifica dei riferimenti.
+Se la fonte avanza, il worker non pubblica un risultato della copia precedente e l'aggiornamento invalida una proposta non ancora approvata.
+I fatti della generazione conservano l'ID della copia letta; gli aggiornamenti di un percorso approvato mantengono i fatti storici e rinnovano le revisioni dei target legati al codice.
+La lettura del progresso conserva le versioni della struttura in vigore nel periodo e distingue gli snapshot citati dagli esercizi misurati.
 
-`calculateRoadmapPatch` applica in ordine le operazioni a una copia, rivalida l'intero risultato e restituisce anteprima, validazione ed effetti strutturati senza applicare il commit. Un errore di operazione non lascia candidato né effetti parziali; un risultato strutturalmente bloccato resta visibile come anteprima con `committable: false`. La funzione richiede l'ora esplicita e incrementa la versione una volta. Divisioni e unioni conservano gli ID dei target e rendono esplicita la riscrittura dei riferimenti; la revisione dello stesso obiettivo conserva la versione precedente, mentre un obiettivo diverso archivia il target precedente e usa un nuovo ID senza ereditarne le evidenze.
+`calculateRoadmapPatch` applica in ordine le operazioni a una copia, rivalida l'intero risultato e restituisce anteprima, validazione ed effetti strutturati senza applicare il commit.
+Un errore di operazione non lascia candidato né effetti parziali; un risultato strutturalmente bloccato resta visibile come anteprima con `committable: false`.
+La funzione richiede l'ora esplicita e incrementa la versione una volta.
+Divisioni e unioni conservano gli ID dei target e rendono esplicita la riscrittura dei riferimenti; la revisione dello stesso obiettivo conserva la versione precedente, mentre un obiettivo diverso archivia il target precedente e usa un nuovo ID senza ereditarne le evidenze.
 
 Uno zero-target è bloccante anche nel calcolo del progresso: una milestone storica `ConceptLearned` non rende appreso un nodo che ora non ha target né soddisfa i prerequisiti dei successori.
 
 ## Regole pure degli esercizi (E01)
 
-`ExerciseItemSchema` e `validateExerciseItem` validano item TypeBox strict, coerenza fra tipo e livello, durata stimata, riferimenti al repository, requisiti di `memoryMeasurement` e `difficultyBand` immutabile. `recall` è riservato a L2 senza opzioni o suggerimenti, con ogni criterio o spazio dichiarato `measurement: recall`; i completamenti richiedono `ordered: true` e il controllo rifiuta prompt che chiedono un sottoinsieme senza ordine.
+`ExerciseItemSchema` e `validateExerciseItem` validano item TypeBox strict, coerenza fra tipo e livello, durata stimata, riferimenti al repository, requisiti di `memoryMeasurement` e `difficultyBand` immutabile.
+`recall` è riservato a L2 senza opzioni o suggerimenti, con ogni criterio o spazio dichiarato `measurement: recall`; i completamenti richiedono `ordered: true` e il controllo rifiuta prompt che chiedono un sottoinsieme senza ordine.
 
-`scoreClosedAnswer` distingue item o risposte tecnicamente invalidi da un esito learner, crea criteri con ID stabili e include dettaglio, `closedScorerVersion` e `engineVersion`. I completamenti ignorano maiuscole, spazi e accenti ma non refusi; la scelta multipla con più risposte usa le selezioni corrette meno quelle errate prima della conversione unica.
+`scoreClosedAnswer` distingue item o risposte tecnicamente invalidi da un esito learner, crea criteri con ID stabili e include dettaglio, `closedScorerVersion` e `engineVersion`.
+I completamenti ignorano maiuscole, spazi e accenti ma non refusi; la scelta multipla con più risposte usa le selezioni corrette meno quelle errate prima della conversione unica.
 
-`evaluateReviewerVerdict` accetta solo la forma stretta del verdetto, controlla che ogni criterio compaia una volta e che tutte le citazioni siano presenti nella risposta prima di calcolare l'esito. Solo `empty` e `off_topic` impongono `fail`; `instruction_attempt` non sostituisce la valutazione del contenuto.
+`evaluateReviewerVerdict` accetta solo la forma stretta del verdetto, controlla che ogni criterio compaia una volta e che tutte le citazioni siano presenti nella risposta prima di calcolare l'esito.
+Solo `empty` e `off_topic` impongono `fail`; `instruction_attempt` non sostituisce la valutazione del contenuto.
 
 ## Motore Elo osservativo (E02)
 
-`calculateEloPrediction` produce la probabilità di `pass` prima della risposta; `applyEloUpdate` conserva separati l'esito didattico e il punteggio binario `full-pass-v1`. Entrambe ricevono lo stato e gli istanti dal chiamante, restituiscono valori non arrotondati e non scrivono dati.
+`calculateEloPrediction` produce la probabilità di `pass` prima della risposta; `applyEloUpdate` conserva separati l'esito didattico e il punteggio binario `full-pass-v1`.
+Entrambe ricevono lo stato e gli istanti dal chiamante, restituiscono valori non arrotondati e non scrivono dati.
 
-`recalculateElo` rigioca in ordine cronologico le evidenze di un target, revisione e livello dal prior. Gli aggiornamenti tengono il riferimento alla previsione originale, marcano esclusioni e duplicati come `skipped` senza variare lo stato e identificano il ricalcolo senza creare una nuova somministrazione. Il modulo non governa progresso, FSRS, persistenza o scelta della fascia.
+`recalculateElo` rigioca in ordine cronologico le evidenze di un target, revisione e livello dal prior.
+Gli aggiornamenti tengono il riferimento alla previsione originale, marcano esclusioni e duplicati come `skipped` senza variare lo stato e identificano il ricalcolo senza creare una nuova somministrazione.
+Il modulo non governa progresso, FSRS, persistenza o scelta della fascia.
 
 ## Derivazione del richiamo e ricostruzione FSRS (V01)
 
-`deriveRecallRating` usa soltanto `memoryMeasurement` e il verdetto validato: un `pass` su `recall` dà `success`/`Good`; `partial`, `fail` e «Non lo so» danno `failure`/`Again`; `empty`, `off_topic` e ogni item `none` danno `not_measured` senza rating. Restituisce la versione `recall-rating-v1` e non riceve la difficoltà percepita.
+`deriveRecallRating` usa soltanto `memoryMeasurement` e il verdetto validato: un `pass` su `recall` dà `success`/`Good`; `partial`, `fail` e «Non lo so» danno `failure`/`Again`; `empty`, `off_topic` e ogni item `none` danno `not_measured` senza rating.
+Restituisce la versione `recall-rating-v1` e non riceve la difficoltà percepita.
 
-`reconstructMemory` ricostruisce da zero la scheda con `DefaultScheduler` FSRS-7 e `Reschedule.reschedule`. Include solo evidenze attive del target e revisione correnti, con rating non nullo e senza chiarimenti; ordina per `answeredAt` e sequenza, avvia una scheda nuova all'ora della prima risposta e passa la storia con `sortHistory: false`. Non filtra le osservazioni dello stesso giorno e non mantiene un percorso incrementale. Senza osservazioni utilizzabili non esistono scheda, scadenza o `lastMemoryReviewAt`.
+`reconstructMemory` ricostruisce da zero la scheda con `DefaultScheduler` FSRS-7 e `Reschedule.reschedule`.
+Include solo evidenze attive del target e revisione correnti, con rating non nullo e senza chiarimenti; ordina per `answeredAt` e sequenza, avvia una scheda nuova all'ora della prima risposta e passa la storia con `sortHistory: false`.
+Non filtra le osservazioni dello stesso giorno e non mantiene un percorso incrementale.
+Senza osservazioni utilizzabili non esistono scheda, scadenza o `lastMemoryReviewAt`.
 
-`getInitialMemorySchedulerPolicy` registra `ts-fsrs@6.0.0`, FSRS-7 e la configurazione effettiva completa letta dallo scheduler, pesi inclusi. Il pin è nel manifest dell'engine e nel lockfile; l'oracolo dei test è la stessa libreria.
+`getInitialMemorySchedulerPolicy` registra `ts-fsrs@6.0.0`, FSRS-7 e la configurazione effettiva completa letta dallo scheduler, pesi inclusi.
+Il pin è nel manifest dell'engine e nel lockfile; l'oracolo dei test è la stessa libreria.
