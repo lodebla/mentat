@@ -3,9 +3,9 @@ import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { ExerciseItemSchema, exerciseCodeRefs, validateExerciseItem, classifyProviderAttempt, costOfInvocation, PREPARATION_FAULT_REPETITION_LIMIT, preparationRepeatsCall, type AttemptClass, type CodeRefValidation, type CycleAttempt, type ExerciseItem } from '@mentat/engine';
+import { ExerciseItemSchema, exerciseCodeRefs, validateExerciseItem, classifyProviderAttempt, costOfInvocation, preparationCallFits, preparationRepeatsCall, type AttemptClass, type CodeRefValidation, type CycleAttempt, type ExerciseItem, type StopReason } from '@mentat/engine';
 import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, chatLeftTargetNode, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, settleAssessmentRunAfterPreparation, supersedeActiveTutorTurns, updateProviderAttempt, type ActiveModelConfigurationRecord, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
-import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, roleBlockedReason, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, SolverFeedbackSchema, solverInput, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
+import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, roleBlockedReason, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, SolverFeedbackSchema, solverInput, type ListFilesArgs, type PiAiInvocationResult, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
 import { modelCallLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
 import { chatSummaryForGenerators } from './context-summaries';
@@ -47,10 +47,16 @@ export function finalMatchesDraft(finalItem: ExerciseItem, initialItem: Exercise
     && !(initialItem.memoryMeasurement === 'recall' && finalItem.memoryMeasurement !== 'recall');
 }
 interface Work { id: string; account_id: string; project_id: string; command_id: string; target_id: string; target_revision: string; target_statement: string; level: number; roadmap_version: number; difficulty_band: string | null; max_duration_seconds: number | null; purpose: 'study' | 'pretest_probe'; unlock_ordinal: number | null; replaces_item_id: string | null; generator_config_id: string | null; solver_config_id: string | null }
-interface Attempt { id: string; attempt_number: number; status: string; cause: CycleAttempt['cause'] | null; error_message: string | null; raw_output: unknown }
+interface Attempt { id: string; attempt_number: number; status: string; cause: CycleAttempt['cause'] | null; stop_reason: StopReason | null; error_message: string | null; raw_output: unknown }
 
-/** A call of the preparation that ended in a provider fault: the caller may repeat it once, otherwise its message is the failure. */
+/** A call of the preparation that `preparationRepeatsCall` repeats: the caller sends it again, otherwise its message is the failure. */
 class RepeatableCallFault extends Error {}
+
+/**
+ * The pg-boss job that delivers a preparation (L3POOL): its signal aborts at the job's expiry, and `expiresAt` (on the `performance.now()`
+ * clock, the one of the expiry) is when that happens, measured from the moment the handler received the job.
+ */
+export interface PreparationJob { readonly signal: AbortSignal; readonly expiresAt: number }
 
 function argumentsOf(message: unknown, name: string): unknown {
   if (!message || typeof message !== 'object' || !('content' in message) || !Array.isArray(message.content)) return null;
@@ -175,7 +181,7 @@ export function unsuitableRoleFailure(
   return null;
 }
 
-export async function processExercisePreparation(database: DatabaseConnection, vault: WorkerCredentialVault, now: () => Date, workId: string): Promise<void> {
+export async function processExercisePreparation(database: DatabaseConnection, vault: WorkerCredentialVault, now: () => Date, workId: string, job: PreparationJob): Promise<void> {
   const token = randomUUID();
   const claimed = await database.pool.query<Work>(`UPDATE work_items w SET status = 'running', lease_token = $2, started_at = COALESCE(started_at, $3), attempt_count = attempt_count + 1 FROM exercise_preparations p, accounts a WHERE w.id = $1 AND p.work_id = w.id AND a.id = w.account_id AND a.deactivated_at IS NULL AND w.status = 'accepted' AND p.status = 'pending' RETURNING w.id, w.account_id, w.project_id, w.command_id, p.target_id, p.target_revision, p.target_statement, p.level, p.roadmap_version, p.difficulty_band, p.max_duration_seconds, p.purpose, p.unlock_ordinal, p.replaces_item_id, p.generator_config_id, p.solver_config_id`, [workId, token, now()]);
   const work = claimed.rows[0];
@@ -214,15 +220,21 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     const context = { ...(replaces ? { replaces } : {}), ...(history.seenExercises.length > 0 ? { seenExercises: history.seenExercises } : {}), ...(chatSummary ? { chatSummary } : {}), ...(attachmentPassages.length > 0 ? { attachmentPassages: attachmentPassages.map(({ path, startLine, endLine, content }) => ({ path, startLine, endLine, content })) } : {}) };
     const contextPrompt = (replaces ? REPLACEMENT_PROMPT : '') + (history.seenExercises.length > 0 ? HISTORY_PROMPT : '') + (chatSummary ? CHAT_SUMMARY_PROMPT : '') + (attachmentPassages.length > 0 ? PASSAGES_PROMPT : '');
     let attemptNumber = 0;
+    /** The invocations of this preparation, oldest first, also those a redelivery replays: `preparationRepeatsCall` reads them all. */
+    const preparationCalls: Pick<CycleAttempt, 'class' | 'cause' | 'stopReason'>[] = [];
     const send = async (number: number, config: ModelConfigurationRecord, tools: Tool[], input: unknown, systemPrompt: string): Promise<{ id: string; message: unknown }> => {
-      const existing = await database.pool.query<Attempt>('SELECT id, attempt_number, status, cause, error_message, raw_output FROM provider_attempts WHERE exercise_preparation_work_id = $1 AND attempt_number = $2', [workId, number]);
+      const existing = await database.pool.query<Attempt>('SELECT id, attempt_number, status, cause, stop_reason, error_message, raw_output FROM provider_attempts WHERE exercise_preparation_work_id = $1 AND attempt_number = $2', [workId, number]);
       const saved = existing.rows[0];
       if (saved) {
-        if (saved.status === 'received') return { id: saved.id, message: saved.raw_output };
+        if (saved.status === 'received') { preparationCalls.push({ class: 'received' }); return { id: saved.id, message: saved.raw_output }; }
         // A redelivery replays a fault already recorded, so the repetition it allowed is counted once.
-        if (preparationRepeatsCall({ class: saved.status as AttemptClass, ...(saved.cause ? { cause: saved.cause } : {}) })) throw new RepeatableCallFault(saved.error_message ?? `invocation_${saved.status}`);
+        preparationCalls.push({ class: saved.status as AttemptClass, ...(saved.cause ? { cause: saved.cause } : {}), ...(saved.stop_reason ? { stopReason: saved.stop_reason } : {}) });
+        if (preparationRepeatsCall(preparationCalls)) throw new RepeatableCallFault(saved.error_message ?? `invocation_${saved.status}`);
         throw new Error(`invocation_${saved.status}`);
       }
+      const limits = modelCallLimits();
+      // No call starts that could still run, with the final commit, past the expiry of the job (L3POOL): repository reads add calls.
+      if (!preparationCallFits(job.expiresAt - performance.now(), limits.totalTimeoutMs)) throw new Error('preparation_time_exhausted');
       const candidate = { role: config.role, provider: config.provider, api: config.api, accessMode: config.accessMode, model: config.model, endpointCredentialId: config.endpointCredentialId, apiKeyCredentialId: config.apiKeyCredentialId, parameters: config.parameters };
       if (!Value.Check(ModelConfigurationRequestSchema, candidate)) throw new Error('misconfigured');
       const configuration: ModelConfigurationRequest = candidate;
@@ -231,13 +243,9 @@ export async function processExercisePreparation(database: DatabaseConnection, v
       const attemptId = randomUUID();
       const inserted = await database.pool.query(`INSERT INTO provider_attempts (id, exercise_preparation_work_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance) SELECT $1, w.id, w.id, $3, $4, $5, $6, 'sending', $7, 'unknown' FROM work_items w JOIN accounts a ON a.id = w.account_id WHERE w.id = $2 AND w.status = 'running' AND w.lease_token = $8 AND a.deactivated_at IS NULL`, [attemptId, workId, randomUUID(), config.modelConfigId, config.role, number, now(), token]);
       if (!inserted.rowCount) throw new Error('work_superseded');
+      let response: PiAiInvocationResult;
       try {
-        const response = await invokePiAi({ ...session, input: JSON.stringify(input), systemPrompt, tools, ...modelCallLimits(), now, onPayload: async (payload, model) => { const adjusted = session.onPayload(payload, model); await recordProviderAttemptRequestCapabilities(database.pool, attemptId, session.capabilities); return adjusted; } });
-        const usage = usageForCost(response.observedUsage);
-        const estimate = costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
-        const cost = response.providerReportedUsd === undefined ? estimate : costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, providerReportedUsd: response.providerReportedUsd });
-        await recordProviderAttemptReceived(database.pool, { providerAttemptId: attemptId, rawOutput: response.message, tokenUsage: storedUsage(response.observedUsage), costUsd: cost.usd, catalogEstimateUsd: estimate.usd, providerReportedUsd: response.providerReportedUsd ?? null, costProvenance: cost.provenance, completedAt: now(), durationMs: Math.round(response.durationMs), firstTokenMs: response.firstTokenMs === undefined ? null : Math.round(response.firstTokenMs), providerStatus: response.response?.status ?? null });
-        return { id: attemptId, message: response.message };
+        response = await invokePiAi({ ...session, input: JSON.stringify(input), systemPrompt, tools, ...limits, signal: job.signal, now, onPayload: async (payload, model) => { const adjusted = session.onPayload(payload, model); await recordProviderAttemptRequestCapabilities(database.pool, attemptId, session.capabilities); return adjusted; } });
       } catch (error) {
         const classification = classifyProviderAttempt(observationForError(error));
         const observed = error instanceof PiAiInvocationError ? error.observedUsage : undefined;
@@ -245,20 +253,28 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         const usage = usageForCost(observed);
         const estimate = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
         const cost = reported === undefined ? estimate : costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, providerReportedUsd: reported });
-        await updateProviderAttempt(database.pool, { providerAttemptId: attemptId, attemptClass: classification.class, cause: classification.cause ?? null, unavailability: classification.unavailability ?? null, providerStatus: error instanceof PiAiInvocationError ? error.status ?? null : null, retryAfterMs: error instanceof PiAiInvocationError ? error.retryAfterMs ?? null : null, errorMessage: failureMessage(error), tokenUsage: storedUsage(observed), catalogEstimateUsd: estimate.usd, providerReportedUsd: reported ?? null, costUsd: cost.usd, costProvenance: cost.provenance, completedAt: now(), durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0, firstTokenMs: error instanceof PiAiInvocationError && error.firstTokenMs !== undefined ? Math.round(error.firstTokenMs) : null });
-        if (preparationRepeatsCall(classification)) throw new RepeatableCallFault(failureMessage(error));
+        await updateProviderAttempt(database.pool, { providerAttemptId: attemptId, attemptClass: classification.class, cause: classification.cause ?? null, stopReason: classification.stopReason ?? null, unavailability: classification.unavailability ?? null, providerStatus: error instanceof PiAiInvocationError ? error.status ?? null : null, retryAfterMs: error instanceof PiAiInvocationError ? error.retryAfterMs ?? null : null, errorMessage: failureMessage(error), tokenUsage: storedUsage(observed), catalogEstimateUsd: estimate.usd, providerReportedUsd: reported ?? null, costUsd: cost.usd, costProvenance: cost.provenance, completedAt: now(), durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0, firstTokenMs: error instanceof PiAiInvocationError && error.firstTokenMs !== undefined ? Math.round(error.firstTokenMs) : null });
+        preparationCalls.push(classification);
+        if (preparationRepeatsCall(preparationCalls)) throw new RepeatableCallFault(failureMessage(error));
         throw error;
       }
+      // Only a fault established on the provider call is repeated (L3POOL): an error while saving the output received is not one, and
+      // the attempt left `sending` is found uncertain by a redelivery, never sent again.
+      const usage = usageForCost(response.observedUsage);
+      const estimate = costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
+      const cost = response.providerReportedUsd === undefined ? estimate : costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, providerReportedUsd: response.providerReportedUsd });
+      await recordProviderAttemptReceived(database.pool, { providerAttemptId: attemptId, rawOutput: response.message, tokenUsage: storedUsage(response.observedUsage), costUsd: cost.usd, catalogEstimateUsd: estimate.usd, providerReportedUsd: response.providerReportedUsd ?? null, costProvenance: cost.provenance, completedAt: now(), durationMs: Math.round(response.durationMs), firstTokenMs: response.firstTokenMs === undefined ? null : Math.round(response.firstTokenMs), providerStatus: response.response?.status ?? null });
+      preparationCalls.push({ class: 'received' });
+      return { id: attemptId, message: response.message };
     };
     /** A read on demand is accepted under the project lock (see `acceptRepositoryRead`): its ids stay in the provenance as ids, never as text, because the attempts that hold the read are cleared by retention and by the erasure of another attachment. */
     const accept = (read: { name: string; args: unknown; result: unknown }, attemptId: string | null) => acceptRepositoryRead(database.pool, { projectId: work.project_id, workId, attemptId, read });
     /**
-     * One role's call: generator and solver may first read the same copy with the shared read-only tools. A call that ends in a provider
-     * fault (also one stopped by Mentat's limits) is repeated once (L3POOL); the read it was answering is offered again.
+     * One role's call: generator and solver may first read the same copy with the shared read-only tools. A call that
+     * `preparationRepeatsCall` repeats (one per preparation, L3POOL) is sent again; the read it was answering is offered again.
      */
     const invoke = async (config: ModelConfigurationRecord, tool: Tool, input: Record<string, unknown>, systemPrompt: string, reads: boolean): Promise<{ output: unknown; number: number }> => {
       const repositoryReads: unknown[] = [];
-      let repetitions = 0;
       for (;;) {
         const number = ++attemptNumber;
         const offer = reads && hasSources && repositoryReads.length < MAX_REPOSITORY_READS;
@@ -267,7 +283,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         try {
           sent = await send(number, config, offer ? [tool, ...REPOSITORY_TUTOR_TOOLS] : [tool], repositoryReads.length > 0 ? { ...sources, repositoryReads } : sources, systemPrompt + (offer ? READS_PROMPT : '') + (reads && attachments.length > 0 ? ATTACHMENTS_PROMPT : ''));
         } catch (error) {
-          if (error instanceof RepeatableCallFault && repetitions < PREPARATION_FAULT_REPETITION_LIMIT) { repetitions += 1; continue; }
+          if (error instanceof RepeatableCallFault) continue;
           throw error;
         }
         const { id, message } = sent;

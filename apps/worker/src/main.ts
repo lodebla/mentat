@@ -456,13 +456,16 @@ async function main(): Promise<void> {
   });
   await boss.work<CreateProjectJob>(exercisePreparationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
-      await slots.run({ jobId: job.id, type: 'prepare_exercise', interactive: true, workId: job.data.workId }, () => processExercisePreparation(database, vault, () => clock.now(), job.data.workId));
+      // The expiry runs from the fetch, also while the job waits for a place (L3POOL).
+      const delivery = { signal: job.signal, expiresAt: performance.now() + job.expireInSeconds * 1_000 };
+      await slots.run({ jobId: job.id, type: 'prepare_exercise', interactive: true, workId: job.data.workId }, () => processExercisePreparation(database, vault, () => clock.now(), job.data.workId, delivery));
     }
   });
   await boss.work<CreateProjectJob>(exerciseBackgroundPreparationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
+      const delivery = { signal: job.signal, expiresAt: performance.now() + job.expireInSeconds * 1_000 };
       const priority = await database.pool.query<{ priority: string }>('SELECT priority FROM exercise_preparations WHERE work_id=$1', [job.data.workId]);
-      await slots.run({ jobId: job.id, type: 'prepare_exercise', interactive: priority.rows[0]?.priority === 'interactive', workId: job.data.workId }, () => processExercisePreparation(database, vault, () => clock.now(), job.data.workId));
+      await slots.run({ jobId: job.id, type: 'prepare_exercise', interactive: priority.rows[0]?.priority === 'interactive', workId: job.data.workId }, () => processExercisePreparation(database, vault, () => clock.now(), job.data.workId, delivery));
     }
   });
   await boss.work<CreateProjectJob>(artifactGenerationQueue, { localConcurrency: slots.capacity }, async ([job]) => {

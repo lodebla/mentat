@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   classifyProviderAttempt,
   decideNextInvocation,
+  PREPARATION_COMMIT_MARGIN_MS,
+  preparationCallFits,
+  preparationRepeatsCall,
   waitAfterRejection,
   type CycleAttempt,
   type ProviderObservation,
@@ -31,6 +34,8 @@ describe('classifyProviderAttempt', () => {
     [{ kind: 'http_error', status: 503 }, 'failed', true, undefined],
     [{ kind: 'invalid_output' }, 'failed', true, undefined],
     [{ kind: 'stopped_by_mentat', reason: 'silence' }, 'failed', true, undefined],
+    [{ kind: 'stopped_by_mentat', reason: 'no_content' }, 'failed', true, undefined],
+    [{ kind: 'stopped_by_mentat', reason: 'total_duration' }, 'failed', true, undefined],
     [{ kind: 'stopped_by_mentat', reason: 'cancelled' }, 'failed', true, undefined],
     [{ kind: 'interrupted_after_send' }, 'failed', true, undefined],
     [{ kind: 'sending_without_response' }, 'uncertain', true, undefined],
@@ -41,6 +46,57 @@ describe('classifyProviderAttempt', () => {
     expect(result.class).toBe(expectedClass);
     expect(result.consumesRoleLimit).toBe(consumes);
     expect(result.unavailability).toBe(unavailability);
+  });
+
+  it('keeps why Mentat stopped a request as a code', () => {
+    for (const reason of ['silence', 'no_content', 'total_duration', 'cancelled'] as const) {
+      expect(classifyProviderAttempt({ kind: 'stopped_by_mentat', reason })).toMatchObject({ cause: 'stopped', stopReason: reason });
+    }
+  });
+});
+
+describe('preparationRepeatsCall (L3POOL)', () => {
+  const stopped = (stopReason: 'silence' | 'no_content' | 'total_duration' | 'cancelled'): CycleAttempt => ({ class: 'failed', cause: 'stopped', stopReason });
+  const lost: CycleAttempt = { class: 'uncertain', cause: 'provider_fault' };
+  const received: CycleAttempt = { class: 'received' };
+
+  it('repeats a call after a fault established on the provider call', () => {
+    for (const attempt of [fault, lost, stopped('silence'), stopped('no_content'), stopped('total_duration')]) expect(preparationRepeatsCall([attempt])).toBe(true);
+  });
+
+  it('never repeats an invalid output, a rejection, a configuration error, a cancellation or an uncertain outcome', () => {
+    for (const attempt of [invalid, busy, { class: 'configuration_error' } as const, stopped('cancelled'), uncertain]) expect(preparationRepeatsCall([attempt])).toBe(false);
+  });
+
+  it('repeats once per preparation in total, whichever call faulted first', () => {
+    // Draft stopped and repeated, then the solver and the decision fault: neither is repeated.
+    expect(preparationRepeatsCall([stopped('no_content'), received, fault])).toBe(false);
+    expect(preparationRepeatsCall([stopped('no_content'), received, received, stopped('total_duration')])).toBe(false);
+    expect(preparationRepeatsCall([received, received, stopped('total_duration')])).toBe(true);
+  });
+
+  it('bounds the calls of a preparation within the 900 s expiry of its job', () => {
+    // Every call lasts its whole 180 s total limit and faults whenever the rule would repeat it: draft, solver and decision, with the
+    // single repetition of the preparation, send four calls and end with the commit margin still before the expiry.
+    const total = 180_000;
+    let remaining = 900_000;
+    const history: CycleAttempt[] = [];
+    for (const stage of ['draft', 'solver', 'decision']) {
+      for (;;) {
+        expect(preparationCallFits(remaining, total), stage).toBe(true);
+        remaining -= total;
+        history.push(stopped('total_duration'));
+        if (preparationRepeatsCall(history)) continue;
+        history[history.length - 1] = received;
+        break;
+      }
+    }
+    expect(history).toHaveLength(4);
+    expect(900_000 - remaining).toBe(720_000);
+    expect(remaining).toBeGreaterThanOrEqual(PREPARATION_COMMIT_MARGIN_MS);
+    // Repository reads add calls: a call that could end within the commit margin of the expiry is never sent.
+    expect(preparationCallFits(total + PREPARATION_COMMIT_MARGIN_MS, total)).toBe(true);
+    expect(preparationCallFits(total + PREPARATION_COMMIT_MARGIN_MS - 1, total)).toBe(false);
   });
 });
 

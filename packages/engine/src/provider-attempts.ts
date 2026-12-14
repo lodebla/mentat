@@ -31,7 +31,7 @@ export type ProviderObservation =
   | { readonly kind: 'output_received' }
   | { readonly kind: 'invalid_output' }
   /** Mentat stopped the request: silence ceiling, no first content in time, total duration ceiling (L3POOL), or cancellation. */
-  | { readonly kind: 'stopped_by_mentat'; readonly reason: 'silence' | 'no_content' | 'total_duration' | 'cancelled' }
+  | { readonly kind: 'stopped_by_mentat'; readonly reason: StopReason }
   /** An error or a broken stream after the request was sent and the provider started to answer. */
   | { readonly kind: 'interrupted_after_send' }
   /** The connection fell after the request was sent and before any response: the provider may have executed it. */
@@ -48,7 +48,12 @@ export interface AttemptClassification {
    * `provider_fault` when the connection fell before any response (nothing can have been shown): it is repeated as before I12.
    */
   readonly cause?: 'provider_fault' | 'invalid_output' | 'stopped';
+  /** For `cause: 'stopped'`: which limit of Mentat stopped the request, or a cancellation; kept as `provider_attempts.stop_reason`. */
+  readonly stopReason?: StopReason;
 }
+
+/** Why Mentat stopped a request, as a code independent of any message (L3POOL). */
+export type StopReason = 'silence' | 'no_content' | 'total_duration' | 'cancelled';
 
 export function classifyProviderAttempt(observation: ProviderObservation): AttemptClassification {
   switch (observation.kind) {
@@ -80,7 +85,7 @@ export function classifyProviderAttempt(observation: ProviderObservation): Attem
     case 'invalid_output':
       return { class: 'failed', consumesRoleLimit: true, cause: 'invalid_output' };
     case 'stopped_by_mentat':
-      return { class: 'failed', consumesRoleLimit: true, cause: 'stopped' };
+      return { class: 'failed', consumesRoleLimit: true, cause: 'stopped', stopReason: observation.reason };
     case 'interrupted_after_send':
       return { class: 'failed', consumesRoleLimit: true, cause: 'provider_fault' };
     case 'connection_lost_before_response':
@@ -95,6 +100,7 @@ export function classifyProviderAttempt(observation: ProviderObservation): Attem
 export interface CycleAttempt {
   readonly class: AttemptClass;
   readonly cause?: 'provider_fault' | 'invalid_output' | 'stopped';
+  readonly stopReason?: StopReason;
   /**
    * For `received`: whether validation already accepted or refused the stored output.
    * `pending` means a redelivery must resume from validation without a new call.
@@ -129,16 +135,41 @@ export const ROLE_INVOCATION_LIMITS: Readonly<Record<Exclude<ProviderRole, 'tuto
 
 export const TUTOR_CORRECTION_LIMIT = 3;
 export const TUTOR_FAULT_REPETITION_LIMIT = 1;
-/** Repetitions, per call of a preparation (draft, solver, decision), of a call that ended in a provider fault (L3POOL). */
-export const PREPARATION_FAULT_REPETITION_LIMIT = 1;
 
 /**
- * Whether a preparation repeats this call: a provider fault (an interrupted stream, a 5xx, a stop by one of Mentat's limits) or a
- * connection lost before any response. Never an invalid output, a rejection, a configuration error, or an uncertain call that may
- * have reached the provider (a crash mid-call).
+ * L3POOL: repetitions in a whole preparation (draft, solver, decision together) of a call that ended in a fault established on the
+ * provider call. It is a technical repetition, separate from the role's invocation limit: `ROLE_INVOCATION_LIMITS` counts the outputs a
+ * role is asked for (one draft and one decision of the generator, one answer of the solver), and the repetition replaces a call that
+ * produced no output. Without repository reads a preparation sends at most four calls, 4 × 180 s = 720 s, below the 900 s expiry of
+ * its pg-boss job; `preparationCallFits` bounds the reads too.
  */
-export function preparationRepeatsCall(attempt: Pick<CycleAttempt, 'class' | 'cause'>): boolean {
-  return (attempt.class === 'failed' && attempt.cause !== 'invalid_output') || (attempt.class === 'uncertain' && attempt.cause === 'provider_fault');
+export const PREPARATION_FAULT_REPETITION_LIMIT = 1;
+/** Time a preparation keeps, after its last call, for the final commit before the expiry of its pg-boss job. */
+export const PREPARATION_COMMIT_MARGIN_MS = 60_000;
+
+/** A fault established on the provider call: a 5xx or a broken stream, a stop by one of Mentat's limits, a connection lost before any response. */
+function providerCallFault(attempt: Pick<CycleAttempt, 'class' | 'cause' | 'stopReason'>): boolean {
+  return (attempt.class === 'failed' && (attempt.cause === 'provider_fault' || (attempt.cause === 'stopped' && attempt.stopReason !== 'cancelled')))
+    || (attempt.class === 'uncertain' && attempt.cause === 'provider_fault');
+}
+
+/**
+ * Whether a preparation repeats its last call, from the invocations of the whole preparation, oldest first: only after a fault
+ * established on the provider call, and only while the preparation has used fewer than `PREPARATION_FAULT_REPETITION_LIMIT`
+ * repetitions. Never after an invalid output, a rejection, a configuration error, a cancellation, or an uncertain outcome (a crash
+ * mid-call, a received output whose persistence was not confirmed).
+ */
+export function preparationRepeatsCall(attempts: readonly Pick<CycleAttempt, 'class' | 'cause' | 'stopReason'>[]): boolean {
+  const last = attempts.at(-1);
+  return last !== undefined && providerCallFault(last) && attempts.filter(providerCallFault).length <= PREPARATION_FAULT_REPETITION_LIMIT;
+}
+
+/**
+ * Whether a preparation may still send a call that can last `callLimitMs` (its total limit), with `remainingMs` left before the expiry
+ * of its pg-boss job: the call and the final commit must end before it, whatever the repository reads and repetitions before.
+ */
+export function preparationCallFits(remainingMs: number, callLimitMs: number): boolean {
+  return callLimitMs + PREPARATION_COMMIT_MARGIN_MS <= remainingMs;
 }
 
 /**
