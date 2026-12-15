@@ -13,6 +13,10 @@ const itemFor = (itemId: string, level: number) => ({ itemId, knowledgeTarget: '
 
 test('a pass contested after a later review stays visible, is excluded from the estimates and is replaced, without revoking anything', async ({ page }) => {
   const performanceId = crypto.randomUUID();
+  // The Tutor's return after each outcome is its only turn here: the second, after the second outcome, answers only once the learner is
+  // writing a contestation.
+  const returnGate = Promise.withResolvers<void>();
+  let tutorTurns = 0;
   const provider = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
@@ -20,6 +24,7 @@ test('a pass contested after a later review stays visible, is excluded from the 
       const input = JSON.parse(body) as { tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
       const names = input.tools.map((tool) => tool.function.name);
       const name = names.includes('ask') ? 'ask' : names[0]!;
+      if (name === 'ask') tutorTurns += 1;
       const content = input.messages.findLast((entry) => entry.role === 'user')?.content ?? '';
       const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
         ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; level?: number; draft?: object } : {} as { itemId?: string; level?: number; draft?: object };
@@ -28,10 +33,14 @@ test('a pass contested after a later review stays visible, is excluded from the 
         : name === 'submit_exercise_draft' ? { item: itemFor(preparation.itemId!, preparation.level ?? 1) }
         : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
         : { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item: preparation.draft };
-      response.writeHead(200, { 'content-type': 'text/event-stream' });
-      response.write(`data: ${JSON.stringify({ id: 'e16', object: 'chat.completion.chunk', created: 1, model: 'e16', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: null }] })}\n\n`);
-      response.write('data: {"id":"e16","object":"chat.completion.chunk","created":1,"model":"e16","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
-      response.end('data: [DONE]\n\n');
+      const reply = () => {
+        response.writeHead(200, { 'content-type': 'text/event-stream' });
+        response.write(`data: ${JSON.stringify({ id: 'e16', object: 'chat.completion.chunk', created: 1, model: 'e16', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: null }] })}\n\n`);
+        response.write('data: {"id":"e16","object":"chat.completion.chunk","created":1,"model":"e16","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+        response.end('data: [DONE]\n\n');
+      };
+      if (name === 'ask' && tutorTurns === 2) void returnGate.promise.then(reply);
+      else reply();
     });
   });
   provider.listen(0, '127.0.0.1');
@@ -72,6 +81,8 @@ test('a pass contested after a later review stays visible, is excluded from the 
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     // Two passes on the same target (level 1, then the level 2 the code serves next): the first is contested after the second.
     const ids: string[] = [];
+    // Messages the Tutor wrote, not the hidden text of a reply still streaming.
+    const tutorMessages = page.getByRole('paragraph').filter({ hasText: 'Parliamo delle join.' });
     for (let round = 0; round < 2; round += 1) {
       const level = round === 0 ? 1 : 2;
       await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level });
@@ -99,6 +110,8 @@ test('a pass contested after a later review stays visible, is excluded from the 
       await panel.getByRole('button', { name: 'Invia', exact: true }).click();
       await panel.getByRole('button', { name: 'Non so dirlo', exact: true }).click();
       await expect(panel.getByText('Corretta', { exact: true })).toBeVisible();
+      // The return after the first outcome lands before the second exercise is given, so it stays above it.
+      if (round === 0) await expect(tutorMessages).toHaveCount(1);
     }
     const learnedBefore = JSON.stringify((await client.getProject(projectId)).learning?.concessions);
     const accessBefore = JSON.stringify((await client.getProject(projectId)).focus.access);
@@ -108,6 +121,10 @@ test('a pass contested after a later review stays visible, is excluded from the 
     const secondPanel = page.getByTestId('exercise-panel').last();
     await firstPanel.getByRole('button', { name: 'Contesta il voto' }).click();
     await firstPanel.getByLabel('Perché? (facoltativo)').fill('La domanda era ambigua');
+    // The Tutor's return message lands below the outcome while the contestation is being written: the form keeps what was written.
+    returnGate.resolve();
+    await expect(tutorMessages).toHaveCount(2);
+    await expect(firstPanel.getByLabel('Perché? (facoltativo)')).toHaveValue('La domanda era ambigua');
     await firstPanel.getByRole('button', { name: 'Invia contestazione' }).click();
     await expect(firstPanel.getByText('Contestato: non conta nelle stime; riceverai un altro esercizio su questo punto')).toBeVisible();
     // The original answer and verdict stay on the card; the other card is untouched and can still be contested on its own.

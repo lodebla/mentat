@@ -20,6 +20,8 @@ let reviewerCalls = 0;
 const tutorRequests: string[] = [];
 // The reviewer answers only once the browser has shown the evaluation in progress.
 const reviewerGate = Promise.withResolvers<void>();
+// The Tutor's return turn after the outcome (its second turn) answers only once the reference answer is open.
+const returnGate = Promise.withResolvers<void>();
 
 test.beforeAll(async () => {
   provider = createServer((request, response) => {
@@ -44,6 +46,7 @@ test.beforeAll(async () => {
         response.end('data: [DONE]\n\n');
       };
       if (name === 'submit_verdict') void reviewerGate.promise.then(reply);
+      else if (name === 'ask' && tutorRequests.length === 2) void returnGate.promise.then(reply);
       else reply();
     });
   });
@@ -121,6 +124,11 @@ test('an L3 open answer gets a reviewer outcome, with original text and didactic
   await expect(panel.getByTestId('exercise-criterion-c1')).toContainText('Soddisfatto: Conserva le righe di sinistra');
   await expect(panel.getByTestId('exercise-criterion-c2')).toContainText('Nella tua risposta: «senza corrispondenza, usando NULL a destra»');
   await panel.getByText('Risposta di riferimento', { exact: true }).click();
+  await expect(panel.getByText(item.referenceAnswer, { exact: true })).toBeVisible();
+  // The Tutor's return message lands below the outcome while the reference answer is open: the answer stays open.
+  returnGate.resolve();
+  // The Tutor's message, not the hidden text of a reply still streaming.
+  await expect(page.getByRole('paragraph').filter({ hasText: 'Hai spiegato correttamente perché non perdi i clienti senza ordini.' })).toBeVisible();
   await expect(panel.getByText(item.referenceAnswer, { exact: true })).toBeVisible();
   expect(reviewerCalls).toBe(1);
   await page.getByLabel('Messaggio al Tutor').fill('Commenta la mia risposta.');
