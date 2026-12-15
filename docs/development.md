@@ -75,8 +75,6 @@ sources:
   - "apps/web/app/api/projects/[projectId]/events/route.ts | 81dab12bd5d7409338a82508fc01edf1f4ef9813"
   - "apps/web/app/api/projects/[projectId]/events/history/route.ts | f0565ba6ce540d7037689b832392bb00766c2412"
   - "apps/worker/src/main.ts | 8f5286e08ea2ada70535719a3da3cd75dd136254"
-  - ".scratch/mentat-fondamenta/issues/05-protocollo-pubblico-completo-e-riallineamento-sse.md | 268969396e628e1eda6032ece4251ba44bff489b"
-  - ".scratch/mentat-mvp/issues/12-contratto-api-streaming-ripresa.md | 4810f94a4bd08b1a9e71fc05d29e27b3cf051f15"
   - "apps/web/app/account/page.tsx | ffe9f548565485ca39a5401b0f303de680ee0558"
   - "apps/web/app/api/account/password/route.ts | b1abbaf1903af37b0ad96629291b990a0a7fbf96"
   - "apps/web/app/api/account/security/route.ts | e220aaf09829db529889b71d20ac099dc909e607"

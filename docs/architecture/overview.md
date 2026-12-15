@@ -5,15 +5,9 @@ knowledge:
   - intent
   - decision
   - observed
-verified_against_commit: ac7291f
+verified_against_commit: 2e2826e
 sources:
   - "learning-harness-mvp-spec.md | 78af0645c19dc22de60666903bfd68a72a9cbee3 | lines 311-313, 413-435, 477-506, 511-523"
-  - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
-  - ".scratch/mentat-roadmap/spec.md | cea6cfcc24a7193d68484cb56a2fd9b8c405b2b8 | lines 136-159, 254-268"
-  - ".scratch/mentat-roadmap/issues/02-validare-deterministicamente-una-struttura-proposta.md | 4154716328ca10c220bd4b1af4c7e93cb8ac6cff | lines 11-25"
-  - ".scratch/mentat-fondamenta/spec.md | 0117c31d14a99f43558d86f03ce569eec8b8147b | lines 221-233, 306-318"
-  - ".scratch/mentat-fondamenta/issues/07-engine-di-validita-e-riconferma.md | b3251eee0659febb46dd3f49def0cae0c191c33a | lines 11-28"
-  - ".scratch/mentat-mvp/issues/16-account-segreti-consensi-cancellazione.md | ea2f722b787b994f7762ba76066a0e546382e66e | lines 119-125"
   - "apps/web/src/lib/config.ts | b3a02765609be9e3c2cd6b1aeb19128701d75982"
   - "apps/web/src/lib/auth.ts | a3cf15a4317d5710a345d5ad496f930e2f9ccdd7"
   - "apps/web/app/api/admin/accounts/route.ts | d81113b64faf362040717738321a1b70342a1131"
@@ -32,7 +26,6 @@ sources:
   - "packages/engine/src/selection.test.ts | 755cecd6fbd0fb71a524aa0114bd1c90804ddfd7 | lines 1-464"
   - "packages/engine/src/elo.ts | 3433cb6c586a18e18b16beacd2ff24c2781665e1 | lines 1-330"
   - "packages/engine/src/elo.test.ts | a740de7909c111d192c790b50e81bf4d2fc1715a | lines 1-509"
-  - ".scratch/mentat-fondamenta/issues/09-engine-di-coda-e-budget-in-minuti.md | 134ea91e41182810797ab0e5c3cf310684ec4826 | lines 11-22"
   - "packages/engine/src/budget.ts | bb0257da3e9031998bdf951ec1069f85c553cd73 | lines 1-130"
   - "packages/engine/src/budget.test.ts | ecb985e9ec70d6158af57e924071c97706a189ba | lines 1-139"
   - "packages/engine/src/roadmap.ts | 65e94ff1abf7e240c6b20a557da6f108765ce5d6 | lines 1-200, 264-732, 734-1214"
@@ -75,7 +68,7 @@ La CLI `mentat` usa l'API pubblica.
 
 ## Ordine di costruzione
 
-Una spec per fase di §16.12, ciascuna in `.scratch/<slug>/spec.md` ([catalogo](../../.scratch/mentat-mvp/specs.md)):
+Una spec di implementazione per fase di §16.12:
 
 1. Fondamenta
 2. Roadmap

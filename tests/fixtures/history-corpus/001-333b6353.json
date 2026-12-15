@@ -1,4 +1,4 @@
-{"commit":"76c2fd5484646541e2ecaf8590db19ad09dd0ad3","subject":"Merge ticket/F01: 01: Walking skeleton: comando, fatto e snapshot","date":"2026-11-12","dataMigrations":[],
+{"commit":"78a64369c558830018c02cb7a0faf5b28924a9e4","subject":"Merge ticket/F01: 01: Walking skeleton: comando, fatto e snapshot","date":"2026-11-12","dataMigrations":[],
  "data":{
   "480ca95d2ccbc7ee":{"projectId":"0190f3a2-7b1c-7d4e-8f00-000000000005","name":"corpus","status":"creating","asOfSeq":0,"createdAt":"2026-01-02T03:04:05.000Z","updatedAt":"2026-01-02T03:04:05.000Z"}
  },

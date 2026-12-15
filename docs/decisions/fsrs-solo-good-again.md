@@ -5,13 +5,12 @@ knowledge:
   - decision
   - intent
 sources:
-  - ".scratch/mentat-mvp/issues/13-integrazione-fsrs-storico.md | 0612ac3695d7c1e51dbc80ac74378d4c406fbe59 | lines 30-64"
   - "learning-harness-mvp-spec.md | 78af0645c19dc22de60666903bfd68a72a9cbee3 | lines 511-548, 2346-2369, 2484-2524"
 ---
 
 # FSRS riceve solo `Good`/`Again`
 
-Decisione dell'autore del 2026-11-10 ([ticket 13](../../.scratch/mentat-mvp/issues/13-integrazione-fsrs-storico.md), Q4). Rivede la mappatura originaria di §4.9, che usava anche `Hard` ed `Easy` in base all'autovalutazione.
+Decisione dell'autore del 2026-11-10. Rivede la mappatura originaria di §4.9, che usava anche `Hard` ed `Easy` in base all'autovalutazione.
 
 ## Regola
 

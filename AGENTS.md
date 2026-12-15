@@ -8,7 +8,7 @@ Mentat è un prodotto per studiare, solo in italiano: Tutor in chat, esercizi, p
 - `docs/development.md`: comandi, seam di test, procedure.
 - `docs/architecture/<area>.md`: come funziona un'area oggi (una frase per riga).
 - `docs/open-points.md`: punti aperti e limiti accettati.
-- Specifiche: `learning-harness-mvp-spec.md` (solo le sezioni citate dall'incarico), `.scratch/mentat-<area>/spec.md`, decisioni in `.scratch/mentat-<area>/issues/`.
+- Specifiche: `learning-harness-mvp-spec.md` (solo le sezioni citate dall'incarico). Le spec di area e le decisioni dell'autore sono appunti privati, fuori da questo repository: sulla macchina di sviluppo stanno in `.scratch/mentat-<area>/spec.md` e `.scratch/mentat-<area>/issues/` (cartella ignorata da git).
 - Sulla macchina di sviluppo dell'owner, anche `/workspace/mentat-shared/CONVENTIONS.md`: dove girano i comandi (mai quelli pesanti in locale), flusso di un nodo, produzione.
 
 ## Controlli

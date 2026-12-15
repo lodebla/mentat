@@ -1,4 +1,4 @@
-{"commit":"79e3afbe50f2ffc1afdd7770d6a68b66864243b0","subject":"Merge ticket/F17: 17: Archiviazione senza nuovo uso ordinario","date":"2026-11-12","dataMigrations":["0003_public_event_delivery.sql"],
+{"commit":"580bae846ecd9c2a01af2a8adf9e141335231f23","subject":"Merge ticket/F17: 17: Archiviazione senza nuovo uso ordinario","date":"2026-11-12","dataMigrations":["0003_public_event_delivery.sql"],
  "data":{
   "31d0b5d90cf85fbf":{"projectId":"0190f3a2-7b1c-7d4e-8f00-000000000007","topic":"corpus","goal":{"expectedKnowledge":"corpus","expectedCapabilities":"corpus"},"status":"creating","asOfSeq":0,"createdAt":"2026-01-02T03:04:05.000Z","updatedAt":"2026-01-02T03:04:05.000Z"}
  },
