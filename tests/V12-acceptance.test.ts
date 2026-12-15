@@ -22,6 +22,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { administeredExerciseId, createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, seedStudyPass, vapidKeys, type TestEgressBoundary, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
+import { isProjectSnapshotEventType } from '../apps/web/src/lib/project-events';
 
 type Jar = { cookie: string };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -285,6 +286,14 @@ async function historyOf(learner: Learner): Promise<HistoryEvent[]> {
   }
 }
 
+/**
+ * The stored facts of a history. The history route shows the project-snapshot events (creation, archive) with the project as it is now,
+ * so their `data` follows every later fact by design (a background pool preparation queued before the suspension may still end before it):
+ * compared without it.
+ */
+const storedFacts = (history: readonly HistoryEvent[]) =>
+  history.map((event) => (isProjectSnapshotEventType(event.type) ? { ...event, data: 'current project snapshot' } : event));
+
 async function memoryAt(learner: Learner, atSeq?: number): Promise<MemoryEntry[]> {
   const seq = atSeq ?? Math.max(0, ...(await historyOf(learner)).map(({ seq: value }) => value));
   return (await getJson<{ memory: MemoryEntry[] }>(`/api/projects/${learner.projectId}/memory?atSeq=${seq}`, learner.jar)).memory;
@@ -384,7 +393,8 @@ describe('V12 acceptance: un account disattivato non riceve piani né promemoria
 
     // Nothing was planned on the suspended days, every earlier fact is intact, and no evidence or study was synthesised.
     const historyBack = await historyOf(suspended);
-    for (const event of historyBefore) expect(historyBack.find(({ seq }) => seq === event.seq)).toEqual(event);
+    const factsBack = storedFacts(historyBack);
+    for (const event of storedFacts(historyBefore)) expect(factsBack.find(({ seq }) => seq === event.seq)).toEqual(event);
     const newer = historyBack.filter(({ seq }) => seq > lastSeqBefore);
     for (const day of [31, 32]) expect(newer.filter(({ type, data }) => type === 'review_plan_versioned' && data.planDay === planDayOf(day))).toEqual([]);
     for (const type of ['exercise_evaluation_completed', 'study_activity_recorded', 'review_session_started']) expect(newer.filter((event) => event.type === type)).toEqual([]);
@@ -486,7 +496,8 @@ describe('V12 acceptance: un account disattivato non riceve piani né promemoria
     await signIn(suspended);
     expect(await preferencesOf(suspended)).toEqual(preferencesBefore);
     const historyBack = await historyOf(suspended);
-    for (const event of historyBefore) expect(historyBack.find(({ seq }) => seq === event.seq)).toEqual(event);
+    const factsBack = storedFacts(historyBack);
+    for (const event of storedFacts(historyBefore)) expect(factsBack.find(({ seq }) => seq === event.seq)).toEqual(event);
     const newer = historyBack.filter(({ seq }) => seq > lastSeqBefore);
     expect(newer.filter(({ type, data }) => type === 'review_plan_versioned' && data.planDay === planDayOf(32))).toEqual([]);
     expect(newer.filter(({ type }) => type === 'exercise_evaluation_completed')).toEqual([]);
