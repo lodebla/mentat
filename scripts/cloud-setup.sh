@@ -21,7 +21,15 @@ settings=(-c max_connections=500 -c fsync=off -c synchronous_commit=off -c full_
 can_root() { [ "$(id -u)" = 0 ] || command -v sudo >/dev/null 2>&1; }
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 as_postgres() { if [ "$(id -u)" = 0 ]; then su postgres -c "$*"; else sudo -u postgres bash -c "$*"; fi; }
-has_docker() { command -v docker >/dev/null 2>&1 && docker ps >/dev/null 2>&1; }
+has_docker() {
+  command -v docker >/dev/null 2>&1 || return 1
+  docker ps >/dev/null 2>&1 && return 0
+  # A Claude cloud session has the Docker programs, but its daemon does not run.
+  [ "$(id -u)" = 0 ] && command -v dockerd >/dev/null 2>&1 || return 1
+  (dockerd >/tmp/dockerd.log 2>&1 &)
+  for _ in $(seq 1 30); do docker ps >/dev/null 2>&1 && return 0; sleep 1; done
+  return 1
+}
 ready() {
   if command -v psql >/dev/null 2>&1; then
     PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d postgres -Atc 'select 1' >/dev/null 2>&1
