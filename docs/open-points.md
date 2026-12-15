@@ -56,7 +56,6 @@ I due nodi sono in produzione dal 14 dicembre. Il codice e i test coprono i punt
 ### 2.3 Codice e test
 
 - `readEvidenceRows` (`packages/db/src/learning-progress.ts`) legge `row.answer.kind` senza controllo sul valore nullo. Oggi lo protegge un vincolo del database.
-- **Suite intera su GitHub (15 dicembre, prima corsa completa): verde al secondo tentativo.** Al primo tentativo due test rossi su 6 lavori: `tests/V12-acceptance.test.ts` (risolto: confrontava l'istantanea del progetto, che la cronologia mostra com'è adesso) e `tests/e2e/E16-contest.spec.ts` («a pass contested after a later review stays visible…», scaduto a 90 s su `locator.fill`). I due lavori rieseguiti sono passati. Il motivo del rosso di `E16-contest` non è stato cercato.
 - Suite intera sul sandbox (14 dicembre): un solo test rosso, `tests/e2e/project-creation.spec.ts` («a self-hosted administrator manages an account…», 45,6 s); da solo passa (2 corse su 2, 24,9 s e 44,3 s).
 - `tests/E19-policy.test.ts`, caso «keeps an overdue level 2 review a recall exercise»: rosso una volta in una corsa intera del 14 dicembre, verde da solo (13 su 13) e nella corsa intera seguente. Il motivo non era nel registro.
 - Le spec e2e `G07`, `G09`, `G10`, `G11`, `FIXG`, `FIXT13` e `FIXTB` scrivono fixture nella cartella temporanea di sistema.
