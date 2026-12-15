@@ -11,7 +11,10 @@
 #   1. the PGDG packages, with root or sudo and a network that reaches postgresql.org (a plain container);
 #   2. the postgres:17 image, with Docker (Codex Cloud has no root; a Claude cloud session does not reach postgresql.org).
 #      Then pg_dump and pg_restore of version 17 are not on the machine: the tests of dump and restore do not run there.
-# Without root, the system libraries of the Playwright browser cannot be installed: the e2e tests may not run there.
+# The Playwright browser is downloaded when the network allows it (a Claude cloud session does not reach
+# cdn.playwright.dev: no e2e tests there). The last line the script prints names what is missing and what a later shell
+# must set (PATH, MENTAT_TEST_DATABASE_URL).
+# Verified on 15 Dec 2026: Codex Cloud (65 s), a Claude cloud session (61 s), a node:24 container as root (53 s).
 set -euo pipefail
 export MENTAT_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres
 export CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0 # pnpm and corepack ask nothing on a machine without a terminal
