@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { draftKeys } from './draft-keys';
 import { EXERCISE_REQUEST_MESSAGE, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RephraseChoice, type SendTutorMessageRequest, type StartTutorRequest, type StopTutorRequest } from '@mentat/contract';
@@ -444,7 +444,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // An outcome stands where its exercise was given: what the Tutor and the learner write after it goes below it, at the end and in view.
   // An exercise still to answer is the thing to do, so it closes the log.
   const exercisePlace = exercise && !exerciseBlocking ? exercise.administeredSeq ?? Infinity : Infinity;
-  const logOf = (shownItems: typeof items) => <div className="tutor-log" aria-live="polite" aria-relevant="additions text">
+  const logOf = (shownItems: typeof items) => <ArtifactsReadOnly.Provider value={away !== null}><div className="tutor-log" aria-live="polite" aria-relevant="additions text">
     {shownItems.map(({ seq, entry, resumption, section }) => section ? <h3 key={`section:${seq}`} id={`tutor-section-${sessionId ?? ''}-${seq}`} tabIndex={-1} className="tutor-section-heading" data-testid="tutor-section-heading">{nodeTitle(section.nodeId)}</h3> : resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
       {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}
       {entry.author === 'tutor'
@@ -457,15 +457,18 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" className="small" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}
       {entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && !away && <RephraseControl entryId={entry.entryId} latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}
     </div>)}
-  </div>;
-  const exerciseBlock = <>
+  </div></ArtifactsReadOnly.Provider>;
+  // The block moves above the log's end when the first entry after the outcome arrives (often the Tutor's return turn): the key lets React
+  // move it among the scroller's children instead of remounting it, which would close what the learner opened in it (reference answer,
+  // contestation being written).
+  const exerciseBlock = <Fragment key="exercise-block">
     {earlier.length > 0 && <section className="tutor-earlier" data-testid="exercise-history" aria-label="Esiti precedenti">
       <button type="button" className="ghost small" data-testid="tutor-earlier-outcomes-toggle" aria-expanded={showEarlier} onClick={() => setShowEarlier(!showEarlier)}><Icon name="chevronRight" />Esiti precedenti ({earlier.length})</button>
       {showEarlier && earlier.map((entry) => <ExercisePanel key={entry.exerciseId} exercise={entry} client={client} />)}
     </section>}
     {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} focusOnOpen={exerciseBlocking || workedOn === exercise.exerciseId}
       providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />}
-  </>;
+  </Fragment>;
   const itemsAfter = items.filter((item) => item.seq > exercisePlace);
   // The provider sentence is small print, said once a file is chosen: two lines, the rest behind «Mostra tutto» only when it does not fit.
   const note = useRef<HTMLParagraphElement>(null);
@@ -501,10 +504,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         {items.length === 0 && olderCursor === undefined && !responding && provisionals.length === 0 && !exercise && !away && <EmptyState icon="chat" title="Nessun messaggio ancora">
           <p>Scrivi al Tutor cosa vuoi capire o da dove vuoi partire: ti segue su questo nodo e propone le prove quando sei pronto.</p>
         </EmptyState>}
-        <ArtifactsReadOnly.Provider value={away !== null}>
-          {logOf(itemsAfter.length > 0 ? items.filter((item) => item.seq <= exercisePlace) : items)}
-          {itemsAfter.length > 0 && <>{exerciseBlock}{logOf(itemsAfter)}</>}
-        </ArtifactsReadOnly.Provider>
+        {logOf(itemsAfter.length > 0 ? items.filter((item) => item.seq <= exercisePlace) : items)}
+        {itemsAfter.length > 0 && exerciseBlock}
+        {itemsAfter.length > 0 && logOf(itemsAfter)}
         {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
           <summary data-testid={`tutor-reads-${read.turnId}`}>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
           <ul>{read.sources.map((source, index) => <li key={`${index}:${source}`}>{readSourceLabel(source)}</li>)}</ul>
