@@ -239,6 +239,7 @@ pnpm test:e2e
 
 - `pnpm test` usa Vitest, con due progetti (`vitest.config.ts`): `unit` (funzioni pure e test dei pacchetti, in `packages/**` e `apps/**`, senza build del web) e `integration` (`tests/*.test.ts`: percorso API/CLI attraverso HTTP reale, Postgres reale e worker pg-boss reale). `pnpm test --project unit` o `--project integration` ne esegue uno solo; `--shard=<i>/<n>` ne esegue una parte.
   CI (`.github/workflows/ci.yml`) esegue a ogni push tre gruppi di job in parallelo: `checks` (typecheck, lint, `pnpm sql:check` sul Postgres del job, progetto `unit`), `integration` in tre shard ed `e2e` in due (`pnpm test:e2e --shard=<i>/<n>`). Alcuni test di integrazione guidano Chromium: va installato anche per `pnpm test`.
+  Se un job `e2e` fallisce, CI carica `test-results/` (le tracce Playwright delle spec fallite) come artefatto `e2e-test-results-<shard>-attempt-<n>`, conservato 7 giorni: `pnpm exec playwright show-trace <file>/trace.zip`.
   Un `expect.poll` senza `timeout` aspetta fino a 60 s: i fatti attesi sono lavori del worker.
 - `pnpm test:e2e` esegue ogni file `tests/e2e/*.spec.ts` in sequenza con un harness isolato (database, app, worker e codice bootstrap dedicati), così ciascun flusso browser è autosufficiente. Installare Chromium prima del primo avvio con `pnpm exec playwright install chromium` (CI usa `--with-deps`).
   Per diagnosticare una o più spec senza eseguire la suite intera: `pnpm test:e2e tests/e2e/B12-erasure-live.spec.ts` (si possono passare più percorsi o nomi di file).
