@@ -53,6 +53,16 @@ function strictTool(tool: unknown): { readonly tool: unknown; readonly strict: b
   return { tool: { ...outer, parameters: toStrictToolSchema(outer.parameters), strict: true }, strict: true };
 }
 
+/**
+ * Anthropic refuses a forced tool choice (`any`, `tool`) while extended thinking is on, and pi-ai puts `thinking` in the request whenever
+ * it is (budget or adaptive, also for the models whose catalog forces adaptive thinking). Such a request lets the model choose (`auto`):
+ * the call stays mandatory, as the verification and every role refuse an answer without it.
+ */
+function anthropicThinkingOn(payload: Record<string, unknown>): boolean {
+  const thinking = record(payload.thinking);
+  return thinking !== undefined && thinking.type !== 'disabled';
+}
+
 export function applyModelVerificationPayloadPolicy(
   payload: unknown,
   api: ProviderApi,
@@ -63,8 +73,9 @@ export function applyModelVerificationPayloadPolicy(
     return { payload, capabilities: { strictTools: false, parallelToolCallsDisabled: false } };
   }
   if (api === 'anthropic-messages') {
+    const type = anthropicThinkingOn(source) ? 'auto' : 'any';
     return {
-      payload: { ...source, tool_choice: { type: 'any', disable_parallel_tool_use: true } },
+      payload: { ...source, tool_choice: { type, disable_parallel_tool_use: true } },
       capabilities: { strictTools: false, parallelToolCallsDisabled: true },
     };
   }
