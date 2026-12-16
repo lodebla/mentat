@@ -177,7 +177,7 @@ test('a node test-out gives real trials without a learning session, and offers Â
     await expect(testOut.getByRole('list', { name: 'Prove del test-out' })).toContainText('Richiamare una sottoquery â€” livello richiesto 2: da riprendere');
     await expect(testOut.getByTestId('exercise-result')).toContainText('LEFT JOIN');
     await expect(testOut.getByText(/^Completa il nome della join/)).toBeVisible();
-    await expect(page.getByRole('dialog').getByTestId('exercise-result')).toHaveCount(1);
+    await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByTestId('exercise-result')).toHaveCount(1);
   }
   const snapshot = await client.getProject(projectId);
   expect(snapshot.focus.sessions).toHaveLength(sessionsBefore);
