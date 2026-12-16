@@ -48,9 +48,21 @@ async function checkComposer(field: Locator) {
   expect.soft(await height()).toBe(single);
 }
 
+async function checkLevels(names: Locator) {
+  await expect(names.first()).toBeVisible();
+  for (const name of await names.all()) {
+    expect.soft(await name.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
+    })).toBe(1);
+  }
+}
+
 test('study controls stay legible through a question and a pending reply', async ({ page }) => {
   const chat = await openStudy(page, provider, { email: 'layout@example.test', topic: 'HTML',
     onPreparation: () => checkComposer(page.getByTestId('preparation-message')),
+    onTelemetry: () => checkLevels(page.locator('.telemetry-level-name')),
   });
   await expect.poll(async () => page.evaluate(async () => {
     const [project] = await (await fetch('/api/projects')).json() as { projectId: string }[];
@@ -82,4 +94,8 @@ test('study controls stay legible through a question and a pending reply', async
     const field = chat.getByTestId('tutor-message');
     expect.soft(await field.evaluate((area) => area.clientWidth)).toBeGreaterThanOrEqual(160);
   }
+  pending.resolve();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/telemetry');
+  await checkLevels(page.locator('.telemetry-level-name'));
 });
