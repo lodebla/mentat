@@ -80,12 +80,10 @@ test('the personal reading names quantities, denominators and states in words an
     for (const selector of ['.reading-presentation label', '.comparison-period']) {
       const pair = reading.locator(selector);
       await expect(pair).toHaveCount(2);
-      const [first, second] = await pair.evaluateAll((elements) => elements.map((element) => {
-        const { top, height } = element.getBoundingClientRect();
-        return { top, height };
-      }));
-      expect.soft(second!.top).toBe(first!.top);
-      expect.soft(second!.height).toBe(first!.height);
+      const first = (await pair.first().boundingBox())!;
+      const second = (await pair.last().boundingBox())!;
+      expect.soft(second.y).toBe(first.y);
+      expect.soft(second.height).toBe(first.height);
     }
     for (const label of await reading.locator('.comparison-period label').all()) {
       expect.soft(await label.evaluate((element) => {
