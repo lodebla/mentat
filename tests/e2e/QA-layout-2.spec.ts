@@ -118,6 +118,11 @@ test('study controls stay legible through a question and a pending reply', async
   await page.goto('/');
   await page.getByTestId('nav-toggle').click();
   await checkTargets(page.getByTestId('nav-close'));
+  expect(await page.getByTestId('sidebar-home').evaluate((link) => {
+    const range = document.createRange();
+    range.selectNodeContents(link.lastChild!);
+    return range.getClientRects().length;
+  })).toBe(1);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/telemetry');
   await checkLevels(page.locator('.telemetry-level-name'));
