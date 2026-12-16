@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { tabTo } from '../../packages/testing/src/browser';
 
 test('project navigation keeps the workspace, skips the skeleton and synchronizes the map and list', async ({ page }) => {

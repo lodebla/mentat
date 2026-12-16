@@ -1,4 +1,5 @@
-import { expect, test, type Locator } from '@playwright/test';
+import type { Locator } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { explainAnswer, openStudy, startProvider, type StudyProvider } from './support/fixtb-study';
 
 let provider: StudyProvider;
