@@ -190,7 +190,9 @@ export function installLayoutAuditChecker(bindingName: string): void {
       const wrapped = lines > 1 || (pseudo !== '' && short && overflowsWith(element, { 'white-space': 'nowrap' }));
       if (!wrapped) continue;
       const brokenWord = overflowsWith(element, { 'overflow-wrap': 'normal', 'word-break': 'normal' });
-      if (!short && !brokenWord) continue;
+      // A long label whose longest token (a commit hash, a path, a URL) is longer than 24 characters has to break somewhere on a phone.
+      const unbreakable = Math.max(...label.split(' ').map((token) => token.length)) > 24;
+      if (!short && (!brokenWord || unbreakable)) continue;
       out.push(finding('wrapped-control', element, label, [element.getBoundingClientRect()], { lines: Math.max(lines, 2), brokenWord, pseudoText: pseudo || undefined }));
     }
   }

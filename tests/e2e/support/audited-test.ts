@@ -12,6 +12,7 @@ import { auditContextOptions, auditViewport, outputRoot } from './layout-audit-o
 
 const BINDING = '__mentatLayoutAuditReport';
 const SCREENSHOT_MARGIN = 24;
+const SCREENSHOT_MIN = { width: 320, height: 160 };
 
 const outputDirectory = outputRoot ? join(outputRoot, auditViewport?.label ?? 'default') : null;
 if (outputDirectory) mkdirSync(join(outputDirectory, 'shots'), { recursive: true });
@@ -58,10 +59,14 @@ async function record(page: Page, finding: LayoutAuditFinding, owner: Owner, dir
   const name = `${finding.rule}-${basename(owner.file, '.spec.ts')}-${randomUUID().slice(0, 8)}.png`;
   let screenshot: string | null = join('shots', name);
   try {
-    const left = Math.min(...finding.highlights.map((rect) => rect.x)) - SCREENSHOT_MARGIN;
-    const top = Math.min(...finding.highlights.map((rect) => rect.y)) - SCREENSHOT_MARGIN;
-    const right = Math.max(...finding.highlights.map((rect) => rect.x + rect.width)) + SCREENSHOT_MARGIN;
-    const bottom = Math.max(...finding.highlights.map((rect) => rect.y + rect.height)) + SCREENSHOT_MARGIN;
+    // The element plus a margin, at least SCREENSHOT_MIN wide and tall so a tiny element is shown with its surroundings.
+    const boxLeft = Math.min(...finding.highlights.map((rect) => rect.x));
+    const boxTop = Math.min(...finding.highlights.map((rect) => rect.y));
+    const boxRight = Math.max(...finding.highlights.map((rect) => rect.x + rect.width));
+    const boxBottom = Math.max(...finding.highlights.map((rect) => rect.y + rect.height));
+    const padX = Math.max(SCREENSHOT_MARGIN, (SCREENSHOT_MIN.width - (boxRight - boxLeft)) / 2);
+    const padY = Math.max(SCREENSHOT_MARGIN, (SCREENSHOT_MIN.height - (boxBottom - boxTop)) / 2);
+    const [left, top, right, bottom] = [boxLeft - padX, boxTop - padY, boxRight + padX, boxBottom + padY];
     const { width, height } = finding.viewport;
     const inView = right > 0 && bottom > 0 && left < width && top < height;
     // Out of the viewport: a full-page shot in document coordinates (right for pages that scroll the document).
