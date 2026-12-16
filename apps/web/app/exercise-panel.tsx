@@ -214,7 +214,6 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
     {exercise.phase === 'awaiting_answer' && prompt.rest && <div className="exercise-prompt"><TutorMarkdown text={prompt.rest} /></div>}
     {exercise.phase === 'evaluated' && exercise.arrivedWhileAway && <p className="exercise-meta"><Icon name="clock" />Esito arrivato mentre eri altrove.</p>}
     <p role="status" className="visually-hidden" data-testid="exercise-announcement">{exercise.phase === 'evaluating' ? 'Valutazione in corso.' : exercise.phase === 'evaluated' ? 'Esito pronto.' : ''}</p>
-    {exercise.difficultyNotice === 'band_unavailable' && <p className="exercise-meta"><Icon name="info" />Fascia richiesta non disponibile: viene usata quella idonea più vicina.</p>}
     {exercise.phase === 'awaiting_answer' && <>
       <p className="exercise-meta"><span className="badge"><Icon name="clock" />Circa {item.estimatedDurationSeconds} secondi</span> <span>Durante la prova il Tutor non fornisce aiuti.</span></p>
       {item.instruction && <p className="exercise-instruction">{item.instruction}</p>}

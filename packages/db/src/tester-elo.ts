@@ -14,7 +14,7 @@ export type TesterEloCalibrationOutcome = { kind: 'ok'; view: TesterEloCalibrati
 interface AdministrationRow {
   id: string; target_id: string; target_revision: string; item: { itemId: string; version: number; level: EloLevel }; shown_at: Date;
   elo_prediction: EloPrediction; elo_update: EloUpdateResult | null; evidence_id: string | null; outcome: string | null;
-  evaluation_status: string; reviewer_version: string | null;
+  evaluation_status: string; reviewer_version: string | null; pretest: boolean;
 }
 
 export type SnapshotOutcome<T> = { kind: 'ok'; value: T } | { kind: 'forbidden' } | { kind: 'not_found' };
@@ -46,7 +46,8 @@ export async function inTesterSnapshot<T>(pool: Pool, accountId: string, project
  */
 async function explainedAdministrations(client: PoolClient, projectId: string, order: 'shown' | 'none'): Promise<{ raw: AdministrationRow[]; rows: EloAdministrationRow[] }> {
   const administrations = await client.query<AdministrationRow>(
-    `SELECT a.id, a.target_id, a.target_revision, a.item, a.shown_at, a.elo_prediction, a.elo_update, a.evaluation_status, e.id AS evidence_id, e.outcome, e.reviewer_version
+    `SELECT a.id, a.target_id, a.target_revision, a.item, a.shown_at, a.elo_prediction, a.elo_update, a.evaluation_status, e.id AS evidence_id, e.outcome, e.reviewer_version,
+       EXISTS (SELECT 1 FROM assessment_runs r WHERE r.id = a.assessment_run_id AND r.kind = 'pretest') AS pretest
      FROM exercise_administrations a LEFT JOIN exercise_evidences e ON e.exercise_id = a.id
      WHERE a.project_id = $1 AND a.elo_prediction IS NOT NULL
      ${order === 'shown'
@@ -103,7 +104,8 @@ export async function readTesterElo(pool: Pool, accountId: string, projectId: st
       policyVersion: ELO_POLICY_VERSION, scoreMappingVersion: ELO_SCORE_MAPPING_VERSION,
       parameters: { prior: ELO_PRIOR, scale: ELO_SCALE, learnerK: ELO_LEARNER_K, itemK: ELO_ITEM_K },
       itemDifficultyCalibrated: false, poorlyObservedBelow: DEFAULT_MIN_CALIBRATION_SAMPLE,
-      targets, administrations: rows,
+      // A pretest answer never updates Elo (`feedsLearning`): its row is not awaiting an outcome but left out, and says why.
+      targets, administrations: rows.map((row, index) => raw[index]!.pretest && row.state === 'pending' ? { ...row, state: 'skipped' as const, reason: 'pretest' } : row),
     };
   });
   return outcome.kind === 'ok' ? { kind: 'ok', view: outcome.value } : outcome;

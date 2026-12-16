@@ -390,7 +390,7 @@ Nessuna risposta ordinaria (snapshot, SSE, vista dell'esercizio) lo porta.
 La lettura non salva nulla: ricompone i fatti già scritti.
 Per ogni target e livello dell'approvata dà rating, osservazioni e stato (`initial_estimate` senza osservazioni, `poorly_observed` sotto 10, `observed`): il prior 1000 non è padronanza.
 Per ogni somministrazione dà `originalPrediction` (quella salvata con l'esercizio prima della risposta, mai ricalcolata), `predictionUsedForUpdate` (distinta, solo se lo stato era cambiato), voto didattico, punteggio Elo, rating prima e dopo e delta con segno.
-`skipped` espone il motivo; una somministrazione inclusa in un ricalcolo (E16) è `recalculated` con motivo e `recalculationId`, l'aggiornamento originale resta in `original` e non nasce alcuna riga nuova.
+`skipped` espone il motivo; una somministrazione del pretest non aggiorna Elo (`feedsLearning`) e resta `skipped` con motivo `pretest`, mai `pending`; una somministrazione inclusa in un ricalcolo (E16) è `recalculated` con motivo e `recalculationId`, l'aggiornamento originale resta in `original` e non nasce alcuna riga nuova.
 Con `K_item = 0` l'item non si aggiorna: la difficoltà di fascia è una stima iniziale non calibrata (`itemDifficulty`).
 La composizione è una funzione pura dell'engine (`explainEloAdministration`); il pannello è `tester-elo.tsx` nella vista tester.
 Limite E16: la cancellazione mirata non ricostruisce Elo dalle somministrazioni rimaste.

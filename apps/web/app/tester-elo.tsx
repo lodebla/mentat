@@ -7,7 +7,7 @@ import type { MentatClient } from '@mentat/sdk';
 const statusText: Record<TesterEloTarget['status'], string> = { initial_estimate: 'stima iniziale (prior)', poorly_observed: 'scarsamente osservata', observed: 'osservata' };
 const stateText: Record<TesterEloAdministration['state'], string> = { pending: 'in attesa dell’esito', applied: 'applicato', skipped: 'non applicato', recalculated: 'ricalcolato' };
 const reasonText: Record<string, string> = {
-  evidence_excluded: 'prova esclusa dalle stime', contested: 'voto contestato', invalidated: 'prova invalidata', duplicate: 'prova già applicata', technical_failure: 'guasto tecnico',
+  evidence_excluded: 'prova esclusa dalle stime', pretest: 'prova del pretest, che non aggiorna l’Elo', contested: 'voto contestato', invalidated: 'prova invalidata', duplicate: 'prova già applicata', technical_failure: 'guasto tecnico',
   empty: 'risposta vuota', off_topic: 'fuori tema', after_clarification: 'dopo un chiarimento', revision_mismatch: 'revisione del target cambiata', prediction_mismatch: 'previsione non corrispondente',
 };
 /** Rounding is presentation only: the API carries the exact values. */

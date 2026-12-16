@@ -12,7 +12,8 @@ import { Icon } from './icons';
 type Pretest = NonNullable<ProjectSnapshot['pretest']>;
 type Offer = NonNullable<Pretest['explainAgain']>;
 
-const classificationLabels: Record<Pretest['classifications'][string], string> = {
+/** The pretest classification of a target or node in words, wherever the learner reads it. */
+export const classificationLabels: Record<Pretest['classifications'][string], string> = {
   verified_l2: 'verificato a livello 2',
   presumed_known: 'presunto noto',
   needs_check: 'da controllare',

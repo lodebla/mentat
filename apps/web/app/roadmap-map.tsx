@@ -12,7 +12,7 @@ import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state
 import { ExercisePreparationStatus } from './exercise-preparation-status';
 import { StudyPractice } from './study-practice';
 import { AttachmentsView } from './attachments-view';
-import { PretestPanel, TestOutPanel } from './assessment-panels';
+import { classificationLabels, PretestPanel, TestOutPanel } from './assessment-panels';
 import { ReturnPlanPrompt, useReturnPlanGate } from './return-plan';
 import { ConceptCodeRefs } from './concept-code-refs';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
@@ -92,7 +92,7 @@ type PrerequisiteReadiness = ProjectSnapshot['focus']['availability'][number]['p
 /** What the node detail says of one prerequisite: its targets, what was done on them, and what the pretest found. */
 export function prerequisiteReadiness(prerequisite: PrerequisiteReadiness): string {
   return `${prerequisite.targetCount} obiettivi totali; ${prerequisite.attemptedTargetCount} distinti affrontati; ${prerequisite.learnedTargetCount} appresi; soglia richiesta: ${prerequisite.requiredLearnedTargetCount}.`
-    + (prerequisite.pretestClassification ? ` Pretest: ${prerequisite.pretestClassification}.` : '');
+    + (prerequisite.pretestClassification ? ` Pretest: ${classificationLabels[prerequisite.pretestClassification]}.` : '');
 }
 
 /** The tone of each availability: the same colour on the node's dot, in the node list and in the legend. */
@@ -103,7 +103,7 @@ export const AVAILABILITY_TONE: Record<NodeState['availability'], Tone> = {
 const stateTone = (value: string): Tone | undefined => value === 'consolidata' ? 'success' : value === 'da riconfermare' || value === 'da ripassare' ? 'warning' : undefined;
 
 const clampZoom = (value: number) => Math.min(1.6, Math.max(0.4, Math.round(value * 100) / 100));
-/** Below this scale the node titles are too small to read: «Adatta» stops here, the learner's own zoom may go further out. */
+/** Below this scale the node titles are too small to read: the map opens no smaller than this; «Adatta» and the learner's own zoom may go further out. */
 const READABLE_ZOOM = 0.7;
 
 export function Graph({ proposal, selected, onSelect, states, compact, changes, outcomes }: { proposal: Proposal; selected: string; onSelect: (id: string) => void; states: Record<string, NodeState>; compact?: boolean; changes?: Record<string, string>; outcomes?: Record<string, number> }) {
@@ -114,17 +114,26 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
   const width = Math.max(300, ...graph.nodes.map((node) => node.row * 230 + 220));
   const height = Math.max(220, ...graph.nodes.map((node) => node.level * 240 + 220));
   // The full map opens at the scale that fits the graph in its area, never above 1 and never below the scale at which the titles
-  // still read (a taller or wider graph is then panned, centred on the selected node); the learner's own zoom replaces it.
+  // still read (a taller or wider graph is then panned, centred on the selected node). «Adatta» fits the whole graph, down to the
+  // smallest zoom; the learner's own zoom replaces both.
   // The reduced map beside the conversation keeps its size and stays centred on the node in study.
-  const [fit, setFit] = useState(1);
-  const [zoom, setZoom] = useState<number | null>(null);
-  const scale = compact ? 1 : zoom ?? fit;
+  const [fit, setFit] = useState({ opening: 1, whole: 1 });
+  const [zoom, setZoom] = useState<number | 'fit' | null>(null);
+  const scale = compact ? 1 : zoom === 'fit' ? fit.whole : zoom ?? fit.opening;
+  const fitted = zoom === 'fit' || (zoom === null && fit.opening === fit.whole);
   const scaleNow = useRef(scale);
   scaleNow.current = scale;
   useLayoutEffect(() => {
     const element = viewport.current;
     if (!element || compact) return;
-    const measure = () => { if (element.clientWidth > 0 && element.clientHeight > 0) setFit(clampZoom(Math.max(READABLE_ZOOM, Math.min(1, element.clientWidth / width, element.clientHeight / height)))); };
+    const measure = () => {
+      if (element.clientWidth <= 0 || element.clientHeight <= 0) return;
+      const ratio = Math.min(1, element.clientWidth / width, element.clientHeight / height);
+      // Rounded down: a scale rounded up would leave the graph a few pixels larger than its area.
+      const whole = Math.max(0.4, Math.floor(ratio * 100) / 100);
+      const opening = Math.max(READABLE_ZOOM, whole);
+      setFit((current) => current.whole === whole && current.opening === opening ? current : { opening, whole });
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -160,7 +169,7 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
       {!compact && <label className="roadmap-hidden-toggle"><input type="checkbox" className="switch" data-testid="roadmap-show-hidden-edges" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} /> Mostra archi nascosti</label>}
       {!compact && <div className="roadmap-zoom" role="group" aria-label="Zoom della mappa">
         <button type="button" className="icon-button" data-testid="roadmap-zoom-out" aria-label="Riduci la mappa" disabled={scale <= 0.4} onClick={() => zoomBy(1 / 1.25)}>−</button>
-        <button type="button" className="small" data-testid="roadmap-zoom-fit" aria-pressed={zoom === null} onClick={() => setZoom(null)}>Adatta</button>
+        <button type="button" className="small" data-testid="roadmap-zoom-fit" aria-pressed={fitted} onClick={() => setZoom('fit')}>Adatta</button>
         <button type="button" className="icon-button" data-testid="roadmap-zoom-in" aria-label="Ingrandisci la mappa" disabled={scale >= 1.6} onClick={() => zoomBy(1.25)}><Icon name="plus" /></button>
         <output className="roadmap-zoom-value" aria-label="Scala della mappa">{Math.round(scale * 100)}%</output>
       </div>}
@@ -174,7 +183,7 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
         if (offset) { event.preventDefault(); event.currentTarget.scrollBy(offset[0], offset[1]); }
         else if (!compact && (event.key === '+' || event.key === '=')) { event.preventDefault(); zoomBy(1.25); }
         else if (!compact && event.key === '-') { event.preventDefault(); zoomBy(1 / 1.25); }
-        else if (!compact && event.key === '0') { event.preventDefault(); setZoom(null); }
+        else if (!compact && event.key === '0') { event.preventDefault(); setZoom('fit'); }
       }}
       onPointerDown={(event) => {
         if (!compact && event.pointerType === 'touch') {
