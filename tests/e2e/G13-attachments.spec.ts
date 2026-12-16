@@ -72,8 +72,7 @@ async function openStudy(page: Page) {
   await review.getByRole('button', { name: 'Approva roadmap' }).click();
   await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
-  await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
+  await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
   // R13: «Studia questo nodo» opens the study view at once.
   return page.getByRole('region', { name: 'Conversazione di studio' });
 }

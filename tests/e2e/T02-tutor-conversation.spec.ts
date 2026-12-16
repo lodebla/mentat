@@ -78,7 +78,7 @@ test('the study conversation accepts keyboard shortcuts and survives reopening',
     const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
     // R13: «Studia questo nodo» opens the study view, which starts the Tutor.
     const starting = page.waitForResponse((response) => response.url().endsWith('/commands/start_tutor'));
-    await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(dialog.getByTestId('study-active-node')).toHaveText('Nodo attivo: Alfa');
     await expect(dialog.getByText(/Sessione/)).toHaveCount(0);
     const started = await starting;

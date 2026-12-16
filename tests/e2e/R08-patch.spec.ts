@@ -78,14 +78,14 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
     await expect(card.getByText('senza evidenze ereditate', { exact: false })).toBeVisible();
     await expect(card.getByText('Archivia il nodo Vecchio nodo.', { exact: true })).toBeVisible();
     await expect(card.getByText('Avviso:', { exact: false })).toBeVisible();
-    // R10: the main card now offers the single «Conferma»; the full-screen map never does.
+    // R10: the main card now offers the single «Conferma»; the map never does.
     await expect(card.getByRole('button', { name: 'Conferma', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Mappa', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Mappa della roadmap' }).getByText('Sottoquery', { exact: false }).first()).toBeVisible();
-    await expect(page.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Conferma', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Mappa della roadmap' }).getByRole('button', { name: 'Conferma', exact: true })).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Mappa della roadmap' }).getByRole('button', { name: /Join SQL.*nodo modificato/ })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Mappa della roadmap' }).getByRole('button', { name: /Vecchio nodo.*nodo archiviato/ })).toBeVisible();
-    await page.getByRole('button', { name: 'Indietro', exact: true }).click();
+    await page.goBack();
     await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
     await card.getByLabel('Chiedi una modifica').fill('Mostra più esempi e crea un ciclo');
     await card.getByLabel('Chiedi una modifica').focus();

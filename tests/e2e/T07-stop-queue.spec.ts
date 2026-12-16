@@ -73,8 +73,7 @@ test('stops from the keyboard, preserves read text and queues shortcuts even whi
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
-    await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     // R13: «Studia questo nodo» opens the study view at once.
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     const composer = chat.getByLabel('Messaggio al Tutor');
