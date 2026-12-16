@@ -149,6 +149,7 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   await expectReminderNotice(edit);
   await expect(edit).toBeFocused();
   await expect(edit).toHaveValue('apro il computer al mattino');
+  expect.soft(await edit.evaluate((input) => input.scrollWidth - input.clientWidth)).toBeLessThanOrEqual(1);
   await edit.fill('finisco di cenare');
   await edit.press('Enter');
   await expect.poll(view).toMatchObject({ prompt: false, decision: 'saved', returnPlan: { text: 'finisco di cenare' } });
