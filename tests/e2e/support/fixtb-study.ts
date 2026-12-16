@@ -53,7 +53,7 @@ export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadm
 }
 
 /** Signs the first learner up, configures the roles, accepts every disclosure and opens the conversation of a fresh study session. */
-export async function openStudy(page: Page, provider: StudyProvider, options: { email: string; topic: string; generator?: boolean; bootstrapCode?: string }): Promise<Locator> {
+export async function openStudy(page: Page, provider: StudyProvider, options: { email: string; topic: string; generator?: boolean; bootstrapCode?: string; onPreparation?: () => Promise<void> }): Promise<Locator> {
   const code = options.bootstrapCode ?? process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
   if (!code) throw new Error('Bootstrap token unavailable');
   await page.goto('/bootstrap');
@@ -84,6 +84,7 @@ export async function openStudy(page: Page, provider: StudyProvider, options: { 
   await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
   await page.getByTestId('create-project').click();
   const editor = page.getByRole('region', { name: `Competenze per ${options.topic}` });
+  await options.onPreparation?.();
   await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
   const input = editor.getByLabel('Competenza 1');
   provider.performanceId.current = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');

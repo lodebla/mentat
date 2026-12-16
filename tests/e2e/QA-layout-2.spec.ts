@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { explainAnswer, openStudy, startProvider, type StudyProvider } from './support/fixtb-study';
 
 let provider: StudyProvider;
@@ -23,9 +23,35 @@ test.afterAll(async () => {
   await provider.close();
 });
 
+async function checkComposer(field: Locator) {
+  const row = field.locator('..');
+  for (const text of ['', 'Una riga']) {
+    await field.fill(text);
+    const offsets = await row.evaluate((element) => {
+      const area = element.querySelector('textarea')!;
+      const style = getComputedStyle(area);
+      const line = area.getBoundingClientRect().top + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2;
+      return [...element.querySelectorAll('button, .tutor-attach-button')].map((control) => {
+        const rect = control.getBoundingClientRect();
+        return Math.abs(rect.top + rect.height / 2 - line);
+      });
+    });
+    expect.soft(Math.max(...offsets)).toBeLessThanOrEqual(3);
+  }
+  const height = () => field.evaluate((area) => area.clientHeight);
+  const single = await height();
+  await field.fill('Uno\nDue\nTre');
+  expect.soft(await height()).toBeGreaterThan(single);
+  await field.fill('Riga\n'.repeat(20));
+  expect.soft(await field.evaluate((area) => area.scrollHeight)).toBeGreaterThan(await height());
+  await field.fill('');
+  expect.soft(await height()).toBe(single);
+}
 
 test('study controls stay legible through a question and a pending reply', async ({ page }) => {
-  const chat = await openStudy(page, provider, { email: 'layout@example.test', topic: 'HTML' });
+  const chat = await openStudy(page, provider, { email: 'layout@example.test', topic: 'HTML',
+    onPreparation: () => checkComposer(page.getByTestId('preparation-message')),
+  });
   await expect.poll(async () => page.evaluate(async () => {
     const [project] = await (await fetch('/api/projects')).json() as { projectId: string }[];
     const snapshot = await (await fetch('/api/projects/' + project!.projectId)).json() as { conversation?: { entries: { text: string }[] } };
@@ -46,4 +72,5 @@ test('study controls stay legible through a question and a pending reply', async
     return { min, max };
   });
   expect.soft(widths.min).toBeCloseTo(widths.max, 0);
+  await checkComposer(chat.getByTestId('tutor-message'));
 });
