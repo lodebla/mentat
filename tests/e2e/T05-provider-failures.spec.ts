@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { reloadConversation } from '../../packages/testing/src/browser';
 
 test('keeps a dimmed interrupted answer, retries below it, then offers an idempotent retry', async ({ page }) => {

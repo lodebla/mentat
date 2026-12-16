@@ -2,7 +2,7 @@
 // a replacement being prepared and ready), and retries a replacement that could not be made. Setup derived from the E05/E12 flow.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 let reviewerHolds = false;

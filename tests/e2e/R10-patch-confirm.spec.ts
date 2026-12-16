@@ -1,7 +1,7 @@
 // R10: the learner confirms the whole patch once from the main card; the removed node moves to «Archiviati».
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject } from '../../packages/testing/src/browser';
 
 let performanceId = '';

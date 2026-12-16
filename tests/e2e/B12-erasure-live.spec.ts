@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openTab } from '../../packages/testing/src/browser';
 
 test('an open dashboard removes a session erased by the operator', async ({ page }) => {

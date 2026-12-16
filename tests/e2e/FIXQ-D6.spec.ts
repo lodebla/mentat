@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openTab } from '../../packages/testing/src/browser';
 
 test('an exhausted roadmap generation explains the failure and recovery', async ({ page }) => {

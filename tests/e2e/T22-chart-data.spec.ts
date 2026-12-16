@@ -9,7 +9,7 @@ import { createServer as createHttpsServer, type Server as HttpsServer } from 'n
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject } from '../../packages/testing/src/browser';
 import type { StaticArtifact } from '../../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';

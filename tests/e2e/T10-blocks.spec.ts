@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { reloadConversation } from '../../packages/testing/src/browser';
 
 test('navigates a steps block from the keyboard, keeps the reached step after reload, and reads a comparison on a narrow screen', async ({ page }, testInfo) => {

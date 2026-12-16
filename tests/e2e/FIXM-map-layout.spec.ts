@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openTab } from '../../packages/testing/src/browser';
 
 test('the study view gives the sheet to the conversation, opens the reduced map beside it, centres the active node and opens a full-page detail on the phone', async ({ page }) => {

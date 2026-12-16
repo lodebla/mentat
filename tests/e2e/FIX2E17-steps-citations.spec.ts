@@ -1,7 +1,7 @@
 // FIX2E17: a visual inside a step of a steps block carries the verified lines of the copy it cites, as the visuals of a result do (FIXT13).
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';

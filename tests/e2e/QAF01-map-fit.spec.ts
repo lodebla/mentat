@@ -1,7 +1,8 @@
 // QA F-01: on a desktop window «Adatta» left the first node of a four-level roadmap partly above the edge of the map.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test, type Locator } from '@playwright/test';
+import type { Locator } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 test('«Adatta» brings every node of the roadmap whole inside the map area', async ({ page }) => {
   let performanceId = '';

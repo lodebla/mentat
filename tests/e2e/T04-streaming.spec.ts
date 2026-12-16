@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 // Each provider gate is released by an observable browser state, never a timing delay.
 test('announces state changes and complete messages, never provisional words', async ({ page }) => {

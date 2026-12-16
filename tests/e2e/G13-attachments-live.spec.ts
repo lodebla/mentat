@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test, type Cookie, type Page } from '@playwright/test';
+import type { Cookie, Page } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject } from '../../packages/testing/src/browser';
 
 let performanceId = '';

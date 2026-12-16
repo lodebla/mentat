@@ -1,6 +1,7 @@
 // T17: the conversation log is paginated by cursor, and an open question offers «Rispondi», which cites it above the composer.
 // Each step waits for the server fact first (the API snapshot) and then looks at the page.
-import { expect, test, type Cookie } from '@playwright/test';
+import type { Cookie } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openStudy, startProvider, type ProviderAnswer, type StudyProvider } from './support/fixtb-study';

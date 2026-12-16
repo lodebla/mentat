@@ -2,7 +2,8 @@
 // lets the learner choose, locks the choice and shows the result, without opening another trial or producing evidence.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { expect, test, type Locator } from '@playwright/test';
+import type { Locator } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject } from '../../packages/testing/src/browser';
 import { probeDraft, probeVerdict } from '../../packages/testing/src/exercises';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';

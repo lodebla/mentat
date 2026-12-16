@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { createDatabase } from '../../packages/db/src/index';
 import { openTab, reloadConversation } from '../../packages/testing/src/browser';

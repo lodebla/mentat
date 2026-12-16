@@ -2,7 +2,8 @@
 // shared node change. Each step first waits for the server fact (snapshot), then checks the node the views show.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { administeredExerciseId, probeDraft, probeVerdict } from '../../packages/testing/src/exercises';

@@ -1,6 +1,7 @@
 // FIXTB: browser regressions of the interactive chart review (T08 findings 5 and 6): a change not yet saved when the chart
 // goes away is saved anyway, and two tabs end on the same values when one tab's save is still in flight while the other saves.
-import { expect, test, type Cookie, type Locator, type Page, type Route } from '@playwright/test';
+import type { Cookie, Locator, Page, Route } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject } from '../../packages/testing/src/browser';
 import { artifactAnswer, countStreamFacts, factCount, openStudy, startProvider, type StudyProvider } from './support/fixtb-study';
 

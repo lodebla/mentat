@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 test('voluntary access explains the reservation in text and map views', async ({ page }) => {
   let performanceId = '';

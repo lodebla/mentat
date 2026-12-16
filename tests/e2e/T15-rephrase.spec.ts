@@ -1,7 +1,8 @@
 // T15: ↻ «Riformula» on the real messages of the conversation: keyboard, earlier messages, phone, artifact loading, exercises.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 

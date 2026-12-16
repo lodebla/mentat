@@ -1,5 +1,5 @@
 // Moved out of E12-acceptance.spec.ts unchanged: each spec file gets its own server and the instance can be bootstrapped only once.
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { administered } from './support/e12-administered';
 
 test('phone: at 390×844 there is no horizontal scroll and the difficulty buttons are stacked at full width', async ({ page }) => {

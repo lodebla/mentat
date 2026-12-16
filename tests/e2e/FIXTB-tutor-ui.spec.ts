@@ -1,6 +1,7 @@
 // FIXTB: browser regressions of the Tutor review (tutor-B findings 8, 9, 10): concurrent failed sends keep every message,
 // quick step navigation is not moved back by the echo of an older step, and steps/compare blocks carry the «checked» note.
-import { expect, test, type Cookie, type Route } from '@playwright/test';
+import type { Cookie, Route } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { artifactAnswer, countStreamFacts, explainAnswer, factCount, openStudy, startProvider, type StudyProvider } from './support/fixtb-study';
 

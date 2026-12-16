@@ -1,5 +1,5 @@
 // R14: «Archivia» from the project list, with one informed confirmation; the project leaves the active views and stays readable in the archive area.
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 test('archives a project with one informed confirmation and keeps it readable among the archived projects', async ({ page }) => {
   const code = process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;

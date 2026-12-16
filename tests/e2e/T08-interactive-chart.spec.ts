@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { reloadConversation } from '../../packages/testing/src/browser';
 
 test('moves a slider and a menu with the keyboard, recomputes the chart in the browser without calling the model, and restores the values after a reload', async ({ page }, testInfo) => {

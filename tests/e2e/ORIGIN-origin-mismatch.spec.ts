@@ -1,5 +1,5 @@
 import { createServer, request as httpRequest } from 'node:http';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 // ORIGIN: a proxy like nginx with `proxy_set_header Host $host`, which drops the port: the server computes its own origin without it,
 // and the browser's is refused. The login and bootstrap pages say so before any attempt; served directly, they say nothing.

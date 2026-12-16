@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 test('keeps chat active while checking and mounts the artifact in its original message under real CSP', async ({ page }, testInfo) => {
   let performanceId = '';

@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test';
+import { layoutAuditUse } from './tests/e2e/support/layout-audit-options';
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -12,5 +13,7 @@ export default defineConfig({
   use: {
     baseURL: process.env.MENTAT_BASE_URL,
     trace: 'retain-on-failure',
+    // Empty unless MENTAT_LAYOUT_AUDIT is set (docs/development.md, «Audit del layout»).
+    ...layoutAuditUse,
   },
 });
