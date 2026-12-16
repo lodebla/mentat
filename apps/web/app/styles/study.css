@@ -395,13 +395,18 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 .tutor-reply-to { display: flex; align-items: center; gap: 0.5rem; margin: 0; padding: 0.35rem 0.4rem 0.35rem 0.7rem; border-radius: var(--r-inner); background: var(--warning-soft); font-size: 0.84rem; }
 .tutor-reply-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tutor-composer-box { display: grid; gap: 0.4rem; width: 100%; padding: 0.4rem 0.4rem 0.4rem 0.5rem; border: 1px solid var(--border-strong); border-radius: var(--r-card); background: var(--input, var(--surface)); box-shadow: var(--shadow-raised); transition: border-color 140ms ease-out, box-shadow 140ms ease-out; }
-.tutor-composer-row { display: flex; align-items: flex-end; gap: 0.4rem; min-width: 0; }
+.tutor-composer-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.4rem; min-width: 0; }
 .tutor-composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-/* Two lines at rest; grows with the text (field-sizing) up to about eight lines, then scrolls. */
-.tutor-composer-box textarea { flex: 1; min-width: 0; min-height: calc(2lh + 0.9rem); max-height: calc(8lh + 0.9rem); padding: 0.45rem 0; border: 0; background: transparent; box-shadow: none; resize: none; field-sizing: content; }
+/* One line at rest; grows with the text (field-sizing) up to about eight lines, then scrolls. */
+.tutor-composer-box textarea { flex: 1 1 11rem; min-width: 0; min-height: 40px; max-height: calc(7lh + 40px); padding: max(0px, 20px - 0.5lh) 0; border: 0; background: transparent; box-shadow: none; resize: none; field-sizing: content; }
 .tutor-composer-box textarea:focus, .tutor-composer-box textarea:focus-visible { outline: none; box-shadow: none; }
 .tutor-composer-actions { display: flex; align-items: center; gap: 0.35rem; }
 .tutor-composer-actions > button { min-height: 40px; }
+/* Give the input its own line when the controls would crowd the draft. */
+@media (max-width: 36rem) {
+  .tutor-composer-box textarea { order: -2; flex: 1 0 100%; }
+  .tutor-composer-actions { margin-inline-start: auto; flex-wrap: wrap; }
+}
 .tutor-composer-meta { display: flex; align-items: baseline; gap: 1rem; min-width: 0; }
 .tutor-composer-hint { flex: 1; min-width: 0; max-width: none; margin: 0; font-size: 0.74rem; color: var(--muted); text-align: end; }
 .tutor-composer-count { font-size: 0.76rem; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -524,7 +529,7 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 .exercise-contested { color: var(--fg); font-size: 0.88rem; }
 .exercise-contest { justify-self: start; color: var(--muted); }
 .exercise-contest-form { display: grid; gap: 0.5rem; }
-.exercise-contest-form label { display: grid; gap: 0.35rem; }
+.exercise-contest-form label { justify-self: stretch; display: grid; gap: 0.35rem; }
 .exercise-error { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.7rem 0.9rem; border-radius: var(--r-inner); background: var(--danger-soft); color: var(--fg-strong); }
 .exercise-error > .icon { color: var(--danger); }
 .exercise-error > p { flex: 1 1 14rem; margin: 0; }
@@ -689,7 +694,8 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
    study screens and the theme icons get a finger-sized target. */
 @media (pointer: coarse) {
   .tutor-composer-hint, .exercise-hint { display: none; }
-  :is(.roadmap-zoom, .study-check-action, .open-question) > button, .theme-switch > .icon-button { min-height: 44px; min-width: 44px; }
+  :is(.roadmap-zoom, .study-check-action, .open-question) > button, .theme-switch > .icon-button,
+  .icon-button.nav-close, .tutor-composer-row :is(.tutor-attach-button, .tutor-exercise-button, .tutor-composer-actions > button) { min-height: 44px; min-width: 44px; }
 }
 /* No hover on a touch screen: «Riformula» shows under every answer, instead of an empty row that reacts to a tap. */
 @media (hover: none) {

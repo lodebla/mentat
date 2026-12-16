@@ -1,5 +1,6 @@
 'use client';
 
+import { useComposer } from './use-composer';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { draftKeys } from './draft-keys';
@@ -13,7 +14,7 @@ import { CodeCitations } from './code-citations';
 import { RephraseControl, RephrasedFrom } from './rephrase-control';
 import { providerRecipients } from './attachments-view';
 import { EmptyState } from './ui';
-import { TutorMarkdown } from './tutor-markdown';
+import { InlineMarkdown, TutorMarkdown } from './tutor-markdown';
 import { Icon } from './icons';
 import { PreparationLog } from './preparation-conversation';
 
@@ -140,7 +141,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const [loadingOlder, setLoadingOlder] = useState(false);
   // The open question the next message answers, cited above the composer.
   const [replyTo, setReplyTo] = useState<{ entryId: string; text: string } | null>(null);
-  const composer = useRef<HTMLTextAreaElement>(null);
+  const composer = useComposer(text);
   const scroller = useRef<HTMLDivElement>(null);
   // Whether the learner is at the end of the log: only then does new content scroll it.
   const atEnd = useRef(true);
@@ -449,7 +450,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}
       {entry.author === 'tutor'
         ? <div className="tutor-text"><strong>Tutor:</strong> <TutorMarkdown text={entry.text} /></div>
-        : <p className="tutor-text"><strong>Tu:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>}
+        : <p className="tutor-text"><strong>Tu:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.replyToEntryId && everyEntry.find((question) => question.entryId === entry.replyToEntryId)?.options?.includes(entry.text)
+          ? <InlineMarkdown text={entry.text} /> : entry.text}</span></p>}
       {entry.interrupted && <p className="tutor-note" data-tone="danger">risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}
       {entry.delivery === 'queued' && <p className="tutor-note">{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}
       {entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}
@@ -519,7 +521,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           : provisional.state === 'revising'
           ? <p key={provisional.turnId} role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta riformulando…</p>
           : provisional.text ? <div key={provisional.turnId} className="tutor-provisional" aria-hidden="true"><strong>Tutor:</strong> <TutorMarkdown text={provisional.text} /></div> : null)}
-        {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && latest.options && <div className="tutor-options" aria-label="Opzioni di risposta">{latest.options.map((option, index) => <button key={option} type="button" data-testid={`tutor-option-${latest.entryId}-${index}`} onClick={() => void send(option, latest.entryId)}>{option}</button>)}</div>}
+        {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && latest.options && <div className="tutor-options" aria-label="Opzioni di risposta">{latest.options.map((option, index) => <button key={option} type="button" data-testid={`tutor-option-${latest.entryId}-${index}`} onClick={() => void send(option, latest.entryId)}><span><InlineMarkdown text={option} /></span></button>)}</div>}
         {responding && <p role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta rispondendo…</p>}
         {itemsAfter.length === 0 && exerciseBlock}
         {cards && !exercise && <div className="tutor-cards">{cards}</div>}
@@ -533,7 +535,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           <div className="tutor-composer-box">
             {files.length > 0 && <ul className="tutor-files" aria-label="File da inviare">{files.map((file, index) => <li key={`${index}:${file.name}`}><Icon name="link" />{file.name}</li>)}</ul>}
             <div className="tutor-composer-row">
-              <textarea ref={composer} id={composerId} data-testid="tutor-message" rows={2} placeholder={away ? undefined : 'Scrivi al Tutor…'} aria-describedby={`${composerId}-hint`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
+              <textarea ref={composer} id={composerId} data-testid="tutor-message" rows={1} placeholder={away ? undefined : 'Scrivi al Tutor…'} aria-describedby={`${composerId}-hint`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
               {/* The real file input stays in the DOM (visually hidden, still focusable); its label is the visible icon button. */}
               <div className="tutor-attach">
                 <input ref={fileInput} id={fileInputId} className="visually-hidden" data-testid="tutor-attachments" type="file" multiple onChange={(event) => setFiles([...(event.target.files ?? [])])} />
