@@ -1,5 +1,6 @@
 'use client';
 
+import { useComposer } from './use-composer';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { draftKeys } from './draft-keys';
@@ -140,7 +141,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const [loadingOlder, setLoadingOlder] = useState(false);
   // The open question the next message answers, cited above the composer.
   const [replyTo, setReplyTo] = useState<{ entryId: string; text: string } | null>(null);
-  const composer = useRef<HTMLTextAreaElement>(null);
+  const composer = useComposer(text);
   const scroller = useRef<HTMLDivElement>(null);
   // Whether the learner is at the end of the log: only then does new content scroll it.
   const atEnd = useRef(true);
@@ -533,7 +534,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           <div className="tutor-composer-box">
             {files.length > 0 && <ul className="tutor-files" aria-label="File da inviare">{files.map((file, index) => <li key={`${index}:${file.name}`}><Icon name="link" />{file.name}</li>)}</ul>}
             <div className="tutor-composer-row">
-              <textarea ref={composer} id={composerId} data-testid="tutor-message" rows={2} placeholder={away ? undefined : 'Scrivi al Tutor…'} aria-describedby={`${composerId}-hint`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
+              <textarea ref={composer} id={composerId} data-testid="tutor-message" rows={1} placeholder={away ? undefined : 'Scrivi al Tutor…'} aria-describedby={`${composerId}-hint`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
               {/* The real file input stays in the DOM (visually hidden, still focusable); its label is the visible icon button. */}
               <div className="tutor-attach">
                 <input ref={fileInput} id={fileInputId} className="visually-hidden" data-testid="tutor-attachments" type="file" multiple onChange={(event) => setFiles([...(event.target.files ?? [])])} />

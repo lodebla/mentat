@@ -397,8 +397,8 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 .tutor-composer-box { display: grid; gap: 0.4rem; width: 100%; padding: 0.4rem 0.4rem 0.4rem 0.5rem; border: 1px solid var(--border-strong); border-radius: var(--r-card); background: var(--input, var(--surface)); box-shadow: var(--shadow-raised); transition: border-color 140ms ease-out, box-shadow 140ms ease-out; }
 .tutor-composer-row { display: flex; align-items: flex-end; gap: 0.4rem; min-width: 0; }
 .tutor-composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-/* Two lines at rest; grows with the text (field-sizing) up to about eight lines, then scrolls. */
-.tutor-composer-box textarea { flex: 1; min-width: 0; min-height: calc(2lh + 0.9rem); max-height: calc(8lh + 0.9rem); padding: 0.45rem 0; border: 0; background: transparent; box-shadow: none; resize: none; field-sizing: content; }
+/* One line at rest; grows with the text (field-sizing) up to about eight lines, then scrolls. */
+.tutor-composer-box textarea { flex: 1; min-width: 0; min-height: 40px; max-height: calc(7lh + 40px); padding: max(0px, 20px - 0.5lh) 0; border: 0; background: transparent; box-shadow: none; resize: none; field-sizing: content; }
 .tutor-composer-box textarea:focus, .tutor-composer-box textarea:focus-visible { outline: none; box-shadow: none; }
 .tutor-composer-actions { display: flex; align-items: center; gap: 0.35rem; }
 .tutor-composer-actions > button { min-height: 40px; }
