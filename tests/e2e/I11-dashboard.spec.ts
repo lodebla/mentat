@@ -141,15 +141,15 @@ test('the learner reads Esperienza, Reviewer, Affidabilità and the waits of a p
     await expect(page.getByTestId('dashboard-costs')).toContainText('Totale noto: nessun importo noto.');
     await expect(page.getByTestId('dashboard-costs')).toContainText('Costi parziali: contano solo le ultime 1000 chiamate di ogni progetto; il totale completo è nei costi del progetto.');
     await unresolved.getByRole('link', { name: 'vai al nodo' }).click();
-    const detail = page.getByRole('dialog');
-    await expect(detail.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
+    const detail = page.getByRole('region', { name: /^Dettaglio del nodo / });
+    await expect(detail.getByRole('heading', { name: 'Join' })).toBeVisible();
     await expect(detail).toContainText('Join');
     await expect(detail).toContainText('Riconoscere le join');
     // An archived project is read only: no invitation to retry.
     await page.route(dashboardUrl, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...fixture, projects: [{ projectId, topic: 'SQL dashboard', archived: true }] }) }));
     await page.reload();
     // The reload keeps the node's detail open (it has its address); Back returns to the project page.
-    await expect(detail.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
+    await expect(detail.getByRole('heading', { name: 'Join' })).toBeVisible();
     await page.goBack();
     // «vai al nodo» moved the view to «Roadmap» (#project-<id>): the dashboard is back in «Progressi».
     await openTab(page, 'Progressi');

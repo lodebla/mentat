@@ -116,7 +116,7 @@ async function startTrial(page: Page) {
   const before = (await trials()).length;
   await verifyTarget(page).click();
   await expect.poll(async () => (await trials()).length).toBe(before + 1);
-  const panel = page.getByRole('dialog').getByTestId('exercise-panel');
+  const panel = page.getByRole('region', { name: /^Dettaglio del nodo / }).getByTestId('exercise-panel');
   await expect(panel).toHaveAttribute('data-exercise-id', (await openTrials())[0]!.exerciseId);
   return panel;
 }

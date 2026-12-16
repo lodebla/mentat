@@ -192,7 +192,7 @@ test('«Studia questo nodo» opens a study session past a suspended review, and 
   const detail = page.getByRole('dialog', { name: 'Vista della roadmap' });
   const study = async (node: RegExp) => {
     await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: node }).click();
-    await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
   };
 
   await study(/^Sottoquery: /);

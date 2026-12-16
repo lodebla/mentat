@@ -114,6 +114,17 @@ Come un `session_switched` che la lascia, `session_ended` conta come sospensione
 Il fatto `session_ended` porta la scheda di chiusura (target affrontati; «appreso» solo se appreso su un esercizio di questa sessione, e «valutazione in corso» prevale; domande aperte, prossima review), senza punteggi né evidenze; la UI la mostra dal flusso («Sessione su <tema> in pausa»).
 Chiudere scheda o app non invia nulla.
 
+## Navigazione della Roadmap
+
+La scheda Roadmap del progetto mostra il grafo sopra l’elenco degli argomenti.
+La selezione apre una sola riga e aggiorna l’indirizzo `#project-<id>:nodo/<id>`.
+Se si cambia riga, la nuova selezione sostituisce la precedente nella cronologia.
+Il vecchio indirizzo `:mappa` apre la stessa scheda.
+Il passaggio del puntatore e il focus sulle righe centrano il nodo senza cambiare selezione o scala.
+Il pulsante Mappa e la mini mappa dello studio aprono rispettivamente il nodo in studio e quello indicato.
+La scheda resta montata sotto lo studio, così il ritorno può riusare l’elenco e lo zoom.
+Se il progetto si apre direttamente su `:studio`, la dashboard attende lo snapshot prima di mostrare la conversazione o, per un progetto ancora da preparare, la preparazione.
+
 ## I quattro ingressi Roadmap
 
 «Parti da qui» (proposta del pretest), «Studia questo nodo», «Prosegui comunque» (nodo `locked`, `access: 'learner_request'`) e la destinazione scelta dopo «Prossimo nodo» passano tutti da `chooseNode` della dashboard e quindi da un solo `activate_session`, con la regola della chat descritta sotto (ONECHAT): la chat di studio attiva si sposta sul nodo; senza chat di studio attiva si riprende la chat sospesa del nodo, mai duplicata; finestra «Non lo so», retry e annunci restano quelli del cambio nodo.
