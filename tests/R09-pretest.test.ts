@@ -353,6 +353,28 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     await client.stopPretest(projectId, { commandId: newCommandId() });
   }, 180_000);
 
+  // QA F-03: a pretest answer never updates Elo (`feedsLearning`), so the tester view must say it was left out, not that its outcome is awaited.
+  it('shows the graded pretest answers in the tester Elo as not applied because they belong to the pretest, never as awaiting their outcome', async () => {
+    const projectId = await approvedProject('Pretest ed Elo', chain);
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const first = await openQuestion(projectId, 'pretest');
+    expect((await answer(projectId, first, true)).evidence?.outcome).toBe('pass');
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
+    const second = await openQuestion(projectId, 'pretest', [first.exerciseId]);
+    expect((await answer(projectId, second, false)).evidence?.outcome).toBe('fail');
+    const self = (await client.listAccounts()).find((account) => account.email === 'r09p@example.test')!;
+    await client.updateAccount(self.accountId, { testerViewEnabled: true });
+    await client.setTesterView({ active: true });
+    try {
+      const view = await client.getTesterElo(projectId);
+      const rows = [first, second].map(({ exerciseId }) => view.administrations.find((row) => row.exerciseId === exerciseId));
+      expect(rows).toMatchObject([{ grade: 'pass', state: 'skipped', reason: 'pretest' }, { grade: 'fail', state: 'skipped', reason: 'pretest' }]);
+    } finally {
+      await client.setTesterView({ active: false });
+    }
+  }, 180_000);
+
   it('a prerequisite not passed stops the climb: its descendants are never asked and the run concludes', async () => {
     const projectId = await approvedProject('Pretest bloccato', chain);
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');

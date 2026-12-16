@@ -88,6 +88,13 @@ export function archivedTargetStatement(proposal: Pick<Proposal, 'targets' | 'ar
     ?? proposal.targets.find((target) => target.id === targetId)?.statement ?? targetId;
 }
 
+type PrerequisiteReadiness = ProjectSnapshot['focus']['availability'][number]['prerequisites'][number];
+/** What the node detail says of one prerequisite: its targets, what was done on them, and what the pretest found. */
+export function prerequisiteReadiness(prerequisite: PrerequisiteReadiness): string {
+  return `${prerequisite.targetCount} obiettivi totali; ${prerequisite.attemptedTargetCount} distinti affrontati; ${prerequisite.learnedTargetCount} appresi; soglia richiesta: ${prerequisite.requiredLearnedTargetCount}.`
+    + (prerequisite.pretestClassification ? ` Pretest: ${prerequisite.pretestClassification}.` : '');
+}
+
 /** The tone of each availability: the same colour on the node's dot, in the node list and in the legend. */
 export const AVAILABILITY_TONE: Record<NodeState['availability'], Tone> = {
   disponibile: 'success', 'con riserva': 'warning', 'più avanti': 'neutral',
@@ -779,7 +786,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
                 const prerequisite = snapshot.focus.availability.find((item) => item.conceptId === node.id)?.prerequisites.find((item) => item.conceptId === id);
                 return <li key={id}><div className="row-main"><span className="row-title">{displayed.concepts.find((item) => item.id === id)?.title ?? id}</span>{prerequisite && <>
                   <progress max={Math.max(1, prerequisite.requiredLearnedTargetCount)} value={Math.min(prerequisite.learnedTargetCount, prerequisite.requiredLearnedTargetCount)} aria-hidden="true" />
-                  <p className="row-meta">{prerequisite.targetCount} obiettivi totali; {prerequisite.attemptedTargetCount} distinti affrontati; {prerequisite.learnedTargetCount} appresi; soglia richiesta: {prerequisite.requiredLearnedTargetCount}.{prerequisite.pretestClassification && ` Pretest: ${prerequisite.pretestClassification}.`}</p>
+                  <p className="row-meta">{prerequisiteReadiness(prerequisite)}</p>
                 </>}</div></li>;
               })}</ul> : <p className="muted">Nessun prerequisito.</p>}
             </section>

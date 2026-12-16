@@ -1,0 +1,99 @@
+// QA F-01: on a desktop window «Adatta» left the first node of a four-level roadmap partly above the edge of the map.
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { expect, test, type Locator } from '@playwright/test';
+
+test('«Adatta» brings every node of the roadmap whole inside the map area', async ({ page }) => {
+  let performanceId = '';
+  const concepts = [
+    { id: 'a', title: 'Alfa', estimatedMinutes: 30, prerequisiteIds: [] },
+    { id: 'b', title: 'Beta', estimatedMinutes: 30, prerequisiteIds: ['a'] },
+    { id: 'c', title: 'Gamma', estimatedMinutes: 30, prerequisiteIds: ['b'] },
+    { id: 'd', title: 'Delta', estimatedMinutes: 30, prerequisiteIds: ['c'] },
+  ];
+  const provider = createServer((_request, response) => {
+    const proposal = { version: '1', concepts, targets: concepts.map((concept) => ({ id: `${concept.id}1`, conceptId: concept.id, revision: '1', statement: `${concept.title} 1`, requiredLevel: 2 })), performances: [{ id: performanceId, description: 'Risultato', conceptIds: ['d'] }] };
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write(`data: ${JSON.stringify({ id: 'proposal', object: 'chat.completion.chunk', created: 1, model: 'browser-model', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'propose_roadmap', arguments: JSON.stringify(proposal) } }] }, finish_reason: null }] })}\n\n`);
+    response.write('data: {"id":"proposal","object":"chat.completion.chunk","created":1,"model":"browser-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+    response.end('data: [DONE]\n\n');
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  try {
+    const address = provider.address();
+    if (!address || typeof address === 'string') throw new Error('Provider unavailable');
+    const code = process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
+    if (!code) throw new Error('Bootstrap token unavailable');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/bootstrap');
+    await page.getByLabel('Codice monouso').fill(code);
+    await page.getByLabel('Email').fill('admin-qaf01@example.test');
+    await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1990');
+    await page.getByLabel('Password (almeno 12 caratteri)').fill('an-admin-qaf01-password');
+    await page.getByTestId('bootstrap-submit').click();
+    await page.waitForURL('/');
+    await page.getByTestId('telemetry-choice-submit').click();
+    await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
+    const setup = await page.evaluate(async (endpoint) => {
+      const credentialResponse = await fetch('/api/admin/credentials', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'provider_endpoint', provider: 'openai-compatible', value: endpoint }) });
+      const credential = await credentialResponse.json() as { credentialId: string };
+      const model = await fetch('/api/models/configurations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'roadmap_generator', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'browser-model', endpointCredentialId: credential.credentialId, apiKeyCredentialId: null, parameters: {} }) });
+      return [credentialResponse.status, model.status];
+    }, `http://127.0.0.1:${address.port}/v1`);
+    expect(setup).toEqual([200, 201]);
+    await page.getByLabel('Argomento').fill('Catena');
+    await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
+    await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
+    await page.getByTestId('create-project').click();
+    const editor = page.getByRole('region', { name: 'Competenze per Catena' });
+    await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
+    const input = editor.getByLabel('Competenza 1');
+    performanceId = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
+    await input.fill('Risultato');
+    await editor.getByRole('button', { name: 'Conferma competenze' }).click();
+    const review = page.getByRole('region', { name: 'Roadmap per Catena' });
+    await review.getByRole('button', { name: 'Crea la roadmap' }).click();
+    await expect(review.getByRole('strong').filter({ hasText: 'Delta' })).toBeVisible();
+    await review.getByRole('button', { name: 'Approva roadmap' }).click();
+    await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
+    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await page.getByRole('button', { name: 'Mappa', exact: true }).click();
+    const map = page.getByRole('region', { name: 'Mappa della roadmap' });
+    const area = map.getByTestId('roadmap-map-viewport');
+    const fit = map.getByTestId('roadmap-zoom-fit');
+
+    /** Every node's box against the visible box of the map area (its client box, inside border and scrollbars). */
+    const outside = async () => {
+      const inner = await area.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return { top: box.top + element.clientTop, left: box.left + element.clientLeft, bottom: box.top + element.clientTop + element.clientHeight, right: box.left + element.clientLeft + element.clientWidth };
+      });
+      const cut: string[] = [];
+      for (const concept of concepts) {
+        const node: Locator = map.getByTestId(`roadmap-map-node-${concept.id}`);
+        const box = (await node.boundingBox())!;
+        if (box.y < inner.top - 0.5 || box.x < inner.left - 0.5 || box.y + box.height > inner.bottom + 0.5 || box.x + box.width > inner.right + 0.5) cut.push(`${concept.title} ${JSON.stringify(box)} in ${JSON.stringify(inner)}`);
+      }
+      return cut;
+    };
+
+    // As in the report: a node low in the chain selected and left, then «Adatta»; and again after zooming in.
+    await map.getByTestId('roadmap-map-node-d').click();
+    await expect(page.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
+    await page.getByRole('button', { name: 'Indietro', exact: true }).click();
+    await expect(area).toBeVisible();
+    await fit.click();
+    await expect(fit).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(outside).toEqual([]);
+    await map.getByTestId('roadmap-zoom-in').click();
+    await expect(fit).toHaveAttribute('aria-pressed', 'false');
+    await fit.click();
+    await expect(fit).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(outside).toEqual([]);
+  } finally {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    provider.close(() => resolve());
+    await promise;
+  }
+});

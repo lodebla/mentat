@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { recommendedNextNodes } from '@mentat/engine';
-import { archivedTargetStatement, describeMapState, nodeState, type NodeState } from './roadmap-map';
+import { archivedTargetStatement, describeMapState, nodeState, prerequisiteReadiness, type NodeState } from './roadmap-map';
 
 describe('accessible roadmap state', () => {
   it('keeps history, availability, current facts and recommendation distinct', () => {
@@ -47,5 +47,17 @@ describe('archived node targets', () => {
   it('reads a removed target from the archive and a transferred one (split, merge) from the active structure', () => {
     expect(archivedTargetStatement(proposal, 'x1')).toBe('Ricordare il vecchio');
     expect(archivedTargetStatement(proposal, 'j1')).toBe('Spiegare una join');
+  });
+});
+
+// QA F-04: the node detail is ordinary view; the pretest's classification reaches the learner in words, never as its code.
+describe('prerequisite readiness in the node detail', () => {
+  const prerequisite = { conceptId: 'joins', targetCount: 2, attemptedTargetCount: 1, learnedTargetCount: 0, requiredLearnedTargetCount: 2 };
+  it('names every pretest classification in words, a different one each, and none when the pretest said nothing', () => {
+    const codes = ['verified_l2', 'presumed_known', 'needs_check', 'unassessed'] as const;
+    const texts = codes.map((pretestClassification) => prerequisiteReadiness({ ...prerequisite, pretestClassification }));
+    for (const [index, text] of texts.entries()) expect(text).not.toMatch(new RegExp(`${codes[index]}|_`));
+    expect(new Set(texts).size).toBe(codes.length);
+    expect(prerequisiteReadiness({ ...prerequisite, pretestClassification: null })).not.toMatch(/pretest/i);
   });
 });
