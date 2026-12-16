@@ -59,10 +59,25 @@ async function checkLevels(names: Locator) {
   }
 }
 
+test.use({ hasTouch: true });
+
+async function checkTargets(controls: Locator) {
+  await expect(controls.first()).toBeVisible();
+  for (const control of await controls.all()) {
+    const rect = (await control.boundingBox())!;
+    expect.soft(Math.min(rect.width, rect.height)).toBeGreaterThanOrEqual(44);
+  }
+}
+
 test('study controls stay legible through a question and a pending reply', async ({ page }) => {
   const chat = await openStudy(page, provider, { email: 'layout@example.test', topic: 'HTML',
     onPreparation: () => checkComposer(page.getByTestId('preparation-message')),
     onTelemetry: () => checkLevels(page.locator('.telemetry-level-name')),
+    onMap: async () => {
+      await page.getByRole('button', { name: 'Apri mappa', exact: true }).click();
+      await checkTargets(page.locator('.roadmap-zoom button:visible'));
+      await page.keyboard.press('Escape');
+    },
   });
   await expect.poll(async () => page.evaluate(async () => {
     const [project] = await (await fetch('/api/projects')).json() as { projectId: string }[];
@@ -98,7 +113,11 @@ test('study controls stay legible through a question and a pending reply', async
     const field = chat.getByTestId('tutor-message');
     expect.soft(await field.evaluate((area) => area.clientWidth)).toBeGreaterThanOrEqual(160);
   }
+  await checkTargets(chat.locator('.tutor-attach-button, .tutor-exercise-button'));
   pending.resolve();
+  await page.goto('/');
+  await page.getByTestId('nav-toggle').click();
+  await checkTargets(page.getByTestId('nav-close'));
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/telemetry');
   await checkLevels(page.locator('.telemetry-level-name'));

@@ -53,7 +53,7 @@ export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadm
 }
 
 /** Signs the first learner up, configures the roles, accepts every disclosure and opens the conversation of a fresh study session. */
-export async function openStudy(page: Page, provider: StudyProvider, options: { email: string; topic: string; generator?: boolean; bootstrapCode?: string; onTelemetry?: () => Promise<void>; onPreparation?: () => Promise<void> }): Promise<Locator> {
+export async function openStudy(page: Page, provider: StudyProvider, options: { email: string; topic: string; generator?: boolean; bootstrapCode?: string; onMap?: () => Promise<void>; onTelemetry?: () => Promise<void>; onPreparation?: () => Promise<void> }): Promise<Locator> {
   const code = options.bootstrapCode ?? process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
   if (!code) throw new Error('Bootstrap token unavailable');
   await page.goto('/bootstrap');
@@ -96,6 +96,7 @@ export async function openStudy(page: Page, provider: StudyProvider, options: { 
   await expect(review.getByRole('strong').filter({ hasText: 'Alfa' })).toBeVisible();
   await review.getByRole('button', { name: 'Approva roadmap' }).click();
   await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
+  await options.onMap?.();
   await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
   const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
   const activation = page.waitForResponse((response) => response.url().endsWith('/commands/activate_session'));
