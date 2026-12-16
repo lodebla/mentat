@@ -268,8 +268,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     return () => { mounted = false; };
   }, [client]);
 
+  // Before the layout effect below that reads the view from the hash.
+  useLayoutEffect(() => { restoreWorkspaceHash(); }, []);
+
   useEffect(() => {
-    restoreWorkspaceHash();
     const readNodeRequest = () => {
       const match = /^#nodo\/([^/]+)\/(.+)$/.exec(window.location.hash);
       if (!match) return;
