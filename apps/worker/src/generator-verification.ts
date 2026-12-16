@@ -7,7 +7,7 @@ import { ArtifactControlUnavailableError, validateStaticArtifactInChild } from '
 import { argumentsOf, summarySchema, summarySystemPrompt, summaryTool } from './context-summaries';
 import { ARTIFACTS_PROMPT, decisionSchema, decisionTool, draftMatchesRequest, draftTool, DRAFT_PROMPT, DECISION_PROMPT, finalMatchesDraft, renderFixedArtifacts } from './exercise-preparation';
 import { checkRoadmapProposal, proposalTool, ROADMAP_COMMON_PROMPT, ROADMAP_PROPOSAL_PROMPT, roadmapRequestInput } from './roadmap-generation';
-import { artifactOutput, artifactRequestInput, artifactSystemPrompt, ARTIFACT_TOOL } from './static-artifacts';
+import { artifactOutput, artifactRequestInput, artifactSystemPrompt, artifactTool } from './static-artifacts';
 
 /*
  * The scenarios of the generators and of the continuity summary (T24): author-written requests sent with the product's own tool and
@@ -111,12 +111,12 @@ function decision(draft: ExerciseItem): ScenarioStep {
 
 function artifact(type: 'diagram' | 'interactive_chart', goal: string, summaryRequired: boolean): ScenarioStep {
   return {
-    request: { tool: ARTIFACT_TOOL, systemPrompt: artifactSystemPrompt(type), input: artifactRequestInput({ type, goal, citations: [], previousFailure: null }) },
+    request: { tool: artifactTool(type), systemPrompt: artifactSystemPrompt(type), input: artifactRequestInput({ type, goal, citations: [], previousFailure: null }) },
     check: async (message) => {
       let output;
       try { output = artifactOutput(message, type); } catch { return { failure: 'La risposta non è un artefatto del tipo richiesto.' }; }
       // The scenario has no project and no internet data: references and downloads are never part of it.
-      if (output.codeRefs?.length || output.dataSource) return { failure: 'Lo scenario chiede dati in linea, senza riferimenti al codice né dataSource.' };
+      if (output.codeRefs?.length || (output.type !== 'diagram' && output.dataSource)) return { failure: 'Lo scenario chiede dati in linea, senza riferimenti al codice né dataSource.' };
       if (summaryRequired && !output.semanticSummary.trim()) return { failure: 'La semanticSummary è vuota.' };
       // An unavailable check process is not the model's failure: it propagates and stops the verification.
       try { await validateStaticArtifactInChild(output.source, type); } catch (error) {
@@ -155,6 +155,8 @@ const SCENARIOS: Readonly<Record<string, () => ScenarioStep>> = {
   pele_diagram: () => artifact('diagram', 'Un diagramma di flusso che mostri il primario che invia le scritture a una replica.', false),
   slider_chart_fixed_domain: () => artifact('interactive_chart', 'Un grafico a linee con uno slider del carico da 1 a 5 che mostri come il ritardo di replica cresce col carico, con dati in linea e dominio fisso degli assi.', false),
   semantic_summary: () => artifact('diagram', 'Un diagramma degli stati di una replica (allineata, in ritardo, ferma) con una semanticSummary che dica a un lettore di schermo tutto ciò che il diagramma mostra.', true),
+  // QA of 2026-12-16: a diagram whose goal is about data. A model that answers it with a chart fails, as it fails in the product.
+  diagram_for_data_goal: () => artifact('diagram', 'Un diagramma che mostri che, su 100 intervalli di confidenza al 95% calcolati da campioni diversi, circa 95 contengono la vera media.', false),
   continuity_streaming: continuityStreaming,
 };
 

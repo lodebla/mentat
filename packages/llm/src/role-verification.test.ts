@@ -224,12 +224,12 @@ describe('role verification suites', () => {
   it('verifies the generators and the continuity summary by scenario suites (T24)', () => {
     expect(scenarioIds('roadmap_generator')).toEqual(['small_roadmap']);
     expect(scenarioIds('exercise_generator')).toEqual(['target_pool']);
-    expect(scenarioIds('artifact_generator')).toEqual(['pele_diagram', 'slider_chart_fixed_domain', 'semantic_summary']);
+    expect(scenarioIds('artifact_generator')).toEqual(['pele_diagram', 'slider_chart_fixed_domain', 'semantic_summary', 'diagram_for_data_goal']);
     expect(scenarioIds('continuity_summary')).toEqual(['continuity_streaming']);
     // Three evaluable runs and at most three unevaluable ones per scenario; an exercise run is a draft and a decision.
     expect(declaredVerificationConsumption('roadmap_generator')).toEqual({ scenarios: 1, runsPerScenario: 3, maxInvocations: 6 });
     expect(declaredVerificationConsumption('exercise_generator')).toEqual({ scenarios: 1, runsPerScenario: 3, maxInvocations: 12 });
-    expect(declaredVerificationConsumption('artifact_generator')).toEqual({ scenarios: 3, runsPerScenario: 3, maxInvocations: 18 });
+    expect(declaredVerificationConsumption('artifact_generator')).toEqual({ scenarios: 4, runsPerScenario: 3, maxInvocations: 24 });
   });
 
   it('holds every suite role to disabled SDK retries, and the continuity summary only to streaming, retries and UTF-8 (T24)', () => {

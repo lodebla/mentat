@@ -8,7 +8,7 @@ import { summaryTool } from '../../apps/worker/src/context-summaries';
 import { decisionTool, draftTool } from '../../apps/worker/src/exercise-preparation';
 import { refreshRepositoryReferencesTool } from '../../apps/worker/src/repository-roadmap-refresh';
 import { proposalTool } from '../../apps/worker/src/roadmap-generation';
-import { ARTIFACT_TOOL } from '../../apps/worker/src/static-artifacts';
+import { artifactTool } from '../../apps/worker/src/static-artifacts';
 
 /**
  * T25: the files of what each role's model reads (prompts, tool names, descriptions and schemas, correction messages), as listed in
@@ -42,7 +42,7 @@ export const PROMPT_TOOLS: Readonly<Record<keyof typeof PROMPT_SOURCES, readonly
   solver: [SOLVER_FEEDBACK_TOOL],
   exercise_generator: [draftTool, decisionTool, ...REPOSITORY_TUTOR_TOOLS],
   roadmap_generator: [proposalTool, RoadmapPatchOutputSchema, refreshRepositoryReferencesTool, ...REPOSITORY_TUTOR_TOOLS],
-  artifact_generator: [ARTIFACT_TOOL],
+  artifact_generator: [artifactTool('diagram'), artifactTool('chart'), artifactTool('interactive_chart')],
   continuity_summary: [summaryTool],
   reviewer: [REVIEWER_VERDICT_TOOL],
   tutor_rules: [],

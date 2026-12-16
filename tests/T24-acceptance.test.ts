@@ -1,7 +1,7 @@
 // T24: acceptance via API pubbliche e CLI con Postgres e worker reali e provider controllato (nessun endpoint reale).
 // API usate:
 // - suite dei generatori con scenari: roadmap_generator ['small_roadmap'], exercise_generator ['target_pool'],
-//   artifact_generator ['pele_diagram', 'slider_chart_fixed_domain', 'semantic_summary']; continuity_summary
+//   artifact_generator ['pele_diagram', 'slider_chart_fixed_domain', 'semantic_summary', 'diagram_for_data_goal']; continuity_summary
 //   ['continuity_streaming'] (solo streaming e retry, nessuno scenario semantico);
 // - la richiesta di uno scenario artefatto contiene nel messaggio utente il tipo chiesto (`"type":"diagram"` o `"type":"interactive_chart"`);
 // - un output che non supera il validatore del prodotto è un'esecuzione `failed` dello scenario (non eliminatoria → ruolo 'limited');
@@ -27,7 +27,7 @@ type Receipt = { verificationId: string; role: string; modelConfigId: string; de
 type ProviderRequest = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 
 const VERIFICATION_STATES = ['queued', 'running', 'passed', 'limited', 'unsuitable', 'failed', 'rejected', 'configuration_error', 'uncertain', 'quota_exhausted'];
-const ARTIFACT_SCENARIOS = ['pele_diagram', 'slider_chart_fixed_domain', 'semantic_summary'];
+const ARTIFACT_SCENARIOS = ['pele_diagram', 'slider_chart_fixed_domain', 'semantic_summary', 'diagram_for_data_goal'];
 const performanceId = crypto.randomUUID();
 
 let environment: TestEnvironment;

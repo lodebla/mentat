@@ -1,3 +1,4 @@
+import type { TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import { describe, expect, it } from 'vitest';
 import { artifactOutput, artifactTool } from './static-artifacts';
@@ -8,6 +9,7 @@ const vegaLite = JSON.stringify({ data: { values: [{ x: 1 }] }, mark: 'point', e
 const chart = { type: 'chart', source: vegaLite, semanticSummary: 'Circa 95 intervalli su 100 contengono la vera media.' };
 const diagram = { type: 'diagram', source: 'flowchart LR\n  A[Campione] --> B[Intervallo]', semanticSummary: 'Dal campione all’intervallo.' };
 const dataSource = { url: 'https://example.org/dati.csv', format: 'csv' };
+const admits = (phase: 'diagram' | 'chart' | 'interactive_chart', value: unknown) => Value.Check(artifactTool(phase).parameters as TSchema, value);
 
 // QA 2026-12-16: asked for a diagram, the generator answered a Vega-Lite chart six times in a row; each retry only read `invalid_output`.
 describe('artifactOutput', () => {
@@ -34,17 +36,16 @@ describe('artifactOutput', () => {
 
 describe('artifactTool', () => {
   it('offers a diagram request only a diagram, without dataSource', () => {
-    const tool = artifactTool('diagram');
-    expect(tool.name).toBe('submit_artifact');
-    expect(Value.Check(tool.parameters, diagram)).toBe(true);
-    expect(Value.Check(tool.parameters, chart)).toBe(false);
-    expect(Value.Check(tool.parameters, { ...diagram, dataSource })).toBe(false);
+    expect(artifactTool('diagram').name).toBe('submit_artifact');
+    expect(admits('diagram', diagram)).toBe(true);
+    expect(admits('diagram', chart)).toBe(false);
+    expect(admits('diagram', { ...diagram, dataSource })).toBe(false);
   });
 
   it('offers a chart request only its own chart type, with dataSource', () => {
-    expect(Value.Check(artifactTool('chart').parameters, { ...chart, dataSource })).toBe(true);
-    expect(Value.Check(artifactTool('chart').parameters, diagram)).toBe(false);
-    expect(Value.Check(artifactTool('interactive_chart').parameters, chart)).toBe(false);
-    expect(Value.Check(artifactTool('interactive_chart').parameters, { ...chart, type: 'interactive_chart' })).toBe(true);
+    expect(admits('chart', { ...chart, dataSource })).toBe(true);
+    expect(admits('chart', diagram)).toBe(false);
+    expect(admits('interactive_chart', chart)).toBe(false);
+    expect(admits('interactive_chart', { ...chart, type: 'interactive_chart' })).toBe(true);
   });
 });

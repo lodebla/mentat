@@ -513,7 +513,7 @@ export const SOLVER_SCENARIOS: readonly SolverScenario[] = [
 export const GENERATOR_SCENARIO_IDS = {
   roadmap_generator: ['small_roadmap'],
   exercise_generator: ['target_pool'],
-  artifact_generator: ['pele_diagram', 'slider_chart_fixed_domain', 'semantic_summary'],
+  artifact_generator: ['pele_diagram', 'slider_chart_fixed_domain', 'semantic_summary', 'diagram_for_data_goal'],
   continuity_summary: ['continuity_streaming'],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
