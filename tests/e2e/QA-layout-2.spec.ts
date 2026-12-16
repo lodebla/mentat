@@ -73,4 +73,13 @@ test('study controls stay legible through a question and a pending reply', async
   });
   expect.soft(widths.min).toBeCloseTo(widths.max, 0);
   await checkComposer(chat.getByTestId('tutor-message'));
+  const option = chat.locator('.tutor-options button').first();
+  await option.click();
+  await started.promise;
+  await expect(chat.getByTestId('tutor-stop')).toBeVisible();
+  for (const [width, height] of [[360, 740], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    const field = chat.getByTestId('tutor-message');
+    expect.soft(await field.evaluate((area) => area.clientWidth)).toBeGreaterThanOrEqual(160);
+  }
 });
