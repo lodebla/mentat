@@ -530,7 +530,7 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 .exercise-contested { color: var(--fg); font-size: 0.88rem; }
 .exercise-contest { justify-self: start; color: var(--muted); }
 .exercise-contest-form { display: grid; gap: 0.5rem; }
-.exercise-contest-form label { display: grid; gap: 0.35rem; }
+.exercise-contest-form label { justify-self: stretch; display: grid; gap: 0.35rem; }
 .exercise-error { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.7rem 0.9rem; border-radius: var(--r-inner); background: var(--danger-soft); color: var(--fg-strong); }
 .exercise-error > .icon { color: var(--danger); }
 .exercise-error > p { flex: 1 1 14rem; margin: 0; }
