@@ -74,11 +74,8 @@ test('study controls stay legible through a question and a pending reply', async
   const chat = await openStudy(page, provider, { email: 'layout@example.test', topic: 'HTML',
     onPreparation: () => checkComposer(page.getByTestId('preparation-message')),
     onTelemetry: () => checkLevels(page.locator('.telemetry-level-name')),
-    onMap: async () => {
-      await page.getByRole('button', { name: 'Apri mappa', exact: true }).click();
-      await checkTargets(page.locator('.roadmap-zoom button:visible'));
-      await page.keyboard.press('Escape');
-    },
+    // The map sits at the top of the Roadmap page: its zoom controls are there without opening anything.
+    onMap: () => checkTargets(page.locator('.roadmap-zoom button:visible')),
   });
   await expect.poll(async () => page.evaluate(async () => {
     const [project] = await (await fetch('/api/projects')).json() as { projectId: string }[];

@@ -82,8 +82,9 @@ test('the personal reading names quantities, denominators and states in words an
       await expect(pair).toHaveCount(2);
       const first = (await pair.first().boundingBox())!;
       const second = (await pair.last().boundingBox())!;
-      expect.soft(second.y).toBe(first.y);
-      expect.soft(second.height).toBe(first.height);
+      // Aligned to the pixel: layout rounding leaves differences of a thousandth of a pixel between engines and runs.
+      expect.soft(second.y).toBeCloseTo(first.y, 0);
+      expect.soft(second.height).toBeCloseTo(first.height, 0);
     }
     for (const label of await reading.locator('.comparison-period label').all()) {
       expect.soft(await label.evaluate((element) => {
