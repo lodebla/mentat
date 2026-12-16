@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { PROVIDER_ROLE_NAMES, type NextNodeRequest, type ProjectEvent, type ProjectGoal, type ProjectSnapshot, type ProjectSummary, type ProvisionalProjectEvent, type ProviderDisclosure, type RepositoryImportReportView, type ReviewPlanView, type Session, type SessionClosure, type TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId, type ProjectsSubscription } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
@@ -1014,7 +1014,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   // The status line speaks of the project in view («Ora stai studiando…»): it does not follow the learner to another page.
   const shownProject = useRef<string | null>(null);
   shownProject.current = view.projectId;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const readView = () => {
       const parsed = parseWorkspaceHash(window.location.hash);
       const target = parsed !== null && parsed !== 'new-project' ? parsed.projectId : null;
@@ -1224,6 +1224,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         <>
           {[currentProject].map((project) => {
             const snapshot = projectSnapshots.get(project.projectId);
+            // The hash is client-only. A cold study link needs its snapshot before we know which surface to show.
+            if (!snapshot && workspaceScreen(project.projectId) === 'studio') {
+              return <div key={project.projectId} role="status">{message || 'Apertura dello studio…'}</div>;
+            }
             const repositorySource = snapshot?.repositorySource ?? null;
             const repositoryImport = snapshot?.repositoryImport ?? null;
             const repositoryUrl = repositoryUrls.get(project.projectId) ?? repositoryImport?.url ?? '';

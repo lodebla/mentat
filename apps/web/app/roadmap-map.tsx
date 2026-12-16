@@ -312,7 +312,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   // V10: the «se… allora» box of the study session on screen; the Tutor's first turn waits for it when it is due.
   const returnPlan = useReturnPlanGate(client, (view === 'study' || inNextChoice) && !away ? snapshot.focus.activeSessionId ?? null : null);
   // Not a modal: the conversation is the project's own page, and the menu beside it stays in reach. What it covers is hidden by the style sheet.
-  useEffect(() => { if (view !== 'project' && dialog.current && !dialog.current.open) dialog.current.show(); }, [view]);
+  useLayoutEffect(() => { if (view !== 'project' && dialog.current && !dialog.current.open) dialog.current.show(); }, [view]);
   const dialogOpen = view !== 'project';
   const dialogChange = useRef(onDialogChange);
   dialogChange.current = onDialogChange;
@@ -400,7 +400,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   const show = useRef(showScreen);
   show.current = showScreen;
   const hasProposal = proposal !== undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!hasProposal) return;
     // A reload, or a link to a view: the address is read once and the view it names opens. A link has no project page under it in the
     // history: it is put there, so that Back from the view is the project and not the page before the link.
@@ -605,7 +605,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     {leaveToChoose && <LeaveExerciseDialog choosingNode busy={nextStatus.busy}
       onBack={() => setLeaveToChoose(undefined)}
       onDontKnow={() => { const confirmed = leaveToChoose; setLeaveToChoose(undefined); void requestNext(confirmed); }} />}
-    {view === 'project' && <div className="roadmap-entry">
+    <div className="roadmap-entry" hidden={view !== 'project'}>
       <div className="roadmap-entry-bar">
         {/* The overview above carries the one primary action («Studia ora» / «Riprendi»): these are the quieter ways in. */}
         <button type="button" data-testid={`roadmap-open-conversation-${snapshot.projectId}`} onClick={() => setView('study')}><Icon name="chat" />Apri conversazione</button>
@@ -635,7 +635,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
           <button type="button" className="small" data-testid={`archived-outcome-${exercise.exerciseId}`} onClick={() => { setResuming({ exerciseId: exercise.exerciseId, back: 'project', archived: true }); setView('resume'); }}>Apri l’esito: {exercise.item?.prompt ?? exercise.exerciseId}</button>
         </li>)}</ul>}</li>;
       })}</ul></div></li>)}</ul></section>}
-    </div>}
+    </div>
     {view !== 'project' && <dialog ref={dialog} className="roadmap-screen" aria-label="Vista della roadmap" data-view={view}
       onKeyDown={(event) => {
         // Escape goes one step back, as it did when this view was a modal: first out of what is open over the conversation.
