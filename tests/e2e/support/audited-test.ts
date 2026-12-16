@@ -77,7 +77,9 @@ async function record(page: Page, finding: LayoutAuditFinding, owner: Owner, dir
   } catch {
     screenshot = null;
   }
-  appendFileSync(join(directory, 'findings.jsonl'), `${JSON.stringify({ ...finding, spec: owner.file, test: owner.title, screenshot })}\n`);
+  // The page keeps running while the shot is taken: a shot of an element that moved or left in the meantime is marked stale.
+  const screenshotStale = screenshot ? !(await page.evaluate((key) => window.__mentatLayoutAudit?.current(key) ?? false, finding.key).catch(() => false)) : undefined;
+  appendFileSync(join(directory, 'findings.jsonl'), `${JSON.stringify({ ...finding, spec: owner.file, test: owner.title, screenshot, screenshotStale })}\n`);
 }
 
 /** Every context the browser opens while auditing, with the pass viewport when the spec does not choose one. */

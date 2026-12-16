@@ -21,7 +21,7 @@ export interface LayoutAuditFinding {
 export interface LayoutAuditStats { runs: number; totalMs: number; maxMs: number }
 
 declare global {
-  interface Window { __mentatLayoutAudit?: { flush(): Promise<LayoutAuditStats> } }
+  interface Window { __mentatLayoutAudit?: { flush(): Promise<LayoutAuditStats>; current(key: string): boolean } }
 }
 
 export function installLayoutAuditChecker(bindingName: string): void {
@@ -167,14 +167,26 @@ export function installLayoutAuditChecker(bindingName: string): void {
     return parts.join(' > ');
   }
 
+  // The element and box of each finding, so the fixture can tell whether its screenshot still shows it.
+  const subjects = new Map<string, { element: Element; rect: Rect }>();
   function finding(rule: Finding['rule'], element: Element, text: string, highlights: DOMRect[], details: Record<string, unknown>): Finding {
     const path = pathOf(element);
     const label = text.slice(0, 80);
+    const key = `${rule}|${path}|${label}`;
+    const rect = rectOf(element.getBoundingClientRect());
+    if (!reported.has(key)) subjects.set(key, { element, rect });
     return {
-      rule, key: `${rule}|${path}|${label}`, path, text: label, rect: rectOf(element.getBoundingClientRect()), highlights: highlights.map(rectOf),
+      rule, key, path, text: label, rect, highlights: highlights.map(rectOf),
       scroll: { x: Math.round(scrollX), y: Math.round(scrollY) }, urlPath: location.pathname,
       viewport: { width: document.documentElement.clientWidth, height: innerHeight }, details,
     };
+  }
+  /** Whether the element of a finding is still on screen where it was found: false means its screenshot came too late. */
+  function current(key: string): boolean {
+    const subject = subjects.get(key);
+    if (!subject?.element.isConnected || !subject.element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const now = subject.element.getBoundingClientRect();
+    return Math.abs(now.x - subject.rect.x) <= 2 && Math.abs(now.y - subject.rect.y) <= 2 && Math.abs(now.width - subject.rect.width) <= 2 && Math.abs(now.height - subject.rect.height) <= 2;
   }
 
   // wrapped-control: a short label that does not fit on one line, and a word broken in the middle in any control label.
@@ -478,5 +490,5 @@ export function installLayoutAuditChecker(bindingName: string): void {
   void document.fonts?.ready.then(schedule);
 
   // The fixture calls flush() before the context closes: it checks now and waits for the reports.
-  window.__mentatLayoutAudit = { flush: () => run(true) };
+  window.__mentatLayoutAudit = { flush: () => run(true), current };
 }

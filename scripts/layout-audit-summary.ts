@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-interface Row { rule: string; path: string; text: string; spec: string; test: string; urlPath: string; viewport: { width: number; height: number }; screenshot: string | null; details: Record<string, unknown> }
+interface Row { rule: string; path: string; text: string; spec: string; test: string; urlPath: string; viewport: { width: number; height: number }; screenshot: string | null; screenshotStale?: boolean; details: Record<string, unknown> }
 interface Group { viewport: string; rule: string; path: string; rows: Row[] }
 
 const MAX_SCREENSHOTS = 5;
@@ -42,14 +42,17 @@ for (const viewport of distinct(ordered.map((group) => group.viewport))) {
   }
   out.push('');
   inViewport.forEach((group, index) => {
-    const screenshots = group.rows.flatMap((row) => row.screenshot ? [row.screenshot] : []);
+    // Fresh shots first: a stale one was taken after the element had moved or left.
+    const fresh = group.rows.flatMap((row) => row.screenshot && !row.screenshotStale ? [row.screenshot] : []);
+    const stale = group.rows.flatMap((row) => row.screenshot && row.screenshotStale ? [row.screenshot] : []);
+    const screenshots = [...fresh, ...stale];
     out.push(`### ${viewport} #${index + 1} · ${group.rule} · ${group.rows.length}×`, '',
       `- Elemento: \`${cell(group.path)}\``,
       `- Testi: ${distinct(group.rows.map((row) => `«${cell(row.text)}»`)).slice(0, 3).join(', ')}`,
       `- Spec: ${distinct(group.rows.map((row) => row.spec)).map((spec) => `\`${spec}\``).join(', ')}`,
       `- Pagine: ${distinct(group.rows.map((row) => row.urlPath.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, ':id'))).map((path) => `\`${path}\``).join(', ')}`,
       `- Dettagli (primo): \`${cell(JSON.stringify(group.rows[0]!.details))}\``,
-      `- Screenshot (${screenshots.length}): ${screenshots.slice(0, MAX_SCREENSHOTS).map((path) => `[${path}](${path})`).join(', ')}${screenshots.length > MAX_SCREENSHOTS ? ', …' : ''}`, '');
+      `- Screenshot (${fresh.length} validi, ${stale.length} superati): ${screenshots.slice(0, MAX_SCREENSHOTS).map((path) => `[${path}](${path})${stale.includes(path) ? ' (superato)' : ''}`).join(', ')}${screenshots.length > MAX_SCREENSHOTS ? ', …' : ''}`, '');
   });
 }
 
