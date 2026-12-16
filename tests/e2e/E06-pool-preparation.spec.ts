@@ -91,7 +91,7 @@ test('missing test-out fails visibly without a session or synthetic outcome and 
   expect((await client.getProject(projectId)).exercises ?? []).toEqual([]);
   await page.reload();
   // The node's detail has its address: the reload opens it again, with the failed preparation still there.
-  await expect(page.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
+  await expect(page.getByRole('region', { name: /^Dettaglio del nodo / })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Prepara un nuovo esercizio', exact: true })).toBeVisible();
 });
 

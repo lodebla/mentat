@@ -91,7 +91,7 @@ test('moves a slider and a menu with the keyboard, recomputes the chart in the b
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
     const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
     const activation = page.waitForResponse((response) => response.url().endsWith('/commands/activate_session'));
-    await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     expect((await activation).status()).toBe(200);
     // R13: «Studia questo nodo» opens the study view at once.
     await expect(dialog.getByTestId('study-active-node')).toHaveText('Nodo attivo: Alfa');

@@ -39,6 +39,11 @@ La cancellazione mirata (sessione o progetto) toglie le etichette `storico:` dai
 
 ## Log paginato e domande aperte
 
+Nella chat di studio, `InlineMarkdown` mostra la formattazione delle opzioni sia nei pulsanti sia nella risposta collegata quando il testo coincide con una delle opzioni della domanda caricata.
+Il testo salvato rimane invariato e i messaggi liberi restano testo semplice.
+In preparazione e nello studio il campo cresce da una a otto righe, poi scorre.
+Quando lo spazio è ridotto, i comandi passano sotto il campo.
+
 `readConversation` restituisce le ultime 50 voci (`CONVERSATION_PAGE_ENTRIES`) con `olderCursor` (il `seq` della più vecchia) quando ce ne sono di precedenti; lo stesso vale per gli eventi `conversation_updated`.
 `GET /api/projects/:id/conversation?sessionId&before[&limit]` (SDK `getConversationPage`) legge la pagina precedente.
 Il contesto del Tutor legge sempre tutto il log (`'all'`).
@@ -113,6 +118,17 @@ Valutazioni avviate e messaggi in coda restano alla sessione; la ripresa è il n
 Come un `session_switched` che la lascia, `session_ended` conta come sospensione per gli «esiti da vedere»: una valutazione conclusa dopo la chiusura compare sul nodo finché la sessione non riprende.
 Il fatto `session_ended` porta la scheda di chiusura (target affrontati; «appreso» solo se appreso su un esercizio di questa sessione, e «valutazione in corso» prevale; domande aperte, prossima review), senza punteggi né evidenze; la UI la mostra dal flusso («Sessione su <tema> in pausa»).
 Chiudere scheda o app non invia nulla.
+
+## Navigazione della Roadmap
+
+La scheda Roadmap del progetto mostra il grafo sopra l’elenco degli argomenti.
+La selezione apre una sola riga e aggiorna l’indirizzo `#project-<id>:nodo/<id>`.
+Se si cambia riga, la nuova selezione sostituisce la precedente nella cronologia.
+Il vecchio indirizzo `:mappa` apre la stessa scheda.
+Il passaggio del puntatore e il focus sulle righe centrano il nodo senza cambiare selezione o scala.
+Il pulsante Mappa e la mini mappa dello studio aprono rispettivamente il nodo in studio e quello indicato.
+La scheda resta montata sotto lo studio, così il ritorno può riusare l’elenco e lo zoom.
+Se il progetto si apre direttamente su `:studio`, la dashboard attende lo snapshot prima di mostrare la conversazione o, per un progetto ancora da preparare, la preparazione.
 
 ## I quattro ingressi Roadmap
 

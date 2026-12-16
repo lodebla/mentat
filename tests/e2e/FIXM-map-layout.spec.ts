@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { expect, test } from './support/audited-test';
 import { openTab } from '../../packages/testing/src/browser';
 
-test('the study view gives the sheet to the conversation, opens the reduced map beside it, centres the active node and opens a full-page detail on the phone', async ({ page }) => {
+test('the study view gives the sheet to the conversation, opens the reduced map beside it, centres the active node and expands the selected row on the phone', async ({ page }) => {
   let performanceId = '';
   const provider = createServer((_request, response) => {
     const concepts = [
@@ -67,7 +67,7 @@ test('the study view gives the sheet to the conversation, opens the reduced map 
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole('button', { name: 'Beta: più avanti' }).click();
     const screen = page.getByRole('dialog', { name: 'Vista della roadmap' });
-    await screen.getByRole('button', { name: 'Prosegui comunque' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Prosegui comunque' }).click();
     // R13: «Prosegui comunque» opens the study view at once.
     await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
     // The conversation has the sheet: more than half of the window, with the menu still beside it.
@@ -111,22 +111,24 @@ test('the study view gives the sheet to the conversation, opens the reduced map 
     await screen.getByRole('button', { name: 'Sezioni' }).click();
     await page.screenshot({ path: test.info().outputPath('b4-studio-sezioni-390.png') });
     await screen.getByRole('button', { name: 'Mappa', exact: true }).click();
-    const map = screen.getByRole('region', { name: 'Mappa della roadmap' });
-    const full = map.getByLabel('Area navigabile della mappa');
-    const fullBox = await full.boundingBox();
-    const betaFull = await map.getByRole('button', { name: /^Beta\./ }).boundingBox();
-    expect(betaFull!.y).toBeGreaterThanOrEqual(fullBox!.y);
-    expect(betaFull!.y + betaFull!.height).toBeLessThanOrEqual(fullBox!.y + fullBox!.height);
+    const map = page.getByRole('region', { name: 'Mappa della roadmap' });
+    // Take both rectangles in the same frame while the selected row scrolls into view.
+    await expect.poll(() => map.getByRole('button', { name: /^Beta\./ }).evaluate((node) => {
+      const area = node.closest('[data-testid="roadmap-map-viewport"]')!.getBoundingClientRect();
+      const card = node.getBoundingClientRect();
+      return area.top >= 0 && card.top >= area.top && card.bottom <= area.bottom && area.bottom <= window.innerHeight;
+    })).toBe(true);
     await map.getByRole('button', { name: /^Gamma\./ }).click();
-    await expect(screen.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
-    expect(await screen.boundingBox()).toMatchObject({ x: 0, y: 0, width: 390, height: 844 });
-    await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
-    await expect(screen.getByRole('heading', { name: 'Mappa della roadmap' })).toBeVisible();
+    await expect(page.getByRole('region', { name: /^Dettaglio del nodo / })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Gamma:/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await expect(map).toBeVisible();
     // The focus panel lives in the «Sessioni» tab, which the study view covers: it is read once the page is back.
     await page.setViewportSize({ width: 1280, height: 720 });
     // A reload opens the same view; the browser's Back then goes one level at a time: the study, the project page.
     await page.reload();
-    await expect(screen.getByRole('heading', { name: 'Mappa della roadmap' })).toBeVisible();
+    await expect(map).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Gamma:/ })).toHaveAttribute('aria-expanded', 'true');
     await page.goBack();
     await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
     await page.goBack();

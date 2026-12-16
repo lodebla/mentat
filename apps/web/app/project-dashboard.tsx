@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { PROVIDER_ROLE_NAMES, type NextNodeRequest, type ProjectEvent, type ProjectGoal, type ProjectSnapshot, type ProjectSummary, type ProvisionalProjectEvent, type ProviderDisclosure, type RepositoryImportReportView, type ReviewPlanView, type Session, type SessionClosure, type TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId, type ProjectsSubscription } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
@@ -171,7 +171,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   useEffect(() => { announceProjects(projects); }, [projects]);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
   const qa = useQaLog(testerView?.active === true);
-  // I20: the project whose modal view (study, map, outcome) is open; the QA surface moves inside it, since the rest of the page is inert.
+  // I20: the project whose sheet (study, outcome) is open; the QA surface moves inside it, since the rest of the page is inert.
   const [dialogProject, setDialogProject] = useState<string | null>(null);
   const { fact: qaFact, resync: qaResync } = qa;
   // Per project, how many events that can change the tester Elo panels arrived: the panels load again when it moves.
@@ -1014,7 +1014,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   // The status line speaks of the project in view («Ora stai studiando…»): it does not follow the learner to another page.
   const shownProject = useRef<string | null>(null);
   shownProject.current = view.projectId;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const readView = () => {
       const parsed = parseWorkspaceHash(window.location.hash);
       const target = parsed !== null && parsed !== 'new-project' ? parsed.projectId : null;
@@ -1077,7 +1077,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }, [reviewFocus]);
   const currentProjectId = currentProject?.projectId ?? null;
   useEffect(() => { announceCurrentProject(currentProjectId); }, [currentProjectId]);
-  // The roadmap approved in this view turns the page into the study page: its first command, at the top, takes the focus.
+  // The roadmap approved in this view turns the page into the study page: its primary command takes the focus.
   const currentRoadmapStatus = currentProjectId ? projectSnapshots.get(currentProjectId)?.roadmap?.status ?? null : null;
   const seenRoadmap = useRef<{ projectId: string | null; status: string | null }>({ projectId: null, status: null });
   useEffect(() => {
@@ -1224,6 +1224,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         <>
           {[currentProject].map((project) => {
             const snapshot = projectSnapshots.get(project.projectId);
+            // The hash is client-only. A cold study link needs its snapshot before we know which surface to show.
+            if (!snapshot && workspaceScreen(project.projectId) === 'studio') {
+              return <div key={project.projectId} role="status">{message || 'Apertura dello studio…'}</div>;
+            }
             const repositorySource = snapshot?.repositorySource ?? null;
             const repositoryImport = snapshot?.repositoryImport ?? null;
             const repositoryUrl = repositoryUrls.get(project.projectId) ?? repositoryImport?.url ?? '';
@@ -1308,6 +1312,17 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     {/* TUTORPREP: at the end of the preparation thread the learner may write to the Tutor; the cards above keep the commands. A node
                         opened before the approval (possible on a test account) ends that conversation. */}
                     {setup && snapshot.status === 'ready' && (snapshot.preparation || snapshot.focus.sessions.length === 0) && <PreparationConversation snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} />}
+                    <RoadmapMap snapshot={snapshot} notice={message} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null}
+                      onResumeHandled={() => setResumeRequest(null)}
+                      study={studyRequest?.projectId === snapshot.projectId ? studyRequest : null} onStudyHandled={() => setStudyRequest(null)}
+                      open={nodeRequest?.projectId === snapshot.projectId ? nodeRequest : null} onOpenHandled={() => setNodeRequest(null)}
+                      onChoose={(nodeId, access, next, onConfirmation, newChat) => {
+                        // «Studia questo nodo» and «Prosegui comunque» open the study view once the change is confirmed; the «Prossimo nodo» chooser opens it itself.
+                        if (!next) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: snapshot.focus.activationVersion + 1 });
+                        return chooseNode(snapshot, nodeId, access, next, onConfirmation, newChat);
+                      }} onReview={setReviewFocus} closures={closures} onToday={() => { window.location.hash = 'today'; }}
+                      qa={testerView?.active && dialogProject === snapshot.projectId ? <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={dialogProject} simulations={testerView.simulations === true} /> : null}
+                      onDialogChange={(open) => setDialogProject((current) => open ? snapshot.projectId : current === snapshot.projectId ? null : current)} />
                     {!setup && <ProjectOverview snapshot={snapshot} onReview={() => openWorkspace(snapshot.projectId, 'ripasso')} onStudy={(nodeId) => {
                       const { activationVersion, activeSessionId, sessions } = snapshot.focus;
                       // The node already being studied opens its study view; another one is activated first, then opened.
@@ -1328,17 +1343,6 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       if (startHere) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion + 1 });
                       return chooseNode(snapshot, nodeId, access, undefined, onConfirmation);
                     }} />
-                    <RoadmapMap snapshot={snapshot} notice={message} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null}
-                      onResumeHandled={() => setResumeRequest(null)}
-                      study={studyRequest?.projectId === snapshot.projectId ? studyRequest : null} onStudyHandled={() => setStudyRequest(null)}
-                      open={nodeRequest?.projectId === snapshot.projectId ? nodeRequest : null} onOpenHandled={() => setNodeRequest(null)}
-                      onChoose={(nodeId, access, next, onConfirmation, newChat) => {
-                        // «Studia questo nodo» and «Prosegui comunque» open the study view once the change is confirmed; the «Prossimo nodo» chooser opens it itself.
-                        if (!next) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: snapshot.focus.activationVersion + 1 });
-                        return chooseNode(snapshot, nodeId, access, next, onConfirmation, newChat);
-                      }} onReview={setReviewFocus} closures={closures} onToday={() => { window.location.hash = 'today'; }}
-                      qa={testerView?.active && dialogProject === snapshot.projectId ? <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={dialogProject} simulations={testerView.simulations === true} /> : null}
-                      onDialogChange={(open) => setDialogProject((current) => open ? snapshot.projectId : current === snapshot.projectId ? null : current)} />
                     {!setup && <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />}
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section className="path-facts" aria-label={`Informazioni sulla roadmap per ${snapshot.topic}`}>

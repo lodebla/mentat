@@ -38,6 +38,8 @@ test('pages the log by cursor: the latest entries first, the older ones on reque
   for (let number = 1; number <= MESSAGES; number += 1) {
     await box.fill(`Messaggio ${number}`);
     await chat.getByRole('button', { name: 'Invia', exact: true }).click();
+    // The streamed text can be visible before the turn has committed to the log.
+    await expect.poll(async () => (await api.getProject(projectId)).conversation?.entries.at(-1)?.text).toBe(`Risposta ${number}`);
     await expect(chat.getByText(`Risposta ${number}`, { exact: true })).toBeVisible();
   }
 

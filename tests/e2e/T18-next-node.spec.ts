@@ -116,7 +116,7 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
 
     // Cancel after visiting the chooser's map. An independent node change must ask again.
     await chooser.getByRole('button', { name: 'Scegli dalla mappa' }).click();
-    await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
+    await page.getByRole('button', { name: 'Torna alla scelta' }).click();
     await chooser.getByRole('button', { name: 'Torna alla conversazione' }).click();
     await expect.soft(draftAnswer).toBeChecked();
     expect((await snapshot()).exercises?.[0]?.exerciseId).toBe(exerciseId);
@@ -128,7 +128,7 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
     await expect(nodes.getByRole('button', { name: 'Query: disponibile' })).toContainText('Consigliato');
     await expect(nodes.getByRole('button', { name: 'Join avanzate: più avanti' })).not.toContainText('Consigliato');
     await nodes.getByRole('button', { name: 'Query: disponibile' }).click();
-    await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(leaving.getByRole('button', { name: 'Rispondo “Non lo so” e cambio nodo' })).toBeVisible();
     expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ phase: 'awaiting_answer' });
     expect((await snapshot()).focus.activeSessionId).toBe(sessionId);
@@ -157,8 +157,8 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
     expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ phase: 'awaiting_answer' });
 
     await chooser.getByRole('button', { name: 'Scegli dalla mappa' }).click();
-    await screen.getByRole('button', { name: 'Join avanzate', exact: false }).click();
-    await screen.getByRole('button', { name: 'Prosegui comunque' }).click();
+    await page.getByRole('region', { name: 'Mappa della roadmap' }).getByRole('button', { name: 'Join avanzate', exact: false }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Prosegui comunque' }).click();
     await expect.poll(async () => (await snapshot()).focus.sessions.find((session) => session.status === 'active')?.nodeId).toBe('advanced');
     const after = await snapshot();
     expect(after.focus.access.find((access) => access.conceptId === 'advanced')).toMatchObject({ mode: 'relaxed', reasons: [{ reason: 'learner_request', prerequisiteId: 'joins' }] });

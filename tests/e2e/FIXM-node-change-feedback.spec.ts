@@ -4,7 +4,7 @@ import { expect, test } from './support/audited-test';
 import { openTab } from '../../packages/testing/src/browser';
 import { createDatabase } from '../../packages/db/src/index';
 
-test('the node detail dialog shows why a node change was not applied', async ({ page }) => {
+test('the expanded node shows why a node change was not applied', async ({ page }) => {
   let performanceId = '';
   const provider = createServer((_request, response) => {
     const concepts = [
@@ -67,7 +67,7 @@ test('the node detail dialog shows why a node change was not applied', async ({ 
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
     const detail = page.getByRole('dialog', { name: 'Vista della roadmap' });
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-    await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     // R13: «Studia questo nodo» opened the study view of the confirmed node. The focus panel lives in «Sessioni», behind the study view.
     await expect(detail.getByTestId('study-active-node')).toHaveText('Nodo attivo: Alfa');
     const focus = await page.evaluate(async () => {
@@ -84,9 +84,9 @@ test('the node detail dialog shows why a node change was not applied', async ({ 
     // A network failure while switching is explained inside the modal, which stays usable.
     await page.route('**/commands/activate_session', (route) => route.abort('failed'));
     await page.getByRole('button', { name: 'Beta: più avanti' }).click();
-    await detail.getByRole('button', { name: 'Prosegui comunque' }).click();
-    await expect(detail.getByRole('status')).toHaveText('Il cambio non è stato confermato. Riprova lo stesso comando.');
-    await expect(detail.getByRole('button', { name: 'Prosegui comunque' })).toBeEnabled();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Prosegui comunque' }).click();
+    await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('status')).toHaveText('Il cambio non è stato confermato. Riprova lo stesso comando.');
+    await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Prosegui comunque' })).toBeEnabled();
     await page.unroute('**/commands/activate_session');
 
     // An unanswered exercise in the active session blocks the change: the reason is readable in the modal.
@@ -106,8 +106,8 @@ test('the node detail dialog shows why a node change was not applied', async ({ 
     } finally {
       await pool.end();
     }
-    await detail.getByRole('button', { name: 'Prosegui comunque' }).click();
-    await expect(detail.getByRole('status')).toHaveText('Rispondi all’esercizio aperto o scegli «Non lo so» prima di cambiare nodo.');
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Prosegui comunque' }).click();
+    await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('status')).toHaveText('Rispondi all’esercizio aperto o scegli «Non lo so» prima di cambiare nodo.');
     expect(await page.evaluate(async (projectId) => (await (await fetch(`/api/projects/${projectId}`)).json()).focus.activeSessionId, focus.projectId)).toBe(focus.sessionId);
   } finally {
     const { promise, resolve } = Promise.withResolvers<void>();

@@ -98,7 +98,7 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   page.on('request', (request) => { if (request.url().endsWith('/commands/start_tutor')) tutorStarts.push(request.url()); });
   await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
   const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
-  await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
+  await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
   const conversation = page.getByRole('region', { name: 'Conversazione di studio' });
   const box = dialog.getByTestId('return-plan-prompt');
   await expect(box.getByRole('heading', { name: 'Il tuo piano per il ripasso' })).toBeVisible();
@@ -150,6 +150,7 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   await expectReminderNotice(edit);
   await expect(edit).toBeFocused();
   await expect(edit).toHaveValue('apro il computer al mattino');
+  expect.soft(await edit.evaluate((input) => input.scrollWidth - input.clientWidth)).toBeLessThanOrEqual(1);
   await edit.fill('finisco di cenare');
   await edit.press('Enter');
   await expect.poll(view).toMatchObject({ prompt: false, decision: 'saved', returnPlan: { text: 'finisco di cenare' } });

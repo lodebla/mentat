@@ -65,24 +65,22 @@ test('voluntary access explains the reservation in text and map views', async ({
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
     await page.getByRole('button', { name: 'Beta: più avanti' }).click();
     const detail = page.getByRole('dialog', { name: 'Vista della roadmap' });
-    await expect(detail.getByText(/3 obiettivi totali; 0 distinti affrontati; 0 appresi; soglia richiesta: 2/)).toBeVisible();
-    await detail.getByRole('button', { name: 'Prosegui comunque' }).click();
+    await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByText(/3 obiettivi totali; 0 distinti affrontati; 0 appresi; soglia richiesta: 2/)).toBeVisible();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Prosegui comunque' }).click();
     // R13: the change opens the study view of the node at once.
     await expect(detail.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
     await detail.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Beta: con riserva' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Gamma: più avanti' })).toBeVisible();
     await page.getByRole('button', { name: 'Beta: con riserva' }).click();
-    await expect(detail.getByText(/Disponibilità: con riserva/)).toBeVisible();
-    await expect(detail.getByText(/Accesso con riserva: Alfa: scelta del learner/)).toBeVisible();
-    await expect(detail.getByRole('button', { name: 'Studia questo nodo' })).toBeVisible();
-    await detail.getByRole('button', { name: 'Indietro', exact: true }).click();
-    await page.getByRole('button', { name: 'Apri mappa' }).click();
+    await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByText(/Disponibilità: con riserva/)).toBeVisible();
+    await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByText(/Accesso con riserva: Alfa: scelta del learner/)).toBeVisible();
+    await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' })).toBeVisible();
     const map = page.getByRole('region', { name: 'Mappa della roadmap' });
     await expect(map.getByRole('button', { name: /Beta.*Disponibilità: con riserva/ })).toBeVisible();
     await map.getByRole('button', { name: /^Alfa\./ }).click();
-    await expect(detail.getByText(/Disponibilità: disponibile/)).toBeVisible();
-    await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByText(/Disponibilità: disponibile/)).toBeVisible();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     // ONECHAT: the chat in course moves to Alfa: the same chat, now across two nodes, no other one made.
     await expect.poll(async () => page.evaluate(async () => {
       const projects = await (await fetch('/api/projects')).json();

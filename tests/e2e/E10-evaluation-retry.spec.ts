@@ -144,7 +144,7 @@ test('a failed evaluation is not a grade, stays reachable from three places and 
   await expect(resumed).toHaveAttribute('data-exercise-id', exerciseId);
   await page.getByRole('dialog').getByRole('button', { name: 'Indietro' }).click();
   await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: /^Join/ }).click();
-  await page.getByRole('dialog').getByTestId(`resume-evaluation-${exerciseId}`).click();
+  await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByTestId(`resume-evaluation-${exerciseId}`).click();
   await expect(resumed).toHaveAttribute('data-exercise-id', exerciseId);
 
   // The retry grades the original answer once, without asking difficulty again.
@@ -155,6 +155,6 @@ test('a failed evaluation is not a grade, stays reachable from three places and 
   const history = await client.getProjectEventHistory(projectId, undefined, 100);
   expect(history.events.filter((event) => event.type === 'exercise_evaluation_completed' && event.data.exerciseId === exerciseId)).toHaveLength(1);
   await page.getByRole('dialog').getByRole('button', { name: 'Indietro' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Indietro' }).click();
+  await expect(page.getByRole('region', { name: /^Dettaglio del nodo / })).toBeVisible();
   await expect(page.getByTestId('evaluations-to-resume')).toHaveCount(0);
 });

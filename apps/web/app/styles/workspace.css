@@ -2,7 +2,11 @@
 
 /* ---------- Sidebar additions ---------- */
 
-.sidebar-head { justify-content: space-between; }
+.sidebar-head { justify-content: space-between; flex-wrap: wrap; }
+.sidebar-head .wordmark { white-space: nowrap; }
+@media (pointer: coarse) {
+  .sidebar-head .wordmark { padding-inline: 0; }
+}
 .nav-close { display: none; }
 @media (max-width: 860px) {
   /* The titlebar shows the wordmark; inside the open drawer (which covers the titlebar) the sidebar's own wordmark and a close button take over. */
@@ -214,3 +218,7 @@
 
 /* The instance runs on the learner's own ChatGPT and this account has none linked: the way to fix it leads the page. */
 .callout.chatgpt-missing { margin-bottom: 1.25rem; align-items: center; }
+
+/* A transformed panel would contain the fixed study sheet during its entrance animation. */
+.project-workspace > .tab-panel { animation: none; }
+.roadmap-entry[hidden] { display: none; }
