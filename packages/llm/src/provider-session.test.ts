@@ -169,4 +169,61 @@ describe('pi-ai provider requests', () => {
       await once(server, 'close');
     }
   });
+
+  /** The request pi-ai sends for an Anthropic configuration, answered with a 401 once observed. */
+  async function anthropicRequest(model: string, reasoningEffort?: 'low') {
+    const requestObserved = Promise.withResolvers<Record<string, unknown>>();
+    const controlledFetch = async (request: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      requestObserved.resolve(await new Request(request, init).json() as Record<string, unknown>);
+      return new Response(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    const session = createPiModelSession({
+      configuration: {
+        role: 'artifact_generator',
+        provider: 'anthropic',
+        api: 'anthropic-messages',
+        accessMode: 'api_key',
+        model,
+        endpointCredentialId: null,
+        apiKeyCredentialId: '123e4567-e89b-42d3-a456-426614174002',
+        parameters: reasoningEffort ? { reasoningEffort } : {},
+      },
+      apiKey: 'controlled-api-key',
+    });
+    await expect(invokePiAi({
+      ...session,
+      fetch: controlledFetch,
+      input: 'Verifica gli strumenti strict di Anthropic.',
+      silenceTimeoutMs: 1_000, firstContentTimeoutMs: 1_000, totalTimeoutMs: 5_000,
+    })).rejects.toMatchObject({ status: 401 });
+    const payload = await requestObserved.promise;
+    return { payload, tools: payload.tools as Array<Record<string, unknown>>, capabilities: session.capabilities };
+  }
+
+  it('sends strict tools to an Anthropic model whose catalog entry supports them, the schema inside the strict subset', async () => {
+    const { payload, tools, capabilities } = await anthropicRequest('claude-opus-5-5', 'low');
+
+    expect(payload.thinking).toMatchObject({ type: 'adaptive' });
+    expect(payload.tool_choice).toEqual({ type: 'auto', disable_parallel_tool_use: true });
+    // claude-opus-5-5 takes tool changes natively: pi-ai declares its deferred placeholder too, never active, left as it is.
+    expect(tools).toHaveLength(2);
+    expect(tools[0]).toMatchObject({ name: 'mentat_model_verification', strict: true, input_schema: { type: 'object', additionalProperties: false } });
+    expect(tools[1]).toMatchObject({ defer_loading: true });
+    expect(tools[1]).not.toHaveProperty('strict');
+    // Anthropic refuses string length constraints in a strict schema: they move to the description.
+    expect((tools[0]!.input_schema as { properties: Record<string, unknown> }).properties.summary)
+      .toEqual({ type: 'string', description: '(minLength: 1, maxLength: 500)' });
+    expect(capabilities).toEqual({ strictTools: true, parallelToolCallsDisabled: true });
+  });
+
+  it('keeps the tools of an Anthropic model outside the catalog as they are, and records them as not strict', async () => {
+    const { payload, tools, capabilities } = await anthropicRequest('claude-controlled');
+
+    expect(payload.tool_choice).toEqual({ type: 'any', disable_parallel_tool_use: true });
+    expect(tools[0]).not.toHaveProperty('strict');
+    expect(capabilities).toEqual({ strictTools: false, parallelToolCallsDisabled: true });
+  });
 });
