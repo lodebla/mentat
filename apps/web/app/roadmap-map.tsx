@@ -212,7 +212,8 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
       <div className="roadmap-canvas" style={{ position: 'relative', width, height, zoom: scale }}>
         <svg aria-hidden="true" width={width} height={height} style={{ position: 'absolute', inset: 0 }}>
           <defs><marker id={compact ? 'arrow-small' : 'arrow-full'} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="currentColor" /></marker></defs>
-          {graph.edges.filter((edge) => showHidden || !edge.hidden).map((edge) => { const from = positions.get(edge.from)!; const to = positions.get(edge.to)!; return <line key={`${edge.from}-${edge.to}`} data-testid={edge.hidden ? 'hidden-edge' : 'edge'} x1={from.x} y1={from.y + 80} x2={to.x} y2={to.y - 80} stroke="currentColor" strokeWidth="1.25" strokeDasharray={edge.hidden ? '5 4' : undefined} markerEnd={`url(#${compact ? 'arrow-small' : 'arrow-full'})`} />; })}
+          {/* A card is as tall as its content (70–160 px): each line starts inside its card, at half the smallest height, and the opaque card above it hides the part inside, so the arrow leaves from the card's real lower edge. */}
+          {graph.edges.filter((edge) => showHidden || !edge.hidden).map((edge) => { const from = positions.get(edge.from)!; const to = positions.get(edge.to)!; return <line key={`${edge.from}-${edge.to}`} data-testid={edge.hidden ? 'hidden-edge' : 'edge'} x1={from.x} y1={from.y - 45} x2={to.x} y2={to.y - 80} stroke="currentColor" strokeWidth="1.25" strokeDasharray={edge.hidden ? '5 4' : undefined} markerEnd={`url(#${compact ? 'arrow-small' : 'arrow-full'})`} />; })}
         </svg>
         {graph.nodes.map((node) => {
           const concept = proposal.concepts.find((item) => item.id === node.id)!;
