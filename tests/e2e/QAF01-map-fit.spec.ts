@@ -91,6 +91,16 @@ test('«Adatta» brings every node of the roadmap whole inside the map area', as
     await fit.click();
     await expect(fit).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(outside).toEqual([]);
+
+    // Every arrow leaves from its card, whatever the card's height: the start of each line lies on the box of a node.
+    await expect(map.getByTestId('edge')).toHaveCount(3);
+    const detached = await map.evaluate((element) => {
+      const nodes = [...element.querySelectorAll('.roadmap-node')].map((node) => node.getBoundingClientRect());
+      return [...element.querySelectorAll('[data-testid="edge"]')].map((line) => line.getBoundingClientRect())
+        .filter((line) => !nodes.some((node) => line.left >= node.left - 0.5 && line.left <= node.right + 0.5 && line.top >= node.top - 0.5 && line.top <= node.bottom + 0.5))
+        .map((line) => `${line.left},${line.top}`);
+    });
+    expect(detached).toEqual([]);
   } finally {
     const { promise, resolve } = Promise.withResolvers<void>();
     provider.close(() => resolve());
