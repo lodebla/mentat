@@ -63,20 +63,78 @@ function anthropicThinkingOn(payload: Record<string, unknown>): boolean {
   return thinking !== undefined && thinking.type !== 'disabled';
 }
 
+/**
+ * Anthropic's limits across the strict schemas of one request (structured outputs, «Schema complexity limits»): strict tools,
+ * optional parameters, parameters with a union. Beyond them it refuses the request with a 400. Counted at every depth.
+ */
+const ANTHROPIC_STRICT_LIMITS = { tools: 20, optional: 24, unions: 16 } as const;
+
+function anthropicComplexity(schema: unknown, total: { optional: number; unions: number }): { optional: number; unions: number } {
+  const node = record(schema);
+  if (!node) return total;
+  const required = new Set(Array.isArray(node.required) ? node.required : []);
+  for (const [key, property] of Object.entries(record(node.properties) ?? {})) {
+    if (!required.has(key)) total.optional += 1;
+    const child = record(property);
+    if (Array.isArray(child?.anyOf) || Array.isArray(child?.type)) total.unions += 1;
+    anthropicComplexity(property, total);
+  }
+  anthropicComplexity(node.items, total);
+  if (Array.isArray(node.anyOf)) for (const variant of node.anyOf) anthropicComplexity(variant, total);
+  return total;
+}
+
+/**
+ * The request with its tools strict: those of `tools` and those added mid-conversation (`tool_addition` blocks), pi-ai's deferred
+ * placeholder aside (never active, never callable). Undefined when the request offers no tool or its strict schemas would pass
+ * Anthropic's limits: it then goes as it is, and its tools are not strict.
+ */
+function anthropicStrictRequest(source: Record<string, unknown>): Record<string, unknown> | undefined {
+  const sent: Record<string, unknown>[] = [];
+  const strictTool = (tool: unknown): unknown => {
+    const definition = record(tool);
+    if (!definition || definition.defer_loading === true) return tool;
+    const strict = { ...definition, input_schema: toStrictToolSchema(definition.input_schema, 'anthropic'), strict: true };
+    sent.push(strict);
+    return strict;
+  };
+  const tools = Array.isArray(source.tools) ? source.tools.map(strictTool) : undefined;
+  const messages = Array.isArray(source.messages) ? source.messages.map((message) => {
+    const entry = record(message);
+    if (!entry || !Array.isArray(entry.content) || !entry.content.some((block) => record(block)?.type === 'tool_addition')) return message;
+    return {
+      ...entry,
+      content: entry.content.map((block) => {
+        const addition = record(block);
+        const added = record(addition?.tool);
+        return addition?.type === 'tool_addition' && added ? { ...addition, tool: { ...added, definition: strictTool(added.definition) } } : block;
+      }),
+    };
+  }) : undefined;
+  const { optional, unions } = sent.reduce<{ optional: number; unions: number }>((total, tool) => anthropicComplexity(tool.input_schema, total), { optional: 0, unions: 0 });
+  if (sent.length === 0 || sent.length > ANTHROPIC_STRICT_LIMITS.tools || optional > ANTHROPIC_STRICT_LIMITS.optional || unions > ANTHROPIC_STRICT_LIMITS.unions) {
+    return undefined;
+  }
+  return { ...source, ...(tools ? { tools } : {}), ...(messages ? { messages } : {}) };
+}
+
+/** `anthropicStrictTools`: the model's catalog entry supports strict tools (`compat.supportsStrictTools`). */
 export function applyModelVerificationPayloadPolicy(
   payload: unknown,
   api: ProviderApi,
   role: ProviderRole,
+  anthropicStrictTools = false,
 ): PolicyAppliedPayload {
   const source = record(payload);
   if (!source || !roleRequiresToolVerification(role)) {
     return { payload, capabilities: { strictTools: false, parallelToolCallsDisabled: false } };
   }
   if (api === 'anthropic-messages') {
+    const strict = anthropicStrictTools ? anthropicStrictRequest(source) : undefined;
     const type = anthropicThinkingOn(source) ? 'auto' : 'any';
     return {
-      payload: { ...source, tool_choice: { type, disable_parallel_tool_use: true } },
-      capabilities: { strictTools: false, parallelToolCallsDisabled: true },
+      payload: { ...(strict ?? source), tool_choice: { type, disable_parallel_tool_use: true } },
+      capabilities: { strictTools: strict !== undefined, parallelToolCallsDisabled: true },
     };
   }
   const tools = Array.isArray(source.tools) ? source.tools : [];
@@ -111,13 +169,13 @@ export function createModelVerificationPayloadHook(
   api: ProviderApi,
   role: ProviderRole,
   observed: ProviderRequestCapabilities,
-  chatgptSubscription = false,
+  options: { readonly chatgptSubscription: boolean; readonly anthropicStrictTools: boolean },
 ): (payload: unknown) => unknown {
   return (payload) => {
-    const result = applyModelVerificationPayloadPolicy(payload, api, role);
+    const result = applyModelVerificationPayloadPolicy(payload, api, role, options.anthropicStrictTools);
     observed.strictTools = result.capabilities.strictTools;
     observed.parallelToolCallsDisabled = result.capabilities.parallelToolCallsDisabled;
-    if (chatgptSubscription) Object.assign(observed, chatgptRequestViolations(result.payload));
+    if (options.chatgptSubscription) Object.assign(observed, chatgptRequestViolations(result.payload));
     return result.payload;
   };
 }

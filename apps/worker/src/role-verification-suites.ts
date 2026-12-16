@@ -445,7 +445,7 @@ function scenarioRun(context: RunContext, role: SuiteRole, scenarioId: string): 
   if (role === 'solver') {
     const scenario = SOLVER_SCENARIOS.find(({ id }) => id === scenarioId)!;
     return singleInvocationRun(context, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, JSON.stringify(solverInput(scenario.item)), (message) => {
-      // Without strict mode (Anthropic) the arguments may miss the schema: the scenario fails, the role is not unsuitable.
+      // Without strict mode the arguments may miss the schema: the scenario fails, the role is not unsuitable.
       const feedback = validSolverFeedback(message);
       return feedback ? scenario.evaluate(feedback) : 'La risposta non rispetta lo schema del feedback del risolutore.';
     });

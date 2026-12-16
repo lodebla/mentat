@@ -137,7 +137,10 @@ export function createPiModelSession(input: {
     systemPrompt,
     ...(requiresTool ? { tools: [MODEL_VERIFICATION_TOOL] as const } : {}),
     capabilities,
-    onPayload: createModelVerificationPayloadHook(configuration.api, configuration.role, capabilities, configuration.accessMode === 'subscription'),
+    onPayload: createModelVerificationPayloadHook(configuration.api, configuration.role, capabilities, {
+      chatgptSubscription: configuration.accessMode === 'subscription',
+      anthropicStrictTools: configuration.provider === 'anthropic' && catalog?.compat !== undefined && 'supportsStrictTools' in catalog.compat && catalog.compat.supportsStrictTools === true,
+    }),
     ...(catalog?.cost ? { catalogPrice: catalog.cost } : {}),
   };
 }

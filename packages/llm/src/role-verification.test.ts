@@ -194,7 +194,7 @@ describe('role verification suites', () => {
     }
   });
 
-  it('does not make strict tools eliminatory for the solver, which the spec leaves out (Anthropic has no strict mode)', () => {
+  it('does not make strict tools eliminatory for the solver, which the spec leaves out (a provider without strict mode)', () => {
     const { capabilities } = applyModelVerificationPayloadPolicy({ tools: [{ name: SOLVER_FEEDBACK_TOOL.name }] }, 'anthropic-messages', 'solver');
     expect(capabilities).toEqual({ strictTools: false, parallelToolCallsDisabled: true });
     const base = { capabilities, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL] };

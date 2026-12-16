@@ -744,7 +744,7 @@ export interface InvocationRequirementsInput {
 /**
  * The first eliminatory requirement one received response misses, or null. Behaviour is judged by the scenario, not here.
  * Strict tools are eliminatory for the Tutor, the Reviewer and the generators: for the solver the spec does not list them, so a
- * provider without strict mode (Anthropic) stays usable and arguments outside the schema fail the scenario instead.
+ * provider without strict mode (a model outside the catalog, Anthropic tools beyond its strict limits) stays usable and arguments outside the schema fail the scenario instead.
  * The continuity summary is held to streaming and disabled SDK retries only: its tool output is judged by its scenario.
  */
 export function invocationEliminatoryFailure(input: InvocationRequirementsInput): EliminatoryRequirement | null {

@@ -1,18 +1,42 @@
 /**
- * OpenAI's strict mode accepts a subset of JSON Schema (https://developers.openai.com/api/docs/guides/structured-outputs,
+ * Strict mode accepts a subset of JSON Schema, which differs by provider. OpenAI (https://developers.openai.com/api/docs/guides/structured-outputs,
  * «Supported schemas»): every property of an object is required, `additionalProperties` is false, and only the keywords listed
- * here constrain a value. The tool contracts stay as they are written: `toStrictToolSchema` derives what is sent, and
- * `dropStrictNulls` brings the arguments received back to the contract.
+ * here constrain a value. Anthropic (https://platform.claude.com/docs/en/build-with-claude/structured-outputs, «JSON Schema
+ * limitations»): `additionalProperties` is false, a property may stay optional, and numeric constraints, `maxItems` and a
+ * `minItems` other than 0 or 1 are refused. The tool contracts stay as they are written: `toStrictToolSchema` derives what is
+ * sent, and `dropStrictNulls` brings the arguments received back to the contract.
  */
-const STRICT_KEYWORDS = new Set([
+export type StrictDialect = 'openai' | 'anthropic';
+
+const OPENAI_KEYWORDS = new Set([
   'type', 'description', 'title', 'enum', 'const', 'anyOf', 'items', 'properties', 'required', 'additionalProperties',
   'multipleOf', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minItems', 'maxItems',
 ]);
-const STRICT_FORMATS = new Set(['date-time', 'time', 'date', 'duration', 'email', 'hostname', 'ipv4', 'ipv6', 'uuid']);
+const OPENAI_FORMATS = new Set(['date-time', 'time', 'date', 'duration', 'email', 'hostname', 'ipv4', 'ipv6', 'uuid']);
 /** A lookaround or a `\u` escape: outside the regular expressions a constrained decoder can follow. */
-const COMPLEX_PATTERN = /\(\?[=!<]|\\u/;
+const OPENAI_COMPLEX_PATTERN = /\(\?[=!<]|\\u/;
+const ANTHROPIC_KEYWORDS = new Set(['type', 'description', 'title', 'enum', 'const', 'anyOf', 'items', 'properties', 'required', 'additionalProperties']);
+const ANTHROPIC_FORMATS = new Set([...OPENAI_FORMATS, 'uri']);
+/** Also a backreference or a word boundary, which Anthropic lists as unsupported. */
+const ANTHROPIC_COMPLEX_PATTERN = /\(\?[=!<]|\\u|\\[1-9bB]/;
+
+function supported(dialect: StrictDialect, key: string, value: unknown): boolean {
+  if (dialect === 'openai') {
+    return key === 'format' ? OPENAI_FORMATS.has(String(value))
+      : key === 'pattern' ? !OPENAI_COMPLEX_PATTERN.test(String(value))
+        : OPENAI_KEYWORDS.has(key);
+  }
+  return key === 'format' ? ANTHROPIC_FORMATS.has(String(value))
+    : key === 'pattern' ? !ANTHROPIC_COMPLEX_PATTERN.test(String(value))
+      : key === 'minItems' ? value === 0 || value === 1
+        : ANTHROPIC_KEYWORDS.has(key);
+}
+
 /** Constraints strict mode cannot enforce: the model reads them in the description, and the contract still checks the arguments. */
-const DESCRIBED_KEYWORDS = new Set(['minLength', 'maxLength', 'uniqueItems', 'format', 'pattern']);
+const DESCRIBED_KEYWORDS = new Set([
+  'minLength', 'maxLength', 'uniqueItems', 'format', 'pattern',
+  'multipleOf', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minItems', 'maxItems',
+]);
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -26,38 +50,36 @@ function allowsNull(schema: Record<string, unknown>): boolean {
 }
 
 /**
- * The schema of a tool as strict mode accepts it. An optional property becomes required and nullable (the model sends `null`
- * where it would have omitted it), every object refuses unknown properties, and a constraint outside the subset moves to the
- * description. An intersection of plain values (a path that is also a non-blank text) becomes one schema with the keywords of
- * its members. The source schema is not modified.
+ * The schema of a tool as strict mode accepts it. Every object refuses unknown properties, and a constraint outside the subset
+ * moves to the description. For OpenAI an optional property becomes required and nullable (the model sends `null` where it would
+ * have omitted it); Anthropic takes it optional, and a nullable copy would count against its limit on union parameters. An
+ * intersection of plain values (a path that is also a non-blank text) becomes one schema with the keywords of its members. The
+ * source schema is not modified.
  */
-export function toStrictToolSchema(schema: unknown): unknown {
+export function toStrictToolSchema(schema: unknown, dialect: StrictDialect = 'openai'): unknown {
   const source = record(schema);
   if (!source) return schema;
-  const members = Array.isArray(source.allOf) ? source.allOf.map((member) => record(toStrictToolSchema(member)) ?? {}) : [];
+  const members = Array.isArray(source.allOf) ? source.allOf.map((member) => record(toStrictToolSchema(member, dialect)) ?? {}) : [];
   const strict: Record<string, unknown> = Object.assign({}, ...members);
   const described: string[] = [];
   for (const [key, value] of Object.entries(source)) {
-    const supported = key === 'format' ? STRICT_FORMATS.has(String(value))
-      : key === 'pattern' ? !COMPLEX_PATTERN.test(String(value))
-        : STRICT_KEYWORDS.has(key);
-    if (supported) strict[key] = value;
+    if (supported(dialect, key, value)) strict[key] = value;
     else if (DESCRIBED_KEYWORDS.has(key)) described.push(`${key}: ${JSON.stringify(value)}`);
   }
   const descriptions = [...members.map((member) => member.description), source.description, described.length > 0 ? `(${described.join(', ')})` : undefined]
     .filter((description) => typeof description === 'string');
   if (descriptions.length > 0) strict.description = descriptions.join(' ');
-  if (Array.isArray(source.anyOf)) strict.anyOf = source.anyOf.map(toStrictToolSchema);
-  if (record(source.items)) strict.items = toStrictToolSchema(source.items);
+  if (Array.isArray(source.anyOf)) strict.anyOf = source.anyOf.map((variant) => toStrictToolSchema(variant, dialect));
+  if (record(source.items)) strict.items = toStrictToolSchema(source.items, dialect);
   const properties = record(source.properties);
   if (properties) {
     const required = new Set(Array.isArray(source.required) ? source.required : []);
     strict.properties = Object.fromEntries(Object.entries(properties).map(([key, property]) => {
-      const strictProperty = toStrictToolSchema(property);
-      const optional = !required.has(key) && !allowsNull(record(strictProperty) ?? {});
-      return [key, optional ? { anyOf: [strictProperty, { type: 'null' }] } : strictProperty];
+      const strictProperty = toStrictToolSchema(property, dialect);
+      const nullable = dialect === 'openai' && !required.has(key) && !allowsNull(record(strictProperty) ?? {});
+      return [key, nullable ? { anyOf: [strictProperty, { type: 'null' }] } : strictProperty];
     }));
-    strict.required = Object.keys(properties);
+    strict.required = dialect === 'openai' ? Object.keys(properties) : Object.keys(properties).filter((key) => required.has(key));
   }
   if (source.type === 'object') strict.additionalProperties = false;
   return strict;
