@@ -1210,6 +1210,8 @@ Per l'MVP il Tutor può scegliere una sola tra cinque azioni:
 
 Domanda pedagogica non valutata e non bloccante: il learner può rispondere, chiedere aiuto o lasciarla cadere. Prima di aiutare, il Tutor lo incoraggia a provare da solo (§10). Non produce evidenze. Un'`ask` a scelta mostra le opzioni come pulsanti, con la scrittura libera sempre possibile. Il primo messaggio del learner dopo un'`ask` si collega come risposta, anche se chiede aiuto. Un'`ask` è **aperta** se non riceve alcun messaggio prima di un cambio di focus, "Prossimo nodo" o "Termina sessione", oppure se un'altra azione del Tutor la supera. Resta nello storico con l'etichetta discreta "domanda aperta" e "Rispondi", che la cita nella barra di scrittura, ed entra nel contesto di ripresa; senza promemoria né contatori.
 
+Le opzioni e la risposta selezionata mostrano la stessa formattazione Markdown in linea, compreso il codice.
+
 Esempi:
 
 - elicitare conoscenza pregressa;

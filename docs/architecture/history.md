@@ -39,6 +39,11 @@ La cancellazione mirata (sessione o progetto) toglie le etichette `storico:` dai
 
 ## Log paginato e domande aperte
 
+Nella chat di studio, `InlineMarkdown` mostra la formattazione delle opzioni sia nei pulsanti sia nella risposta collegata quando il testo coincide con una delle opzioni della domanda caricata.
+Il testo salvato rimane invariato e i messaggi liberi restano testo semplice.
+In preparazione e nello studio il campo cresce da una a otto righe, poi scorre.
+Quando lo spazio è ridotto, i comandi passano sotto il campo.
+
 `readConversation` restituisce le ultime 50 voci (`CONVERSATION_PAGE_ENTRIES`) con `olderCursor` (il `seq` della più vecchia) quando ce ne sono di precedenti; lo stesso vale per gli eventi `conversation_updated`.
 `GET /api/projects/:id/conversation?sessionId&before[&limit]` (SDK `getConversationPage`) legge la pagina precedente.
 Il contesto del Tutor legge sempre tutto il log (`'all'`).
