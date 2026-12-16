@@ -64,8 +64,9 @@ test.use({ hasTouch: true });
 async function checkTargets(controls: Locator) {
   await expect(controls.first()).toBeVisible();
   for (const control of await controls.all()) {
-    const rect = (await control.boundingBox())!;
-    expect.soft(Math.min(rect.width, rect.height)).toBeGreaterThanOrEqual(44);
+    // Use layout sizes: a translated drawer can turn 44 into 43.99998 in viewport coordinates.
+    const size = await control.evaluate((element) => Math.min(element.offsetWidth, element.offsetHeight));
+    expect.soft(size).toBeGreaterThanOrEqual(44);
   }
 }
 
