@@ -38,7 +38,7 @@ import { QaSurface, useQaLog } from './qa-panel';
 import { announceCurrentNodes, announceCurrentProject, announceProjects } from './app-shell';
 import { Badge, Callout, Disclosure, Field, TabPanel, Tabs, type TabItem } from './ui';
 import { Icon } from './icons';
-import { openWorkspace, projectHomeHash, workspaceHash, workspaceScreen, type WorkspaceTab } from './workspace-nav';
+import { openWorkspace, projectHomeHash, restoreWorkspaceHash, workspaceHash, workspaceScreen, type WorkspaceTab } from './workspace-nav';
 import { projectState } from './project-state';
 
 const WORKSPACE_TABS: readonly TabItem[] = [
@@ -106,11 +106,22 @@ function isPendingCommand(value: unknown): value is PendingCommand {
 
 function restorePendingCommand(storageKey: string): PendingCommand | null {
   try {
-    const stored = localStorage.getItem(storageKey);
+    // Keep a durable copy per command. A reload prefers this tab's command; a reopened browser can still recover one.
+    const own = sessionStorage.getItem(storageKey);
+    const key = own && localStorage.getItem(`${storageKey}.${own}`) !== null ? `${storageKey}.${own}`
+      : Object.keys(localStorage).find((candidate) => candidate.startsWith(`${storageKey}.`)) ?? storageKey;
+    const stored = localStorage.getItem(key);
     if (!stored) return null;
     const value: unknown = JSON.parse(stored);
-    if (isPendingCommand(value)) return value;
-    localStorage.removeItem(storageKey);
+    if (isPendingCommand(value)) {
+      if (key === storageKey) {
+        localStorage.setItem(`${storageKey}.${value.commandId}`, stored);
+        localStorage.removeItem(storageKey);
+      }
+      sessionStorage.setItem(storageKey, value.commandId);
+      return value;
+    }
+    localStorage.removeItem(key);
   } catch {
     return null;
   }
@@ -119,15 +130,17 @@ function restorePendingCommand(storageKey: string): PendingCommand | null {
 
 function savePendingCommand(storageKey: string, command: PendingCommand): void {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(command));
+    localStorage.setItem(`${storageKey}.${command.commandId}`, JSON.stringify(command));
+    sessionStorage.setItem(storageKey, command.commandId);
   } catch {
     // The current page can still retry the in-memory command if browser storage is unavailable.
   }
 }
 
-function clearPendingCommand(storageKey: string): void {
+function clearPendingCommand(storageKey: string, commandId: string): void {
   try {
-    localStorage.removeItem(storageKey);
+    localStorage.removeItem(`${storageKey}.${commandId}`);
+    sessionStorage.removeItem(storageKey);
   } catch {
     // The persisted copy is best-effort; command receipts remain authoritative on the server.
   }
@@ -141,6 +154,7 @@ interface ProjectDashboardProps {
   readonly account: Session;
   readonly initialProjects: readonly ProjectSummary[];
   readonly localRepositoriesEnabled: boolean;
+  readonly testerViewEnabled: boolean;
 }
 
 function summaryFromSnapshot(snapshot: ProjectSnapshot): ProjectSummary {
@@ -165,7 +179,7 @@ function providerDisclosureText(disclosures: readonly ProviderDisclosure[] | nul
   return disclosures.map((item) => `${item.provider} ${item.model} (${PROVIDER_ROLE_NAMES[item.role]})`).join(', ');
 }
 
-export default function ProjectDashboard({ account, initialProjects, localRepositoriesEnabled }: ProjectDashboardProps) {
+export default function ProjectDashboard({ account, initialProjects, localRepositoriesEnabled, testerViewEnabled }: ProjectDashboardProps) {
   const client = useMemo(() => new MentatClient(), []);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
   useEffect(() => { announceProjects(projects); }, [projects]);
@@ -255,6 +269,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }, [client]);
 
   useEffect(() => {
+    restoreWorkspaceHash();
     const readNodeRequest = () => {
       const match = /^#nodo\/([^/]+)\/(.+)$/.exec(window.location.hash);
       if (!match) return;
@@ -593,6 +608,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       setProjectSnapshots((current) => {
         const existing = current.get(event.projectId);
         if (!existing || existing.asOfSeq > event.seq) return current;
+        // A verdict can end the assessment or offer help. Read both together before the panel advances.
+        if ((event.type === 'exercise_evaluation_completed' || event.type === 'exercise_evaluation_failed') &&
+            (existing.pretest?.currentExerciseId === event.data.exerciseId || existing.testOut?.currentExerciseId === event.data.exerciseId)) return current;
         const exercises = [...(existing.exercises ?? [])];
         const index = exercises.findIndex((exercise) => exercise.exerciseId === event.data.exerciseId);
         if (index === -1) exercises.push(event.data);
@@ -647,8 +665,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }, []);
 
   useEffect(() => {
-    void refreshTesterView();
-  }, [refreshTesterView]);
+    if (testerViewEnabled) void refreshTesterView();
+  }, [refreshTesterView, testerViewEnabled]);
 
   useEffect(() => {
     if (testerView?.active) void refreshTesterView();
@@ -660,8 +678,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       onProvisional: applyProvisional,
       onResync: (projectId, event) => {
         qaResync(projectId, event.reason);
-        void client.getProject(projectId).then((snapshot) => {
+        void client.getProject(projectId, { includeArchived: true }).then((snapshot) => {
           if (!active.current || archivedProjects.current.has(projectId)) return;
+          if (snapshot.archivedAt) { forgetArchivedProject(projectId); return; }
           applySnapshot(snapshot);
           // The snapshot may hold facts no event announces (the stream restarts from its cursor): the tester Elo panels read again.
           reloadTesterReadings({ kind: 'resync', projectId });
@@ -710,7 +729,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       subscription.close();
       streams.current = null;
     };
-  }, [applyEvent, applyProvisional, applySnapshot, client, initialProjects, loadSnapshot, markStreamReconnecting, qaFact, qaResync, refreshTesterView, reloadTesterReadings, subscribeProject]);
+  }, [applyEvent, applyProvisional, applySnapshot, client, forgetArchivedProject, initialProjects, loadSnapshot, markStreamReconnecting, qaFact, qaResync, refreshTesterView, reloadTesterReadings, subscribeProject]);
 
 
   async function toggleTesterView() {
@@ -847,7 +866,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     setMessage('Invio del comando…');
     try {
       const receipt = await client.createProject(command);
-      clearPendingCommand(pendingStorageKey);
+      clearPendingCommand(pendingStorageKey, command.commandId);
       setPending(null);
       setTopic('');
       setExpectedKnowledge('');
@@ -860,7 +879,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       openWorkspace(receipt.projectId);
     } catch (error) {
       if (error instanceof MentatApiError && (error.code === 'stale' || error.code === 'conflict' || error.code === 'command_id_reused')) {
-        clearPendingCommand(pendingStorageKey);
+        clearPendingCommand(pendingStorageKey, command.commandId);
         setPending(null);
         setMessage(error.code === 'stale'
           ? 'Questa scheda non era aggiornata. Lo stato è stato rifiutato; ricarica prima di riprovare.'

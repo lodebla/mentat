@@ -333,6 +333,13 @@ describe('V03: one daily review plan for the learner and the review session it s
     const closed = await client.getProject(first.projectId);
     expect(closed.review).toMatchObject({ reviewId, sessionId, status: 'completed', endReason: 'no_item_fits', currentExerciseId: null });
     expect(closed.review!.items.map(({ targetId, state }) => [targetId, state])).toEqual([[planned!.targetId, 'verified'], [skipped!.targetId, 'not_done']]);
+    const consolidated = (project: typeof closed, conceptId: string) => {
+      const learning = project.learning as { projections: { concepts: { conceptId: string; consolidated: boolean }[] } };
+      return learning.projections.concepts.find((concept) => concept.conceptId === conceptId)?.consolidated;
+    };
+    expect(consolidated(snapshot, planned!.conceptId)).toBe(false);
+    expect(consolidated(closed, planned!.conceptId)).toBe(true);
+    expect(consolidated(closed, skipped!.conceptId)).toBe(false);
     expect((await allEvents(first.projectId)).filter((event) => event.type === 'review_completed')).toHaveLength(1);
     // A command on the earlier version changes nothing.
     expect(await command(first.projectId, 'next_review', { commandId: newCommandId(), reviewId, expectedVersion: version }))

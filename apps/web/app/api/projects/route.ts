@@ -20,8 +20,6 @@ interface ExistingCommand {
   };
   receipt: AcceptedReceipt;
   work_id: string | null;
-  work_status: string | null;
-  queued_at: Date | null;
 }
 
 export async function GET(request: Request): Promise<Response> {
@@ -83,8 +81,7 @@ export async function POST(request: Request): Promise<Response> {
   };
   const client = await runtimeState.database.pool.connect();
   let effectiveReceipt: AcceptedReceipt = receipt;
-  let effectiveWorkId: string = workId;
-  let shouldQueue = true;
+  let effectiveWorkId: string | null = workId;
 
   try {
     await client.query('BEGIN');
@@ -110,16 +107,15 @@ export async function POST(request: Request): Promise<Response> {
 
     if (inserted.rowCount === 0) {
       const prior = await client.query<ExistingCommand>(
-        `SELECT c.command_type, c.payload, c.receipt, c.work_id,
-                w.status AS work_status, w.queued_at
-         FROM commands c LEFT JOIN work_items w ON w.id = c.work_id
-         WHERE c.account_id = $1 AND c.command_id = $2`,
+        'SELECT command_type, payload, receipt, work_id FROM commands WHERE account_id = $1 AND command_id = $2',
         [session.accountId, input.commandId],
       );
       const previous = prior.rows[0];
       if (!previous) {
         throw new Error('The existing command could not be read.');
       }
+      // Nothing was written: the transaction ends here, so the account lock is not kept by a connection back in the pool.
+      await client.query('COMMIT');
       const previousGoal: ProjectGoal | undefined = previous.payload.goal
         && typeof previous.payload.goal.expectedKnowledge === 'string'
         && typeof previous.payload.goal.expectedCapabilities === 'string'
@@ -137,8 +133,7 @@ export async function POST(request: Request): Promise<Response> {
         return errorResponse('command_id_reused', 'This commandId was already used with a different payload.', 409);
       }
       effectiveReceipt = previous.receipt;
-      effectiveWorkId = previous.work_id ?? workId;
-      shouldQueue = previous.work_status === 'accepted' && previous.queued_at === null;
+      effectiveWorkId = previous.work_id;
     } else {
       await client.query(
         'INSERT INTO projects (id, account_id, topic, goal, status, created_at, updated_at) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $6)',
@@ -165,7 +160,8 @@ export async function POST(request: Request): Promise<Response> {
     client.release();
   }
 
-  if (shouldQueue) {
+  // A retry delivers the work again only if no queue holds it: the claim decides, atomically with the job it creates.
+  if (effectiveWorkId) {
     try {
       await enqueueWork(runtimeState, effectiveWorkId);
     } catch (error) {

@@ -113,9 +113,6 @@ export async function projectCandidates(client: Queryable, projectId: string, no
         && item.status === 'validated' && (!recallOnly || item.memoryMeasurement === 'recall') && item.itemId !== lastItemId)
       .map((item) => item.estimatedDurationSeconds);
     const key = `${target.id}\u0001${target.revision}\u0001${level}`;
-    // A recall served only by non-recall items: what Exercises generates for the target is not a recall either.
-    const onlyOtherMeasures = recallOnly && ready.rows.some(({ final_item: item }) => item.knowledgeTarget === target.id && String(item.targetRevision) === target.revision
-      && item.level === level && item.status === 'validated' && item.memoryMeasurement !== 'recall');
     const engagement = engaged.rows.find((row) => row.target_id === target.id);
     return {
       projectId,
@@ -125,7 +122,7 @@ export async function projectCandidates(client: Queryable, projectId: string, no
       level,
       recallOnly,
       estimatedDurationSeconds: durations.length > 0 ? Math.max(...durations) : null,
-      itemObtainable: !held.has(key) && !stopped.has(key) && !onlyOtherMeasures,
+      itemObtainable: !held.has(key) && !stopped.has(key),
       dueAt: scheduled?.dueAt ?? null,
       lastRecallAt: scheduled?.lastMemoryReviewAt ?? null,
       needsVerification,
@@ -232,8 +229,7 @@ export async function accountPlanDay(client: Queryable, accountId: string, now: 
 
 /**
  * Brings the learner's plan up to date with the current facts, in the caller's transaction: a new version only when the day, the budget
- * or the proposals change. Lock order: the account row (shared, already held by a command), the learner, then the day's proposals; never
- * a project row. Returns the current version.
+ * or the proposals change. Lock order: the account row, the projects in ID order, the learner's plan, then the day's proposals.
  *
  * V12: a deactivated account is planned nothing, whoever asks (a Tutor turn or a job prepared before the deactivation): the shared lock
  * on its row is the check right before the effect, so a deactivation waits for a plan being computed and no plan follows it. The plans
@@ -250,10 +246,8 @@ export async function ensureReviewPlanInTransaction(
   if (!(await client.query('SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE', [input.accountId])).rowCount) {
     return Number((await currentPlanRow(client, input.accountId))?.version ?? 0);
   }
-  // One lock order (FINAL, review I23): the projects of the account, then the plan. The reviews written below take a key share on
-  // their project; an evaluation commit holds its project `FOR UPDATE` and then asks the plan lock (`distributeReentryResiduals`).
-  // Taken here first, the plan waits for that commit instead of holding the lock it needs.
-  await client.query('SELECT 1 FROM projects WHERE account_id = $1 ORDER BY id FOR KEY SHARE', [input.accountId]);
+  // Wait for ongoing grades before taking the plan lock they need. SHARE conflicts with their NO KEY UPDATE.
+  await client.query('SELECT 1 FROM projects WHERE account_id = $1 ORDER BY id FOR SHARE', [input.accountId]);
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-plan:${input.accountId}`]);
   const { planDay, timeZone } = await accountPlanDay(client, input.accountId, input.now);
   // A request that read the clock before a later day was published (one held before this lock at midnight) changes nothing: the plan
@@ -302,7 +296,10 @@ export async function ensureReviewPlanInTransaction(
     for (const sample of reentry ? composed.samplesWithoutItem : []) {
       await client.query(
         `INSERT INTO review_reentry_preparations (reentry_id, project_id, target_id, target_revision, level)
-         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+         SELECT $1, $2, $3, $4, $5 WHERE NOT EXISTS (
+           SELECT 1 FROM exercise_preparations WHERE project_id = $2 AND target_id = $3 AND target_revision = $4
+             AND level = $5 AND purpose = 'study' AND status = 'pending'
+         ) ON CONFLICT DO NOTHING`,
         [reentry!.id, sample.projectId, sample.targetId, sample.targetRevision, sample.level],
       );
     }
@@ -436,8 +433,6 @@ async function dayDistribution(client: Queryable, accountId: string, planDay: st
   return onDay ? { reentryId: row.reentry_id, onDay } : null;
 }
 
-const SAMPLE_OUTCOMES: readonly string[] = ['pass', 'fail', 'partial'];
-
 /**
  * V09: once a sample of the learner's latest return is graded (in time or late, after a Reviewer failure), the other reviews its concept
  * needs are spread over the days of the horizon within each day's budget less its ordinary reviews, the excess left in the queue beyond
@@ -470,14 +465,16 @@ export async function distributeReentryResiduals(client: PoolClient, input: { re
   );
   const samples: ReentrySampleOutcome[] = [];
   for (const review of reviews.rows) {
-    const graded = await client.query<{ target_id: string; outcome: string }>(
+    const graded = await client.query<{ target_id: string; outcome: ReentrySampleOutcome['outcome'] }>(
       `SELECT DISTINCT ON (a.target_id) a.target_id, e.outcome FROM exercise_administrations a JOIN exercise_evidences e ON e.exercise_id = a.id
-       WHERE a.session_id = $1 AND a.project_id = $2 ORDER BY a.target_id, e.created_at DESC`, [review.session_id, review.project_id],
+       WHERE a.session_id = $1 AND a.project_id = $2 AND NOT e.after_clarification
+         AND e.recall_outcome IN ('success', 'failure') AND e.fsrs_rating IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM evidence_contestations c WHERE c.evidence_id = e.id)
+       ORDER BY a.target_id, e.created_at DESC`, [review.session_id, review.project_id],
     );
     for (const item of review.items) {
       const outcome = graded.rows.find((row) => row.target_id === item.targetId)?.outcome;
-      samples.push({ projectId: review.project_id, targetId: item.targetId, conceptId: item.conceptId,
-        outcome: outcome !== undefined && SAMPLE_OUTCOMES.includes(outcome) ? outcome as 'pass' | 'fail' | 'partial' : null });
+      samples.push({ projectId: review.project_id, targetId: item.targetId, conceptId: item.conceptId, outcome: outcome ?? null });
     }
   }
   const { planDay, timeZone } = await accountPlanDay(client, accountId, input.now);
@@ -605,8 +602,8 @@ class AccountSuspended extends Error {}
 /**
  * The persistent fact of every plan version, in the history of each project it concerns: the projects it proposes reviews for, with
  * their proposed targets and estimates, and the projects whose proposal of the day it removes, with an empty share. Each fact carries
- * the version, its day, the budget and the time zone. It is appended under the project's lock, after the plan transaction (which never
- * takes a project row), and once per version and project. A version is marked published once every project it concerns has its fact,
+ * the version, its day, the budget and the time zone. It is appended under the project's lock after the plan transaction,
+ * once per version and project. A version is marked published once every project it concerns has its fact,
  * so any later read, on any later day, completes what a stop left. V07: a return's fact comes first, and the samples it left without a
  * ready item are asked of Exercises. V09: a distribution a stop left unpublished is published too, and the versions of the days of its
  * horizon name its return.
@@ -729,29 +726,32 @@ async function requestReentryPreparations(pool: Pool, accountId: string, now: Da
     `SELECT q.reentry_id, q.project_id, q.target_id, q.target_revision, q.level FROM review_reentry_preparations q JOIN review_reentries r ON r.id = q.reentry_id
      WHERE r.account_id = $1 AND r.plan_day = $2::date AND q.requested_at IS NULL ORDER BY q.project_id, q.target_id`, [accountId, planDay],
   );
-  for (const sample of pending.rows) {
-    const key = [sample.reentry_id, sample.project_id, sample.target_id, sample.target_revision, sample.level];
-    const mark = 'UPDATE review_reentry_preparations SET work_id = $6, requested_at = $7 WHERE reentry_id = $1 AND project_id = $2 AND target_id = $3 AND target_revision = $4 AND level = $5 AND requested_at IS NULL';
-    const ran = await underLiveProject(pool, sample.project_id, async (client) => {
-      const locked = await client.query(`SELECT 1 FROM review_reentry_preparations WHERE reentry_id = $1 AND project_id = $2 AND target_id = $3 AND target_revision = $4 AND level = $5 AND requested_at IS NULL FOR UPDATE`, key);
+  const unclaimed = 'reentry_id = $1 AND project_id = $2 AND target_id = $3 AND target_revision = $4 AND level = $5 AND requested_at IS NULL';
+  const mark = `UPDATE review_reentry_preparations SET work_id = $6, requested_at = $7 WHERE ${unclaimed}`;
+  for (const { reentry_id: reentryId, project_id: projectId, target_id: targetId, target_revision: revision, level } of pending.rows) {
+    const ran = await underLiveProject(pool, projectId, async (client) => {
+      const locked = await client.query(`SELECT 1 FROM review_reentry_preparations WHERE ${unclaimed} FOR UPDATE`, [reentryId, projectId, targetId, revision, level]);
       if (!locked.rowCount) return;
-      const roadmap = await client.query<{ version: number; proposal: ApprovedRoadmap }>("SELECT version, proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'", [sample.project_id]);
-      const target = roadmap.rows[0]?.proposal.targets.find((entry) => entry.id === sample.target_id && entry.revision === sample.target_revision);
+      const roadmap = await client.query<{ version: number; proposal: ApprovedRoadmap }>("SELECT version, proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'", [projectId]);
+      const target = roadmap.rows[0]?.proposal.targets.find((entry) => entry.id === targetId && entry.revision === revision);
       // E18: a target held for review gets no automatic preparation, and the plan's request is automatic (no learner is waiting on it).
-      const underReview = await isTargetUnderReview(client, { projectId: sample.project_id, targetId: sample.target_id, targetRevision: sample.target_revision, level: sample.level });
+      const underReview = await isTargetUnderReview(client, { projectId, targetId, targetRevision: revision, level });
       const commandId = randomUUID();
       const workId = target && !underReview
         ? await requestExercisePreparation(client, {
-          accountId, projectId: sample.project_id, commandId, now, target: { id: target.id, revision: target.revision, statement: target.statement },
-          level: sample.level, roadmapVersion: Number(roadmap.rows[0]!.version), priority: 'interactive', unattended: true,
+          accountId, projectId, commandId, now, target: { id: targetId, revision, statement: target.statement },
+          level, roadmapVersion: Number(roadmap.rows[0]!.version), priority: 'interactive', unattended: true,
         })
         : null;
-      // Only work this request created is linked to the return: a preparation the learner already started (and promoted here) keeps
-      // its learner command as the cause of its facts.
-      const own = workId ? (await client.query('SELECT 1 FROM work_items WHERE id = $1 AND command_id = $2', [workId, commandId])).rowCount === 1 : false;
-      await client.query(mark, [...key, own ? workId : null, now]);
+      // Another flow started between the plan and the project lock. Its draft may not measure recall.
+      // Leave its cause intact and let the next plan ask again only if the sample is still missing.
+      if (workId && !(await client.query('SELECT 1 FROM work_items WHERE id = $1 AND command_id = $2', [workId, commandId])).rowCount) {
+        await client.query(`DELETE FROM review_reentry_preparations WHERE ${unclaimed}`, [reentryId, projectId, targetId, revision, level]);
+        return;
+      }
+      await client.query(mark, [reentryId, projectId, targetId, revision, level, workId, now]);
     });
-    if (!ran) await pool.query(mark, [...key, null, now]);
+    if (!ran) await pool.query(mark, [reentryId, projectId, targetId, revision, level, null, now]);
   }
 }
 

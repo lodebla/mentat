@@ -108,6 +108,22 @@ test('a study chat crosses two nodes in sections, reachable from the sections co
     await expect(headings.filter({ hasText: 'Subquery' })).toBeFocused();
     await page.screenshot({ path: test.info().outputPath('onechat-sections-1280.png') });
 
+    const message = 'Quando conviene una sottoquery invece di una join? Mi fai un esempio? '.repeat(5).trim();
+    await page.getByLabel('Messaggio al Tutor').fill(message);
+    await page.getByTestId('tutor-send').click();
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor').length).toBe(3);
+    await expect(screen.getByText('Ora le subquery (3): una query dentro un’altra.')).toBeVisible();
+    const reply = screen.getByText(message, { exact: true });
+    for (const width of [1280, 1024, 861, 840, 1600]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(sections).toBeVisible();
+      await expect(screen.getByTestId(`study-section-sessioni-${projectId}`)).toBeInViewport({ ratio: 1 });
+      await expect.poll(async () => {
+        const bubble = (await reply.boundingBox())!;
+        return bubble.x + bubble.width - (await sections.boundingBox())!.x;
+      }, { message: `Nodi della chat must not cover the message at ${width}px` }).toBeLessThanOrEqual(0);
+    }
+
     // The sections are the chat's: they come back after a reload.
     await reloadConversation(page);
     await expect(page.getByTestId('tutor-section-heading')).toHaveText(['Join', 'Subquery']);
@@ -118,6 +134,15 @@ test('a study chat crosses two nodes in sections, reachable from the sections co
     const header = page.locator('.roadmap-session-header:visible');
     const toggle = header.getByTestId('tutor-sections-toggle');
     await expect(toggle).toBeVisible();
+    for (const width of [320, 390, 360]) {
+      await page.setViewportSize({ width, height: 740 });
+      await expect(header.getByRole('button', { name: 'Prossimo nodo' })).toBeInViewport({ ratio: 1 });
+      await expect(header.getByRole('button', { name: 'Altre azioni della sessione' })).toBeInViewport({ ratio: 1 });
+      await expect(header.getByTestId('study-active-node')).toBeInViewport();
+    }
+    await toggle.click();
+    await page.keyboard.press('Escape');
+    await expect(toggle).toBeFocused();
     await expect(page.getByRole('navigation', { name: 'Nodi della chat' })).toBeHidden();
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -147,6 +172,7 @@ test('a study chat crosses two nodes in sections, reachable from the sections co
     await openTab(page, 'Roadmap');
     await page.getByRole('button', { name: 'Join: disponibile' }).click();
     await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByTestId('new-chat-node-joins').click();
+    await expect(page.getByTestId('study-active-node')).toHaveText('Nodo attivo: Join');
     await expect.poll(async () => (await client.getProject(projectId)).focus.sessions.filter((session) => session.kind === 'study' && session.status === 'active').map((session) => session.nodeId)).toEqual(['joins']);
     expect((await client.getProject(projectId)).focus.sessions.filter((session) => session.kind === 'study')).toHaveLength(3);
 
@@ -167,8 +193,9 @@ test('a study chat crosses two nodes in sections, reachable from the sections co
     } finally {
       await pool.end();
     }
-    await page.goto(`/#project-${projectId}`);
-    await openTab(page, 'Roadmap');
+    await reloadConversation(page);
+    await expect(page.getByRole('region', { name: 'Esercizio', exact: true })).toContainText('Quale join tiene tutte le righe di sinistra?');
+    await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Roadmap', exact: true }).click();
     await page.getByRole('button', { name: /^Subquery: / }).click();
     await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByTestId('new-chat-node-subquery').click();
     await page.getByRole('dialog', { name: 'Hai un esercizio senza risposta' }).getByTestId('leave-exercise-dont-know').click();

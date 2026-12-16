@@ -7,6 +7,8 @@ import { readCurrentEloState } from './elo-state';
 import { calculateProjectLearning, readEvidenceValidityEvents, readPretestVerifiedConcepts, readProjectEvidence, readTargetMemory } from './learning-progress';
 import { blockedPreparations, lastPreparationStopped, requestExercisePreparation } from './exercise-preparations';
 import { readCoveredTargetIds } from './target-coverage';
+import { chatLeftTargetNode } from './learning-sessions';
+import { exerciseLeftBehind } from './tutor-conversation';
 
 function shuffled<T>(values: readonly T[]): T[] {
   const result = [...values];
@@ -74,11 +76,11 @@ export async function readStudyLevels(client: Pool | PoolClient, projectId: stri
     studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence, validityEvents, now, pretestVerified: verified.has(target.conceptId) })]));
 }
 
-type ContinuationIntent = Pick<AdministrationInput, 'assessmentRunId' | 'testOut' | 'learnerRequest'>;
+type ContinuationIntent = Pick<AdministrationInput, 'assessmentRunId' | 'testOut' | 'learnerRequest'> & { sessionId: string | null };
 
-/** What a continuation delivers once its item is ready: the run it belongs to, a test-out, the learner's quoted request. */
-function continuationIntent(request: ContinuationIntent): string {
-  return JSON.stringify([request.assessmentRunId ?? null, request.testOut === true, request.learnerRequest ? [request.learnerRequest.kind, request.learnerRequest.quote] : null]);
+function sameContinuation(a: ContinuationIntent, b: ContinuationIntent): boolean {
+  return a.sessionId === b.sessionId && a.assessmentRunId === b.assessmentRunId && (a.testOut === true) === (b.testOut === true)
+    && a.learnerRequest?.kind === b.learnerRequest?.kind && a.learnerRequest?.quote === b.learnerRequest?.quote;
 }
 
 export async function administerExercise(pool: Pool, input: AdministrationInput): Promise<CommandOutcome> {
@@ -153,6 +155,23 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
       const kind = sessionId === session.rows[0]?.id ? session.rows[0].kind : (await client.query<{ kind: string }>('SELECT kind FROM learning_sessions WHERE id = $1', [sessionId])).rows[0]?.kind;
       if (kind === 'review') {
         return { conflict: { kind: 'conflict', conflictType: 'review_in_progress', factId: sessionId, message: 'Il ripasso propone solo gli esercizi del suo piano: riprendi una sessione di studio per altri esercizi.' } satisfies CommandOutcome };
+      }
+      if (kind === 'study' && !input.assessmentRunId) {
+        const open = await client.query<{ id: string }>(
+          `SELECT a.id FROM exercise_administrations a WHERE a.session_id = $1
+           AND (a.evaluation_status IN ('awaiting_answer', 'pending') OR (a.evaluation_status = 'evaluated' AND a.difficulty_status = 'pending'))
+           AND NOT ${exerciseLeftBehind('a')} LIMIT 1`, [sessionId]);
+        if (open.rows[0]) return { conflict: { kind: 'conflict', conflictType: 'exercise_answer_required', factId: open.rows[0].id, message: 'Concludi la prova in corso prima di iniziarne un’altra.' } satisfies CommandOutcome };
+        // A pending pool refill reserves nothing. Only a request that will open a trial in this chat holds the next goal.
+        if (!input.preparationCompleted) {
+          const preparing = await client.query<{ work_id: string; target_id: string }>(
+            `SELECT work_id, target_id FROM exercise_preparations WHERE project_id = $1 AND status = 'pending'
+             AND administration_request->>'sessionId' = $2 AND target_id <> $3`, [input.projectId, sessionId, target.id]);
+          for (const work of preparing.rows) {
+            if (await chatLeftTargetNode(client, { projectId: input.projectId, sessionId, targetId: work.target_id, workId: work.work_id })) continue;
+            return { conflict: { kind: 'conflict', conflictType: 'exercise_preparation_in_progress', factId: work.work_id, message: 'Sto già preparando una prova per questa chat.' } satisfies CommandOutcome };
+          }
+        }
       }
     }
     const evidence = await readProjectEvidence(client, input.projectId);
@@ -241,7 +260,7 @@ export async function reviewItemServable(client: Pool | PoolClient, input: Omit<
 async function preparationHeldForAnotherIntent(client: CommandScope['client'], workId: string, input: ContinuationIntent, lock: boolean): Promise<'free' | 'take_over' | 'refused'> {
   const holder = await client.query<{ administration_request: ContinuationIntent | null }>(`SELECT administration_request FROM exercise_preparations WHERE work_id=$1${lock ? ' FOR UPDATE' : ''}`, [workId]);
   const held = holder.rows[0]?.administration_request;
-  if (!held || continuationIntent(held) === continuationIntent(input)) return 'free';
+  if (!held || sameContinuation(held, input)) return 'free';
   const heldRunId = held.assessmentRunId ?? null;
   const dead = heldRunId !== null && (await client.query("SELECT 1 FROM assessment_runs WHERE id=$1 AND status='running'", [heldRunId])).rowCount === 0;
   return dead ? 'take_over' : 'refused';
@@ -270,7 +289,7 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
         // A stopped run's continuation is dead and is replaced.
         let takeOver = false;
         if (decision.status === 'preparation_required') {
-          const held = await preparationHeldForAnotherIntent(scope.client, preparationWorkId, input, true);
+          const held = await preparationHeldForAnotherIntent(scope.client, preparationWorkId, { ...input, sessionId }, true);
           if (held === 'refused') return { kind: 'conflict', conflictType: 'exercise_preparation_in_progress', factId: preparationWorkId, message: 'Lo stesso esercizio è già in preparazione per un’altra richiesta: riprova quando sarà pronto.' };
           takeOver = held === 'take_over';
         }

@@ -83,7 +83,10 @@ const draftDiscarded = 'La tua bozza è stata scartata: un’altra scheda ha gi�
  * page does not open scrolled to it. A change of phase still moves the focus.
  * `onAnswered`: called once the answer is accepted, with the answer sent.
  */
-export function ExercisePanel({ exercise, client, providerBusy, showQuestion = false, focusOnOpen = true, onAnswered }: { exercise: ExerciseView; client: MentatClient; providerBusy?: string | undefined; showQuestion?: boolean; focusOnOpen?: boolean; onAnswered?: (answer: ExerciseAnswer) => void }) {
+export function ExercisePanel({ exercise, client, providerBusy, showQuestion = false, focusOnOpen = true, onAnswered, requiredLevel }: {
+  exercise: ExerciseView; client: MentatClient; providerBusy?: string | undefined; showQuestion?: boolean; focusOnOpen?: boolean;
+  onAnswered?: (answer: ExerciseAnswer) => void; requiredLevel?: number | undefined;
+}) {
   const item = exercise.item;
   const [initial] = useState(() => restoredDraft(exercise));
   const [selected, setSelected] = useState<string[]>(initial.selected);
@@ -273,6 +276,9 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
       <svg className="exercise-result-icon" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" />{exercise.evidence.outcome === 'pass' ? <path d="m7 12 3 3 7-7" /> : exercise.evidence.outcome === 'partial' ? <path d="M6 12h12" /> : <path d="m8 8 8 8m0-8-8 8" />}</svg>
       <div className="exercise-result-body">
         {exercise.evidence.note && <p data-testid="exercise-result-note">{exercise.evidence.note}</p>}
+        {requiredLevel && !exercise.contestation && (exercise.evidence.afterClarification
+          ? <p>Per verificare questo obiettivo, prova un altro esercizio senza aiuti.</p>
+          : outcome === 'pass' && item.level < requiredLevel && <p>Hai superato il livello {item.level}. Per completare questo obiettivo serve il livello {requiredLevel}.</p>)}
         {elements.length > 0 ? <table className="exercise-element-results" aria-label="Risposte e soluzioni per elemento">
           <thead><tr><th scope="col">Elemento</th><th scope="col">La tua risposta</th><th scope="col">Soluzione</th></tr></thead>
           <tbody>{elements.map((element) => <tr key={element.id} data-testid={`exercise-result-${element.id}`}>

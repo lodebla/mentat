@@ -191,10 +191,9 @@ export async function runDataExports(
         try {
           await rm(partial, { force: true });
           const size = await buildArchive(database, { ...claimed, path: partial, linkDays, now, leaseSeconds, categories });
-          await rename(partial, final);
-          if (!await completeDataExport(database.pool, { exportId: claimed.exportId, attempt: claimed.attempt, byteSize: size, linkDays, now: now() })) {
-            await rm(final, { force: true });
-          }
+          const completed = await completeDataExport(database.pool, { exportId: claimed.exportId, attempt: claimed.attempt, byteSize: size, linkDays, now: now() },
+            () => rename(partial, final));
+          if (!completed) await rm(partial, { force: true });
         } catch (error) {
           await rm(partial, { force: true });
           if (error instanceof ExportWithdrawnError) return;

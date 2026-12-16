@@ -5,7 +5,8 @@ import { archivedTargetStatement, describeMapState, nodeState, prerequisiteReadi
 describe('accessible roadmap state', () => {
   it('keeps history, availability, current facts and recommendation distinct', () => {
     const base: NodeState = { progress: 'appreso', availability: 'con riserva', mastery: 'da riconfermare', memory: 'da ripassare', recommended: true, learnedTargets: 3, totalTargets: 4 };
-    expect(describeMapState(base)).toBe('Progresso storico: appreso, 3 di 4 obiettivi appresi. Disponibilità: con riserva. Padronanza corrente: da riconfermare. Memoria: da ripassare. Consigliato.');
+    expect(describeMapState(base)).toBe('Progresso storico: appreso. Obiettivi appresi: 3 di 4. Disponibilità: con riserva. Padronanza corrente: da riconfermare. Memoria: da ripassare. Consigliato.');
+    expect(describeMapState({ ...base, progress: 'in corso', learnedTargets: 0, totalTargets: 1 })).toContain('Obiettivi appresi: 0 di 1.');
     for (const mastery of ['non disponibile', 'consolidata'] as const) expect(describeMapState({ ...base, mastery })).toContain(`Padronanza corrente: ${mastery}.`);
     for (const memory of ['non disponibile', 'consolidata'] as const) expect(describeMapState({ ...base, memory })).toContain(`Memoria: ${memory}.`);
     for (const progress of ['da iniziare', 'in corso'] as const) expect(describeMapState({ ...base, progress })).toContain(`Progresso storico: ${progress}`);

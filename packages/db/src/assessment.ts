@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import type { ExerciseItem } from '@mentat/engine';
+import { countCorrectOptions, type ExerciseItem } from '@mentat/engine';
 import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, type ExerciseSelectionRecord } from '@mentat/contract';
 import { abandonedTrial } from './abandoned-trial';
 import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
@@ -271,7 +271,7 @@ export function learnerItem(item: ExerciseItem): JsonObject {
     ...(item.snapshotId ? { snapshotId: item.snapshotId } : {}), ...(item.codeExcerpts ? { codeExcerpts: item.codeExcerpts } : {}), ...(item.artifacts ? { artifacts: item.artifacts.map(({ type, goal, semanticSummary, svg }) => ({ type, goal, ...(semanticSummary ? { semanticSummary } : {}), ...(svg ? { svg } : {}) })) } : {}) };
   const option = ({ id, text, codeRef }: { id: string; text: string; codeRef?: unknown }) => ({ id, text, ...(codeRef ? { codeRef } : {}) });
   if (item.type === 'multiple_choice' || item.type === 'true_false') return { ...common, options: item.options.map(option),
-    ...(item.type === 'multiple_choice' ? item.options.filter((entry) => entry.correct).length > 1
+    ...(item.type === 'multiple_choice' ? countCorrectOptions(item) > 1
       ? { multiple: true, instruction: MULTIPLE_ANSWERS_INSTRUCTION } : { multiple: false } : {}) };
   if (item.type === 'matching') return { ...common, leftItems: item.leftItems.map(option), rightOptions: item.rightOptions.map(option) };
   if (item.type === 'completion') return { ...common, spaces: item.spaces.map(({ id, options }) => ({ id, ...(options ? { options: options.map(option) } : {}) })) };

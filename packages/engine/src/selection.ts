@@ -383,9 +383,11 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
 
   const seen = new Set(input.seenItemIds ?? input.evidence.map(({ poolItemId }) => poolItemId));
   const isSeenHard = ({ item }: ExerciseSelectionItem) => item.difficultyBand === 'hard' && seen.has(item.itemId);
-  // The hard ceiling: no eligible hard item the learner has never seen. Seen hard items are never reused there.
+  // A spaced review may reuse a hard item only when no other eligible item fits. The project's last item was excluded above.
   const atCeiling = requestedBand === 'hard' && !candidates.some(({ item }) => item.difficultyBand === 'hard' && !seen.has(item.itemId));
-  if (atCeiling) candidates = candidates.filter((candidate) => !isSeenHard(candidate));
+  if (atCeiling && (input.source !== 'review' || !candidates.every(isSeenHard))) {
+    candidates = candidates.filter((candidate) => !isSeenHard(candidate));
+  }
 
   const prepare = <Priority extends 'interactive' | 'background'>(priority: Priority, difficultyBand: ExerciseDifficultyBand = requestedBand) => ({
     targetId: input.targetId,

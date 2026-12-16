@@ -313,8 +313,6 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     await database.pool.query("UPDATE assessment_runs SET status = 'concluded', concluded_at = $2, conclusion_reason = 'stopped' WHERE project_id = $1 AND status = 'running'", [learner.projectId, tick()]);
     // The probe was b-3; a study pass at level 2 on b-3 now supersedes it.
     await answered(learner, 'b-3', 2, 'pass', null);
-    // The order of the evaluation facts decides which observation supersedes which: the study pass comes after the probe.
-    await database.pool.query("UPDATE work_items SET completed_seq = extract(epoch FROM accepted_at)::int WHERE project_id = $1 AND work_type = 'evaluate_exercise'", [learner.projectId]);
     expect([...await readPretestVerifiedConcepts(database.pool, learner.projectId, tick())]).toEqual(['basi']);
     expect(await readCoveredTargetIds(database.pool, learner.projectId, tick())).toContain('b-1');
     expect(await study(learner, 'b-1')).toEqual({ preparedLevel: 2, purpose: 'study' });

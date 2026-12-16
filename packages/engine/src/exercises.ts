@@ -275,10 +275,14 @@ function validateOpenItem(item: OpenExerciseItem, errors: string[]): void {
   }
 }
 
+export function countCorrectOptions(item: MultipleChoiceExerciseItem | TrueFalseExerciseItem): number {
+  return item.options.reduce((count, option) => count + Number(option.correct), 0);
+}
+
 function validateMultipleChoiceItem(item: MultipleChoiceExerciseItem, errors: string[]): void {
   if (item.level !== 1) errors.push('multiple_choice items must be level 1');
   validateOptions(item.options, errors);
-  const correctCount = item.options.filter(({ correct }) => correct).length;
+  const correctCount = countCorrectOptions(item);
   const incorrectCount = item.options.length - correctCount;
   if (correctCount !== 1 && !(correctCount >= 2 && incorrectCount >= 1)) {
     errors.push('multiple_choice items require either one correct option or at least two correct and one incorrect option');
@@ -292,7 +296,7 @@ function validateMultipleChoiceItem(item: MultipleChoiceExerciseItem, errors: st
 function validateTrueFalseItem(item: TrueFalseExerciseItem, errors: string[]): void {
   if (item.level !== 1) errors.push('true_false items must be level 1');
   validateOptions(item.options, errors);
-  if (item.options.filter(({ correct }) => correct).length !== 1) {
+  if (countCorrectOptions(item) !== 1) {
     errors.push('true_false items require exactly one correct option');
   }
 }
@@ -610,7 +614,7 @@ export function scoreClosedAnswer(
     if (answer.selectedOptionIds.some((id) => !item.options.some((option) => option.id === id))) {
       errors.push('answer contains an unknown option ID');
     }
-    if (item.options.filter(({ correct }) => correct).length === 1 && answer.selectedOptionIds.length !== 1) {
+    if (countCorrectOptions(item) === 1 && answer.selectedOptionIds.length !== 1) {
       errors.push('single-choice answers must select exactly one option');
     }
     if (errors.length > 0) return invalidAnswer(errors);

@@ -31,7 +31,7 @@ test('a dashboard with seven projects keeps one stream and its other requests an
   for (let index = 1; index <= projectCount; index += 1) {
     const created = await page.request.post(`${baseUrl}/api/projects`, {
       headers: { origin: baseUrl },
-      data: { commandId: newCommandId(), topic: `Progetto parallelo ${index}`, goal: { expectedKnowledge: 'Sapere', expectedCapabilities: 'Fare' } },
+      data: { commandId: newCommandId(), topic: `Progetto parallelo ${index === projectCount ? 1 : index}`, goal: { expectedKnowledge: 'Sapere', expectedCapabilities: 'Fare' } },
     });
     expect(created.status()).toBe(202);
     projectIds.push((await created.json() as { projectId: string }).projectId);
@@ -51,9 +51,20 @@ test('a dashboard with seven projects keeps one stream and its other requests an
   page.on('requestfailed', (request) => openStreams.delete(request));
   page.on('requestfinished', (request) => openStreams.delete(request));
   await page.reload();
-  for (let index = 1; index <= projectCount; index += 1) {
+  for (let index = 2; index < projectCount; index += 1) {
     await expect(page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: `Progetto parallelo ${index}`, exact: true })).toHaveCount(1);
   }
+  const first = page.getByTestId(`nav-project-${projectIds[0]}`);
+  const last = page.getByTestId(`nav-project-${projectIds[projectCount - 1]}`);
+  // The fixture clock gives both projects the same creation time. The number must identify the same link in both menus.
+  await expect(page.getByRole('link', { name: /· Progetto parallelo 1$/ })).toHaveText(['2 · Progetto parallelo 1', '1 · Progetto parallelo 1']);
+  const firstLabel = await first.innerText();
+  const lastLabel = await last.innerText();
+  await page.getByTestId('palette-open').click();
+  await page.getByTestId('palette-input').fill('Progetto parallelo 1');
+  await expect(page.getByTestId(`palette-item-progetto-${projectIds[0]}`)).toContainText(firstLabel);
+  await expect(page.getByTestId(`palette-item-progetto-${projectIds[projectCount - 1]}`)).toContainText(lastLabel);
+  await page.keyboard.press('Escape');
   // Every other request of the page still gets its answer while the streams are open.
   const statuses = await page.evaluate(async () => Promise.all([
     fetch('/api/projects').then((response) => response.status),
@@ -66,11 +77,24 @@ test('a dashboard with seven projects keeps one stream and its other requests an
   expect(openStreams.size).toBe(1);
 
   // The single stream still carries the facts of the last project.
-  const last = page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: `Progetto parallelo ${projectCount}`, exact: true });
   const archive = await page.request.post(`${baseUrl}/api/projects/${projectIds[projectCount - 1]}/commands/archive`, {
     headers: { origin: baseUrl },
     data: { commandId: newCommandId() },
   });
   expect(archive.status()).toBe(200);
   await expect(last).toHaveCount(0);
+  await expect(first).toHaveAccessibleName('Progetto parallelo 1');
+
+  // Follow a fragment while the dashboard is starting, before its listeners necessarily exist.
+  await page.addInitScript((id) => {
+    // A fragment requested during `load` itself replaces the entry instead of letting Back return to it.
+    window.addEventListener('load', () => {
+      requestAnimationFrame(() => { window.location.hash = `project-${id}`; });
+    }, { once: true });
+  }, projectIds[1]!);
+  await page.reload();
+  await expect(page.getByTestId(`project-workspace-${projectIds[1]}`)).toBeVisible();
+  await expect(page).toHaveURL(`${baseUrl}/#project-${projectIds[1]}`);
+  await page.goBack();
+  await expect(page.getByTestId('today-plan')).toBeVisible();
 });

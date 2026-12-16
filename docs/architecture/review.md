@@ -51,7 +51,8 @@ Una review avviata è una `learning_sessions` con `kind = 'review'` (`packages/d
 `apps/web/app/review-session.tsx` mostra:
 - prima dell'avvio: «Inizia il ripasso · circa N min»;
 - durante la review: «Ripasso · N di M · circa X min» (X = stima degli item ancora da fare), la mappa ridotta con il nodo corrente, l'esercizio corrente e «Prossimo ripasso»;
-- alla fine: «Ripasso di oggi fatto», con gli obiettivi verificati, non misurati e non fatti, in parole;
+- alla fine, «Ripasso di oggi fatto» distingue gli obiettivi verificati con una risposta corretta da quelli da riprendere (risposta errata o parziale), non misurati e non fatti;
+- una risposta data dopo un chiarimento vale come pratica e compare tra i non misurati, anche quando è corretta;
 - in ogni momento della review: «Riprendi la sessione su X».
 
 **Cancellazione mirata.**
@@ -200,8 +201,12 @@ Senza studio precedente non c’è rientro.
 Dopo il commit, sotto il lock del progetto, `publishReviewPlanFacts` pubblica `review_reentry_recorded` nel progetto dell’attività (mai su un progetto archiviato) e poi i fatti di versione (`reentryEventId` sulla versione del rientro; i fatti precedenti restano validi senza il campo).
 
 **Composizione.**
-Per tutto il giorno del rientro `composeReviewPlan({ reentry })`: coda ordinaria globale, un campione per concetto (il target prioritario), prima i prerequisiti diretti e indiretti (`conceptPrerequisites`) del nodo dell’attività, poi l’ordine ordinario, entro il budget unico.
-Un campione senza item pronto tiene il posto del concetto ed è chiesto una volta a Exercises come lavoro interattivo (`review_reentry_preparations`); `hold` o guasto non producono esiti né nuove richieste.
+Nel giorno del rientro il piano sceglie al massimo un richiamo scaduto per concetto, prima sui prerequisiti del nodo dell’ultima attività e poi nell’ordine della coda ordinaria, sempre nel budget unico.
+Una prova di applicazione per riconfermare un obiettivo non sostituisce il richiamo e resta in coda.
+Se manca il richiamo, il piano riserva il posto e chiede una sola preparazione di livello 2, senza suggerimenti e idonea a FSRS (`review_reentry_preparations`).
+Se per lo stesso obiettivo, revisione e livello è già in preparazione un esercizio ordinario, il piano ne attende l’esito senza cambiarne il destinatario.
+Al calcolo successivo usa l’esercizio se misura il richiamo, altrimenti richiede la prova mancante.
+Una preparazione sospesa o fallita non produce esiti né altre richieste.
 Memoria e scadenze non cambiano.
 
 **Vista.**
@@ -212,6 +217,8 @@ Memoria e scadenze non cambiano.
 **Distribuzione.**
 Nella stessa transazione che committa una valutazione (anche tardiva), `commitEvaluation` chiama `distributeReentryResiduals` (`packages/db/src/review-plan.ts`): se la somministrazione è un campione della review ordinaria del giorno dell'ultimo rientro, sotto il lock del learner (dopo quello del progetto, come nelle offerte) l'engine (`distributeReentryReviews`) mette le altre review dovute dei concetti valutati nei `reentryHorizonDays` giorni (`config/limits.json`, default 7) dopo il giorno dell'esito, ciascuna nel primo giorno la cui capienza (budget unico meno le review ordinarie che le scadenze attuali vi portano, di ogni progetto) la contiene; l'eccesso resta in coda oltre l'orizzonte.
 Un voto tardivo in un giorno già coperto dalla versione precedente fa partire l'orizzonte da quel giorno: non ritira i residui del giorno né la priorità.
+Entrano nel calcolo solo i richiami misurati e non contestati, senza chiarimenti.
+Una risposta fuori tema non sposta gli altri obiettivi e non assegna priorità al nodo, neppure se arriva con giorni di ritardo dopo un richiamo misurato.
 I target campionati non sono residui; un residuo senza item pronto non occupa budget.
 Una versione nuova (`review_reentry_distributions`, righe per progetto in `review_reentry_distribution_items`) solo se cambia; vale l'ultima.
 Fatto `review_reentry_distributed` per progetto, pubblicato dal worker dopo il commit con `publishReviewPlanFacts` (dopo il fatto del rientro); se un arresto lo impedisce, lo pubblica la lettura successiva del piano.

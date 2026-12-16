@@ -20,8 +20,7 @@ export interface ReviewPlanCandidate {
   /** The longest ready item the review could administer, so the plan never under-estimates; null when no item is ready. */
   readonly estimatedDurationSeconds: number | null;
   /**
-   * V07: false when no item can come for a target without a ready one (held for review, last preparation in hold or failed, only
-   * non-recall items for a recall): a return never samples it, so it takes no budget place. Absent means it can.
+   * V07: false while the target is held for review or its last preparation was held or failed. A return skips it entirely.
    */
   readonly itemObtainable?: boolean;
   readonly dueAt: string | null;
@@ -204,7 +203,7 @@ export function composeReviewPlan(input: ComposeReviewPlanInput): ComposedReview
   // none is ready): Exercises is asked only for the samples the budget lets in.
   const reentry = input.reentry;
   const sampled = reentry ? reentrySample(ordered, reentry) : ordered;
-  const ready = ordered.flatMap(({ candidate }) => candidate.source.estimatedDurationSeconds ?? []);
+  const ready = ordered.flatMap(({ candidate: { source } }) => source.recallOnly ? source.estimatedDurationSeconds ?? [] : []);
   const sampleSeconds = ready.length > 0 ? Math.min(...ready) : REENTRY_SAMPLE_SECONDS;
   const budgeted = reentry
     ? sampled.map((entry) => entry.candidate.source.estimatedDurationSeconds === null ? { ...entry, estimatedDurationSeconds: sampleSeconds } : entry)
@@ -255,6 +254,8 @@ export function composeReviewPlan(input: ComposeReviewPlanInput): ComposedReview
 function reentrySample<E extends { readonly candidate: { readonly source: ReviewPlanCandidate } }>(ordered: readonly E[], reentry: ReviewReentryOrder): E[] {
   const concepts = new Set<string>();
   const samples = ordered.filter(({ candidate: { source } }) => {
+    // A reconfirmation can lead the ordinary queue without measuring recall (e.g. L3 application).
+    if (!source.recallOnly) return false;
     // A target no item can come for is never the concept's sample: the next target of the concept is, or none.
     if (source.estimatedDurationSeconds === null && source.itemObtainable === false) return false;
     const concept = `${source.projectId}\u0000${source.conceptId}`;

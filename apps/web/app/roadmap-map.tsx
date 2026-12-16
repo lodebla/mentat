@@ -6,6 +6,7 @@ import { isRecommendedNode, layoutRoadmapMap, recommendedNextNodes } from '@ment
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { openWorkspace, screenTrail, workspaceHash, workspaceScreen, workspaceScreenUrl, type WorkspaceTab } from './workspace-nav';
 import { RoadmapPatchCard } from './roadmap-patch';
+import { learnedObjectives } from './project-state';
 import { chatExercise, chatNodesSlotId, TutorConversation, type AwayView } from './tutor-conversation';
 import { ExercisePanel } from './exercise-panel';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
@@ -45,7 +46,7 @@ type Proposal = NonNullable<NonNullable<ProjectSnapshot['roadmap']>['proposal']>
 export type NodeState = { progress: 'da iniziare' | 'in corso' | 'appreso'; availability: 'disponibile' | 'più avanti' | 'con riserva'; mastery: 'non disponibile' | 'da riconfermare' | 'consolidata'; memory: 'non disponibile' | 'da ripassare' | 'consolidata'; recommended: boolean; learnedTargets: number; totalTargets: number };
 
 export function describeMapState(state: NodeState): string {
-  return `Progresso storico: ${state.progress}, ${state.learnedTargets} di ${state.totalTargets} obiettivi appresi. Disponibilità: ${state.availability}. Padronanza corrente: ${state.mastery}. Memoria: ${state.memory}. ${state.recommended ? 'Consigliato.' : 'Non consigliato.'}`;
+  return `Progresso storico: ${state.progress}. ${learnedObjectives(state.learnedTargets, state.totalTargets)}. Disponibilità: ${state.availability}. Padronanza corrente: ${state.mastery}. Memoria: ${state.memory}. ${state.recommended ? 'Consigliato.' : 'Non consigliato.'}`;
 }
 
 /** Outcomes to see, by the node of their exercise (a suspended chat's, or one its chat left, ONECHAT): a discreet mark, never an announcement. */
@@ -91,7 +92,8 @@ export function archivedTargetStatement(proposal: Pick<Proposal, 'targets' | 'ar
 type PrerequisiteReadiness = ProjectSnapshot['focus']['availability'][number]['prerequisites'][number];
 /** What the node detail says of one prerequisite: its targets, what was done on them, and what the pretest found. */
 export function prerequisiteReadiness(prerequisite: PrerequisiteReadiness): string {
-  return `${prerequisite.targetCount} obiettivi totali; ${prerequisite.attemptedTargetCount} distinti affrontati; ${prerequisite.learnedTargetCount} appresi; soglia richiesta: ${prerequisite.requiredLearnedTargetCount}.`
+  return `Obiettivi affrontati: ${prerequisite.attemptedTargetCount} su ${prerequisite.targetCount}. Appresi: ${prerequisite.learnedTargetCount}.`
+    + ` Prima esplorazione: affrontali tutti e superane almeno ${prerequisite.requiredLearnedTargetCount}.`
     + (prerequisite.pretestClassification ? ` Pretest: ${classificationLabels[prerequisite.pretestClassification]}.` : '');
 }
 
@@ -225,7 +227,7 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
             <span className="node-title"><span className="node-dot" aria-hidden="true" /><strong>{concept.title}</strong>{state.progress === 'appreso' && !change && <Icon name="check" />}</span>
             {change ? <span className="node-tag" data-tone="warning">Anteprima: {change}</span> : <>
               <span className="node-state">{state.progress}{state.progress !== 'appreso' && ` · ${state.availability}`}</span>
-              <span className="node-progress"><progress max={Math.max(1, state.totalTargets)} value={state.learnedTargets} aria-hidden="true" /><span>{state.learnedTargets}/{state.totalTargets} obiettivi</span></span>
+              <span className="node-progress"><progress max={Math.max(1, state.totalTargets)} value={state.learnedTargets} aria-hidden="true" /><span>Obiettivi: {state.learnedTargets}/{state.totalTargets}</span></span>
               <span className="node-tags">
                 {state.recommended && <span className="node-tag" data-tone="accent">Consigliato</span>}
                 {outcome > 0 && <span className="node-tag" data-tone="info">{outcomesWords(outcome)}</span>}
@@ -272,18 +274,33 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   const dialog = useRef<HTMLDialogElement>(null);
   const sectionsId = useId();
   const [sectionsOpen, setSectionsOpen] = useState(false);
+  const sectionsToggle = useRef<HTMLButtonElement>(null);
+  const practiceToggle = useRef<HTMLButtonElement>(null);
+  const activeSessionId = snapshot.focus.activeSessionId;
+  const ofChat = chatExercise(snapshot, activeSessionId, snapshot.conversation?.sessionId === activeSessionId ? snapshot.conversation.sections?.at(-1)?.seq ?? 0 : 0);
+  const openExercise = snapshot.exercises?.findLast((exercise) => ofChat(exercise) && exercise.phase !== 'evaluated' && exercise.phase !== 'error');
+  const panelContext = `${activeSessionId}:${active}:${openExercise?.exerciseId}`;
   // Docked on a wide window, the panel keeps the learner's choice; over the conversation on a narrower one, it closes at each move.
   const [dockChoice, setDockChoice] = useState<'open' | 'closed' | null>(() => {
     const saved = typeof window === 'undefined' ? null : window.localStorage.getItem(SIDE_KEY);
     return saved === 'open' || saved === 'closed' ? saved : null;
   });
-  const [overlayOpen, setOverlayOpen] = useState(false);
+  const [overlayFor, setOverlayFor] = useState<string>();
+  const setOverlayOpen = (open: boolean) => setOverlayFor(open ? panelContext : undefined);
+  useEffect(() => { setOverlayFor(undefined); }, [panelContext]);
   const wideWindow = useSyncExternalStore(subscribeWideWindow, () => window.matchMedia(WIDE_WINDOW).matches, () => false);
-  const sideShown = wideWindow ? dockChoice !== 'closed' : overlayOpen;
+  const sideShown = wideWindow ? dockChoice !== 'closed' : overlayFor === panelContext;
   const chooseSide = (open: boolean) => {
     if (!wideWindow) { setOverlayOpen(open); return; }
     setDockChoice(open ? 'open' : 'closed');
     window.localStorage.setItem(SIDE_KEY, open ? 'open' : 'closed');
+  };
+  const closeSide = () => {
+    chooseSide(false);
+    requestAnimationFrame(() => {
+      const toggle = practiceToggle.current;
+      (toggle?.getClientRects().length ? toggle : sectionsToggle.current)?.focus();
+    });
   };
   /** A command of the head leaves what lies over the conversation: the list of sections, the panel on a narrower window. */
   const fromHead = (run: () => void) => () => { setSectionsOpen(false); setOverlayOpen(false); run(); };
@@ -361,7 +378,6 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     if (inNextChoice) setView('study');
   }, [inNextChoice, nextChoice, snapshot.focus.activationVersion]);
   // The session the study view shows, at the version it was seen active; its closure, when it comes, replaces the view with the card.
-  const activeSessionId = snapshot.focus.activeSessionId;
   useEffect(() => {
     if ((view === 'study' || inNextChoice) && activeSessionId && !away) studied.current = { sessionId: activeSessionId, activationVersion: snapshot.focus.activationVersion };
   }, [activeSessionId, away, inNextChoice, snapshot.focus.activationVersion, view]);
@@ -593,10 +609,6 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     <button type="button" className="ghost" data-testid={`resume-evaluation-${exercise.exerciseId}`} onClick={() => openResume(exercise.exerciseId, back)}>Riprendi la valutazione: {exercise.item?.prompt ?? exercise.exerciseId}</button>
   </li>)}</ul>;
   const activeState = active ? states[active] : undefined;
-  // An exercise still to answer in the session on screen, on the node it is on (ONECHAT: the same exercises the conversation shows): no
-  // other one starts beside it.
-  const ofChat = chatExercise(snapshot, activeSessionId, snapshot.conversation?.sessionId === activeSessionId ? snapshot.conversation.sections?.at(-1)?.seq ?? 0 : 0);
-  const exerciseOpen = (snapshot.exercises ?? []).some((exercise) => ofChat(exercise) && exercise.phase !== 'evaluated' && exercise.phase !== 'error');
   const backButton = (testId: string, onClick: () => void, label = 'Indietro') => <button type="button" className="ghost roadmap-back" data-testid={testId} onClick={onClick}><Icon name="arrowLeft" />{label}</button>;
   return <>
     {leaveToEnd && <LeaveExerciseDialog ending busy={nextStatus.busy}
@@ -618,7 +630,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         return <li key={item.id}><button type="button" className="roadmap-node-row" data-availability={state.availability} data-testid={`roadmap-node-detail-${snapshot.projectId}-${item.id}`}
           aria-label={`${item.title}: ${state.availability}${mark ? `, ${outcomesWords(mark)}` : ''}`} onClick={() => { setSelected(item.id); setDetailBack('project'); setView('detail'); }}>
           <span className="node-dot" aria-hidden="true" />
-          <span className="row-main"><span className="row-title">{item.title}{item.id === active && <Badge tone="accent">in studio</Badge>}</span><span className="row-meta">{state.progress} · {state.learnedTargets} di {state.totalTargets} obiettivi appresi</span></span>
+          <span className="row-main"><span className="row-title">{item.title}{item.id === active && <Badge tone="accent">in studio</Badge>}</span><span className="row-meta">{state.progress} · {learnedObjectives(state.learnedTargets, state.totalTargets)}</span></span>
           <span className="roadmap-node-row-badges">
             {mark ? <Badge tone="info" dot>{outcomesWords(mark)}</Badge> : null}
             {state.recommended && <Badge tone="accent">Consigliato</Badge>}
@@ -641,8 +653,10 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         // Escape goes one step back, as it did when this view was a modal: first out of what is open over the conversation.
         if (event.key !== 'Escape' || event.defaultPrevented) return;
         event.preventDefault();
-        if (view === 'study' && sectionsOpen) setSectionsOpen(false);
-        else if (view === 'study' && sideShown && !wideWindow) chooseSide(false);
+        if (view === 'study' && sectionsOpen) {
+          setSectionsOpen(false);
+          sectionsToggle.current?.focus();
+        } else if (view === 'study' && sideShown && !wideWindow) closeSide();
         else goBack();
       }}>
       {view === 'resume' && (() => {
@@ -668,12 +682,12 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
           <div className="session-heading">
             <p className="session-project">{snapshot.topic}</p>
             {activeTitle && <p className="session-node" data-testid="study-active-node"><span className="session-node-label">Nodo attivo:</span> <strong>{activeTitle}</strong></p>}
-            {activeState && !away && <span className="session-progress"><progress max={Math.max(1, activeState.totalTargets)} value={activeState.learnedTargets} aria-hidden="true" /><span>{activeState.learnedTargets} di {activeState.totalTargets} obiettivi appresi</span></span>}
+            {activeState && !away && <span className="session-progress"><progress max={Math.max(1, activeState.totalTargets)} value={activeState.learnedTargets} aria-hidden="true" /><span>{learnedObjectives(activeState.learnedTargets, activeState.totalTargets)}</span></span>}
           </div>
           <div className="session-actions">
             {/* On a phone the conversation puts here the control of the chat's nodes (ONECHAT). */}
             <div className="session-chat-nodes" id={chatNodesSlotId(snapshot.projectId)} />
-            <button type="button" className="ghost session-sections-toggle" data-testid={`study-sections-${snapshot.projectId}`} aria-expanded={sectionsOpen} aria-controls={sectionsId} onClick={() => setSectionsOpen((open) => !open)}>Sezioni<Icon name="chevronDown" /></button>
+            <button type="button" ref={sectionsToggle} className="ghost session-sections-toggle" data-testid={`study-sections-${snapshot.projectId}`} aria-expanded={sectionsOpen} aria-controls={sectionsId} onClick={() => setSectionsOpen((open) => !open)}>Sezioni<Icon name="chevronDown" /></button>
             {active && !away && <button type="button" data-testid={`study-next-node-${snapshot.projectId}`} disabled={nextStatus.busy} onClick={() => void requestNext()}><Icon name="arrowRight" /><span className="session-action-label">Prossimo nodo</span></button>}
             {active && !away && <SessionMenu projectId={snapshot.projectId} disabled={nextStatus.busy} onEnd={() => void endSession()} />}
           </div>
@@ -681,7 +695,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
           <nav id={sectionsId} className="session-sections" aria-label="Sezioni del progetto" data-open={sectionsOpen || undefined}>
             <button type="button" data-testid={`study-back-${snapshot.projectId}`} onClick={fromHead(leaveStudy)}><Icon name="map" />Roadmap</button>
             <button type="button" data-testid={`study-open-map-${snapshot.projectId}`} onClick={fromHead(() => openMap('study'))}><Icon name="external" />Mappa</button>
-            <button type="button" data-testid={`study-side-toggle-${snapshot.projectId}`} aria-pressed={sideShown} onClick={() => { setSectionsOpen(false); chooseSide(!sideShown); }}><Icon name="bolt" />Esercizi</button>
+            <button type="button" ref={practiceToggle} data-testid={`study-side-toggle-${snapshot.projectId}`} aria-pressed={sideShown} onClick={() => { setSectionsOpen(false); chooseSide(!sideShown); }}><Icon name="bolt" />Esercizi</button>
             {STUDY_SECTIONS.map((section) => <button key={section.tab} type="button" data-testid={`study-section-${section.tab}-${snapshot.projectId}`} onClick={fromHead(() => openWorkspace(snapshot.projectId, section.tab))}><Icon name={section.icon} />{section.label}</button>)}
           </nav>
         </header>
@@ -707,7 +721,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
                 </div>
                 <button type="button" data-testid={`study-patch-open-${snapshot.projectId}`} onClick={() => chooseSide(true)}>Apri la proposta</button>
               </section>}
-              {!away && snapshot.pretest && (snapshot.pretest.status === 'offered' || snapshot.pretest.status === 'running' || (snapshot.pretest.status === 'concluded' && !active)) && <PretestPanel snapshot={snapshot} provisionals={provisionals} client={client} onReload={onReload}
+              {!away && snapshot.pretest && (snapshot.pretest.status === 'running' || (!active && ['offered', 'concluded'].includes(snapshot.pretest.status))) && <PretestPanel snapshot={snapshot} provisionals={provisionals} client={client} onReload={onReload}
                 onChoose={(nodeId, access, _startHere, onConfirmation) => onChoose(nodeId, access, undefined, onConfirmation)} />}
               {nextStep && <section className="next-step" aria-label="Passo proposto">
                 <p role="status">{nextStep.kind === 'review' ? 'Hai ripassi in scadenza nel tempo di oggi.'
@@ -720,10 +734,10 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         </section>
         {/* Beside the conversation on a wide window, over it on a narrower one: the reduced map, the exercises of the node, the project's attachments, the changes to the roadmap. */}
         {sideShown && <aside className="study-panel" aria-label="Mappa ed esercizi">
-          <div className="study-panel-head"><h2>Mappa ed esercizi</h2><button type="button" className="icon-button" data-testid={`study-side-close-${snapshot.projectId}`} aria-label="Chiudi il pannello" onClick={() => chooseSide(false)}><Icon name="x" /></button></div>
+          <div className="study-panel-head"><h2>Mappa ed esercizi</h2><button type="button" autoFocus={!wideWindow} className="icon-button" data-testid={`study-side-close-${snapshot.projectId}`} aria-label="Chiudi il pannello" onClick={closeSide}><Icon name="x" /></button></div>
           <div className="roadmap-mini"><Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); setOverlayOpen(false); openMap('study'); }} states={states} changes={changes} outcomes={marks} compact /></div>
           <div className="roadmap-study-side">
-            <StudyPractice snapshot={snapshot} conceptId={active} client={client} onReload={onReload} disabled={away !== null || exerciseOpen} />
+            <StudyPractice key={`${activeSessionId}:${active}`} snapshot={snapshot} conceptId={active} client={client} onReload={onReload} disabled={away !== null || !!openExercise} />
             <AttachmentsView snapshot={snapshot} client={client} />
             <RoadmapPatchCard snapshot={snapshot} client={client} onReload={onReload} />
           </div>
@@ -784,7 +798,11 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
               <p role="status" aria-live="polite">{choice.busy ? 'Cambio del nodo in corso…' : choice.message}</p>
             </div>}
           </section>
-          {snapshot.focus.access.filter((grant) => grant.conceptId === node.id && grant.mode === 'relaxed').map((grant) => <Callout key={grant.requestId} tone="warning" icon="lock"><p>Accesso con riserva: {grant.reasons.map((reason) => `${proposal.concepts.find((item) => item.id === reason.prerequisiteId)?.title ?? reason.prerequisiteId}: ${reason.reason === 'learner_request' ? 'scelta del learner' : reason.reason === 'first_pass' ? 'prima esplorazione' : 'pretest'} (${reason.attemptedTargetCount}/${reason.targetCount} affrontati, ${reason.learnedTargetCount}/${reason.requiredLearnedTargetCount} appresi)`).join('; ')}.</p></Callout>)}
+          {snapshot.focus.access.filter((grant) => grant.conceptId === node.id && grant.mode === 'relaxed').map((grant) => <Callout key={grant.requestId} tone="warning" icon="lock"><p>Accesso con riserva. {grant.reasons.map((reason) => {
+            const title = proposal.concepts.find((item) => item.id === reason.prerequisiteId)?.title ?? reason.prerequisiteId;
+            const why = reason.reason === 'learner_request' ? 'hai scelto di proseguire' : reason.reason === 'first_pass' ? 'prima esplorazione' : 'indicazione del pretest';
+            return `${title}: ${why} (affrontati ${reason.attemptedTargetCount}/${reason.targetCount}, appresi ${reason.learnedTargetCount}/${reason.targetCount})`;
+          }).join('; ')}.</p></Callout>)}
           <div className="node-detail-grid">
             <section className="node-section">
               <h4>Obiettivi</h4>
@@ -804,10 +822,12 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
           <ConceptCodeRefs codeRefs={node.codeRefs} projectId={snapshot.projectId} />
           {nodeResumable.length > 0 && <section className="node-section"><h4>Valutazioni da riprendere</h4>{resumeList(nodeResumable, 'detail')}</section>}
           {activeNode && <section className="node-section node-checks">
-            <h4>Lo sai già? Dimostralo e salta</h4>
-            <p className="node-checks-lede">Una verifica senza spiegazioni, fuori dalla sessione di studio: se la superi, l’obiettivo risulta appreso. Per esercitarti mentre studi usa «Mettiti alla prova» nella conversazione.</p>
+            <h4>Conosci già questo argomento?</h4>
+            <p className="node-checks-lede">Puoi verificare tutto il nodo o un solo obiettivo. Supera la prova senza aiuti per segnare l’obiettivo come appreso. Per esercitarti durante lo studio, scegli «Mettiti alla prova» nella conversazione.</p>
             <TestOutPanel snapshot={snapshot} conceptId={node.id} provisionals={provisionals} client={client} onReload={onReload} />
-            {proposal.targets.filter((target) => target.conceptId === node.id).map((target) => <div className="node-check" key={target.id}>
+          {proposal.targets.filter((target) => target.conceptId === node.id).map((target) => {
+            const last = snapshot.exercises?.findLast((exercise) => exercise.targetId === target.id && !exercise.sessionId);
+            return <div className="node-check" key={target.id}>
               <button type="button" data-testid={`verify-target-${target.id}`} disabled={choice.busy} aria-busy={choice.busy && verifying === target.id} onClick={() => {
                 setVerifying(target.id);
                 setChoice({ busy: true, message: '' });
@@ -819,8 +839,10 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
                   .finally(() => setVerifying(undefined));
               }}><Icon name="check" />Verifica questo obiettivo: {target.statement}</button>
               <ExercisePreparationStatus snapshot={snapshot} targetId={target.id} level={target.requiredLevel} client={client} onReload={onReload} />
-              {snapshot.exercises?.filter((exercise) => exercise.targetId === target.id && !exercise.sessionId && exercise.exerciseId !== snapshot.testOut?.currentExerciseId && exercise.exerciseId !== snapshot.pretest?.currentExerciseId).slice(-1).map((exercise) => <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} focusOnOpen={false} providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />)}
-            </div>)}
+              {last && last.exerciseId !== snapshot.testOut?.currentExerciseId && last.exerciseId !== snapshot.pretest?.currentExerciseId &&
+                <ExercisePanel key={last.exerciseId} exercise={last} client={client} focusOnOpen={false} providerBusy={providerBusyNotice(provisionals, 'workId' in last ? last.workId : undefined)} />}
+            </div>;
+          })}
           </section>}
         </div>}
       </div>}

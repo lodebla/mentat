@@ -39,8 +39,11 @@ export default async function HomePage() {
   if (preferences.requiresChoice) {
     return <TelemetrySettings initial={preferences} required />;
   }
-  const projects = await listProjectSummaries(runtimeState.database, account.accountId);
-  return <ProjectDashboard account={account} initialProjects={projects} localRepositoriesEnabled={
+  const [projects, permissions] = await Promise.all([
+    listProjectSummaries(runtimeState.database, account.accountId),
+    runtimeState.database.pool.query<{ tester_view_enabled: boolean }>('SELECT tester_view_enabled FROM accounts WHERE id = $1', [account.accountId]),
+  ]);
+  return <ProjectDashboard account={account} initialProjects={projects} testerViewEnabled={!!permissions.rows[0]?.tester_view_enabled} localRepositoriesEnabled={
     runtimeState.auth.deploymentMode === 'self-hosted' && !!process.env.MENTAT_REPOSITORY_ROOT && !!account.username
   } />;
 }

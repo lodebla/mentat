@@ -1,6 +1,6 @@
 ---
 title: Orientamento del pretest
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-16
 knowledge:
   - intent
   - decision
@@ -27,8 +27,9 @@ sources:
 
 Il pretest parte dalle fondamenta e sale solo sulle risposte corrette.
 Chiede al massimo una domanda per nodo, sulla sua sonda: il target con il `requiredLevel` più alto, a parità l'ultimo nell'ordine della roadmap (`pretestProbeTarget`).
-`selectPretestConcept` riceve il grafo pedagogico completo, i nodi già orientati e i target superati nel run (solo esiti `pass` già valutati).
-Sono candidati i nodi non orientati i cui prerequisiti diretti sono tutti superati, cioè con la sonda risposta `pass` nel run; un prerequisito senza target conta come superato se lo sono i suoi prerequisiti.
+`selectPretestConcept` riceve il grafo pedagogico completo, i nodi già orientati e i target superati nel run: solo esiti `pass` già valutati e validi, cioè non dati dopo un chiarimento e non contestati (`readRunProgress`), come quelli che sostengono l'orientamento.
+Sono candidati i nodi non orientati i cui prerequisiti diretti sono tutti superati, cioè con la sonda risposta `pass` valido nel run; un prerequisito senza target conta come superato se lo sono i suoi prerequisiti.
+Un `pass` contestato prima della domanda successiva non fa salire: i discendenti di quel nodo non vengono chiesti.
 Le radici sono sempre candidate.
 Vince il candidato con meno antenati transitivi, poi il primo nell'ordine della roadmap.
 Restituisce `null` quando nessun nodo è candidato: il run si conclude come `exhausted`.
@@ -40,7 +41,8 @@ La migrazione `0132` dà 15 ai run precedenti e conclude come `stopped` i pretes
 
 Un `partial`, un `fail`, un «Non lo so» o un guasto tecnico su un prerequisito ferma la salita: i suoi discendenti non vengono chiesti.
 La domanda successiva si sceglie solo dopo la valutazione della precedente: `advance` e la chiusura dopo la valutazione non procedono finché una prova del run attende risposta o valutazione (`pending`).
-Un pretest che si conclude da solo (`exhausted` o `limit`) tiene l'ultima domanda in `currentExerciseId`: il pannello ne mostra l'esito prima del riepilogo.
+Un pretest o un test-out che si conclude da solo (`exhausted` o `limit`) tiene l'ultima domanda in `currentExerciseId` per mostrare insieme la domanda, la risposta e la correzione.
+Il pannello legge la valutazione insieme allo stato aggiornato della verifica, così «Non lo so» porta alla domanda successiva solo se il pretest continua e non offre una nuova spiegazione.
 Un pretest interrotto non la tiene.
 
 ## Sonde
@@ -82,6 +84,13 @@ Il Tutor ignora ogni prova senza sessione di un run concluso (`concludedRunTrial
 
 `classifyPretest` riceve la roadmap e la versione corrente, i nodi interrogati, le osservazioni L2, l'ID di run e l'ora esplicita.
 Conta solo supporti attivi, sulla revisione corrente e non successivi a un chiarimento.
+`readPretestOrientations` riunisce le risposte di tutti i run del pretest e le prove dirette successive all'inizio del primo, ognuna con il suo run.
+L’ordine è quello delle risposte, non quello in cui terminano le valutazioni.
+A parità di orario decide la sequenza di invio della risposta nel progetto.
+Su ogni target prevale l'osservazione valida più recente insieme a quelle date accanto: tutte le risposte del suo run su quel target, oppure una prova di studio da sola.
+Così un run rifatto che supera la sonda sostituisce l'errore di un run precedente su quel target, mentre le risposte diverse dello stesso run contano tutte; un target che nessun run o prova successiva ha osservato di nuovo conserva le sue risposte.
+Una prova di studio successiva al run rifatto prevale ancora; una risposta rifatta e contestata non sostituisce nulla.
+Le risposte sostituite restano leggibili come `supersededResponses` e nello storico; il run rifatto orienta e basta, non concede nulla all'apprendimento.
 `verified_l2` copre esclusivamente le coppie target/revisione osservate con `pass` validi; non afferma nulla sui target non interrogati.
 Un `partial` o `fail` diretto rende `needs_check` soltanto il nodo; dati insufficienti o tecnici restano `unassessed`.
 

@@ -150,7 +150,7 @@ input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [typ
 }
 select { padding-inline-end: 2rem; appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%; background-size: 5px 5px; background-repeat: no-repeat; cursor: pointer; }
 textarea { min-height: 6.5rem; resize: vertical; line-height: 1.5; width: 100%; field-sizing: content; max-height: 24rem; }
-input::placeholder, textarea::placeholder { color: color-mix(in srgb, var(--muted) 85%, transparent); opacity: 1; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 :is(input, textarea, select):hover:not(:disabled, :focus) { border-color: color-mix(in srgb, var(--border-strong) 55%, var(--fg)); }
 :is(input, textarea, select):focus-visible { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent); }
 :is(input, textarea, select):disabled { background: var(--surface-2); color: var(--muted); cursor: not-allowed; }
@@ -191,8 +191,8 @@ input[type="checkbox"].switch:disabled { opacity: 0.5; cursor: not-allowed; }
   --btn-fill: linear-gradient(180deg, light-dark(#ffffff, #1f2125), light-dark(#f9fafb, #1a1b1f));
   --btn-fill-hover: linear-gradient(180deg, light-dark(#ffffff, #25272c), light-dark(#f3f5f7, #1f2125));
   --btn-shadow: 0 1px 2px light-dark(rgb(15 20 30 / 0.07), rgb(0 0 0 / 0.35)), inset 0 1px 0 light-dark(rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.04));
-  --btn-primary-fill: linear-gradient(180deg, light-dark(#2a7be4, #3d8ae6), light-dark(#0b63ce, #2a73cf));
-  --btn-primary-fill-hover: linear-gradient(180deg, light-dark(#3a87ea, #4b95ec), light-dark(#0d6ad8, #3079d6));
+  --btn-primary-fill: linear-gradient(180deg, #1769cf, #0a57b6);
+  --btn-primary-fill-hover: linear-gradient(180deg, #105ebd, #084fa9);
   --btn-primary-edge: light-dark(#0a57b6, #2366bb);
   --btn-primary-shadow: 0 1px 2px light-dark(rgb(11 99 206 / 0.3), rgb(0 0 0 / 0.45)), 0 2px 6px -2px light-dark(rgb(11 99 206 / 0.35), rgb(0 0 0 / 0.4)), inset 0 1px 0 rgb(255 255 255 / 0.18);
 }
@@ -223,7 +223,7 @@ button:hover:not(:disabled), a.button:hover { background: var(--btn-fill-hover);
 button:hover:not(:disabled) .icon, a.button:hover .icon { color: currentColor; }
 button:active:not(:disabled), a.button:active { transform: translateY(0.5px); box-shadow: inset 0 1px 2px light-dark(rgb(15 20 30 / 0.1), rgb(0 0 0 / 0.4)); }
 :is(button[type="submit"], button.primary, a.button.primary) { background: var(--btn-primary-fill); border-color: var(--btn-primary-edge); color: #fff; box-shadow: var(--btn-primary-shadow); text-shadow: 0 1px 0 rgb(0 0 0 / 0.12); }
-:is(button[type="submit"], button.primary, a.button.primary) .icon { color: rgb(255 255 255 / 0.9); }
+:is(button[type="submit"], button.primary, a.button.primary) .icon { color: currentColor; }
 :is(button[type="submit"], button.primary):hover:not(:disabled), a.button.primary:hover { background: var(--btn-primary-fill-hover); border-color: var(--btn-primary-edge); }
 :is(button[type="submit"], button.primary):active:not(:disabled), a.button.primary:active { box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.25); }
 .composer button[type="submit"][data-quiet]:not(:disabled) { background: var(--btn-fill); border-color: var(--btn-edge); color: var(--fg-strong); box-shadow: var(--btn-shadow); text-shadow: none; }
@@ -236,17 +236,17 @@ button.secondary:hover:not(:disabled) { background: var(--btn-fill-hover); borde
 button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, var(--btn-edge)); }
 button.danger .icon { color: currentColor; }
 button.danger:hover:not(:disabled) { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
-:is(button[type="submit"].danger, button.danger.solid) { background: linear-gradient(180deg, color-mix(in srgb, var(--danger) 88%, white), var(--danger)); border-color: color-mix(in srgb, var(--danger) 80%, black); color: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.16); }
-:is(button[type="submit"].danger, button.danger.solid):hover:not(:disabled) { filter: brightness(1.06); background: linear-gradient(180deg, color-mix(in srgb, var(--danger) 88%, white), var(--danger)); }
+:is(button[type="submit"].danger, button.danger.solid) { background: linear-gradient(180deg, #bd3026, #a62019); border-color: #9c2019; color: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.16); }
+:is(button[type="submit"].danger, button.danger.solid):hover:not(:disabled) { background: linear-gradient(180deg, #ae261e, #951b15); }
 button.small { min-height: 26px; padding: 0.15rem 0.6rem; font-size: 0.84rem; border-radius: 7px; }
 button.large { min-height: 40px; padding: 0.45rem 1.15rem; font-size: 0.96rem; border-radius: 9px; }
 button[aria-pressed="true"]:not(.icon-button) { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-text); box-shadow: none; }
 button[aria-pressed="true"]:not(.icon-button) .icon { color: currentColor; }
 /* Disabled reads as unavailable, not as faded: flat fill, muted text, no depth. */
-button:disabled { background: var(--surface-2); border-color: var(--border); color: var(--muted); box-shadow: none; text-shadow: none; cursor: not-allowed; }
+button:disabled, button:is([type="submit"], .primary, .danger, .ghost):disabled { background: var(--surface-2); border-color: var(--border); color: var(--muted); box-shadow: none; text-shadow: none; cursor: not-allowed; }
 button:disabled .icon { color: currentColor; }
-:is(button[type="submit"], button.primary):disabled { background: color-mix(in srgb, var(--accent) 38%, var(--surface)); border-color: transparent; color: light-dark(rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.6)); }
-:is(button[type="submit"].danger, button.danger.solid):disabled { background: color-mix(in srgb, var(--danger) 34%, var(--surface)); border-color: transparent; color: light-dark(rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.6)); }
+:is(button[type="submit"], button.primary):disabled:not(.tutor-send) { background: var(--accent-soft); }
+:is(button[type="submit"].danger, button.danger.solid):disabled { background: var(--danger-soft); }
 :is(button.ghost):disabled { background: transparent; border-color: transparent; }
 /* Work in flight: the button keeps its label and gains a spinner, so the person sees the click landed. */
 button[aria-busy="true"] { cursor: progress; }

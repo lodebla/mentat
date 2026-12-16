@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { PublicAuthConfiguration } from '@mentat/contract';
 import { MentatApiError, MentatClient } from '@mentat/sdk';
 import { Field } from '../ui';
+import { VerificationRequest } from '../verification-request';
 import { Feedback, NewPasswordField, failed, ok, type Notice } from '../settings-kit';
 import { originMismatch } from '../origin-mismatch';
 
@@ -17,6 +18,7 @@ export default function BootstrapPage() {
   const [birthYear, setBirthYear] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
+  const [created, setCreated] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [mismatch, setMismatch] = useState<string | null>(null);
 
@@ -48,11 +50,17 @@ export default function BootstrapPage() {
         birthYear: Number(birthYear),
       });
       if ('message' in result) {
-        setNotice(ok(result.message));
+        setCreated(true);
+        setNotice(ok('Account creato. Apri il link ricevuto via email entro 30 minuti per poter accedere.'));
       } else {
         window.location.assign('/');
       }
     } catch (error) {
+      if (error instanceof MentatApiError && error.code === 'email_delivery_failed') {
+        setCreated(true);
+        setNotice(failed('Account creato, ma l’email non è partita. Richiedi un nuovo link senza ripetere la creazione.'));
+        return;
+      }
       setNotice(failed(error instanceof MentatApiError
         // ORIGIN: refused by the origin check: the sentence with both addresses and the remedy, when the page knows them.
         ? error.code === 'cross_site_request' ? `Creazione rifiutata dal controllo dell’origine. ${mismatch ?? error.message}` : error.message
@@ -61,6 +69,13 @@ export default function BootstrapPage() {
       setBusy(false);
     }
   }
+
+  if (created) return <main className="auth-page">
+    <header className="auth-head"><h1>Verifica la tua email</h1></header>
+    <Feedback notice={notice} />
+    <VerificationRequest client={client} initialEmail={email} />
+    <footer className="auth-footer"><a href="/login">Vai all’accesso</a></footer>
+  </main>;
 
   return (
     <main className="auth-page">

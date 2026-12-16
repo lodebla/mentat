@@ -2,7 +2,7 @@ import { authenticatedSession, currentSessionTokenHash } from '../../../../../sr
 import { errorResponse } from '../../../../../src/lib/http';
 import { getRuntime, isWebDraining } from '../../../../../src/lib/runtime';
 import {
-  drainingStreamResponse, expireProjectDeliveryIndex, liveOwnedProjects, openProjectEventStream, projectStreamProtocolVersion, singleProjectFraming,
+  drainingStreamResponse, expireProjectDeliveryIndex, ownedProjectStates, openProjectEventStream, projectStreamProtocolVersion, singleProjectFraming,
 } from '../../../../../src/lib/project-stream';
 
 export const runtime = 'nodejs';
@@ -19,7 +19,7 @@ export async function GET(
   }
 
   const { projectId } = await context.params;
-  if (!(await liveOwnedProjects(runtimeState, session.accountId, [projectId])).has(projectId.toLowerCase())) {
+  if ((await ownedProjectStates(runtimeState, session.accountId, [projectId])).get(projectId.toLowerCase()) !== 'active') {
     return errorResponse('not_found', 'Project not found.', 404);
   }
 

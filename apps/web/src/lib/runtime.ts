@@ -17,7 +17,6 @@ import {
   projectCreationQueue,
   performanceProposalQueue,
   roadmapGenerationQueue,
-  queueForWorkType,
   finishExerciseClarification,
   listOpenExerciseClarifications,
   repositoryImportQueue,
@@ -30,7 +29,7 @@ import type { ModelConfigurationRequest, ProviderRole } from '@mentat/contract';
 import { identityPromptVersion, MODEL_VERIFICATION_PROMPT_VERSION, reviewerPromptVersion, reviseModelConfiguration, T25_BASE_REVISIONS } from '@mentat/llm';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { authConfiguration, type AuthConfiguration } from './config';
-import { processTutorTurn } from './tutor-conversation';
+import { processTutorTurn, releaseHeldTutorTurns } from './tutor-conversation';
 import { processExerciseClarification } from './exercise-clarification';
 import { DiagnosticsExporter } from '../../../../packages/instance/src/diagnostics';
 import { readBuildInfo, type BuildInfo } from '../../../../packages/instance/src/build-info';
@@ -105,6 +104,19 @@ export function getRuntime(): Promise<WebRuntime> {
   return root.mentatWebRuntime;
 }
 
+async function recoverClarifications(runtime: WebRuntime, reactivatedAccountId?: string): Promise<void> {
+  for (const round of await listOpenExerciseClarifications(runtime.database.pool, reactivatedAccountId)) {
+    if (round.status === 'running') await finishExerciseClarification(runtime.database.pool, round.id, { failure: 'interrupted' }, runtime.clock.now());
+    else void processExerciseClarification(runtime, round.id).catch((error: unknown) => console.error('Clarification recovery failed:', error));
+  }
+}
+
+/** Call after the account change commits, so the claims see its new state. */
+export function resumeAccountWork(runtime: WebRuntime, accountId: string): void {
+  void releaseHeldTutorTurns(runtime, accountId).catch((error: unknown) => console.error('Tutor recovery failed:', error));
+  void recoverClarifications(runtime, accountId).catch((error: unknown) => console.error('Clarification recovery failed:', error));
+}
+
 async function startRuntime(): Promise<WebRuntime> {
   const auth = authConfiguration();
   const build = readBuildInfo();
@@ -136,6 +148,7 @@ async function startRuntime(): Promise<WebRuntime> {
     await eventListener.query('LISTEN mentat_diagnostics_invalidated');
     await eventListener.query('LISTEN mentat_tutor_turns');
     await eventListener.query('LISTEN mentat_account_events');
+    await eventListener.query('LISTEN mentat_account_reactivated');
     eventListener.on('notification', (notification) => {
       if (notification.channel === 'mentat_project_events' && notification.payload) {
         projectEventNotifications.emit('project', notification.payload);
@@ -143,6 +156,9 @@ async function startRuntime(): Promise<WebRuntime> {
       // F22: the account's own stream (its exports), keyed by account id.
       if (notification.channel === 'mentat_account_events' && notification.payload) {
         projectEventNotifications.emit('account', notification.payload);
+      }
+      if (notification.channel === 'mentat_account_reactivated' && notification.payload) {
+        resumeAccountWork(runtime, notification.payload);
       }
       if (notification.channel === 'mentat_tutor_turns' && notification.payload) {
         // Outcome, failure or unavailability of an exercise starts a Tutor turn from the worker: only the web process can run it.
@@ -208,11 +224,7 @@ async function startRuntime(): Promise<WebRuntime> {
       if (turn.status === 'running') await processTutorTurn(runtime, turn.id);
       else void processTutorTurn(runtime, turn.id).catch((error: unknown) => console.error('Tutor recovery failed:', error));
     }
-    // A round already sent to the provider has an uncertain outcome: it closes as failed and the learner may ask again.
-    for (const round of await listOpenExerciseClarifications(database.pool)) {
-      if (round.status === 'running') await finishExerciseClarification(database.pool, round.id, { failure: 'interrupted' }, runtime.clock.now());
-      else void processExerciseClarification(runtime, round.id).catch((error: unknown) => console.error('Clarification recovery failed:', error));
-    }
+    await recoverClarifications(runtime);
     if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(runtime);
     return runtime;
   } catch (error) {
@@ -223,33 +235,28 @@ async function startRuntime(): Promise<WebRuntime> {
   }
 }
 
+/**
+ * Delivers an accepted work no queue holds yet. The claim and the pg-boss job commit together, and each delivery is a new job: a job
+ * of an earlier delivery still kept by pg-boss never absorbs this one, and a work already queued or running is never sent twice.
+ */
 export async function enqueueWork(runtime: WebRuntime, workId: string): Promise<void> {
-  const found = await runtime.database.pool.query<{ work_type: string }>(
-    'SELECT work_type FROM work_items WHERE id = $1',
-    [workId],
-  );
-  const workType = found.rows[0]?.work_type ?? '';
-  const queue = queueForWorkType(workType);
-  if (queue === exerciseEvaluationQueue || queue === exercisePreparationQueue || queue === performanceProposalQueue || queue === roadmapGenerationQueue || queue === repositoryImportQueue) {
-    await claimWorkForQueue(runtime.database.pool, workId, runtime.clock.now(), async (client) => {
-      const delivery = await deliveryForClaimedWork(client, workId, workType);
-      await runtime.boss.send(delivery.queue, { workId }, { id: randomUUID(), retryLimit: 0, priority: delivery.priority, db: { executeSql: (text, values) => client.query(text, values) } });
-    });
-    return;
-  }
-  await runtime.boss.send(queue, { workId }, { id: workId, retryLimit: 0, priority: found.rows[0]?.work_type === 'create_project' ? 1 : -1 });
-  await runtime.database.pool.query(
-    'UPDATE work_items SET queued_at = COALESCE(queued_at, $2) WHERE id = $1',
-    [workId, runtime.clock.now()],
-  );
+  const found = await runtime.database.pool.query<{ work_type: string }>('SELECT work_type FROM work_items WHERE id = $1', [workId]);
+  const workType = found.rows[0]?.work_type;
+  if (!workType) return;
+  await claimWorkForQueue(runtime.database.pool, workId, runtime.clock.now(), async (client) => {
+    const delivery = await deliveryForClaimedWork(client, workId, workType);
+    await runtime.boss.send(delivery.queue, { workId }, { id: randomUUID(), retryLimit: 0, priority: delivery.priority, db: { executeSql: (text, values) => client.query(text, values) } });
+  });
 }
 export async function enqueueCredentialRotation(runtime: WebRuntime): Promise<void> {
   await runtime.boss.send(secretRotationQueue, {}, { retryLimit: 5, retryDelay: 30, expireInSeconds: 300, priority: -1 });
 }
 
+/** A deactivated account's work waits for its reactivation, as in the worker's dispatch. */
 async function dispatchAcceptedWorks(runtime: WebRuntime): Promise<void> {
   const pending = await runtime.database.pool.query<{ id: string }>(
-    `SELECT id FROM work_items WHERE status = 'accepted' AND queued_at IS NULL ORDER BY accepted_at`,
+    `SELECT w.id FROM work_items w JOIN accounts a ON a.id = w.account_id
+     WHERE w.status = 'accepted' AND w.queued_at IS NULL AND a.deactivated_at IS NULL ORDER BY w.accepted_at`,
   );
   for (const { id } of pending.rows) {
     await enqueueWork(runtime, id);

@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -125,7 +126,9 @@ describe('F22 review fixes', () => {
     } finally {
       erasure.release();
     }
-    expect(await completeDataExport(database.pool, { exportId, attempt: claimed!.attempt, byteSize: 1, linkDays: 7, now: NOW })).toBe(false);
+    const file = join(directory, `${exportId}.zip`);
+    expect(await completeDataExport(database.pool, { exportId, attempt: claimed!.attempt, byteSize: 1, linkDays: 7, now: NOW }, () => writeFile(file, 'x'))).toBe(false);
+    expect(existsSync(file)).toBe(false);
     expect((await readDataExportView(database.pool, accountId, NOW))?.status).toBe('failed');
   }, 60_000);
 
@@ -147,6 +150,20 @@ describe('F22 review fixes', () => {
     expect([first, second].filter((exportId) => existsSync(join(directory, `${exportId}.zip`)))).toEqual([second]);
     expect((await listAccountNotifications(database.pool, accountId, NOW)).map(({ exportId }) => exportId)).toEqual([second]);
   }, 120_000);
+
+  it('keeps the downloadable ZIP intact when an earlier attempt finishes after a takeover', async () => {
+    const accountId = await account();
+    const exportId = await request(accountId);
+    const first = await claimDataExport(database.pool, NOW);
+    await database.pool.query("UPDATE data_exports SET lease_until = clock_timestamp() - interval '1 minute' WHERE id = $1", [exportId]);
+    await runDataExports(database, freeSlot, () => NOW, 7);
+    const file = join(directory, `${exportId}.zip`);
+    const winningArchive = readFileSync(file);
+    expect(zipEntries(winningArchive).has('manifest.json')).toBe(true);
+    expect(await completeDataExport(database.pool, { exportId, attempt: first!.attempt, byteSize: 5, linkDays: 7, now: NOW }, () => writeFile(file, 'stale'))).toBe(false);
+    expect(readFileSync(file).equals(winningArchive)).toBe(true);
+    expect((await readDataExportView(database.pool, accountId, NOW))?.status).toBe('completed');
+  }, 60_000);
 
   it('M1: renews the lease while the export waits for a background slot, so no other worker takes it', async () => {
     const accountId = await account();
@@ -233,7 +250,8 @@ describe('F22 review fixes', () => {
     await deactivate(null);
     const claimed = await claimDataExport(database.pool, NOW);
     expect(claimed?.exportId).toBe(exportId);
-    expect(await completeDataExport(database.pool, { exportId, attempt: claimed!.attempt, byteSize: 1, linkDays: 7, now: NOW })).toBe(true);
+    expect(await completeDataExport(database.pool, { exportId, attempt: claimed!.attempt, byteSize: 1, linkDays: 7, now: NOW },
+      () => writeFile(join(directory, `${exportId}.zip`), 'x'))).toBe(true);
     // Completed just before the deactivation: the email waits for the reactivation.
     await deactivate(NOW);
     expect(await claimDataExportEmail(database.pool)).toBeNull();

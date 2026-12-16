@@ -140,6 +140,7 @@ export {
   ExerciseItemSchema,
   ReviewerVerdictSchema,
   convertCriteriaToOutcome,
+  countCorrectOptions,
   evaluateReviewerVerdict,
   normalizeCitation,
   outcomeOfCriteria,

@@ -12,7 +12,7 @@ export interface CoverageInput {
   readonly targets: readonly { readonly id: string; readonly conceptId: string }[];
   /**
    * The targets the delivered, uninterrupted Tutor entries of the project declared (`targetIds`): of an explanation or a block at once, of
-   * a question only once the learner wrote after it in its session (D27, `readCoverage` in packages/db/src/target-coverage.ts).
+   * a question only once the learner replied to it in the same chat section (D27, `readCoverage` in packages/db/src/target-coverage.ts).
    */
   readonly declaredTargetIds: readonly string[];
   readonly evidence: readonly Evidence[];

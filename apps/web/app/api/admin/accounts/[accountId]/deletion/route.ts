@@ -4,8 +4,7 @@ import { cancelAccountDeletion, requestAccountDeletion } from '@mentat/db';
 import { readLimits } from '../../../../../../../../packages/instance/src/limits';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
-import { getRuntime } from '../../../../../../src/lib/runtime';
-import { releaseHeldTutorTurns } from '../../../../../../src/lib/tutor-conversation';
+import { getRuntime, resumeAccountWork } from '../../../../../../src/lib/runtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -58,9 +57,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ acco
   const outcome = await cancelAccountDeletion(state.database.pool, { accountId: admission.accountId, by: 'administrator', now: state.clock.now() });
   switch (outcome.kind) {
     case 'cancelled':
-      void releaseHeldTutorTurns(state, admission.accountId).catch((error: unknown) => {
-        console.error('Held Tutor answers could not be released:', error instanceof Error ? error.message : 'unknown');
-      });
+      resumeAccountWork(state, admission.accountId);
       return jsonResponse({ status: 'cancelled' });
     case 'forbidden':
       return errorResponse('forbidden', 'The learner requested this deletion: only the learner can cancel it.', 403);

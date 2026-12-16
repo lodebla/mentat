@@ -173,7 +173,10 @@ test('a node test-out gives real trials without a learning session, and offers �
     await expect(testOut.getByTestId('exercise-panel')).toBeVisible();
     await expect(testOut.getByRole('button', { name: 'Spiegami di nuovo questo' })).toHaveCount(0);
     await answerWrong(testOut);
-    await expect(testOut.getByRole('list', { name: 'Prove del test-out' })).toContainText('Richiamare una sottoquery — livello richiesto 2: fail');
+    await expect(testOut.getByRole('list', { name: 'Prove del test-out' })).toContainText('Richiamare una sottoquery — livello richiesto 2: da riprendere');
+    await expect(testOut.getByTestId('exercise-result')).toContainText('LEFT JOIN');
+    await expect(testOut.getByText(/^Completa il nome della join/)).toBeVisible();
+    await expect(page.getByRole('dialog').getByTestId('exercise-result')).toHaveCount(1);
   }
   const snapshot = await client.getProject(projectId);
   expect(snapshot.focus.sessions).toHaveLength(sessionsBefore);
@@ -189,11 +192,17 @@ test('after «Non lo so» the pretest goes on by itself, without «Prossima doma
   await expect(panel.or(next)).toBeVisible();
   if (await next.isVisible()) await next.click();
   await expect(panel.getByTestId('exercise-submit')).toBeVisible();
+  const conflicts: string[] = [];
+  page.on('response', (response) => {
+    if (response.status() === 409 && response.url().endsWith('/commands/choose_pretest')) conflicts.push(response.url());
+  });
   await panel.getByTestId('exercise-dont-know').click();
   // «Non lo so» on the only foundation: nothing above it is asked, so the pretest ends with no step left to the learner.
   await expect(pretest.getByText('Pretest concluso: per ora non ci sono altre domande utili. Risposte: 1 di 2.')).toBeVisible();
   await expect(next).toHaveCount(0);
   await expect(pretest.getByRole('button', { name: 'Interrompi' })).toHaveCount(0);
+  expect(conflicts).toEqual([]);
+  await expect(pretest).not.toContainText('Il pretest non è disponibile');
 });
 
 // A fresh project: in the shared one earlier tests left failed answers on t1, and a direct failure keeps «Join» to check.

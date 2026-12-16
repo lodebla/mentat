@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { MentatApiError, MentatClient } from '@mentat/sdk';
+import { VerificationRequest } from '../verification-request';
 import { Callout } from '../ui';
 import { Feedback, failed, ok, type Notice } from '../settings-kit';
 
@@ -9,6 +10,7 @@ export default function VerifyEmailPage() {
   const client = useMemo(() => new MentatClient(), []);
   const [token, setToken] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [verified, setVerified] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -21,10 +23,14 @@ export default function VerifyEmailPage() {
     setBusy(true);
     setNotice(ok('Verifica in corso…'));
     try {
-      const result = await client.verifyEmail({ token });
-      setNotice(ok(result.message));
+      await client.verifyEmail({ token });
+      setVerified(true);
+      setNotice(ok('Indirizzo verificato. Ora puoi accedere a Mentat.'));
     } catch (error) {
-      setNotice(failed(error instanceof MentatApiError ? error.message : 'Il link non è valido o è scaduto.'));
+      if (error instanceof MentatApiError && error.status === 400) {
+        setToken('');
+        setNotice(failed('Link non valido, scaduto o già usato. Se hai già verificato l’indirizzo, vai all’accesso.'));
+      } else setNotice(failed('Verifica non riuscita. Riprova tra poco.'));
     } finally {
       setBusy(false);
     }
@@ -36,14 +42,15 @@ export default function VerifyEmailPage() {
         <h1>Verifica l’indirizzo email</h1>
         <p className="auth-lede">Il link è monouso e scade dopo 30 minuti.</p>
       </header>
-      {token === '' && (
+      {token === '' && !notice && (
         <Callout tone="warning"><p>Questo indirizzo non contiene il link di verifica: apri la pagina dal messaggio ricevuto via email.</p></Callout>
       )}
-      <form method="post" onSubmit={submit}>
+      {token && !verified && <form method="post" onSubmit={submit}>
         <input type="hidden" name="token" value={token ?? ''} />
         <button type="submit" disabled={busy || !token} aria-busy={busy}>Verifica email</button>
-      </form>
+      </form>}
       <Feedback notice={notice} />
+      {token === '' && notice && <VerificationRequest client={client} />}
       <footer className="auth-footer">
         <div className="auth-links"><a href="/login">Vai all’accesso</a></div>
       </footer>

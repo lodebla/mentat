@@ -3,7 +3,6 @@
 //   readable; the return is recorded only at the learner's first access, never published afterwards by a migration or a restart.
 // - A sampled priority target with no ready item goes through the real generation and validation of Exercises, once: a `hold` gives no
 //   outcome and no new request, no other target of the concept replaces it, and the admitted item joins the same day's plan.
-import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -11,6 +10,7 @@ import type { AcceptedReceipt, ExerciseView } from '../packages/contract/src/ind
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
+import { markForReview } from './fixtures/review-stop';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type Roadmap = { concepts: { id: string; title: string; prerequisiteIds: string[] }[]; targets: { id: string; conceptId: string }[] };
@@ -47,6 +47,8 @@ let providerUrl = '';
 let client: MentatClient;
 let cookie = '';
 let generated = 0;
+let directExplanationTarget: string | null = null;
+let pendingDraft: { targetId: string; reached: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> } | undefined;
 let roadmap: Roadmap = ROADMAP_JOINS;
 /** Targets whose drafts the generator's final decision holds. */
 const holdTargets = new Set<string>();
@@ -69,7 +71,7 @@ const providerServer = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
-  request.on('end', () => {
+  request.on('end', async () => {
     const input = JSON.parse(body) as ProviderInput;
     let name = input.tools[0]!.function.name;
     let output: unknown;
@@ -87,11 +89,16 @@ const providerServer = createServer((request, response) => {
         ? { decision: 'hold', rationale: 'Il risolutore non concorda.', unresolvedSubstantialIssue: true, item: preparation.draft }
         : { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
     } else if (input.model === 'generator') {
-      const preparation = JSON.parse(userText(input)) as { itemId?: string; targetId?: string; targetRevision?: string };
+      // Some generators choose direct explanation unless the request requires recall.
+      const preparation = JSON.parse(userText(input)) as { itemId?: string; targetId?: string; targetRevision?: string; memoryMeasurement?: 'recall' };
+      if (pendingDraft && preparation.targetId === pendingDraft.targetId) {
+        pendingDraft.reached.resolve();
+        await pendingDraft.release.promise;
+      }
       name = 'submit_exercise_draft';
       output = { item: {
         itemId: preparation.itemId ?? `v07-reentry-item-${++generated}`, knowledgeTarget: preparation.targetId ?? 'z1',
-        targetRevision: preparation.targetRevision ?? '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate', level: 2,
+        targetRevision: preparation.targetRevision ?? '1', memoryMeasurement: preparation.memoryMeasurement ?? (preparation.targetId === directExplanationTarget ? 'none' : 'recall'), difficultyBand: 'intermediate', level: 2,
         type: 'completion', prompt: `Quale join conserva le righe di sinistra? (${preparation.targetId} ${++generated})`, ordered: true,
         spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }], estimatedDurationSeconds: 45, version: 1, status: 'draft',
       } };
@@ -115,6 +122,7 @@ const providerServer = createServer((request, response) => {
 async function start(): Promise<void> {
   cookie = '';
   generated = 0;
+  directExplanationTarget = null;
   holdTargets.clear();
   now = new Date('2026-11-17T10:00:00.000Z');
   environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => new Date(now) } });
@@ -313,6 +321,32 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
     expect((await database!.pool.query('SELECT event_id FROM project_events WHERE project_id = $1', [archivedId])).rows).toEqual(factsBefore);
   }, 900_000);
 
+  it.each([true, false])('waits for ordinary work at re-entry and asks for a sample only if it cannot measure recall (ordinary recall: %s)', async (recall) => {
+    await start();
+    const projectId = await approvedProject('Richiamo in attesa', ROADMAP_JOINS);
+    for (const target of ROADMAP_JOINS.targets) await passTarget(projectId, target.id);
+    await settledPool(projectId);
+    await database!.pool.query(
+      `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
+       SELECT project_id, item_id, work_id, 'manual', 'Ritirato dal test', target_id, target_revision, level, $2
+       FROM exercise_preparations WHERE project_id = $1 AND target_id = 'z1' AND status = 'admitted' AND item_id IS NOT NULL`, [projectId, now]);
+    await travel(10);
+    directExplanationTarget = recall ? null : 'z1';
+    const initial = (await preparationsOf(projectId, 'z1')).length;
+    pendingDraft = { targetId: 'z1', reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+    try {
+      await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 'z1', level: 2 });
+      await pendingDraft.reached.promise;
+      const waiting = await reviewPlan();
+      expect(waiting.reentry).not.toBeNull();
+      expect(planTargets(waiting, projectId)).not.toContain('z1');
+      expect((await preparationsOf(projectId, 'z1')).slice(initial).map((row) => row.status)).toEqual(['pending']);
+    } finally { pendingDraft.release.resolve(); pendingDraft = undefined; }
+    await settledPool(projectId);
+    await expect.poll(async () => planTargets(await reviewPlan(), projectId), { timeout: 90_000 }).toContain('z1');
+    expect((await preparationsOf(projectId, 'z1')).slice(initial).map((row) => row.status)).toEqual(recall ? ['admitted'] : ['admitted', 'admitted']);
+  }, 420_000);
+
   it('asks Exercises once for a sampled target without a ready item: the admitted item joins the plan, a hold gives no outcome and no new request', async () => {
     await start();
     const projectId = await approvedProject('Join SQL', ROADMAP_SAMPLES);
@@ -326,6 +360,7 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
        ON CONFLICT DO NOTHING`, [projectId, now],
     );
     holdTargets.add('s1');
+    directExplanationTarget = 'z1';
     const before = { z1: (await preparationsOf(projectId, 'z1')).length, s1: (await preparationsOf(projectId, 's1')).length };
     const memoryBefore = await memoryOf(projectId);
 
@@ -368,10 +403,7 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
        FROM exercise_preparations p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.target_id IN ('z1', 's1', 'j1') AND p.item_id IS NOT NULL
        ON CONFLICT DO NOTHING`, [projectId, now],
     );
-    await database!.pool.query(
-      `INSERT INTO target_reviews (project_id, target_id, target_revision, level, chain, event_id, marked_at) VALUES ($1, 's1', '1', 2, '[]'::jsonb, $2, $3)`,
-      [projectId, randomUUID(), now],
-    );
+    await markForReview(database!, projectId, 's1', now);
     await client.setReviewDuration({ commandId: newCommandId(), minutes: 1 });
     const before = Object.fromEntries(await Promise.all(['s1', 'z1', 'j1'].map(async (id) => [id, (await preparationsOf(projectId, id)).length] as const)));
 

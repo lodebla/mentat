@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { CommandPalette, type PaletteNode } from './command-palette';
 import { Icon } from './icons';
@@ -65,6 +65,20 @@ export function AppShell({ account, projects: initialProjects, theme, children }
 }) {
   const pathname = usePathname();
   const [projects, setProjects] = useState(initialProjects);
+  // Projects arrive newest first. Count backwards so adding a namesake leaves the others' numbers alone.
+  const namedProjects = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { topic } of projects) counts.set(topic, (counts.get(topic) ?? 0) + 1);
+    if (counts.size === projects.length) return projects;
+    const ordinals = new Map<string, number>();
+    return projects.map((project) => {
+      const total = counts.get(project.topic)!;
+      if (total === 1) return project;
+      const ordinal = ordinals.get(project.topic) ?? total;
+      ordinals.set(project.topic, ordinal - 1);
+      return { ...project, topic: `${ordinal} · ${project.topic}` };
+    });
+  }, [projects]);
   const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
   const [navOpen, setNavOpen] = useState(false);
   const [nodes, setNodes] = useState<readonly PaletteNode[]>([]);
@@ -138,7 +152,7 @@ export function AppShell({ account, projects: initialProjects, theme, children }
           ? <p className="nav-empty">Ancora nessun progetto: inizia da «Nuovo progetto».</p>
           : (
             <div className="nav-list nav-projects">
-              {projects.map((project) => (
+              {namedProjects.map((project) => (
                 <a key={project.projectId} href={`/${projectHomeHash(project.projectId)}`} className="nav-row" data-testid={`nav-project-${project.projectId}`}
                   aria-current={pathname === '/' && project.projectId === currentProjectId ? 'page' : undefined}
                   title={STATUS_LABEL[project.status] ? `${project.topic} (${STATUS_LABEL[project.status]})` : project.topic}>
@@ -161,7 +175,7 @@ export function AppShell({ account, projects: initialProjects, theme, children }
       <div className="scrim" aria-hidden="true" onClick={close} />
       <div className="workarea"><BrowserTimeZoneSaved.Provider value={zoneSaved}>{children}</BrowserTimeZoneSaved.Provider></div>
       {paletteOpen && (
-        <CommandPalette isAdmin={account.isAdmin} projects={projects} currentProjectId={pathname === '/' ? currentProjectId : null}
+        <CommandPalette isAdmin={account.isAdmin} projects={namedProjects} currentProjectId={pathname === '/' ? currentProjectId : null}
           nodes={pathname === '/' ? nodes : []} onClose={() => setPaletteOpen(false)} />
       )}
     </div>

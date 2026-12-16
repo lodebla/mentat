@@ -638,6 +638,19 @@ describe('selectProductiveExercise for a review chosen by the plan (V03)', () =>
     }))).toMatchObject({ status: 'selected', candidate: { itemId: 'recall-hard' }, selectedBand: 'hard', availability: 'band_unavailable' });
   });
 
+  it('serves a spaced hard recall as a last resort, but never repeats the immediately preceding item', () => {
+    const hard = item('hard-old', 'hard', { memoryMeasurement: 'recall' });
+    const review = input({
+      source: 'review', memory: due, items: [hard],
+      evidence: [evidence({ poolItemId: 'hard-old', verdict: 'pass', perceivedDifficulty: 'easy' })],
+      lastExercise: { itemId: 'other', sequence: 2 },
+    });
+    expect(selectProductiveExercise(review)).toMatchObject({ status: 'selected', candidate: { itemId: 'hard-old' } });
+    expect(selectProductiveExercise({ ...review, items: [hard, item('other-recall', 'easy', { memoryMeasurement: 'recall' })] }))
+      .toMatchObject({ status: 'selected', candidate: { itemId: 'other-recall' } });
+    expect(selectProductiveExercise({ ...review, lastExercise: { itemId: 'hard-old', sequence: 2 } })).toMatchObject({ status: 'preparation_required' });
+  });
+
   it('applies the band and the learner request inside the recall group', () => {
     const result = selectProductiveExercise(input({
       source: 'review', memory: due,

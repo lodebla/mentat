@@ -146,6 +146,16 @@ describe('account stream', () => {
     } finally {
       resumed.close();
     }
+
+    // The archive was missed during a disconnect. Only the owner's previous cursor is told to resync.
+    const offline = await openAccountStream(alice, `project=${lost}:0&project=${steady}:0`, `${lost}=${lostSeq};${steady}=0`);
+    try {
+      await expect.poll(() => facts(offline.text()).some((fact) => fact.projectId === steady)).toBe(true);
+      expect(offline.text()).toContain(`event: project_resync\ndata: ${JSON.stringify({ projectId: lost, resync: { v: 1, reason: 'cursor_unknown' } })}`);
+      expect(facts(offline.text()).some((fact) => fact.projectId === lost)).toBe(false);
+    } finally {
+      offline.close();
+    }
   }, 240_000);
 
   it('refuses a malformed cursor and a stream without projects', async () => {

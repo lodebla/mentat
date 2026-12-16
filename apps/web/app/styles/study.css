@@ -70,14 +70,14 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 .roadmap-session-header button { min-height: 36px; }
 .session-nav-toggle, .session-sections-toggle { display: none; }
 .session-heading { flex: 1 1 16rem; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 1rem; }
-.session-project { flex: 1 1 100%; min-width: 0; margin: 0; font-size: 1.05rem; font-weight: 650; letter-spacing: -0.01em; color: var(--fg-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-project { flex: 1 1 100%; min-width: 0; max-width: none; margin: 0; font-size: 1.05rem; font-weight: 650; letter-spacing: -0.01em; color: var(--fg-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-node { margin: 0; display: flex; align-items: baseline; gap: 0.4rem; min-width: 0; font-size: 0.86rem; }
 .session-node-label { color: var(--muted); font-size: 0.8rem; font-weight: 500; }
 .session-node strong { color: var(--fg-strong); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-progress { display: flex; align-items: center; gap: 0.6rem; font-size: 0.78rem; color: var(--muted); }
 .session-progress progress { width: 6rem; flex: none; height: 4px; }
-.session-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
-.session-sections { flex: 1 1 100%; display: flex; align-items: center; gap: 2px; min-width: 0; margin-inline: -0.6rem; overflow-x: auto; scrollbar-width: none; }
+.session-actions { display: flex; flex: none; align-items: center; gap: 0.35rem; white-space: nowrap; }
+.session-sections { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; margin-inline: -0.6rem; }
 .session-sections > button { flex: none; min-height: 30px; height: 30px; padding: 0 0.6rem; border-color: transparent; border-radius: 999px; background: transparent; box-shadow: none; color: var(--muted); font-size: 0.84rem; font-weight: 520; }
 .session-sections > button:hover:not(:disabled) { background: var(--hover); color: var(--fg-strong); }
 .session-sections > button[aria-pressed] { margin-inline-start: auto; }
@@ -115,12 +115,15 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 .study-practice-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .study-check { display: grid; gap: 0.35rem; margin: 0; padding-block: 0.6rem; border-top: 1px solid var(--border); }
 .study-check-target { margin: 0; font-size: 0.84rem; color: var(--fg-strong); overflow-wrap: anywhere; }
-.study-check-last { margin: 0; font-size: 0.78rem; color: var(--muted); }
+.study-check-level, .study-check-last { margin: 0; font-size: 0.82rem; color: var(--muted); }
 .study-check-last[data-outcome="pass"] { color: var(--success); }
 .study-check-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
 .study-check-action > button { margin-inline-start: auto; }
+.study-check-action > button.ghost:not(:disabled) { color: var(--accent-text); }
 .study-check-wait { font-size: 0.82rem; color: var(--muted); }
 .study-checks > p[role="status"] { margin: 0; }
+.study-checks-status:empty { display: none; }
+.study-checks-status:not(:empty) { font-size: 0.86rem; color: var(--info); }
 .node-checks-lede { margin: 0; font-size: 0.86rem; color: var(--muted); max-width: 72ch; }
 /* The patch card in the side column: no extra top space before its first field. */
 .roadmap-study-side > .patch-card { margin-top: 0; border-radius: var(--r-card); }
@@ -146,26 +149,32 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
   /* The top edge fades so a scrolled-away message never starts cut off right under the head. */
   .tutor-conversation > .tutor-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-block: 1.5rem 1rem; padding-inline: max(0.25rem, calc((100% - 50rem) / 2)); scrollbar-width: thin; mask-image: linear-gradient(to bottom, transparent 0, transparent 0.5rem, #000 1.25rem); }
   .tutor-conversation > .tutor-dock { flex: none; max-height: 55%; overflow-y: auto; padding-block: 0.25rem 0.75rem; padding-inline: max(0.25rem, calc((100% - 50rem) / 2)); }
-  /* ONECHAT: the sections of a chat that crossed nodes stand beside the log's scrollbar, always in reach. */
-  .tutor-conversation { position: relative; }
-  .tutor-sections { position: absolute; z-index: 2; inset-block-start: 1rem; inset-inline-end: 1rem; max-width: max(8rem, calc((100% - 50rem) / 2 - 2rem)); }
+  /* The log, composer and notices share the space left by the section list. */
+  .tutor-conversation:has(> .tutor-sections) {
+    --section-rail: clamp(8rem, 15%, 11rem);
+    position: relative;
+    padding-inline-end: calc(var(--section-rail) + 1rem);
+  }
+  .tutor-sections { position: absolute; inset-block-start: 1rem; inset-inline-end: 0; width: var(--section-rail); max-height: calc(100% - 2rem); overflow-y: auto; overscroll-behavior: contain; }
   .tutor-sections-toggle { display: none; }
   .tutor-sections-list { display: block; }
 }
-.tutor-section-heading { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0 0.25rem; font-size: 0.85rem; font-weight: 600; color: var(--accent, inherit); scroll-margin-top: 1.5rem; }
+.tutor-section-heading { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0 0.25rem; font-size: 0.85rem; font-weight: 600; color: var(--accent-text); scroll-margin-top: 1.5rem; overflow-wrap: anywhere; }
 .tutor-section-heading::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .tutor-section-heading:focus-visible { outline: 2px solid var(--focus, currentColor); outline-offset: 2px; }
 /* On a phone the control sits in the session header (the conversation renders it into the header's slot) and opens the list on demand,
    under the header; a section reached stays below the sticky header (tutor-conversation.tsx). */
 @media (max-width: 700px) {
-  .session-chat-nodes .tutor-sections { position: relative; }
-  .session-chat-nodes .tutor-sections-list { position: absolute; z-index: 4; inset-block-start: calc(100% + 0.25rem); inset-inline-end: 0; min-width: 12rem; max-height: 60vh; overflow-y: auto; }
+  .session-chat-nodes .tutor-sections-toggle { min-height: 44px; padding-inline: 0.5rem; }
+  .session-chat-nodes .tutor-sections-list { position: absolute; z-index: 4; inset-block-start: calc(100% + 0.25rem); inset-inline-start: 0.5rem; width: min(18rem, 100% - 1rem); max-height: 60dvh; overflow-y: auto; }
+  .session-chat-nodes .tutor-sections-list button { min-height: 44px; }
   .tutor-sections-list:not([data-open]) { display: none; }
 }
 .session-chat-nodes:empty { display: none; }
-.tutor-sections-list { background: var(--surface, Canvas); border: 1px solid var(--border); border-radius: var(--r-card, 8px); padding: 0.25rem; box-shadow: 0 4px 16px rgb(0 0 0 / 0.08); }
+.tutor-sections-list { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-card); padding: 0.25rem; }
 .tutor-sections-list ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.125rem; }
-.tutor-sections-list button { width: 100%; justify-content: flex-start; text-align: start; white-space: normal; }
+.tutor-sections-list button { width: 100%; justify-content: flex-start; text-align: start; white-space: normal; height: auto; overflow-wrap: anywhere; }
+.tutor-sections-list button[aria-current] { color: var(--accent-text); background: var(--accent-soft); }
 /* The reduced map scrolls sideways inside its column; the right edge fades to say there is more of it. */
 .roadmap-graph-compact { position: relative; }
 .roadmap-graph-compact .roadmap-graph-bar { display: none; }
@@ -323,9 +332,9 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 .tutor-scroll > .empty-state { border: 0; padding-block: 1.5rem 0.5rem; }
 /* The end of the log, for scrolling to it: no height and no row gap of its own. */
 .tutor-end { height: 0; margin-top: -0.75rem; }
-.tutor-log { display: grid; gap: 0.25rem; }
+.tutor-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
 /* The Tutor's words are the page itself: text with no box. The learner's are a quiet bubble on the right. */
-.tutor-entry { max-width: 72ch; padding-block: 0.5rem; }
+.tutor-entry { min-width: 0; max-width: min(72ch, 100%); padding-block: 0.5rem; overflow-wrap: anywhere; }
 .tutor-entry[data-author="tutor"] > .tutor-text { color: var(--fg-strong); line-height: 1.6; max-width: 100%; }
 .tutor-entry[data-author="learner"] { margin: 0.35rem 0 0.5rem auto; width: fit-content; max-width: min(60ch, 85%); }
 .tutor-entry[data-author="learner"] > .tutor-text { padding: 0.55rem 0.9rem; border-radius: var(--r-card) var(--r-card) 4px var(--r-card); background: var(--surface-3); color: var(--fg-strong); }
@@ -644,6 +653,11 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 .artifact-report-open { color: var(--muted); }
 
 /* ---------- Narrow screens ---------- */
+@media (min-width: 701px) and (max-width: 1200px) {
+  .session-sections { margin-inline: -0.35rem; }
+  .session-sections > button { padding-inline: 0.35rem; }
+  .session-sections > button .icon { display: none; }
+}
 @media (max-width: 960px) {
   .roadmap-map-layout { grid-template-columns: minmax(0, 1fr); }
   .roadmap-legend { position: static; }
@@ -652,11 +666,11 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
   .roadmap-study { display: block; }
   .roadmap-mini { display: none; }
   /* The panel is a screen of its own on a phone. */
+  .roadmap-study-view:has(.study-panel) :is(.roadmap-session-header, .roadmap-study-main) { visibility: hidden; }
   .study-panel { position: fixed; inset: 0; z-index: 6; overflow-y: auto; padding: 0 var(--sheet-pad) 2rem; border: 0; }
   .study-panel-head { padding-block: 0.5rem; }
   .study-panel-head > button { min-width: 44px; min-height: 44px; }
-  /* One row: the menu, the project and its node, then the actions as icon buttons (their names stay in visually hidden text). The
-     sections open as a list under «Sezioni». */
+  /* The chat's node list needs a second row on narrow screens. The title and the session menu both stay in reach. */
   .roadmap-session-header { flex-wrap: nowrap; gap: 0.25rem; padding-block: 0.35rem; padding-inline: calc(var(--sheet-pad) - 0.5rem); }
   .roadmap-session-header > button, .session-actions > button, .session-menu > button { min-width: 44px; min-height: 44px; padding-inline: 0; justify-content: center; }
   .session-actions > .session-sections-toggle { padding-inline: 0.6rem; gap: 0.25rem; font-size: 0.86rem; }
@@ -666,9 +680,9 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
   .session-project { font-size: 0.95rem; }
   .session-node { font-size: 0.78rem; }
   .session-progress { display: none; }
-  .session-actions { flex: none; flex-wrap: nowrap; gap: 0.25rem; margin-inline-start: 0; }
+  .session-actions { gap: 0.25rem; margin-inline-start: 0; }
   .session-sections { display: none; }
-  .session-sections[data-open] { position: absolute; top: calc(100% + 4px); inset-inline-end: 0.5rem; z-index: 5; display: grid; gap: 2px; min-width: 14rem; margin: 0; padding: 4px; overflow: visible; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface); box-shadow: var(--shadow-float); }
+  .session-sections[data-open] { position: absolute; top: calc(100% + 4px); inset-inline-end: 0.5rem; z-index: 5; display: grid; gap: 2px; min-width: 14rem; max-height: 65dvh; margin: 0; padding: 4px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface); box-shadow: var(--shadow-float); }
   .session-sections[data-open] > button { width: 100%; height: auto; min-height: 44px; justify-content: flex-start; margin: 0; border-radius: var(--r-control); color: var(--fg-strong); font-size: 0.93rem; }
   .thread-card { flex-wrap: wrap; }
   /* The composer stays at the bottom of the screen while the conversation is in view; what follows it stays in the flow. */
@@ -689,6 +703,12 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
   .roadmap-node-row-badges { display: none; }
   .tutor-entry[data-author="learner"] { max-width: 92%; }
   .tutor-composer-hint { white-space: normal; text-align: start; }
+}
+@media (max-width: 520px) {
+  .roadmap-session-header:has(.tutor-sections-toggle) { flex-wrap: wrap; row-gap: 0; }
+  .roadmap-session-header:has(.tutor-sections-toggle) .session-heading { flex: 1 1 0; }
+  .session-actions:has(.tutor-sections-toggle) { flex: 1 1 100%; }
+  .session-chat-nodes { margin-inline-end: auto; }
 }
 /* Touch screens have no shortcuts to show; the hints stay in the DOM (the composer's is its description). The small commands of the
    study screens and the theme icons get a finger-sized target. */

@@ -268,10 +268,14 @@ export async function renewDataExportLease(pool: Pool, input: { readonly exportI
 }
 
 /**
- * The archive is complete on disk (already renamed to its final name by the caller): the export becomes downloadable for `linkDays`
- * from now. False when it was withdrawn meanwhile: the caller erases the file.
+ * The conditional update locks the attempt before it can publish its archive. A withdrawn or superseded attempt
+ * owns only its partial file. A failed rename rolls back the completion and its notification.
  */
-export async function completeDataExport(pool: Pool, input: { readonly exportId: string; readonly attempt: number; readonly byteSize: number; readonly linkDays: number; readonly now: Date }): Promise<boolean> {
+export async function completeDataExport(
+  pool: Pool,
+  input: { readonly exportId: string; readonly attempt: number; readonly byteSize: number; readonly linkDays: number; readonly now: Date },
+  publish: () => Promise<void>,
+): Promise<boolean> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -283,6 +287,7 @@ export async function completeDataExport(pool: Pool, input: { readonly exportId:
     )).rows[0];
     if (row) {
       await appendAccountEvent(client, { accountId: row.account_id, exportId: input.exportId, type: 'data_export_completed', data: { exportId: input.exportId, expiresAt: expiresAt.toISOString() }, now: input.now });
+      await publish();
     }
     await client.query('COMMIT');
     return row !== undefined;

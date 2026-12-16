@@ -105,7 +105,7 @@ test('after two non-pass test-out trials the offer comes before the third, can b
     await expect(offer).toHaveCount(0);
     await answerWrong(testOut);
     await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length).toBe(attempt + 1);
-    await expect(testOut.getByRole('list', { name: 'Prove del test-out' })).toContainText('Richiamare una sottoquery — livello richiesto 2: fail');
+    await expect(testOut.getByRole('list', { name: 'Prove del test-out' })).toContainText('Richiamare una sottoquery — livello richiesto 2: da riprendere');
   }
 
   await testOut.getByRole('button', { name: 'Test-out del nodo' }).click();
@@ -131,5 +131,5 @@ test('after two non-pass test-out trials the offer comes before the third, can b
   await expect(offer).toHaveCount(0);
   await answerWrong(testOut);
   await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length).toBe(3);
-  await expect(testOut.getByRole('list', { name: 'Prove del test-out' })).toContainText('Richiamare una sottoquery — livello richiesto 2: fail');
+  await expect(testOut.getByRole('list', { name: 'Prove del test-out' })).toContainText('Richiamare una sottoquery — livello richiesto 2: da riprendere');
 });

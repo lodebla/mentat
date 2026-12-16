@@ -255,18 +255,33 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
     const distribution = distributed ? distributionSentences(distributed.conceptIds.map(title), distributed.deferredConceptIds.map(title)) : [];
     if (shown?.kind === 'summary') {
       const summary = shown.review;
-      const group = (state: string) => summary.items.filter((item) => item.state === state);
-      const groups = [['Verificati', group('verified'), 'success'], ['Non misurati', group('not_measured'), 'neutral'], ['Non fatti', group('not_done'), 'warning']] as const;
+      const outcomes = new Map<string, 'pass' | 'partial' | 'fail'>();
+      for (const exercise of snapshot.exercises ?? []) {
+        if (exercise.phase === 'evaluated' && exercise.sessionId === summary.sessionId) outcomes.set(exercise.exerciseId, exercise.evidence.outcome);
+      }
+      const verified: string[] = [];
+      const revisit: string[] = [];
+      const unmeasured: string[] = [];
+      const skipped: string[] = [];
+      for (const item of summary.items) {
+        const outcome = item.exerciseId && outcomes.get(item.exerciseId);
+        if (item.state === 'not_done') skipped.push(item.targetId);
+        else if (item.state !== 'verified' || !outcome) unmeasured.push(item.targetId);
+        else if (outcome === 'pass') verified.push(item.targetId);
+        else revisit.push(item.targetId);
+      }
+      const groups = [['Verificati', verified, 'success'], ['Da riprendere', revisit, 'warning'], ['Non misurati', unmeasured, 'neutral'], ['Non fatti', skipped, 'neutral']] as const;
       body = <>
         <section className="review-summary" aria-label="Ripasso di oggi fatto">
           <h3><Icon name="success" />Ripasso di oggi fatto</h3>
           <div className="review-groups">
             {groups.map(([label, items, tone]) => items.length > 0 && <div key={label} className="review-group">
               <h4><span className="status-dot" data-tone={tone} aria-hidden="true" />{label}</h4>
-              <ul className="list-rows" aria-label={label}>{items.map((item) => <li key={item.targetId}>{statement(item.targetId)}</li>)}</ul>
+              <ul className="list-rows" aria-label={label}>{items.map((targetId) => <li key={targetId}>{statement(targetId)}</li>)}</ul>
             </div>)}
           </div>
-          {group('verified').length === 0 && <p className="muted">Nessun obiettivo verificato in questo ripasso.</p>}
+          {revisit.length > 0 && <p className="muted">Per gli obiettivi da riprendere, prova a spiegare la risposta a parole tue prima di rileggerla.</p>}
+          {verified.length + revisit.length === 0 && <p className="muted">Nessun obiettivo misurato in questo ripasso.</p>}
           {summary.mode === 'ordinary' && distribution.map((sentence) => <p key={sentence} className="review-distribution">{sentence}</p>)}
           <div className="actions">
             {activeReview?.resumeSession && (

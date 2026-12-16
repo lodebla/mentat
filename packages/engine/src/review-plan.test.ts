@@ -191,6 +191,18 @@ describe('conceptPrerequisites (V07)', () => {
 describe('composeReviewPlan at a return after a significant pause (V07)', () => {
   const equal = late(2, 4);
 
+  it('reserves the sample for recall, not a higher-priority application of the same concept', () => {
+    const candidates = [
+      candidate('p', 'a', { conceptId: 'joins', needsVerification: true, level: 3, recallOnly: false, dueAt: null, lastRecallAt: null }),
+      candidate('p', 'b', { conceptId: 'joins' }),
+    ];
+    const input = { now, timeZone: null, budgetSeconds: 60, reservedSeconds: 0, candidates };
+    expect(composeReviewPlan(input).items.map((item) => item.targetId)).toEqual(['a']);
+    const plan = composeReviewPlan({ ...input, reentry: { projectId: 'p', prerequisiteConceptIds: [] } });
+    expect(plan.items.map((item) => item.targetId)).toEqual(['b']);
+    expect(plan.need.find((item) => item.targetId === 'a')).toMatchObject({ proposed: false });
+  });
+
   it('samples one recall per concept on its priority target, puts the prerequisites of the reference node first, then the ordinary global order', () => {
     const plan = composeReviewPlan({
       now, timeZone: null, budgetSeconds: 600, reservedSeconds: 0,

@@ -2,6 +2,7 @@
 
 import type { ProjectSnapshot } from '@mentat/contract';
 import { RingChart } from './progress-reading';
+import { learnedObjectives } from './project-state';
 
 type Availability = ProjectSnapshot['focus']['availability'][number];
 type Step = { readonly nodeId: string; readonly title: string; readonly state: string; readonly resume: boolean };
@@ -45,6 +46,7 @@ export function ProjectOverview({ snapshot, onStudy, onReview, reviewsDue }: {
   const total = proposal.concepts.length;
   const targets = entries.reduce((sum, entry) => sum + (entry?.targetCount ?? 0), 0);
   const learnedTargets = entries.reduce((sum, entry) => sum + (entry?.learnedTargetCount ?? 0), 0);
+  const objectives = learnedObjectives(learnedTargets, targets);
   const reconfirm = entries.reduce((sum, entry) => sum + (entry?.reconfirmTargetIds.length ?? 0), 0);
   const step = nextStep(snapshot, proposal.concepts);
   const review = snapshot.review?.status === 'started' ? snapshot.review : null;
@@ -53,10 +55,10 @@ export function ProjectOverview({ snapshot, onStudy, onReview, reviewsDue }: {
   return (
     <section className="card overview" data-testid={`project-overview-${projectId}`}>
       <div className="overview-progress">
-        <RingChart ratio={learned / total} tone="success" label={`${learned} di ${total} nodi appresi, ${learnedTargets} di ${targets} obiettivi appresi.`} />
+        <RingChart ratio={learned / total} tone="success" label={`Nodi appresi: ${learned} di ${total}. ${objectives}.`} />
         <p className="overview-figure">
           <span className="overview-number">{learned}<small> di {total}</small></span>
-          <span className="overview-caption">nodi appresi · {learnedTargets} di {targets} obiettivi appresi</span>
+          <span className="overview-caption">Nodi appresi · {objectives}</span>
           {reconfirm > 0 && <span className="overview-caption" data-tone="warning">{reconfirm} da riconfermare</span>}
         </p>
       </div>

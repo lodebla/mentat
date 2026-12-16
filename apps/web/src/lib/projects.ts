@@ -158,7 +158,7 @@ export async function listProjectSummaries(
        ORDER BY transition_order DESC LIMIT 1
      ) lifecycle ON true
      WHERE p.account_id = $1 AND ($2::boolean OR lifecycle.transition IS DISTINCT FROM 'archived')
-     ORDER BY p.created_at DESC`,
+     ORDER BY p.created_at DESC, p.id`,
     [accountId, includeArchived],
   );
   return result.rows.map((row) => ({

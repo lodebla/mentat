@@ -10,6 +10,10 @@ export interface ProjectState {
   readonly next: string | null;
 }
 
+export function learnedObjectives(learned: number, total: number): string {
+  return `Obiettivi appresi: ${learned} di ${total}`;
+}
+
 /**
  * The state of a project read from its confirmed facts (creation, competences, roadmap, learned nodes): one sentence, the same in the
  * project's header and in «Oggi». «Pronto» was said of every created project, also of one with no roadmap or with a failed generation.
@@ -28,7 +32,7 @@ export function projectState(status: string, snapshot: ProjectSnapshot | undefin
     if (concepts.length > 0 && learned === concepts.length) return { label: 'Roadmap completata', tone: 'success', next: 'Ripassa quando «Oggi» lo propone' };
     const begun = Boolean(snapshot.focus.activeSessionId) || learned > 0 || entries.some((entry) => entry?.progress === 'learning');
     return begun
-      ? { label: `In studio · ${learned} di ${concepts.length} nodi appresi`, tone: 'accent', next: 'Riprendi lo studio' }
+      ? { label: `In studio · Nodi appresi: ${learned} di ${concepts.length}`, tone: 'accent', next: 'Riprendi lo studio' }
       : { label: 'Pronto per lo studio', tone: 'success', next: 'Inizia a studiare' };
   }
   if (roadmap?.status === 'pending') return { label: 'In preparazione', tone: 'warning', next: 'Roadmap: in creazione' };

@@ -240,13 +240,32 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     const [reply] = await say(id, sessionId, "SELECT * FROM clienti WHERE citta = 'Roma'", [explain('subquery', 'Giusto. Torniamo alla subquery.', { previousAnswer: 'correct' })],
       { replyToEntryId: older.entryId });
     expect(reply!.context.domandaAperta).toEqual({ seq: older.seq, domanda: roma, nodeId: 'basi', rispostaOra: true });
-    const [after] = await say(id, sessionId, 'Va bene.');
+    expect((await client.getProject(id)).coveredTargets).toEqual([]);
+    const [after] = await say(id, sessionId, 'SELECT COUNT(*) FROM ordini WHERE cliente_id = clienti.id');
+    expect((await client.getProject(id)).coveredTargets).toEqual(['s1']);
     expect(after!.context.domandaAperta).toMatchObject({ domanda: conta });
     expect(after!.context).not.toHaveProperty('domandeRisolte');
     // The question solved is one of «basi».
     await choose(id, 'basi');
     expect((await openSection(id, sessionId)).domandeRisolte).toEqual([{ seq: older.seq, domanda: roma }]);
   }, 900_000);
+
+  it('lets the learner return to a question left by an explanation after moving to another section', async () => {
+    const id = await approvedProject('Domanda nella spiegazione');
+    const sessionId = await choose(id, 'basi');
+    await openSection(id, sessionId);
+    const question = 'Come scegli solo le righe con un prezzo positivo?';
+    const text = `WHERE filtra le righe. ${question}`;
+    await say(id, sessionId, 'Come si filtra?', [explain('basi', text, { question })]);
+    await choose(id, 'subquery');
+    await openSection(id, sessionId);
+    const earlier = async () => (await client.getProject(id)).conversation!.entries.find((entry) => entry.text === text)!;
+    const entry = await earlier();
+    expect(entry.open).toBe(true);
+    const [reply] = await say(id, sessionId, 'WHERE prezzo > 0', [explain('subquery', 'Esatto.', { previousAnswer: 'correct' })], { replyToEntryId: entry.entryId });
+    expect(reply!.context.domandaAperta).toEqual({ seq: entry.seq, domanda: question, nodeId: 'basi', rispostaOra: true });
+    expect((await earlier()).open).toBeFalsy();
+  }, 180_000);
 
   it('records the verdict on the answer in chat of a turn that closes with an exercise', async () => {
     const id = await approvedProject('Verdetto ed esercizio');
@@ -366,6 +385,7 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     await expect.poll(() => tutorCalls.length, { timeout: 120_000 }).toBeGreaterThan(before);
     await tutorTurnDone(client, id);
     expect(tutorCalls[before]!.context.domandaAperta).toEqual(open);
+    expect((await client.getProject(id)).coveredTargets).not.toContain('b1');
     // The composer's exercise button.
     const [button] = await say(id, sessionId, EXERCISE_REQUEST_MESSAGE, [explain('basi', 'Prima un esempio.')]);
     expect(button!.context.domandaAperta).toEqual(open);
@@ -379,6 +399,7 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     await tutorTurnDone(client, id);
     expect(tutorCalls[beforeAgain]!.context.domandaAperta).toEqual(open);
     expect(await tutorTexts(id)).not.toContain('Esatto, risposta giusta.');
+    expect((await client.getProject(id)).coveredTargets).not.toContain('b1');
     // No command took the question: it is still open in the chat, and the free reply that follows replies to it and closes it.
     const entries = async () => (await client.getProject(id)).conversation!.entries;
     expect((await entries()).filter((entry) => entry.author === 'learner' && entry.seq > asked.seq).map((entry) => entry.replyToEntryId)).toEqual([undefined, undefined, undefined]);
@@ -387,6 +408,7 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     const [reply] = await say(id, sessionId, answer);
     expect(reply!.context.domandaAperta).toEqual({ ...open, rispostaOra: true });
     expect((await entries()).find((entry) => entry.text === answer)!.replyToEntryId).toBe(asked.entryId);
+    expect((await client.getProject(id)).coveredTargets).toContain('b1');
     expect((await entries()).find((entry) => entry.entryId === asked.entryId)!.open).toBeFalsy();
     // The first message of another section: the question follows the chat, not solved, and the message does not answer it.
     await choose(id, 'subquery');

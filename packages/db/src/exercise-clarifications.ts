@@ -138,7 +138,7 @@ export async function claimExerciseClarification(pool: Pool, clarificationId: st
 /**
  * Closes a running round with the explanation or a technical failure, and publishes the same administration.
  * A deactivated account gets no new effect: its explanation is discarded and the round waits again to be
- * (re)run when the account is eligible; a failure leaves the round as it is.
+ * (re)run when the account is eligible; a technical failure closes without publishing anything to the account.
  */
 export async function finishExerciseClarification(
   pool: Pool,
@@ -163,7 +163,11 @@ export async function finishExerciseClarification(
     }
     const account = await client.query<{ deactivated_at: Date | null }>('SELECT deactivated_at FROM accounts WHERE id = $1 FOR SHARE', [round.account_id]);
     if (!account.rows[0] || account.rows[0].deactivated_at) {
-      if ('explanation' in result) await client.query(`UPDATE exercise_clarifications SET status = 'pending' WHERE id = $1 AND status = 'running'`, [clarificationId]);
+      if ('explanation' in result) {
+        await client.query(`UPDATE exercise_clarifications SET status = 'pending' WHERE id = $1 AND status = 'running'`, [clarificationId]);
+      } else {
+        await client.query(`UPDATE exercise_clarifications SET status = 'failed', failure_reason = $2 WHERE id = $1 AND status = 'running'`, [clarificationId, result.failure]);
+      }
       await client.query('COMMIT');
       return false;
     }
@@ -195,13 +199,14 @@ export async function finishExerciseClarification(
 }
 
 /**
- * Rounds left open by a stopped process: `pending` ones are run again, `running` ones had an uncertain outcome.
- * Rounds of deactivated accounts are left alone.
+ * At startup, a running round is uncertain and must close even if the learner cannot sign in yet.
+ * Reactivation resumes only pending rounds of that account. A running provider call may still finish.
  */
-export async function listOpenExerciseClarifications(pool: Pool): Promise<{ readonly id: string; readonly status: 'pending' | 'running' }[]> {
+export async function listOpenExerciseClarifications(pool: Pool, reactivatedAccountId?: string): Promise<{ readonly id: string; readonly status: 'pending' | 'running' }[]> {
   const rounds = await pool.query<{ id: string; status: 'pending' | 'running' }>(
     `SELECT c.id, c.status FROM exercise_clarifications c JOIN accounts a ON a.id = c.account_id
-     WHERE c.status IN ('pending', 'running') AND a.deactivated_at IS NULL ORDER BY c.asked_at`,
+     WHERE (c.status = 'pending' AND a.deactivated_at IS NULL AND ($1::uuid IS NULL OR c.account_id = $1))
+        OR (c.status = 'running' AND $1::uuid IS NULL) ORDER BY c.asked_at`, [reactivatedAccountId ?? null],
   );
   return rounds.rows;
 }

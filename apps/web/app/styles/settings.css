@@ -154,6 +154,7 @@ body > aside.account-notice > .icon { color: var(--accent-text); }
 .auth-head > h1 { margin: 0; }
 .auth-lede { margin: 0.35rem 0 0; color: var(--muted); font-size: 0.93rem; }
 .auth-page > form { margin: 0; }
+.auth-page > p[role] + form { margin-top: 1rem; }
 .auth-page > form .field > input { min-height: 38px; }
 .auth-page > form > .field + .field { margin-top: 0.85rem; }
 .auth-page > p[role]:not(:empty) { margin: 1rem 0 0; }

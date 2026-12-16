@@ -100,7 +100,7 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
     <div className="assessment-head">
       <h3><Icon name="target" />Pretest</h3>
       {pretest.status === 'running' && <div className="assessment-progress">
-        <p data-testid="pretest-counter">Risposte: {pretest.answered} su al massimo {pretest.limit} {pretest.limit === 1 ? 'domanda breve' : 'domande brevi'}</p>
+        <p data-testid="pretest-counter">{pretest.limit === 1 ? `Risposte: ${pretest.answered} su 1` : `Risposte: ${pretest.answered} su al massimo ${pretest.limit} domande brevi`}</p>
         <progress max={Math.max(1, pretest.limit)} value={pretest.answered} aria-hidden="true" />
       </div>}
     </div>
@@ -108,6 +108,7 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
       <span className="pretest-offer-icon" aria-hidden="true"><Icon name="sparkle" size={20} /></span>
       <div className="pretest-offer-body">
         <p className="assessment-lead">{pretest.offer.message}</p>
+        <p className="muted">Serve a scegliere da dove partire. Non assegna obiettivi appresi.</p>
         <div className="actions">
           <button type="button" data-testid={`pretest-start-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'start'} onClick={() => choose('start')}>{pretest.offer.actions[0]}</button>
           <button type="button" className="ghost" data-testid={`pretest-skip-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'skip'} onClick={() => choose('skip')}>{pretest.offer.actions[1]}</button>
@@ -130,7 +131,7 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
     </>}
     {pretest.status === 'concluded' && <>
       {/* A pretest that ended by itself keeps its last question: its outcome comes before the summary. */}
-      {current?.phase === 'evaluated' && <ExercisePanel key={current.exerciseId} exercise={current} client={client} />}
+      {current?.phase === 'evaluated' && <ExercisePanel key={current.exerciseId} exercise={current} client={client} showQuestion />}
       <p className="assessment-lead">{pretest.conclusionReason === 'stopped' ? 'Pretest interrotto.' : pretest.conclusionReason === 'limit' ? `Pretest concluso dopo ${pretest.limit} risposte.` : 'Pretest concluso: per ora non ci sono altre domande utili.'} Risposte: {pretest.answered} di {pretest.limit}.</p>
       {pretest.proposal && <p className="assessment-proposal" data-testid="pretest-proposal">Proposta: {title(pretest.proposal.conceptId)}. {pretest.proposal.reason} <button type="button" className="primary" data-testid={`pretest-start-here-${pretest.proposal.conceptId}`} onClick={() => pick(pretest.proposal!.conceptId, true)}>Parti da qui<Icon name="arrowRight" /></button></p>}
       <ul className="list-rows assessment-outcomes" aria-label="Esito del pretest">{proposal.targets.map((target) => { const classification = pretest.classifications[target.id]; return <li key={target.id}>{target.statement}: <Badge tone={classification ? classificationTones[classification] : 'neutral'}>{classification ? classificationLabels[classification] : 'materiale non valutato'}</Badge></li>; })}</ul>
@@ -142,6 +143,12 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
   </section>;
 }
 
+const testOutVerdicts = {
+  pass: { tone: 'success', label: 'corretta' },
+  partial: { tone: 'warning', label: 'in parte corretta' },
+  fail: { tone: 'danger', label: 'da riprendere' },
+} as const;
+
 export function TestOutPanel({ snapshot, conceptId, provisionals, client, onReload }: { snapshot: ProjectSnapshot; conceptId: string; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
   const { busy, message, run } = useCommand(client, snapshot.projectId, onReload);
   const testOut = snapshot.testOut?.conceptId === conceptId ? snapshot.testOut : null;
@@ -152,10 +159,19 @@ export function TestOutPanel({ snapshot, conceptId, provisionals, client, onRelo
   const statement = (targetId: string) => snapshot.roadmap?.proposal?.targets.find((target) => target.id === targetId)?.statement ?? targetId;
   return <section className="assessment-panel test-out-panel" aria-label="Test-out del nodo">
     {(!testOut || testOut.status === 'concluded') && <button type="button" data-testid={`test-out-start-${conceptId}`} disabled={busy || running} aria-busy={busy} onClick={() => request(false)}><Icon name="target" />Test-out del nodo</button>}
-    {testOut && <ul className="list-rows assessment-outcomes" aria-label="Prove del test-out">{testOut.targets.map((target) => <li key={target.targetId}>{statement(target.targetId)} — livello richiesto {target.requiredLevel}: <Badge tone={target.outcome === 'pass' ? 'success' : target.outcome === 'fail' ? 'danger' : target.outcome ? 'warning' : target.exerciseId ? 'accent' : 'neutral'}>{target.outcome ?? (target.exerciseId ? 'in corso' : 'da provare')}</Badge></li>)}</ul>}
+    {testOut && <ul className="list-rows assessment-outcomes" aria-label="Prove del test-out">{testOut.targets.map((target) => {
+      const verdict = target.outcome && testOutVerdicts[target.outcome];
+      const pending = target.exerciseId && testOut.status === 'running' && current?.exerciseId === target.exerciseId && current.phase !== 'error';
+      return <li key={target.targetId}>{statement(target.targetId)} — livello richiesto {target.requiredLevel}:{' '}
+        {verdict ? <Badge tone={verdict.tone}>{verdict.label}</Badge>
+          : <Badge tone={pending ? 'accent' : 'neutral'}>{pending ? 'in corso' : target.exerciseId ? 'non valutata' : 'da provare'}</Badge>}
+      </li>;
+    })}</ul>}
+    {testOut?.preparing && <p className="assessment-preparing"><Spinner />Sto preparando la prova…</p>}
+    {current && <ExercisePanel key={current.exerciseId} exercise={current} client={client} showQuestion
+      requiredLevel={testOut?.targets.find((target) => target.exerciseId === current.exerciseId)?.requiredLevel}
+      providerBusy={providerBusyNotice(provisionals, 'workId' in current ? current.workId : undefined)} />}
     {testOut?.status === 'running' && <>
-      {testOut.preparing && <p className="assessment-preparing"><Spinner />Sto preparando la prova…</p>}
-      {current && <ExercisePanel key={current.exerciseId} exercise={current} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in current ? current.workId : undefined)} />}
       {!open && !testOut.preparing && testOut.explainAgain && <ExplainAgain offer={testOut.explainAgain} snapshot={snapshot} client={client} onReload={onReload} />}
       {!open && !testOut.preparing && <div className="assessment-bar"><button type="button" className="primary" data-testid={`test-out-next-${conceptId}`} disabled={busy} aria-busy={busy} onClick={() => request(true)}>Prossima prova<Icon name="arrowRight" /></button></div>}
     </>}

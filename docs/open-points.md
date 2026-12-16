@@ -24,8 +24,6 @@ I due nodi sono in produzione dal 14 dicembre. Il codice e i test coprono i punt
 - **Da rimisurare con una simulazione:** obiettivi dichiarati troppo larghi (SIM2: 19 voci su 33); esercizio diverso da quello annunciato (SIM2: 89, 143, 240, 253); domande già risolte riproposte (SIM2: 152, 222, 302, 316); domanda su un altro nodo trattata per intero (SIM2: 226–236); deriva verso il nodo successivo (SIM2: 122, 125, 128, 158, 161); rimando al nodo sbagliato (SIM2: 155). La verifica dei modelli li prova con gli scenari `open_unverified`, `confirmation_coverage`, `other_node_brief`, `stay_on_node` e `try_without_explanation`: in produzione passano tutti, 3 corse su 3.
 - **`open_node` cambia D13, da confermare con l'autore.** Finché il nodo attivo non è appreso, il codice rifiuta `open_node` senza le parole dello studente che chiede di cambiare nodo ([history.md](architecture/history.md)).
 - **`other_node_brief` non giudica una domanda lasciata sull'altro argomento.** I fatti dell'azione non dicono su quale argomento è la domanda: lo scenario accetta la domanda con cui il Tutor torna al nodo attivo (`TUTOR13`).
-- **Una richiesta di cambiare sessione toglie il collegamento alla risposta che la segue.** Nella voce salvata niente la distingue da una risposta ([history.md](architecture/history.md)).
-- **La copertura D27 non usa il collegamento fra risposta e domanda** (`packages/db/src/target-coverage.ts`): una riformulazione può dare copertura a una domanda senza risposta vera. Presente anche prima di `TUTOR12`.
 
 ### 1.2 Livello 3 e coda del pool
 
@@ -40,7 +38,6 @@ I due nodi sono in produzione dal 14 dicembre. Il codice e i test coprono i punt
 ### 2.1 Prodotto
 
 - **Sonda del pretest.** Il pretest si ferma al primo errore (D22, voluto). La sonda di un nodo è però l'obiettivo con `requiredLevel` più alto ([pretest.md](architecture/pretest.md)): chi sa le basi ma non quello chiude il pretest con una domanda sola (SIM2: 1 domanda su 6).
-- **«Lo so già» durante un turno del Tutor.** Il pulsante risponde «Il Tutor sta rispondendo: riprova appena ha finito» invece di essere disattivato.
 - **«Lo so già» accettato non si distingue nei dati.** L'esercizio è un livello 1 normale (`test_out = false`, nessuna `learnerRequest`).
 - **Citazione di «lo so già».** Quando è il Tutor a far partire un esercizio su un obiettivo non trattato, deve citare una frase dello studente. Il codice controlla solo che la citazione compaia in un messaggio dello studente dopo l'ultimo esercizio, non che dica davvero «lo so già» ([exercises.md](architecture/exercises.md), «Prima la spiegazione»). Da decidere se renderlo più forte.
 - **«Chiedi un esercizio» con una domanda del Tutor aperta.** Oggi il pulsante lascia la domanda senza risposta. Da decidere se va bene.
@@ -48,12 +45,7 @@ I due nodi sono in produzione dal 14 dicembre. Il codice e i test coprono i punt
 - **Piano del ripasso e pool lento.** Un obiettivo studiato pochi minuti prima può mancare dal piano del giorno finché il suo pool non è pronto (`composeReviewPlan`, `packages/engine/src/review-plan.ts`). Trovato con il test V03.
 - **Tutor in silenzio dopo una preparazione fallita.** Quando la preparazione chiesta dallo studente fallisce e non ci sono messaggi in coda, il Tutor non dice niente: lo studente vede solo il pannello (`tests/T09-pool-return.test.ts`, `preparationStops`).
 
-### 2.2 Interfaccia
-
-- A 1280 px il controllo «Nodi della chat» copre la fine dei messaggi dello studente allineati a destra.
-- Due progetti con lo stesso nome non si distinguono nella barra laterale.
-
-### 2.3 Codice e test
+### 2.2 Codice e test
 
 - `readEvidenceRows` (`packages/db/src/learning-progress.ts`) legge `row.answer.kind` senza controllo sul valore nullo. Oggi lo protegge un vincolo del database.
 - Suite intera sul sandbox (14 dicembre): un solo test rosso, `tests/e2e/project-creation.spec.ts` («a self-hosted administrator manages an account…», 45,6 s); da solo passa (2 corse su 2, 24,9 s e 44,3 s).
@@ -63,11 +55,11 @@ I due nodi sono in produzione dal 14 dicembre. Il codice e i test coprono i punt
 - Nodi rimandati nel meta-progetto: `EPOCH0` (codice morto di F10 e compatibilità con stati mai rilasciati), `NAMES` (eccezioni per i nomi nelle copie inviate, I13).
 - Il ramo `exp/tutor-flow` (prove sul prompt) non è unito.
 
-### 2.4 Non provato in produzione
+### 2.3 Non provato in produzione
 
 Coperti solo dai test: «Nuova chat»; ritorno a un nodo con il commento differito del Tutor; nodo aperto dal Tutor (`open_node`); controllo «Nodi della chat» a 360 px; D27; D28; la regola delle preparazioni automatiche fallite ([exercises.md](architecture/exercises.md), «Chi ferma una richiesta»); l'ordine del pool con il nodo attivo per primo; la scheda che segue lo spostamento della stessa chat fatto in un'altra scheda; il tempo di una preparazione finito prima della scadenza del lavoro (`preparation_time_exhausted`).
 
-### 2.5 Misure
+### 2.4 Misure
 
 - Il giudice LLM delle simulazioni non è tarato contro un giudizio umano, e non vede gli esercizi: conta male «richieste soddisfatte» e «domande riproposte».
 - Una learner simulata non impara. Correttezza senza aiuto su un item nuovo, transfer e ritenzione vanno misurati con persone reali.

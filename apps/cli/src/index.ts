@@ -232,6 +232,7 @@ async function setAccountActive(emailInput: string, active: boolean): Promise<vo
       if ((account.deactivated_at === null) !== active) {
         if (active) {
           await client.query('UPDATE accounts SET deactivated_at = NULL WHERE id = $1', [account.id]);
+          await client.query("SELECT pg_notify('mentat_account_reactivated', $1)", [account.id]);
         } else {
           await client.query('UPDATE accounts SET deactivated_at = $2 WHERE id = $1', [account.id, now]);
           await client.query(

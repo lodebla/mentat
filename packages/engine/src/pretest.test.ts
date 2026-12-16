@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { classifyPretest, pretestProbeTarget, pretestQuestionLimit, selectPretestConcept } from './index.js';
-import type { RoadmapStructure } from './index.js';
+import { classifyPretest, pretestProbeTarget, pretestQuestionLimit, probeVerifiedConceptIds, selectPretestConcept } from './index.js';
+import type { PretestOrientation, PretestResponseObservation, RoadmapStructure } from './index.js';
 
 const roadmap: RoadmapStructure = {
   version: 'roadmap-v1',
@@ -530,5 +530,51 @@ describe('classifyPretest', () => {
     const baseFail = { ...observation('base-fail', 'fail', '2026-11-12T12:50:00.000Z', 'exercise'), targetId: 'base-target' };
     const direct = classifyPretest({ roadmap: chain, runId: 'run-5', queriedConceptIds: ['advanced'], responses: [pretestPass, baseFail], now });
     expect(direct.filter(({ conceptId }) => conceptId === 'base')).toEqual([expect.objectContaining({ origin: 'direct', status: 'needs_check' })]);
+  });
+
+  it('lets a later pretest run that asks a target again replace the earlier runs there, keeping its own answers together and the other targets as they were', () => {
+    const probed: RoadmapStructure = {
+      version: 'roadmap-v1',
+      concepts: [{ id: 'base', prerequisiteIds: [] }, { id: 'joins', prerequisiteIds: ['base'] }],
+      targets: [
+        { id: 'b-1', conceptId: 'base', revision: 'r1', requiredLevel: 2 },
+        { id: 'j-1', conceptId: 'joins', revision: 'r1', requiredLevel: 2 },
+        { id: 'j-2', conceptId: 'joins', revision: 'r1', requiredLevel: 2 },
+      ],
+    };
+    const answer = (evidenceId: string, targetId: string, verdict: 'pass' | 'fail', observedAt: string, run: string | null): PretestResponseObservation => ({
+      evidenceId, administrationId: `${evidenceId}-exercise`, targetId, targetRevision: 'r1', level: 2, verdict, response: verdict,
+      observedAt, validity: 'active', afterClarification: false, ...(run ? { source: 'pretest' as const, assessmentRunId: run } : { source: 'exercise' as const }),
+    });
+    const orient = (...responses: PretestResponseObservation[]): PretestOrientation[] => classifyPretest({
+      roadmap: probed, runId: 'run-2', queriedConceptIds: ['joins'], responses, now: new Date('2026-11-13T12:00:00.000Z'),
+    });
+    const joins = (orientations: PretestOrientation[]): PretestOrientation => orientations.find(({ conceptId, origin }) => conceptId === 'joins' && origin === 'direct')!;
+    const firstFail = answer('run-1-fail', 'j-1', 'fail', '2026-11-12T10:00:00.000Z', 'run-1');
+    const redonePass = answer('run-2-pass', 'j-1', 'pass', '2026-11-13T10:00:00.000Z', 'run-2');
+
+    // The probe failed in an earlier run and passed in the later one: the later answer orients today, the earlier one stays readable.
+    const redone = orient(firstFail, redonePass);
+    expect(joins(redone)).toMatchObject({ status: 'verified_l2', supportEvidenceIds: ['run-2-pass'], targetRevisions: [{ targetId: 'j-1', revision: 'r1' }] });
+    expect(joins(redone).supersededResponses?.map(({ evidenceId, source }) => [evidenceId, source])).toEqual([['run-1-fail', 'pretest']]);
+    expect(redone.find(({ conceptId }) => conceptId === 'base')).toMatchObject({ origin: 'inferred', status: 'presumed_known', supportEvidenceIds: ['run-2-pass'] });
+    expect(probeVerifiedConceptIds(redone, probed.targets)).toEqual(new Set(['joins']));
+
+    // Within the later run every answer on the target still counts together: a fail beside the pass keeps the node to check.
+    const mixed = orient(firstFail, redonePass, answer('run-2-fail', 'j-1', 'fail', '2026-11-13T10:05:00.000Z', 'run-2'));
+    expect(joins(mixed)).toMatchObject({ status: 'needs_check', supportEvidenceIds: ['run-2-pass', 'run-2-fail'] });
+
+    // A target the later run did not ask keeps its earlier answer.
+    const otherTarget = orient(answer('run-1-other', 'j-2', 'fail', '2026-11-12T10:01:00.000Z', 'run-1'), firstFail, redonePass);
+    expect(joins(otherTarget)).toMatchObject({ status: 'needs_check', supportEvidenceIds: ['run-1-other', 'run-2-pass'] });
+
+    // A contested redo is no valid answer: the earlier run's answer still orients the target.
+    expect(joins(orient(firstFail, { ...redonePass, validity: 'contested' }))).toMatchObject({ status: 'needs_check', supportEvidenceIds: ['run-1-fail'] });
+
+    // Study checks keep their place in the order: a later study fail prevails over the redone pass, a redo prevails over an earlier study pass.
+    expect(joins(orient(firstFail, redonePass, answer('study-fail', 'j-1', 'fail', '2026-11-13T11:00:00.000Z', null))))
+      .toMatchObject({ status: 'needs_check', supportEvidenceIds: ['study-fail'] });
+    expect(joins(orient(answer('study-pass', 'j-1', 'pass', '2026-11-12T11:00:00.000Z', null), answer('run-2-fail', 'j-1', 'fail', '2026-11-13T10:00:00.000Z', 'run-2'))))
+      .toMatchObject({ status: 'needs_check', supportEvidenceIds: ['run-2-fail'] });
   });
 });

@@ -1,5 +1,5 @@
 // TAUGHT: a study exercise starts only on a covered target, from every origin (side panel, the Tutor's action). Covered: a delivered
-// Tutor explanation or block declares it (`targetIds`), a delivered question declares it and the learner replied after it in its session
+// Tutor explanation or block declares it (`targetIds`), a delivered question declares it and the learner replied to it in its chat section
 // (D27: neither an exercise answer nor the composer's exercise request is a reply), a valid pass of a study exercise or test-out, or a pretest that verified its concept
 // (`verified_l2`); a pretest answer alone is not. The learner's claim to know it already opens the gate: the panel's «Lo so già», or the
 // learner's own words the Tutor quotes. Pretest and test-out are not gated. Every exercise of the active study session has one return turn
@@ -20,6 +20,7 @@ import { EXERCISE_REQUEST_MESSAGE } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, tutorRequestContext, tutorTurnDone, type TestEnvironment } from '../packages/testing/src/index';
 import { practiceTargets } from '../apps/web/app/study-practice';
+import { markForReview } from './fixtures/review-stop';
 
 let environment: TestEnvironment;
 let database: DatabaseConnection;
@@ -302,7 +303,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     expect([...(await client.getProject(verified.id)).coveredTargets ?? []].sort()).toEqual(['t1', 't2']);
   }, 300_000);
 
-  it('covers by a delivered block at once and by a question only once the learner wrote after it in its session; an exercise answer is no reply', async () => {
+  it('covers a block at once and a question only with its own reply, not an exercise answer or a reply to another question', async () => {
     const { id, sessionId, activationVersion } = await study('Domanda e blocco');
     tutorScript.push({ name: 'artifact', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Passo per passo.' },
       artifact: { type: 'steps', steps: [{ text: 'Si confrontano le righe.' }, { text: 'Restano le coppie che corrispondono.' }] }, targetIds: ['t2'] } });
@@ -352,7 +353,8 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
       (turns) => turns.some(({ status }) => status === 'completed'), 'The session did not resume.');
     const resumed = await client.getProject(id);
     const before = tutorRequests.length;
-    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: resumed.focus.activationVersion, text: 'Uso la LEFT JOIN.' });
+    const question = asked.conversation!.entries.find((entry) => entry.text === 'Quale join usi?')!;
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: resumed.focus.activationVersion, text: 'Uso la LEFT JOIN.', replyToEntryId: question.entryId });
     await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(1);
     expect(coveredInContext(tutorRequests.at(-1)!)).toBe(true);
     const replied = await eventually(() => client.getProject(id), (view) => view.conversation?.status === 'idle', 'The reply was not answered.');
@@ -459,7 +461,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
       draftGate = { key: 't2:2', reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
       await answer(id, await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't2' }), { type: 'multiple_choice', selectedOptionIds: ['o1'] });
       await draftGate.reached.promise;
-      await database.pool.query("INSERT INTO target_reviews (project_id, target_id, target_revision, level, chain, event_id, marked_at) VALUES ($1, 't2', '1', 2, '[]'::jsonb, $2, now())", [id, randomUUID()]);
+      await markForReview(database, id, 't2', now());
       draftGate.release.resolve();
       const stopped = (await eventually(() => levelTwo(id, 't2'), settled(4), 'The attempt did not end.')).at(-1)!;
       expect({ ...stateOf(stopped), failure: stopped.failure }).toEqual({ status: 'failed', pool: false, priority: 'background', failure: 'target_under_review' });
@@ -527,6 +529,27 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     } finally { holdKeys.delete('t1:2'); }
   }, 420_000);
 
+  it('keeps an automatic preparation subject to the review stop when the Tutor promotes it, and reserves the chat for that trial', async () => {
+    failKeys.add('t1:2');
+    try {
+      const { id } = await study('Preparazione automatica in revisione', explainAction('Le due join.', ['t1', 't2']));
+      await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' });
+      failKeys.delete('t1:2');
+      draftGate = { key: 't1:2', reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+      await database.pool.query("UPDATE exercise_preparations SET unlock_ordinal = NULL WHERE project_id = $1 AND target_id = 't1' AND level = 2 AND unlock_ordinal = 0", [id]);
+      await draftGate.reached.promise;
+      tutorScript.push(exerciseAction('t1'));
+      await answer(id, await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't2' }), { type: 'multiple_choice', selectedOptionIds: ['o1'] });
+      expect(stateOf((await levelTwo(id)).at(-1)!)).toMatchObject({ status: 'pending', priority: 'interactive' });
+      await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 't2' })).rejects.toMatchObject(refusal('exercise_preparation_in_progress'));
+      await markForReview(database, id, 't1', now());
+      draftGate.release.resolve();
+      const stopped = await eventually(() => levelTwo(id), settled(4), 'The promoted preparation did not finish.');
+      expect(stopped.at(-1)).toMatchObject({ status: 'failed', failure: 'target_under_review' });
+      expect((await client.getProject(id)).exercises?.some((exercise) => exercise.phase === 'awaiting_answer')).toBe(false);
+    } finally { failKeys.clear(); draftGate?.release.resolve(); draftGate = null; }
+  }, 420_000);
+
   it('keeps a pool slot that a return with no learner message took over automatic: its failure does not stop the learner’s «Inizia»', async () => {
     failKeys.add('t1:2');
     try {
@@ -583,6 +606,42 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
       await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' })).rejects.toMatchObject(refusal('exercise_unavailable'));
     } finally { failKeys.clear(); }
   }, 420_000);
+
+  it('delivers a pending trial to its requesting chat only, even when both chats study the same node', async () => {
+    failKeys.add('t1:2');
+    try {
+      const { id, sessionId, activationVersion } = await study('Stesso nodo, due chat', explainAction('Le due join.', ['t1']));
+      await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' });
+      failKeys.delete('t1:2');
+      draftGate = { key: 't1:2', reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+      const first = await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' });
+      if (first.status !== 'accepted') throw new Error('Expected to wait for a fresh exercise.');
+      await draftGate.reached.promise;
+      const sameChat = await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' });
+      expect(sameChat).toMatchObject({ status: 'accepted', workId: first.workId });
+      await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'joins', newChat: true });
+      const other = (await client.getProject(id)).focus;
+      expect(other.activeSessionId).not.toBe(sessionId);
+      await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', alreadyKnown: true })).rejects.toMatchObject(refusal('exercise_preparation_in_progress'));
+      await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: other.activationVersion, nodeId: 'joins', sessionId });
+      draftGate.release.resolve();
+      const delivered = await eventually(() => client.getProject(id), (view) => !!view.exercises?.some((exercise) => exercise.phase === 'awaiting_answer'), 'No trial delivered.');
+      expect(delivered.exercises?.filter((exercise) => exercise.phase === 'awaiting_answer')).toMatchObject([{ sessionId, targetId: 't1' }]);
+    } finally { failKeys.clear(); draftGate?.release.resolve(); draftGate = null; }
+  }, 240_000);
+
+  it('keeps one open study trial when two tabs start different goals and replays the winning command', async () => {
+    const { id } = await study('Due richieste simultanee', explainAction('Le due join.', ['t1', 't2']));
+    const commands = ['t1', 't2'].map((targetId) => ({ commandId: newCommandId(), targetId }));
+    const attempts = await Promise.allSettled(commands.map((command) => client.administerExercise(id, command)));
+    const [winner] = attempts.filter((attempt) => attempt.status === 'fulfilled');
+    const [loser] = attempts.filter((attempt) => attempt.status === 'rejected');
+    expect(loser?.reason).toMatchObject(refusal('exercise_answer_required'));
+    const opened = (await client.getProject(id)).exercises!.filter((exercise) => exercise.phase === 'awaiting_answer');
+    expect(opened).toHaveLength(1);
+    expect(loser?.reason).toMatchObject({ details: { factId: opened[0]!.exerciseId } });
+    expect(await client.administerExercise(id, commands[attempts.indexOf(winner!)]!)).toEqual(winner!.value);
+  }, 240_000);
 
   it('gives a side-panel exercise one return turn after its outcome, refuses a new exercise while it runs, and never comments it twice', async () => {
     const { id } = await study('Ritorno dal pannello', explainAction('Una LEFT JOIN conserva le righe.', ['t1']));

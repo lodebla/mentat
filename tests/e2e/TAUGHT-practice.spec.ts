@@ -106,6 +106,7 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     // A target nothing covered: no main action, the explanation comes first, «Lo so già» is the secondary way.
     const practice = page.getByTestId('study-practice');
     const goalT1 = practice.getByRole('listitem').filter({ hasText: 'Riconoscere le join' });
+    await expect(goalT1.getByText('Livello 1 di 2 · Riconoscimento')).toBeVisible();
     await expect(goalT1.getByText('Prima la spiegazione: chiedila al Tutor.')).toBeVisible();
     await expect(practice.getByTestId('practice-start-t1')).toHaveCount(0);
     await expect(page.getByTestId('practice-offer')).toHaveCount(0);
@@ -116,14 +117,29 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     await expect(goalT3.getByText('Prima la spiegazione: chiedila al Tutor.')).toBeVisible();
     await expect(practice.getByTestId('practice-known-t3')).toBeVisible();
     await expect(goalT3.getByText('In preparazione…')).toHaveCount(0);
+    await page.setViewportSize({ width: 360, height: 740 });
+    const sections = page.getByRole('button', { name: 'Sezioni', exact: true });
+    const toggle = page.getByTestId(`study-side-toggle-${projectId}`);
+    await sections.click();
+    await toggle.click();
+    await expect(page.getByTestId(`study-side-close-${projectId}`)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(sections).toBeFocused();
+    await sections.click();
+    await toggle.click();
     await practice.getByRole('button', { name: 'Lo so già, mettimi alla prova: Riconoscere le join' }).click();
+    await expect.poll(async () => (await client.getProject(projectId)).exercises?.some((exercise) => exercise.phase === 'awaiting_answer')).toBe(true);
 
     const panel = page.getByTestId('exercise-panel');
     await expect(panel.getByText(prompt)).toBeVisible();
+    await expect(practice).toHaveCount(0);
+    await expect(panel.getByRole('heading', { level: 3 }).first()).toBeFocused();
     await panel.getByLabel('LEFT JOIN', { exact: true }).check();
+    await page.setViewportSize({ width: 1600, height: 900 });
     await panel.getByRole('button', { name: 'Invia', exact: true }).click();
     await panel.getByRole('button', { name: 'Non so dirlo', exact: true }).click();
     await expect(panel.getByText('Corretta', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Hai superato il livello 1. Per completare questo obiettivo serve il livello 2.')).toBeVisible();
 
     // The Tutor comments the outcome: meanwhile no new exercise starts, and the panel and the composer button say why.
     await expect.poll(() => tutorBodies.length, { timeout: 60_000 }).toBe(2);
@@ -140,6 +156,7 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     // The pass covers t1: the explanation is no longer asked first.
     await expect(goalT1.getByText('Prima la spiegazione: chiedila al Tutor.')).toHaveCount(0);
     await expect(practice.getByTestId('practice-known-t1')).toHaveCount(0);
+    await expect(goalT1.getByText('Livello 2 di 2 · Richiamo')).toBeVisible();
     expect(tutorBodies).toHaveLength(2);
     // The exercise answer is no reply to the opening question: t3 still asks for the explanation first.
     await expect(practice.getByTestId('practice-known-t3')).toBeVisible();
@@ -163,6 +180,8 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     // The composer's exercise request answers no question: t3 still asks for the explanation first.
     await expect(practice.getByTestId('practice-known-t3')).toBeVisible();
     await expect(composer).toHaveValue('Una bozza da finire');
+    await expect(practice.getByTestId('practice-known-t2')).toBeDisabled();
+    await expect(practice.getByRole('status').filter({ hasText: 'Il Tutor sta rispondendo.' })).toBeVisible();
     await expect(page.getByLabel('File da inviare').getByText('appunti.txt')).toBeVisible();
     // The browser's project reads are answered with what the server said when they were made, but only once released.
     const release = Promise.withResolvers<void>();

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PgBoss } from 'pg-boss';
 import type { Clock } from '@mentat/engine';
-import { claimWorkForQueue, deliveryForClaimedWork, queueForWorkType, reorderQueuedPoolPreparations, type DatabaseConnection } from '@mentat/db';
+import { claimWorkForQueue, deliveryForClaimedWork, reorderQueuedPoolPreparations, type DatabaseConnection } from '@mentat/db';
 import { recoverInterruptedRepositoryImports } from './repository-import';
 import { scheduleUnlockedExercisePools } from './exercise-preparation';
 
@@ -20,18 +20,11 @@ export async function dispatchPending(database: DatabaseConnection, boss: PgBoss
      ORDER BY CASE WHEN ep.priority='background' THEN 1 ELSE 0 END, w.accepted_seq, w.accepted_at`,
   );
   for (const { id, work_type } of pending.rows) {
-    if (work_type === 'propose_performances' || work_type === 'import_repository' || work_type === 'generate_roadmap' || work_type === 'prepare_exercise' || work_type === 'generate_artifact' || work_type === 'refresh_artifact_data') {
-      // The list above is only an order: the queue is decided inside the claim, once a concurrent promotion has committed.
-      await claimWorkForQueue(database.pool, id, clock.now(), async (client) => {
-        const { queue, priority } = await deliveryForClaimedWork(client, id, work_type);
-        await boss.send(queue, { workId: id }, { id: randomUUID(), retryLimit: 0, priority, db: { executeSql: (text, values) => client.query(text, values) } });
-      });
-      continue;
-    }
-    await boss.send(queueForWorkType(work_type), { workId: id }, { id, retryLimit: 0, priority: work_type === 'create_project' ? 1 : -1 });
-    await database.pool.query(
-      `UPDATE work_items SET queued_at = COALESCE(queued_at, $2) WHERE id = $1`,
-      [id, clock.now()],
-    );
+    // The list above is only an order: the queue is decided inside the claim, once a concurrent promotion has committed. Each delivery
+    // is a new job, so a job of an earlier delivery that pg-boss still keeps never absorbs it.
+    await claimWorkForQueue(database.pool, id, clock.now(), async (client) => {
+      const { queue, priority } = await deliveryForClaimedWork(client, id, work_type);
+      await boss.send(queue, { workId: id }, { id: randomUUID(), retryLimit: 0, priority, db: { executeSql: (text, values) => client.query(text, values) } });
+    });
   }
 }

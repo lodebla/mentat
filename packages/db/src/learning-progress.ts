@@ -1,4 +1,4 @@
-import { calculateLearningState, classifyPretest, probeVerifiedConceptIds, projectEvidenceValidity } from '@mentat/engine';
+import { calculateLearningState, classifyPretest, memoryChronology, probeVerifiedConceptIds, projectEvidenceValidity } from '@mentat/engine';
 import type { AccessRequest, Evidence, EvidenceValidity, EvidenceValidityEvent, LearningConcession, LearningResult, LearningState, MemoryObservation, MemorySnapshot, PretestOrientation, RecallOutcome, ReconstructedMemoryState, RoadmapStructure } from '@mentat/engine';
 import type { Pool, PoolClient } from 'pg';
 
@@ -68,48 +68,67 @@ export async function calculateProjectLearning(
     'SELECT memory FROM target_memory_states WHERE project_id = $1', [projectId],
   );
   mutable.memory = memories.rows.map(({ memory }) => memorySnapshot(memory));
-  const evidence = await readProjectEvidence(client, projectId);
+  const rows = await readEvidenceRows(client, projectId);
+  const evidence = rows.map((row) => row.evidence);
+  const validityEvents = await readEvidenceValidityEvents(client, projectId);
+  // A review session alone is not proof of retention. Use the same real delay and eligible anchors as «Ricordo osservato».
+  if (rows.some((row) => row.review)) {
+    const validity = new Map(projectEvidenceValidity(evidence, validityEvents).map((entry) => [entry.evidenceId, entry.validity]));
+    const chronology = memoryChronology(rows.map((row) => ({
+      ...row.evidence, validity: validity.get(row.evidence.id)!, rating: row.rating, recallOutcome: row.recallOutcome,
+    })));
+    const delayed = new Set(chronology.flatMap((step) => step.kind === 'recall' && step.delayDays >= 1 ? [step.observation.id] : []));
+    rows.forEach((row, index) => {
+      if (row.review && delayed.has(row.evidence.id)) evidence[index] = { ...row.evidence, administrationType: 'deferred_review' };
+    });
+  }
   return calculateLearningState({ roadmap: roadmap.rows[0].proposal, state: mutable,
-    facts: { evidence, validityEvents: await readEvidenceValidityEvents(client, projectId), pretestOrientations: await readPretestOrientations(client, projectId, now), ...(accessRequest ? { accessRequest } : {}) }, parameters, now });
+    facts: { evidence, validityEvents, pretestOrientations: await readPretestOrientations(client, projectId, now), ...(accessRequest ? { accessRequest } : {}) }, parameters, now });
 }
 
 /**
  * The current pretest orientation, recomputed from every answered pretest administration against the current roadmap:
  * verdicts and revisions come from Esercizi evidence, so a revision change or a lost support re-examines the inference.
+ * On a target asked again by a later run, that run's answers replace the earlier runs' ones.
  */
 export async function readPretestOrientations(client: Queryable, projectId: string, now: Date): Promise<PretestOrientation[]> {
-  const run = await client.query<{ id: string }>(
-    `SELECT id FROM assessment_runs WHERE project_id = $1 AND kind = 'pretest' ORDER BY ordinal DESC LIMIT 1`, [projectId],
+  const run = await client.query<{ id: string; first_start: Date }>(
+    `SELECT id, first_value(started_at) OVER (ORDER BY ordinal) AS first_start FROM assessment_runs
+     WHERE project_id = $1 AND kind = 'pretest' ORDER BY ordinal DESC LIMIT 1`, [projectId],
   );
   const roadmap = await client.query<{ proposal: RoadmapStructure }>(
     `SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId],
   );
   if (!run.rows[0] || !roadmap.rows[0]) return [];
   const proposal = roadmap.rows[0].proposal;
-  const administrations = await client.query<{ id: string; target_id: string }>(
-    `SELECT a.id, a.target_id FROM exercise_administrations a JOIN assessment_runs r ON r.id = a.assessment_run_id
-     WHERE r.project_id = $1 AND r.kind = 'pretest' AND a.answer IS NOT NULL`, [projectId],
+  // The learner's answer, not the end of a delayed evaluation, determines which observation came last.
+  const answers = await client.query<{ id: string; target_id: string; run_id: string | null; seq: number | null }>(
+    `SELECT a.id, a.target_id, r.id AS run_id, answer.seq FROM exercise_administrations a
+     LEFT JOIN assessment_runs r ON r.id = a.assessment_run_id AND r.kind = 'pretest'
+     LEFT JOIN project_events answer ON answer.event_id = a.answer_event_id
+     WHERE a.project_id = $1 AND a.answer IS NOT NULL AND (
+       r.id IS NOT NULL OR a.answered_at > $2 OR
+       (a.answered_at = $2 AND answer.seq > (SELECT min(seq) FROM project_events WHERE project_id = $1 AND event_type = 'pretest_started'))
+     )`, [projectId, run.rows[0].first_start],
   );
-  const pretestIds = new Set(administrations.rows.map(({ id }) => id));
-  const queriedConceptIds = [...new Set(administrations.rows
+  const answerById = new Map(answers.rows.map((answer) => [answer.id, answer]));
+  const queriedConceptIds = [...new Set(answers.rows.filter(({ run_id }) => run_id !== null)
     .map(({ target_id }) => proposal.targets.find((target) => target.id === target_id)?.conceptId)
     .filter((conceptId): conceptId is string => Boolean(conceptId)))];
-  // Direct checks evaluated after the pretest began correct the orientation: on the same target and revision the newest prevails
-  // (the order of the evaluation facts decides, not the clock).
   const allEvidence = await readProjectEvidence(client, projectId);
   const validity = await readEvidenceValidity(client, projectId, allEvidence);
-  const pretestEvidence = allEvidence.filter(({ administrationId }) => pretestIds.has(administrationId));
-  const startedSeq = pretestEvidence.length ? Math.min(...pretestEvidence.map(({ sequence }) => sequence)) : undefined;
-  const evidence = startedSeq === undefined ? pretestEvidence
-    : allEvidence.filter(({ administrationId, sequence }) => pretestIds.has(administrationId) || sequence > startedSeq);
+  const evidence = allEvidence.filter(({ administrationId }) => answerById.has(administrationId));
   return classifyPretest({
     roadmap: proposal, runId: run.rows[0].id, queriedConceptIds, now,
-    responses: evidence.map((entry) => ({
-      evidenceId: entry.id, targetId: entry.targetId, targetRevision: entry.targetRevision, level: entry.level,
-      verdict: entry.verdict, response: entry.response, observedAt: entry.answeredAt, validity: validity.get(entry.id) ?? 'active',
-      afterClarification: entry.afterClarification, administrationId: entry.administrationId, sequence: entry.sequence,
-      source: pretestIds.has(entry.administrationId) ? 'pretest' as const : 'exercise' as const,
-    })),
+    responses: evidence.map((entry) => {
+      const { run_id: assessmentRunId, seq } = answerById.get(entry.administrationId)!;
+      return {
+        evidenceId: entry.id, targetId: entry.targetId, targetRevision: entry.targetRevision, level: entry.level,
+        verdict: entry.verdict, response: entry.response, observedAt: entry.answeredAt, validity: validity.get(entry.id) ?? 'active',
+        afterClarification: entry.afterClarification, administrationId: entry.administrationId, sequence: seq ?? entry.sequence,
+        ...(assessmentRunId ? { source: 'pretest' as const, assessmentRunId } : { source: 'exercise' as const }),
+      };
+    }),
   });
 }
 
@@ -148,17 +167,19 @@ export async function readProjectEvidence(client: Queryable, projectId: string):
 }
 
 /** Every evidence of the project in answer order, with the FSRS rating and the recall outcome of the same row. */
-async function readEvidenceRows(client: Queryable, projectId: string): Promise<{ evidence: Evidence; rating: MemoryObservation['rating']; recallOutcome: RecallOutcome | null }[]> {
+async function readEvidenceRows(client: Queryable, projectId: string): Promise<{ evidence: Evidence; rating: MemoryObservation['rating']; recallOutcome: RecallOutcome | null; review: boolean }[]> {
   const rows = await client.query<{
     id: string; exercise_id: string; target_id: string; target_revision: string; snapshot_id: string | null;
     outcome: 'pass' | 'partial' | 'fail'; answered_at: Date; created_at: Date; reviewer_version: string | null;
     engine_version: string; policy_version: string; perceived_difficulty: Evidence['perceivedDifficulty'];
     detail: { flags?: readonly string[] }; after_clarification: boolean; fsrs_rating: MemoryObservation['rating']; recall_outcome: RecallOutcome | null;
-    item: { itemId: string; version: number; level: 1 | 2 | 3 }; answer: { kind: string }; sequence: number; pretest: boolean;
+    item: { itemId: string; version: number; level: 1 | 2 | 3 }; answer: { kind: string }; sequence: number; pretest: boolean; review: boolean;
   }>(
-    `SELECT e.*, a.item, a.answer, COALESCE(w.completed_seq, 0)::int AS sequence, COALESCE(r.kind = 'pretest', false) AS pretest
+    `SELECT e.*, a.item, a.answer, COALESCE(w.completed_seq, 0)::int AS sequence, COALESCE(r.kind = 'pretest', false) AS pretest,
+            COALESCE(s.kind = 'review', false) AS review
      FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id
      LEFT JOIN assessment_runs r ON r.id = a.assessment_run_id
+     LEFT JOIN learning_sessions s ON s.id = a.session_id
      LEFT JOIN work_items w ON w.id = (SELECT work_id FROM exercise_evaluation_runs WHERE id = e.evaluation_run_id)
      WHERE e.project_id = $1 ORDER BY e.answered_at, e.id`, [projectId],
   );
@@ -174,7 +195,7 @@ async function readEvidenceRows(client: Queryable, projectId: string): Promise<{
       afterClarification: row.after_clarification, perceivedDifficulty: row.perceived_difficulty, reviewerVersion: row.reviewer_version,
       engineVersion: row.engine_version, policyVersion: row.policy_version,
     },
-    rating: row.fsrs_rating, recallOutcome: row.recall_outcome,
+    rating: row.fsrs_rating, recallOutcome: row.recall_outcome, review: row.review,
   }));
 }
 

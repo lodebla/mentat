@@ -241,8 +241,9 @@ type Discard = { readonly status: 'discarded'; readonly reason: 'stale_lease' | 
  * ownership, writability, version, cycle and token. Returns the discard reason when anything moved.
  */
 async function lockForCommit(client: PoolClient, lease: EvaluationLease): Promise<Discard | null> {
+  // Two grades can redistribute each other's project. Serialize writers, but let the other grade reference this key.
   const project = await client.query(
-    'SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE',
+    'SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR NO KEY UPDATE',
     [lease.projectId, lease.accountId],
   );
   if (project.rowCount === 0) return { status: 'discarded', reason: 'superseded' };
@@ -403,7 +404,9 @@ export async function commitEvaluation(
     // D28: the outcome prepares the next exercise of its target, once, even past a failed or held preparation. A pretest answer is a hint
     // of the run, not an outcome of study.
     if (!target.pretest) await requestPreparationAfterOutcome(client, { accountId: lease.accountId, projectId: lease.projectId, targetId: target.target_id, now });
-    await distributeReentryResiduals(client, { exerciseId: lease.exerciseId, now, settings });
+    if (recall.rating !== null && !currentEvidence.afterClarification) {
+      await distributeReentryResiduals(client, { exerciseId: lease.exerciseId, now, settings });
+    }
     return { result: { status: 'committed', evidenceId, seq }, commit: true };
   });
 }

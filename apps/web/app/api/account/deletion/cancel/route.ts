@@ -3,8 +3,7 @@ import { CancelAccountDeletionSchema } from '@mentat/contract';
 import { cancelAccountDeletion, readAccountDeletion } from '@mentat/db';
 import { consumeLoginAttempt, verifyPassword, verifyPasswordWithoutAccount } from '../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../src/lib/http';
-import { getRuntime } from '../../../../../src/lib/runtime';
-import { releaseHeldTutorTurns } from '../../../../../src/lib/tutor-conversation';
+import { getRuntime, resumeAccountWork } from '../../../../../src/lib/runtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -52,9 +51,7 @@ export async function POST(request: Request): Promise<Response> {
   });
   switch (outcome.kind) {
     case 'cancelled':
-      void releaseHeldTutorTurns(state, account.id).catch((error: unknown) => {
-        console.error('Held Tutor answers could not be released:', error instanceof Error ? error.message : 'unknown');
-      });
+      resumeAccountWork(state, account.id);
       return jsonResponse({ status: 'cancelled' });
     case 'due':
       return errorResponse('deletion_due', 'The period to cancel this deletion is over.', 409);

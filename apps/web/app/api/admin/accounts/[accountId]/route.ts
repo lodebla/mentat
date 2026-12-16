@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { AdminAccountUpdateRequestSchema, UuidSchema, type AdminAccount } from '@mentat/contract';
 import { authenticatedSession } from '../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../src/lib/http';
-import { getRuntime } from '../../../../../src/lib/runtime';
+import { getRuntime, resumeAccountWork } from '../../../../../src/lib/runtime';
 
 export const runtime = 'nodejs';
 
@@ -85,6 +85,7 @@ export async function PATCH(
     }
 
     await client.query('COMMIT');
+    if (input.active && !isActive) resumeAccountWork(runtimeState, accountId);
     const updated: AdminAccount = {
       accountId: account.id,
       email: account.email,

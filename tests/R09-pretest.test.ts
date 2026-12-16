@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ExerciseView, ProjectSnapshot } from '../packages/contract/src/index';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -394,6 +394,75 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     expect(concluded.pretest!.classifications.tc).toBeUndefined();
     expect(concluded.exercises!.map((exercise) => exercise.targetId)).not.toContain('tc');
   }, 180_000);
+
+  it('keeps the later study answer when the earlier pretest answer is graded last', async () => {
+    const projectId = await approvedProject('Due risposte, voti in ordine inverso', single);
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 'ta', at: environment.clock.now() });
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const probe = await openQuestion(projectId, 'pretest');
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: probe.exerciseId,
+      answer: { kind: 'answer', response: { type: 'open_short', text: `${rightAnswer}.` } } });
+    const study = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'ta' });
+    const trial = await client.getExercise(projectId, study);
+    expect(trial.item?.level).toBe(2);
+    const later = await answer(projectId, trial, false);
+    expect(later.evidence?.outcome).toBe('fail');
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: probe.exerciseId, choice: 'easy' });
+    const result = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'concluded', 'Pretest did not finish.');
+    expect(result.exercises?.find((exercise) => exercise.exerciseId === probe.exerciseId)).toMatchObject({ evidence: { outcome: 'pass' } });
+    expect(result.pretest!.classifications.ta).toBe('needs_check');
+    expect(result.pretest!.orientations.find((entry) => entry.conceptId === 'a')?.supportEvidenceIds).toEqual([later.evidence!.evidenceId]);
+  }, 180_000);
+
+  it('a contested pass supports no climb: the run stops at that node as the orientation does', async () => {
+    const projectId = await approvedProject('Pretest contestato', chain);
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const first = await openQuestion(projectId, 'pretest');
+    expect(first).toMatchObject({ targetId: 'ta' });
+    expect((await answer(projectId, first, true)).evidence?.outcome).toBe('pass');
+    await client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: first.exerciseId, reason: 'Domanda ambigua' });
+
+    // The contested pass no longer orients a, so it opens nothing above it: b is never asked and the run ends.
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
+    const concluded = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'concluded', 'Pretest did not conclude.');
+    expect(concluded.pretest).toMatchObject({ conclusionReason: 'exhausted', answered: 1, classifications: { ta: 'unassessed' } });
+    expect(concluded.exercises!.map((exercise) => exercise.targetId)).toEqual(['ta']);
+  }, 180_000);
+
+  it('a probe failed in an earlier pretest and passed when the pretest is done again orients the node today, keeping the earlier answer in history', async () => {
+    const projectId = await approvedProject('Pretest rifatto', chain);
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const firstA = await openQuestion(projectId, 'pretest');
+    expect((await answer(projectId, firstA, true)).evidence?.outcome).toBe('pass');
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
+    const firstB = await openQuestion(projectId, 'pretest', [firstA.exerciseId]);
+    expect(firstB).toMatchObject({ targetId: 'tb' });
+    const failed = await answer(projectId, firstB, false);
+    expect(failed.evidence?.outcome).toBe('fail');
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'concluded' && snapshot.pretest.classifications.tb === 'needs_check', 'The first run did not conclude on b.');
+
+    // Done again from the menu, the same probe of b passes.
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const secondA = await openQuestion(projectId, 'pretest', [firstA.exerciseId, firstB.exerciseId]);
+    expect((await answer(projectId, secondA, true)).evidence?.outcome).toBe('pass');
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
+    const secondB = await openQuestion(projectId, 'pretest', [firstA.exerciseId, firstB.exerciseId, secondA.exerciseId]);
+    expect(secondB).toMatchObject({ targetId: 'tb' });
+    const passed = await answer(projectId, secondB, true);
+    expect(passed.evidence?.outcome).toBe('pass');
+    await client.stopPretest(projectId, { commandId: newCommandId() });
+
+    const redone = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'concluded' && snapshot.pretest.answered === 2, 'The second run did not stop.');
+    expect(redone.pretest!.classifications).toMatchObject({ ta: 'verified_l2', tb: 'verified_l2' });
+    const b = redone.pretest!.orientations.find((entry) => entry.conceptId === 'b' && entry.origin === 'direct')!;
+    expect(b).toMatchObject({ status: 'verified_l2', supportEvidenceIds: [passed.evidence!.evidenceId] });
+    expect(b.supersededResponses?.map(({ evidenceId }) => evidenceId)).toEqual([failed.evidence!.evidenceId]);
+    // The earlier fail stays in history, and the redone pass is still a hint: nothing is learned.
+    expect(redone.exercises!.find((exercise) => exercise.exerciseId === firstB.exerciseId)).toMatchObject({ phase: 'evaluated' });
+    for (const targetId of ['ta', 'tb']) expect(targetProgress(redone, targetId)).not.toBe('learned');
+  }, 240_000);
 
   it('asks real L2 pool questions, and stopping mid-way classifies only what was observed', async () => {
     const projectId = await approvedProject('Pretest interrotto', pair);

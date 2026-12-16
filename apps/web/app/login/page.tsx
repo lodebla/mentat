@@ -6,6 +6,7 @@ import type { PublicAuthConfiguration } from '@mentat/contract';
 import { Disclosure, Field } from '../ui';
 import { Feedback, failed, ok, type Notice } from '../settings-kit';
 import { originMismatch } from '../origin-mismatch';
+import { VerificationRequest } from '../verification-request';
 
 export default function LoginPage() {
   const client = useMemo(() => new MentatClient(), []);
@@ -16,6 +17,7 @@ export default function LoginPage() {
   const [busy, setBusy] = useState<'login' | 'cancel' | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [unverified, setUnverified] = useState(false);
   const [cancelCode, setCancelCode] = useState('');
   const [mismatch, setMismatch] = useState<string | null>(null);
 
@@ -45,8 +47,12 @@ export default function LoginPage() {
       // F23: a pending deletion blocks the login; the learner who asked can cancel it here with the same credentials.
       const pendingDeletion = error instanceof MentatApiError && error.code === 'account_closing';
       setClosing(pendingDeletion);
+      const needsVerification = error instanceof MentatApiError && error.code === 'email_not_verified';
+      setUnverified(needsVerification);
       setNotice(failed(pendingDeletion
         ? 'La cancellazione di questo account è stata richiesta: l’accesso è bloccato. Puoi annullarla finché non è scaduto il periodo di attesa.'
+        : needsVerification ? 'Verifica l’indirizzo email prima di accedere. Se il link è scaduto, richiedine uno nuovo.'
+        : error instanceof MentatApiError && error.code === 'invalid_credentials' ? 'Email o password non corretta.'
         // ORIGIN: refused by the origin check: the sentence with both addresses and the remedy, when the page knows them.
         : error instanceof MentatApiError && error.code === 'cross_site_request' ? `Accesso rifiutato dal controllo dell’origine. ${mismatch ?? error.message}`
         : error instanceof MentatApiError ? error.message : 'Impossibile accedere.'));
@@ -105,6 +111,10 @@ export default function LoginPage() {
         <button type="submit" data-testid="login-submit" disabled={busy !== null || !hydrated} aria-busy={busy === 'login' || !hydrated}>Accedi</button>
       </form>
       {notice ? <Feedback notice={notice} /> : <p role="status" aria-live="polite">{!hydrated ? 'Preparazione dell’accesso…' : ''}</p>}
+      {configuration?.emailEnabled && <Disclosure summary="Non hai ricevuto il link di verifica?" defaultOpen={unverified}
+        className="auth-disclosure" key={unverified ? 'verify' : 'resend'}>
+        <VerificationRequest client={client} initialEmail={identifier.includes('@') ? identifier : ''} />
+      </Disclosure>}
       <Disclosure summary="Hai chiesto la cancellazione dell’account?" defaultOpen={closing} className="auth-disclosure" key={closing ? 'closing' : 'idle'}>
         <form onSubmit={(event) => void cancelDeletion(event)}>
           <p className="auth-note">Annullala con l’email qui sopra e il codice di annullamento ricevuto con la richiesta.</p>

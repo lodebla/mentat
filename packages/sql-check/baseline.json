@@ -161,6 +161,19 @@
       "file": "apps/web/src/lib/runtime.ts",
       "scope": "startRuntime",
       "via": "query",
+      "call": "eventListener.query('LISTEN mentat_account_reactivated')",
+      "fingerprint": "1b4ca17cd6b2e23d",
+      "unchecked": "sql+arity",
+      "count": 1,
+      "reasons": [
+        "not analysed by Postgres at Parse",
+        "utility statement"
+      ]
+    },
+    {
+      "file": "apps/web/src/lib/runtime.ts",
+      "scope": "startRuntime",
+      "via": "query",
       "call": "eventListener.query('LISTEN mentat_diagnostics_invalidated')",
       "fingerprint": "1dbbbadf50a407c5",
       "unchecked": "sql+arity",
@@ -797,42 +810,6 @@
       "count": 1,
       "reasons": [
         "spread in the parameter array"
-      ]
-    },
-    {
-      "file": "packages/db/src/review-plan.ts",
-      "scope": "requestReentryPreparations",
-      "via": "query",
-      "call": "pool.query(mark, [...key, null, now])",
-      "fingerprint": "c11359957c2f88f5",
-      "unchecked": "arity",
-      "count": 1,
-      "reasons": [
-        "spread in the parameter array"
-      ]
-    },
-    {
-      "file": "packages/db/src/review-plan.ts",
-      "scope": "requestReentryPreparations.ran",
-      "via": "query",
-      "call": "client.query(mark, [...key, own ? workId : null, now])",
-      "fingerprint": "e7859093baac56d8",
-      "unchecked": "arity",
-      "count": 1,
-      "reasons": [
-        "spread in the parameter array"
-      ]
-    },
-    {
-      "file": "packages/db/src/review-plan.ts",
-      "scope": "requestReentryPreparations.ran.locked",
-      "via": "query",
-      "call": "client.query(`SELECT 1 FROM review_reentry_preparations WHERE reentry_id = $1 AND project_id = $2 AND target_id = $3 AND target_revision = $4 AND level = $5 AN…",
-      "fingerprint": "76e0ff3a7ad02fce",
-      "unchecked": "arity",
-      "count": 1,
-      "reasons": [
-        "parameters not written as an array at the call"
       ]
     },
     {

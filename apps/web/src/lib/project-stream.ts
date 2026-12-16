@@ -20,16 +20,17 @@ const streamHeaders = {
 export interface ProjectCursor {
   projectId: string;
   after: number;
+  archived?: true;
 }
 
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-/** The projects of `projectIds` the account owns and has not archived (an id that is not a UUID names none). */
-export async function liveOwnedProjects(runtimeState: WebRuntime, accountId: string, projectIds: readonly string[]): Promise<Set<string>> {
+/** Unknown and foreign ids are absent. An archived project may need a final resync, never another fact. */
+export async function ownedProjectStates(runtimeState: WebRuntime, accountId: string, projectIds: readonly string[]): Promise<Map<string, 'active' | 'archived'>> {
   const candidates = projectIds.filter((projectId) => uuidPattern.test(projectId)).map((projectId) => projectId.toLowerCase());
-  if (candidates.length === 0) return new Set();
-  const owned = await runtimeState.database.pool.query<{ id: string }>(
-    `SELECT p.id
+  if (candidates.length === 0) return new Map();
+  const owned = await runtimeState.database.pool.query<{ id: string; archived: boolean | null }>(
+    `SELECT p.id, lifecycle.transition = 'archived' AS archived
      FROM projects p
      LEFT JOIN LATERAL (
        SELECT transition
@@ -37,10 +38,10 @@ export async function liveOwnedProjects(runtimeState: WebRuntime, accountId: str
        WHERE project_id = p.id AND object_type = 'project' AND object_id = p.id::text
        ORDER BY transition_order DESC LIMIT 1
      ) lifecycle ON true
-     WHERE p.id = ANY($1::uuid[]) AND p.account_id = $2 AND lifecycle.transition IS DISTINCT FROM 'archived'`,
+     WHERE p.id = ANY($1::uuid[]) AND p.account_id = $2`,
     [candidates, accountId],
   );
-  return new Set(owned.rows.map((row) => row.id));
+  return new Map(owned.rows.map(({ id, archived }) => [id, archived ? 'archived' : 'active']));
 }
 
 /** Last-Event-ID of an account stream: `<projectId>=<seq>` pairs separated by `;`. */
@@ -428,7 +429,7 @@ function projectChannel(input: {
 }
 
 /**
- * The live stream of `projects` (owned and not archived: callers check). One poll loop, one ping and one connection
+ * The stream of `projects` (owned: callers check). One poll loop, one ping and one connection
  * however many projects it carries; `framing` decides whether a project's resync ends the stream or only that project.
  */
 export function openProjectEventStream(input: {
@@ -498,7 +499,7 @@ export function openProjectEventStream(input: {
       };
       send('retry: 3000\n\n');
       const channels = new Map<string, { poll(): Promise<void> }>();
-      for (const { projectId, after } of input.projects) {
+      for (const { projectId, after, archived } of input.projects) {
         const output: ChannelOutput = {
           open: () => !closed && channels.has(projectId),
           fact: (event, seq) => {
@@ -519,6 +520,10 @@ export function openProjectEventStream(input: {
           outdated: (event) => sendControl('client_outdated', event),
           unauthorized: endUnauthorized,
         };
+        if (archived) {
+          output.resync({ v: 1, reason: 'cursor_unknown' });
+          continue;
+        }
         channels.set(projectId, projectChannel({ runtimeState, accountId, projectId, after, protocol, stillAuthorized, output }));
       }
       const pollChannel = async (projectId: string) => {

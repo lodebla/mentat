@@ -5,7 +5,9 @@ import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { createDatabase } from '../packages/db/src/index';
+import { createDatabase, learnerItem } from '../packages/db/src/index';
+import type { ExerciseItem } from '../packages/engine/src/index';
+import { solverInput as independentProblem } from '../packages/llm/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -76,6 +78,20 @@ it('requires an approved roadmap before accepting exercise preparation', async (
   });
   expect(response.status).toBe(409);
 }, 90_000);
+
+it('gives the solver the same selection task as the learner without marking answers or explaining distractors', () => {
+  const item: ExerciseItem = {
+    itemId: 'multi', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
+    type: 'multiple_choice', level: 1, prompt: 'Quali numeri sono pari?', estimatedDurationSeconds: 30, version: 1, status: 'draft',
+    options: [{ id: 'a', text: '2', correct: true }, { id: 'b', text: '3', correct: false, distractorRationale: 'È dispari' }, { id: 'c', text: '4', correct: true }],
+  };
+  const task = independentProblem(item);
+  expect(task).toMatchObject({ multiple: true, instruction: learnerItem(item).instruction });
+  expect(task).toHaveProperty('options', expect.arrayContaining([{ id: 'a', text: '2' }, { id: 'b', text: '3' }, { id: 'c', text: '4' }]));
+  const single = independentProblem({ ...item, options: item.options.slice(0, 2) });
+  expect(single).toMatchObject({ multiple: false });
+  expect(single).not.toHaveProperty('instruction');
+});
 
 it('prepares an item through independent solver and reports admission in snapshot and history', async () => {
   const item: { itemId: string; knowledgeTarget: string; targetRevision: string | number; memoryMeasurement: string; difficultyBand: string; level: number; type: string; prompt: string; options: { id: string; text: string; correct: boolean }[]; estimatedDurationSeconds: number; version: number; status: string } = { itemId: 'item1', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: 'Quale join mantiene tutte le righe a sinistra?', options: [{ id: 'a', text: 'LEFT JOIN', correct: true }, { id: 'b', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 30, version: 1, status: 'draft' };

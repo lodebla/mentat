@@ -19,10 +19,12 @@ export interface PretestResponseObservation {
   readonly validity: EvidenceValidity;
   readonly afterClarification: boolean;
   readonly administrationId?: string;
-  /** Order of the evaluation fact, when known: it breaks ties between observations made at the same instant. */
+  /** Answer order breaks ties between observations made at the same instant, even when grades arrive out of order. */
   readonly sequence?: number;
   /** `exercise` marks a direct check after the pretest: the newest observation of a target and revision prevails. */
   readonly source?: 'pretest' | 'exercise';
+  /** The pretest run of an answer: a later run that asked the same target and revision again replaces the earlier runs' answers there. */
+  readonly assessmentRunId?: string;
 }
 
 export interface ClassifyPretestInput {
@@ -114,20 +116,24 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
     const hasTargets = (targetsByConcept.get(conceptId)?.length ?? 0) > 0;
     const responses = responsesByConcept.get(conceptId) ?? [];
     responses.sort((left, right) => compareText(left.observedAt, right.observedAt) || (left.sequence ?? 0) - (right.sequence ?? 0) || compareText(left.evidenceId, right.evidenceId));
-    const observedTargetIds = [...new Set(responses.map(({ targetId }) => targetId))].sort(compareText);
-    // Within the pretest every answer on a target counts; once a later check observed the same target and revision,
-    // the newest observation prevails and the earlier ones stay readable as superseded support.
-    const deciding = responses.filter((response) => {
-      const sameTarget = responses.filter(({ targetId }) => targetId === response.targetId);
-      return sameTarget.some(({ source }) => source === 'exercise') ? sameTarget.at(-1) === response : true;
-    });
+    // Keep the latest uninterrupted run on each target. Each study exercise is a fresh check on its own.
+    const firstCurrent = new Map<string, number>();
+    for (const [index, response] of responses.entries()) {
+      const start = firstCurrent.get(response.targetId);
+      const previous = start === undefined ? undefined : responses[start];
+      if (!previous || response.source === 'exercise' || previous.source === 'exercise' || response.assessmentRunId !== previous.assessmentRunId) {
+        firstCurrent.set(response.targetId, index);
+      }
+    }
+    const deciding: PretestResponseObservation[] = [];
+    const superseded: PretestResponseObservation[] = [];
+    for (const [index, response] of responses.entries()) {
+      if (index < firstCurrent.get(response.targetId)!) superseded.push(response);
+      else deciding.push(response);
+    }
     const hasDifficulty = deciding.some(({ verdict }) => verdict === 'partial' || verdict === 'fail');
-    const allObservedTargetsPassed =
-      hasTargets &&
-      observedTargetIds.length > 0 &&
-      observedTargetIds.every((targetId) =>
-        deciding.some((response) => response.targetId === targetId && response.verdict === 'pass'),
-      );
+    const passed = new Set(deciding.filter(({ verdict }) => verdict === 'pass').map(({ targetId }) => targetId));
+    const allObservedTargetsPassed = hasTargets && passed.size > 0 && passed.size === firstCurrent.size;
     const status: PretestOrientation['status'] = hasDifficulty
       ? 'needs_check'
       : allObservedTargetsPassed
@@ -136,7 +142,6 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
     const supportingResponses = status === 'verified_l2'
       ? deciding.filter(({ verdict }) => verdict === 'pass')
       : deciding;
-    const superseded = responses.filter((response) => !deciding.includes(response));
     const targetRevisions: TargetRevisionRef[] = [
       ...new Map(supportingResponses.map(({ targetId, targetRevision }) => [
         targetId,

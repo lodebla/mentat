@@ -68,11 +68,11 @@ export async function readRephraseCounts(client: Queryable, accountId: string, n
 export const CONVERSATION_PAGE_ENTRIES = 50;
 
 /**
- * An open question, for `a` (the entry) in `s` (its session): a Tutor `ask` nobody answered, which the conversation went past, because
+ * An open question, for `a` (the entry) in `s` (its session): an unanswered Tutor question the conversation went past, because
  * a later Tutor entry superseded it, the session was resumed after it, the chat moved to another node after it (ONECHAT), or the session
  * is no longer the active one. The question the learner is simply expected to answer next is not open: it is the current turn.
  */
-const OPEN_QUESTION = `a.author = 'tutor' AND a.action = 'ask' AND NOT a.interrupted
+const OPEN_QUESTION = `a.author = 'tutor' AND (a.action = 'ask' OR a.question IS NOT NULL) AND NOT a.interrupted
   AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id = a.id)
   AND (s.status <> 'active'
     OR EXISTS (SELECT 1 FROM tutor_resumptions u WHERE u.session_id = a.session_id AND u.seq > a.seq)
@@ -84,7 +84,7 @@ const OPEN_QUESTION = `a.author = 'tutor' AND a.action = 'ask' AND NOT a.interru
 /** The open questions of one session, in the order they were asked: what the closure card lists as «le ritrovi la prossima volta». */
 export async function readOpenQuestions(client: Queryable, sessionId: string): Promise<{ entryId: string; text: string }[]> {
   const open = await client.query<{ id: string; text: string }>(
-    `SELECT a.id, a.text FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id
+    `SELECT a.id, COALESCE(a.question, a.text) AS text FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id
      WHERE a.session_id = $1 AND ${OPEN_QUESTION} ORDER BY a.seq`, [sessionId]);
   return open.rows.map((row) => ({ entryId: row.id, text: row.text }));
 }
@@ -110,7 +110,7 @@ export async function readConversation(client: Queryable, projectId: string, req
   const open = sessionId ? await client.query<{ id: string }>(
     `SELECT a.id FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id WHERE a.session_id = $1 AND ${OPEN_QUESTION}`, [sessionId],
   ) : { rows: [] };
-  const openAsks = new Set(open.rows.map((row) => row.id));
+  const openQuestions = new Set(open.rows.map((row) => row.id));
   const latest = sessionId ? await client.query<{ id: string; status: string; stopped_by_learner: boolean; unavailability: string | null; retry_after_ms: number | null; completed_at: Date | null; comments_exercise: boolean }>(
     `SELECT t.id, t.status, t.stopped_by_learner, COALESCE(t.failure_unavailability, attempt.unavailability) AS unavailability, attempt.retry_after_ms, attempt.completed_at,
        t.exercise_id IS NOT NULL AS comments_exercise
@@ -140,7 +140,7 @@ export async function readConversation(client: Queryable, projectId: string, req
             s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version, o.kind AS outcome,
             ${ARTIFACT_DATA_COLUMNS}
      FROM static_artifacts s
-     LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE chart_id=s.id AND kind='controls_set' ORDER BY version DESC LIMIT 1) e ON true
+     LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE chart_id=s.id AND kind='controls_set' AND presentation_session_id=$1 ORDER BY version DESC LIMIT 1) e ON true
      LEFT JOIN LATERAL (SELECT kind FROM artifact_events WHERE chart_id=s.id AND kind IN ('report','browser_failure') ORDER BY version DESC LIMIT 1) o ON true
      ${ARTIFACT_DATA_REFRESH_JOIN}
      WHERE ((s.session_id=$1 AND s.entry_id=ANY($2::uuid[])) OR s.id=ANY($4::uuid[]) OR s.block_id=ANY($5::uuid[]))
@@ -246,7 +246,7 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
       ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.author === 'learner' && entry.delivery_status === 'queued' && behindExercise ? { deliveryNote: 'arriverà dopo l’esercizio' } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),
       ...(entry.rephrase_of ? { rephraseOf: entry.rephrase_of } : {}), ...(entry.rephrase_choice ? { choice: entry.rephrase_choice } : {}),
-      ...(entry.action ? { action: entry.action } : {}), ...(openAsks.has(entry.id) ? { open: true } : {}), ...(entry.options ? { options: entry.options } : {}),
+      ...(entry.action ? { action: entry.action } : {}), ...(openQuestions.has(entry.id) ? { open: true } : {}), ...(entry.options ? { options: entry.options } : {}),
       ...(attachmentIds.has(entry.id) ? { attachmentIds: attachmentIds.get(entry.id) } : {}),
       ...(entry.citations.length ? { citations: entry.citations } : {}),
       ...(() => {
@@ -444,7 +444,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     }
     if (replyToEntryId) {
       // Historical replies target an open question; a choice can also answer the current unanswered ask.
-      if (rephrase || text === undefined || retry) return { kind: 'invalid_request', message: 'Only a message can answer a question.' };
+      if (rephrase || explainAgain || text === EXERCISE_REQUEST_MESSAGE || text === undefined || retry) return { kind: 'invalid_request', message: 'Only a message can answer a question.' };
       const question = await scope.client.query(
         `SELECT 1 FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id
          WHERE a.id=$1 AND a.session_id=$2 AND (
@@ -551,13 +551,12 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
        COALESCE($11::uuid, (SELECT a.id FROM (SELECT q.id, q.seq FROM tutor_entries q WHERE q.session_id=$2 AND q.author='tutor' AND NOT q.interrupted
           AND (q.action='ask' OR q.question IS NOT NULL) ORDER BY q.seq DESC LIMIT 1) a
         WHERE NOT $12::boolean
-        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=$2 AND r.author='learner' AND r.seq>a.seq
-          AND r.rephrase_of IS NULL AND r.explain_again IS NULL AND r.text <> $13)
+        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id = a.id)
         AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=$2 AND c.seq>a.seq)
         AND NOT EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=$3 AND e.session_id=$2
           AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq))),$7::jsonb,$8,$9,$10)`,
     [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null,
-      input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, command, EXERCISE_REQUEST_MESSAGE]);
+      input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, command]);
   return entryId;
 }
 

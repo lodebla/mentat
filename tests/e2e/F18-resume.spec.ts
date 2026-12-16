@@ -113,6 +113,22 @@ test('an owner resumes an uncertain project command and persisted provider text'
     await page.getByTestId('telemetry-choice-submit').click();
     await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
 
+    // Another tab sends an independent project. Its late acknowledgement must not erase the uncertain command.
+    const other = await page.context().newPage();
+    await other.goto('/');
+    await other.getByLabel('Argomento').fill('Altro progetto');
+    await other.getByLabel('Cosa ti aspetti di sapere?').fill('Tenere distinti i due progetti.');
+    await other.getByLabel('Cosa ti aspetti di saper fare?').fill('Confermare il primo progetto.');
+    const delayed = Promise.withResolvers<void>();
+    await other.route('**/api/projects', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      await delayed.promise;
+      await route.continue();
+    });
+    const sent = other.waitForRequest((request) => request.url().endsWith('/api/projects') && request.method() === 'POST');
+    await other.getByTestId('create-project').click();
+    await sent;
+
     const interruptedCommandIds: string[] = [];
     await page.route('**/api/projects', async (route) => {
       if (route.request().method() !== 'POST') {
@@ -132,26 +148,12 @@ test('an owner resumes an uncertain project command and persisted provider text'
     );
     await page.getByTestId('create-project').click();
     await interruptedPost;
-    const persistedPending = await page.evaluate(() => {
-      const key = Object.keys(localStorage).find((candidate) => candidate.startsWith('mentat.pending-project-command.'));
-      return key ? JSON.parse(localStorage.getItem(key) ?? 'null') as unknown : null;
-    });
-    expect(persistedPending).toMatchObject({
-      commandId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i),
-      topic: 'Progetto ripreso dopo arresto',
-      goal: {
-        expectedKnowledge: 'Ripetere una richiesta senza duplicare effetti.',
-        expectedCapabilities: 'Riconciliare una ricevuta incerta.',
-      },
-    });
+    delayed.resolve();
+    await expect(other.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: 'Altro progetto', exact: true })).toBeVisible();
+    await other.close();
     expect(interruptedCommandIds).toHaveLength(1);
 
     await page.reload();
-    const pendingAfterReload = await page.evaluate(() => {
-      const key = Object.keys(localStorage).find((candidate) => candidate.startsWith('mentat.pending-project-command.'));
-      return key ? localStorage.getItem(key) : null;
-    });
-    expect(pendingAfterReload).not.toBeNull();
     await expect(page.getByLabel('Argomento')).toHaveValue('Progetto ripreso dopo arresto');
     await expect(page.getByLabel('Cosa ti aspetti di sapere?')).toHaveValue('Ripetere una richiesta senza duplicare effetti.');
     await expect(page.getByLabel('Cosa ti aspetti di saper fare?')).toHaveValue('Riconciliare una ricevuta incerta.');

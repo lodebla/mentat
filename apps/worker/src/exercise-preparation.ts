@@ -47,7 +47,7 @@ export function finalMatchesDraft(finalItem: ExerciseItem, initialItem: Exercise
     && (!probe || finalItem.type === 'open_short')
     && !(initialItem.memoryMeasurement === 'recall' && finalItem.memoryMeasurement !== 'recall');
 }
-interface Work { id: string; account_id: string; project_id: string; command_id: string; target_id: string; target_revision: string; target_statement: string; level: number; roadmap_version: number; difficulty_band: string | null; max_duration_seconds: number | null; purpose: 'study' | 'pretest_probe'; unlock_ordinal: number | null; replaces_item_id: string | null; generator_config_id: string | null; solver_config_id: string | null }
+interface Work { id: string; account_id: string; project_id: string; command_id: string; target_id: string; target_revision: string; target_statement: string; level: number; roadmap_version: number; difficulty_band: string | null; max_duration_seconds: number | null; purpose: 'study' | 'pretest_probe'; unlock_ordinal: number | null; replaces_item_id: string | null; generator_config_id: string | null; solver_config_id: string | null; recall_only: boolean }
 interface Attempt { id: string; attempt_number: number; status: string; cause: CycleAttempt['cause'] | null; stop_reason: StopReason | null; error_message: string | null; raw_output: unknown }
 
 /** A call of the preparation that `preparationRepeatsCall` repeats: the caller sends it again, otherwise its message is the failure. */
@@ -204,7 +204,11 @@ export function unsuitableRoleFailure(
 
 export async function processExercisePreparation(database: DatabaseConnection, vault: WorkerCredentialVault, now: () => Date, workId: string, job: PreparationJob): Promise<void> {
   const token = randomUUID();
-  const claimed = await database.pool.query<Work>(`UPDATE work_items w SET status = 'running', lease_token = $2, started_at = COALESCE(started_at, $3), attempt_count = attempt_count + 1 FROM exercise_preparations p, accounts a WHERE w.id = $1 AND p.work_id = w.id AND a.id = w.account_id AND a.deactivated_at IS NULL AND w.status = 'accepted' AND p.status = 'pending' RETURNING w.id, w.account_id, w.project_id, w.command_id, p.target_id, p.target_revision, p.target_statement, p.level, p.roadmap_version, p.difficulty_band, p.max_duration_seconds, p.purpose, p.unlock_ordinal, p.replaces_item_id, p.generator_config_id, p.solver_config_id`, [workId, token, now()]);
+  const claimed = await database.pool.query<Work>(`UPDATE work_items w SET status = 'running', lease_token = $2, started_at = COALESCE(started_at, $3), attempt_count = attempt_count + 1
+    FROM exercise_preparations p, accounts a WHERE w.id = $1 AND p.work_id = w.id AND a.id = w.account_id AND a.deactivated_at IS NULL AND w.status = 'accepted' AND p.status = 'pending'
+    RETURNING w.id, w.account_id, w.project_id, w.command_id, p.target_id, p.target_revision, p.target_statement, p.level, p.roadmap_version, p.difficulty_band,
+      p.max_duration_seconds, p.purpose, p.unlock_ordinal, p.replaces_item_id, p.generator_config_id, p.solver_config_id,
+      EXISTS (SELECT 1 FROM review_reentry_preparations q WHERE q.work_id = w.id AND q.level = 2) AS recall_only`, [workId, token, now()]);
   const work = claimed.rows[0];
   if (!work) return;
   await database.pool.query(`UPDATE provider_attempts SET status = 'uncertain', attempt_class = 'uncertain', completed_at = $2, cost_provenance = 'unknown' WHERE exercise_preparation_work_id = $1 AND status = 'sending'`, [workId, now()]);
@@ -341,13 +345,15 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     const concept = probe && roadmap ? { concept: { title: roadmap.concepts.find((entry) => entry.id === conceptId)?.title ?? '',
       targets: roadmap.targets.filter((target) => target.conceptId === conceptId).map(({ id, statement, requiredLevel }) => ({ id, statement, requiredLevel })) } } : {};
     const probePrompt = probe ? PROBE_PROMPT : '';
-    const drafted = await invoke(generator, draftTool, { targetId: work.target_id, targetRevision: work.target_revision, statement: work.target_statement, level: work.level, itemId: workId, ...(work.difficulty_band ? { difficultyBand: work.difficulty_band } : {}), ...limit, ...concept, ...context }, DRAFT_PROMPT + probePrompt +
+    const measurement = work.recall_only ? { memoryMeasurement: 'recall' } : {};
+    const drafted = await invoke(generator, draftTool, { targetId: work.target_id, targetRevision: work.target_revision, statement: work.target_statement, level: work.level, itemId: workId, ...(work.difficulty_band ? { difficultyBand: work.difficulty_band } : {}), ...measurement, ...limit, ...concept, ...context }, DRAFT_PROMPT + probePrompt +
       (hasRepository ? ' This project studies a repository: cite the lines the question needs with codeRefs (path, startLine, endLine) and the code embeds them from the copy; never quote code yourself. A «Where does it happen?» exercise is a multiple_choice whose every option names a file, folder or function with its codeRef.' : '') + ARTIFACTS_PROMPT + contextPrompt, true);
     const draftOutput = drafted.output;
     const draft = draftOutput && typeof draftOutput === 'object' && 'item' in draftOutput ? draftOutput.item : null;
     const located = Value.Check(ExerciseItemSchema, draft) ? await locateAndRender(draft, repository) : null;
     const initial = located ? validateExerciseItem(located.item, { repositoryReferences: located.references }) : validateExerciseItem(draft);
-    const draftValid = initial.valid && (located?.artifactFailures.length ?? 0) === 0 && draftMatchesRequest(initial.item, { targetId: work.target_id, targetRevision: work.target_revision, level: work.level, difficultyBand: work.difficulty_band, maxDurationSeconds: work.max_duration_seconds, probe });
+    const draftValid = initial.valid && (!work.recall_only || initial.item.memoryMeasurement === 'recall')
+      && (located?.artifactFailures.length ?? 0) === 0 && draftMatchesRequest(initial.item, { targetId: work.target_id, targetRevision: work.target_revision, level: work.level, difficultyBand: work.difficulty_band, maxDurationSeconds: work.max_duration_seconds, probe });
     await database.pool.query('UPDATE exercise_preparations SET draft = $2::jsonb, initial_checks = $3::jsonb WHERE work_id = $1', [workId, JSON.stringify(draft), JSON.stringify({ ...initial, ...(located?.artifactFailures.length ? { artifactFailures: located.artifactFailures } : {}), matchesRequest: draftValid })]);
     await database.pool.query('UPDATE provider_attempts SET validation = $3 WHERE exercise_preparation_work_id = $1 AND attempt_number = $2 AND status = $4', [workId, drafted.number, draftValid ? 'accepted' : 'refused', 'received']);
     if (!initial.valid || !draftValid) throw new Error('invalid_draft');
@@ -361,7 +367,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     const feedbackValid = Value.Check(SolverFeedbackSchema, feedback);
     await database.pool.query('UPDATE provider_attempts SET validation = $2 WHERE exercise_preparation_work_id = $1 AND attempt_number = $3 AND status = $4', [workId, feedbackValid ? 'accepted' : 'refused', solved.number, 'received']);
     if (!feedbackValid) throw new Error('invalid_solver_feedback');
-    const decided = await invoke(generator, decisionTool, { draft: initialItem, solverInput: input, feedback, ...limit, ...concept, ...context }, DECISION_PROMPT + probePrompt + contextPrompt, false);
+    const decided = await invoke(generator, decisionTool, { draft: initialItem, solverInput: input, feedback, ...measurement, ...limit, ...concept, ...context }, DECISION_PROMPT + probePrompt + contextPrompt, false);
     const decision = decided.output;
     await database.pool.query('UPDATE exercise_preparations SET decision = $2::jsonb WHERE work_id = $1', [workId, JSON.stringify(decision)]);
     const decisionValid = Value.Check(decisionSchema, decision);
@@ -399,7 +405,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     // E18: a target stopped for review while this automatic work ran (a pending replacement, a background refill, the attempt of an
     // outcome, D28) gets no new item; the work keeps its trace and its costs. A preparation a waiting learner asked for (interactive) is still admitted.
     if (admitted) {
-      const automatic = (await client.query<{ automatic: boolean }>(`SELECT replaces_item_id IS NOT NULL OR priority = 'background' AS automatic FROM exercise_preparations WHERE work_id = $1`, [workId])).rows[0]?.automatic;
+      const automatic = (await client.query<{ automatic: boolean }>(`SELECT replaces_item_id IS NOT NULL OR automatic AS automatic FROM exercise_preparations WHERE work_id = $1`, [workId])).rows[0]?.automatic;
       if (automatic && await isTargetUnderReview(client, { projectId: work.project_id, targetId: work.target_id, targetRevision: work.target_revision, level: work.level })) {
         status = 'failed'; failure = 'target_under_review'; admitted = null;
       }

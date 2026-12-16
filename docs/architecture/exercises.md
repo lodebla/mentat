@@ -26,11 +26,15 @@ Lo snapshot pubblica `studyLevels` (per target della roadmap approvata, il livel
 **Prima la spiegazione (TAUGHT).**
 Un esercizio di studio parte solo su un target **coperto**.
 Coperto (`coveredTargetIds`, engine `coverage.ts`; lettura `readCoveredTargetIds`, `packages/db/src/target-coverage.ts`): un messaggio del Tutor consegnato e non interrotto lo dichiara (`tutor_entries.covered_target_ids`, migrazione `0131`, dai `targetIds` di `ask`, `explain`, `artifact`), oppure il target ha un `pass` valido di studio, ripasso o test-out (di qualsiasi revisione), oppure il suo concetto è verificato dalla propria sonda superata (`probeVerifiedConceptIds`, [pretest](pretest.md)); un `verified_l2` nato solo da `pass` di studio su un concetto mai sondato non copre i fratelli, e un `pass` del pretest da solo non copre.
-Una spiegazione (`explain`) o un blocco (`artifact`) coprono subito; una domanda (`ask`) copre solo quando, nella stessa sezione della chat (stessa sessione e nessun cambio di nodo fra la domanda e il messaggio: `tutor_node_changes`, ONECHAT, [storico](history.md)), esiste un messaggio del learner scritto dopo di essa (D27, in coda o consegnato; la risposta a un esercizio non è un messaggio della conversazione, e la richiesta del pulsante «Chiedi un esercizio», `EXERCISE_REQUEST_MESSAGE` del contratto, chiede un esercizio e non risponde a nulla; la richiesta si riconosce dal testo, quindi anche una risposta vera scritta con esattamente quelle parole non copre, un limite accettato).
+Una spiegazione (`explain`) o un blocco (`artifact`) coprono subito.
+Una domanda (`ask`) copre solo quando lo studente risponde proprio a quella domanda nella stessa sezione della chat, senza cambiare nodo (D27, [storico](history.md)).
+Vale anche la risposta in coda, non un comando, la risposta a un esercizio o quella a un’altra domanda.
 La regola è una sola, nella lettura `readCoverage`, che usano il controllo, lo snapshot (`coveredTargets`), il campo `covered` del contesto del Tutor e l'interruttore di test.
 Il controllo è uno solo, in `decideAdministration`, per ogni origine di un esercizio di studio (pannello, azione `exercise`, e quindi anche `probeExerciseAdministration`): su un target non coperto la risposta è il conflitto `target_not_covered`, che il Tutor riceve come correzione con i due rimedi.
 Fa eccezione la dichiarazione del learner di saperlo già (`alreadyKnown`): `true` dal comando del pannello («Lo so già»), oppure `{ quote }` dall'azione `exercise`, valida solo se la citazione normalizzata appare in un messaggio del learner dopo l'ultimo esercizio (come `learnerRequest`; la cancellazione mirata la toglie allo stesso modo).
 Pretest, test-out, ripasso e la continuazione di una preparazione non passano dal controllo.
+Nella chat di studio si conclude una prova prima di aprirne un’altra, anche da due schede diverse.
+Se una prova è già in preparazione per quella sezione, un altro obiettivo aspetta; la preparazione in anticipo del pool non occupa la chat.
 Lo snapshot pubblica `coveredTargets`: il pannello non offre l'azione principale su un target non coperto, dice che prima viene la spiegazione e offre «Lo so già»; rilegge lo snapshot dopo una spiegazione o un blocco del Tutor e dopo ogni messaggio del learner della sessione di studio (la domanda a cui risponde può essere fuori dalla pagina dell'evento), senza ricaricare la pagina.
 Nel composer, accanto all'allegato, il pulsante «Chiedi un esercizio» invia il normale messaggio «Vorrei fare un esercizio.»
 (`EXERCISE_REQUEST_MESSAGE`), che non vale come risposta a una domanda.
@@ -74,7 +78,8 @@ Elo è riportato come dato osservativo e non cambia la fascia.
 Il DB alimenta la policy con i fatti della prova: tutte le evidenze del target in ogni sessione, gli item già somministrati nel progetto (`seenItemIds`), i messaggi del learner scritti dopo l'ultimo esercizio, l'aiuto del Tutor (`explain`/`artifact` sul nodo del target, in qualsiasi sessione, dopo ogni evidenza; sospendere, riprendere o cambiare sessione non è aiuto), la memoria FSRS e lo stato dei lavori di preparazione (`blockedPreparations`).
 L'`exercise` del Tutor porta solo `learnerRequest { kind, quote }`: nessuna motivazione libera, nessun item.
 
-Quando la fascia richiesta è `hard` e non c'è un item difficile mai visto, gli item difficili già visti non tornano.
+Quando la fascia richiesta è `hard` e non c'è un item difficile mai visto, gli item difficili già visti non tornano nello studio.
+Nel ripasso possono tornare se non c'è altra prova idonea nel tempo rimasto; l'ultimo esercizio del progetto non si ripete mai subito.
 Se il target ha ancora bisogno di evidenze (non appreso, da riconfermare o richiamo scaduto) si dichiara il ripiego alla fascia più vicina e si chiede in background un nuovo item `hard`; se il target ha già le evidenze richieste non si genera nulla e la scelta passa a un'altra fascia (`no_new_item`, oppure blocco se non c'è altro); se la preparazione è sospesa o fallita si usa il ripiego senza accodare nulla (`verification_unavailable`).
 La decisione registra `availability`, distinguendo fascia non disponibile, nessun item nuovo e verifica non disponibile.
 
@@ -154,7 +159,9 @@ Il lock non ha un tetto proprio: chi lo tiene può rinnovare il token (fino a 30
 Le code delle preparazioni cercano un lavoro ogni `preparationPollingIntervalSeconds` di `config/limits.json` (2 s, la cadenza predefinita di pg-boss), letto all'avvio del worker.
 
 `administer_exercise` può restituire `accepted` quando manca un item: la richiesta resta associata al lavoro e la somministrazione è confermata solo dopo l’ammissione.
-Una preparazione in corso conserva una sola continuazione: una richiesta con un altro intento (ordinaria, test-out, richiesta citata dal learner, un altro run ancora attivo) riceve il conflitto `exercise_preparation_in_progress` invece di essere accettata senza seguito; la continuazione di un run fermato viene sostituita.
+Una preparazione in corso consegna la prova a una sola chat o verifica.
+Una richiesta per un’altra chat, anche sullo stesso obiettivo, o con un altro intento (ordinaria, test-out, richiesta citata dallo studente, un altro run ancora attivo) riceve il conflitto `exercise_preparation_in_progress` invece di una conferma senza seguito.
+La continuazione di un run fermato viene sostituita.
 `testOut: true` usa il `requiredLevel` della roadmap senza creare o attivare una learning session; la somministrazione conserva `test_out` (migrazione `0039_FIXI03`), anche quando la completa il worker dopo la preparazione, e la lettura personale (I03) conta il suo pass come conoscenza già dimostrata, come in un run di test-out.
 Una fascia vuota mantiene il ripiego dichiarato dall’engine e accoda il riempimento per la fascia richiesta; un livello vuoto è interattivo.
 L’ultimo `hold` o guasto blocca nuovi tentativi automatici, salvo il solo tentativo concesso da ogni nuovo esito (`afterOutcome`, D28, sotto); un lavoro automatico fallito non ferma una richiesta del learner («Chi ferma una richiesta»).

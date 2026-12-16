@@ -136,6 +136,8 @@ const providerServer = createServer((request, response) => {
       stream(response, input.model, 'submit_solver_feedback', { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false });
     } else if (input.model === 'reviewer' && [...brokenItems].some((itemId) => body.includes(`(${itemId})`))) {
       response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'provider failed' } }));
+    } else if (input.model === 'reviewer' && body.includes('Parlo del tempo atmosferico')) {
+      stream(response, input.model, name, { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: ['off_topic'] });
     } else if (input.model === 'reviewer') {
       stream(response, input.model, name, { criteria: [{ id: 'c1', met: true, quote: 'chiave del cliente' }, { id: 'c2', met: true, quote: 'una sola' }], misconceptions: [], flags: [] });
     } else if (input.model === 'tutor') {
@@ -232,7 +234,7 @@ async function approvedProject(topic: string, structure: Roadmap): Promise<strin
 }
 
 function responseFor(targetId: string, answer: Answer) {
-  if (targetId.startsWith('r')) return { type: 'open_short', text: 'Ogni ordine ha una sola chiave del cliente.' } as const;
+  if (targetId.startsWith('r')) return { type: 'open_short', text: answer === 'wrong' ? 'Parlo del tempo atmosferico.' : 'Ogni ordine ha una sola chiave del cliente.' } as const;
   const first = answer === 'wrong' ? 'INNER JOIN' : 'LEFT JOIN';
   const answers = [{ spaceId: 's1', value: first }];
   if (targetId.startsWith('p')) answers.push({ spaceId: 's2', value: answer === 'right' ? 'RIGHT JOIN' : 'FULL JOIN' });
@@ -296,6 +298,76 @@ describe('V09 acceptance: dopo il campione le review residue si distribuiscono n
       await closed;
     }
   });
+
+  it('un richiamo assistito e una risposta fuori tema non verificano il nodo e non spostano i ripassi residui', async () => {
+    await start();
+    const projectId = await approvedProject('Due richiami non misurati', {
+      concepts: [{ id: 'basics', title: 'Basi', prerequisiteIds: [] }, { id: 'orders', title: 'Ordini', prerequisiteIds: [] }],
+      targets: [{ id: 'a1', conceptId: 'basics' }, { id: 'a2', conceptId: 'basics' }, { id: 'r1', conceptId: 'orders' }, { id: 'r2', conceptId: 'orders' }],
+    });
+    for (const { id } of roadmap.targets) await passTarget(projectId, id);
+    await travel(10);
+    const plan = await reviewPlan();
+    expect(planTargets(plan, projectId)).toEqual(['a1', 'r1']);
+    const sessionId = (await client.startReview(projectId, { commandId: newCommandId(), expectedPlanVersion: plan.version })).refs.sessionId!;
+    const assisted = await openSessionExercise(projectId, sessionId, []);
+    await client.askExerciseClarification(projectId, { commandId: newCommandId(), exerciseId: assisted.exerciseId, question: 'Cosa significa conserva?', draft: '' });
+    await expect.poll(async () => (await client.getExercise(projectId, assisted.exerciseId)).clarifications?.[0]?.status, { timeout: 60_000 }).toBe('explained');
+    expect(await answerExercise(projectId, assisted, 'right')).toMatchObject({ evidence: { outcome: 'pass', afterClarification: true } });
+    await nextTrial(projectId);
+    const offTopic = await openSessionExercise(projectId, sessionId, [assisted.exerciseId]);
+    expect(await answerExercise(projectId, offTopic, 'wrong')).toMatchObject({ evidence: { recallOutcome: 'not_measured' } });
+    await nextTrial(projectId);
+    expect((await client.getProject(projectId)).review!.items.map(({ state }) => state)).toEqual(['not_measured', 'not_measured']);
+    await reviewPlan();
+    expect(distributions(await historyOf(projectId))).toEqual([]);
+  }, 900_000);
+
+  it('una valutazione concorrente può riferirsi al progetto e un esito tardivo non misurato lascia intatte le date dei residui', async () => {
+    await start({ limits: { significantPauseHours: 72 } });
+    const projectId = await approvedProject('Due risposte a distanza', {
+      concepts: [{ id: 'basics', title: 'Basi', prerequisiteIds: [] }, { id: 'orders', title: 'Ordini', prerequisiteIds: [] }],
+      targets: [{ id: 'a1', conceptId: 'basics' }, { id: 'a2', conceptId: 'basics' }, { id: 'r1', conceptId: 'orders' }],
+    });
+    for (const { id } of roadmap.targets) await passTarget(projectId, id);
+    await travel(10);
+    const plan = await reviewPlan();
+    expect(planTargets(plan, projectId)).toEqual(['a1', 'r1']);
+    const sessionId = (await client.startReview(projectId, { commandId: newCommandId(), expectedPlanVersion: plan.version })).refs.sessionId!;
+    const first = await openSessionExercise(projectId, sessionId, []);
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: first.exerciseId,
+      answer: { kind: 'answer', response: responseFor(first.targetId, 'right') } });
+
+    // Hold the plan as another grading transaction would. It must still be able to place a residual of this project.
+    database = createDatabase(environment!.databaseUrl);
+    const other = await database.pool.connect();
+    try {
+      await other.query('BEGIN');
+      const { pid } = (await other.query<{ pid: number }>(
+        `SELECT pg_backend_pid() AS pid, pg_advisory_xact_lock(hashtextextended('review-plan:' || account_id::text, 0)) FROM projects WHERE id = $1`, [projectId])).rows[0]!;
+      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: first.exerciseId, choice: 'effortful' });
+      await expect.poll(async () => (await database!.pool.query(
+        'SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))', [pid])).rowCount,
+      { timeout: 60_000 }).toBeGreaterThan(0);
+      await other.query('SELECT 1 FROM projects WHERE id = $1 FOR KEY SHARE NOWAIT', [projectId]);
+    } finally { await other.query('ROLLBACK'); other.release(); }
+    await expect.poll(async () => (await client.getExercise(projectId, first.exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
+    await nextTrial(projectId);
+    const last = await openSessionExercise(projectId, sessionId, [first.exerciseId]);
+    brokenItems.add(last.item!.itemId);
+    await answerExercise(projectId, last, 'wrong', 'error');
+    await reviewPlan();
+    const before = distributions(await historyOf(projectId));
+    expect(before.at(-1)?.days.flatMap(({ targetIds }) => targetIds)).toEqual(['a2']);
+
+    await travel(2);
+    brokenItems.clear();
+    await client.retryExerciseEvaluation(projectId, { commandId: newCommandId(), exerciseId: last.exerciseId });
+    await expect.poll(async () => (await client.getExercise(projectId, last.exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
+    expect(await client.getExercise(projectId, last.exerciseId)).toMatchObject({ evidence: { recallOutcome: 'not_measured' } });
+    await reviewPlan();
+    expect(distributions(await historyOf(projectId))).toEqual(before);
+  }, 900_000);
 
   it('un pass campionato vale solo per il suo target; i residui riempiono l’orizzonte configurato entro il budget e l’eccesso resta in coda', async () => {
     // A one-day horizon and two items per day: two residuals fit, two stay in the queue.

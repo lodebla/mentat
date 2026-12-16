@@ -84,9 +84,9 @@ test('starts today’s review from the plan, follows it to «Ripasso di oggi fat
     }).toBe(true);
 
     const studySessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
-    /** Answers the exercise right and closes it, waiting for each confirmed phase. */
-    const answer = async (exerciseId: string) => {
-      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
+    /** Close each answer only once the server asks for the difficulty. */
+    const answer = async (exerciseId: string, value = 'LEFT JOIN') => {
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value }] } } });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('difficulty_pending');
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
@@ -142,18 +142,20 @@ test('starts today’s review from the plan, follows it to «Ripasso di oggi fat
     await expect(review.getByRole('list', { name: 'Mappa ridotta del ripasso' }).locator('[aria-current="step"]')).toHaveText('Sottoquery (nodo in ripasso)');
     await expect(otherReview.getByRole('heading', { name: 'Ripasso · 2 di 2 · circa 1 min', exact: true })).toBeVisible();
 
-    await answer((await client.getProject(projectId)).review!.currentExerciseId!);
+    await answer((await client.getProject(projectId)).review!.currentExerciseId!, 'RIGHT JOIN');
     await expect.poll(async () => (await client.getProject(projectId)).review?.items[1]?.state).toBe('verified');
     await review.getByRole('button', { name: 'Prossimo ripasso' }).click();
     await expect.poll(async () => (await client.getProject(projectId)).review?.status).toBe('completed');
     const done = review.getByRole('region', { name: 'Ripasso di oggi fatto' });
-    await expect(done.getByRole('list', { name: 'Verificati' }).getByRole('listitem')).toHaveText(['Riconoscere una LEFT JOIN', 'Leggere una sottoquery']);
+    await expect(done.getByRole('list', { name: 'Verificati' }).getByRole('listitem')).toHaveText(['Riconoscere una LEFT JOIN']);
+    await expect(done.getByRole('list', { name: 'Da riprendere' }).getByRole('listitem')).toHaveText(['Leggere una sottoquery']);
     await expect(done).not.toContainText(/%|punt|\d/);
     await expect(review.getByTestId(`review-status-${projectId}`)).toHaveText('Ripasso di oggi fatto.');
 
     // A reload keeps the same review and its states.
     await page.reload();
-    await expect(review.getByRole('region', { name: 'Ripasso di oggi fatto' }).getByRole('list', { name: 'Verificati' }).getByRole('listitem')).toHaveCount(2);
+    await expect(done.getByRole('list', { name: 'Verificati' }).getByRole('listitem')).toHaveText(['Riconoscere una LEFT JOIN']);
+    await expect(done.getByRole('list', { name: 'Da riprendere' }).getByRole('listitem')).toHaveText(['Leggere una sottoquery']);
 
     await review.getByRole('button', { name: 'Riprendi la sessione su Join' }).click();
     await expect.poll(async () => (await client.getProject(projectId)).focus.activeSessionId).toBe(studySessionId);

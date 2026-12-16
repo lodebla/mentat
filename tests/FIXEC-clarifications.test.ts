@@ -107,6 +107,12 @@ async function reactivateAndRestart(): Promise<void> {
   await client.login({ identifier: email, password });
 }
 
+async function reactivateInPlace(): Promise<void> {
+  expect(await environment.runCli(['reactivate-account', '--email', email])).toBe('Account reactivated.');
+  connect();
+  await client.login({ identifier: email, password });
+}
+
 
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 90_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -209,7 +215,7 @@ describe('E11 review: clarification authorization and account lifecycle', () => 
     await delay(2_000);
     expect(await clarificationRow(clarificationId)).toMatchObject({ status: 'pending', explanation: null });
     expect(provider.explanations).toBe(before);
-    await reactivateAndRestart();
+    await reactivateInPlace();
     await expect.poll(async () => (await clarificationRow(clarificationId))?.status, { timeout: 90_000 }).toBe('explained');
     expect(provider.explanations).toBe(before + 1);
   }, 240_000);
@@ -229,7 +235,7 @@ describe('E11 review: clarification authorization and account lifecycle', () => 
     expect(await clarificationRow(clarificationId)).toMatchObject({ status: 'pending', explanation: null });
     const answered = await database.pool.query("SELECT 1 FROM project_events WHERE event_type = 'exercise_clarification_answered' AND refs ->> 'clarificationId' = $1", [clarificationId]);
     expect(answered.rowCount).toBe(0);
-    await reactivateAndRestart();
+    await reactivateInPlace();
     await expect.poll(async () => (await clarificationRow(clarificationId))?.status, { timeout: 90_000 }).toBe('explained');
     expect(provider.explanations).toBe(before + 2);
   }, 240_000);

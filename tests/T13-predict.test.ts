@@ -75,8 +75,8 @@ async function startStudy(topic: string): Promise<{ projectId: string; sessionId
   return { projectId: creation.projectId, sessionId: activation.refs.sessionId! };
 }
 
-async function say(projectId: string, sessionId: string, text: string): Promise<void> {
-  const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
+async function say(projectId: string, sessionId: string, text: string, expectedActivationVersion = 1): Promise<void> {
+  const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion, text });
   await waitForEvent(projectId, receipt.seq, 'conversation_updated');
 }
 
@@ -214,6 +214,22 @@ describe('T13: the result of a prediction, its visuals and the locked choice', (
     const saved = await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: chartId, values: { carico: 4 } });
     expect(saved.version).toBe(1);
     expect((await blockOf(projectId, 'Prevedi, poi muovi lo slider.')).reveal?.artifacts?.[0]).toMatchObject({ values: { carico: 4 }, version: 1 });
+
+    const next = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-a', newChat: true });
+    const again = 'Riprova la previsione.';
+    scripts.push([{ name: 'list_artifacts', args: { conceptId: 'node-a' } }], [{ name: 'artifact', args: {
+      conceptId: 'node-a', intent: 'Riusare la previsione', presentation: { message: again },
+      artifact: { artifactId: block.artifactId, version: block.artifactVersion },
+    } }]);
+    await say(projectId, next.refs.sessionId!, 'Ripartiamo dal grafico.', 2);
+    expect(await blockOf(projectId, again)).not.toHaveProperty('reveal');
+    await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 2 });
+    const chart = (await blockOf(projectId, again)).reveal?.artifacts?.[0];
+    expect(chart).toMatchObject({ artifactId: chartId, controls: [expect.objectContaining({ initial: 2 })] });
+    expect(chart).not.toHaveProperty('values');
+    await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: chartId, values: { carico: 1 } });
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'node-a', sessionId });
+    expect((await blockOf(projectId, 'Prevedi, poi muovi lo slider.')).reveal?.artifacts?.[0]).toMatchObject({ values: { carico: 4 } });
   }, 180_000);
 
   it('records only a valid first choice: a repeat is idempotent, another choice is a conflict, other interactions and options out of range are refused', async () => {

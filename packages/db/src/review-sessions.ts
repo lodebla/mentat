@@ -32,7 +32,7 @@ export interface ReviewRow {
 export const reviewColumns = `id, project_id, plan_day::text AS plan_day, status, items, estimated_seconds, version, position, session_id,
   interrupted_session_id, end_reason, mode, budget_seconds, budget_exceeded, parent_review_id`;
 
-type ExerciseView = JsonObject & { exerciseId: string; targetId: string; targetRevision: string; phase: string; contestation?: unknown; evidence?: { recallOutcome?: string | null } };
+type ExerciseView = JsonObject & { exerciseId: string; targetId: string; targetRevision: string; phase: string; contestation?: unknown; evidence?: { recallOutcome?: string | null; afterClarification: boolean } };
 
 /** How a planned item stands, in words the session shows: an outcome that does not measure is never counted as verified. */
 function itemState(review: ReviewRow, index: number, item: StoredReviewItem, exercise: ExerciseView | undefined) {
@@ -42,7 +42,8 @@ function itemState(review: ReviewRow, index: number, item: StoredReviewItem, exe
     case 'difficulty_pending':
     case 'evaluating': return 'evaluating';
     case 'evaluated':
-      return exercise.contestation || (item.recallOnly && exercise.evidence?.recallOutcome === 'not_measured') ? 'not_measured' : 'verified';
+      if (exercise.contestation || exercise.evidence?.afterClarification) return 'not_measured';
+      return item.recallOnly && exercise.evidence?.recallOutcome === 'not_measured' ? 'not_measured' : 'verified';
     default: return 'not_measured';
   }
 }

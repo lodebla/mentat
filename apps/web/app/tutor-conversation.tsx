@@ -168,12 +168,16 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     ...(shown?.sessionId === sessionId ? shown.resumptions ?? [] : []).map((resumption) => ({ seq: resumption.seq, entry: undefined, resumption, section: undefined })),
     ...sections.filter((section) => sectionLoaded(section.seq)).map((section) => ({ seq: section.seq, entry: undefined, resumption: undefined, section })),
   ].sort((first, second) => first.seq - second.seq);
-  const activeNodeId = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
+  const activeSession = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId);
+  const activeNodeId = activeSession?.nodeId;
   const activeTitle = nodeTitle(activeNodeId);
   const latest = conversation.at(-1);
   const responding = waitingAfter !== null || (shown?.sessionId === sessionId && shown.status === 'responding');
   const ofThisChat = chatExercise(snapshot, sessionId, sections.at(-1)?.seq ?? 0);
-  const exercise = away ? undefined : snapshot.exercises?.filter(ofThisChat).at(-1);
+  const exercise = away ? undefined : snapshot.exercises?.findLast(ofThisChat);
+  const studyTarget = exercise?.sessionId && activeSession?.kind === 'study' && snapshot.roadmap?.status === 'approved'
+    ? snapshot.roadmap.proposal?.targets.find((target) => target.id === exercise.targetId && target.revision === exercise.targetRevision)
+    : undefined;
   // Earlier outcomes of the same conversation stay reachable, and contestable like the current one.
   const earlier = away ? [] : (snapshot.exercises ?? []).filter((entry) => ofThisChat(entry) && entry.phase === 'evaluated' && entry.exerciseId !== exercise?.exerciseId);
   const exerciseBlocking = exercise !== undefined && exercise.phase !== 'evaluated' && exercise.phase !== 'error';
@@ -466,7 +470,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       <button type="button" className="ghost small" data-testid="tutor-earlier-outcomes-toggle" aria-expanded={showEarlier} onClick={() => setShowEarlier(!showEarlier)}><Icon name="chevronRight" />Esiti precedenti ({earlier.length})</button>
       {showEarlier && earlier.map((entry) => <ExercisePanel key={entry.exerciseId} exercise={entry} client={client} />)}
     </section>}
-    {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} focusOnOpen={exerciseBlocking || workedOn === exercise.exerciseId}
+    {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} requiredLevel={studyTarget?.requiredLevel} focusOnOpen={exerciseBlocking || workedOn === exercise.exerciseId}
       providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />}
   </Fragment>;
   const itemsAfter = items.filter((item) => item.seq > exercisePlace);
@@ -487,10 +491,20 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       <PreparationLog projectId={snapshot.projectId} conversation={snapshot.preparation} client={client} />
       <p role="separator" className="tutor-separator"><em>Fine della preparazione · roadmap approvata</em></p>
     </section> : null;
-  const sectionsControl = sessionId && sections.length > 1 ? <div className="tutor-sections">
-    <button type="button" className="ghost small tutor-sections-toggle" data-testid="tutor-sections-toggle" aria-expanded={sectionsOpen} aria-controls={`tutor-sections-${sessionId}`} onClick={() => setSectionsOpen((open) => !open)}><Icon name="map" />Nodi della chat ({sections.length})</button>
+  const sectionsControl = sessionId && sections.length > 1 ? <div className="tutor-sections"
+    onBlur={(event) => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setSectionsOpen(false);
+    }}
+    onKeyDown={(event) => {
+      if (event.key !== 'Escape' || !sectionsOpen) return;
+      event.preventDefault();
+      setSectionsOpen(false);
+      event.currentTarget.querySelector('button')?.focus();
+    }}>
+    <button type="button" className="ghost small tutor-sections-toggle" data-testid="tutor-sections-toggle" aria-label={`Nodi della chat (${sections.length})`} aria-expanded={sectionsOpen} aria-controls={`tutor-sections-${sessionId}`} onClick={() => setSectionsOpen((open) => !open)}><Icon name="map" />Nodi ({sections.length})</button>
     <nav id={`tutor-sections-${sessionId}`} className="tutor-sections-list" data-open={sectionsOpen || undefined} aria-label="Nodi della chat">
-      <ol>{sections.map((section) => <li key={section.seq}><button type="button" className="ghost small" data-testid="tutor-section-link" disabled={loadingOlder} onClick={() => void showSection(section.seq)}>{nodeTitle(section.nodeId)}</button></li>)}</ol>
+      <ol>{sections.map((section) => <li key={section.seq}><button type="button" className="ghost small" data-testid="tutor-section-link"
+        aria-current={section === sections.at(-1) ? 'step' : undefined} disabled={loadingOlder} onClick={() => void showSection(section.seq)}>{nodeTitle(section.nodeId)}</button></li>)}</ol>
     </nav>
   </div> : null;
   return <section className="tutor-conversation" aria-label="Conversazione di studio">

@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDatabase } from '../packages/db/src/index';
+import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId, type MentatApiError } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -43,6 +44,35 @@ async function waitForSseEvent(response: Response, controller: AbortController, 
     controller.abort();
     await reader.cancel().catch(() => undefined);
   }
+}
+
+/** The account row can be locked as a deactivation does (bounded wait): no request left a transaction open on it. */
+async function expectAccountLockable(email: string): Promise<void> {
+  const database = createDatabase(environment.databaseUrl);
+  const connection = await database.pool.connect();
+  try {
+    await connection.query('BEGIN');
+    await connection.query("SET LOCAL lock_timeout = '5s'");
+    const locked = await connection.query('SELECT id FROM accounts WHERE lower(email) = $1 FOR NO KEY UPDATE', [email]);
+    expect(locked.rowCount).toBe(1);
+  } finally {
+    await connection.query('ROLLBACK').catch(() => undefined);
+    connection.release();
+    await database.pool.end();
+  }
+}
+
+async function liveJobCount(database: DatabaseConnection, receipt: AcceptedReceipt): Promise<number> {
+  if (!receipt.workId) throw new Error('The receipt names no work.');
+  const jobs = await database.pool.query<{ count: string }>(
+    "SELECT count(*) FROM pgboss.job WHERE data->>'workId' = $1 AND state IN ('created', 'retry', 'active')",
+    [receipt.workId],
+  );
+  return Number(jobs.rows[0]?.count);
+}
+
+async function eventTypes(client: MentatClient, projectId: string): Promise<string[]> {
+  return (await client.getProjectEventHistory(projectId, undefined, 100)).events.map(({ type }) => type);
 }
 
 describe('walking skeleton public API and CLI', () => {
@@ -198,6 +228,8 @@ describe('walking skeleton public API and CLI', () => {
     const restartedClient = clientAtCurrentAddress();
     const retried = await restartedClient.createProject(command);
     expect(retried).toEqual(receipt);
+    // Neither the retry nor the rejected reuse below leaves the account locked by a connection returned to the pool.
+    await expectAccountLockable('first@example.test');
     expect(await restartedClient.listProjects()).toHaveLength(1);
     await expect(restartedClient.getProject(receipt.projectId)).resolves.toMatchObject({ topic, goal });
     await expect(restartedClient.createProject({
@@ -208,6 +240,7 @@ describe('walking skeleton public API and CLI', () => {
       code: 'command_id_reused',
       details: { error: 'command_id_reused', message: 'This commandId was already used with a different payload.' },
     } satisfies Partial<MentatApiError>);
+    await expectAccountLockable('first@example.test');
   }, 90_000);
 
   it('replays a fact committed between the snapshot and stream connection', async () => {
@@ -238,6 +271,79 @@ describe('walking skeleton public API and CLI', () => {
     );
     const transcript = await waitForSseEvent(stream, controller, 'project_created');
     expect(transcript).toContain('"topic":"Snapshot to stream"');
+  }, 90_000);
+
+  it('creates the project once the account is reactivated, even though pg-boss keeps the job that found it deactivated', async () => {
+    const client = clientAtCurrentAddress();
+    const command = {
+      commandId: newCommandId(),
+      topic: 'Riattivazione',
+      goal: { expectedKnowledge: 'Che cosa succede a un account riattivato.', expectedCapabilities: 'Riprendere un lavoro sospeso.' },
+    };
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      await environment.killWorkers();
+      let receipt: AcceptedReceipt;
+      try {
+        receipt = await client.createProject(command);
+        expect(await environment.runCli(['deactivate-account', '--email', 'first@example.test'])).toBe('Account deactivated.');
+      } finally {
+        await environment.startWorker();
+      }
+      // The worker took the job, found the account deactivated and left the work to its reactivation; pg-boss keeps that job.
+      await expect.poll(async () => (await database.pool.query<{ state: string }>(
+        "SELECT state FROM pgboss.job WHERE data->>'workId' = $1", [receipt.workId],
+      )).rows.map(({ state }) => state), { timeout: 60_000 }).toEqual(['completed']);
+      expect(await environment.runCli(['reactivate-account', '--email', 'first@example.test'])).toBe('Account reactivated.');
+      await client.login({ identifier: 'first@example.test', password: 'a-long-test-password' });
+      await expect(client.createProject(command)).resolves.toEqual(receipt);
+      await expect.poll(async () => (await client.getProject(receipt.projectId)).status, { timeout: 60_000 }).toBe('ready');
+      expect(await eventTypes(client, receipt.projectId)).toEqual(['project_creation_accepted', 'project_created']);
+      expect(await liveJobCount(database, receipt)).toBe(0);
+    } finally {
+      await database.pool.end();
+    }
+  }, 90_000);
+
+  it('completes after a worker restart a creation left running by a crash or whose job ended without running it', async () => {
+    const client = clientAtCurrentAddress();
+    const interruptedCommand = {
+      commandId: newCommandId(),
+      topic: 'Creazione interrotta',
+      goal: { expectedKnowledge: 'Il recupero dopo un crash.', expectedCapabilities: 'Riprendere la creazione.' },
+    };
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      await environment.killWorkers();
+      let interrupted: AcceptedReceipt;
+      let orphaned: AcceptedReceipt;
+      try {
+        interrupted = await client.createProject(interruptedCommand);
+        orphaned = await client.createProject({
+          commandId: newCommandId(),
+          topic: 'Lavoro senza job',
+          goal: { expectedKnowledge: 'Un lavoro accettato il cui job è finito.', expectedCapabilities: 'Consegnarlo di nuovo.' },
+        });
+        // As a crash leaves them: a worker took the first and died; the job of the second ended (expired) before running it.
+        await database.pool.query("UPDATE work_items SET status = 'running', started_at = accepted_at, attempt_count = 1 WHERE id = $1", [interrupted.workId]);
+        await database.pool.query(
+          "UPDATE pgboss.job SET state = 'failed', completed_on = now() WHERE data->>'workId' = ANY($1::text[])",
+          [[interrupted.workId, orphaned.workId]],
+        );
+        // A retry with the same commandId gives back the receipt and does not deliver a work that still looks running.
+        await expect(client.createProject(interruptedCommand)).resolves.toEqual(interrupted);
+        expect(await liveJobCount(database, interrupted)).toBe(0);
+      } finally {
+        await environment.startWorker();
+      }
+      for (const receipt of [interrupted, orphaned]) {
+        await expect.poll(async () => (await client.getProject(receipt.projectId)).status, { timeout: 60_000 }).toBe('ready');
+        expect(await eventTypes(client, receipt.projectId)).toEqual(['project_creation_accepted', 'project_created']);
+        expect(await liveJobCount(database, receipt)).toBe(0);
+      }
+    } finally {
+      await database.pool.end();
+    }
   }, 90_000);
 
   it('does not issue another bootstrap token after the first account exists', async () => {

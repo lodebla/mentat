@@ -2,6 +2,22 @@
  *  «Progressi» has three views (reading, experience, costs): `esperienza` and `costi` are views of that tab, with their own address. */
 export type WorkspaceTab = 'percorso' | 'ripasso' | 'progressi' | 'esperienza' | 'costi' | 'obiettivi' | 'repository' | 'sessioni';
 
+let requestedHash: string | null = null;
+
+/** Before hydration, even going back to the empty hash is a navigation to preserve. */
+export function rememberWorkspaceHash(): void {
+  requestedHash = window.location.hash;
+}
+
+export function restoreWorkspaceHash(): void {
+  window.removeEventListener('popstate', rememberWorkspaceHash);
+  const hash = requestedHash;
+  requestedHash = null;
+  if (hash !== null && hash !== window.location.hash) {
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${hash}`);
+  }
+}
+
 /** The address of a workspace view: `#project-<id>` for «Roadmap», `#repository-<id>`, `#project-<id>-<tab>` for the others. */
 export function workspaceHash(projectId: string, tab: WorkspaceTab = 'percorso'): string {
   if (tab === 'percorso') return `#project-${projectId}`;

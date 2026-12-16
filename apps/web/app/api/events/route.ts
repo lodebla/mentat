@@ -2,7 +2,7 @@ import { authenticatedSession, currentSessionTokenHash } from '../../../src/lib/
 import { errorResponse } from '../../../src/lib/http';
 import { getRuntime, isWebDraining } from '../../../src/lib/runtime';
 import {
-  accountStreamFraming, drainingStreamResponse, expireProjectDeliveryIndex, liveOwnedProjects, maxStreamProjects, openProjectEventStream,
+  accountStreamFraming, drainingStreamResponse, expireProjectDeliveryIndex, ownedProjectStates, maxStreamProjects, openProjectEventStream,
   parseAccountStreamEventId, projectStreamProtocolVersion, type ProjectCursor,
 } from '../../../src/lib/project-stream';
 
@@ -11,8 +11,8 @@ export const dynamic = 'force-dynamic';
 
 /**
  * One stream for every project a page follows (`?project=<projectId>:<after>` per project): HTTP/1.1 gives a page six
- * connections per origin, so one stream per project starved the page's other requests. Projects the account does not
- * own, or has archived, are left out without saying so, as the per-project route answers them 404.
+ * connections per origin, so one stream per project starved the page's other requests. Only owned projects are named.
+ * A tab that held a cursor when its project was archived needs a resync to drop the stale view.
  */
 export async function GET(request: Request): Promise<Response> {
   const runtimeState = await getRuntime();
@@ -47,8 +47,13 @@ export async function GET(request: Request): Promise<Response> {
   }
   if (isWebDraining()) return drainingStreamResponse();
 
-  const owned = await liveOwnedProjects(runtimeState, session.accountId, [...requested.keys()]);
-  const projects: ProjectCursor[] = [...requested].filter(([projectId]) => owned.has(projectId)).map(([projectId, after]) => ({ projectId, after }));
+  const owned = await ownedProjectStates(runtimeState, session.accountId, [...requested.keys()]);
+  const projects: ProjectCursor[] = [];
+  for (const [projectId, after] of requested) {
+    const state = owned.get(projectId);
+    if (state === 'active') projects.push({ projectId, after });
+    else if (state === 'archived' && after > 0) projects.push({ projectId, after, archived: true });
+  }
   await expireProjectDeliveryIndex(runtimeState);
   return openProjectEventStream({
     request,
