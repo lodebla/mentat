@@ -158,6 +158,8 @@ Nella proposta da approvare, la durata stimata mostra il tempo totale e quello d
 
 La roadmap salvata è il **grafo pedagogico completo**. Prerequisiti, raccomandazioni, disponibilità, pretest e contesto del Tutor usano sempre questo grafo, mai l'elenco degli archi effettivamente disegnati nell'interfaccia.
 
+La pagina Roadmap mantiene visibile la mappa mentre scorrono gli argomenti. Scegliere un nodo porta alla riga corrispondente e ne espande il dettaglio. Si apre un solo argomento alla volta. Il passaggio del puntatore o il focus sulla riga centra il nodo senza cambiare lo zoom o aprirne il dettaglio. Il passaggio sul nodo evidenzia la riga.
+
 La vista può applicare una **riduzione transitiva solo grafica**: se esistono A → B, B → C e A → C, può nascondere il collegamento diretto A → C per rendere la mappa più leggibile. Questo non rimuove la dipendenza pedagogica di C da A, non modifica dati o contratti API, non genera una patch e non incrementa `Roadmap.version`. Il dettaglio di un nodo mostra tutti i suoi prerequisiti effettivi, compresi quelli con arco nascosto; per rimuovere una dipendenza serve una patch esplicita confermata dal learner.
 
 Esempio: B è `learned` tramite test-out, mentre A non è mai stato affrontato. Se C richiede esplicitamente sia A sia B, C resta non raccomandato anche quando la vista nasconde A → C. Il learner può aprirlo con riserva su richiesta (§4.4), ma semplificare il disegno non concede tale accesso e non attribuisce conoscenze implicite su A.
