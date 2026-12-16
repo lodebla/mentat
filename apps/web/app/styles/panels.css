@@ -148,6 +148,9 @@ a.kpi:focus-visible, .kpi-chip:focus-visible { outline: 2px solid var(--accent);
 .comparison > h4 { margin-top: 0; }
 .comparison-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 0.75rem 1rem; align-items: start; margin-bottom: 0.75rem; }
 .comparison-period { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.6rem; justify-items: stretch; background: var(--surface-2); }
+.comparison-period label > span { white-space: nowrap; }
+/* These groups space their children with gap, including the second item. */
+.reading .reading-presentation > label, .reading .comparison-form > fieldset, .reading .comparison-period > .field { margin-top: 0; }
 .comparison-period input { width: 100%; font-variant-numeric: tabular-nums; }
 .comparison-form > .actions { grid-column: 1 / -1; margin-top: 0; }
 .comparison-result { margin-top: 0.75rem; }

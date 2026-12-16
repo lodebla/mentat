@@ -75,7 +75,7 @@ export function ProgressComparisonPanel({ projectId, topic }: { projectId: strin
 
   const input = (field: Field, label: string) => (
     <div className="field" key={field}>
-      <label htmlFor={`progress-comparison-${field}-${projectId}`}>{label} (AAAA-MM-GG)</label>
+      <label htmlFor={`progress-comparison-${field}-${projectId}`}>{label} <span>(AAAA-MM-GG)</span></label>
       <input id={`progress-comparison-${field}-${projectId}`} data-testid={`progress-comparison-${field}-${projectId}`} type="text" inputMode="numeric"
         autoComplete="off" size={10} maxLength={10} placeholder="AAAA-MM-GG" value={values[field]}
         onChange={(event) => { const value = event.target.value; setValues((current) => ({ ...current, [field]: value })); }} />
