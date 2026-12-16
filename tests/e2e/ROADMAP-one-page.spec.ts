@@ -1,8 +1,9 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
+import { tabTo } from '../../packages/testing/src/browser';
 
-test('project navigation keeps the workspace and skips the loading skeleton', async ({ page }) => {
+test('project navigation keeps the workspace, skips the skeleton and synchronizes the map and list', async ({ page }) => {
   let performanceId = '';
   const concepts = [
     { id: 'a', title: 'Alfa', estimatedMinutes: 30, prerequisiteIds: [] },
@@ -69,9 +70,11 @@ test('project navigation keeps the workspace and skips the loading skeleton', as
     });
     for (const path of ['/account', '/telemetry']) {
       await page.goto(path);
+      const shell = await page.getByRole('navigation', { name: 'Navigazione principale' }).elementHandle();
       await page.getByTestId(`nav-project-${id}`).click();
       const back = page.getByTestId(`study-back-${id}`);
       await expect(back).toBeVisible();
+      expect(await shell.evaluate((element) => element.isConnected)).toBe(true);
       const workspace = await page.getByTestId(`project-workspace-${id}`).elementHandle();
       await back.click();
       const list = page.getByRole('list', { name: 'Nodi della roadmap' });
@@ -81,6 +84,64 @@ test('project navigation keeps the workspace and skips the loading skeleton', as
       await expect(list).toBeVisible();
       expect(await workspace.evaluate((element) => element.isConnected)).toBe(true);
       expect.soft(await page.evaluate(() => document.documentElement.dataset.sawLoading), path).toBeUndefined();
+    }
+    const row = (key: string) => page.getByTestId(`roadmap-node-detail-${id}-${key}`);
+    const node = (key: string) => page.getByTestId(`roadmap-map-node-${key}`);
+    const area = page.getByTestId('roadmap-map-viewport');
+    const centered = async (key: string) => {
+      await expect.poll(async () => {
+        const box = (await node(key).boundingBox())!;
+        const frame = (await area.boundingBox())!;
+        return Math.hypot(box.x + box.width / 2 - frame.x - frame.width / 2, box.y + box.height / 2 - frame.y - frame.height / 2);
+      }).toBeLessThan(2);
+    };
+    const original = await row('a').elementHandle();
+    await page.getByTestId(`roadmap-open-conversation-${id}`).click();
+    await page.getByTestId(`study-back-${id}`).click();
+    await expect(row('a')).toBeVisible();
+    expect(await original.evaluate((element) => element.isConnected)).toBe(true);
+    await page.getByTestId('roadmap-zoom-in').click();
+    const scale = await page.getByLabel('Scala della mappa').textContent();
+    await tabTo(page, row('b'));
+    await centered('b');
+    await row('d').hover();
+    await expect(row('b')).toBeFocused();
+    await centered('d');
+    await expect(row('d')).toHaveAttribute('aria-expanded', 'false');
+    await node('d').hover();
+    await expect(row('d')).toHaveAttribute('data-highlight', 'true');
+    await node('d').click();
+    await expect(row('d')).toHaveAttribute('aria-expanded', 'true');
+    await expect(row('d')).toBeInViewport({ ratio: 1 });
+    await expect.poll(async () => (await row('d').boundingBox())!.y - (await area.boundingBox())!.y - (await area.boundingBox())!.height).toBeGreaterThanOrEqual(0);
+    await row('a').click();
+    await centered('a');
+    await expect(row('d')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByLabel('Scala della mappa')).toHaveText(scale!);
+    await page.getByTestId(`roadmap-open-conversation-${id}`).click();
+    const mini = page.getByRole('region', { name: 'Mappa ridotta' });
+    if (!await mini.isVisible()) await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
+    await page.getByTestId('roadmap-mini-node-c').click();
+    await expect(row('c')).toHaveAttribute('aria-expanded', 'true');
+    await centered('c');
+    await page.goto(`/#project-${id}:mappa`);
+    await expect(area).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Nodi della roadmap' })).toBeVisible();
+    await expect(row('c')).toHaveAttribute('aria-expanded', 'false');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`/#project-${id}:nodo/b`);
+    await page.reload();
+    await expect(row('b')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('region', { name: 'Dettaglio del nodo Beta' })).toBeVisible();
+    for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(size);
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+        await row('b').evaluate((element) => element.scrollIntoView({ block: 'start' }));
+        await centered('b');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
+        await page.screenshot({ path: test.info().outputPath(`roadmap-${size.width}-${colorScheme}.png`) });
+      }
     }
   } finally {
     provider.close();
