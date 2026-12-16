@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openTab } from '../../packages/testing/src/browser';
 
 test('reselecting the active node keeps its session even beside an older suspended one', async ({ page }) => {
@@ -71,7 +71,7 @@ test('reselecting the active node keeps its session even beside an older suspend
     });
     const detail = page.getByRole('dialog', { name: 'Vista della roadmap' });
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-    await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect.poll(async () => (await version()).version).toBe(1);
     const first = await version();
     // R13: the first «Studia questo nodo» opens the study view at once.
@@ -83,7 +83,7 @@ test('reselecting the active node keeps its session even beside an older suspend
     await openTab(page, 'Roadmap');
     // Choosing the node already being studied opens its study view without a second activation.
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-    await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(detail.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
     expect(await version()).toEqual(first);
     await detail.getByRole('button', { name: 'Roadmap', exact: true }).click();
@@ -99,7 +99,7 @@ test('reselecting the active node keeps its session even beside an older suspend
     await detail.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await openTab(page, 'Roadmap');
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-    await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(detail.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
     expect(await version()).toEqual(second);
   } finally {

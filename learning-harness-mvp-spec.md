@@ -158,6 +158,8 @@ Nella proposta da approvare, la durata stimata mostra il tempo totale e quello d
 
 La roadmap salvata è il **grafo pedagogico completo**. Prerequisiti, raccomandazioni, disponibilità, pretest e contesto del Tutor usano sempre questo grafo, mai l'elenco degli archi effettivamente disegnati nell'interfaccia.
 
+La pagina Roadmap mantiene visibile la mappa mentre scorrono gli argomenti. Scegliere un nodo porta alla riga corrispondente e ne espande il dettaglio. Si apre un solo argomento alla volta. Il passaggio del puntatore o il focus sulla riga centra il nodo senza cambiare lo zoom o aprirne il dettaglio. Il passaggio sul nodo evidenzia la riga.
+
 La vista può applicare una **riduzione transitiva solo grafica**: se esistono A → B, B → C e A → C, può nascondere il collegamento diretto A → C per rendere la mappa più leggibile. Questo non rimuove la dipendenza pedagogica di C da A, non modifica dati o contratti API, non genera una patch e non incrementa `Roadmap.version`. Il dettaglio di un nodo mostra tutti i suoi prerequisiti effettivi, compresi quelli con arco nascosto; per rimuovere una dipendenza serve una patch esplicita confermata dal learner.
 
 Esempio: B è `learned` tramite test-out, mentre A non è mai stato affrontato. Se C richiede esplicitamente sia A sia B, C resta non raccomandato anche quando la vista nasconde A → C. Il learner può aprirlo con riserva su richiesta (§4.4), ma semplificare il disegno non concede tale accesso e non attribuisce conoscenze implicite su A.
@@ -1209,6 +1211,8 @@ Per l'MVP il Tutor può scegliere una sola tra cinque azioni:
 ### `ask`
 
 Domanda pedagogica non valutata e non bloccante: il learner può rispondere, chiedere aiuto o lasciarla cadere. Prima di aiutare, il Tutor lo incoraggia a provare da solo (§10). Non produce evidenze. Un'`ask` a scelta mostra le opzioni come pulsanti, con la scrittura libera sempre possibile. Il primo messaggio del learner dopo un'`ask` si collega come risposta, anche se chiede aiuto. Un'`ask` è **aperta** se non riceve alcun messaggio prima di un cambio di focus, "Prossimo nodo" o "Termina sessione", oppure se un'altra azione del Tutor la supera. Resta nello storico con l'etichetta discreta "domanda aperta" e "Rispondi", che la cita nella barra di scrittura, ed entra nel contesto di ripresa; senza promemoria né contatori.
+
+Le opzioni e la risposta selezionata mostrano la stessa formattazione Markdown in linea, compreso il codice.
 
 Esempi:
 

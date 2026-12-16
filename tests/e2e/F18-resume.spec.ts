@@ -1,6 +1,7 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { proposalSettled } from '../../packages/testing/src/browser';
 import { busyAnswer, resumeAsStartedBeforeT24 } from './support/pre-t24-verification';
 

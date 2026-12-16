@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 // V06: without an email or push service the instance still lets the learner study. «Account» offers the reminder off, with no channel to
 // choose and the reason in words; «Amministrazione» shows in Diagnostica why reminders are off. Server state first, then the page.

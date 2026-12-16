@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openTab } from '../../packages/testing/src/browser';
 
 test('private repository connection shows provider disclosure and a dedicated token field', async ({ page }) => {

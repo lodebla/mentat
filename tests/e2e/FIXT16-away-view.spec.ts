@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openProject } from '../../packages/testing/src/browser';
 

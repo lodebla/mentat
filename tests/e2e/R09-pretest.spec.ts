@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { expect, test, type Locator } from '@playwright/test';
+import type { Locator } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject } from '../../packages/testing/src/browser';
 import { PROBE_RIGHT_ANSWER, probeDraft, probeVerdict } from '../../packages/testing/src/exercises';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
@@ -161,7 +162,7 @@ test('in the pretest «Spiegami di nuovo questo» appears before a third trial, 
 test('a node test-out gives real trials without a learning session, and offers «Spiegami di nuovo questo» before the third', async ({ page }) => {
   const sessionsBefore = (await client.getProject(projectId)).focus.sessions.length;
   await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: /^Sottoquery:/ }).click();
-  const testOut = page.getByRole('dialog').getByRole('region', { name: 'Test-out del nodo' });
+  const testOut = page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('region', { name: 'Test-out del nodo' });
   for (let attempt = 0; attempt < 3; attempt++) {
     await testOut.getByRole('button', { name: 'Test-out del nodo' }).click();
     if (attempt === 2) {
@@ -230,7 +231,7 @@ test('a passed probe opens the dependent node «con riserva» from the pretest, 
   expect(learning.projections.targets.find(({ targetId }) => targetId === 't1')?.progress).not.toBe('learned');
   // The learner opens «Sottoquery» the normal way: the access recorded for it rests on the pretest, in relaxed mode.
   await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: 'Sottoquery: con riserva' }).click();
-  await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Studia questo nodo' }).click();
+  await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
   await expect.poll(async () => (await client.getProject(passedId)).focus.access.filter(({ conceptId }) => conceptId === 'subqueries')
     .map(({ mode, reasons }) => ({ mode, reasons: reasons.map(({ prerequisiteId, reason }) => ({ prerequisiteId, reason })) })), { timeout: 30_000 })
     .toEqual([{ mode: 'relaxed', reasons: [{ prerequisiteId: 'joins', reason: 'pretest' }] }]);

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 // TZ: at first access the browser's time zone becomes the account's without asking; the learner sees it in the profile and changes it
 // there, the reminders show the same one, and today's plan stays as it is (fixed server clock: 2026-01-02T03:04:05Z). Server state

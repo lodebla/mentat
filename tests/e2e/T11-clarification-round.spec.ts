@@ -2,7 +2,7 @@
 // refused and never appears), repeats, and the free message bar stays off before, during and after the rounds.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { reloadConversation } from '../../packages/testing/src/browser';
 import { seedStudyPass } from '../../packages/testing/src/exercises';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';

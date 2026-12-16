@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openTab, reloadConversation } from '../../packages/testing/src/browser';
 
@@ -90,7 +90,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
     const leave = page.getByRole('dialog', { name: 'Hai un esercizio senza risposta' });
     const askToChange = async () => {
       await page.getByRole('button', { name: 'Subquery: disponibile' }).click();
-      await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Studia questo nodo' }).click();
+      await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     };
 
     // Opening the window records nothing; «Torna all’esercizio» holds the focus and Esc leads to it.
@@ -107,6 +107,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
     await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
 
     // The explicit choice: only «Non lo so» is recorded, and the chat moves to the new node (ONECHAT).
+    await page.getByRole('button', { name: 'Subquery: disponibile' }).click();
     await askToChange();
     await expect(leave).toBeVisible();
     await leave.getByRole('button', { name: 'Rispondo “Non lo so” e cambio nodo' }).click();
@@ -164,7 +165,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
     await page.unroute('**/commands/activate_session');
 
     // Start from Join regardless of the preceding assertion. Simulate a dropped HTTP response, then
-    // commit precisely that request through the API so the dialog receives the matching SSE after the catch.
+    // commit precisely that request through the API so the detail receives the matching SSE after the catch.
     const live = (await client.getProject(projectId)).focus;
     if ((await state()).active[0] !== 'joins') {
       await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: live.activationVersion, nodeId: 'joins' });
@@ -177,10 +178,10 @@ test('a node change meets an unanswered exercise: the window opens without recor
     });
     await openTab(page, 'Roadmap');
     await askToChange();
-    await expect(screen.getByRole('status').filter({ hasText: 'Il cambio non è stato confermato.' })).toBeVisible();
+    await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('status').filter({ hasText: 'Il cambio non è stato confermato.' })).toBeVisible();
     await client.activateSession(projectId, await delayed.promise);
     await expect(page.getByText('Ora stai studiando «Subquery».').first()).toBeVisible();
-    await expect(screen.getByRole('status').filter({ hasText: 'Il cambio non è stato confermato.' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('status').filter({ hasText: 'Il cambio non è stato confermato.' })).toHaveCount(0);
   } finally {
     
     provider.closeAllConnections();

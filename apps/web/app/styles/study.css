@@ -22,7 +22,7 @@
 .roadmap-entry { display: grid; gap: 1rem; }
 .roadmap-entry-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .roadmap-entry-bar > button { min-height: 44px; }
-.roadmap-node-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--r-card); overflow: hidden; }
+.roadmap-node-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--r-card); overflow: clip; }
 .roadmap-node-list > li { margin: 0; border-bottom: 1px solid var(--border); }
 .roadmap-node-list > li:last-child { border-bottom: 0; }
 .roadmap-node-row { display: flex; align-items: center; gap: 0.75rem; width: 100%; min-height: 52px; padding: 0.6rem 0.9rem; margin: 0; justify-content: flex-start; text-align: left; border: 0; border-radius: 0; background: transparent; box-shadow: none; font-weight: 400; }
@@ -41,7 +41,7 @@
 .roadmap-archived-targets ul { list-style: none; padding: 0; margin: 0.25rem 0; }
 
 /* ---------- Full-screen dialog: study, map, detail, choice ---------- */
-/* The views of a project over its page (the conversation, the map, a node): a sheet over the work area, with the menu still beside it.
+/* The views over a project (study, session closure, resumed evaluations): a sheet over the work area, with the menu still beside it.
    It is not a modal: what it covers is taken out of sight and out of reach here, and the page under it does not scroll. */
 .roadmap-screen { --sheet-pad: clamp(1rem, 3vw, 2.5rem); position: fixed; inset: var(--gutter) var(--gutter) var(--gutter) var(--sidebar); z-index: 30; width: auto; height: auto; max-width: none; max-height: none; margin: 0; border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--shadow-raised); overflow: auto; background: var(--surface); padding: 0 var(--sheet-pad) 2rem; }
 main:has(.roadmap-screen[open]) { visibility: hidden; }
@@ -55,7 +55,6 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 .roadmap-screen :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* A page spans the sheet: its bar runs edge to edge, its content sits in a centred column (narrower for the node detail). */
 .roadmap-screen-page { --page-width: 72rem; padding-bottom: 2rem; }
-.roadmap-detail-page { --page-width: 52rem; }
 .roadmap-screen-page > :not(.roadmap-screen-bar) { max-width: var(--page-width); margin-inline: max(0px, calc((100% - var(--page-width)) / 2)); }
 .roadmap-screen-bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding-block: 0.75rem; margin: 0 calc(-1 * var(--sheet-pad)) 1.5rem; padding-inline: max(var(--sheet-pad), calc((100% + 2 * var(--sheet-pad) - var(--page-width)) / 2)); border-bottom: 1px solid var(--border); background: var(--surface); }
 .roadmap-screen-bar h2 { margin: 0; font-size: 1.05rem; }
@@ -280,11 +279,12 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 .node-progress progress::-moz-progress-bar { background: var(--success); }
 .node-tags { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 
-/* Map page: map plus legend */
-.roadmap-map-layout { display: grid; grid-template-columns: minmax(0, 1fr) 15rem; gap: 1.5rem; align-items: start; }
-.roadmap-legend { position: sticky; top: 4.5rem; padding: 0.9rem 1rem; border: 1px solid var(--border); border-radius: var(--r-card); font-size: 0.86rem; }
+@media (min-width: 701px) { .roadmap-hidden-toggle .toggle-short { display: none; } }
+
+/* Map legend */
+.roadmap-legend { padding: 0.9rem 1rem; border: 1px solid var(--border); border-radius: var(--r-card); font-size: 0.86rem; }
 .roadmap-legend h3 { margin: 0 0 0.6rem; font-size: 0.88rem; }
-.roadmap-legend-list { list-style: none; margin: 0 0 0.5rem; padding: 0; display: grid; gap: 0.45rem; }
+.roadmap-legend-list { list-style: none; margin: 0 0 0.5rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
 .roadmap-legend-list > li { margin: 0; display: flex; align-items: center; gap: 0.5rem; color: var(--fg); }
 .roadmap-legend-edge { flex: none; color: var(--border-strong); }
 .roadmap-legend .disclosure-body p { font-size: 0.84rem; color: var(--muted); }
@@ -404,13 +404,18 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 .tutor-reply-to { display: flex; align-items: center; gap: 0.5rem; margin: 0; padding: 0.35rem 0.4rem 0.35rem 0.7rem; border-radius: var(--r-inner); background: var(--warning-soft); font-size: 0.84rem; }
 .tutor-reply-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tutor-composer-box { display: grid; gap: 0.4rem; width: 100%; padding: 0.4rem 0.4rem 0.4rem 0.5rem; border: 1px solid var(--border-strong); border-radius: var(--r-card); background: var(--input, var(--surface)); box-shadow: var(--shadow-raised); transition: border-color 140ms ease-out, box-shadow 140ms ease-out; }
-.tutor-composer-row { display: flex; align-items: flex-end; gap: 0.4rem; min-width: 0; }
+.tutor-composer-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.4rem; min-width: 0; }
 .tutor-composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-/* Two lines at rest; grows with the text (field-sizing) up to about eight lines, then scrolls. */
-.tutor-composer-box textarea { flex: 1; min-width: 0; min-height: calc(2lh + 0.9rem); max-height: calc(8lh + 0.9rem); padding: 0.45rem 0; border: 0; background: transparent; box-shadow: none; resize: none; field-sizing: content; }
+/* One line at rest; grows with the text (field-sizing) up to about eight lines, then scrolls. */
+.tutor-composer-box textarea { flex: 1 1 11rem; min-width: 0; min-height: 40px; max-height: calc(7lh + 40px); padding: max(0px, 20px - 0.5lh) 0; border: 0; background: transparent; box-shadow: none; resize: none; field-sizing: content; }
 .tutor-composer-box textarea:focus, .tutor-composer-box textarea:focus-visible { outline: none; box-shadow: none; }
 .tutor-composer-actions { display: flex; align-items: center; gap: 0.35rem; }
 .tutor-composer-actions > button { min-height: 40px; }
+/* Give the input its own line when the controls would crowd the draft. */
+@media (max-width: 36rem) {
+  .tutor-composer-box textarea { order: -2; flex: 1 0 100%; }
+  .tutor-composer-actions { margin-inline-start: auto; flex-wrap: wrap; }
+}
 .tutor-composer-meta { display: flex; align-items: baseline; gap: 1rem; min-width: 0; }
 .tutor-composer-hint { flex: 1; min-width: 0; max-width: none; margin: 0; font-size: 0.74rem; color: var(--muted); text-align: end; }
 .tutor-composer-count { font-size: 0.76rem; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -533,7 +538,7 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 .exercise-contested { color: var(--fg); font-size: 0.88rem; }
 .exercise-contest { justify-self: start; color: var(--muted); }
 .exercise-contest-form { display: grid; gap: 0.5rem; }
-.exercise-contest-form label { display: grid; gap: 0.35rem; }
+.exercise-contest-form label { justify-self: stretch; display: grid; gap: 0.35rem; }
 .exercise-error { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.7rem 0.9rem; border-radius: var(--r-inner); background: var(--danger-soft); color: var(--fg-strong); }
 .exercise-error > .icon { color: var(--danger); }
 .exercise-error > p { flex: 1 1 14rem; margin: 0; }
@@ -658,10 +663,6 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
   .session-sections > button { padding-inline: 0.35rem; }
   .session-sections > button .icon { display: none; }
 }
-@media (max-width: 960px) {
-  .roadmap-map-layout { grid-template-columns: minmax(0, 1fr); }
-  .roadmap-legend { position: static; }
-}
 @media (max-width: 700px) {
   .roadmap-study { display: block; }
   .roadmap-mini { display: none; }
@@ -700,7 +701,6 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
   .exercise-pair { grid-template-columns: minmax(0, 1fr); }
   .exercise-submit-bar > button.large { flex: 1 1 auto; }
   .exercise-unclear { margin-inline-start: 0; }
-  .roadmap-node-row-badges { display: none; }
   .tutor-entry[data-author="learner"] { max-width: 92%; }
   .tutor-composer-hint { white-space: normal; text-align: start; }
 }
@@ -714,9 +714,45 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
    study screens and the theme icons get a finger-sized target. */
 @media (pointer: coarse) {
   .tutor-composer-hint, .exercise-hint { display: none; }
-  :is(.roadmap-zoom, .study-check-action, .open-question) > button, .theme-switch > .icon-button { min-height: 44px; min-width: 44px; }
+  :is(.roadmap-zoom, .study-check-action, .open-question) > button, .theme-switch > .icon-button,
+  .icon-button.nav-close, .tutor-composer-row :is(.tutor-attach-button, .tutor-exercise-button, .tutor-composer-actions > button) { min-height: 44px; min-width: 44px; }
 }
 /* No hover on a touch screen: «Riformula» shows under every answer, instead of an empty row that reacts to a tap. */
 @media (hover: none) {
   .tutor-rephrase { opacity: 1; }
+}
+
+/* The map and project tabs stay above the scrolling list. Reserve both for keyboard and link navigation. */
+.roadmap-entry { --tabs-bottom: 39px; --map-height: min(41dvh, 28rem); grid-template-columns: minmax(0, 1fr); }
+.roadmap-entry .roadmap-graph {
+  position: sticky; top: var(--tabs-bottom); z-index: 3; grid-template-rows: auto minmax(0, 1fr);
+  background: var(--surface); height: var(--map-height); padding-block: 0.4rem;
+}
+.roadmap-entry .roadmap-viewport { height: 100%; min-width: 0; scrollbar-width: thin; }
+.roadmap-node-list :is(button, a, input, textarea, select), .roadmap-entry-bar button {
+  scroll-margin-top: calc(var(--tabs-bottom) + var(--map-height) + 0.75rem);
+}
+.roadmap-node-row[aria-expanded="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.roadmap-node-row[aria-expanded="true"] > .icon { transform: rotate(90deg); }
+.roadmap-node-row[data-highlight][aria-expanded="false"] { background: var(--hover); box-shadow: inset 3px 0 var(--accent); }
+.roadmap-node[data-highlight] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.roadmap-node-list .node-detail { padding: clamp(0.8rem, 2vw, 1.5rem); grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 1100px) {
+  .roadmap-entry .roadmap-graph-hint { display: none; }
+}
+@media (max-width: 860px) {
+  .roadmap-entry { --tabs-bottom: 87px; --map-height: 37dvh; gap: 0.6rem; }
+  .roadmap-entry .roadmap-node-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.35rem 0.65rem; }
+  .roadmap-entry .roadmap-node-row-badges { display: flex; grid-column: 2; justify-content: start; }
+  .roadmap-node-row > .icon { grid-column: 3; grid-row: 1; }
+  .roadmap-entry .roadmap-graph-bar { gap: 0.25rem; }
+  .roadmap-entry .roadmap-zoom { margin-left: auto; }
+}
+@media (max-width: 700px) {
+  /* Project tabs move to the bottom, leaving just the title bar above the map. */
+  .roadmap-entry { --tabs-bottom: 48px; }
+  .roadmap-hidden-toggle .toggle-long { display: none; }
+  .roadmap-hidden-toggle { gap: 0.35rem; font-size: 0.8rem; }
+  .roadmap-zoom-value { min-width: 2.75rem; }
+  .node-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

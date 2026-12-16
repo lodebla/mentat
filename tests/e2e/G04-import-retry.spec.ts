@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openTab } from '../../packages/testing/src/browser';
 
 test('a failed repository import offers a retry without creating a source', async ({ page }) => {

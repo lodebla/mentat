@@ -7,7 +7,7 @@
 // the target's exercise in the open panel without a reload; on a phone the composer button keeps the send button in its row.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { reloadConversation } from '../../packages/testing/src/browser';
 import { tutorRequestContext } from '../../packages/testing/src/tutor-requests';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';

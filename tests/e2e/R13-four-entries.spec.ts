@@ -2,7 +2,8 @@
 // shared node change. Each step first waits for the server fact (snapshot), then checks the node the views show.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { administeredExerciseId, probeDraft, probeVerdict } from '../../packages/testing/src/exercises';
@@ -150,8 +151,8 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   const screen = screenOf(page);
   // «Finestre» waits for «Query»: the detail offers only «Prosegui comunque», which opens it without touching the prerequisite.
   await nodeList(page).getByRole('button', { name: 'Finestre: più avanti' }).click();
-  await expect(screen.getByRole('button', { name: 'Studia questo nodo' })).toHaveCount(0);
-  await screen.getByRole('button', { name: 'Prosegui comunque' }).click();
+  await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' })).toHaveCount(0);
+  await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Prosegui comunque' }).click();
   await expect.poll(activeNode).toBe('windows');
   const opened = await snapshot();
   expect(opened.focus.access.find((grant) => grant.conceptId === 'windows')).toMatchObject({ mode: 'relaxed', reasons: [expect.objectContaining({ prerequisiteId: 'query', reason: 'learner_request', learnedTargetCount: 0 })] });
@@ -166,8 +167,8 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   await openTab(page, 'Roadmap');
 
   await nodeList(page).getByRole('button', { name: `${titles[other]}: disponibile` }).click();
-  await expect(screen.getByRole('button', { name: 'Prosegui comunque' })).toHaveCount(0);
-  await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
+  await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Prosegui comunque' })).toHaveCount(0);
+  await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
   await expect.poll(activeNode).toBe(other);
   sessions[other] = (await snapshot()).focus.activeSessionId!;
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[other]}`);
@@ -176,7 +177,7 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
 
   // ONECHAT: the chat in course moves back to the proposed node; no other chat is made, and its study view opens at once.
   await nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile` }).click();
-  await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
+  await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
   await expect.poll(activeNode).toBe(start);
   const resumed = await snapshot();
   expect(resumed.focus.activeSessionId).toBe(sessions[start]);
@@ -228,7 +229,7 @@ test('dopo il ricaricamento lo snapshot mostra lo stesso nodo attivo e il segno 
   await openTab(page, 'Roadmap');
   await expect(nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` })).toBeVisible();
   await nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` }).click();
-  await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
+  await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
   await expect.poll(async () => (await snapshot()).focus.activeSessionId).toBe(sessions[start]);
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[start]}`);
   await screen.getByRole('button', { name: 'Roadmap', exact: true }).click();
@@ -243,7 +244,7 @@ test('dopo «Torna all’esercizio» la richiesta di aprire lo studio cade: un c
   const version = (await snapshot()).focus.activationVersion;
 
   await nodeList(page).getByRole('button', { name: `${titles[other]}: disponibile` }).click();
-  await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
+  await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
   const leaving = page.getByRole('dialog', { name: 'Hai un esercizio senza risposta' });
   await leaving.getByRole('button', { name: 'Torna all’esercizio' }).click();
   await expect(leaving).toHaveCount(0);

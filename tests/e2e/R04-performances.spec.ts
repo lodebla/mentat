@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 test('the learner reviews, changes and recovers target performances', async ({ page }) => {
   const provider = createServer((_request, response) => {

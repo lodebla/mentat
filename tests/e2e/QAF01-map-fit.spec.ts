@@ -1,7 +1,8 @@
 // QA F-01: on a desktop window «Adatta» left the first node of a four-level roadmap partly above the edge of the map.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test, type Locator } from '@playwright/test';
+import type { Locator } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 test('«Adatta» brings every node of the roadmap whole inside the map area', async ({ page }) => {
   let performanceId = '';
@@ -80,11 +81,15 @@ test('«Adatta» brings every node of the roadmap whole inside the map area', as
 
     // As in the report: a node low in the chain selected and left, then «Adatta»; and again after zooming in.
     await map.getByTestId('roadmap-map-node-d').click();
-    await expect(page.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
-    await page.getByRole('button', { name: 'Indietro', exact: true }).click();
+    await expect(page.getByRole('region', { name: /^Dettaglio del nodo / })).toBeVisible();
     await expect(area).toBeVisible();
     await fit.click();
     await expect(fit).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(outside).toEqual([]);
+    // A drag after fitting changes the visible part without changing the zoom.
+    await area.evaluate((element) => element.scrollBy(0, 100));
+    expect((await outside()).length).toBeGreaterThan(0);
+    await fit.click();
     await expect.poll(outside).toEqual([]);
     await map.getByTestId('roadmap-zoom-in').click();
     await expect(fit).toHaveAttribute('aria-pressed', 'false');

@@ -108,21 +108,24 @@ const clampZoom = (value: number) => Math.min(1.6, Math.max(0.4, Math.round(valu
 /** Below this scale the node titles are too small to read: the map opens no smaller than this; «Adatta» and the learner's own zoom may go further out. */
 const READABLE_ZOOM = 0.7;
 
-export function Graph({ proposal, selected, onSelect, states, compact, changes, outcomes }: { proposal: Proposal; selected: string; onSelect: (id: string) => void; states: Record<string, NodeState>; compact?: boolean; changes?: Record<string, string>; outcomes?: Record<string, number> }) {
+export function Graph({ proposal, selected, onSelect, highlight, onHighlight, center, states, compact, changes, outcomes }: { proposal: Proposal; selected: string; highlight?: string; onHighlight?: (id?: string) => void; center?: { id: string }; onSelect: (id: string) => void; states: Record<string, NodeState>; compact?: boolean; changes?: Record<string, string>; outcomes?: Record<string, number> }) {
   const graph = useMemo(() => layoutRoadmapMap(proposal.concepts), [proposal]);
   const [showHidden, setShowHidden] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const width = Math.max(300, ...graph.nodes.map((node) => node.row * 230 + 220));
-  const height = Math.max(220, ...graph.nodes.map((node) => node.level * 240 + 220));
+  const levelHeight = compact ? 240 : 188;
+  const height = Math.max(220, ...graph.nodes.map((node) => node.level * levelHeight + 220));
   // The full map opens at the scale that fits the graph in its area, never above 1 and never below the scale at which the titles
   // still read (a taller or wider graph is then panned, centred on the selected node). «Adatta» fits the whole graph, down to the
   // smallest zoom; the learner's own zoom replaces both.
   // The reduced map beside the conversation keeps its size and stays centred on the node in study.
-  const [fit, setFit] = useState({ opening: 1, whole: 1 });
-  const [zoom, setZoom] = useState<number | 'fit' | null>(null);
-  const scale = compact ? 1 : zoom === 'fit' ? fit.whole : zoom ?? fit.opening;
-  const fitted = zoom === 'fit' || (zoom === null && fit.opening === fit.whole);
+  const [fit, setFit] = useState({ opening: 1, whole: 1, x: 0, y: 0 });
+  // Fit is a pan as well as a zoom. A fresh request recentres the canvas even after a manual drag at the same scale.
+  const [zoom, setZoom] = useState<number | { fitAt: typeof center }>();
+  const fitAll = () => setZoom({ fitAt: center });
+  const scale = compact ? 1 : typeof zoom === 'object' ? fit.whole : zoom ?? fit.opening;
+  const fitted = typeof zoom === 'object' ? zoom.fitAt === center : zoom === undefined && !center && fit.opening === fit.whole;
   const scaleNow = useRef(scale);
   scaleNow.current = scale;
   useLayoutEffect(() => {
@@ -132,9 +135,12 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
       if (element.clientWidth <= 0 || element.clientHeight <= 0) return;
       const ratio = Math.min(1, element.clientWidth / width, element.clientHeight / height);
       // Rounded down: a scale rounded up would leave the graph a few pixels larger than its area.
-      const whole = Math.max(0.4, Math.floor(ratio * 100) / 100);
+      const whole = Math.floor(ratio * 1000) / 1000 || ratio;
       const opening = Math.max(READABLE_ZOOM, whole);
-      setFit((current) => current.whole === whole && current.opening === opening ? current : { opening, whole });
+      // Half a viewport of space around the canvas lets even the outermost card reach the centre.
+      const x = element.clientWidth / 2;
+      const y = element.clientHeight / 2;
+      setFit((current) => current.whole === whole && current.x === x && current.y === y ? current : { opening, whole, x, y });
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -161,17 +167,27 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
   useLayoutEffect(() => {
     const element = viewport.current;
     if (!element) return;
-    if (pinch.current) { element.scrollLeft = pinch.current.mapX * scale - pinch.current.x; element.scrollTop = pinch.current.mapY * scale - pinch.current.y; return; }
+    if (pinch.current) { element.scrollLeft = fit.x + pinch.current.mapX * scale - pinch.current.x; element.scrollTop = fit.y + pinch.current.mapY * scale - pinch.current.y; return; }
+    if (!compact) {
+      const target = fitted ? element.querySelector('.roadmap-canvas') :
+        [...element.querySelectorAll<HTMLElement>('.roadmap-node')].find((item) => item.dataset.node === (center?.id ?? selected));
+      if (!target) return;
+      const card = target.getBoundingClientRect();
+      const frame = element.getBoundingClientRect();
+      element.scrollBy(card.left + card.width / 2 - frame.left - fit.x - element.clientLeft,
+        card.top + card.height / 2 - frame.top - fit.y - element.clientTop);
+      return;
+    }
     const node = graph.nodes.find((item) => item.id === selected);
     if (node) { element.scrollLeft = (node.row * 230 + 100) * scale - element.clientWidth / 2; element.scrollTop = (node.level * 240 + 90) * scale - element.clientHeight / 2; }
-  }, [graph, selected, scale]);
-  const positions = new Map(graph.nodes.map((node) => [node.id, { x: node.row * 230 + 110, y: node.level * 240 + 100 }]));
+  }, [compact, center, fit, fitted, graph, selected, scale, zoom]);
+  const positions = new Map(graph.nodes.map((node) => [node.id, { x: node.row * 230 + 110, y: node.level * levelHeight + 100 }]));
   return <section className={compact ? 'roadmap-graph roadmap-graph-compact' : 'roadmap-graph'} aria-label={compact ? 'Mappa ridotta' : 'Mappa della roadmap'}>
     <div className="roadmap-graph-bar">
-      {!compact && <label className="roadmap-hidden-toggle"><input type="checkbox" className="switch" data-testid="roadmap-show-hidden-edges" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} /> Mostra archi nascosti</label>}
+      {!compact && <label className="roadmap-hidden-toggle"><input type="checkbox" className="switch" data-testid="roadmap-show-hidden-edges" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} aria-label="Mostra archi nascosti" /><span className="toggle-long">Mostra archi nascosti</span><span className="toggle-short">Archi nascosti</span></label>}
       {!compact && <div className="roadmap-zoom" role="group" aria-label="Zoom della mappa">
         <button type="button" className="icon-button" data-testid="roadmap-zoom-out" aria-label="Riduci la mappa" disabled={scale <= 0.4} onClick={() => zoomBy(1 / 1.25)}>−</button>
-        <button type="button" className="small" data-testid="roadmap-zoom-fit" aria-pressed={fitted} onClick={() => setZoom('fit')}>Adatta</button>
+        <button type="button" className="small" data-testid="roadmap-zoom-fit" aria-pressed={fitted} onClick={fitAll}>Adatta</button>
         <button type="button" className="icon-button" data-testid="roadmap-zoom-in" aria-label="Ingrandisci la mappa" disabled={scale >= 1.6} onClick={() => zoomBy(1.25)}><Icon name="plus" /></button>
         <output className="roadmap-zoom-value" aria-label="Scala della mappa">{Math.round(scale * 100)}%</output>
       </div>}
@@ -185,7 +201,7 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
         if (offset) { event.preventDefault(); event.currentTarget.scrollBy(offset[0], offset[1]); }
         else if (!compact && (event.key === '+' || event.key === '=')) { event.preventDefault(); zoomBy(1.25); }
         else if (!compact && event.key === '-') { event.preventDefault(); zoomBy(1 / 1.25); }
-        else if (!compact && event.key === '0') { event.preventDefault(); setZoom('fit'); }
+        else if (!compact && event.key === '0') { event.preventDefault(); fitAll(); }
       }}
       onPointerDown={(event) => {
         if (!compact && event.pointerType === 'touch') {
@@ -196,11 +212,11 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
             const x = (first!.x + second!.x) / 2 - box.left;
             const y = (first!.y + second!.y) / 2 - box.top;
             drag.current = null;
-            pinch.current = { distance: spread(), scale: scaleNow.current, x, y, mapX: (event.currentTarget.scrollLeft + x) / scaleNow.current, mapY: (event.currentTarget.scrollTop + y) / scaleNow.current };
+            pinch.current = { distance: spread(), scale: scaleNow.current, x, y, mapX: (event.currentTarget.scrollLeft + x - fit.x) / scaleNow.current, mapY: (event.currentTarget.scrollTop + y - fit.y) / scaleNow.current };
             return;
           }
         }
-        if (event.target !== event.currentTarget && !(event.target instanceof SVGElement)) return;
+        if (event.target instanceof Element && event.target.closest('button')) return;
         drag.current = { x: event.clientX, y: event.clientY, left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop };
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
@@ -211,32 +227,36 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes, 
       }}
       onPointerUp={(event) => { pointers.current.delete(event.pointerId); pinch.current = null; drag.current = null; }}
       onPointerCancel={(event) => { pointers.current.delete(event.pointerId); pinch.current = null; drag.current = null; }}>
-      <div className="roadmap-canvas" style={{ position: 'relative', width, height, zoom: scale }}>
-        <svg aria-hidden="true" width={width} height={height} style={{ position: 'absolute', inset: 0 }}>
-          <defs><marker id={compact ? 'arrow-small' : 'arrow-full'} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="currentColor" /></marker></defs>
-          {/* A card is as tall as its content (70–160 px): each line starts inside its card, at half the smallest height, and the opaque card above it hides the part inside, so the arrow leaves from the card's real lower edge. */}
-          {graph.edges.filter((edge) => showHidden || !edge.hidden).map((edge) => { const from = positions.get(edge.from)!; const to = positions.get(edge.to)!; return <line key={`${edge.from}-${edge.to}`} data-testid={edge.hidden ? 'hidden-edge' : 'edge'} x1={from.x} y1={from.y - 45} x2={to.x} y2={to.y - 80} stroke="currentColor" strokeWidth="1.25" strokeDasharray={edge.hidden ? '5 4' : undefined} markerEnd={`url(#${compact ? 'arrow-small' : 'arrow-full'})`} />; })}
-        </svg>
-        {graph.nodes.map((node) => {
-          const concept = proposal.concepts.find((item) => item.id === node.id)!;
-          const state = states[node.id]!;
-          const change = changes?.[node.id];
-          const outcome = change ? 0 : outcomes?.[node.id] ?? 0;
-          return <button type="button" key={node.id} data-testid={`${compact ? 'roadmap-mini-node' : 'roadmap-map-node'}-${node.id}`} className="roadmap-node" data-availability={state.availability} data-progress={state.progress} data-change={change}
-            aria-pressed={selected === node.id} aria-label={`${concept.title}. ${change ? `Anteprima: ${change}.` : describeMapState(state)}${outcome ? ` ${outcomesWords(outcome)}.` : ''}`} onClick={() => onSelect(node.id)} style={{ left: node.row * 230 + 10, top: node.level * 240 + 20 }}>
-            <span className="node-title"><span className="node-dot" aria-hidden="true" /><strong>{concept.title}</strong>{state.progress === 'appreso' && !change && <Icon name="check" />}</span>
-            {change ? <span className="node-tag" data-tone="warning">Anteprima: {change}</span> : <>
-              <span className="node-state">{state.progress}{state.progress !== 'appreso' && ` · ${state.availability}`}</span>
-              <span className="node-progress"><progress max={Math.max(1, state.totalTargets)} value={state.learnedTargets} aria-hidden="true" /><span>Obiettivi: {state.learnedTargets}/{state.totalTargets}</span></span>
-              <span className="node-tags">
-                {state.recommended && <span className="node-tag" data-tone="accent">Consigliato</span>}
-                {outcome > 0 && <span className="node-tag" data-tone="info">{outcomesWords(outcome)}</span>}
-                {state.mastery !== 'non disponibile' && <span className="node-tag" data-tone={stateTone(state.mastery)}>Padronanza: {state.mastery}</span>}
-                {state.memory !== 'non disponibile' && <span className="node-tag" data-tone={stateTone(state.memory)}>Memoria: {state.memory}</span>}
-              </span>
-            </>}
-          </button>;
-        })}
+      <div style={compact ? undefined : { width: 'max-content', padding: `${fit.y}px ${fit.x}px` }}>
+        <div className="roadmap-canvas" style={{ position: 'relative', width, height, zoom: scale }}>
+          <svg aria-hidden="true" width={width} height={height} style={{ position: 'absolute', inset: 0 }}>
+            <defs><marker id={compact ? 'arrow-small' : 'arrow-full'} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="currentColor" /></marker></defs>
+            {/* A card is as tall as its content (70–160 px): each line starts inside its card, at half the smallest height, and the opaque card above it hides the part inside, so the arrow leaves from the card's real lower edge. */}
+            {graph.edges.filter((edge) => showHidden || !edge.hidden).map((edge) => { const from = positions.get(edge.from)!; const to = positions.get(edge.to)!; return <line key={`${edge.from}-${edge.to}`} data-testid={edge.hidden ? 'hidden-edge' : 'edge'} x1={from.x} y1={from.y - 45} x2={to.x} y2={to.y - 80} stroke="currentColor" strokeWidth="1.25" strokeDasharray={edge.hidden ? '5 4' : undefined} markerEnd={`url(#${compact ? 'arrow-small' : 'arrow-full'})`} />; })}
+          </svg>
+          {graph.nodes.map((node) => {
+            const concept = proposal.concepts.find((item) => item.id === node.id)!;
+            const state = states[node.id]!;
+            const change = changes?.[node.id];
+            const outcome = change ? 0 : outcomes?.[node.id] ?? 0;
+            return <button type="button" key={node.id} data-testid={`${compact ? 'roadmap-mini-node' : 'roadmap-map-node'}-${node.id}`} className="roadmap-node" data-availability={state.availability} data-progress={state.progress} data-change={change}
+              data-node={node.id} data-highlight={highlight === node.id || undefined}
+              onMouseEnter={() => onHighlight?.(node.id)} onMouseLeave={() => onHighlight?.()}
+              aria-pressed={selected === node.id} aria-label={`${concept.title}. ${change ? `Anteprima: ${change}.` : describeMapState(state)}${outcome ? ` ${outcomesWords(outcome)}.` : ''}`} onClick={() => onSelect(node.id)} style={{ left: node.row * 230 + 10, top: node.level * levelHeight + 20 }}>
+              <span className="node-title"><span className="node-dot" aria-hidden="true" /><strong>{concept.title}</strong>{state.progress === 'appreso' && !change && <Icon name="check" />}</span>
+              {change ? <span className="node-tag" data-tone="warning">Anteprima: {change}</span> : <>
+                <span className="node-state">{state.progress}{state.progress !== 'appreso' && ` · ${state.availability}`}</span>
+                <span className="node-progress"><progress max={Math.max(1, state.totalTargets)} value={state.learnedTargets} aria-hidden="true" /><span>Obiettivi: {state.learnedTargets}/{state.totalTargets}</span></span>
+                <span className="node-tags">
+                  {state.recommended && <span className="node-tag" data-tone="accent">Consigliato</span>}
+                  {outcome > 0 && <span className="node-tag" data-tone="info">{outcomesWords(outcome)}</span>}
+                  {state.mastery !== 'non disponibile' && <span className="node-tag" data-tone={stateTone(state.mastery)}>Padronanza: {state.mastery}</span>}
+                  {state.memory !== 'non disponibile' && <span className="node-tag" data-tone={stateTone(state.memory)}>Memoria: {state.memory}</span>}
+                </span>
+              </>}
+            </button>;
+          })}
+        </div>
       </div>
     </div>
   </section>;
@@ -261,12 +281,28 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   const active = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
   const chatActive = snapshot.focus.sessions.some((session) => session.sessionId === snapshot.focus.activeSessionId && session.kind === 'study');
   const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
-  const [selected, setSelected] = useState(initial);
-  const [view, setView] = useState<'project' | 'study' | 'map' | 'detail' | 'resume' | 'next' | 'closed'>('project');
-  const [resuming, setResuming] = useState<{ exerciseId: string; back: 'project' | 'detail'; archived?: boolean } | null>(null);
-  const [origin, setOrigin] = useState<'project' | 'study' | 'next'>('project');
-  const [detailBack, setDetailBack] = useState<'map' | 'project'>('map');
-  // The modal makes the dashboard status unreachable, so node-change outcomes are shown here.
+  const [view, setView] = useState<'project' | 'study' | 'resume' | 'next' | 'closed'>('project');
+  const [resuming, setResuming] = useState<{ exerciseId: string; archived?: boolean } | null>(null);
+  const [expandedId, setExpandedId] = useState<string>();
+  const expanded = expandedId !== undefined;
+  const selected = view === 'study' ? initial : expandedId ?? initial;
+  const [highlight, setHighlight] = useState<string>();
+  // Each interaction can request the same node again after a manual pan or an explicit fit.
+  const [center, setCenter] = useState<{ id: string }>();
+  const expandedRow = useRef<HTMLButtonElement>(null);
+  const reveal = () => expandedRow.current?.scrollIntoView({
+    block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  });
+  const selectNode = (id: string) => {
+    setCenter({ id });
+    setExpandedId(id);
+    setView('project');
+    if (expanded && selected === id) reveal();
+  };
+  useLayoutEffect(() => {
+    if (view === 'project' && expanded) reveal();
+  }, [expanded, selected, view]);
+  // Show the outcome beside the action that requested the change.
   const [choice, setChoice] = useState<{ busy: boolean; message: string }>({ busy: false, message: '' });
   const choiceAttempt = useRef<symbol | undefined>(undefined);
   // The target whose «Verifica questo obiettivo» is in flight: its button, not «Studia questo nodo», shows the work.
@@ -318,7 +354,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     return () => clearTimeout(timer);
   }, [lastLearnerSeq, nextStatus]);
   const nextCommand = useRef<NextNodeRequest>(undefined);
-  const inNextChoice = view === 'next' || (origin === 'next' && (view === 'map' || (view === 'detail' && detailBack === 'map')));
+  const inNextChoice = view === 'next' || (view === 'project' && !!nextChoice);
   // T19: «Metti in pausa». The command is sent again with the same commandId while its answer is unknown; the card comes from the
   // stream (`session_ended`), so every tab showing the session turns into the same card.
   const endCommand = useRef<EndSessionRequest>(undefined);
@@ -329,7 +365,10 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   // V10: the «se… allora» box of the study session on screen; the Tutor's first turn waits for it when it is due.
   const returnPlan = useReturnPlanGate(client, (view === 'study' || inNextChoice) && !away ? snapshot.focus.activeSessionId ?? null : null);
   // Not a modal: the conversation is the project's own page, and the menu beside it stays in reach. What it covers is hidden by the style sheet.
-  useEffect(() => { if (view !== 'project' && dialog.current && !dialog.current.open) dialog.current.show(); }, [view]);
+  useLayoutEffect(() => {
+    if (view === 'project') dialog.current?.close();
+    else if (dialog.current && !dialog.current.open) dialog.current.show();
+  }, [view]);
   const dialogOpen = view !== 'project';
   const dialogChange = useRef(onDialogChange);
   dialogChange.current = onDialogChange;
@@ -338,12 +377,11 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     dialogChange.current?.(true);
     return () => dialogChange.current?.(false);
   }, [dialogOpen]);
-  useEffect(() => { setSelected(initial); }, [initial]);
   // A resume request is consumed once: the map remounts when its tab is shown again and must not reopen an exercise left behind.
   useEffect(() => {
     if (!resume) return;
     onResumeHandled?.();
-    setResuming({ exerciseId: resume.exerciseId, back: 'project' });
+    setResuming({ exerciseId: resume.exerciseId });
     setView('resume');
   }, [resume, onResumeHandled]);
   // I11: a node asked by its id (the «vai al nodo» of the personal dashboard) opens in its detail; an id the roadmap in force does not have opens nothing.
@@ -351,9 +389,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     if (!open || !proposal) return;
     onOpenHandled?.();
     if (!proposal.concepts.some((concept) => concept.id === open.nodeId)) return;
-    setSelected(open.nodeId);
-    setDetailBack('project');
-    setView('detail');
+    selectNode(open.nodeId);
   }, [open, onOpenHandled, proposal]);
   // The study view opens on the node the confirmed focus shows at the requested version; a different confirmed outcome drops the request.
   // A change asked from the detail keeps its outcome readable there: the study view shows it, and any later outcome of the same attempt.
@@ -397,7 +433,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     todayRequested.current = false;
     onToday();
   }, [onToday, view]);
-  // The address names the view on screen (`:studio`, `:mappa`, `:nodo/<id>`). Every history entry this page adds carries the trail of the
+  // The address names the study sheet or the expanded row. Every history entry this page adds carries the trail of the
   // views open down to the project page, so the «Indietro» of the interface is the same step as the Back of the browser: going to a view
   // already in the trail goes back in the history, a new view is one entry more.
   const leaving = useRef(false);
@@ -405,18 +441,19 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   const showScreen = (screen: string) => {
     const nodeId = screen.startsWith('nodo/') ? decodeURIComponent(screen.slice(5)) : undefined;
     // «Apri conversazione» opens the study also before a node is chosen: the address does the same.
-    if (screen === 'studio') { setOrigin('study'); setView('study'); return true; }
-    if (screen === 'mappa') { setView('map'); return true; }
-    if (nodeId !== undefined && proposal?.concepts.some((concept) => concept.id === nodeId)) { setSelected(nodeId); setView('detail'); return true; }
+    if (screen === 'studio') { setExpandedId(undefined); setView('study'); return true; }
+    // The old :mappa address falls through to the canonical project page.
+    if (nodeId !== undefined && proposal?.concepts.some((concept) => concept.id === nodeId)) { selectNode(nodeId); return true; }
     nextCommand.current = undefined;
     studyOutcome.current = undefined;
+    setExpandedId(undefined);
     setView('project');
     return false;
   };
   const show = useRef(showScreen);
   show.current = showScreen;
   const hasProposal = proposal !== undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!hasProposal) return;
     // A reload, or a link to a view: the address is read once and the view it names opens. A link has no project page under it in the
     // history: it is put there, so that Back from the view is the project and not the page before the link.
@@ -440,7 +477,6 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
       if (screenTrail().length === 0) {
         window.history.replaceState({ mentatTrail: [] }, '', workspaceScreenUrl(snapshot.projectId, ''));
         window.history.pushState({ mentatTrail: [screen] }, '', workspaceScreenUrl(snapshot.projectId, screen));
-        restoring.current = true;
       }
     };
     window.addEventListener('popstate', onPop);
@@ -451,9 +487,10 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     };
   }, [snapshot.projectId]);
   // The views of a flow in progress (the next node, the closing of a session, a resumed review) have no address of their own.
-  const screenOnView = view === 'study' ? 'studio' : view === 'map' ? 'mappa' : view === 'detail' ? `nodo/${encodeURIComponent(selected)}` : view === 'project' ? '' : undefined;
-  useEffect(() => {
-    if (!hasProposal || screenOnView === undefined || leaving.current) return;
+  const screenOnView = view === 'study' ? 'studio' : view === 'project' && !inNextChoice ? (expanded ? `nodo/${encodeURIComponent(selected)}` : '') : undefined;
+  useLayoutEffect(() => {
+    // The closure card can leave the project for «Oggi». Going back through the project trail would race that navigation.
+    if (!hasProposal || screenOnView === undefined || leaving.current || todayRequested.current) return;
     if (restoring.current) { restoring.current = false; return; }
     const base = workspaceHash(snapshot.projectId);
     if (window.location.hash !== base && !window.location.hash.startsWith(`${base}:`)) return;
@@ -464,8 +501,8 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     if (back > 0) { leaving.current = true; window.history.go(-back); return; }
     const url = workspaceScreenUrl(snapshot.projectId, screenOnView);
     if (screenOnView === '') window.history.replaceState({ mentatTrail: [] }, '', url);
-    // The detail of a node leads to its study: the study takes the detail's place, and Back from the study is the page before both.
-    else if (screenOnView === 'studio' && current.startsWith('nodo/') && trail.length > 0) window.history.replaceState({ mentatTrail: [...trail.slice(0, -1), screenOnView] }, '', url);
+    // Changing rows replaces the selection in place. Starting study also consumes that selection.
+    else if ((screenOnView === 'studio' || screenOnView.startsWith('nodo/')) && current.startsWith('nodo/') && trail.length > 0) window.history.replaceState({ mentatTrail: [...trail.slice(0, -1), screenOnView] }, '', url);
     else window.history.pushState({ mentatTrail: [...trail, screenOnView] }, '', url);
   }, [hasProposal, screenOnView, snapshot.projectId]);
   if (!proposal) return null;
@@ -485,27 +522,31 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   )]));
   const node = displayed.concepts.find((item) => item.id === selected);
   const activeNode = proposal.concepts.find((item) => item.id === selected);
-  const openMap = (from: 'project' | 'study' | 'next') => { setOrigin(from); setView('map'); };
+  function openMap(from: 'study' | 'next', nodeId = initial) {
+    if (from === 'study') setOverlayOpen(false);
+    selectNode(nodeId);
+  }
   const nextStep = !away && snapshot.conversation?.sessionId === snapshot.focus.activeSessionId ? snapshot.conversation?.nextStep?.proposal : undefined;
   const recommendations = recommendedNextNodes(active ?? '', snapshot.focus.availability);
   const marks = outcomesToSee(snapshot);
   const activeTitle = active ? proposal.concepts.find((item) => item.id === active)?.title ?? active : undefined;
-  const backView = view === 'detail' ? detailBack : view === 'map' ? origin : view === 'resume' ? resuming?.back ?? 'project' : view === 'next' ? 'study' : 'project';
   function leaveNextChoice() {
     setNextChoice(undefined);
-    setOrigin('study');
+    setExpandedId(undefined);
     setView('study');
   }
   function leaveStudy() {
     nextCommand.current = undefined;
     studyOutcome.current = undefined;
     setNextStatus({ busy: false, message: '' });
+    setExpandedId(undefined);
+    setCenter(undefined);
     setView('project');
   }
   function goBack() {
     if (view === 'next') leaveNextChoice();
     else if (view === 'study') leaveStudy();
-    else setView(backView);
+    else setView('project');
   }
   async function endSession(dontKnowExerciseId?: string) {
     const sessionId = snapshot.focus.activeSessionId;
@@ -600,16 +641,88 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     });
   }
   const resumable = resumableEvaluations(snapshot);
-  const nodeResumable = node ? resumable.filter((exercise) => displayed.targets.some((target) => target.conceptId === node.id && target.id === exercise.targetId)) : [];
-  const openResume = (exerciseId: string, back: 'project' | 'detail') => { setResuming({ exerciseId, back }); setView('resume'); };
+  const nodeResumable = expanded && node ? resumable.filter((exercise) => displayed.targets.some((target) => target.conceptId === node.id && target.id === exercise.targetId)) : [];
+  const openResume = (exerciseId: string) => { setResuming({ exerciseId }); setView('resume'); };
   const resumed = resuming ? (snapshot.exercises ?? []).find((exercise) => exercise.exerciseId === resuming.exerciseId)
     ?? snapshot.focus.sessions.flatMap((session) => session.activities).find((activity) => activity.exerciseId === resuming.exerciseId) : undefined;
-  const resumeList = (exercises: readonly ExerciseView[], back: 'project' | 'detail') => <ul className="list-rows roadmap-resume-list">{exercises.map((exercise) => <li key={exercise.exerciseId}>
+  const resumeList = (exercises: readonly ExerciseView[]) => <ul className="list-rows roadmap-resume-list">{exercises.map((exercise) => <li key={exercise.exerciseId}>
     <Icon name="alert" />
-    <button type="button" className="ghost" data-testid={`resume-evaluation-${exercise.exerciseId}`} onClick={() => openResume(exercise.exerciseId, back)}>Riprendi la valutazione: {exercise.item?.prompt ?? exercise.exerciseId}</button>
+    <button type="button" className="ghost" data-testid={`resume-evaluation-${exercise.exerciseId}`} onClick={() => openResume(exercise.exerciseId)}>Riprendi la valutazione: {exercise.item?.prompt ?? exercise.exerciseId}</button>
   </li>)}</ul>;
   const activeState = active ? states[active] : undefined;
   const backButton = (testId: string, onClick: () => void, label = 'Indietro') => <button type="button" className="ghost roadmap-back" data-testid={testId} onClick={onClick}><Icon name="arrowLeft" />{label}</button>;
+  const detail = expanded && node && view === 'project' && <section className="node-detail" aria-label={`Dettaglio del nodo ${node.title}`}>
+    <section className="node-detail-head" data-availability={states[node.id]?.availability}>
+      <div className="node-detail-title">
+        <div className="node-detail-titlebar"><h3><span className="node-dot" aria-hidden="true" />{node.title}</h3>{activeNode && states[node.id]!.progress === 'appreso' ? <Badge tone="success" dot>Appreso</Badge> : activeNode && states[node.id]!.recommended ? <Badge tone="accent" dot>Consigliato</Badge> : null}</div>
+        {changes[node.id] && <p><Badge tone="warning">Anteprima: {changes[node.id]}.</Badge></p>}
+        {/* One headline badge in the title; the state in words below, each fact only when it says something. */}
+        {activeNode && (() => { const state = states[node.id]!; return <dl className="node-facts">
+          <div><dt>Disponibilità:</dt> <dd>{state.availability}</dd></div>
+          <div><dt>Progresso storico:</dt> <dd>{state.progress}</dd></div>
+          <div><dt>Obiettivi appresi:</dt> <dd>{state.learnedTargets} di {state.totalTargets}</dd></div>
+          {state.mastery !== 'non disponibile' && <div><dt>Padronanza corrente:</dt> <dd>{state.mastery}</dd></div>}
+          {state.memory !== 'non disponibile' && <div><dt>Memoria:</dt> <dd>{state.memory}</dd></div>}
+          {marks[node.id] ? <div><dt>Esiti:</dt> <dd>{outcomesWords(marks[node.id]!)} alla ripresa del nodo</dd></div> : null}
+        </dl>; })()}
+      </div>
+      {activeNode && <div className="node-detail-cta">
+        <button type="button" className="primary large" data-testid={`study-node-${node.id}`} disabled={choice.busy} aria-busy={choice.busy && verifying === undefined} onClick={() => {
+          if (node.id === active) { if (inNextChoice) leaveNextChoice(); else setView('study'); return; }
+          pickNode(node.id, states[node.id]!.availability === 'più avanti' ? 'learner_request' : 'recommendation');
+        }}><Icon name={states[node.id]!.availability === 'più avanti' ? 'arrowRight' : 'book'} />{states[node.id]!.availability === 'più avanti' ? 'Prosegui comunque' : 'Studia questo nodo'}</button>
+        {/* ONECHAT: «Studia questo nodo» moves the chat in course; «Nuova chat» leaves it in pause and starts another on this node. */}
+        {chatActive && <button type="button" data-testid={`new-chat-node-${node.id}`} disabled={choice.busy} onClick={() => pickNode(node.id, states[node.id]!.availability === 'più avanti' ? 'learner_request' : 'recommendation', true)}><Icon name="plus" />Nuova chat</button>}
+        <p role="status" aria-live="polite">{choice.busy ? 'Cambio del nodo in corso…' : choice.message}</p>
+      </div>}
+    </section>
+    {snapshot.focus.access.filter((grant) => grant.conceptId === node.id && grant.mode === 'relaxed').map((grant) => <Callout key={grant.requestId} tone="warning" icon="lock"><p>Accesso con riserva. {grant.reasons.map((reason) => {
+      const title = proposal.concepts.find((item) => item.id === reason.prerequisiteId)?.title ?? reason.prerequisiteId;
+      const why = reason.reason === 'learner_request' ? 'hai scelto di proseguire' : reason.reason === 'first_pass' ? 'prima esplorazione' : 'indicazione del pretest';
+      return `${title}: ${why} (affrontati ${reason.attemptedTargetCount}/${reason.targetCount}, appresi ${reason.learnedTargetCount}/${reason.targetCount})`;
+    }).join('; ')}.</p></Callout>)}
+    <div className="node-detail-grid">
+      <section className="node-section">
+        <h4>Obiettivi</h4>
+        <ul className="list-rows node-targets">{(changes[node.id] === 'nodo archiviato' ? proposal.targets : displayed.targets).filter((target) => target.conceptId === node.id).map((target) => <li key={target.id}><Icon name="target" />{target.statement}</li>)}</ul>
+      </section>
+      <section className="node-section">
+        <h4>{activeNode ? 'Prerequisiti effettivi' : 'Prerequisiti proposti'}</h4>
+        {(activeNode ?? node).prerequisiteIds.length ? <ul className="list-rows node-prerequisites">{(activeNode ?? node).prerequisiteIds.map((id) => {
+          const prerequisite = snapshot.focus.availability.find((item) => item.conceptId === node.id)?.prerequisites.find((item) => item.conceptId === id);
+          return <li key={id}><div className="row-main"><span className="row-title">{displayed.concepts.find((item) => item.id === id)?.title ?? id}</span>{prerequisite && <>
+            <progress max={Math.max(1, prerequisite.requiredLearnedTargetCount)} value={Math.min(prerequisite.learnedTargetCount, prerequisite.requiredLearnedTargetCount)} aria-hidden="true" />
+            <p className="row-meta">{prerequisiteReadiness(prerequisite)}</p>
+          </>}</div></li>;
+        })}</ul> : <p className="muted">Nessun prerequisito.</p>}
+      </section>
+    </div>
+    <ConceptCodeRefs codeRefs={node.codeRefs} projectId={snapshot.projectId} />
+    {nodeResumable.length > 0 && <section className="node-section"><h4>Valutazioni da riprendere</h4>{resumeList(nodeResumable)}</section>}
+    {activeNode && <section className="node-section node-checks">
+      <h4>Conosci già questo argomento?</h4>
+      <p className="node-checks-lede">Puoi verificare tutto il nodo o un solo obiettivo. Supera la prova senza aiuti per segnare l’obiettivo come appreso. Per esercitarti durante lo studio, scegli «Mettiti alla prova» nella conversazione.</p>
+      <TestOutPanel snapshot={snapshot} conceptId={node.id} provisionals={provisionals} client={client} onReload={onReload} />
+      {proposal.targets.filter((target) => target.conceptId === node.id).map((target) => {
+        const last = snapshot.exercises?.findLast((exercise) => exercise.targetId === target.id && !exercise.sessionId);
+        return <div className="node-check" key={target.id}>
+        <button type="button" data-testid={`verify-target-${target.id}`} disabled={choice.busy} aria-busy={choice.busy && verifying === target.id} onClick={() => {
+          setVerifying(target.id);
+          setChoice({ busy: true, message: '' });
+          void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.id, testOut: true })
+            .then(() => client.getProject(snapshot.projectId)).then(onReload)
+            .then(() => setChoice({ busy: false, message: '' }))
+            .catch((error: unknown) => setChoice({ busy: false, message: error instanceof MentatApiError && error.details && 'conflictType' in error.details && error.details.conflictType === 'exercise_answer_required'
+              ? 'Hai già una prova aperta: rispondi prima a quella.' : 'Verifica non disponibile. Puoi continuare con la chat.' }))
+            .finally(() => setVerifying(undefined));
+        }}><Icon name="check" />Verifica questo obiettivo: {target.statement}</button>
+        <ExercisePreparationStatus snapshot={snapshot} targetId={target.id} level={target.requiredLevel} client={client} onReload={onReload} />
+        {last && last.exerciseId !== snapshot.testOut?.currentExerciseId && last.exerciseId !== snapshot.pretest?.currentExerciseId &&
+          <ExercisePanel key={last.exerciseId} exercise={last} client={client} focusOnOpen={false} providerBusy={providerBusyNotice(provisionals, 'workId' in last ? last.workId : undefined)} />}
+      </div>;
+      })}
+    </section>}
+  </section>;
   return <>
     {leaveToEnd && <LeaveExerciseDialog ending busy={nextStatus.busy}
       onBack={() => setLeaveToEnd(undefined)}
@@ -617,18 +730,26 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     {leaveToChoose && <LeaveExerciseDialog choosingNode busy={nextStatus.busy}
       onBack={() => setLeaveToChoose(undefined)}
       onDontKnow={() => { const confirmed = leaveToChoose; setLeaveToChoose(undefined); void requestNext(confirmed); }} />}
-    {view === 'project' && <div className="roadmap-entry">
+    <div className="roadmap-entry" hidden={view !== 'project'}>
+      {preview && <Callout tone="warning">Anteprima della modifica: le modifiche non sono applicate alla roadmap.</Callout>}
+      <Graph proposal={displayed} selected={selected} onSelect={selectNode} center={center}
+        highlight={highlight} onHighlight={setHighlight} states={states} changes={changes} outcomes={marks} />
       <div className="roadmap-entry-bar">
-        {/* The overview above carries the one primary action («Studia ora» / «Riprendi»): these are the quieter ways in. */}
-        <button type="button" data-testid={`roadmap-open-conversation-${snapshot.projectId}`} onClick={() => setView('study')}><Icon name="chat" />Apri conversazione</button>
-        <button type="button" data-testid={`roadmap-open-map-${snapshot.projectId}`} onClick={() => openMap('project')}><Icon name="map" />Apri mappa</button>
+        {inNextChoice && <button type="button" onClick={() => setView('next')}>Torna alla scelta</button>}
+        {/* The overview carries the one primary action («Studia ora» / «Riprendi»): these are the quieter ways in. */}
+        <button type="button" data-testid={`roadmap-open-conversation-${snapshot.projectId}`} onClick={() => inNextChoice ? leaveNextChoice() : setView('study')}><Icon name="chat" />Apri conversazione</button>
         {snapshot.roadmapPatch && <button type="button" className="roadmap-patch-open" data-testid={`roadmap-open-patch-${snapshot.projectId}`} onClick={() => { chooseSide(true); setView('study'); }}><Icon name="bell" />Modifica della roadmap in attesa — apri la proposta {snapshot.roadmapPatch.version}</button>}
       </div>
-      <ul className="roadmap-node-list" aria-label="Nodi della roadmap">{proposal.concepts.map((item) => {
+      <ul className="roadmap-node-list" aria-label="Nodi della roadmap">{displayed.concepts.map((item) => {
         const state = states[item.id]!;
         const mark = marks[item.id];
-        return <li key={item.id}><button type="button" className="roadmap-node-row" data-availability={state.availability} data-testid={`roadmap-node-detail-${snapshot.projectId}-${item.id}`}
-          aria-label={`${item.title}: ${state.availability}${mark ? `, ${outcomesWords(mark)}` : ''}`} onClick={() => { setSelected(item.id); setDetailBack('project'); setView('detail'); }}>
+        const current = expanded && selected === item.id;
+        const follow = () => { setHighlight(item.id); setCenter({ id: item.id }); };
+        return <li key={item.id}><button ref={current ? expandedRow : undefined} aria-expanded={current}
+          data-highlight={highlight === item.id || undefined}
+          onMouseEnter={follow} onMouseLeave={() => setHighlight(undefined)} onFocus={follow} onBlur={() => setHighlight(undefined)}
+          type="button" className="roadmap-node-row" data-availability={state.availability} data-testid={`roadmap-node-detail-${snapshot.projectId}-${item.id}`}
+          aria-label={`${item.title}: ${state.availability}${mark ? `, ${outcomesWords(mark)}` : ''}`} onClick={() => current ? setExpandedId(undefined) : selectNode(item.id)}>
           <span className="node-dot" aria-hidden="true" />
           <span className="row-main"><span className="row-title">{item.title}{item.id === active && <Badge tone="accent">in studio</Badge>}</span><span className="row-meta">{state.progress} · {learnedObjectives(state.learnedTargets, state.totalTargets)}</span></span>
           <span className="roadmap-node-row-badges">
@@ -637,18 +758,27 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
             <Badge tone={AVAILABILITY_TONE[state.availability]}>{state.availability}</Badge>
           </span>
           <Icon name="chevronRight" />
-        </button></li>;
+        </button>{current && detail}</li>;
       })}</ul>
-      {resumable.length > 0 && <section className="roadmap-entry-section" aria-label="Valutazioni da riprendere" data-testid="evaluations-to-resume"><h3>{resumable.length} {resumable.length === 1 ? 'valutazione' : 'valutazioni'} da riprendere</h3>{resumeList(resumable, 'project')}</section>}
+      <section className="roadmap-legend"><h3>Legenda</h3>
+        <ul className="roadmap-legend-list">
+          {(Object.keys(AVAILABILITY_TONE) as NodeState['availability'][]).map((availability) => <li key={availability}><span className="node-dot" data-availability={availability} aria-hidden="true" />{availability}</li>)}
+          <li><span className="node-tag" data-tone="accent">Consigliato</span> nodo consigliato</li>
+          <li><span className="node-tag" data-tone="info">esiti</span> esiti da vedere</li>
+          <li><svg className="roadmap-legend-edge" aria-hidden="true" width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" stroke="currentColor" strokeWidth="1.25" strokeDasharray="5 4" /></svg> arco nascosto</li>
+        </ul>
+        <Disclosure summary="Come leggere la mappa"><p>Il pallino colorato e il bordo indicano la disponibilità; il testo distingue progresso storico e stato attuale. L’etichetta «Consigliato» segnala il nodo consigliato. Le linee tratteggiate sono archi nascosti. L’etichetta «esiti da vedere» segnala valutazioni concluse su una sessione in pausa: le trovi riprendendo il nodo.</p></Disclosure>
+      </section>
+      {resumable.length > 0 && <section className="roadmap-entry-section" aria-label="Valutazioni da riprendere" data-testid="evaluations-to-resume"><h3>{resumable.length} {resumable.length === 1 ? 'valutazione' : 'valutazioni'} da riprendere</h3>{resumeList(resumable)}</section>}
       {(snapshot.roadmap?.proposal?.archivedConcepts?.length ?? 0) > 0 && <section className="roadmap-entry-section roadmap-archived" aria-label="Archiviati"><h3>Archiviati</h3><p className="muted">Nodi tolti dalla roadmap attiva: restano consultabili con i loro obiettivi e le prove già fatte, ma non entrano nelle nuove attività.</p><ul className="list-rows">{snapshot.roadmap!.proposal!.archivedConcepts!.map((entry) => <li key={entry.concept.id}><div className="row-main"><span className="row-title"><strong>{entry.concept.title}</strong> <span className="row-meta">(archiviato il {new Date(entry.archivedAt).toLocaleDateString('it-IT')})</span></span><ul className="roadmap-archived-targets">{entry.targetIds.map((targetId) => {
         // Outcomes of archived nodes stay consultable and contestable through the same panel; no new activity starts here.
         const trials = (snapshot.exercises ?? []).filter((exercise) => exercise.targetId === targetId && exercise.phase === 'evaluated');
         return <li key={targetId}>{archivedTargetStatement(snapshot.roadmap!.proposal!, targetId)}: {trials.length === 1 ? '1 prova valutata' : `${trials.length} prove valutate`}{trials.length > 0 && <ul>{trials.map((exercise) => <li key={exercise.exerciseId}>
-          <button type="button" className="small" data-testid={`archived-outcome-${exercise.exerciseId}`} onClick={() => { setResuming({ exerciseId: exercise.exerciseId, back: 'project', archived: true }); setView('resume'); }}>Apri l’esito: {exercise.item?.prompt ?? exercise.exerciseId}</button>
+          <button type="button" className="small" data-testid={`archived-outcome-${exercise.exerciseId}`} onClick={() => { setResuming({ exerciseId: exercise.exerciseId, archived: true }); setView('resume'); }}>Apri l’esito: {exercise.item?.prompt ?? exercise.exerciseId}</button>
         </li>)}</ul>}</li>;
       })}</ul></div></li>)}</ul></section>}
-    </div>}
-    {view !== 'project' && <dialog ref={dialog} className="roadmap-screen" aria-label="Vista della roadmap" data-view={view}
+    </div>
+    {(view !== 'project' || inNextChoice) && <dialog ref={dialog} className="roadmap-screen" aria-label="Vista della roadmap" data-view={view}
       onKeyDown={(event) => {
         // Escape goes one step back, as it did when this view was a modal: first out of what is open over the conversation.
         if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -665,7 +795,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         const resumedNode = resumed && !resuming?.archived ? displayed.targets.find((target) => target.id === resumed.targetId)?.conceptId : undefined;
         const toStudy = graded && resumedNode && states[resumedNode] ? resumedNode : undefined;
         return <div className="roadmap-screen-page">
-          <div className="roadmap-screen-bar">{backButton(`roadmap-resume-back-${snapshot.projectId}`, () => setView(resuming?.back ?? 'project'))}<h2>{resuming?.archived ? 'Esito di un nodo archiviato' : graded ? 'Esito della prova' : 'Valutazione da riprendere'}</h2>
+          <div className="roadmap-screen-bar">{backButton(`roadmap-resume-back-${snapshot.projectId}`, () => setView('project'))}<h2>{resuming?.archived ? 'Esito di un nodo archiviato' : graded ? 'Esito della prova' : 'Valutazione da riprendere'}</h2>
             {toStudy && <button type="button" className="primary roadmap-screen-bar-action" data-testid={`roadmap-resume-study-${snapshot.projectId}`} disabled={choice.busy} aria-busy={choice.busy} onClick={() => {
               if (toStudy === active) { setView('study'); return; }
               pickNode(toStudy, states[toStudy]!.availability === 'più avanti' ? 'learner_request' : 'recommendation');
@@ -735,7 +865,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         {/* Beside the conversation on a wide window, over it on a narrower one: the reduced map, the exercises of the node, the project's attachments, the changes to the roadmap. */}
         {sideShown && <aside className="study-panel" aria-label="Mappa ed esercizi">
           <div className="study-panel-head"><h2>Mappa ed esercizi</h2><button type="button" autoFocus={!wideWindow} className="icon-button" data-testid={`study-side-close-${snapshot.projectId}`} aria-label="Chiudi il pannello" onClick={closeSide}><Icon name="x" /></button></div>
-          <div className="roadmap-mini"><Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); setOverlayOpen(false); openMap('study'); }} states={states} changes={changes} outcomes={marks} compact /></div>
+          <div className="roadmap-mini"><Graph proposal={displayed} selected={selected} onSelect={(id) => openMap('study', id)} states={states} changes={changes} outcomes={marks} compact /></div>
           <div className="roadmap-study-side">
             <StudyPractice key={`${activeSessionId}:${active}`} snapshot={snapshot} conceptId={active} client={client} onReload={onReload} disabled={away !== null || !!openExercise} />
             <AttachmentsView snapshot={snapshot} client={client} />
@@ -754,98 +884,6 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         <div className="actions"><button type="button" data-testid={`next-choice-open-map-${snapshot.projectId}`} onClick={() => openMap('next')}><Icon name="map" />Scegli dalla mappa</button></div>
         <p role="status">{choice.busy ? 'Cambio del nodo in corso…' : choice.message}</p>
       </section>}
-      {view === 'map' && <div className="roadmap-screen-page">
-        <div className="roadmap-screen-bar">{backButton(`roadmap-map-back-${snapshot.projectId}`, () => setView(origin))}<h2>Mappa della roadmap</h2></div>
-        {preview && <Callout tone="warning">Anteprima della modifica: le modifiche non sono applicate alla roadmap.</Callout>}
-        <div className="roadmap-map-layout">
-          <Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); setDetailBack('map'); setView('detail'); }} states={states} changes={changes} outcomes={marks} />
-          <section className="roadmap-legend"><h3>Legenda</h3>
-            <ul className="roadmap-legend-list">
-              {(Object.keys(AVAILABILITY_TONE) as NodeState['availability'][]).map((availability) => <li key={availability}><span className="node-dot" data-availability={availability} aria-hidden="true" />{availability}</li>)}
-              <li><span className="node-tag" data-tone="accent">Consigliato</span> nodo consigliato</li>
-              <li><span className="node-tag" data-tone="info">esiti</span> esiti da vedere</li>
-              <li><svg className="roadmap-legend-edge" aria-hidden="true" width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" stroke="currentColor" strokeWidth="1.25" strokeDasharray="5 4" /></svg> arco nascosto</li>
-            </ul>
-            <Disclosure summary="Come leggere la mappa"><p>Il pallino colorato e il bordo indicano la disponibilità; il testo distingue progresso storico e stato attuale. L’etichetta «Consigliato» segnala il nodo consigliato. Le linee tratteggiate sono archi nascosti. L’etichetta «esiti da vedere» segnala valutazioni concluse su una sessione in pausa: le trovi riprendendo il nodo.</p></Disclosure>
-          </section>
-        </div>
-      </div>}
-      {view === 'detail' && <div className="roadmap-screen-page roadmap-detail-page">
-        <div className="roadmap-screen-bar">{backButton(`roadmap-detail-back-${snapshot.projectId}`, () => setView(detailBack))}<h2>Dettaglio del nodo</h2></div>
-        {preview && <Callout tone="warning">Anteprima della modifica: le modifiche non sono applicate alla roadmap.</Callout>}
-        {node && <div className="node-detail">
-          <section className="node-detail-head" data-availability={states[node.id]?.availability}>
-            <div className="node-detail-title">
-              <div className="node-detail-titlebar"><h3><span className="node-dot" aria-hidden="true" />{node.title}</h3>{activeNode && states[node.id]!.progress === 'appreso' ? <Badge tone="success" dot>Appreso</Badge> : activeNode && states[node.id]!.recommended ? <Badge tone="accent" dot>Consigliato</Badge> : null}</div>
-              {changes[node.id] && <p><Badge tone="warning">Anteprima: {changes[node.id]}.</Badge></p>}
-              {/* One headline badge in the title; the state in words below, each fact only when it says something. */}
-              {activeNode && (() => { const state = states[node.id]!; return <dl className="node-facts">
-                <div><dt>Disponibilità:</dt> <dd>{state.availability}</dd></div>
-                <div><dt>Progresso storico:</dt> <dd>{state.progress}</dd></div>
-                <div><dt>Obiettivi appresi:</dt> <dd>{state.learnedTargets} di {state.totalTargets}</dd></div>
-                {state.mastery !== 'non disponibile' && <div><dt>Padronanza corrente:</dt> <dd>{state.mastery}</dd></div>}
-                {state.memory !== 'non disponibile' && <div><dt>Memoria:</dt> <dd>{state.memory}</dd></div>}
-                {marks[node.id] ? <div><dt>Esiti:</dt> <dd>{outcomesWords(marks[node.id]!)} alla ripresa del nodo</dd></div> : null}
-              </dl>; })()}
-            </div>
-            {activeNode && <div className="node-detail-cta">
-              <button type="button" className="primary large" data-testid={`study-node-${node.id}`} disabled={choice.busy} aria-busy={choice.busy && verifying === undefined} onClick={() => {
-                if (node.id === active) { if (inNextChoice) leaveNextChoice(); else setView('study'); return; }
-                pickNode(node.id, states[node.id]!.availability === 'più avanti' ? 'learner_request' : 'recommendation');
-              }}><Icon name={states[node.id]!.availability === 'più avanti' ? 'arrowRight' : 'book'} />{states[node.id]!.availability === 'più avanti' ? 'Prosegui comunque' : 'Studia questo nodo'}</button>
-              {/* ONECHAT: «Studia questo nodo» moves the chat in course; «Nuova chat» leaves it in pause and starts another on this node. */}
-              {chatActive && <button type="button" data-testid={`new-chat-node-${node.id}`} disabled={choice.busy} onClick={() => pickNode(node.id, states[node.id]!.availability === 'più avanti' ? 'learner_request' : 'recommendation', true)}><Icon name="plus" />Nuova chat</button>}
-              <p role="status" aria-live="polite">{choice.busy ? 'Cambio del nodo in corso…' : choice.message}</p>
-            </div>}
-          </section>
-          {snapshot.focus.access.filter((grant) => grant.conceptId === node.id && grant.mode === 'relaxed').map((grant) => <Callout key={grant.requestId} tone="warning" icon="lock"><p>Accesso con riserva. {grant.reasons.map((reason) => {
-            const title = proposal.concepts.find((item) => item.id === reason.prerequisiteId)?.title ?? reason.prerequisiteId;
-            const why = reason.reason === 'learner_request' ? 'hai scelto di proseguire' : reason.reason === 'first_pass' ? 'prima esplorazione' : 'indicazione del pretest';
-            return `${title}: ${why} (affrontati ${reason.attemptedTargetCount}/${reason.targetCount}, appresi ${reason.learnedTargetCount}/${reason.targetCount})`;
-          }).join('; ')}.</p></Callout>)}
-          <div className="node-detail-grid">
-            <section className="node-section">
-              <h4>Obiettivi</h4>
-              <ul className="list-rows node-targets">{(changes[node.id] === 'nodo archiviato' ? proposal.targets : displayed.targets).filter((target) => target.conceptId === node.id).map((target) => <li key={target.id}><Icon name="target" />{target.statement}</li>)}</ul>
-            </section>
-            <section className="node-section">
-              <h4>{activeNode ? 'Prerequisiti effettivi' : 'Prerequisiti proposti'}</h4>
-              {(activeNode ?? node).prerequisiteIds.length ? <ul className="list-rows node-prerequisites">{(activeNode ?? node).prerequisiteIds.map((id) => {
-                const prerequisite = snapshot.focus.availability.find((item) => item.conceptId === node.id)?.prerequisites.find((item) => item.conceptId === id);
-                return <li key={id}><div className="row-main"><span className="row-title">{displayed.concepts.find((item) => item.id === id)?.title ?? id}</span>{prerequisite && <>
-                  <progress max={Math.max(1, prerequisite.requiredLearnedTargetCount)} value={Math.min(prerequisite.learnedTargetCount, prerequisite.requiredLearnedTargetCount)} aria-hidden="true" />
-                  <p className="row-meta">{prerequisiteReadiness(prerequisite)}</p>
-                </>}</div></li>;
-              })}</ul> : <p className="muted">Nessun prerequisito.</p>}
-            </section>
-          </div>
-          <ConceptCodeRefs codeRefs={node.codeRefs} projectId={snapshot.projectId} />
-          {nodeResumable.length > 0 && <section className="node-section"><h4>Valutazioni da riprendere</h4>{resumeList(nodeResumable, 'detail')}</section>}
-          {activeNode && <section className="node-section node-checks">
-            <h4>Conosci già questo argomento?</h4>
-            <p className="node-checks-lede">Puoi verificare tutto il nodo o un solo obiettivo. Supera la prova senza aiuti per segnare l’obiettivo come appreso. Per esercitarti durante lo studio, scegli «Mettiti alla prova» nella conversazione.</p>
-            <TestOutPanel snapshot={snapshot} conceptId={node.id} provisionals={provisionals} client={client} onReload={onReload} />
-          {proposal.targets.filter((target) => target.conceptId === node.id).map((target) => {
-            const last = snapshot.exercises?.findLast((exercise) => exercise.targetId === target.id && !exercise.sessionId);
-            return <div className="node-check" key={target.id}>
-              <button type="button" data-testid={`verify-target-${target.id}`} disabled={choice.busy} aria-busy={choice.busy && verifying === target.id} onClick={() => {
-                setVerifying(target.id);
-                setChoice({ busy: true, message: '' });
-                void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.id, testOut: true })
-                  .then(() => client.getProject(snapshot.projectId)).then(onReload)
-                  .then(() => setChoice({ busy: false, message: '' }))
-                  .catch((error: unknown) => setChoice({ busy: false, message: error instanceof MentatApiError && error.details && 'conflictType' in error.details && error.details.conflictType === 'exercise_answer_required'
-                    ? 'Hai già una prova aperta: rispondi prima a quella.' : 'Verifica non disponibile. Puoi continuare con la chat.' }))
-                  .finally(() => setVerifying(undefined));
-              }}><Icon name="check" />Verifica questo obiettivo: {target.statement}</button>
-              <ExercisePreparationStatus snapshot={snapshot} targetId={target.id} level={target.requiredLevel} client={client} onReload={onReload} />
-              {last && last.exerciseId !== snapshot.testOut?.currentExerciseId && last.exerciseId !== snapshot.pretest?.currentExerciseId &&
-                <ExercisePanel key={last.exerciseId} exercise={last} client={client} focusOnOpen={false} providerBusy={providerBusyNotice(provisionals, 'workId' in last ? last.workId : undefined)} />}
-            </div>;
-          })}
-          </section>}
-        </div>}
-      </div>}
       {qa}
     </dialog>}
   </>;

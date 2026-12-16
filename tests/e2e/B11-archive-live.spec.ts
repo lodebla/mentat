@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { newCommandId } from '../../packages/sdk/src/index';
 
 test('an already open dashboard removes an archived project', async ({ page }) => {

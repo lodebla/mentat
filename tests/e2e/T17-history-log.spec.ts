@@ -1,6 +1,7 @@
 // T17: the conversation log is paginated by cursor, and an open question offers «Rispondi», which cites it above the composer.
 // Each step waits for the server fact first (the API snapshot) and then looks at the page.
-import { expect, test, type Cookie } from '@playwright/test';
+import type { Cookie } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openStudy, startProvider, type ProviderAnswer, type StudyProvider } from './support/fixtb-study';
@@ -37,6 +38,8 @@ test('pages the log by cursor: the latest entries first, the older ones on reque
   for (let number = 1; number <= MESSAGES; number += 1) {
     await box.fill(`Messaggio ${number}`);
     await chat.getByRole('button', { name: 'Invia', exact: true }).click();
+    // The streamed text can be visible before the turn has committed to the log.
+    await expect.poll(async () => (await api.getProject(projectId)).conversation?.entries.at(-1)?.text).toBe(`Risposta ${number}`);
     await expect(chat.getByText(`Risposta ${number}`, { exact: true })).toBeVisible();
   }
 

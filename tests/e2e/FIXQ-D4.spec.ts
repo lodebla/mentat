@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 test('learner text wraps on the project dashboard at mobile width', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

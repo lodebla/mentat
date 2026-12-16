@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
-import { expect, test, type BrowserContext, type Page, type Request, type Route } from '@playwright/test';
+import type { BrowserContext, Page, Request, Route } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { seedStudyPass } from '../../packages/testing/src/index';

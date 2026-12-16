@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openProject } from '../../packages/testing/src/browser';
 
@@ -76,6 +76,25 @@ test('the personal reading names quantities, denominators and states in words an
     await expect(measures.getByText(/Definizione observed-recall-v1, introdotta il/)).toBeVisible();
     await expect(reading.getByRole('list', { name: 'Padronanza corrente' }).getByText('Obiettivo t1, revisione 1: da iniziare.')).toBeVisible();
     await expect(reading.getByText('È una stima del modello di memoria, non un ricordo osservato.')).toBeVisible();
+
+    for (const selector of ['.reading-presentation label', '.comparison-period']) {
+      const pair = reading.locator(selector);
+      await expect(pair).toHaveCount(2);
+      const first = (await pair.first().boundingBox())!;
+      const second = (await pair.last().boundingBox())!;
+      // Aligned to the pixel: layout rounding leaves differences of a thousandth of a pixel between engines and runs.
+      expect.soft(second.y).toBeCloseTo(first.y, 0);
+      expect.soft(second.height).toBeCloseTo(first.height, 0);
+    }
+    for (const label of await reading.locator('.comparison-period label').all()) {
+      expect.soft(await label.evaluate((element) => {
+        const range = document.createRange();
+        const text = element.lastChild!.lastChild ?? element.lastChild!;
+        range.setStart(text, text.textContent!.indexOf('('));
+        range.setEnd(text, text.textContent!.length);
+        return range.getClientRects().length;
+      })).toBe(1);
+    }
 
     // An evidence reaches the open page through the stream: the reading converges without a reload.
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });

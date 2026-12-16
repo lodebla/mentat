@@ -196,6 +196,8 @@ input[type="checkbox"].switch:disabled { opacity: 0.5; cursor: not-allowed; }
   --btn-primary-edge: light-dark(#0a57b6, #2366bb);
   --btn-primary-shadow: 0 1px 2px light-dark(rgb(11 99 206 / 0.3), rgb(0 0 0 / 0.45)), 0 2px 6px -2px light-dark(rgb(11 99 206 / 0.35), rgb(0 0 0 / 0.4)), inset 0 1px 0 rgb(255 255 255 / 0.18);
 }
+/* Keep short labels intact while allowing phrases to wrap at spaces. */
+button, a.button, .badge { overflow-wrap: normal; }
 button, a.button {
   display: inline-flex;
   align-items: center;

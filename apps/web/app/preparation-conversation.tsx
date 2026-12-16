@@ -1,5 +1,6 @@
 'use client';
 
+import { useComposer } from './use-composer';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { Conversation, ProjectSnapshot, SendPreparationMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
@@ -62,6 +63,7 @@ export function PreparationConversation({ snapshot, provisionals }: { snapshot: 
   const conversation = snapshot.preparation;
   const sessionId = conversation?.sessionId ?? null;
   const [text, setText] = useState('');
+  const composer = useComposer(text);
   const [pending, setPending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [message, setMessage] = useState('');
@@ -144,7 +146,7 @@ export function PreparationConversation({ snapshot, provisionals }: { snapshot: 
       <label htmlFor={composerId} className="visually-hidden">Messaggio al Tutor</label>
       <div className="tutor-composer-box">
         <div className="tutor-composer-row">
-          <textarea id={composerId} data-testid="preparation-message" rows={2} placeholder="Scrivi al Tutor…" aria-describedby={`${composerId}-hint`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
+          <textarea ref={composer} id={composerId} data-testid="preparation-message" rows={1} placeholder="Scrivi al Tutor…" aria-describedby={`${composerId}-hint`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
           <div className="tutor-composer-actions">
             {responding && <button type="button" className="ghost" data-testid="preparation-stop" aria-keyshortcuts="Alt+." disabled={stopping} aria-busy={stopping} onClick={() => void stopTurn()}><Icon name="x" />Ferma</button>}
             <button type="submit" className="tutor-send" data-testid="preparation-send" disabled={!text.trim()} aria-busy={pending}><Icon name="arrowRight" />Invia</button>

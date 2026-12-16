@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:e2e": "tsx packages/testing/src/run-playwright.ts"
+    "test:e2e": "tsx packages/testing/src/run-playwright.ts",
+    "qa:layout-summary": "tsx scripts/layout-audit-summary.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.65.0",

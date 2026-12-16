@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 test('the tester reads waits, jobs and a failed roadmap as a technical problem in words, and nothing once the view is off', async ({ page }) => {

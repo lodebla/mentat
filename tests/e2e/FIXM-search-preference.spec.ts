@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 test('a new preference after an unconfirmed save is sent as a new command', async ({ page }) => {
   const code = process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;

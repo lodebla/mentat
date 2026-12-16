@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 // Each provider gate is released by an observable browser state, never a timing delay.
 test('announces state changes and complete messages, never provisional words', async ({ page }) => {
@@ -81,7 +81,7 @@ test('announces state changes and complete messages, never provisional words', a
     const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
     // R13: «Studia questo nodo» opens the study view, which starts the Tutor.
     const starting = page.waitForResponse((response) => response.url().endsWith('/commands/start_tutor'));
-    await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(dialog.getByTestId('study-active-node')).toHaveText('Nodo attivo: Alfa');
     await expect(dialog.getByText(/Sessione/)).toHaveCount(0);
     expect(await (await starting).json()).toMatchObject({ status: 'accepted' });

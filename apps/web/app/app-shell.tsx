@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { CommandPalette, type PaletteNode } from './command-palette';
 import { Icon } from './icons';
@@ -64,6 +65,8 @@ export function AppShell({ account, projects: initialProjects, theme, children }
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  // On the dashboard the native hashchange drives the workspace. Elsewhere keep the shell across the route change.
+  const ProjectLink = pathname === '/' ? 'a' : Link;
   const [projects, setProjects] = useState(initialProjects);
   // Projects arrive newest first. Count backwards so adding a namesake leaves the others' numbers alone.
   const namedProjects = useMemo(() => {
@@ -153,12 +156,12 @@ export function AppShell({ account, projects: initialProjects, theme, children }
           : (
             <div className="nav-list nav-projects">
               {namedProjects.map((project) => (
-                <a key={project.projectId} href={`/${projectHomeHash(project.projectId)}`} className="nav-row" data-testid={`nav-project-${project.projectId}`}
+                <ProjectLink key={project.projectId} href={`/${projectHomeHash(project.projectId)}`} className="nav-row" data-testid={`nav-project-${project.projectId}`}
                   aria-current={pathname === '/' && project.projectId === currentProjectId ? 'page' : undefined}
                   title={STATUS_LABEL[project.status] ? `${project.topic} (${STATUS_LABEL[project.status]})` : project.topic}>
                   <span className="status-dot" data-status={project.status} aria-hidden="true" />
                   <span className="nav-label">{project.topic}</span>
-                </a>
+                </ProjectLink>
               ))}
             </div>
           )}

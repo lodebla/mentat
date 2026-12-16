@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { createDatabase } from '../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openOnlyProject, openTab } from '../../packages/testing/src/browser';
@@ -192,7 +193,7 @@ test('«Studia questo nodo» opens a study session past a suspended review, and 
   const detail = page.getByRole('dialog', { name: 'Vista della roadmap' });
   const study = async (node: RegExp) => {
     await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: node }).click();
-    await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
   };
 
   await study(/^Sottoquery: /);

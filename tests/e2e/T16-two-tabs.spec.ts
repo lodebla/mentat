@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject, openTab, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
@@ -118,7 +118,7 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     // The second tab starts a new chat on another node: the first one says where the session went and stays on the chat left, read-only.
     await second.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await second.getByRole('button', { name: 'Subquery: disponibile' }).click();
-    await second.getByRole('dialog', { name: 'Vista della roadmap' }).getByTestId('new-chat-node-subquery').click();
+    await second.getByRole('region', { name: /^Dettaglio del nodo / }).getByTestId('new-chat-node-subquery').click();
     await expect.poll(activeNodes).toEqual(['subquery']);
     // R13: «Nuova chat» opened the study view of the new node.
     await second.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Roadmap', exact: true }).click();
@@ -148,7 +148,7 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     // Its node on the map opens the study view of the resumed chat, which stays the active one.
     await openTab(page, 'Roadmap');
     await page.getByRole('button', { name: /^Join: / }).click();
-    await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect.poll(async () => (await client.getProject(projectId)).focus.activeSessionId).toBe(first.refs.sessionId);
     await expect(chat1.getByRole('separator')).toContainText(/^Ripresa · in pausa dal /);
     await expect(chat1.getByText('Riprendiamo da dove eravamo.', { exact: true })).toBeVisible();

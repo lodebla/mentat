@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { reloadConversation } from '../../packages/testing/src/browser';
 
 test('navigates a steps block from the keyboard, keeps the reached step after reload, and reads a comparison on a narrow screen', async ({ page }, testInfo) => {
@@ -72,7 +72,7 @@ test('navigates a steps block from the keyboard, keeps the reached step after re
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
     const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
     const activation = page.waitForResponse((response) => response.url().endsWith('/commands/activate_session'));
-    await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     expect((await activation).status()).toBe(200);
     // R13: «Studia questo nodo» opens the study view at once.
     await expect(dialog.getByTestId('study-active-node')).toHaveText('Nodo attivo: Alfa');

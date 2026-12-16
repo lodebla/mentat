@@ -251,6 +251,25 @@ pnpm test:e2e
 - Il clock di test si passa a `createTestEnvironment({ clock })`; il valore viene fissato per i processi web, worker e CLI. In produzione viene usato l’orologio di sistema.
 - Un test CLI standalone usa `createTestEnvironment({ startWeb: false, startWorker: false })` e `environment.runCli(...)`. Il test API usa il client SDK e cookie di sessione, non query private al database.
 
+### Audit del layout (strumento QA, su richiesta)
+
+Le spec e2e importano `test` ed `expect` da `tests/e2e/support/audited-test.ts`. Senza `MENTAT_LAYOUT_AUDIT` è il `test` di Playwright, invariato; con `MENTAT_LAYOUT_AUDIT=<cartella>` ogni contesto del browser (quello di default e quelli aperti dalla spec con `browser.newContext()`, anche negli hook) riceve un controllo nella pagina (`layout-audit-checker.ts`) che, dopo 300 ms senza cambi di DOM o dimensioni, cerca:
+
+- `wrapped-control`: etichetta breve (≤ 4 parole, ≤ 32 caratteri, compreso il testo di `::before`/`::after`) di bottone, tab, voce di menu, link-bottone, badge/chip o etichetta di uno switch che va a capo; una parola spezzata a metà in qualunque etichetta di controllo (`brokenWord`);
+- `misaligned-row`: in una riga flex/grid, controlli su una riga con centri verticali distanti più di 3 px, o un bottone a più di 6 px dalla prima riga di testo (placeholder) di una textarea vuota o di una riga accanto;
+- `clipped-text`: testo tagliato da `overflow: hidden|clip` senza ellissi né `line-clamp`;
+- `page-overflow`: documento più largo della finestra;
+- `overlap`: due elementi interattivi visibili, non annidati, sovrapposti di più di 3 px.
+
+Sono ignorati gli elementi invisibili, trasparenti, `aria-hidden`, `inert`, visivamente nascosti, fuori pagina o dietro un `dialog` modale. Ogni nuovo risultato (regola, percorso dell’elemento, testo) è registrato una volta per pagina in `<cartella>/<viewport>/findings.jsonl` (spec, titolo del test, percorso dell’URL senza query, viewport, rettangoli, dettagli), con uno screenshot dell’elemento evidenziato in `shots/`; `stats.jsonl` registra quante verifiche ha fatto ogni pagina e quanto sono costate. `MENTAT_LAYOUT_AUDIT_VIEWPORT=<larghezza>x<altezza>` fissa la finestra del passaggio (sotto i 768 px anche `isMobile` e `hasTouch`); le spec che impostano la propria finestra la mantengono. `MENTAT_LAYOUT_AUDIT_BROWSER=firefox` (o `webkit`) esegue il passaggio con quel browser (`pnpm exec playwright install firefox`): alcuni difetti, come «Riformula» spezzato su due righe, compaiono solo in Firefox. L’audit non fa fallire i test e non è un gate di CI; i contesti aperti con `browser.newContext()` ricevono la finestra del passaggio solo se la spec non ne sceglie una.
+
+```sh
+MENTAT_LAYOUT_AUDIT=/tmp/layout MENTAT_LAYOUT_AUDIT_VIEWPORT=1440x900 pnpm test:e2e tests/e2e/T15-rephrase.spec.ts
+MENTAT_LAYOUT_AUDIT=/tmp/layout MENTAT_LAYOUT_AUDIT_VIEWPORT=390x844 pnpm test:e2e
+MENTAT_LAYOUT_AUDIT=/tmp/layout-firefox MENTAT_LAYOUT_AUDIT_VIEWPORT=1440x900 MENTAT_LAYOUT_AUDIT_BROWSER=firefox pnpm test:e2e tests/e2e/T15-rephrase.spec.ts
+pnpm qa:layout-summary /tmp/layout   # Markdown per viewport, regola ed elemento, anche in /tmp/layout/summary.md
+```
+
 ### Controllo SQL (`pnpm sql:check`)
 
 `pnpm sql:check` (pacchetto `packages/sql-check`) confronta ogni chiamata `pg` di `packages/` e `apps/` con lo schema migrato. Richiede `MENTAT_TEST_DATABASE_URL`: crea un database temporaneo univoco, applica le migrazioni con `packages/db/src/migrate.ts` (si ferma alla prima che fallisce) e lo schema di pg-boss, controlla e lo elimina sempre, anche su errore o interruzione (la pulizia su SIGINT/SIGTERM è installata prima di inviare `CREATE DATABASE`). Non esegue mai l’SQL: per ogni testo invia solo Parse/Describe/Sync del protocollo esteso. Connessione, letture del catalogo e ogni Describe hanno la stessa scadenza (15 s): un server che accetta la connessione e non risponde fa fallire il comando invece di bloccarlo.

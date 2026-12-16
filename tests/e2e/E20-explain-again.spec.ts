@@ -2,7 +2,8 @@
 // Choosing it reuses the existing Tutor conversation (an explanation, no evaluation); ignoring it opens the planned trial, answered as usual.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { expect, test, type Locator } from '@playwright/test';
+import type { Locator } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
@@ -96,7 +97,7 @@ test('after two non-pass test-out trials the offer comes before the third, can b
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
   await openOnlyProject(page);
   await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: /^Sottoquery:/ }).click();
-  const testOut = page.getByRole('dialog').getByRole('region', { name: 'Test-out del nodo' });
+  const testOut = page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('region', { name: 'Test-out del nodo' });
   const offer = testOut.getByRole('button', { name: 'Spiegami di nuovo questo' });
 
   for (let attempt = 0; attempt < 2; attempt++) {

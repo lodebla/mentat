@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 
 // V08: with the instance's push service configured, «Account» asks for the browser permission only when the learner chooses to. A refused
 // permission is stated and stores no subscription; a granted one stores the learner's own subscription, push becomes a channel to choose,

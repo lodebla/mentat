@@ -53,7 +53,7 @@ export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadm
 }
 
 /** Signs the first learner up, configures the roles, accepts every disclosure and opens the conversation of a fresh study session. */
-export async function openStudy(page: Page, provider: StudyProvider, options: { email: string; topic: string; generator?: boolean; bootstrapCode?: string }): Promise<Locator> {
+export async function openStudy(page: Page, provider: StudyProvider, options: { email: string; topic: string; generator?: boolean; bootstrapCode?: string; onMap?: () => Promise<void>; onTelemetry?: () => Promise<void>; onPreparation?: () => Promise<void> }): Promise<Locator> {
   const code = options.bootstrapCode ?? process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
   if (!code) throw new Error('Bootstrap token unavailable');
   await page.goto('/bootstrap');
@@ -63,6 +63,7 @@ export async function openStudy(page: Page, provider: StudyProvider, options: { 
   await page.getByLabel('Password (almeno 12 caratteri)').fill('a-fixtb-browser-password');
   await page.getByTestId('bootstrap-submit').click();
   await page.waitForURL('/');
+  await options.onTelemetry?.();
   await page.getByTestId('telemetry-choice-submit').click();
   await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
   const roles = ['roadmap_generator', 'tutor', ...(options.generator ? ['artifact_generator'] : [])];
@@ -84,6 +85,7 @@ export async function openStudy(page: Page, provider: StudyProvider, options: { 
   await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
   await page.getByTestId('create-project').click();
   const editor = page.getByRole('region', { name: `Competenze per ${options.topic}` });
+  await options.onPreparation?.();
   await editor.getByRole('button', { name: 'Aggiungi competenza', exact: true }).click();
   const input = editor.getByLabel('Competenza 1');
   provider.performanceId.current = (await input.getAttribute('data-testid'))!.replace('performance-statement-', '');
@@ -94,10 +96,10 @@ export async function openStudy(page: Page, provider: StudyProvider, options: { 
   await expect(review.getByRole('strong').filter({ hasText: 'Alfa' })).toBeVisible();
   await review.getByRole('button', { name: 'Approva roadmap' }).click();
   await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
+  await options.onMap?.();
   await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
   const activation = page.waitForResponse((response) => response.url().endsWith('/commands/activate_session'));
-  await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
+  await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
   expect((await activation).status()).toBe(200);
   // R13: «Studia questo nodo» opens the study view itself once the confirmed focus reaches the node; its conversation is the Tutor's.
   await expect(page.getByRole('button', { name: 'Roadmap', exact: true })).toBeVisible();

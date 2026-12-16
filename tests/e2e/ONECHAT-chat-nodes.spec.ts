@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { createDatabase } from '../../packages/db/src/index';
 import { openTab, reloadConversation } from '../../packages/testing/src/browser';
@@ -88,7 +88,7 @@ test('a study chat crosses two nodes in sections, reachable from the sections co
     await page.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await page.getByRole('button', { name: 'Subquery: disponibile' }).click();
     const screen = page.getByRole('dialog', { name: 'Vista della roadmap' });
-    await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(page.getByText('Ora stai studiando «Subquery».').first()).toBeVisible();
     await expect(screen.getByText('Ora le subquery (2): una query dentro un’altra.')).toBeVisible();
     const focus = (await client.getProject(projectId)).focus;
@@ -171,7 +171,7 @@ test('a study chat crosses two nodes in sections, reachable from the sections co
     // «Nuova chat» from the map: a third chat, on Join.
     await openTab(page, 'Roadmap');
     await page.getByRole('button', { name: 'Join: disponibile' }).click();
-    await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByTestId('new-chat-node-joins').click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByTestId('new-chat-node-joins').click();
     await expect(page.getByTestId('study-active-node')).toHaveText('Nodo attivo: Join');
     await expect.poll(async () => (await client.getProject(projectId)).focus.sessions.filter((session) => session.kind === 'study' && session.status === 'active').map((session) => session.nodeId)).toEqual(['joins']);
     expect((await client.getProject(projectId)).focus.sessions.filter((session) => session.kind === 'study')).toHaveLength(3);
@@ -197,7 +197,7 @@ test('a study chat crosses two nodes in sections, reachable from the sections co
     await expect(page.getByRole('region', { name: 'Esercizio', exact: true })).toContainText('Quale join tiene tutte le righe di sinistra?');
     await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByRole('button', { name: 'Roadmap', exact: true }).click();
     await page.getByRole('button', { name: /^Subquery: / }).click();
-    await page.getByRole('dialog', { name: 'Vista della roadmap' }).getByTestId('new-chat-node-subquery').click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByTestId('new-chat-node-subquery').click();
     await page.getByRole('dialog', { name: 'Hai un esercizio senza risposta' }).getByTestId('leave-exercise-dont-know').click();
     await expect.poll(async () => (await client.getProject(projectId)).focus.sessions.filter((session) => session.kind === 'study').map((session) => [session.sessionId === third, session.status, session.nodeId]))
       .toEqual(expect.arrayContaining([[true, 'suspended', 'joins'], [false, 'active', 'subquery']]));

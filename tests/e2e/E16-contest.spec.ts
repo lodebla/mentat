@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
@@ -120,6 +120,10 @@ test('a pass contested after a later review stays visible, is excluded from the 
     const firstPanel = page.getByTestId('exercise-history').getByTestId('exercise-panel');
     const secondPanel = page.getByTestId('exercise-panel').last();
     await firstPanel.getByRole('button', { name: 'Contesta il voto' }).click();
+    const reason = firstPanel.getByTestId('exercise-contest-reason');
+    const form = firstPanel.getByTestId('exercise-contest-form');
+    await expect(reason).toBeVisible();
+    expect.soft((await reason.boundingBox())!.width).toBeGreaterThanOrEqual((await form.boundingBox())!.width - 1);
     await firstPanel.getByLabel('Perché? (facoltativo)').fill('La domanda era ambigua');
     // The Tutor's return message lands below the outcome while the contestation is being written: the form keeps what was written.
     returnGate.resolve();

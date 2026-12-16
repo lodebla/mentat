@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test, type Cookie, type Page } from '@playwright/test';
+import type { Cookie, Page } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { openOnlyProject } from '../../packages/testing/src/browser';
 
 let performanceId = '';
@@ -74,8 +75,7 @@ async function openStudy(page: Page) {
   await review.getByRole('button', { name: 'Approva roadmap' }).click();
   await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Vista della roadmap' });
-  await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
+  await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
   // R13: «Studia questo nodo» opens the study view at once.
   return page.getByRole('region', { name: 'Conversazione di studio' });
 }

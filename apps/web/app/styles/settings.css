@@ -126,11 +126,11 @@ body > aside.account-notice > .icon { color: var(--accent-text); }
 /* One level as a choice card: the legend is the card's header row. */
 .telemetry-level { margin: 0; padding: 1rem 1.1rem 1.1rem; border-radius: var(--r-card); background: var(--surface); display: flex; flex-direction: column; align-items: stretch; gap: 0.6rem; transition: border-color 160ms ease-out, background-color 160ms ease-out; }
 .telemetry-level[data-state="success"] { border-color: var(--accent-line); background: color-mix(in srgb, var(--accent-soft) 40%, var(--surface)); }
-.telemetry-level > legend { float: left; width: 100%; display: flex; align-items: center; gap: 0.55rem; padding: 0; font-size: 1rem; }
+.telemetry-level > legend { float: left; width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; padding: 0; font-size: 1rem; }
 .telemetry-level > legend > .badge { margin-inline-start: auto; }
 .telemetry-level-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-inner); background: var(--surface-3); color: var(--fg); }
 .telemetry-level[data-state="success"] .telemetry-level-icon { background: var(--accent-soft); color: var(--accent-text); }
-.telemetry-level-name { font-weight: 640; color: var(--fg-strong); }
+.telemetry-level-name { white-space: nowrap; font-weight: 640; color: var(--fg-strong); }
 .telemetry-purpose { margin: 0; font-size: 0.88rem; color: var(--muted); line-height: 1.5; }
 .telemetry-controls { display: grid; gap: 0.6rem; margin-top: auto; padding-top: 0.65rem; border-top: 1px solid var(--border); }
 .telemetry-controls > label:has(> .switch) { display: flex; align-items: flex-start; gap: 0.6rem; font-size: 0.9rem; line-height: 1.4; }

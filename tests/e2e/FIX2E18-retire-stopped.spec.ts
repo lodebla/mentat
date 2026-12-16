@@ -3,7 +3,7 @@
 // from the E14/E16 flows.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/audited-test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 test('the tester pool announces a replacement only when the retirement queued one', async ({ page }) => {

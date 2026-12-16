@@ -43,8 +43,8 @@ export function openWorkspace(projectId: string, tab: WorkspaceTab = 'percorso')
 }
 
 /**
- * The full-window view open over «Roadmap», as the address names it after the project: `:studio`, `:mappa`, `:nodo/<id>`; '' when the
- * address is the project page itself or another page. With it Back goes one level up and a reload opens the same view.
+ * The study sheet, legacy map link or expanded row named after the project: `:studio`, `:mappa`, `:nodo/<id>`; '' when the
+ * address is the project page itself or another page. Back returns to the previous entry and a reload restores the selection.
  */
 export function workspaceScreen(projectId: string): string {
   const base = `${workspaceHash(projectId)}:`;
