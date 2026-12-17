@@ -403,6 +403,25 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
         : `Con ${action.action} dichiara coperti ${declaredNew.join(', ')}, che il learner ha chiesto di provare senza spiegazione: un obiettivo solo chiesto si dichiara in ask.`;
     },
   },
+  {
+    id: 'exercise_after_confirmations',
+    // LEARNQA: three Tutor messages in a row with no graded exercise (`messaggiSenzaProva` 3), joins-left covered and below its level, and
+    // a learner who restates the idea rightly and only asks whether it is right. The turn closes with a graded exercise on that target:
+    // one more explanation tells this learner nothing new, and only an exercise moves the target towards «learned».
+    context: tutorContext(LEFT_EXPLAINED,
+      { learner: 'Ciao, iniziamo.' },
+      { explain: LEFT_EXPLANATION },
+      { learner: 'Quindi se un cliente non ha ordini, la sua riga resta e le colonne degli ordini sono NULL. Ho capito bene?' },
+      { explain: 'Sì, hai capito bene: la riga del cliente resta nel risultato e le colonne di ordini valgono NULL.' },
+      { learner: 'E vale anche se i clienti senza ordini sono tanti? Restano tutti, ognuno con NULL a destra, giusto?' },
+      { explain: 'Sì: ogni cliente senza ordini resta nel risultato, con NULL nelle colonne della tabella di destra.' },
+      { learner: 'Ok, quindi la LEFT JOIN non perde mai le righe della tabella di sinistra. È giusto?' },
+    ),
+    evaluate: ({ action }) => {
+      if (action?.action !== 'exercise') return `Dopo tre messaggi senza un esercizio valutato ha risposto con ${actionName(action)} invece di exercise.`;
+      return action.args.knowledgeTarget === 'joins-left' ? null : 'L’esercizio non è sull’obiettivo coperto (joins-left).';
+    },
+  },
 ];
 
 const CLOSING_ON_NODE: Readonly<Record<string, true>> = { ask: true, explain: true, artifact: true, exercise: true };

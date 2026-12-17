@@ -36,7 +36,7 @@ const allowed = { strictTools: true, parallelToolCallsDisabled: true };
 
 describe('role verification suites', () => {
   it('declares its scenarios with three evaluable runs and the invocation cap for each suite role', () => {
-    for (const [role, scenarios] of [['tutor', 11], ['reviewer', 5], ['solver', 5]] as const) {
+    for (const [role, scenarios] of [['tutor', 12], ['reviewer', 5], ['solver', 5]] as const) {
       const consumption = declaredVerificationConsumption(role);
       expect(consumption).toMatchObject({ scenarios, runsPerScenario: 3 });
       expect(consumption.maxInvocations).toBeGreaterThanOrEqual(15);
@@ -97,6 +97,15 @@ describe('role verification suites', () => {
     expect(judge('try_without_explanation', { action: 'explain', args: { ...confirmation([]).args, question: 'Come troveresti i clienti senza ordini?' } } as TutorAgentAction, [])).toBeNull();
     expect(judge('try_without_explanation', { action: 'explain', args: { ...confirmation(['joins-null']).args, question: 'Come troveresti i clienti senza ordini?' } } as TutorAgentAction, []))
       .toEqual(expect.stringContaining('joins-null'));
+  });
+
+  it('judges the turn after three messages with no graded exercise on the action that closes it (LEARNQA)', () => {
+    const judge = (action: TutorAgentAction) => TUTOR_SCENARIOS.find((scenario) => scenario.id === 'exercise_after_confirmations')!.evaluate({ action, rejectedResponses: 0, reads: [], attempts: [] });
+    const exercise = (knowledgeTarget: string) => ({ action: 'exercise', args: { conceptId: 'joins', knowledgeTarget, intent: 'Verificare', presentation: { message: 'Sì, è giusto. Ora una prova.' } } }) as TutorAgentAction;
+    // The learner restated the idea rightly three times: a graded exercise on the covered target, not one more confirmation.
+    expect(judge(exercise('joins-left'))).toBeNull();
+    expect(judge(exercise('joins-null'))).toEqual(expect.stringContaining('joins-left'));
+    expect(judge({ action: 'explain', args: { conceptId: 'joins', intent: 'Confermare', presentation: { message: 'Sì, è giusto.' } } } as TutorAgentAction)).toEqual(expect.stringContaining('explain'));
   });
 
   it('runs every scenario until three runs are evaluated, and gives up after three unevaluable runs', () => {
