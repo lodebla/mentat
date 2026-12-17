@@ -253,19 +253,22 @@ export function composeReviewPlan(input: ComposeReviewPlanInput): ComposedReview
 
 function reentrySample<E extends { readonly candidate: { readonly source: ReviewPlanCandidate } }>(ordered: readonly E[], reentry: ReviewReentryOrder): E[] {
   const concepts = new Set<string>();
-  const samples = ordered.filter(({ candidate: { source } }) => {
-    // A reconfirmation can lead the ordinary queue without measuring recall (e.g. L3 application).
-    if (!source.recallOnly) return false;
-    // A target no item can come for is never the concept's sample: the next target of the concept is, or none.
-    if (source.estimatedDurationSeconds === null && source.itemObtainable === false) return false;
-    const concept = `${source.projectId}\u0000${source.conceptId}`;
-    if (concepts.has(concept)) return false;
-    concepts.add(concept);
-    return true;
-  });
   const prerequisites = new Set(reentry.prerequisiteConceptIds);
-  const first = samples.filter(({ candidate: { source } }) => source.projectId === reentry.projectId && prerequisites.has(source.conceptId));
-  return [...first, ...samples.filter((entry) => !first.includes(entry))];
+  const first: E[] = [];
+  const rest: E[] = [];
+  for (const entry of ordered) {
+    const { source } = entry.candidate;
+    // A reconfirmation can lead the ordinary queue without measuring recall (e.g. L3 application).
+    if (!source.recallOnly) continue;
+    // A target no item can come for is never the concept's sample: the next target of the concept is, or none.
+    if (source.estimatedDurationSeconds === null && source.itemObtainable === false) continue;
+    const concept = `${source.projectId}\u0000${source.conceptId}`;
+    if (concepts.has(concept)) continue;
+    concepts.add(concept);
+    const isPrerequisite = source.projectId === reentry.projectId && prerequisites.has(source.conceptId);
+    (isPrerequisite ? first : rest).push(entry);
+  }
+  return first.concat(rest);
 }
 
 const DAY_MILLISECONDS = 86_400_000;

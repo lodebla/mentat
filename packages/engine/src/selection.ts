@@ -222,20 +222,6 @@ function verifiedLearnerRequest(input: ExerciseSelectionInput): ExerciseSelectio
     : { status: 'ignored', kind: request.kind, quote: request.quote, reason: 'quote_not_found' };
 }
 
-function isReviewDue(input: ExerciseSelectionInput): boolean {
-  const memory = input.memory;
-  return memory?.status === 'scheduled' &&
-    memory.targetId === input.targetId &&
-    memory.targetRevision === input.targetRevision &&
-    Date.parse(memory.dueAt) <= input.now.getTime();
-}
-
-/** At least one answer measured the recall of the target, so FSRS has a memory to schedule and the review plan can propose the target. */
-function hasMeasuredRecall(input: ExerciseSelectionInput): boolean {
-  const memory = input.memory;
-  return memory?.status === 'scheduled' && memory.targetId === input.targetId && memory.targetRevision === input.targetRevision;
-}
-
 function hasHelpSince(input: ExerciseSelectionInput, evidence: Evidence): boolean {
   return input.helpSinceEvidence.some((help) =>
     help.targetId === input.targetId &&
@@ -293,17 +279,20 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     String(item.targetRevision) === input.targetRevision &&
     item.level === input.level,
   );
+  const audit = {
+    policyVersion: PRODUCTIVE_DIFFICULTY_POLICY_VERSION,
+    targetId: input.targetId,
+    targetRevision: input.targetRevision,
+    level: input.level,
+    recentEvidenceIds: recent.map(({ id }) => id),
+    learnerRequest: request,
+    observedEloRating: input.eloRating,
+  } as const;
   if (latest && !latestItem) {
     return {
       status: 'blocked',
       reason: 'history_item_missing',
-      policyVersion: PRODUCTIVE_DIFFICULTY_POLICY_VERSION,
-      targetId: input.targetId,
-      targetRevision: input.targetRevision,
-      level: input.level,
-      recentEvidenceIds: recent.map(({ id }) => id),
-      learnerRequest: request,
-      observedEloRating: input.eloRating,
+      ...audit,
       requestedBand: null,
       availability: null,
       ruleApplied: 'history_item_missing',
@@ -320,13 +309,7 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     return {
       status: 'blocked',
       reason: 'persistent_error',
-      policyVersion: PRODUCTIVE_DIFFICULTY_POLICY_VERSION,
-      targetId: input.targetId,
-      targetRevision: input.targetRevision,
-      level: input.level,
-      recentEvidenceIds: recent.map(({ id }) => id),
-      learnerRequest: request,
-      observedEloRating: input.eloRating,
+      ...audit,
       requestedBand: baseBand,
       availability: null,
       ruleApplied: 'persistent_error_blocked',
@@ -347,7 +330,7 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
       ruleApplied = request.kind === 'consolidate' ? 'learner_consolidate' : 'learner_less_load';
     }
     if (persistentErrorGate) notes.push('persistent_error_cleared_by_request');
-  } else if (persistentErrorGate && helped) {
+  } else if (persistentErrorGate) {
     requestedBand = baseBand;
     ruleApplied = 'persistent_error_after_help_keeps_band';
     notes.push('persistent_error_cleared_by_help');
@@ -357,15 +340,14 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
   } else if (latest.verdict === 'pass' && latest.perceivedDifficulty === 'easy') {
     requestedBand = shiftBand(baseBand, 1);
     ruleApplied = 'easy_pass_increases_band';
-  } else if (latest.verdict === 'pass') {
-    requestedBand = baseBand;
-    ruleApplied = 'pass_keeps_band';
   } else {
     requestedBand = baseBand;
-    ruleApplied = 'non_pass_keeps_band';
+    ruleApplied = latest.verdict === 'pass' ? 'pass_keeps_band' : 'non_pass_keeps_band';
   }
 
-  const reviewDue = isReviewDue(input);
+  const { memory } = input;
+  const hasMeasuredRecall = memory?.status === 'scheduled' && memory.targetId === input.targetId && memory.targetRevision === input.targetRevision;
+  const reviewDue = hasMeasuredRecall && Date.parse(memory.dueAt) <= input.now.getTime();
   if (reviewDue && input.level !== 2) notes.push('recall_due_ignored_for_level');
 
   // A passed item does not come back, whatever administered it; a review may ask it again: a spaced recall of the same item is legitimate.
@@ -395,21 +377,15 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     candidates = candidates.filter((candidate) => !isSeenHard(candidate));
   }
 
-  const prepare = <Priority extends 'interactive' | 'background'>(priority: Priority, difficultyBand: ExerciseDifficultyBand = requestedBand) => ({
+  const prepare = <Priority extends 'interactive' | 'background'>(priority: Priority) => ({
     targetId: input.targetId,
     targetRevision: input.targetRevision,
     level: input.level,
-    difficultyBand,
+    difficultyBand: requestedBand,
     priority,
   });
   const common = (availability: SelectionAvailability): ExerciseSelectionDecision => ({
-    policyVersion: PRODUCTIVE_DIFFICULTY_POLICY_VERSION,
-    targetId: input.targetId,
-    targetRevision: input.targetRevision,
-    level: input.level,
-    recentEvidenceIds: recent.map(({ id }) => id),
-    learnerRequest: request,
-    observedEloRating: input.eloRating,
+    ...audit,
     requestedBand,
     availability,
     ruleApplied,
@@ -440,33 +416,40 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     };
   }
 
-  const requestedBandCandidates = candidates.filter(({ item }) => item.difficultyBand === requestedBand);
-  const selectedBand = requestedBandCandidates.length > 0
-    ? requestedBand
-    : nearestAvailableBand(requestedBand, [...new Set(candidates.map(({ item }) => item.difficultyBand))]);
+  let selectedBand = requestedBand;
+  let inBand = candidates.filter(({ item }) => item.difficultyBand === requestedBand);
+  if (inBand.length === 0) {
+    selectedBand = nearestAvailableBand(requestedBand, [...new Set(candidates.map(({ item }) => item.difficultyBand))]);
+    inBand = candidates.filter(({ item }) => item.difficultyBand === selectedBand);
+  }
   const fallback = selectedBand !== requestedBand;
   // At the ceiling a satisfied target is not asked for more: the choice moves to another band without generating anything.
-  if (satisfied) notes.push('no_new_item');
-  else if (fallback) notes.push('difficulty_band_unavailable');
-  if (!satisfied && fallback && backgroundBlocked) notes.push('verification_unavailable');
+  let availability: SelectionAvailability = 'requested_band';
+  if (satisfied) {
+    availability = 'no_new_item';
+    notes.push('no_new_item');
+  } else if (fallback) {
+    availability = 'band_unavailable';
+    notes.push('difficulty_band_unavailable');
+    if (backgroundBlocked) notes.push('verification_unavailable');
+  }
 
-  const inBand = candidates.filter(({ item }) => item.difficultyBand === selectedBand);
   // A target learned on an item that measures no recall has no memory to schedule, and the review plan never proposes it. Until one
   // answer has measured its recall, a level 2 exercise is a recall item the learner has not seen, when the chosen band holds one. The
   // preference comes last: it never moves the difficulty band and never brings back a seen item.
-  const firstRecall = input.level === 2 && !reviewDue && !hasMeasuredRecall(input)
-    ? inBand.filter(({ item }) => item.memoryMeasurement === 'recall' && !seen.has(item.itemId))
-    : [];
-  const candidate = chooseLeastRecent(firstRecall.length > 0 ? firstRecall : inBand, mostRecentlyUsedAt(input.evidence), seen);
+  if (input.level === 2 && !hasMeasuredRecall) {
+    const unseenRecalls = inBand.filter(({ item }) => item.memoryMeasurement === 'recall' && !seen.has(item.itemId));
+    if (unseenRecalls.length > 0) inBand = unseenRecalls;
+  }
+  const candidate = chooseLeastRecent(inBand, mostRecentlyUsedAt(input.evidence), seen);
 
   return {
-    ...common(satisfied ? 'no_new_item' : fallback ? 'band_unavailable' : 'requested_band'),
-    notes,
+    ...common(availability),
     status: 'selected',
     candidate: candidate.item,
     candidatePoolItemVersion: candidate.poolItemVersion,
     selectedBand,
-    preparation: fallback && !satisfied && !backgroundBlocked ? prepare('background') : null,
+    preparation: availability === 'band_unavailable' && !backgroundBlocked ? prepare('background') : null,
   };
 }
 

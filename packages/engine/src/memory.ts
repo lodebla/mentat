@@ -165,7 +165,7 @@ export async function getInitialMemorySchedulerPolicy(): Promise<MemoryScheduler
   return { schedulerPolicyVersion: INITIAL_MEMORY_SCHEDULER_POLICY_VERSION, ...await buildMemoryPolicyDefinition() };
 }
 
-function compareMemoryObservations(left: MemoryObservation, right: MemoryObservation): number {
+export function compareMemoryObservations(left: MemoryObservation, right: MemoryObservation): number {
   return Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.answerSequence - right.answerSequence;
 }
 

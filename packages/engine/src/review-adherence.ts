@@ -1,4 +1,4 @@
-import { reconstructMemory, type MemoryObservation, type MemorySchedulerPolicy } from './memory';
+import { compareMemoryObservations, reconstructMemory, type MemoryObservation, type MemorySchedulerPolicy } from './memory';
 import type { TargetLearnedConcession } from './progress';
 import type { VersionInForce } from './progress-reading';
 
@@ -177,20 +177,17 @@ export async function memoryDueEpisodes(
   recorded: readonly RecordedDeadline[] = [],
 ): Promise<DueEpisode[]> {
   const supportKey = (targetId: string, targetRevision: string, evidenceIds: readonly string[]) => [targetId, targetRevision, ...[...evidenceIds].sort()].join('\u0000');
-  const snapshots = new Map<string, RecordedDeadline[]>();
-  for (const snapshot of [...recorded].sort((left, right) => left.sequence - right.sequence)) {
-    const key = supportKey(snapshot.targetId, snapshot.targetRevision, snapshot.supportEvidenceIds);
-    snapshots.set(key, [...(snapshots.get(key) ?? []), snapshot]);
-  }
-  const byRevision = new Map<string, MemoryObservation[]>();
-  for (const observation of observations) {
-    if (observation.validity !== 'active' || observation.rating === null || observation.afterClarification) continue;
-    const key = `${observation.targetId}\u0000${observation.targetRevision}`;
-    byRevision.set(key, [...(byRevision.get(key) ?? []), observation]);
-  }
+  const snapshots = Map.groupBy(
+    recorded.toSorted((left, right) => left.sequence - right.sequence),
+    (snapshot) => supportKey(snapshot.targetId, snapshot.targetRevision, snapshot.supportEvidenceIds),
+  );
+  const eligible = observations.filter((observation) =>
+    observation.validity === 'active' && observation.rating !== null && !observation.afterClarification,
+  );
+  const byRevision = Map.groupBy(eligible, ({ targetId, targetRevision }) => `${targetId}\u0000${targetRevision}`);
   const episodes: DueEpisode[] = [];
   for (const group of byRevision.values()) {
-    const ordered = [...group].sort((left, right) => Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.answerSequence - right.answerSequence);
+    const ordered = group.sort(compareMemoryObservations);
     for (const [index, observation] of ordered.entries()) {
       const support = ordered.slice(0, index + 1);
       const matching = snapshots.get(supportKey(observation.targetId, observation.targetRevision, support.map(({ id }) => id))) ?? [];

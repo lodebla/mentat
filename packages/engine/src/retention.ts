@@ -1,5 +1,5 @@
 import { Rating } from 'ts-fsrs';
-import type { MemoryObservation, RecallOutcome } from './memory';
+import { compareMemoryObservations, type MemoryObservation, type RecallOutcome } from './memory';
 
 /**
  * The memory chronology of a project (Iterazione spec, «Ricordo osservato» and «Ritenzione»): what each answer is for memory, read from the
@@ -48,7 +48,7 @@ function persistedRecall(observation: MemoryEvidence): 'success' | 'failure' | n
  * an answer that has none on its own.
  */
 export function memoryChronology(observations: readonly MemoryEvidence[]): MemoryStep[] {
-  const ordered = [...observations].sort((left, right) => Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.answerSequence - right.answerSequence);
+  const ordered = observations.toSorted(compareMemoryObservations);
   const anchors = new Map<string, Map<string, number>>();
   return ordered.map((observation): MemoryStep => {
     const at = Date.parse(observation.answeredAt);

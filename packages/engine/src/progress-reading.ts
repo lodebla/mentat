@@ -318,9 +318,10 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
   const projectionById = new Map(input.currentTargets.map((target) => [target.targetId, target]));
   const currentMastery = roadmap.targets.map((target) => {
     const projection = projectionById.get(target.id);
-    const state = projection?.needsVerification ? 'to_reconfirm' as const
-      : projection?.progress === 'learned' ? 'mastered' as const
-      : projection?.progress === 'learning' ? 'learning' as const : 'unseen' as const;
+    let state: ProgressReading['currentMastery'][number]['state'] = 'unseen';
+    if (projection?.needsVerification) state = 'to_reconfirm';
+    else if (projection?.progress === 'learned') state = 'mastered';
+    else if (projection?.progress === 'learning') state = 'learning';
     return { targetId: target.id, revision: target.revision, state };
   });
   // Faced by the end of the period: the first answer on the target (TargetStarted, which a contest does not revoke) or a milestone. The
@@ -404,10 +405,10 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
     modelConfigIds: distinct(observed.flatMap(({ modelConfigId, producerConfigIds }) => [modelConfigId, ...(producerConfigIds ?? [])])),
   };
 
-  const measurableFrom = (definition: MeasureDefinition) => [period.from, definition.collectedSince].sort().at(-1)!;
+  const measurableFrom = ({ collectedSince }: MeasureDefinition) => collectedSince > period.from ? collectedSince : period.from;
   const declaration = (definition: MeasureDefinition): MeasureDeclaration => ({
     id: definition.id, version: definition.version, introducedAt: definition.introducedAt, definition: definition.definition,
-    period: { from: period.from, to: period.to, measurableFrom: measurableFrom(definition), neverCollectedBefore: measurableFrom(definition) > period.from },
+    period: { from: period.from, to: period.to, measurableFrom: measurableFrom(definition), neverCollectedBefore: definition.collectedSince > period.from },
     context,
   });
   const measure = (definition: MeasureDefinition, values: { value: number; denominator: number; sampleSize: number; unmeasured: number; unmeasuredDescription: string; breakdown?: Record<string, number> }): Measure => ({
@@ -459,8 +460,9 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
       case 'level_progress': {
         // A valid pass without help on the end-of-period revision, test-outs included at their level.
         const from = measurableFrom(definition);
+        const byTarget = Map.groupBy(input.observations, ({ targetId }) => targetId);
         const levels = atEnd.targets.map((target) => {
-          const onRevision = input.observations.filter((observation) => observation.targetId === target.id && observation.targetRevision === target.revision && observation.answeredAt <= period.to);
+          const onRevision = (byTarget.get(target.id) ?? []).filter(({ targetRevision, answeredAt }) => targetRevision === target.revision && answeredAt <= period.to);
           const passes = onRevision.filter((observation) => observation.validity === 'active' && !observation.afterClarification && observation.verdict === 'pass');
           const highest = (list: readonly ReadingObservation[]) => Math.max(0, ...list.map(({ level }) => level));
           return { before: highest(passes.filter(({ answeredAt }) => answeredAt < from)), end: highest(passes), answered: onRevision.length > 0 };
@@ -530,10 +532,11 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
         }
         const counts = recallPopulation.map((targetId) => successes.get(targetId) ?? 0);
         const withCount = (matches: (count: number) => boolean) => counts.filter(matches).length;
+        const threeOrMore = withCount((count) => count >= 3);
         return measure(definition, {
-          value: withCount((count) => count >= 3), denominator: recallPopulation.length, sampleSize: recallPopulation.length,
+          value: threeOrMore, denominator: recallPopulation.length, sampleSize: recallPopulation.length,
           unmeasured: 0, unmeasuredDescription: 'Nessuno: un obiettivo appreso senza richiami riusciti conta fra quelli con nessun richiamo.',
-          breakdown: { none: withCount((count) => count === 0), one: withCount((count) => count === 1), two: withCount((count) => count === 2), threeOrMore: withCount((count) => count >= 3) },
+          breakdown: { none: withCount((count) => count === 0), one: withCount((count) => count === 1), two: withCount((count) => count === 2), threeOrMore },
         });
       }
       default: throw new Error(`Unknown measure ${definition.id}`);
@@ -557,33 +560,33 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
   // the period (the late answer to an administration opened before a patch): every version the project had is known.
   const requiredLevels = new Map([...input.replacedRoadmaps.map(({ roadmap: version }) => version), input.roadmap]
     .flatMap(({ targets }) => targets.map((target) => [revisionKey(target.id, target.revision), target.requiredLevel] as const)));
+  const revisionsIncluding = (observations: readonly MemoryEvidence[]) => {
+    const named = new Map(targetRevisions);
+    for (const { targetId, targetRevision: revision } of observations) {
+      const requiredLevel = requiredLevels.get(revisionKey(targetId, revision));
+      if (requiredLevel === undefined) continue;
+      named.set(`${targetId}\u0000${revision}\u0000${requiredLevel}`, { targetId, revision, requiredLevel });
+    }
+    return [...named.values()];
+  };
   const retentionWindows = definitions.flatMap((definition): RetentionWindowReading[] => {
     const bounds = retentionBounds.get(definition.id);
     if (!bounds) return [];
     const range = { from: measurableFrom(definition), to: period.to };
     const counts = retentionWindow(chronology, bounds, range, sinceLastObservationDays);
-    const counted = windowRecalls(chronology, bounds, range).flatMap(({ observation: { targetId, targetRevision: revision } }) => {
-      const requiredLevel = requiredLevels.get(revisionKey(targetId, revision));
-      return requiredLevel === undefined ? [] : [{ targetId, revision, requiredLevel }];
-    });
-    const named = new Map([...context.targetRevisions, ...counted].map((entry) => [`${revisionKey(entry.targetId, entry.revision)}\u0000${entry.requiredLevel}`, entry] as const));
-    return [{ ...declaration(definition), context: { ...context, targetRevisions: [...named.values()] }, ...counts, denominator: { description: definition.denominator, value: counts.sampleSize } }];
+    const recalls = windowRecalls(chronology, bounds, range).map(({ observation }) => observation);
+    return [{ ...declaration(definition), context: { ...context, targetRevisions: revisionsIncluding(recalls) }, ...counts, denominator: { description: definition.denominator, value: counts.sampleSize } }];
   });
   const speedDefinition = definitions.find(({ id }) => id === 'learning_speed') ?? MEASURE_DEFINITIONS.find(({ id }) => id === 'learning_speed')!;
   const { speed, counted } = learningSpeed({ input, definition: speedDefinition, from: measurableFrom(speedDefinition), history, inForce, periodTargetIds, assessmentEvidence });
   // The context names the attempts the counts are made of too, also those before the period: their types, versions and revisions. It adds no
   // roadmap version: the versions in force in the period are still the only ones it names.
-  const countedRevisions = counted.flatMap(({ targetId, targetRevision: revision }) => {
-    const requiredLevel = requiredLevels.get(revisionKey(targetId, revision));
-    return requiredLevel === undefined ? [] : [{ targetId, revision, requiredLevel }];
-  });
-  const speedRevisions = new Map([...context.targetRevisions, ...countedRevisions].map((entry) => [`${revisionKey(entry.targetId, entry.revision)}\u0000${entry.requiredLevel}`, entry] as const));
   const speedSnapshots = distinct([...repositorySnapshotIds, ...counted.map(({ repositorySnapshotId }) => repositorySnapshotId ?? null)]);
   const velocity: VelocityReading = {
     ...declaration(speedDefinition),
     context: {
       ...context,
-      targetRevisions: [...speedRevisions.values()],
+      targetRevisions: revisionsIncluding(counted),
       ...(speedSnapshots.length ? { repositorySnapshotIds: speedSnapshots } : {}),
       exerciseTypes: distinct([...context.exerciseTypes, ...counted.map(({ exerciseType }) => exerciseType)]),
       exerciseLevels: distinct([...context.exerciseLevels, ...counted.map(({ level }) => String(level))]),

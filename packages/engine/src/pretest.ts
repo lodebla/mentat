@@ -1,7 +1,6 @@
 import type { EvidenceValidity, EvidenceVerdict } from './evidence.js';
 import type {
   PretestOrientation,
-  PretestOrientationOrigin,
   PretestSupportResponse,
   RoadmapStructure,
   RoadmapTarget,
@@ -59,18 +58,9 @@ function transitiveAncestorsByConcept(
   return ancestorsByConcept;
 }
 
-function pretestOrientationId(input: {
-  readonly runId: string;
-  readonly roadmapVersion: string;
-  readonly origin: PretestOrientationOrigin;
-  readonly conceptId: string;
-  readonly status: PretestOrientation['status'];
-  readonly targetRevisions: readonly TargetRevisionRef[];
-  readonly supportOrientationIds: readonly string[];
-  readonly supportEvidenceIds: readonly string[];
-}): string {
-  return JSON.stringify([
-    input.runId,
+function withOrientationId(runId: string, input: Omit<PretestOrientation, 'id'>): PretestOrientation {
+  const id = JSON.stringify([
+    runId,
     input.roadmapVersion,
     input.origin,
     input.conceptId,
@@ -79,6 +69,7 @@ function pretestOrientationId(input: {
     input.supportOrientationIds,
     input.supportEvidenceIds,
   ]);
+  return { id, ...input };
 }
 
 export function classifyPretest(input: ClassifyPretestInput): PretestOrientation[] {
@@ -86,12 +77,7 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
   const conceptById = new Map(input.roadmap.concepts.map((concept) => [concept.id, concept]));
   const ancestorsByConcept = transitiveAncestorsByConcept(input.roadmap, conceptById);
   const targetsById = new Map(input.roadmap.targets.map((target) => [target.id, target]));
-  const targetsByConcept = new Map<string, RoadmapTarget[]>();
-  for (const target of input.roadmap.targets) {
-    const targets = targetsByConcept.get(target.conceptId) ?? [];
-    targets.push(target);
-    targetsByConcept.set(target.conceptId, targets);
-  }
+  const targetsByConcept = Map.groupBy(input.roadmap.targets, (target) => target.conceptId);
 
   const directlyObservedConceptIds = new Set(input.queriedConceptIds);
   const responsesByConcept = new Map<string, PretestResponseObservation[]>();
@@ -113,7 +99,6 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
   const orientations: PretestOrientation[] = [];
   for (const conceptId of [...directlyObservedConceptIds].sort(compareText)) {
     if (!conceptById.has(conceptId)) continue;
-    const hasTargets = (targetsByConcept.get(conceptId)?.length ?? 0) > 0;
     const responses = responsesByConcept.get(conceptId) ?? [];
     responses.sort((left, right) => compareText(left.observedAt, right.observedAt) || (left.sequence ?? 0) - (right.sequence ?? 0) || compareText(left.evidenceId, right.evidenceId));
     // Keep the latest uninterrupted run on each target. Each study exercise is a fresh check on its own.
@@ -132,16 +117,12 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
       else deciding.push(response);
     }
     const hasDifficulty = deciding.some(({ verdict }) => verdict === 'partial' || verdict === 'fail');
-    const passed = new Set(deciding.filter(({ verdict }) => verdict === 'pass').map(({ targetId }) => targetId));
-    const allObservedTargetsPassed = hasTargets && passed.size > 0 && passed.size === firstCurrent.size;
-    const status: PretestOrientation['status'] = hasDifficulty
-      ? 'needs_check'
-      : allObservedTargetsPassed
-        ? 'verified_l2'
-        : 'unassessed';
-    const supportingResponses = status === 'verified_l2'
-      ? deciding.filter(({ verdict }) => verdict === 'pass')
-      : deciding;
+    const passes = deciding.filter(({ verdict }) => verdict === 'pass');
+    const passedTargets = new Set(passes.map(({ targetId }) => targetId));
+    let status: PretestOrientation['status'] = 'unassessed';
+    if (hasDifficulty) status = 'needs_check';
+    else if (passedTargets.size > 0 && passedTargets.size === firstCurrent.size) status = 'verified_l2';
+    const supportingResponses = status === 'verified_l2' ? passes : deciding;
     const targetRevisions: TargetRevisionRef[] = [
       ...new Map(supportingResponses.map(({ targetId, targetRevision }) => [
         targetId,
@@ -158,32 +139,18 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
       ...(response.administrationId ? { administrationId: response.administrationId } : {}),
       ...(response.source ? { source: response.source } : {}),
     });
-    const supportEvidenceIds = supportingResponses.map(({ evidenceId }) => evidenceId);
-    const supportResponses = supportingResponses.map(describe);
-    const supportOrientationIds: string[] = [];
-    const orientationIdInput = {
-      runId: input.runId,
-      roadmapVersion: input.roadmap.version,
-      origin: 'direct' as const,
-      conceptId,
-      status,
-      targetRevisions,
-      supportOrientationIds,
-      supportEvidenceIds,
-    };
-    orientations.push({
-      id: pretestOrientationId(orientationIdInput),
+    orientations.push(withOrientationId(input.runId, {
       conceptId,
       origin: 'direct',
       status,
       roadmapVersion: input.roadmap.version,
       targetRevisions,
-      supportEvidenceIds,
-      supportOrientationIds,
-      supportResponses,
+      supportEvidenceIds: supportingResponses.map(({ evidenceId }) => evidenceId),
+      supportOrientationIds: [],
+      supportResponses: supportingResponses.map(describe),
       ...(superseded.length > 0 ? { supersededResponses: superseded.map(describe) } : {}),
       occurredAt,
-    });
+    }));
   }
 
   const directOrientationByConcept = new Map(orientations.map((orientation) => [orientation.conceptId, orientation]));
@@ -194,59 +161,37 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
     for (const ancestorId of ancestorsByConcept.get(orientation.conceptId) ?? []) {
       const direct = directOrientationByConcept.get(ancestorId);
       if (direct?.status === 'needs_check' || direct?.status === 'verified_l2') continue;
-      if ((targetsByConcept.get(ancestorId) ?? []).length === 0) continue;
+      if (!targetsByConcept.has(ancestorId)) continue;
       const supporting = supportingOrientationsByAncestor.get(ancestorId) ?? [];
       supporting.push(orientation);
       supportingOrientationsByAncestor.set(ancestorId, supporting);
     }
   }
 
-  const inferredOrientations: PretestOrientation[] = [];
   for (const [conceptId, supportingOrientations] of supportingOrientationsByAncestor) {
-    const targetRevisions = (targetsByConcept.get(conceptId) ?? [])
-      .slice()
+    const targetRevisions = targetsByConcept.get(conceptId)!
       .sort((left, right) => compareText(left.id, right.id))
       .map(({ id, revision }) => ({ targetId: id, revision }));
-    const supporting = supportingOrientations.slice().sort((left, right) =>
+    const supporting = supportingOrientations.sort((left, right) =>
       compareText(left.conceptId, right.conceptId) || compareText(left.id, right.id),
     );
-    const supportOrientationIds = supporting.map(({ id }) => id);
-    const supportEvidenceIds = [...new Set(supporting.flatMap(({ supportEvidenceIds: ids }) => ids))].sort(compareText);
-    const supportResponsesById = new Map<string, PretestSupportResponse>();
-    for (const orientation of supporting) {
-      for (const response of orientation.supportResponses) {
-        supportResponsesById.set(response.evidenceId, response);
-      }
-    }
-    const supportResponses = [...supportResponsesById.values()].sort((left, right) =>
+    // Each evidence was admitted once and belongs to just one directly observed concept.
+    const supportResponses = supporting.flatMap((orientation) => orientation.supportResponses).sort((left, right) =>
       compareText(left.occurredAt, right.occurredAt) || compareText(left.evidenceId, right.evidenceId),
     );
-    const status = 'presumed_known' as const;
-    const id = pretestOrientationId({
-      runId: input.runId,
-      roadmapVersion: input.roadmap.version,
-      origin: 'inferred',
-      conceptId,
-      status,
-      targetRevisions,
-      supportOrientationIds,
-      supportEvidenceIds,
-    });
-    inferredOrientations.push({
-      id,
+    orientations.push(withOrientationId(input.runId, {
       conceptId,
       origin: 'inferred',
-      status,
+      status: 'presumed_known',
       roadmapVersion: input.roadmap.version,
       targetRevisions,
-      supportEvidenceIds,
-      supportOrientationIds,
+      supportEvidenceIds: supportResponses.map(({ evidenceId }) => evidenceId).sort(compareText),
+      supportOrientationIds: supporting.map(({ id }) => id),
       supportResponses,
       occurredAt,
-    });
+    }));
   }
 
-  orientations.push(...inferredOrientations);
   orientations.sort((left, right) =>
     compareText(left.conceptId, right.conceptId) || compareText(left.origin, right.origin),
   );
