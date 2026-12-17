@@ -6,7 +6,9 @@ import { openOnlyProject, reloadConversation } from '../../packages/testing/src/
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openStudy, startProvider, type ProviderAnswer, type StudyProvider } from './support/fixtb-study';
 
-const ask = (message: string): ProviderAnswer => ({ name: 'ask', args: { conceptId: 'a', intent: 'Verificare', presentation: { message }, response: { kind: 'free_text' } } });
+// LEARNQA: a typed message answers a question only once the Tutor's turn that takes it gives a verdict on it, so every turn after the
+// opening gives one. With no learner message to judge (a resumption) the verdict is ignored.
+const ask = (message: string, previousAnswer?: 'correct'): ProviderAnswer => ({ name: 'ask', args: { conceptId: 'a', intent: 'Verificare', presentation: { message }, response: { kind: 'free_text' }, ...(previousAnswer ? { previousAnswer } : {}) } });
 const FIRST_QUESTION = 'Quale replica preferisci?';
 const MESSAGES = 26;
 
@@ -18,8 +20,8 @@ let projectId = '';
 let tutorCalls = 0;
 
 test.beforeAll(async () => {
-  // The first call opens the conversation; the n-th message of the learner gets «Risposta n».
-  provider = await startProvider((kind) => (kind === 'tutor' ? ask(tutorCalls++ === 0 ? FIRST_QUESTION : `Risposta ${tutorCalls - 1}`) : undefined), { secondNode: true });
+  // The first call opens the conversation; the n-th message of the learner gets «Risposta n», which confirms it as the answer.
+  provider = await startProvider((kind) => (kind === 'tutor' ? (tutorCalls++ === 0 ? ask(FIRST_QUESTION) : ask(`Risposta ${tutorCalls - 1}`, 'correct')) : undefined), { secondNode: true });
 });
 test.afterAll(async () => { await provider.close(); });
 
