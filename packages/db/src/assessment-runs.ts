@@ -185,13 +185,16 @@ export async function readTestOutView(client: Queryable, projectId: string, now:
   const progress = await readRunProgress(client, run, roadmap.proposal);
   const upcoming = run.status === 'running' && !progress.open && !progress.preparing ? nextTarget(run, roadmap.proposal, progress.asked, progress.passed) : null;
   const last = run.conclusion_reason === 'stopped' ? null : progress.administrations.at(-1);
+  // LEARNQA: a target shows the trial on its current revision only; a result after a clarification or contested is shown as excluded.
+  const validity = await readEvidenceValidity(client, projectId);
   return {
     runId: run.id, conceptId: run.concept_id, status: run.status, conclusionReason: run.conclusion_reason,
     currentExerciseId: last?.id ?? null, preparing: Boolean(progress.preparing),
     targets: sortedTargets(roadmap.proposal, run.concept_id!).map((target) => {
-      const administration = progress.administrations.filter(({ target_id }) => target_id === target.id).at(-1);
+      const administration = progress.administrations.filter(({ target_id, target_revision }) => target_id === target.id && String(target_revision) === target.revision).at(-1);
+      const excluded = administration?.evidence_id && (administration.after_clarification || (validity.get(administration.evidence_id) ?? 'active') !== 'active');
       return { targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel,
-        exerciseId: administration?.id ?? null, outcome: administration?.outcome ?? null };
+        exerciseId: administration?.id ?? null, outcome: excluded ? 'excluded' : administration?.outcome ?? null };
     }),
     explainAgain: upcoming ? await explainAgainOffer(client, projectId, 'test_out', upcoming, now) : null,
   };

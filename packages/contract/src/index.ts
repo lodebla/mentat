@@ -1513,7 +1513,8 @@ export const TestOutViewSchema = Type.Object({
   targets: Type.Array(Type.Object({
     targetId: Type.String(), targetRevision: Type.String(), requiredLevel: Type.Union([Type.Literal(2), Type.Literal(3)]),
     exerciseId: Type.Union([UuidSchema, Type.Null()]),
-    outcome: Type.Union([Type.Literal('pass'), Type.Literal('partial'), Type.Literal('fail'), Type.Null()]),
+    // `excluded`: the trial's result does not count, given after a clarification or contested (LEARNQA).
+    outcome: Type.Union([Type.Literal('pass'), Type.Literal('partial'), Type.Literal('fail'), Type.Literal('excluded'), Type.Null()]),
   }, { additionalProperties: false })),
   explainAgain: Type.Union([ExplainAgainOfferSchema, Type.Null()]),
 }, { additionalProperties: false });

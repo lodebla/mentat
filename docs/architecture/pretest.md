@@ -45,6 +45,8 @@ La domanda successiva si sceglie solo dopo la valutazione della precedente: `adv
 Un pretest o un test-out che si conclude da solo (`exhausted` o `limit`) tiene l'ultima domanda in `currentExerciseId` per mostrare insieme la domanda, la risposta e la correzione.
 Il pannello legge la valutazione insieme allo stato aggiornato della verifica, così «Non lo so» porta alla domanda successiva solo se il pretest continua e non offre una nuova spiegazione.
 Un pretest interrotto non la tiene.
+Nel test-out (`readTestOutView`) ogni target mostra solo la prova della propria revisione corrente: una prova di una revisione sostituita non compare.
+Una prova data dopo un chiarimento o con un'evidenza non attiva (contestata) ha esito `excluded`, che il pannello mostra come «non conta: risposta dopo un chiarimento o contestata», mai come «corretta».
 
 ## Sonde
 

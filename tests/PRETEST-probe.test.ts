@@ -4,7 +4,7 @@
 // and the administrations are the real ones.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { activateLearningSession, administerExercise, calculateProjectLearning, choosePretest, contestEvaluation, createDatabase, exerciseInFlight, projectCandidates, readCoveredTargetIds, readPretestView, readProgressReading, readTesterPoolDiagnostics, reserveQualityReport, retireContestedItem, retireExerciseItem, sendTutorMessage, settleAssessmentRunAfterPreparation, stopPretest, submitExerciseAnswer, type DatabaseConnection } from '../packages/db/src/index';
+import { activateLearningSession, administerExercise, calculateProjectLearning, choosePretest, contestEvaluation, createDatabase, exerciseInFlight, projectCandidates, readCoveredTargetIds, readPretestView, readProgressReading, readTestOutView, readTesterPoolDiagnostics, reserveQualityReport, retireContestedItem, retireExerciseItem, sendTutorMessage, settleAssessmentRunAfterPreparation, stopPretest, submitExerciseAnswer, type DatabaseConnection } from '../packages/db/src/index';
 import { readProjectSnapshot } from '../apps/web/src/lib/projects';
 import { readPretestVerifiedConcepts } from '../packages/db/src/learning-progress';
 import { applyMigrations, MIGRATION_ADVISORY_LOCK } from '../packages/db/src/migrations';
@@ -215,6 +215,28 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     const asked = await database.pool.query<{ target_id: string }>('SELECT target_id FROM exercise_administrations WHERE project_id = $1 ORDER BY shown_at', [learner.projectId]);
     expect(asked.rows.map(({ target_id }) => target_id)).toEqual(['b-3']);
     expect(await pretestView(learner)).toMatchObject({ status: 'concluded', conclusionReason: 'exhausted', answered: 1 });
+  });
+
+  it('LEARNQA: a test-out shows a contested pass as excluded, never as correct, and no trial of an obsolete revision', async () => {
+    const learner = await project();
+    const runId = randomUUID();
+    await database.pool.query(`INSERT INTO assessment_runs (id, project_id, kind, concept_id, status, started_at, concluded_at, conclusion_reason)
+      VALUES ($1, $2, 'test_out', 'basi', 'concluded', $3, $3, 'exhausted')`, [runId, learner.projectId, tick()]);
+    await answered(learner, 'b-1', 2, 'pass', runId);
+    await answered(learner, 'b-2', 3, 'pass', runId);
+    await answered(learner, 'b-3', 3, 'pass', runId);
+    const exercises = (await database.pool.query<{ id: string; target_id: string }>('SELECT id, target_id FROM exercise_administrations WHERE assessment_run_id = $1', [runId])).rows;
+    const exerciseOf = (targetId: string) => exercises.find(({ target_id }) => target_id === targetId)!.id;
+    // The earlier pass of b-1 is contested; then a patch revises b-3.
+    expect((await contestEvaluation(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), exerciseId: exerciseOf('b-1'), reason: 'Domanda ambigua', now: tick() })).kind).toBe('completed');
+    await database.pool.query(`UPDATE project_roadmaps SET proposal = jsonb_set(proposal, '{targets}', (SELECT jsonb_agg(CASE WHEN t->>'id' = 'b-3'
+      THEN jsonb_set(t, '{revision}', '"2"') ELSE t END ORDER BY n) FROM jsonb_array_elements(proposal->'targets') WITH ORDINALITY x(t, n))) WHERE project_id = $1`, [learner.projectId]);
+    const view = (await readTestOutView(database.pool, learner.projectId, tick())) as unknown as { targets: { targetId: string; targetRevision: string; exerciseId: string | null; outcome: string | null }[] };
+    expect(view.targets.map(({ targetId, targetRevision, exerciseId, outcome }) => ({ targetId, targetRevision, exerciseId, outcome }))).toEqual([
+      { targetId: 'b-1', targetRevision: '1', exerciseId: exerciseOf('b-1'), outcome: 'excluded' },
+      { targetId: 'b-2', targetRevision: '1', exerciseId: exerciseOf('b-2'), outcome: 'pass' },
+      { targetId: 'b-3', targetRevision: '2', exerciseId: null, outcome: null },
+    ]);
   });
 
   it('a passed probe never makes its target learned; the concept it verified starts its targets at level 2, and a study exercise never serves a probe', async () => {
