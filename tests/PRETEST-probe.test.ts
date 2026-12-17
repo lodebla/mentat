@@ -201,6 +201,22 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     expect((await database.pool.query('SELECT 1 FROM exercise_administrations WHERE project_id = $1', [other.projectId])).rowCount).toBe(0);
   });
 
+  it('LEARNQA: a probe passed on a revision the roadmap replaced before the next question does not climb to the nodes after it', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    const first = await question(learner);
+    expect(first).toMatchObject({ targetId: 'b-3', itemId: 'probe-b-3' });
+    await grade(learner, first.exerciseId, 'pass');
+    // A patch revises b-3 in the approved roadmap: the pass is on revision 1, the target is now at revision 2.
+    await database.pool.query(`UPDATE project_roadmaps SET proposal = jsonb_set(proposal, '{targets}', (SELECT jsonb_agg(CASE WHEN t->>'id' = 'b-3'
+      THEN jsonb_set(t, '{revision}', '"2"') ELSE t END ORDER BY n) FROM jsonb_array_elements(proposal->'targets') WITH ORDINALITY x(t, n))) WHERE project_id = $1`, [learner.projectId]);
+    await choose(learner, 'next');
+    const asked = await database.pool.query<{ target_id: string }>('SELECT target_id FROM exercise_administrations WHERE project_id = $1 ORDER BY shown_at', [learner.projectId]);
+    expect(asked.rows.map(({ target_id }) => target_id)).toEqual(['b-3']);
+    expect(await pretestView(learner)).toMatchObject({ status: 'concluded', conclusionReason: 'exhausted', answered: 1 });
+  });
+
   it('a passed probe never makes its target learned; the concept it verified starts its targets at level 2, and a study exercise never serves a probe', async () => {
     const learner = await project();
     await pool(learner);

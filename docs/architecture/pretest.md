@@ -30,6 +30,7 @@ Chiede al massimo una domanda per nodo, sulla sua sonda: il target con il `requi
 `selectPretestConcept` riceve il grafo pedagogico completo, i nodi già orientati e i target superati nel run: solo esiti `pass` già valutati e validi, cioè non dati dopo un chiarimento e non contestati (`readRunProgress`), come quelli che sostengono l'orientamento.
 Sono candidati i nodi non orientati i cui prerequisiti diretti sono tutti superati, cioè con la sonda risposta `pass` valido nel run; un prerequisito senza target conta come superato se lo sono i suoi prerequisiti.
 Un `pass` contestato prima della domanda successiva non fa salire: i discendenti di quel nodo non vengono chiesti.
+Conta solo un `pass` sulla revisione corrente del target nella roadmap approvata: se la roadmap cambia la revisione prima della domanda successiva, quel `pass` non fa salire.
 Le radici sono sempre candidate.
 Vince il candidato con meno antenati transitivi, poi il primo nell'ordine della roadmap.
 Restituisce `null` quando nessun nodo è candidato: il run si conclude come `exhausted`.
