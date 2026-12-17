@@ -434,13 +434,6 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     if (backgroundBlocked) notes.push('verification_unavailable');
   }
 
-  // A target learned on an item that measures no recall has no memory to schedule, and the review plan never proposes it. Until one
-  // answer has measured its recall, a level 2 exercise is a recall item the learner has not seen, when the chosen band holds one. The
-  // preference comes last: it never moves the difficulty band and never brings back a seen item.
-  if (input.level === 2 && !hasMeasuredRecall) {
-    const unseenRecalls = inBand.filter(({ item }) => item.memoryMeasurement === 'recall' && !seen.has(item.itemId));
-    if (unseenRecalls.length > 0) inBand = unseenRecalls;
-  }
   const candidate = chooseLeastRecent(inBand, mostRecentlyUsedAt(input.evidence), seen);
 
   return {
