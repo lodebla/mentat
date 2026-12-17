@@ -19,7 +19,8 @@ async function readOrigins(client: Queryable, projectId: string): Promise<Map<st
 /**
  * TAUGHT: the facts coverage is read from, and the covered targets of the approved roadmap (`coveredTargetIds`). Under the test switch
  * `MENTAT_TEST_TARGETS_COVERED` (test mode only) every target counts as covered. D27: a delivered explanation or block declares its targets
- * at once; a question only with a reply linked to it in the same section of the chat (ONECHAT).
+ * at once; a question only with an answer linked to it in the same section of the chat (ONECHAT): a reply the learner sent with an answer
+ * control, or a free message the Tutor's verdict confirmed as the answer (LEARNQA: help typed after the question is no answer).
  */
 async function readCoverage(client: Queryable, projectId: string, now: Date) {
   const roadmap = await client.query<{ proposal: { targets: RoadmapTarget[] } }>(`SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId]);
@@ -31,7 +32,7 @@ async function readCoverage(client: Queryable, projectId: string, now: Date) {
   const declared = await client.query<{ target_id: string }>(
     `SELECT DISTINCT unnest(a.covered_target_ids) AS target_id FROM tutor_entries a
      WHERE a.project_id = $1 AND a.author = 'tutor' AND a.delivery_status = 'delivered' AND NOT a.interrupted
-       AND (a.action <> 'ask' OR EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id = a.id AND r.session_id = a.session_id AND r.author = 'learner' AND r.seq > a.seq
+       AND (a.action <> 'ask' OR EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id = a.id AND r.reply_confirmed AND r.session_id = a.session_id AND r.author = 'learner' AND r.seq > a.seq
          AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id = a.session_id AND c.seq > a.seq AND c.seq < r.seq)))`,
     [projectId]);
   const covered = coveredTargetIds({ targets, declaredTargetIds: declared.rows.map((row) => row.target_id), evidence, validityEvents, origins,

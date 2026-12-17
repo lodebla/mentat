@@ -147,6 +147,7 @@ const testOutVerdicts = {
   pass: { tone: 'success', label: 'corretta' },
   partial: { tone: 'warning', label: 'in parte corretta' },
   fail: { tone: 'danger', label: 'da riprendere' },
+  excluded: { tone: 'neutral', label: 'non conta: risposta dopo un chiarimento o contestata' },
 } as const;
 
 export function TestOutPanel({ snapshot, conceptId, provisionals, client, onReload }: { snapshot: ProjectSnapshot; conceptId: string; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {

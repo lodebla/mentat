@@ -105,7 +105,8 @@ Review integra FSRS e persiste il piano versionato con `plannedFor`: spostare la
 Ogni lavoro accettato si consegna con la stessa via atomica (`claimWorkForQueue`): la presa del lavoro e il job pg-boss, con un identificativo nuovo, entrano nella stessa transazione, quindi un job di una consegna precedente che pg-boss conserva non assorbe quella nuova e un lavoro già in coda o in corso non riceve un secondo job.
 Un nuovo invio con lo stesso `commandId` restituisce la ricevuta originale e consegna il lavoro solo se nessuna coda lo ha; un `commandId` riusato con un altro contenuto risponde 409, e nessuna delle due risposte lascia aperta la transazione che legge l'account.
 Il lavoro di un account disattivato torna in attesa e parte alla riattivazione.
-All'avvio il worker rimette in consegna una creazione rimasta `running` senza un'esecuzione viva e una creazione accettata il cui job è finito senza eseguirla.
+A ogni passata del dispatcher (`recoverInterruptedCreations`, `apps/worker/src/dispatch.ts`), la prima alla fine dell'avvio, il worker segna `interrupted` le esecuzioni di creazione il cui backend non esiste più, rimette in consegna una creazione rimasta `running` senza un'esecuzione viva e una creazione accettata il cui job è finito senza eseguirla.
+Così un worker sopravvissuto completa le creazioni di un worker morto senza riavvio e senza un nuovo comando; l'esecuzione di un worker vivo non viene toccata.
 `packages/db` contiene le query SQL `pg` e le migrazioni SQL incrementali, che sono la fonte dello schema ([perché non un ORM](../decisions/sql-scritto-a-mano-controllato.md)).
 `apps/cli` emette il codice monouso iniziale.
 I test API ed e2e avviano web e worker reali con database temporanei Postgres.
@@ -203,7 +204,7 @@ Il modulo non governa progresso, FSRS, persistenza o scelta della fascia.
 Restituisce la versione `recall-rating-v1` e non riceve la difficoltà percepita.
 
 `reconstructMemory` ricostruisce da zero la scheda con `DefaultScheduler` FSRS-7 e `Reschedule.reschedule`.
-Include solo evidenze attive del target e revisione correnti, con rating non nullo e senza chiarimenti; ordina per `answeredAt` e sequenza, avvia una scheda nuova all'ora della prima risposta e passa la storia con `sortHistory: false`.
+Include solo evidenze attive del target e revisione correnti, con rating non nullo e senza chiarimenti; ordina per `answeredAt` e, a parità, per la sequenza dell'evento di risposta (`answerSequence`: `seq` del fatto di risposta in `project_events`, per i record più vecchi senza fatto di risposta la sequenza di completamento della valutazione), mai per l'ordine in cui le valutazioni sono finite; avvia una scheda nuova all'ora della prima risposta e passa la storia con `sortHistory: false`.
 Non filtra le osservazioni dello stesso giorno e non mantiene un percorso incrementale.
 Senza osservazioni utilizzabili non esistono scheda, scadenza o `lastMemoryReviewAt`.
 

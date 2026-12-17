@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { ReviewPlanView } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { applyMigrations, MIGRATION_ADVISORY_LOCK } from '../packages/db/src/migrations';
 import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 const DAY = 86_400_000;
@@ -22,6 +23,8 @@ let nextPatch: unknown = null;
 let generated = 0;
 let holdDrafts = false;
 const heldDrafts: (() => void)[] = [];
+/** The projection the first project published before its review, and the node the review consolidated. */
+let beforeReview: { learning: unknown; conceptId: string } | null = null;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -340,6 +343,7 @@ describe('V03: one daily review plan for the learner and the review session it s
     expect(consolidated(snapshot, planned!.conceptId)).toBe(false);
     expect(consolidated(closed, planned!.conceptId)).toBe(true);
     expect(consolidated(closed, skipped!.conceptId)).toBe(false);
+    beforeReview = { learning: snapshot.learning, conceptId: planned!.conceptId };
     expect((await allEvents(first.projectId)).filter((event) => event.type === 'review_completed')).toHaveLength(1);
     // A command on the earlier version changes nothing.
     expect(await command(first.projectId, 'next_review', { commandId: newCommandId(), reviewId, expectedVersion: version }))
@@ -354,6 +358,30 @@ describe('V03: one daily review plan for the learner and the review session it s
     expect(completedPlan.projects.find((project) => project.projectId === first.projectId)).toMatchObject({ reviewId, status: 'completed' });
     expect(completedPlan.totalEstimatedSeconds).toBeLessThanOrEqual(completedPlan.budgetSeconds);
   }, 600_000);
+
+  it('LEARNQA: after the upgrade a cached projection written before it shows the consolidation of a delayed review', async () => {
+    const { learning, conceptId } = beforeReview!;
+    const consolidated = async () => ((await client.getProject(first.projectId)).learning as { projections: { concepts: { conceptId: string; consolidated: boolean }[] } })
+      .projections.concepts.find((concept) => concept.conceptId === conceptId)?.consolidated;
+    expect(await consolidated()).toBe(true);
+    // The projection of a build before LEARNQA, which did not count the delayed review, is what the cache holds when the upgrade runs.
+    await database.pool.query('UPDATE project_learning_cache SET learning = $2::jsonb WHERE project_id = $1', [first.projectId, JSON.stringify(learning)]);
+    expect(await consolidated()).toBe(false);
+    const migration = await database.pool.connect();
+    try {
+      await migration.query('BEGIN');
+      await migration.query('SELECT pg_advisory_xact_lock($1)', [MIGRATION_ADVISORY_LOCK]);
+      await migration.query("DELETE FROM mentat_schema_migrations WHERE name = '0138_LEARNQA_learning_cache.sql'");
+      expect(await applyMigrations(migration, now)).toEqual(['0138_LEARNQA_learning_cache.sql']);
+      await migration.query('COMMIT');
+    } catch (error) {
+      await migration.query('ROLLBACK');
+      throw error;
+    } finally {
+      migration.release();
+    }
+    expect(await consolidated()).toBe(true);
+  }, 120_000);
 
   it('leaves an unanswered study exercise only through «Non lo so», and two tabs starting together share one review session', async () => {
     await client.administerExercise(second.projectId, { commandId: newCommandId(), targetId: 't2' });

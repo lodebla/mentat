@@ -50,7 +50,7 @@ Il contesto del Tutor legge sempre tutto il log (`'all'`).
 
 Con TAUGHT il contesto del Tutor porta anche `exercises`: per ogni target del nodo se è coperto, il livello successivo, se c'è un item pronto, il livello più alto superato, l'ultimo esito e la sua origine (`targetExerciseStates`, `packages/engine/src/coverage.ts`).
 La conversazione porta `commentingExercise: true` mentre il turno di ritorno dopo l'esito di un esercizio è in corso.
-Le voci consegnate e non interrotte di `explain`, `ask` e `artifact` coprono i target dichiarati con `targetIds`; per `ask` serve la risposta dello studente collegata a quella domanda nella stessa sezione della chat, in coda o consegnata (D27, `reply_to_entry_id`).
+Le voci consegnate e non interrotte di `explain`, `ask` e `artifact` coprono i target dichiarati con `targetIds`; per `ask` serve la risposta confermata dello studente collegata a quella domanda nella stessa sezione della chat, in coda o consegnata (D27, `reply_to_entry_id` con `reply_confirmed`): confermata all'invio dai controlli espliciti, dal verdetto del Tutor (`question_outcome`) per il testo libero.
 
 Una domanda del Tutor è aperta (`open: true` sulla voce) se nessuna voce le risponde e la conversazione è andata oltre: una voce successiva del Tutor la supera, il learner ha scelto «Prossimo nodo», il Tutor ha concluso l’attività, oppure la sessione è stata ripresa dopo di lei o non è più attiva.
 Vale per `ask` e per una domanda lasciata in una spiegazione o in un blocco.

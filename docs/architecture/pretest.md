@@ -30,6 +30,7 @@ Chiede al massimo una domanda per nodo, sulla sua sonda: il target con il `requi
 `selectPretestConcept` riceve il grafo pedagogico completo, i nodi già orientati e i target superati nel run: solo esiti `pass` già valutati e validi, cioè non dati dopo un chiarimento e non contestati (`readRunProgress`), come quelli che sostengono l'orientamento.
 Sono candidati i nodi non orientati i cui prerequisiti diretti sono tutti superati, cioè con la sonda risposta `pass` valido nel run; un prerequisito senza target conta come superato se lo sono i suoi prerequisiti.
 Un `pass` contestato prima della domanda successiva non fa salire: i discendenti di quel nodo non vengono chiesti.
+Conta solo un `pass` sulla revisione corrente del target nella roadmap approvata: se la roadmap cambia la revisione prima della domanda successiva, quel `pass` non fa salire.
 Le radici sono sempre candidate.
 Vince il candidato con meno antenati transitivi, poi il primo nell'ordine della roadmap.
 Restituisce `null` quando nessun nodo è candidato: il run si conclude come `exhausted`.
@@ -44,6 +45,8 @@ La domanda successiva si sceglie solo dopo la valutazione della precedente: `adv
 Un pretest o un test-out che si conclude da solo (`exhausted` o `limit`) tiene l'ultima domanda in `currentExerciseId` per mostrare insieme la domanda, la risposta e la correzione.
 Il pannello legge la valutazione insieme allo stato aggiornato della verifica, così «Non lo so» porta alla domanda successiva solo se il pretest continua e non offre una nuova spiegazione.
 Un pretest interrotto non la tiene.
+Nel test-out (`readTestOutView`) ogni target mostra solo la prova della propria revisione corrente: una prova di una revisione sostituita non compare.
+Una prova data dopo un chiarimento o con un'evidenza non attiva (contestata) ha esito `excluded`, che il pannello mostra come «non conta: risposta dopo un chiarimento o contestata», mai come «corretta».
 
 ## Sonde
 

@@ -75,7 +75,7 @@ export async function calculateProjectLearning(
   if (rows.some((row) => row.review)) {
     const validity = new Map(projectEvidenceValidity(evidence, validityEvents).map((entry) => [entry.evidenceId, entry.validity]));
     const chronology = memoryChronology(rows.map((row) => ({
-      ...row.evidence, validity: validity.get(row.evidence.id)!, rating: row.rating, recallOutcome: row.recallOutcome,
+      ...row.evidence, validity: validity.get(row.evidence.id)!, rating: row.rating, recallOutcome: row.recallOutcome, answerSequence: row.answerSequence,
     })));
     const delayed = new Set(chronology.flatMap((step) => step.kind === 'recall' && step.delayDays >= 1 ? [step.observation.id] : []));
     rows.forEach((row, index) => {
@@ -159,25 +159,29 @@ export async function readEvidenceValidity(client: Queryable, projectId: string,
 export async function readMemoryObservations(client: Queryable, projectId: string): Promise<(Evidence & MemoryObservation & { readonly recallOutcome: RecallOutcome | null })[]> {
   const rows = await readEvidenceRows(client, projectId);
   const validity = await readEvidenceValidity(client, projectId, rows.map(({ evidence }) => evidence));
-  return rows.map(({ evidence, rating, recallOutcome }) => ({ ...evidence, validity: validity.get(evidence.id) ?? 'active', rating, recallOutcome }));
+  return rows.map(({ evidence, rating, recallOutcome, answerSequence }) => ({ ...evidence, validity: validity.get(evidence.id) ?? 'active', rating, recallOutcome, answerSequence }));
 }
 
 export async function readProjectEvidence(client: Queryable, projectId: string): Promise<Evidence[]> {
   return (await readEvidenceRows(client, projectId)).map(({ evidence }) => evidence);
 }
 
-/** Every evidence of the project in answer order, with the FSRS rating and the recall outcome of the same row. */
-async function readEvidenceRows(client: Queryable, projectId: string): Promise<{ evidence: Evidence; rating: MemoryObservation['rating']; recallOutcome: RecallOutcome | null; review: boolean }[]> {
+/**
+ * Every evidence of the project in answer order, with the FSRS rating and the recall outcome of the same row. `answerSequence`: the seq of
+ * the answer event (the order of the answers, for memory); a record whose answer event is gone falls back to the completion sequence.
+ */
+async function readEvidenceRows(client: Queryable, projectId: string): Promise<{ evidence: Evidence; rating: MemoryObservation['rating']; recallOutcome: RecallOutcome | null; review: boolean; answerSequence: number }[]> {
   const rows = await client.query<{
     id: string; exercise_id: string; target_id: string; target_revision: string; snapshot_id: string | null;
     outcome: 'pass' | 'partial' | 'fail'; answered_at: Date; created_at: Date; reviewer_version: string | null;
     engine_version: string; policy_version: string; perceived_difficulty: Evidence['perceivedDifficulty'];
     detail: { flags?: readonly string[] }; after_clarification: boolean; fsrs_rating: MemoryObservation['rating']; recall_outcome: RecallOutcome | null;
-    item: { itemId: string; version: number; level: 1 | 2 | 3 }; answer: { kind: string }; sequence: number; pretest: boolean; review: boolean;
+    item: { itemId: string; version: number; level: 1 | 2 | 3 }; answer: { kind: string }; sequence: number; answer_sequence: number; pretest: boolean; review: boolean;
   }>(
-    `SELECT e.*, a.item, a.answer, COALESCE(w.completed_seq, 0)::int AS sequence, COALESCE(r.kind = 'pretest', false) AS pretest,
-            COALESCE(s.kind = 'review', false) AS review
+    `SELECT e.*, a.item, a.answer, COALESCE(w.completed_seq, 0)::int AS sequence, COALESCE(answer.seq, w.completed_seq, 0)::int AS answer_sequence,
+            COALESCE(r.kind = 'pretest', false) AS pretest, COALESCE(s.kind = 'review', false) AS review
      FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id
+     LEFT JOIN project_events answer ON answer.event_id = a.answer_event_id
      LEFT JOIN assessment_runs r ON r.id = a.assessment_run_id
      LEFT JOIN learning_sessions s ON s.id = a.session_id
      LEFT JOIN work_items w ON w.id = (SELECT work_id FROM exercise_evaluation_runs WHERE id = e.evaluation_run_id)
@@ -195,7 +199,7 @@ async function readEvidenceRows(client: Queryable, projectId: string): Promise<{
       afterClarification: row.after_clarification, perceivedDifficulty: row.perceived_difficulty, reviewerVersion: row.reviewer_version,
       engineVersion: row.engine_version, policyVersion: row.policy_version,
     },
-    rating: row.fsrs_rating, recallOutcome: row.recall_outcome, review: row.review,
+    rating: row.fsrs_rating, recallOutcome: row.recall_outcome, review: row.review, answerSequence: row.answer_sequence,
   }));
 }
 

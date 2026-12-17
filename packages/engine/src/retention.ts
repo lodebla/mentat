@@ -48,7 +48,7 @@ function persistedRecall(observation: MemoryEvidence): 'success' | 'failure' | n
  * an answer that has none on its own.
  */
 export function memoryChronology(observations: readonly MemoryEvidence[]): MemoryStep[] {
-  const ordered = [...observations].sort((left, right) => Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.sequence - right.sequence);
+  const ordered = [...observations].sort((left, right) => Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.answerSequence - right.answerSequence);
   const anchors = new Map<string, Map<string, number>>();
   return ordered.map((observation): MemoryStep => {
     const at = Date.parse(observation.answeredAt);

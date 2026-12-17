@@ -79,6 +79,7 @@ Se Exercises non serve nessun item, un savepoint annulla l'intero tentativo (anc
 Una sessione lampo già aperta oggi si riapre, non si duplica.
 
 **Prosecuzione.**
+Le offerte di review (`start_quick_review`, `continue_review`) prendono prima, in ordine di ID, i lock dei progetti dell'account (`FOR NO KEY UPDATE`) e solo dopo quello del proprio progetto: due avvii sullo stesso istante in due progetti dello stesso account, quando il giorno non ha ancora un piano, si mettono in fila invece di bloccarsi a vicenda.
 `continue_review { reviewSessionId }`: solo dopo una sessione completata del progetto, solo su scelta esplicita, `budgetExceeded: true` con `budgetNotice`, target già somministrati oggi esclusi, dimensione pari al budget del giorno (almeno la prima review).
 Una sola prosecuzione per sessione (indice unico); la ripetizione la riapre o risponde `409 continuation_completed`.
 Cancellando la sessione genitore, la prosecuzione perde `parentSessionId` anche nei suoi fatti.

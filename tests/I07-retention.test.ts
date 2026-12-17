@@ -99,7 +99,7 @@ async function reading(): Promise<ProgressReading> {
 /** The pure rules on the same facts: each answer with the outcome and rating the worker persisted on its evidence. */
 function pureReading(period: ProgressReading['period'], contested: ReadonlySet<string>): ProgressReading {
   const observations = answers.map(({ answeredAt, level, evidence }, index): ReadingObservation => ({
-    id: evidence.evidenceId, targetId: 't1', targetRevision: '1', answeredAt, recordedAt: answeredAt, sequence: index + 1,
+    id: evidence.evidenceId, targetId: 't1', targetRevision: '1', answeredAt, recordedAt: answeredAt, sequence: index + 1, answerSequence: index + 1,
     afterClarification: evidence.afterClarification ?? false, validity: contested.has(evidence.evidenceId) ? 'contested' : 'active',
     rating: evidence.fsrsRating ?? null, recallOutcome: evidence.recallOutcome ?? null, conceptId: 'joins', level, verdict: evidence.outcome,
     assessment: false, exerciseType: null, reviewerVersion: null, modelConfigId: null, policyVersion: 'pure', engineVersion: 'pure',

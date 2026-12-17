@@ -262,7 +262,10 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       const queuedTexts = receipts.map((receipt) => entries.find((entry) => entry.entryId === receipt.refs.entryId)!.text);
       expect(nextRequest.indexOf(queuedTexts[0]!.split('\n')[0]!)).toBeLessThan(nextRequest.indexOf(queuedTexts[1]!.split('\n')[0]!));
       const secondAsk = entries.filter((entry) => entry.action === 'ask').at(-1)!;
-      expect(entries.filter((entry) => receipts.some((receipt) => receipt.refs.entryId === entry.entryId)).every((entry) => entry.seq < secondAsk.seq && entry.replyToEntryId === undefined)).toBe(true);
+      // Links only go forwards: no queued message answers the ask that came after it. The typed help got no verdict, so it is no
+      // answer: the first ask is still open, and the queued messages are reply candidates for it (LEARNQA).
+      expect(entries.filter((entry) => receipts.some((receipt) => receipt.refs.entryId === entry.entryId)).map((entry) => ({ before: entry.seq < secondAsk.seq, replyTo: entry.replyToEntryId })))
+        .toEqual([{ before: true, replyTo: firstAsk.entryId }, { before: true, replyTo: firstAsk.entryId }]);
       await say(projectId, sessionId, 'Ancora aiuto, per favore');
       expect((await client.getProject(projectId)).conversation!.entries.find((entry) => entry.text === 'Ancora aiuto, per favore')?.replyToEntryId).toBe(secondAsk.entryId);
       const history = await client.getProjectEventHistory(projectId, undefined, 100);

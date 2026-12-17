@@ -241,7 +241,7 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
       { replyToEntryId: older.entryId });
     expect(reply!.context.domandaAperta).toEqual({ seq: older.seq, domanda: roma, nodeId: 'basi', rispostaOra: true });
     expect((await client.getProject(id)).coveredTargets).toEqual([]);
-    const [after] = await say(id, sessionId, 'SELECT COUNT(*) FROM ordini WHERE cliente_id = clienti.id');
+    const [after] = await say(id, sessionId, 'SELECT COUNT(*) FROM ordini WHERE cliente_id = clienti.id', [explain('subquery', 'Quasi: manca il raggruppamento.', { previousAnswer: 'incorrect' })]);
     expect((await client.getProject(id)).coveredTargets).toEqual(['s1']);
     expect(after!.context.domandaAperta).toMatchObject({ domanda: conta });
     expect(after!.context).not.toHaveProperty('domandeRisolte');
@@ -400,12 +400,12 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     expect(tutorCalls[beforeAgain]!.context.domandaAperta).toEqual(open);
     expect(await tutorTexts(id)).not.toContain('Esatto, risposta giusta.');
     expect((await client.getProject(id)).coveredTargets).not.toContain('b1');
-    // No command took the question: it is still open in the chat, and the free reply that follows replies to it and closes it.
+    // No command took the question: it is still open in the chat, and the free reply that follows, judged by the Tutor, answers it and closes it.
     const entries = async () => (await client.getProject(id)).conversation!.entries;
     expect((await entries()).filter((entry) => entry.author === 'learner' && entry.seq > asked.seq).map((entry) => entry.replyToEntryId)).toEqual([undefined, undefined, undefined]);
     expect((await entries()).find((entry) => entry.entryId === asked.entryId)!.open).toBe(true);
     const answer = "SELECT * FROM clienti WHERE citta = 'Roma'";
-    const [reply] = await say(id, sessionId, answer);
+    const [reply] = await say(id, sessionId, answer, [explain('basi', 'Quasi: manca il filtro giusto.', { previousAnswer: 'incorrect' })]);
     expect(reply!.context.domandaAperta).toEqual({ ...open, rispostaOra: true });
     expect((await entries()).find((entry) => entry.text === answer)!.replyToEntryId).toBe(asked.entryId);
     expect((await client.getProject(id)).coveredTargets).toContain('b1');
@@ -414,12 +414,34 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     await choose(id, 'subquery');
     await openSection(id, sessionId);
     const [first] = await say(id, sessionId, 'Iniziamo.');
-    expect(first!.context.domandaAperta).toEqual({ ...open, nodeId: 'basi' });
+    expect(first!.context.domandaAperta).toEqual({ ...open, nodeId: 'basi', ultimaRisposta: 'sbagliata' });
     // The closure card lists no question the learner replied to.
     const { activationVersion } = (await client.getProject(id)).focus;
     await client.endSession(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     const [ended] = (await client.getProjectEventHistory(id, undefined, 20)).events.flatMap((event) => event.type === 'session_ended' ? [event.data] : []);
     expect(ended!.openQuestions.map((question) => question.entryId)).not.toContain(asked.entryId);
+  }, 900_000);
+
+  it('LEARNQA: typed help after a question is no answer; the real answer that follows is, and covers the target', async () => {
+    const id = await approvedProject('Aiuto prima della risposta');
+    const sessionId = await choose(id, 'basi');
+    await openSection(id, sessionId);
+    const ordina = 'Ordina i clienti per nome.';
+    await say(id, sessionId, 'Partiamo.', [ask('basi', `Prova tu. ${ordina}`, { targetIds: ['b2'], question: ordina })]);
+    const asked = (await client.getProject(id)).conversation!.entries.find((entry) => entry.text === `Prova tu. ${ordina}`)!;
+    // Help typed in the ordinary composer: the Tutor explains and gives no verdict, the question stays in place.
+    const [help] = await say(id, sessionId, 'Puoi spiegarmi cosa vuol dire?', [explain('basi', 'ORDER BY mette in ordine le righe secondo una colonna.')]);
+    expect(help!.context.domandaAperta).toEqual({ seq: asked.seq, domanda: ordina, rispostaOra: true });
+    expect((await client.getProject(id)).coveredTargets ?? []).not.toContain('b2');
+    // The real answer replies to the same question, the Tutor judges it, and the target is covered.
+    const answer = 'SELECT * FROM clienti ORDER BY nome';
+    const [reply] = await say(id, sessionId, answer, [explain('basi', 'Giusto.', { previousAnswer: 'correct' })]);
+    expect(reply!.context.domandaAperta).toEqual({ seq: asked.seq, domanda: ordina, rispostaOra: true });
+    const entries = (await client.getProject(id)).conversation!.entries;
+    expect(entries.find((entry) => entry.text === answer)!.replyToEntryId).toBe(asked.entryId);
+    expect((await client.getProject(id)).coveredTargets).toContain('b2');
+    const [after] = await say(id, sessionId, 'Va bene.');
+    expect(after!.context.domandeRisolte).toEqual([{ seq: asked.seq, domanda: ordina }]);
   }, 900_000);
 
   it('opens another node while the active one is not learned only on the learner’s request, quoted from their message', async () => {
