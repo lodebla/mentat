@@ -33,6 +33,17 @@ I due nodi sono in produzione dal 14 dicembre. Il codice e i test coprono i punt
 - **Da rimisurare con una simulazione:** quanti livelli 3 arrivano; se un nodo si chiude (SIM2: «0 di 4 obiettivi appresi» dopo 22 mosse); se «Prossimo nodo» propone qualcosa (D3); quanto ci mette il pool di un progetto nuovo ora che il nodo attivo passa per primo.
 - `tester-operations.ts` riporta solo l'arresto per silenzio, non i due motivi nuovi.
 
+### 1.3 Ritmo del Tutor e ordine del pool (`LEARNQA`, non ancora in produzione)
+
+Le prove citate come «banco» vengono dal banco d'apprendimento di `LEARNQA`: un learner simulato con un quaderno, modelli reali, 14 o 24 azioni sulle percentuali. I file stanno fuori da questo repository, in `/workspace/headquarters/.artifacts/learnqa/` (`strategie.md`, `decisions.tsv`).
+
+- **Ritmo (prompt v13): da verificare con learner veri.** Sul banco la serie più lunga di messaggi del Tutor senza esercizio valutato scende da 15, 7, 7 a 1, 2, 2 con un learner che chiede conferma dopo ogni messaggio, e da 15, 15 a 3, 3 con uno che fa ogni volta una domanda nuova. Non è misurato se arrivare prima alla prova abbassa il primo tentativo riuscito al livello 2 (in produzione 70%, 23 casi) o il richiamo dopo 7 giorni. In produzione, prima della modifica, 104 messaggi del Tutor su 239 erano spiegazioni senza compito e 7 sessioni su 18 ne avevano 3 o più di fila.
+- **Verifica del ruolo `tutor` dopo il rilascio.** La suite ha uno scenario in più (`exercise_after_confirmations`) e la richiesta al fornitore ora porta lo sforzo di ragionamento configurato per il ruolo (`runTutorAgent`, `packages/llm/src/tutor-agent.ts`). Ripetere `mentat models verify tutor` e leggere `mentat models gate`.
+- **Ordine del pool: da rimisurare in produzione.** Sul banco gli esercizi preparati a richiesta scendono da 8 su 15 a 4 su 17 e l'attesa mediana dell'esercizio da 31–53 s a 2,8 s. In produzione, prima della modifica: 16 esercizi proposti dal Tutor su 39 preparati a richiesta, attesa mediana 42 s. Restano a richiesta i secondi esercizi dopo un errore e i primi di un nodo appena aperto.
+- **La richiesta promuove l'ultimo posto del pool.** Quando l'esercizio non è pronto, la richiesta dello studente promuove l'ultima preparazione della chiave (12 casi su 15 in produzione), mai la prima. In 3 casi su 21 un altro esercizio dello stesso obiettivo e livello era pronto in media 25 s prima (`lastPreparations`, `packages/db/src/exercise-preparations.ts`). Non modificato: toccare una preparazione in corso ha rischi di concorrenza.
+- **Profondità del pool.** In produzione 576 esercizi di studio pronti, 70 mostrati. Ridurre la profondità cambia i costi e la varietà nei ripassi: da decidere con l'autore.
+- **Sforzo «high» per il Tutor: non provato.** Con «medium» `gpt-6.3-astra` non usa token di ragionamento nei turni del Tutor (banco: 0 token in 40 turni).
+
 ## 2. Aperti senza un nodo
 
 ### 2.1 Prodotto
@@ -66,6 +77,8 @@ Coperti solo dai test: «Nuova chat»; ritorno a un nodo con il commento differi
 - Una learner simulata non impara. Correttezza senza aiuto su un item nuovo, transfer e ritenzione vanno misurati con persone reali.
 - Il primo richiamo ritardato di un obiettivo appreso non è mai stato osservato (sessioni singole).
 - In produzione restano due progetti di simulazione dell'account di prova: `ea9a2b69-5d05-432c-8fcd-88461c390cd1` e `d811199f-6c98-43ad-ab69-140f5e13a6ae`.
+- Il ritmo del Tutor non è fra le misure. La lettura del progresso (`MEASURE_DEFINITIONS`, `packages/engine/src/progress-reading.ts`) non riceve i messaggi del Tutor: non può dire «molte spiegazioni e poche prove». Servono un ingresso con le azioni del Tutor della sessione e la misura «messaggi di fila senza esercizio valutato».
+- Sul banco di `LEARNQA` gli obiettivi appresi seguono l'esame del learner simulato (correlazione di Spearman 0,76 su 12 prove), ma un Tutor reso vago fa superare gli esercizi quasi come quello normale: gli obiettivi appresi da soli non provano che le spiegazioni funzionano.
 
 ## 3. Limiti accettati
 
