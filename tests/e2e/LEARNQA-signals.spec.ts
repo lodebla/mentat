@@ -92,11 +92,11 @@ test('the personal reading shows depth, frontier, first-attempt success and repe
     const reading = page.getByRole('region', { name: 'Lettura personale per SQL profondità' });
     const measures = reading.getByRole('list', { name: 'Misure' });
 
-    // Before any answer there is no first attempt: «non valutabile», never zero.
+    // Before any answer there is no first attempt: the share is «non valutabile».
     await expect.poll(async () => (await measureOf('first_attempt_success'))?.denominator.value).toBe(0);
     await page.reload();
     await openProject(page, 'SQL profondità', 'Progressi');
-    await expect(measures.getByTestId('measure-first_attempt_success')).toContainText('Riuscita al primo tentativo: non valutabile, né zero né superata: nel periodo non c’è alcun primo tentativo. Risposte giuste al primo tentativo, senza chiarimenti e senza «Non lo so».');
+    await expect(measures.getByTestId('measure-first_attempt_success')).toContainText('Riuscita al primo tentativo: non valutabile, senza primi tentativi: 0 su 0 (primi tentativi nel periodo). Risposte giuste al primo tentativo, senza chiarimenti e senza «Non lo so».');
 
     // t2 along the path: level 1, then the level 2 the code serves next, each passed at the first try. t1 stays unseen, so the node is not learned.
     for (let step = 0; step < 2; step += 1) {

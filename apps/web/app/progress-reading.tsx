@@ -475,7 +475,7 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
                 {reading.measures.map((measure) => (
                   <li key={measure.id} id={anchor(`measure-${measure.id}`)} tabIndex={-1} data-testid={`measure-${measure.id}`}>
                     <span className="reading-headline"><Meter ratio={measure.denominator.value > 0 ? measure.value / measure.denominator.value : null} /><strong>{measureNames[measure.id] ?? measure.id}</strong>: {notAssessable(measure)
-                      ? <><b className="reading-figure">non valutabile</b>, né zero né superata: nel periodo non c’è alcun primo tentativo.</>
+                      ? <><b className="reading-figure">non valutabile</b>, senza primi tentativi: {measure.value} su {measure.denominator.value} ({measure.denominator.description.replace(/\.$/, '').toLowerCase()}).</>
                       : <><b className="reading-figure">{measure.value} su {measure.denominator.value}</b> ({measure.denominator.description.replace(/\.$/, '').toLowerCase()}).</>}
                       {measureSentences[measure.id] && ` ${measureSentences[measure.id]}`}
                       {measure.breakdown && breakdownWords[measure.id] && !notAssessable(measure) && ` ${breakdownWords[measure.id]!(measure.breakdown)}`}</span>
