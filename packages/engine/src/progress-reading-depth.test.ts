@@ -19,7 +19,7 @@ let sequence = 0;
 const observation = (targetId: string, answeredAt: string, overrides: Partial<ReadingObservation> = {}): ReadingObservation => {
   const rating = overrides.rating === undefined ? Rating.Good : overrides.rating;
   return {
-    id: `e-${++sequence}`, targetId, targetRevision: 'r1', answeredAt, recordedAt: answeredAt, sequence, afterClarification: false, validity: 'active',
+    id: `e-${++sequence}`, targetId, targetRevision: 'r1', answeredAt, recordedAt: answeredAt, sequence, answerSequence: sequence, afterClarification: false, validity: 'active',
     rating, recallOutcome: rating === Rating.Good ? 'success' : rating === Rating.Again ? 'failure' : 'not_measured', conceptId: null, level: 2, verdict: 'pass',
     assessment: false, exerciseType: 'completion', reviewerVersion: 'rev-1', modelConfigId: 'm1', policyVersion: 'policy-1', engineVersion: 'engine-1', ...overrides,
   };
@@ -200,6 +200,16 @@ describe('first_attempt_success: Riuscita al primo tentativo', () => {
     ];
     expect(measure(base({ observations }), 'first_attempt_success')).toMatchObject({
       value: 1, denominator: { value: 1 }, unmeasured: { count: 1 }, breakdown: { level2: 1, level2Passed: 1, withHelp: 0 },
+    });
+  });
+
+  it('takes as first attempt, of two answers of the same instant, the one the learner gave first, even when it was graded last', () => {
+    const observations = [
+      observation('t1', '2026-02-02T00:00:00.000Z', { level: 2, sequence: 1, answerSequence: 12 }),
+      observation('t1', '2026-02-02T00:00:00.000Z', { level: 2, verdict: 'fail', rating: Rating.Again, sequence: 2, answerSequence: 11 }),
+    ];
+    expect(measure(base({ observations }), 'first_attempt_success')).toMatchObject({
+      value: 0, denominator: { value: 1 }, breakdown: { level2: 1, level2Passed: 0 },
     });
   });
 

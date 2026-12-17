@@ -494,9 +494,10 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
       }
       case 'first_attempt_success': {
         // The first valid, real answer on each (target, level) pair of the end-of-period revision; only those in the period are counted.
+        // Two answers of the same instant keep the order in which the learner gave them, not the order in which they were graded.
         const firstAttempts = new Map<string, ReadingObservation>();
         let excluded = 0;
-        for (const observation of [...input.observations].sort((left, right) => left.answeredAt.localeCompare(right.answeredAt) || left.sequence - right.sequence)) {
+        for (const observation of [...input.observations].sort((left, right) => left.answeredAt.localeCompare(right.answeredAt) || left.answerSequence - right.answerSequence)) {
           if (endTargetById.get(observation.targetId)?.revision !== observation.targetRevision || observation.answeredAt > period.to
             || observation.assessment || observation.administrationType === 'pretest' || !FIRST_ATTEMPT.has(observation.verdict)) continue;
           if (observation.validity !== 'active') {
