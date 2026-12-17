@@ -116,10 +116,11 @@ async function runOffer(
   body: (scope: CommandScope) => Promise<CommandOutcome>,
 ): Promise<CommandOutcome> {
   let ran = false;
+  // A session that starts before the day is planned plans it in this transaction: the account's projects are locked first, in ID order.
   const outcome = await runCommand(pool, { accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, commandType, payload, now: input.now }, (scope) => {
     ran = true;
     return body(scope);
-  });
+  }, { lockAccountProjects: true });
   if (ran && outcome.kind === 'completed' && outcome.receipt.outcome === 'started') await publishReviewPlanFacts(pool, input.accountId, input.now);
   return outcome;
 }

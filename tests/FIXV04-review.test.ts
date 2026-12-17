@@ -512,4 +512,51 @@ describe('FIXV04: review facts stay readable and public, offers have no effect b
     });
     expect(nested?.data).toMatchObject({ review: { reviewId: review.reviewId, mode: 'ordinary' } });
   }, 900_000);
+
+  // LEARNQA: two continuations started together on two projects of one account, the first starts of a day not planned yet: each plans the
+  // day in its own transaction. Each holds its project at the point the other one asks for it (a blocker holds both active sessions until
+  // both requests wait), then both go on: neither may end in a deadlock.
+  it('starts two reviews of a day not planned yet on two projects at the same instant without a deadlock', async () => {
+    await learner('stallo');
+    // A's items take two minutes, B's one: a three-minute day holds the first target of each project and nothing more.
+    durationSeconds = 120;
+    const a = await approvedProject('Ripasso concorrente A');
+    await studied(a);
+    durationSeconds = 60;
+    const b = await approvedProject('Ripasso concorrente B');
+    await studied(b);
+    await client.setReviewDuration({ commandId: newCommandId(), minutes: 3 });
+    await travel(30);
+    const plan = await planOf();
+    expect(plan.projects.map(({ projectId, items }) => [projectId, items.map(({ targetId }) => targetId)]).sort())
+      .toEqual([[a, ['t1']], [b, ['t1']]].sort());
+    const parents: Record<string, string> = {};
+    for (const projectId of [a, b]) {
+      const started = await command(projectId, 'start_review', { commandId: newCommandId(), expectedPlanVersion: (await planOf()).version });
+      parents[projectId] = started.body.refs!.sessionId!;
+      await answer(projectId, started.body.refs!.exerciseId!);
+      const review = (await client.getProject(projectId)).review!;
+      expect((await command(projectId, 'next_review', { commandId: newCommandId(), reviewId: review.reviewId, expectedVersion: review.version })).status).toBe(200);
+      expect((await client.getProject(projectId)).review).toMatchObject({ status: 'completed' });
+    }
+
+    // The next day, before anything plans it.
+    await travel(1);
+    const blocker = await database!.pool.connect();
+    try {
+      await blocker.query('BEGIN');
+      expect((await blocker.query("SELECT id FROM learning_sessions WHERE project_id = ANY($1::uuid[]) AND status = 'active' FOR UPDATE", [[a, b]])).rowCount).toBe(2);
+      const replies = Promise.all([a, b].map((projectId) => command(projectId, 'continue_review', { commandId: newCommandId(), reviewSessionId: parents[projectId] })));
+      const blockerPid = (await blocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+      await expect.poll(async () => (await database!.pool.query(
+        "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> $1", [blockerPid])).rowCount).toBe(2);
+      await blocker.query('COMMIT');
+      const settled = await replies;
+      expect(settled.map((reply) => reply.status)).toEqual([200, 200]);
+      expect(settled.map((reply) => reply.body.outcome)).toEqual(['started', 'started']);
+    } finally {
+      await blocker.query('ROLLBACK').catch(() => undefined);
+      blocker.release();
+    }
+  }, 900_000);
 });

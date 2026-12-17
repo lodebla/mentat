@@ -62,10 +62,17 @@ async function pendingQueue(client: Queryable, workId: string | null | undefined
   return result.rowCount === 1 ? workId : null;
 }
 
+/**
+ * `lockAccountProjects`: the command may write the account's review plan (`ensureReviewPlanInTransaction` locks every project of the
+ * account in ID order). It takes those project locks in ID order before its own project's, so two such commands on two projects, or one
+ * against a grade that redistributes reviews into its project, wait for each other instead of deadlocking. `FOR NO KEY UPDATE` keeps the
+ * key share a grade of another project takes on this one when it writes a review of it.
+ */
 export async function runCommand(
   pool: Pool,
   input: Omit<CommandScope, 'client'>,
   body: (scope: CommandScope) => Promise<CommandOutcome>,
+  options: { readonly lockAccountProjects?: boolean } = {},
 ): Promise<CommandOutcome> {
   const client = await pool.connect();
   const scope: CommandScope = { ...input, client };
@@ -89,6 +96,7 @@ export async function runCommand(
       `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
       [`assessment-command:${input.accountId}:${input.commandId}`],
     );
+    if (options.lockAccountProjects) await client.query('SELECT 1 FROM projects WHERE account_id = $1 ORDER BY id FOR NO KEY UPDATE', [input.accountId]);
     const project = await client.query(
       'SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE',
       [input.projectId, input.accountId],
