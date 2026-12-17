@@ -302,9 +302,20 @@ export interface NodeChangeFact {
 }
 
 /**
+ * LEARNQA: how many of the Tutor's latest actions in a row proposed no graded exercise (`messaggiSenzaProva`): its messages, a node it
+ * opened and its `next` proposals, back to the last `exercise`. Only a graded exercise moves a target towards «learned», and a Tutor
+ * that answers one question after the other never gets there: the prompt acts on the count.
+ */
+export function messagesWithoutExercise(tutorActions: readonly TutorActionFact[]): number {
+  const exercise = tutorActions.findIndex((entry) => entry.action === 'exercise');
+  return exercise < 0 ? tutorActions.length : exercise;
+}
+
+/**
  * The context of a Tutor turn, in the order the Tutor reads it: the goal, the node (`tutorNode`), the exercises of each of its targets
  * (`exercises`, TAUGHT: covered, the next level, a ready item, the highest pass, the last outcome and its origin), the map of the roadmap
- * (`tutorMap`), the Tutor's solved and open questions (`tutorQuestions`), the active attachments, the returned exercise (`evento`), the
+ * (`tutorMap`), the Tutor's messages in a row with no graded exercise (`messaggiSenzaProva`, not in a review, where the Tutor administers
+ * none), the Tutor's solved and open questions (`tutorQuestions`), the active attachments, the returned exercise (`evento`), the
  * resumption with the targets to review (`reviewsAtResumption`), the change of node that opened this section (`cambioNodo`), the report of
  * a review ended since the Tutor last wrote (`ripasso`), the «Riformula» choice being answered and those of the recent window, the outcomes
  * of the artifacts, the review with the prerequisites to revisit, and the conversation.
@@ -323,6 +334,7 @@ export function tutorTurnContext(input: {
   const mappa = roadmap ? tutorMap({ roadmap, nodeId: input.nodeId, learning: input.learning, targetStates: input.targetStates, pretestOrientations: input.pretestOrientations, tutorActions: input.tutorActions }) : [];
   const rephraseCounts = Object.entries(input.rephraseCounts).map(([choice, count]) => [REPHRASE_LABELS[choice as RephraseChoice], count]);
   return { goal: input.goal, node: input.node, exercises: input.targetStates.filter((state) => nodeTargetIds.has(state.targetId)), mappa,
+    ...(input.review ? {} : { messaggiSenzaProva: messagesWithoutExercise(input.tutorActions) }),
     ...tutorQuestions({ ...input.questions, nodeId: input.nodeId }),
     ...(input.attachments.length > 0 ? { attachments: input.attachments } : {}), ...(input.returnFact ? { evento: input.returnFact } : {}),
     ...(input.suspendedAt ? { ripresa: { sospesaIl: input.suspendedAt.toISOString(), ...(input.reviewsAtResumption.length ? { daRipassare: input.reviewsAtResumption } : {}) } } : {}),

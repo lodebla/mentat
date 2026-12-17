@@ -206,7 +206,8 @@ const JOINS_TARGET_IDS = TUTOR_SCENARIO_ROADMAP.targets.filter((target) => targe
 /**
  * The context of a scenario turn as the web turn builds it (`tutorTurnContext`): the goal, the node, the exercises of its targets
  * (TAUGHT: nothing passed in study and no item ready, the first level 2 after a verifying pretest, whose passed probe is the last outcome
- * of joins-left), the map (TUTORCTX: the node in study, available, with how to open its targets, and the node that needs it, blocked), and
+ * of joins-left), the map (TUTORCTX: the node in study, available, with how to open its targets, and the node that needs it, blocked), the
+ * Tutor's messages in a row with no graded exercise (LEARNQA: every Tutor entry of a scenario, none of them an exercise), and
  * the conversation as `readConversation` returns it while the turn runs, its last entry the learner's message the turn answers. A Tutor
  * entry is one of its explanations. No question of the Tutor is recorded (TUTOR12: no `domandeRisolte`, no `domandaAperta`).
  */
@@ -228,6 +229,7 @@ function tutorContext(scenario: ScenarioTargets, ...messages: ({ readonly learne
       { id: aggregazioni!.id, titolo: aggregazioni!.title, stato: 'da iniziare', accesso: 'bloccato dai prerequisiti', prerequisiti: ['joins'], obiettivi: [{
         id: aggregazioniCount.id, enunciato: aggregazioniCount.statement, livelloRichiesto: 2, pretest: 'non valutato', coperto: false, livelloSuperato: null, ultimoEsito: null }] },
     ],
+    messaggiSenzaProva: messages.filter((message) => 'explain' in message).length,
     conversation: {
       sessionId: SCENARIO_SESSION_ID, turnId: '7e1c2a40-5b7d-4c1e-9a3f-0c6d8e2b1a02', status: 'responding',
       entries: messages.map((message, index) => ({

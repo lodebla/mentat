@@ -70,6 +70,9 @@ Solo i target del nodo attivo portano:
   Un nodo solo presunto dal pretest parte dalla spiegazione.
 - `domandeDiFila`: le azioni `ask` consecutive del Tutor della sessione, dalla più recente, che hanno dichiarato il target in `targetIds` (`tutor_entries.covered_target_ids`, voci non interrotte); ogni altra azione interrompe la serie, anche un `next`, che non scrive voci (l'evento `next_step_proposed` della sessione).
   Nessuna regola del codice agisce su questo numero: è un'informazione per il Tutor.
+- `messaggiSenzaProva` (LEARNQA), a livello del contesto e non di un target: le azioni consecutive del Tutor della sessione, dalla più recente, che non hanno proposto un esercizio valutato (`messagesWithoutExercise`: `ask`, `explain`, `artifact`, `open_node` e le proposte `next`, dalla stessa lista di `domandeDiFila`; un `exercise` azzera la serie).
+  Il ripasso non lo riceve.
+  Nessuna regola del codice agisce su questo numero: il prompt chiede al Tutor, da 3 in su e con un obiettivo coperto sotto il livello richiesto, di chiudere il turno con `exercise` e di rispondere prima al learner in due frasi al massimo; chi ha sbagliato riceve prima la spiegazione.
 
 Il blocco `connected` (i nodi collegati) non c'è più.
 Il codice non limita più le spiegazioni di fila (`tutor-rules-v3`).

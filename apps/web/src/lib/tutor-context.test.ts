@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PretestOrientation, RoadmapProposal } from '@mentat/engine';
-import { tutorMap } from './tutor-context';
+import { tutorMap, tutorTurnContext, type TutorActionFact } from './tutor-context';
 
 // TUTORCTX after PRETEST: the map says «verificato», and opens the node's targets from a problem, only when the node's own pretest probe
 // passed on a current revision (`probeVerifiedConceptIds`), the qualification the coverage gate and the ladder read.
@@ -32,5 +32,31 @@ describe('tutorMap: where a target of a node verified by the pretest starts', ()
     // Verified only by study passes, or by a probe on a revision since replaced: no pretest result, an explanation first.
     expect(joinsTargets(verified([response('exercise', '2')]))).toEqual([['non valutato', 'spiegazione'], ['non valutato', 'spiegazione']]);
     expect(joinsTargets(verified([response('pretest', '1')]))).toEqual([['non valutato', 'spiegazione'], ['non valutato', 'spiegazione']]);
+  });
+});
+
+// LEARNQA: the Tutor reads how many of its latest messages proposed no graded exercise. Only a graded exercise moves a target towards
+// «learned»; the prompt closes the turn with one from three such messages on.
+describe('tutorTurnContext: the Tutor’s messages in a row with no graded exercise', () => {
+  const said = (...actions: string[]): TutorActionFact[] => actions.map((action) => ({ action, targetIds: [] }));
+  const context = (tutorActions: readonly TutorActionFact[], review: unknown = null) => tutorTurnContext({
+    roadmap, nodeId: 'joins', goal: null, node: null, learning: null, targetStates: [], pretestOrientations: [], tutorActions,
+    questions: { solved: [], open: null }, attachments: [], returnFact: null, suspendedAt: null, reviewsAtResumption: [], nodeChange: null,
+    reviewReport: null, rephrase: null, rephraseDays: 30, rephraseCounts: {}, artifactOutcomes: [], review, reviewPrerequisites: undefined,
+    conversation: { conversation: {} },
+  });
+
+  it('counts the latest actions back to the last exercise, whatever they are', () => {
+    // The actions come the latest first.
+    expect(context([]).messaggiSenzaProva).toBe(0);
+    expect(context(said('explain', 'ask', 'explain')).messaggiSenzaProva).toBe(3);
+    expect(context(said('explain', 'artifact', 'exercise', 'ask', 'explain')).messaggiSenzaProva).toBe(2);
+    expect(context(said('exercise', 'explain', 'explain', 'explain')).messaggiSenzaProva).toBe(0);
+    // A node the Tutor opened and a `next` it proposed are turns with no exercise too.
+    expect(context(said('explain', 'open_node', 'next', 'exercise', 'explain')).messaggiSenzaProva).toBe(3);
+  });
+
+  it('is not given in a review, where the Tutor administers no exercise', () => {
+    expect(context(said('explain', 'explain', 'explain'), { reviewId: 'review' })).not.toHaveProperty('messaggiSenzaProva');
   });
 });
