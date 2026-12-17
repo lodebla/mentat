@@ -68,11 +68,12 @@ Solo i target del nodo attivo portano:
 
 - `partenza`, decisa dal codice: `problema` se il nodo è verificato dalla sua prova del pretest (`probeVerifiedConceptIds`: orientamento diretto `verified_l2` con un superamento del pretest sulla revisione corrente di un suo target, la stessa qualifica della copertura e della scala dei livelli; anche `pretest` dice «verificato» solo allora) o il target ha un superamento valido (`livelloSuperato`), altrimenti `spiegazione`.
   Un nodo solo presunto dal pretest parte dalla spiegazione.
-- `domandeDiFila`: le azioni `ask` consecutive del Tutor della sessione, dalla più recente, che hanno dichiarato il target in `targetIds` (`tutor_entries.covered_target_ids`, voci non interrotte); ogni altra azione interrompe la serie, anche un `next`, che non scrive voci (l'evento `next_step_proposed` della sessione).
+- `domandeDiFila`: le azioni `ask` consecutive del Tutor della sessione, dalla più recente, che hanno dichiarato il target in `targetIds` (`tutor_entries.covered_target_ids`, voci non interrotte); ogni altra azione interrompe la serie, anche un `next`, che non scrive voci (l'evento `next_step_proposed` della sessione), un esercizio somministrato nella sessione e un cambio di nodo.
   Nessuna regola del codice agisce su questo numero: è un'informazione per il Tutor.
-- `messaggiSenzaProva` (LEARNQA), a livello del contesto e non di un target: le azioni consecutive del Tutor della sessione, dalla più recente, che non hanno proposto un esercizio valutato (`messagesWithoutExercise`: `ask`, `explain`, `artifact`, `open_node` e le proposte `next`, dalla stessa lista di `domandeDiFila`; un `exercise` azzera la serie).
+- `messaggiSenzaProva` (LEARNQA), a livello del contesto e non di un target: le azioni consecutive del Tutor della sessione, dalla più recente, venute dopo l'ultimo esercizio valutato o dopo l'ultimo cambio di nodo (`messagesWithoutExercise`: contano `ask`, `explain`, `artifact` e le proposte `next`, dalla stessa lista di `domandeDiFila`).
+  Azzerano la serie tre fatti: un `exercise` del Tutor, un esercizio valutato somministrato nella sessione anche quando lo ha iniziato il learner (evento `exercise_administered`), un cambio di nodo (`tutor_node_changes`).
   Il ripasso non lo riceve.
-  Nessuna regola del codice agisce su questo numero: il prompt chiede al Tutor, da 3 in su e con un obiettivo coperto sotto il livello richiesto, di chiudere il turno con `exercise` e di rispondere prima al learner in due frasi al massimo; chi ha sbagliato riceve prima la spiegazione.
+  Nessuna regola del codice agisce su questo numero: il prompt chiede al Tutor, da 3 in su e con un obiettivo coperto sotto il livello richiesto, di chiudere il turno con `exercise` e di rispondere prima al learner in due frasi al massimo. Due eccezioni: chi ha sbagliato riceve prima un'altra spiegazione; chi dice di non aver capito o chiede un altro esempio lo riceve una volta sola, quando il numero è 3, e da 4 in su il turno si chiude con `exercise`.
 
 Il blocco `connected` (i nodi collegati) non c'è più.
 Il codice non limita più le spiegazioni di fila (`tutor-rules-v3`).

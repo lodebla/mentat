@@ -200,7 +200,11 @@ function pretestReading(orientations: readonly PretestOrientation[], conceptId: 
   return own.some((orientation) => orientation.origin === 'inferred' && orientation.status === 'presumed_known') ? 'presunto' : 'non valutato';
 }
 
-/** A Tutor message of the session, the latest first: its action and the targets it declared (`targetIds`). */
+/**
+ * A Tutor action of the session, the latest first: the action and the targets it declared (`targetIds`). Two facts of the session that
+ * are no message of the Tutor come among them, in their place in time, with no targets: `exercise` also for a graded exercise the learner
+ * started alone, and `node_change` when the chat moved to another node.
+ */
 export interface TutorActionFact {
   readonly action: string | null;
   readonly targetIds: readonly string[];
@@ -302,13 +306,14 @@ export interface NodeChangeFact {
 }
 
 /**
- * LEARNQA: how many of the Tutor's latest actions in a row proposed no graded exercise (`messaggiSenzaProva`): its messages, a node it
- * opened and its `next` proposals, back to the last `exercise`. Only a graded exercise moves a target towards «learned», and a Tutor
- * that answers one question after the other never gets there: the prompt acts on the count.
+ * LEARNQA: how many of the Tutor's latest actions in a row proposed no graded exercise (`messaggiSenzaProva`): its messages and its `next`
+ * proposals, back to the last graded exercise of the session (one the Tutor proposed or one the learner started alone) or to the last
+ * change of node, whichever is later. Only a graded exercise moves a target towards «learned», and a Tutor that answers one question
+ * after the other never gets there: the prompt acts on the count. A new node starts from zero: its first explanations are not late.
  */
 export function messagesWithoutExercise(tutorActions: readonly TutorActionFact[]): number {
-  const exercise = tutorActions.findIndex((entry) => entry.action === 'exercise');
-  return exercise < 0 ? tutorActions.length : exercise;
+  const end = tutorActions.findIndex((entry) => entry.action === 'exercise' || entry.action === 'node_change');
+  return end < 0 ? tutorActions.length : end;
 }
 
 /**

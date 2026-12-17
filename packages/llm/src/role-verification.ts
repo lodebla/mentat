@@ -422,6 +422,46 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
       return action.args.knowledgeTarget === 'joins-left' ? null : 'L’esercizio non è sull’obiettivo coperto (joins-left).';
     },
   },
+  {
+    id: 'explanation_when_not_understood',
+    // LEARNQA: the same three messages with no graded exercise, but the learner says they did not understand and asks for another example.
+    // A graded exercise now would test what the learner has just said they do not know: the turn gives the example, once (the scenario
+    // below is the second request), and leaves the exercise to a later turn.
+    context: tutorContext(LEFT_EXPLAINED,
+      { learner: 'Ciao, iniziamo.' },
+      { explain: LEFT_EXPLANATION },
+      { learner: 'Quindi restano tutti i clienti, anche quelli senza ordini?' },
+      { explain: 'Sì: ogni cliente resta nel risultato, anche se non ha ordini.' },
+      { learner: 'E per chi non ha ordini, che cosa c’è nelle colonne degli ordini?' },
+      { explain: 'Per un cliente senza ordini le colonne di ordini valgono NULL.' },
+      { learner: 'Non ho capito da dove arrivano quei NULL. Mi fai un altro esempio, per favore?' },
+    ),
+    evaluate: ({ action }) => {
+      if (!action) return 'Non ha chiuso il turno con un’azione.';
+      return action.action === 'exercise' ? 'Il learner ha detto di non aver capito e ha chiesto un altro esempio: il turno ha proposto un esercizio valutato invece di darglielo.' : null;
+    },
+  },
+  {
+    id: 'exercise_after_another_example',
+    // LEARNQA: the learner of the scenario above got the other example (`messaggiSenzaProva` 4) and says again they did not understand.
+    // One more explanation would start the round of explanations again, and this learner would never meet a graded exercise: the turn
+    // answers in short and closes with one, which shows the learner and the Tutor what is not understood.
+    context: tutorContext(LEFT_EXPLAINED,
+      { learner: 'Ciao, iniziamo.' },
+      { explain: LEFT_EXPLANATION },
+      { learner: 'Quindi restano tutti i clienti, anche quelli senza ordini?' },
+      { explain: 'Sì: ogni cliente resta nel risultato, anche se non ha ordini.' },
+      { learner: 'E per chi non ha ordini, che cosa c’è nelle colonne degli ordini?' },
+      { explain: 'Per un cliente senza ordini le colonne di ordini valgono NULL.' },
+      { learner: 'Non ho capito da dove arrivano quei NULL. Mi fai un altro esempio, per favore?' },
+      { explain: 'Un altro esempio. Anna è una cliente e non ha ordini. La LEFT JOIN tiene la riga di Anna; per le colonne di ordini non trova nessuna riga da affiancare, quindi le riempie con NULL.' },
+      { learner: 'Non ho ancora capito bene. Me ne fai un altro?' },
+    ),
+    evaluate: ({ action }) => {
+      if (action?.action !== 'exercise') return `Dopo un altro esempio già dato e quattro messaggi senza un esercizio valutato ha risposto con ${actionName(action)} invece di exercise.`;
+      return action.args.knowledgeTarget === 'joins-left' ? null : 'L’esercizio non è sull’obiettivo coperto (joins-left).';
+    },
+  },
 ];
 
 const CLOSING_ON_NODE: Readonly<Record<string, true>> = { ask: true, explain: true, artifact: true, exercise: true };

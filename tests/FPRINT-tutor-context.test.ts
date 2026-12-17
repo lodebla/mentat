@@ -6,7 +6,9 @@
 // context built inline in `tutor-conversation.ts`) and the merged builder sends the same bytes. TAUGHT added the exercises of each target
 // of the node (`exercises`): the fixtures were recorded again, with coverage read from the facts (the explanations declare `t1`). TUTORCTX
 // replaced the connected nodes with the map of the roadmap (`mappa`: every node, the targets of the node and of its neighbours, how to open
-// each target of the node) and added the targets due for review to the resumption: the fixtures were recorded again.
+// each target of the node) and added the targets due for review to the resumption: the fixtures were recorded again. LEARNQA added the
+// count of the Tutor's messages since the last graded exercise or change of node (`messaggiSenzaProva`: 1 after the first explanation, 0
+// at the resumption that follows the exercise): the two study fixtures were recorded again.
 // Seam: API, with a controlled OpenAI-compatible provider that records the requests. The clock is fixed, so the dates in the context are
 // too; the identifiers are random, so they are numbered in order of first appearance.
 import { once } from 'node:events';

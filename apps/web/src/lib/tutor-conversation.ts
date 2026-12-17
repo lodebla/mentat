@@ -333,12 +333,18 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         roadmap, nodeId: turn.node_id, goal: project.rows[0]?.goal, node: await readNode(turn.node_id), learning, targetStates: await readTargetExerciseStates(pool, turn.project_id, learnerTime),
         pretestOrientations: await readPretestOrientations(pool, turn.project_id, learnerTime),
         // The session's Tutor actions, the latest first: its messages and its `next` proposals, which write no entry. `domandeDiFila`
-        // counts the questions in a row that declared each target; any other action breaks it.
+        // counts the questions in a row that declared each target; any other action breaks it. LEARNQA: among them, in their place in
+        // time, every graded exercise administered in the session (also one the learner started alone, which no Tutor action names) and
+        // every change of node: `messaggiSenzaProva` counts back to the latest of them.
         tutorActions: (await pool.query<{ action: string | null; covered_target_ids: string[] }>(
           `SELECT action, covered_target_ids FROM (
              SELECT seq, action, covered_target_ids FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted
              UNION ALL
              SELECT seq, 'next', '{}'::text[] FROM project_events WHERE project_id = $2 AND session_id = $1 AND event_type = 'next_step_proposed'
+             UNION ALL
+             SELECT seq, 'exercise', '{}'::text[] FROM project_events WHERE project_id = $2 AND session_id = $1 AND event_type = 'exercise_administered'
+             UNION ALL
+             SELECT seq, 'node_change', '{}'::text[] FROM tutor_node_changes WHERE session_id = $1
            ) actions ORDER BY seq DESC`, [turn.session_id, turn.project_id],
         )).rows.map((row) => ({ action: row.action, targetIds: row.covered_target_ids })),
         questions,

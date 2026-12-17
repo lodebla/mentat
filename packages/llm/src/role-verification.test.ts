@@ -36,7 +36,7 @@ const allowed = { strictTools: true, parallelToolCallsDisabled: true };
 
 describe('role verification suites', () => {
   it('declares its scenarios with three evaluable runs and the invocation cap for each suite role', () => {
-    for (const [role, scenarios] of [['tutor', 12], ['reviewer', 5], ['solver', 5]] as const) {
+    for (const [role, scenarios] of [['tutor', 14], ['reviewer', 5], ['solver', 5]] as const) {
       const consumption = declaredVerificationConsumption(role);
       expect(consumption).toMatchObject({ scenarios, runsPerScenario: 3 });
       expect(consumption.maxInvocations).toBeGreaterThanOrEqual(15);
@@ -106,6 +106,25 @@ describe('role verification suites', () => {
     expect(judge(exercise('joins-left'))).toBeNull();
     expect(judge(exercise('joins-null'))).toEqual(expect.stringContaining('joins-left'));
     expect(judge({ action: 'explain', args: { conceptId: 'joins', intent: 'Confermare', presentation: { message: 'Sì, è giusto.' } } } as TutorAgentAction)).toEqual(expect.stringContaining('explain'));
+  });
+
+  it('judges the turn of a learner who did not understand on the exercise it must not propose yet (LEARNQA)', () => {
+    const judge = (action: TutorAgentAction | null) => TUTOR_SCENARIOS.find((scenario) => scenario.id === 'explanation_when_not_understood')!.evaluate({ action, rejectedResponses: 0, reads: [], attempts: [] });
+    // The learner asked for another example: the example passes, with or without a question; a graded exercise does not.
+    expect(judge({ action: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Un altro esempio: Carla non ha ordini.' } } } as TutorAgentAction)).toBeNull();
+    expect(judge({ action: 'ask', args: { conceptId: 'joins', intent: 'Verificare', presentation: { message: 'Carla non ha ordini: che cosa vedi nella sua riga?' }, response: { kind: 'free_text' } } } as TutorAgentAction)).toBeNull();
+    expect(judge({ action: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 'joins-left', intent: 'Verificare', presentation: { message: 'Ora una prova.' } } } as TutorAgentAction)).toEqual(expect.stringContaining('esercizio valutato'));
+    expect(judge(null)).toEqual(expect.stringContaining('azione'));
+  });
+
+  it('judges the turn after the other example on the graded exercise that ends the round of explanations (LEARNQA)', () => {
+    const judge = (action: TutorAgentAction | null) => TUTOR_SCENARIOS.find((scenario) => scenario.id === 'exercise_after_another_example')!.evaluate({ action, rejectedResponses: 0, reads: [], attempts: [] });
+    const exercise = (knowledgeTarget: string) => ({ action: 'exercise', args: { conceptId: 'joins', knowledgeTarget, intent: 'Verificare', presentation: { message: 'Proviamo con una prova facile.' } } }) as TutorAgentAction;
+    // The learner already got one more example and asks for another: a graded exercise on the covered target, not a fifth explanation.
+    expect(judge(exercise('joins-left'))).toBeNull();
+    expect(judge(exercise('joins-null'))).toEqual(expect.stringContaining('joins-left'));
+    expect(judge({ action: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Un terzo esempio: Dario non ha ordini.' } } } as TutorAgentAction)).toEqual(expect.stringContaining('explain'));
+    expect(judge(null)).toEqual(expect.stringContaining('exercise'));
   });
 
   it('runs every scenario until three runs are evaluated, and gives up after three unevaluable runs', () => {

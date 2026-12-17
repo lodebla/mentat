@@ -289,6 +289,46 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     expect(afterNext.get('t1')!.domandeDiFila).toBe(0);
   }, 600_000);
 
+  it('counts the Tutor’s messages back to the last graded exercise, also one the learner started alone, or to the last change of node (LEARNQA)', async () => {
+    const id = await approvedProject('Messaggi senza prova');
+    const sessionId = await study(id, 'basi');
+    // b1 passed at level 1, with a level 2 item ready: the learner can start an exercise on it alone. The seeded pass is no exercise of
+    // the chat: it writes no administration event.
+    const preparation = await client.prepareExercise(id, { commandId: newCommandId(), targetId: 'b1', level: 2 });
+    await expect.poll(async () => (await client.getProject(id)).exercisePreparations?.some((entry) => entry.workId === preparation.workId && entry.status === 'admitted'), { timeout: 120_000 }).toBe(true);
+    await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 'b1', at: now });
+    // The opening and two replies. Each context is read before the Tutor's reply to its message.
+    expect((await say(id, sessionId, 'Uno.')).messaggiSenzaProva).toBe(1);
+    expect((await say(id, sessionId, 'Due.')).messaggiSenzaProva).toBe(2);
+    expect((await say(id, sessionId, 'Tre.')).messaggiSenzaProva).toBe(3);
+
+    // The learner starts an exercise alone, which no action of the Tutor names: the count starts again after it.
+    const tutorEntries = async () => (await client.getProject(id)).conversation!.entries.filter((entry) => entry.author === 'tutor').length;
+    const beforeExercise = await tutorEntries();
+    expect(beforeExercise).toBe(4);
+    const exerciseId = await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 'b1' });
+    await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('awaiting_answer');
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'WHERE' }] } } });
+    await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
+    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
+    await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
+    await settled(id);
+    // The Tutor's messages after the exercise (its comment on the outcome, when it wrote one) are the only ones that count now.
+    const sinceExercise = (await tutorEntries()) - beforeExercise;
+    expect(sinceExercise).toBeLessThan(2);
+    expect((await say(id, sessionId, 'Quattro.')).messaggiSenzaProva).toBe(sinceExercise);
+
+    // The learner moves the chat to «joins»: the new section starts from zero, and counts its own messages only.
+    const { activationVersion } = (await client.getProject(id)).focus;
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'joins', access: 'learner_request' });
+    const before = tutorCalls.length;
+    await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion + 1 });
+    await expect.poll(() => tutorCalls.length, { timeout: 120_000 }).toBeGreaterThan(before);
+    await settled(id);
+    expect(tutorCalls[before]!.context).toMatchObject({ cambioNodo: { daNodo: 'basi', da: 'learner' }, messaggiSenzaProva: 0 });
+    expect((await say(id, sessionId, 'Cinque.')).messaggiSenzaProva).toBe(1);
+  }, 600_000);
+
   it('lists at resumption the targets due for review, which only the first turn of the resumption may ask on, and on no other target', async () => {
     const id = await approvedProject('Richiamo alla ripresa');
     // b1 learned through a real study exercise at its required level, with a second ready item for the review to come.

@@ -46,14 +46,17 @@ describe('tutorTurnContext: the Tutor’s messages in a row with no graded exerc
     conversation: { conversation: {} },
   });
 
-  it('counts the latest actions back to the last exercise, whatever they are', () => {
+  it('counts the latest actions back to the last graded exercise or change of node', () => {
     // The actions come the latest first.
     expect(context([]).messaggiSenzaProva).toBe(0);
     expect(context(said('explain', 'ask', 'explain')).messaggiSenzaProva).toBe(3);
     expect(context(said('explain', 'artifact', 'exercise', 'ask', 'explain')).messaggiSenzaProva).toBe(2);
     expect(context(said('exercise', 'explain', 'explain', 'explain')).messaggiSenzaProva).toBe(0);
-    // A node the Tutor opened and a `next` it proposed are turns with no exercise too.
-    expect(context(said('explain', 'open_node', 'next', 'exercise', 'explain')).messaggiSenzaProva).toBe(3);
+    // A `next` the Tutor proposed and the learner did not take is a turn with no exercise too.
+    expect(context(said('explain', 'next', 'explain', 'exercise', 'explain')).messaggiSenzaProva).toBe(3);
+    // A new node starts from zero, whoever opened it: the messages of the node before, and the `open_node` that left it, do not count.
+    expect(context(said('explain', 'node_change', 'open_node', 'explain', 'explain', 'explain')).messaggiSenzaProva).toBe(1);
+    expect(context(said('node_change', 'explain', 'explain', 'explain')).messaggiSenzaProva).toBe(0);
   });
 
   it('is not given in a review, where the Tutor administers no exercise', () => {
