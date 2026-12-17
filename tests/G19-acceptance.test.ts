@@ -590,10 +590,11 @@ describe('G19 acceptance: le prove restano fissate alla copia e alla revisione m
 
     // Il lock del progetto ordina i due commit: la valutazione si mette in coda per prima, l'aggiornamento dopo.
     // Si contano solo le attese sul lock di questo database con cui il commit di valutazione e l'aggiornamento (comando e worker)
-    // aprono la transazione, non quelle del pianificatore del pool o delle preparazioni.
+    // aprono la transazione, non quelle del pianificatore del pool o delle preparazioni. LEARNQA: il commit di valutazione prende il
+    // lock `FOR NO KEY UPDATE` (`lockForCommit`), l'aggiornamento `FOR UPDATE`: i due si escludono, quindi l'ordine resta quello d'arrivo.
     const waiting = async () => (await database.pool.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
-         AND query = 'SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE'`,
+         AND query IN ('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR NO KEY UPDATE', 'SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE')`,
     )).rows[0]!.n;
     const holder = await database.pool.connect();
     let updating: Promise<unknown> | undefined;
