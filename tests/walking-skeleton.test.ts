@@ -346,6 +346,47 @@ describe('walking skeleton public API and CLI', () => {
     }
   }, 90_000);
 
+  it('LEARNQA: a surviving worker completes, with no restart and no new command, the creations of a worker that died', async () => {
+    const client = clientAtCurrentAddress();
+    const database = createDatabase(environment.databaseUrl);
+    // The other worker's database session: its executions live as long as it does.
+    const other = await database.pool.connect();
+    let otherReleased = false;
+    try {
+      await environment.killWorkers();
+      let interrupted: AcceptedReceipt;
+      let expired: AcceptedReceipt;
+      try {
+        interrupted = await client.createProject({ commandId: newCommandId(), topic: 'Creazione del worker caduto',
+          goal: { expectedKnowledge: 'Il recupero mentre un worker resta attivo.', expectedCapabilities: 'Riprendere la creazione.' } });
+        expired = await client.createProject({ commandId: newCommandId(), topic: 'Job scaduto del worker caduto',
+          goal: { expectedKnowledge: 'Un job finito senza eseguire il lavoro.', expectedCapabilities: 'Consegnarlo di nuovo.' } });
+        // The other worker took both jobs; it runs the first creation, and has not started the second yet.
+        await database.pool.query("UPDATE pgboss.job SET state = 'active', started_on = now() WHERE data->>'workId' = ANY($1::text[])", [[interrupted.workId, expired.workId]]);
+        await database.pool.query("UPDATE work_items SET status = 'running', started_at = accepted_at, attempt_count = 1 WHERE id = $1", [interrupted.workId]);
+        await other.query(`INSERT INTO worker_executions (id, job_id, work_id, project_id, account_id, work_type, priority, backend_pid, backend_started_at, slot, claimed_at, started_at)
+          SELECT gen_random_uuid(), j.id, w.id, w.project_id, w.account_id, w.work_type, 1, pg_backend_pid(), a.backend_start, 1, now(), now()
+          FROM work_items w JOIN pgboss.job j ON j.data->>'workId' = w.id::text JOIN pg_stat_activity a ON a.pid = pg_backend_pid() WHERE w.id = $1`, [interrupted.workId]);
+      } finally {
+        // This worker starts while the other one is alive: its start leaves the other worker's work alone.
+        await environment.startWorker();
+      }
+      expect((await client.getProject(interrupted.projectId)).status).not.toBe('ready');
+      // The other worker dies: its session is gone, and the job of the second creation expires.
+      other.release(true);
+      otherReleased = true;
+      await database.pool.query("UPDATE pgboss.job SET state = 'failed', completed_on = now() WHERE data->>'workId' = $1", [expired.workId]);
+      for (const receipt of [interrupted, expired]) {
+        await expect.poll(async () => (await client.getProject(receipt.projectId)).status, { timeout: 60_000 }).toBe('ready');
+        expect(await eventTypes(client, receipt.projectId)).toEqual(['project_creation_accepted', 'project_created']);
+        expect(await liveJobCount(database, receipt)).toBe(0);
+      }
+    } finally {
+      if (!otherReleased) other.release(true);
+      await database.pool.end();
+    }
+  }, 120_000);
+
   it('does not issue another bootstrap token after the first account exists', async () => {
     await expect(environment.runCli(['bootstrap-token', '--json'])).rejects.toThrow(/Bootstrap is closed/);
   });

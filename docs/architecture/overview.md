@@ -105,7 +105,8 @@ Review integra FSRS e persiste il piano versionato con `plannedFor`: spostare la
 Ogni lavoro accettato si consegna con la stessa via atomica (`claimWorkForQueue`): la presa del lavoro e il job pg-boss, con un identificativo nuovo, entrano nella stessa transazione, quindi un job di una consegna precedente che pg-boss conserva non assorbe quella nuova e un lavoro già in coda o in corso non riceve un secondo job.
 Un nuovo invio con lo stesso `commandId` restituisce la ricevuta originale e consegna il lavoro solo se nessuna coda lo ha; un `commandId` riusato con un altro contenuto risponde 409, e nessuna delle due risposte lascia aperta la transazione che legge l'account.
 Il lavoro di un account disattivato torna in attesa e parte alla riattivazione.
-All'avvio il worker rimette in consegna una creazione rimasta `running` senza un'esecuzione viva e una creazione accettata il cui job è finito senza eseguirla.
+A ogni passata del dispatcher (`recoverInterruptedCreations`, `apps/worker/src/dispatch.ts`), la prima alla fine dell'avvio, il worker segna `interrupted` le esecuzioni di creazione il cui backend non esiste più, rimette in consegna una creazione rimasta `running` senza un'esecuzione viva e una creazione accettata il cui job è finito senza eseguirla.
+Così un worker sopravvissuto completa le creazioni di un worker morto senza riavvio e senza un nuovo comando; l'esecuzione di un worker vivo non viene toccata.
 `packages/db` contiene le query SQL `pg` e le migrazioni SQL incrementali, che sono la fonte dello schema ([perché non un ORM](../decisions/sql-scritto-a-mano-controllato.md)).
 `apps/cli` emette il codice monouso iniziale.
 I test API ed e2e avviano web e worker reali con database temporanei Postgres.
