@@ -66,6 +66,11 @@ export const MEASURE_DEFINITIONS: readonly MeasureDefinition[] = Object.freeze([
     definition: 'La profondità di un nodo è il numero di nodi sulla sua catena di prerequisiti più lunga, lui compreso: un nodo senza prerequisiti ha profondità 1. Il valore è la profondità più alta fra i nodi della roadmap in vigore alla fine del periodo con almeno un obiettivo appreso entro la fine del periodo, su qualunque revisione; 0 senza obiettivi appresi. Il dettaglio dà lo stesso valore prima dell’inizio del periodo, i nodi con almeno un obiettivo affrontato e i nodi appresi entro la fine del periodo.',
     denominator: 'Profondità più alta nella roadmap in vigore alla fine del periodo.',
   },
+  {
+    id: 'first_attempt_success', version: 'first-attempt-success-v1', introducedAt: '2026-12-17T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
+    definition: 'Primi tentativi del periodo superati senza aiuto. Il primo tentativo è la prima risposta valida su una coppia obiettivo e livello, sulla revisione in vigore alla fine del periodo: una risposta valutata (superata, parziale o non superata) oppure «Non lo so». Pretest, test-out, risposte vuote o fuori tema ed evidenze contestate, invalidate o tecniche non sono tentativi. Una risposta dopo un chiarimento su quell’esercizio o «Non lo so» è con aiuto e non è mai un superamento senza aiuto. Un primo tentativo prima del periodo esclude la coppia anche se i tentativi successivi cadono nel periodo. Senza primi tentativi nel periodo è non valutabile.',
+    denominator: 'Primi tentativi nel periodo.',
+  },
 ]);
 
 export interface ReadingObservation extends MemoryEvidence {
@@ -253,6 +258,8 @@ export interface ProgressReading {
 }
 
 const inPeriod = (at: string, period: { from: string; to: string }) => at >= period.from && at <= period.to;
+/** Verdicts of a first attempt: an evaluated answer, or «Non lo so», which is an answer with help. */
+const FIRST_ATTEMPT = new Set(['pass', 'partial', 'fail', 'dont_know']);
 const distinct = (values: readonly (string | null)[]) => [...new Set(values.filter((value): value is string => Boolean(value)))].sort();
 
 const NO_ROADMAP: RoadmapStructure = Object.freeze({ version: '0', concepts: [], targets: [] });
@@ -477,6 +484,33 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
             atStart: deepest(history.targets.filter((fact) => fact.learnedAt < from).map(({ targetId }) => targetId)),
             conceptsStarted: startedConcepts.size,
             conceptsLearned: new Set(history.concepts.map(({ conceptId }) => conceptId).filter((conceptId) => endConceptIds.has(conceptId))).size,
+          },
+        });
+      }
+      case 'first_attempt_success': {
+        // The first valid, real answer on each (target, level) pair of the end-of-period revision; only those in the period are counted.
+        const firstAttempts = new Map<string, ReadingObservation>();
+        let excluded = 0;
+        for (const observation of [...input.observations].sort((left, right) => left.answeredAt.localeCompare(right.answeredAt) || left.sequence - right.sequence)) {
+          if (endTargetById.get(observation.targetId)?.revision !== observation.targetRevision || observation.answeredAt > period.to
+            || observation.assessment || observation.administrationType === 'pretest' || !FIRST_ATTEMPT.has(observation.verdict)) continue;
+          if (observation.validity !== 'active') {
+            if (measurable(definition, observation.answeredAt)) excluded += 1;
+            continue;
+          }
+          const key = `${observation.targetId}\u0000${observation.level}`;
+          if (!firstAttempts.has(key)) firstAttempts.set(key, observation);
+        }
+        const inRange = [...firstAttempts.values()].filter(({ answeredAt }) => measurable(definition, answeredAt));
+        const withHelp = (observation: ReadingObservation) => observation.afterClarification || observation.verdict === 'dont_know';
+        const passed = inRange.filter((observation) => observation.verdict === 'pass' && !withHelp(observation));
+        const atLevel = (list: readonly ReadingObservation[], level: number) => list.filter((observation) => observation.level === level).length;
+        return measure(definition, {
+          value: passed.length, denominator: inRange.length, sampleSize: inRange.length,
+          unmeasured: excluded, unmeasuredDescription: 'Risposte del periodo contestate o invalidate: escluse dai primi tentativi, mai contate come errori.',
+          breakdown: {
+            level1: atLevel(inRange, 1), level1Passed: atLevel(passed, 1), level2: atLevel(inRange, 2), level2Passed: atLevel(passed, 2),
+            level3: atLevel(inRange, 3), level3Passed: atLevel(passed, 3), withHelp: inRange.filter(withHelp).length,
           },
         });
       }

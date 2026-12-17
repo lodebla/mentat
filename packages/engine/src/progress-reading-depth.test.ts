@@ -167,3 +167,46 @@ describe('frontier_depth: Frontiera', () => {
       .toMatchObject({ value: 0, denominator: { value: 3 }, breakdown: { atStart: 0, conceptsStarted: 1, conceptsLearned: 0 } });
   });
 });
+
+describe('first_attempt_success: Riuscita al primo tentativo', () => {
+  it('counts the first attempts of the period passed without help, by level', () => {
+    const observations = [
+      // A pass at the first try.
+      observation('t1', '2026-02-02T00:00:00.000Z', { level: 1 }),
+      // A fail, then a pass on the same pair: one first attempt, not passed.
+      observation('t1', '2026-02-03T00:00:00.000Z', { level: 2, verdict: 'fail', rating: Rating.Again }),
+      observation('t1', '2026-02-04T00:00:00.000Z', { level: 2 }),
+      // A pass after a clarification: with help.
+      observation('t2', '2026-02-05T00:00:00.000Z', { level: 2, afterClarification: true }),
+      // «Non lo so»: with help.
+      observation('t3', '2026-02-06T00:00:00.000Z', { level: 3, verdict: 'dont_know', rating: null }),
+      // Its first attempt is before the period: the later pass is not a first attempt.
+      observation('t2', '2026-01-20T00:00:00.000Z', { level: 1, verdict: 'fail', rating: Rating.Again }),
+      observation('t2', '2026-02-07T00:00:00.000Z', { level: 1 }),
+    ];
+    expect(measure(base({ observations }), 'first_attempt_success')).toMatchObject({
+      version: 'first-attempt-success-v1', value: 1, denominator: { value: 4 }, sampleSize: 4,
+      breakdown: { level1: 1, level1Passed: 1, level2: 2, level2Passed: 0, level3: 1, level3Passed: 0, withHelp: 2 },
+    });
+  });
+
+  it('skips test-outs, technical failures, earlier revisions and contested answers: the next valid answer is the first attempt', () => {
+    const observations = [
+      observation('t1', '2026-02-02T00:00:00.000Z', { level: 2, assessment: true }),
+      observation('t1', '2026-02-03T00:00:00.000Z', { level: 2, verdict: 'technical_failure', rating: null }),
+      observation('t1', '2026-02-04T00:00:00.000Z', { level: 2, verdict: 'fail', rating: Rating.Again, validity: 'contested' }),
+      observation('t1', '2026-02-05T00:00:00.000Z', { level: 2 }),
+      observation('t2', '2026-02-06T00:00:00.000Z', { level: 2, targetRevision: 'r0' }),
+    ];
+    expect(measure(base({ observations }), 'first_attempt_success')).toMatchObject({
+      value: 1, denominator: { value: 1 }, unmeasured: { count: 1 }, breakdown: { level2: 1, level2Passed: 1, withHelp: 0 },
+    });
+  });
+
+  it('reads 0 over 0 without first attempts in the period', () => {
+    const observations = [observation('t1', '2026-01-20T00:00:00.000Z', { level: 1 }), observation('t1', '2026-02-07T00:00:00.000Z', { level: 1 })];
+    expect(measure(base({ observations }), 'first_attempt_success')).toMatchObject({
+      value: 0, denominator: { value: 0 }, sampleSize: 0, breakdown: { level1: 0, level1Passed: 0, withHelp: 0 },
+    });
+  });
+});
