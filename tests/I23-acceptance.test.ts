@@ -384,8 +384,9 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     const studyActivity = () => getJson<{ lastStudyActivity: { kind: string } | null; pause: { state: string } }>(ada, '/api/account/study-activity');
     expect((await studyActivity()).pause.state).toBe('significant_pause');
     // LEARNQA: on the day of a return the plan proposes due recalls only, and a contested answer is no measured recall. Contested
-    // before the advance, Ada's only target would not be in the plan above.
+    // before the advance, Ada's only target would not be in the plan above. Contested now, the plan read again no longer proposes it.
     await ada.client.contestEvaluation(adaStudy.projectId, { commandId: newCommandId(), exerciseId: evaluated, reason: 'Non sono d’accordo.' });
+    expect(JSON.stringify((await ada.client.getReviewPlan()).projects)).not.toContain(adaStudy.projectId);
     // Aggiunto (I23, review): a Tutor turn of Ada's, paid to the provider: the reset removes the conversation, never the spending.
     await ada.client.sendTutorMessage(adaStudy.projectId, { commandId: newCommandId(), sessionId: adaStudy.sessionId, expectedActivationVersion: (await ada.client.getProject(adaStudy.projectId)).focus.activationVersion, text: 'Come unisco due tabelle?' });
     await expect.poll(async () => JSON.stringify((await ada.client.getProject(adaStudy.projectId)).conversation ?? null), { timeout: 60_000 }).toContain('Come procedi?');
@@ -416,7 +417,8 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     expect(await environment.runCli(['measurements', 'costs'])).toBe(costsBefore);
     expect(receipt.providerAttemptsKept).toBeGreaterThan(0);
     await environment.startWorker();
-    // Aggiunto (I23, review): the plan read after the reset no longer proposes the reset project.
+    // Aggiunto (I23, review): the plan read after the reset does not propose the reset project. Since Ada's contest it no longer did
+    // (above), so this line alone does not show the reset: the rows the reset removed are the receipt's `review_plans` count.
     expect(JSON.stringify((await ada.client.getReviewPlan()).projects)).not.toContain(adaStudy.projectId);
 
     // Bruno's late job completes as usual; Ada's never applies to the reset project.
@@ -625,7 +627,10 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     // Aggiunto (I23, review): the cap covers what the instance records for the test account during the run (each Tutor call costs
     // TUTOR_CALL_USD here), not only the learner's model; a learner model without a known cost is declared as such in the report.
     const capped = await runSimulatedLearners({ ...base, reportDirectory: mkdtempSync(join(tmpdir(), 'i23-capped-')), scenarios: ['next_by_code', 'repeatable_clarifications'], spendCapUsd: TUTOR_CALL_USD / 2 }) as Report;
-    expect(capped.instanceSpentUsd).toBeGreaterThanOrEqual(TUTOR_CALL_USD);
+    // LEARNQA: counted in calls, not compared in dollars. The reading is the difference of two sums, so one call can read 0.00999…
+    // (0.06 − 0.05). How much the account had spent before depends on which of its projects the run took: they are created at the
+    // same instant of the fixed clock, and the list breaks the tie by id.
+    expect(Math.round(capped.instanceSpentUsd / TUTOR_CALL_USD)).toBeGreaterThanOrEqual(1);
     expect(capped.results[1]).toMatchObject({ scenario: 'repeatable_clarifications', outcome: 'not_evaluable', reason: 'spend_cap_reached' });
     expect(capped.costNotes).toContain('costo non noto: il tetto non copre questo modello (learner)');
 
