@@ -230,6 +230,12 @@ function isReviewDue(input: ExerciseSelectionInput): boolean {
     Date.parse(memory.dueAt) <= input.now.getTime();
 }
 
+/** At least one answer measured the recall of the target, so FSRS has a memory to schedule and the review plan can propose the target. */
+function hasMeasuredRecall(input: ExerciseSelectionInput): boolean {
+  const memory = input.memory;
+  return memory?.status === 'scheduled' && memory.targetId === input.targetId && memory.targetRevision === input.targetRevision;
+}
+
 function hasHelpSince(input: ExerciseSelectionInput, evidence: Evidence): boolean {
   return input.helpSinceEvidence.some((help) =>
     help.targetId === input.targetId &&
@@ -444,11 +450,14 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
   else if (fallback) notes.push('difficulty_band_unavailable');
   if (!satisfied && fallback && backgroundBlocked) notes.push('verification_unavailable');
 
-  const candidate = chooseLeastRecent(
-    candidates.filter(({ item }) => item.difficultyBand === selectedBand),
-    mostRecentlyUsedAt(input.evidence),
-    seen,
-  );
+  const inBand = candidates.filter(({ item }) => item.difficultyBand === selectedBand);
+  // A target learned on an item that measures no recall has no memory to schedule, and the review plan never proposes it. Until one
+  // answer has measured its recall, a level 2 exercise is a recall item the learner has not seen, when the chosen band holds one. The
+  // preference comes last: it never moves the difficulty band and never brings back a seen item.
+  const firstRecall = input.level === 2 && !reviewDue && !hasMeasuredRecall(input)
+    ? inBand.filter(({ item }) => item.memoryMeasurement === 'recall' && !seen.has(item.itemId))
+    : [];
+  const candidate = chooseLeastRecent(firstRecall.length > 0 ? firstRecall : inBand, mostRecentlyUsedAt(input.evidence), seen);
 
   return {
     ...common(satisfied ? 'no_new_item' : fallback ? 'band_unavailable' : 'requested_band'),
