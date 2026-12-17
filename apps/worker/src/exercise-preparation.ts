@@ -24,7 +24,7 @@ export const decisionTool: Tool = { name: 'submit_exercise_decision', descriptio
  */
 const LEVEL_FORMATS_PROMPT = ' The level fixes the item type and memoryMeasurement. Level 1 is recognition: type multiple_choice, true_false, matching, or completion with options for every space; memoryMeasurement none. Level 2 is recall or direct explanation: type open_short, or completion with no options in any space; memoryMeasurement recall or none. Level 3 is application or re-elaboration: type open_short only; memoryMeasurement none. memoryMeasurement recall is allowed only at level 2, and then the item has no hints, every criterion of an open_short has measurement recall and every space of a completion has measurement recall.';
 /** What the generator is asked for its draft and its decision (also the T24 verification). */
-export const DRAFT_PROMPT = `Create a self-contained exercise. Include all material needed to answer, but do not reveal the solution or private criteria in learner-facing text or materials. Use the supplied itemId, preserve target, revision, level and requested difficultyBand, set status to draft, and provide a positive estimated duration.${LEVEL_FORMATS_PROMPT}`;
+export const DRAFT_PROMPT = `Create a self-contained exercise. Include all material needed to answer, but do not reveal the solution or private criteria in learner-facing text or materials. Use the supplied itemId, preserve target, revision, level and requested difficultyBand, use the memoryMeasurement of the request when it carries one, set status to draft, and provide a positive estimated duration.${LEVEL_FORMATS_PROMPT}`;
 export const DECISION_PROMPT = `Decide once: keep, revise or hold. Explain your decision. Preserve target, revision and level. Do not turn recall into recognition or disclose the answer in the question. If a substantial problem remains unresolved, choose hold. A revised item keeps the type rules of its level.${LEVEL_FORMATS_PROMPT}`;
 /**
  * Added to the draft and decision prompts of a pretest probe: one short experience question on the concept, which comes with the
@@ -345,7 +345,10 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     const concept = probe && roadmap ? { concept: { title: roadmap.concepts.find((entry) => entry.id === conceptId)?.title ?? '',
       targets: roadmap.targets.filter((target) => target.conceptId === conceptId).map(({ id, statement, requiredLevel }) => ({ id, statement, requiredLevel })) } } : {};
     const probePrompt = probe ? PROBE_PROMPT : '';
-    const measurement = work.recall_only ? { memoryMeasurement: 'recall' } : {};
+    // The first place of a target's level 2 pool is asked as a recall item: the first level 2 pass then gives the target's memory its
+    // first observation, and the target enters the review plan. It is a request: a valid item that measures no recall is kept.
+    const recallFirst = work.purpose === 'study' && work.level === 2 && work.unlock_ordinal === 0;
+    const measurement = work.recall_only || recallFirst ? { memoryMeasurement: 'recall' } : {};
     const drafted = await invoke(generator, draftTool, { targetId: work.target_id, targetRevision: work.target_revision, statement: work.target_statement, level: work.level, itemId: workId, ...(work.difficulty_band ? { difficultyBand: work.difficulty_band } : {}), ...measurement, ...limit, ...concept, ...context }, DRAFT_PROMPT + probePrompt +
       (hasRepository ? ' This project studies a repository: cite the lines the question needs with codeRefs (path, startLine, endLine) and the code embeds them from the copy; never quote code yourself. A «Where does it happen?» exercise is a multiple_choice whose every option names a file, folder or function with its codeRef.' : '') + ARTIFACTS_PROMPT + contextPrompt, true);
     const draftOutput = drafted.output;
