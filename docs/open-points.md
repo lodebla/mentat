@@ -82,3 +82,5 @@ Comportamenti noti, lasciati così per scelta. Vanno ripresi solo se danno un pr
 - Fra due giri del dispatcher (circa 2 s) un lavoro del pool già consegnato tiene la priorità vecchia.
 - L'attesa del lock delle credenziali OAuth e del posto nel worker non osserva la scadenza del lavoro ([exercises.md](architecture/exercises.md)).
 - Una previsione di una sezione precedente della stessa chat resta utilizzabile dopo il cambio di nodo, come «Rispondi» a una domanda vecchia.
+- Una risposta libera a una domanda del Tutor conta solo dopo il suo verdetto (`question_outcome`): finché il Tutor non la giudica, la domanda resta aperta e il target dell'`ask` non è coperto. Un `ask` senza testo di domanda non ha verdetto, quindi lo conferma solo una risposta dai controlli espliciti.
+- Migrazione `0139_LEARNQA`: i collegamenti risposta–domanda salvati prima restano confermati, anche quando il messaggio collegato era una richiesta d'aiuto.

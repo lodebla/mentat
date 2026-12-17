@@ -29,6 +29,8 @@ Coperto (`coveredTargetIds`, engine `coverage.ts`; lettura `readCoveredTargetIds
 Una spiegazione (`explain`) o un blocco (`artifact`) coprono subito.
 Una domanda (`ask`) copre solo quando lo studente risponde proprio a quella domanda nella stessa sezione della chat, senza cambiare nodo (D27, [storico](history.md)).
 Vale anche la risposta in coda, non un comando, la risposta a un esercizio o quella a un’altra domanda.
+Un messaggio libero dopo la domanda è solo una candidata: diventa risposta quando il Tutor lo giudica con `question_outcome` (`tutor_entries.reply_confirmed`, migrazione `0139`); una risposta dai controlli espliciti (`replyToEntryId`) è confermata all'invio.
+Una richiesta d'aiuto scritta dopo la domanda non la chiude e non copre: la domanda resta aperta per la risposta vera che segue.
 La regola è una sola, nella lettura `readCoverage`, che usano il controllo, lo snapshot (`coveredTargets`), il campo `covered` del contesto del Tutor e l'interruttore di test.
 Il controllo è uno solo, in `decideAdministration`, per ogni origine di un esercizio di studio (pannello, azione `exercise`, e quindi anche `probeExerciseAdministration`): su un target non coperto la risposta è il conflitto `target_not_covered`, che il Tutor riceve come correzione con i due rimedi.
 Fa eccezione la dichiarazione del learner di saperlo già (`alreadyKnown`): `true` dal comando del pannello («Lo so già»), oppure `{ quote }` dall'azione `exercise`, valida solo se la citazione normalizzata appare in un messaggio del learner dopo l'ultimo esercizio (come `learnerRequest`; la cancellazione mirata la toglie allo stesso modo).

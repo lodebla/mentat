@@ -58,8 +58,11 @@ async function readTakenMessages(db: Pool | PoolClient, sessionId: string, turnI
   return taken.rows.map((row) => ({ ...row, seq: Number(row.seq) }));
 }
 
-/** The Tutor's questions a turn reads; `open.id` is the entry a verdict of this turn goes on, when `open.answered`. */
-type TutorQuestions = { solved: TutorQuestionFact[]; open: (TutorQuestionFact & { id: string; answered: boolean }) | null };
+/**
+ * The Tutor's questions a turn reads; `open.id` is the entry a verdict of this turn goes on, when `open.answered`, and `open.replyId` the
+ * learner message of this turn that answers it (LEARNQA: the verdict confirms it as the answer).
+ */
+type TutorQuestions = { solved: TutorQuestionFact[]; open: (TutorQuestionFact & { id: string; answered: boolean; replyId: string | null }) | null };
 
 /**
  * TUTOR12: the Tutor's questions a turn reads (`tutorQuestions`): those on the turn's node the learner solved, in every chat of the
@@ -83,12 +86,14 @@ async function readTutorQuestions(db: Pool | PoolClient, turn: TutorTurn, taken:
     const latest = questions.find((question) => Number(question.seq) < reply.seq);
     return latest && !sectionStarts.some((seq) => seq > Number(latest.seq) && seq < reply.seq) ? latest : undefined;
   };
-  const answered = taken.filter((message) => message.rephrase_of === null && !message.explain_again && message.text !== EXERCISE_REQUEST_MESSAGE).reverse().map(answeredBy)
-    .find((question) => question !== undefined);
+  const reply = taken.filter((message) => message.rephrase_of === null && !message.explain_again && message.text !== EXERCISE_REQUEST_MESSAGE).reverse()
+    .map((message) => ({ message, question: answeredBy(message) })).find(({ question }) => question !== undefined);
+  const answered = reply?.question;
   const open = answered && answered.question_outcome !== 'correct' ? answered : questions[0]?.question_outcome !== 'correct' ? questions[0] : undefined;
   return {
     solved: solved.rows.map((entry) => ({ seq: Number(entry.seq), question: entry.question, nodeId: entry.question_node_id, outcome: 'correct' })),
-    open: open ? { id: open.id, seq: Number(open.seq), question: open.question, nodeId: open.question_node_id, outcome: open.question_outcome, answered: open === answered } : null,
+    open: open ? { id: open.id, seq: Number(open.seq), question: open.question, nodeId: open.question_node_id, outcome: open.question_outcome,
+      answered: open === answered, replyId: open === answered ? reply!.message.id : null } : null,
   };
 }
 
@@ -686,7 +691,11 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         // the action, under the project's lock. Gone meanwhile (an erasure), it is not written anywhere else.
         if ('previousAnswer' in action.args && action.args.previousAnswer) {
           const { open } = await readTutorQuestions(client, turn, await readTakenMessages(client, turn.session_id, turnId));
-          if (open?.answered) await client.query('UPDATE tutor_entries SET question_outcome = $2 WHERE id = $1', [open.id, action.args.previousAnswer]);
+          if (open?.answered) {
+            await client.query('UPDATE tutor_entries SET question_outcome = $2 WHERE id = $1', [open.id, action.args.previousAnswer]);
+            // LEARNQA: a free message linked to the question is only a candidate reply; the verdict confirms it as the answer.
+            await client.query('UPDATE tutor_entries SET reply_confirmed = true WHERE id = $1 AND reply_to_entry_id = $2', [open.replyId, open.id]);
+          }
         }
         // TUTOR12: the question is on the node its action names (a recall of a resumption: another node than the section's, D14).
         const question = 'question' in action.args && action.args.question ? action.args.question : null;
