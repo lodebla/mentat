@@ -190,7 +190,7 @@ export async function memoryDueEpisodes(
   }
   const episodes: DueEpisode[] = [];
   for (const group of byRevision.values()) {
-    const ordered = [...group].sort((left, right) => Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.sequence - right.sequence);
+    const ordered = [...group].sort((left, right) => Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.answerSequence - right.answerSequence);
     for (const [index, observation] of ordered.entries()) {
       const support = ordered.slice(0, index + 1);
       const matching = snapshots.get(supportKey(observation.targetId, observation.targetRevision, support.map(({ id }) => id))) ?? [];

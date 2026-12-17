@@ -18,7 +18,7 @@ const after: RoadmapStructure = {
 
 let sequence = 0;
 const observation = (targetId: string, answeredAt: string, overrides: Partial<ReadingObservation> = {}): ReadingObservation => ({
-  id: `e-${++sequence}`, targetId, targetRevision: '1', answeredAt, recordedAt: answeredAt, sequence, afterClarification: false, validity: 'active',
+  id: `e-${++sequence}`, targetId, targetRevision: '1', answeredAt, recordedAt: answeredAt, sequence, answerSequence: sequence, afterClarification: false, validity: 'active',
   rating: Rating.Good, recallOutcome: 'success', conceptId: 'joins', level: 2, verdict: 'pass', assessment: false, exerciseType: 'completion',
   reviewerVersion: 'rev-1', modelConfigId: 'm1', policyVersion: 'policy-1', engineVersion: 'engine-1', ...overrides,
 });

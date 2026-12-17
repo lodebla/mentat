@@ -14,7 +14,7 @@ let sequence = 0;
 function seen(targetId: string, days: number, rating: ReadingObservation['rating'], extra: Partial<ReadingObservation> = {}): ReadingObservation {
   sequence += 1;
   return {
-    id: `e${sequence}`, targetId, targetRevision: 'r1', answeredAt: at(days), recordedAt: at(days), sequence, afterClarification: false, validity: 'active',
+    id: `e${sequence}`, targetId, targetRevision: 'r1', answeredAt: at(days), recordedAt: at(days), sequence, answerSequence: sequence, afterClarification: false, validity: 'active',
     rating, recallOutcome: rating === Rating.Good ? 'success' : rating === Rating.Again ? 'failure' : 'not_measured',
     conceptId: 'c', level: 2, verdict: rating === Rating.Again ? 'fail' : 'pass', assessment: false, exerciseType: 'completion', reviewerVersion: null,
     modelConfigId: null, policyVersion: 'policy-1', engineVersion: 'engine-1', ...extra,

@@ -203,7 +203,7 @@ Il modulo non governa progresso, FSRS, persistenza o scelta della fascia.
 Restituisce la versione `recall-rating-v1` e non riceve la difficoltà percepita.
 
 `reconstructMemory` ricostruisce da zero la scheda con `DefaultScheduler` FSRS-7 e `Reschedule.reschedule`.
-Include solo evidenze attive del target e revisione correnti, con rating non nullo e senza chiarimenti; ordina per `answeredAt` e sequenza, avvia una scheda nuova all'ora della prima risposta e passa la storia con `sortHistory: false`.
+Include solo evidenze attive del target e revisione correnti, con rating non nullo e senza chiarimenti; ordina per `answeredAt` e, a parità, per la sequenza dell'evento di risposta (`answerSequence`: `seq` del fatto di risposta in `project_events`, per i record più vecchi senza fatto di risposta la sequenza di completamento della valutazione), mai per l'ordine in cui le valutazioni sono finite; avvia una scheda nuova all'ora della prima risposta e passa la storia con `sortHistory: false`.
 Non filtra le osservazioni dello stesso giorno e non mantiene un percorso incrementale.
 Senza osservazioni utilizzabili non esistono scheda, scadenza o `lastMemoryReviewAt`.
 

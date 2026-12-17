@@ -46,6 +46,11 @@ export interface MemoryObservation extends Pick<
 > {
   readonly validity: EvidenceValidity;
   readonly rating: MemoryRating | null;
+  /**
+   * The place of the learner's answer among the project's facts (its answer event): what orders two answers given at the same instant.
+   * `sequence` is the order of the evaluation facts, which a late evaluation reverses.
+   */
+  readonly answerSequence: number;
   /** Absent: an exercise. A pretest answer is never a memory observation (`feedsLearning`). */
   readonly administrationType?: Evidence['administrationType'];
 }
@@ -161,7 +166,7 @@ export async function getInitialMemorySchedulerPolicy(): Promise<MemoryScheduler
 }
 
 function compareMemoryObservations(left: MemoryObservation, right: MemoryObservation): number {
-  return Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.sequence - right.sequence;
+  return Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.answerSequence - right.answerSequence;
 }
 
 function unknownMemory(targetId: string, targetRevision: string): ReconstructedMemoryState {

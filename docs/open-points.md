@@ -84,3 +84,4 @@ Comportamenti noti, lasciati così per scelta. Vanno ripresi solo se danno un pr
 - Una previsione di una sezione precedente della stessa chat resta utilizzabile dopo il cambio di nodo, come «Rispondi» a una domanda vecchia.
 - Una risposta libera a una domanda del Tutor conta solo dopo il suo verdetto (`question_outcome`): finché il Tutor non la giudica, la domanda resta aperta e il target dell'`ask` non è coperto. Un `ask` senza testo di domanda non ha verdetto, quindi lo conferma solo una risposta dai controlli espliciti.
 - Migrazione `0139_LEARNQA`: i collegamenti risposta–domanda salvati prima restano confermati, anche quando il messaggio collegato era una richiesta d'aiuto.
+- Ordine delle osservazioni di memoria: un'evidenza vecchia senza fatto di risposta usa la sequenza di completamento della valutazione; a parità di istante con una risposta più nuova l'ordine resta quello della valutazione.
