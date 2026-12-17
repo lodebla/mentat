@@ -103,15 +103,19 @@ export function queueForWorkType(workType: string): string {
 
 /**
  * L3POOL: pg-boss priority of a pool preparation `p` in the background queue (higher is taken first, then the oldest): first those of
- * the learner's active node, the node of the active chat, by level (-1, -2, -3); then the others by level (-4, -5, -6), each in the
- * order the roadmap scheduled them. A learner's request never waits here: it goes to the interactive queue, and so does a pool
- * preparation it promotes (`requestExercisePreparation`), whose message left in this queue is a no-op.
+ * the learner's active node, the node of the active chat, by their place among the items of the same target and level (-1 for the
+ * first item, -2 for the second, -3 for the third); then the others by place (-4, -5, -6). Items with the same priority keep the order
+ * the roadmap scheduled them: target by target and, inside a target, level by level. So a node gets, for its first target, the first
+ * item of level 1, of level 2 and of level 3, then the same for its second target, and only then the second items. A learner who
+ * passes an exercise goes up one level on the same target at once: the first item of the next level is needed sooner than another
+ * item of the same level, which only a failed attempt asks for. A learner's request never waits here: it goes to the interactive
+ * queue, and so does a pool preparation it promotes (`requestExercisePreparation`), whose message left in this queue is a no-op.
  */
-const BACKGROUND_PREPARATION_PRIORITY = `CASE
+const BACKGROUND_PREPARATION_PRIORITY = `(CASE
   WHEN (SELECT t->>'conceptId' FROM project_roadmaps r, jsonb_array_elements(r.proposal->'targets') t
         WHERE r.project_id = p.project_id AND r.status = 'approved' AND t->>'id' = p.target_id LIMIT 1)
      = (SELECT s.node_id FROM learning_sessions s WHERE s.project_id = p.project_id AND s.status = 'active' AND s.kind <> 'preparation' LIMIT 1)
-  THEN -p.level ELSE -3 - p.level END`;
+  THEN -1 ELSE -4 END - COALESCE(p.unlock_ordinal, 0))`;
 
 /**
  * Queue and pg-boss priority for a work the caller has just claimed (`claimWorkForQueue`). The preparation priority is read here,

@@ -252,7 +252,7 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
     });
     afterAll(() => { reply?.(); });
 
-    it('takes the pool of the active node first, lower levels first, after the interactive request, also when the node changes with the pool queued', async () => {
+    it('takes the pool of the active node first, the first item of every level before any second one, after the interactive request, also when the node changes with the pool queued', async () => {
       const { projectId, nodes, targets: [a, b] } = project;
       const mine = () => drafts.slice(before).filter((entry) => entry.targetId === a || entry.targetId === b).map(({ targetId, level }) => ({ targetId, level }));
       // The first draft was asked before any node was active.
@@ -272,13 +272,14 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
       const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
       expect(preparations.find((entry) => entry.workId === interactive.workId)?.status).toBe('admitted');
       expect(preparations.every((entry) => entry.status === 'admitted')).toBe(true);
-      // After the draft already in progress: the learner's request, then the whole active node level by level, then the other node
-      // level by level.
-      expect(mine().slice(1, 8)).toEqual([{ targetId: a, level: 2 }, ...[1, 1, 1, 2, 2, 2].map((level) => ({ targetId: b, level }))]);
+      // After the draft already in progress: the learner's request, then the active node, then the other node. Inside a node the first
+      // item of level 1 and of level 2 come before the second items, and those before the third ones.
+      expect(mine().slice(1, 8)).toEqual([{ targetId: a, level: 2 }, ...[1, 2, 1, 2, 1, 2].map((level) => ({ targetId: b, level }))]);
       const rest = mine().slice(8);
-      expect(rest.length).toBeGreaterThan(0);
       expect(rest.every((entry) => entry.targetId === a)).toBe(true);
-      expect(rest.map((entry) => entry.level)).toEqual(rest.map((entry) => entry.level).toSorted());
+      // The other node follows the same rule. Its first item of level 1 was the draft in progress: the first item of level 2 comes
+      // next, then the second items of both levels, then the third ones.
+      expect(rest.map((entry) => entry.level)).toEqual([2, 1, 2, 1, 2]);
     });
   });
 

@@ -131,7 +131,9 @@ La coda di un lavoro si sceglie dentro il claim (`deliveryForClaimedWork`, ugual
 Tutte le preparazioni attraversano la pipeline E04, con un solo risolutore e una sola decisione finale.
 
 **Ordine del pool (L3POOL).**
-Nella coda di fondo la priorità pg-boss di una preparazione dipende dal nodo attivo del progetto (il nodo della sessione attiva che non è di preparazione) e dal livello: −1, −2, −3 per i livelli del nodo attivo, −4, −5, −6 per gli altri nodi; a parità vale l'ordine di pianificazione.
+Nella coda di fondo la priorità pg-boss di una preparazione dipende dal nodo attivo del progetto (il nodo della sessione attiva che non è di preparazione) e dal posto dell'esercizio fra quelli dello stesso obiettivo e livello: −1, −2, −3 per il primo, il secondo e il terzo esercizio del nodo attivo, −4, −5, −6 per gli altri nodi; a parità vale l'ordine di pianificazione, cioè obiettivo per obiettivo e, dentro l'obiettivo, livello per livello.
+Così un nodo riceve per il primo obiettivo il primo esercizio di ogni livello, poi lo stesso per il secondo obiettivo, e solo dopo i secondi esercizi (LEARNQA).
+Chi supera un esercizio sale di livello sullo stesso obiettivo, mentre un altro esercizio dello stesso livello serve solo dopo un errore: con l'ordine per livello il primo esercizio di livello 2 arrivava dopo tutti quelli di livello 1 del nodo, e il learner lo aspettava.
 `deliveryForClaimedWork` la calcola alla consegna, e all'inizio di ogni giro del dispatcher (5 s), prima della scansione e delle consegne, `reorderQueuedPoolPreparations` la ricalcola per i lavori ancora in coda (`created`, `retry`): quando il learner cambia nodo, l'ordine lo segue senza toccare i lavori già presi da un worker.
 Limite accettato: un lavoro che un worker prende fra il cambio di nodo e il giro successivo (al più un giro, o il giro in corso se ne salta uno) parte con la priorità del nodo precedente; non c'è un blocco che lo impedisca.
 Le richieste interattive restano sulla coda `exercise.prepare` con priorità 1 e `WorkerSlots` fa cedere loro il posto.
