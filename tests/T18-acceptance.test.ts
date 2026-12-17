@@ -462,7 +462,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
       proposing = say(source.projectId, source.sessionId, 'Fin qui tutto chiaro.', { name: 'next', args: { reason: 'objective_met' } });
       void proposing.catch(() => undefined);
       // The proposal waits behind the paused plan: since the plan takes its projects before its lock (FINAL 6, one lock order), the wait
-      // is on the project row the plan holds (`FOR KEY SHARE`) or on the plan's lock, whichever it reaches first.
+      // is on the project row the plan holds (`FOR SHARE`) or on the plan's lock, whichever it reaches first.
       await expect.poll(async () => (await pool.query(
         "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query NOT LIKE 'INSERT INTO reviews%'",
       )).rowCount).toBeGreaterThan(0);
@@ -493,9 +493,10 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
       void racing.catch(() => undefined);
       await expect.poll(() => currentRequests.length).toBe(priorCalls + 1);
       await projectGate.query('BEGIN');
-      // `FOR NO KEY UPDATE`: it stops the project transaction (`FOR UPDATE`) but not the plan, which since FINAL 6 takes its projects
-      // `FOR KEY SHARE` first, both in the refresh of `next` and in the duration change below.
-      await projectGate.query('SELECT id FROM projects WHERE id=$1 FOR NO KEY UPDATE', [current.projectId]);
+      // `FOR KEY SHARE`: it stops the project transaction (`FOR UPDATE`) but not the plan, which takes its projects `FOR SHARE` first
+      // (LEARNQA: so it waits for a grade, which holds its project `FOR NO KEY UPDATE`), both in the refresh of `next` and in the
+      // duration change below.
+      await projectGate.query('SELECT id FROM projects WHERE id=$1 FOR KEY SHARE', [current.projectId]);
       providerGate.resolve();
       await expect.poll(async () => (await raceDb.pool.query(
         "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT activation_version FROM projects%FOR UPDATE'",

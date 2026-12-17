@@ -373,8 +373,8 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     const brunoStudy = await studyProject(bruno, 'Reset di Bruno', 2);
     const evaluated = await practice(ada, adaStudy.projectId);
     const brunoExercise = await practice(bruno, brunoStudy.projectId);
-    // Contested evaluations: Ada's never enters the gold-set queue (Bruno's neither, but for another reason: see below).
-    await ada.client.contestEvaluation(adaStudy.projectId, { commandId: newCommandId(), exerciseId: evaluated, reason: 'Non sono d’accordo.' });
+    // Contested evaluations: Ada's never enters the gold-set queue (Bruno's neither, but for another reason: see below). Ada contests
+    // hers further down, after her plan was read.
     await bruno.client.contestEvaluation(brunoStudy.projectId, { commandId: newCommandId(), exerciseId: brunoExercise, reason: 'Non sono d’accordo.' });
     // Aggiunto (I23, review): seven more days on Ada's clock: the learned target is due, the project is in her plan (its reviews exist, so
     // the reset has a review plan to remove), and her pause is significant.
@@ -383,6 +383,9 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     expect(JSON.stringify((await ada.client.getReviewPlan()).projects)).toContain(adaStudy.projectId);
     const studyActivity = () => getJson<{ lastStudyActivity: { kind: string } | null; pause: { state: string } }>(ada, '/api/account/study-activity');
     expect((await studyActivity()).pause.state).toBe('significant_pause');
+    // LEARNQA: on the day of a return the plan proposes due recalls only, and a contested answer is no measured recall. Contested
+    // before the advance, Ada's only target would not be in the plan above.
+    await ada.client.contestEvaluation(adaStudy.projectId, { commandId: newCommandId(), exerciseId: evaluated, reason: 'Non sono d’accordo.' });
     // Aggiunto (I23, review): a Tutor turn of Ada's, paid to the provider: the reset removes the conversation, never the spending.
     await ada.client.sendTutorMessage(adaStudy.projectId, { commandId: newCommandId(), sessionId: adaStudy.sessionId, expectedActivationVersion: (await ada.client.getProject(adaStudy.projectId)).focus.activationVersion, text: 'Come unisco due tabelle?' });
     await expect.poll(async () => JSON.stringify((await ada.client.getProject(adaStudy.projectId)).conversation ?? null), { timeout: 60_000 }).toContain('Come procedi?');
