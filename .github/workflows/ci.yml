@@ -1,10 +1,7 @@
 name: CI
 
-# The whole suite costs about six jobs of Actions minutes: it runs for the integration branch only. `main` moves to commits
-# that integration/next already has, and node branches are pushed for cloud agents, not to be verified here.
 on:
   push:
-    branches: [integration/next]
   pull_request:
   workflow_dispatch:
 

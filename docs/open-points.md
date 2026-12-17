@@ -69,6 +69,7 @@ Le prove citate come «banco» vengono dal banco d'apprendimento di `LEARNQA`: u
 - `tests/E19-policy.test.ts`, caso «keeps an overdue level 2 review a recall exercise»: rosso una volta in una corsa intera del 14 dicembre, verde da solo (13 su 13) e nella corsa intera seguente. Il motivo non era nel registro.
 - Le spec e2e `G07`, `G09`, `G10`, `G11`, `FIXG`, `FIXT13` e `FIXTB` scrivono fixture nella cartella temporanea di sistema.
 - `tests/e2e/project-creation.spec.ts`: il test ripete l'invio del login dopo il logout, perché la pagina perde il primo invio. Il codice del login non è stato toccato. Il motivo del rosso nella suite intera (vedi sopra) non è stato cercato.
+- `tests/e2e/project-creation.spec.ts` è da rivedere per intero. È un solo test di 638 righe che percorre molte funzioni di seguito (registrazione, token Git, account, vista tester, due progetti). È nell'elenco condiviso dei test instabili, e questo ha nascosto un fallimento vero: su `LEARNQA` falliva 4 volte su 4 per un'attesa che il ramo aveva reso impossibile, ed è stato letto come instabile in tre suite intere. Da fare: dividerlo in test brevi, uno per funzione, e toglierlo dall'elenco.
 - Nodi rimandati nel meta-progetto: `EPOCH0` (codice morto di F10 e compatibilità con stati mai rilasciati), `NAMES` (eccezioni per i nomi nelle copie inviate, I13).
 - Il ramo `exp/tutor-flow` (prove sul prompt) non è unito.
 

@@ -23,7 +23,7 @@ pnpm exec vitest run <file>… --project integration --maxWorkers=2
 pnpm -s test:e2e <nome del file spec>
 ```
 
-- I test di integrazione ed e2e si eseguono per file: quelli del lavoro e dei moduli toccati. La suite intera la esegue la CI su `integration/next`.
+- I test di integrazione ed e2e si eseguono per file: quelli del lavoro e dei moduli toccati. La suite intera la esegue la CI a ogni push, su ogni ramo: dopo il push leggi il suo esito (`gh run watch`).
 - Servono Node 24 o più recente, Postgres 17 e `MENTAT_TEST_DATABASE_URL` (URL amministrativa). Su una macchina cloud vuota: `bash scripts/cloud-setup.sh` prepara tutto in circa un minuto; `bash scripts/cloud-setup.sh --start` riavvia solo Postgres. L'ultima riga che lo script stampa dice che cosa manca su quella macchina e che cosa impostare in ogni shell nuova.
 - Salva l'output intero di un test su file e filtralo dopo: un rosso intermittente senza messaggio non si può indagare.
 
