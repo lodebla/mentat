@@ -1,0 +1,102 @@
+import { Rating } from 'ts-fsrs';
+import { describe, expect, it } from 'vitest';
+import { calculateProgressReading, type ProgressReadingInput, type ReadingObservation } from './progress-reading';
+import type { ConceptLearnedConcession, RoadmapStructure, TargetLearnedConcession, TargetStartedConcession } from './progress';
+
+/** The four learning-depth measures of the personal reading (LEARNQA), read as a learner would: value, denominator and breakdown. */
+
+const roadmap = (revision = 'r1'): RoadmapStructure => ({
+  version: '3',
+  concepts: [{ id: 'joins', prerequisiteIds: [] }, { id: 'sub', prerequisiteIds: [] }],
+  targets: [
+    { id: 't1', conceptId: 'joins', revision, requiredLevel: 2 },
+    { id: 't2', conceptId: 'joins', revision: 'r1', requiredLevel: 2 },
+    { id: 't3', conceptId: 'sub', revision: 'r1', requiredLevel: 2 },
+  ],
+});
+
+let sequence = 0;
+const observation = (targetId: string, answeredAt: string, overrides: Partial<ReadingObservation> = {}): ReadingObservation => {
+  const rating = overrides.rating === undefined ? Rating.Good : overrides.rating;
+  return {
+    id: `e-${++sequence}`, targetId, targetRevision: 'r1', answeredAt, recordedAt: answeredAt, sequence, afterClarification: false, validity: 'active',
+    rating, recallOutcome: rating === Rating.Good ? 'success' : rating === Rating.Again ? 'failure' : 'not_measured', conceptId: null, level: 2, verdict: 'pass',
+    assessment: false, exerciseType: 'completion', reviewerVersion: 'rev-1', modelConfigId: 'm1', policyVersion: 'policy-1', engineVersion: 'engine-1', ...overrides,
+  };
+};
+
+const learned = (targetId: string, evidenceId: string, grantedAt: string, revision = 'r1'): TargetLearnedConcession => ({
+  type: 'TargetLearned', targetId, evidenceId, targetRevision: revision, requiredLevel: 2, level: 2, answeredAt: grantedAt, grantedAt,
+  scope: { conceptId: 'joins', targetId, targetRevision: revision, requiredLevel: 2 }, support: { evidenceId, sequence: 1 }, ruleVersion: 'p1',
+});
+
+const conceptLearned = (conceptId: string, targetIds: string[], grantedAt: string): ConceptLearnedConcession => ({
+  type: 'ConceptLearned', conceptId, targetIds, targetRevisions: targetIds.map((targetId) => ({ targetId, revision: 'r1' })), grantedAt,
+  scope: { roadmapVersion: '3', targetIds }, support: { targetLearnedEvidenceIds: [] }, ruleVersion: 'p1',
+});
+
+const started = (targetId: string, evidenceId: string, occurredAt: string): TargetStartedConcession => ({
+  type: 'TargetStarted', targetId, firstEvidenceId: evidenceId, targetRevision: 'r1', occurredAt, ruleVersion: 'p1',
+});
+
+/** February 2026: the period of every case, its last instant included. */
+const february = { from: '2026-02-01T00:00:00.000Z', to: '2026-02-28T23:59:59.999Z' };
+
+const base = (overrides: Partial<ProgressReadingInput> = {}): ProgressReadingInput => ({
+  now: new Date('2026-03-01T00:00:00.000Z'), period: february, domain: 'SQL',
+  roadmap: roadmap(), approvedAt: '2025-12-01T00:00:00.000Z', replacedRoadmaps: [], targetStarted: [], targetLearned: [], conceptLearned: [], currentTargets: [], observations: [], fsrs: [], ...overrides,
+});
+
+const measure = (input: ProgressReadingInput, id: string) => {
+  const found = calculateProgressReading(input).measures.find((entry) => entry.id === id);
+  if (!found) throw new Error(`Measure ${id} missing.`);
+  return found;
+};
+
+describe('level_progress: Profondità', () => {
+  it('counts the targets whose highest passed level rose in the period, once each, and breaks them down by level', () => {
+    const observations = [
+      // t1: level 1 before the period, level 2 inside it.
+      observation('t1', '2026-01-10T00:00:00.000Z', { level: 1 }),
+      observation('t1', '2026-02-10T00:00:00.000Z', { level: 2 }),
+      // t2: level 2 before; level 3 failed once, then passed inside the period.
+      observation('t2', '2026-01-12T00:00:00.000Z', { level: 2 }),
+      observation('t2', '2026-02-05T00:00:00.000Z', { level: 3, verdict: 'fail', rating: Rating.Again }),
+      observation('t2', '2026-02-06T00:00:00.000Z', { level: 3 }),
+      // t3: a contested pass does not count.
+      observation('t3', '2026-02-07T00:00:00.000Z', { level: 1, validity: 'contested' }),
+    ];
+    expect(measure(base({ observations }), 'level_progress')).toMatchObject({
+      version: 'level-progress-v1', value: 2, denominator: { value: 3 }, sampleSize: 3, unmeasured: { count: 0 },
+      breakdown: { noLevel: 1, level1: 0, level2: 1, level3: 1, roseToLevel2: 1, roseToLevel3: 1 },
+    });
+  });
+
+  it('counts a pass at the last instant of the period and a test-out at its level, but not a pass after a clarification', () => {
+    const observations = [
+      observation('t1', february.to, { level: 1 }),
+      observation('t2', '2026-02-03T00:00:00.000Z', { level: 3, assessment: true }),
+      observation('t3', '2026-02-04T00:00:00.000Z', { level: 2, afterClarification: true }),
+    ];
+    expect(measure(base({ observations }), 'level_progress')).toMatchObject({
+      value: 2, breakdown: { noLevel: 1, level1: 1, level2: 0, level3: 1, roseToLevel2: 1, roseToLevel3: 1 },
+    });
+  });
+
+  it('does not count a pass on an earlier revision of a target a patch revised', () => {
+    const observations = [observation('t1', '2026-02-10T00:00:00.000Z', { level: 2, targetRevision: 'r1' })];
+    const revised = base({
+      roadmap: { ...roadmap('r2'), version: '4' }, observations,
+      replacedRoadmaps: [{ roadmap: roadmap('r1'), replacedAt: '2026-02-15T00:00:00.000Z', appliedVersion: 4 }],
+    });
+    expect(measure(revised, 'level_progress')).toMatchObject({ value: 0, denominator: { value: 3 }, breakdown: { noLevel: 3, roseToLevel2: 0 } });
+    // On the revision it was answered on, the same pass is a rise.
+    expect(measure(base({ observations }), 'level_progress')).toMatchObject({ value: 1, breakdown: { level2: 1 } });
+  });
+
+  it('reads 0 over the targets of the roadmap in a period without evidence', () => {
+    expect(measure(base(), 'level_progress')).toMatchObject({
+      value: 0, denominator: { value: 3 }, unmeasured: { count: 3 }, breakdown: { noLevel: 3, level1: 0, level2: 0, level3: 0, roseToLevel2: 0, roseToLevel3: 0 },
+    });
+  });
+});

@@ -56,6 +56,11 @@ export const MEASURE_DEFINITIONS: readonly MeasureDefinition[] = Object.freeze([
     definition: 'Quota di richiami idonei a FSRS riusciti fra 25 e 35 giorni reali, bordi inclusi, dopo la precedente osservazione di memoria valida dello stesso target sulla stessa revisione. Good è un successo e Again un insuccesso, come salvati sull’evidenza. Conta ogni richiamo del periodo. Revisioni diverse, risposte non idonee ed evidenze contestate o invalidate restano a parte. Senza richiami nella finestra è non valutabile, né zero né superata.',
     denominator: 'Richiami idonei con un ritardo fra 25 e 35 giorni nel periodo.',
   },
+  {
+    id: 'level_progress', version: 'level-progress-v1', introducedAt: '2026-12-17T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
+    definition: 'Obiettivi della roadmap in vigore alla fine del periodo il cui livello più alto superato (1 riconoscere, 2 ricordare e spiegare, 3 applicare) sale nel periodo, anche da nessuno a 1. Conta solo un superamento valido sulla revisione in vigore alla fine del periodo, senza chiarimento; vale anche il test-out, al suo livello. Le risposte del pretest sono indicazioni e non entrano nella lettura. Evidenze contestate, invalidate o tecniche non contano. Il dettaglio dà il livello più alto alla fine del periodo e gli obiettivi che nel periodo hanno raggiunto per la prima volta almeno il livello 2 o il livello 3.',
+    denominator: 'Obiettivi della roadmap in vigore alla fine del periodo.',
+  },
 ]);
 
 export interface ReadingObservation extends MemoryEvidence {
@@ -432,6 +437,24 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
           unmeasured: recallPopulation.length - observedRecalls.length,
           unmeasuredDescription: 'Obiettivi appresi senza un richiamo differito nel periodo sulla revisione in vigore: non valutabili, non falliti.',
           breakdown: { failed: observedRecalls.filter(({ success }) => !success).length, notLearned: [...window.keys()].filter((targetId) => !learnedTarget.has(targetId)).length },
+        });
+      }
+      case 'level_progress': {
+        // A valid pass without help on the end-of-period revision, test-outs included at their level.
+        const from = measurableFrom(definition);
+        const levels = atEnd.targets.map((target) => {
+          const onRevision = input.observations.filter((observation) => observation.targetId === target.id && observation.targetRevision === target.revision && observation.answeredAt <= period.to);
+          const passes = onRevision.filter((observation) => observation.validity === 'active' && !observation.afterClarification && observation.verdict === 'pass');
+          const highest = (list: readonly ReadingObservation[]) => Math.max(0, ...list.map(({ level }) => level));
+          return { before: highest(passes.filter(({ answeredAt }) => answeredAt < from)), end: highest(passes), answered: onRevision.length > 0 };
+        });
+        const atLevel = (level: number) => levels.filter(({ end }) => end === level).length;
+        const roseTo = (level: number) => levels.filter(({ before, end }) => before < level && end >= level).length;
+        return measure(definition, {
+          value: levels.filter(({ before, end }) => end > before).length, denominator: atEnd.targets.length, sampleSize: atEnd.targets.length,
+          unmeasured: levels.filter(({ answered }) => !answered).length,
+          unmeasuredDescription: 'Obiettivi senza alcuna risposta sulla revisione in vigore entro la fine del periodo: ancora da affrontare.',
+          breakdown: { noLevel: atLevel(0), level1: atLevel(1), level2: atLevel(2), level3: atLevel(3), roseToLevel2: roseTo(2), roseToLevel3: roseTo(3) },
         });
       }
       default: throw new Error(`Unknown measure ${definition.id}`);
