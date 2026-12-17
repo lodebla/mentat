@@ -399,12 +399,14 @@ describe('FIXV04: review facts stay readable and public, offers have no effect b
     // Every ready item is retired and no replacement is admitted yet: the proposals do not change (none before, none now), the need does.
     holdDrafts = true;
     await client.setTesterView({ active: true });
-    const ready = ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && entry.itemId && !entry.retirement);
-    expect(ready.length).toBeGreaterThanOrEqual(TARGET_IDS.length);
-    for (const preparation of ready) await client.retireExerciseItem(projectId, { commandId: newCommandId(), itemId: preparation.itemId!, note: 'Ritirato per la prova del piano vuoto' });
-    const unserved = await planOf();
-    expect(unserved).toMatchObject({ version: emptied.version, projects: [] });
-    expect(unserved.emptyReason).toBe('no_exercises');
+    const readyNow = async () => ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && entry.itemId && !entry.retirement);
+    expect((await readyNow()).length).toBeGreaterThanOrEqual(TARGET_IDS.length);
+    // A draft submitted before the hold can still be admitted after one reading: retire until the plan sees no exercise.
+    await expect.poll(async () => {
+      for (const preparation of await readyNow()) await client.retireExerciseItem(projectId, { commandId: newCommandId(), itemId: preparation.itemId!, note: 'Ritirato per la prova del piano vuoto' });
+      return (await planOf()).emptyReason;
+    }, { timeout: 120_000, interval: 1_000 }).toBe('no_exercises');
+    expect(await planOf()).toMatchObject({ version: emptied.version, projects: [] });
   }, 600_000);
 
   // Finding 5 on the first day of a plan history; FIX2V04, regression 1, on that history: the plan versions written before the marker (V03
