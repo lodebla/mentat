@@ -22,7 +22,7 @@ const measureSentences: Record<string, string> = {
   level_progress: 'Obiettivi in cui sei salito di livello: dal riconoscere, al ricordare e spiegare, all’applicare.',
   frontier_depth: 'Quanto sei avanti nella mappa: il nodo più lontano dall’inizio in cui hai appreso almeno un obiettivo.',
   first_attempt_success: 'Risposte giuste al primo tentativo, senza chiarimenti e senza «Non lo so».',
-  repeated_recalls: 'Obiettivi che hai richiamato con successo in almeno tre giorni diversi: è ciò che li rende stabili.',
+  repeated_recalls: 'Obiettivi che hai richiamato con successo in almeno tre giorni diversi: più richiami riusciti a distanza di giorni, più il ricordo dura.',
 };
 type ReadingMeasure = PersonalProgressReading['measures'][number];
 /** First attempts are a share: without any in the period the measure is «non valutabile», neither zero nor passed, as retention without recalls. */
