@@ -433,6 +433,18 @@ Ogni versione della roadmap è in vigore in `[since, until)`: la prima dall'appr
 Un periodo che termina prima dell'approvazione non ha popolazione.
 Un target è «affrontato» dalla sua prima `TargetStarted` entro la fine del periodo, anche se l'esito di quella risposta è poi contestato; un concetto è toccato solo dai tentativi fatti mentre il target vi apparteneva, e dopo uno split o un merge i tentativi precedenti valgono per i concetti di destinazione.
 
+## Misure di profondità nella lettura personale (LEARNQA)
+
+Quattro misure in più in `MEASURE_DEFINITIONS` (`packages/engine/src/progress-reading.ts`), calcolate da `calculateProgressReading` sugli stessi fatti delle altre: sola lettura, nessun campo nuovo nell'input né nella lettura del database.
+Tutte leggono la roadmap in vigore alla fine del periodo e la revisione in vigore allora; «entro la fine del periodo» comprende il suo ultimo istante; «prima del periodo» è prima di `measurableFrom`.
+`level_progress` («Profondità»): per ogni target, il livello più alto (1, 2, 3) con un `pass` valido, senza chiarimento, sulla revisione di fine periodo, prima del periodo e alla sua fine; un test-out conta al suo livello, le risposte del pretest non arrivano alla lettura (`feedsLearning`).
+Valore di `level_progress`: target il cui livello sale; dettaglio `noLevel`, `level1..3`, `roseToLevel2`, `roseToLevel3` (target che nel periodo raggiungono per la prima volta almeno quel livello).
+`frontier_depth` («Frontiera»): la profondità di un concetto è il numero di concetti sulla sua catena di prerequisiti più lunga, lui compreso; valore la profondità più alta fra i concetti con un target appreso (storico, qualunque revisione), denominatore la profondità più alta della roadmap; dettaglio `atStart`, `conceptsStarted`, `conceptsLearned`.
+`first_attempt_success` («Riuscita al primo tentativo»): primo tentativo è la prima risposta valida di una coppia (target, livello) sulla revisione di fine periodo, con verdetto `pass`, `partial`, `fail` o `dont_know`; pretest, test-out, risposte vuote, fuori tema, tecniche, contestate o invalidate non lo sono.
+Valore di `first_attempt_success`: primi tentativi del periodo superati senza aiuto (né dopo un chiarimento né «Non lo so»); senza primi tentativi la pagina dice «non valutabile».
+`repeated_recalls` («Richiami ripetuti»): per i target appresi, i richiami differiti riusciti entro la fine del periodo (anche prima del suo inizio) con la definizione del ricordo osservato (`memoryChronology`, almeno un giorno, stessa revisione, revisione di fine periodo); valore i target con tre o più, dettaglio `none`, `one`, `two`, `threeOrMore`.
+La pagina (`apps/web/app/progress-reading.tsx`) le mostra come le altre misure, con una frase ciascuna; il confronto fra periodi le nomina solo fra le versioni delle misure (`measureVersion`).
+
 ## Ritenzione a circa 7 e 30 giorni (I07)
 
 La lettura personale (`GET /api/projects/:id/progress-reading`, solo il titolare) porta `retention.windows`: `retention_7d` (ritardo reale fra 5,0 e 9,0 giorni) e `retention_30d` (25,0–35,0), con definizione, versione, periodo e contesto come le misure di `MEASURE_DEFINITIONS`.
