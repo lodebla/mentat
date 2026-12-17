@@ -100,3 +100,70 @@ describe('level_progress: Profondità', () => {
     });
   });
 });
+
+describe('frontier_depth: Frontiera', () => {
+  // A → B → C: C needs B, B needs A; D is an independent branch of one concept.
+  const chain: RoadmapStructure = {
+    version: '5',
+    concepts: [{ id: 'A', prerequisiteIds: [] }, { id: 'B', prerequisiteIds: ['A'] }, { id: 'C', prerequisiteIds: ['B'] }],
+    targets: [
+      { id: 'a1', conceptId: 'A', revision: 'r1', requiredLevel: 2 },
+      { id: 'b1', conceptId: 'B', revision: 'r1', requiredLevel: 2 },
+      { id: 'c1', conceptId: 'C', revision: 'r1', requiredLevel: 2 },
+    ],
+  };
+
+  it('reads the deepest concept with a learned target over the deepest concept of the roadmap', () => {
+    const a = observation('a1', '2026-01-05T00:00:00.000Z');
+    const b = observation('b1', '2026-01-08T00:00:00.000Z');
+    const input = base({
+      roadmap: chain, observations: [a, b],
+      targetStarted: [started('a1', a.id, a.answeredAt), started('b1', b.id, b.answeredAt)],
+      targetLearned: [learned('a1', a.id, a.answeredAt), learned('b1', b.id, b.answeredAt)],
+      conceptLearned: [conceptLearned('A', ['a1'], a.answeredAt)],
+    });
+    expect(measure(input, 'frontier_depth')).toMatchObject({
+      version: 'frontier-depth-v1', value: 2, denominator: { value: 3 }, unmeasured: { count: 1 }, breakdown: { atStart: 2, conceptsStarted: 2, conceptsLearned: 1 },
+    });
+  });
+
+  it('moves the frontier when a target of the deepest concept is learned inside the period, its last instant included', () => {
+    const a = observation('a1', '2026-01-05T00:00:00.000Z');
+    const b = observation('b1', '2026-01-08T00:00:00.000Z');
+    const c = observation('c1', february.to);
+    const input = base({
+      roadmap: chain, observations: [a, b, c],
+      targetStarted: [started('a1', a.id, a.answeredAt), started('b1', b.id, b.answeredAt), started('c1', c.id, c.answeredAt)],
+      targetLearned: [learned('a1', a.id, a.answeredAt), learned('b1', b.id, b.answeredAt), learned('c1', c.id, c.answeredAt)],
+    });
+    expect(measure(input, 'frontier_depth')).toMatchObject({ value: 3, denominator: { value: 3 }, breakdown: { atStart: 2, conceptsStarted: 3 } });
+  });
+
+  it('reads the longest chain across independent branches of different length', () => {
+    const branches: RoadmapStructure = {
+      version: '6',
+      concepts: [
+        { id: 'A', prerequisiteIds: [] }, { id: 'B', prerequisiteIds: ['A'] }, { id: 'C', prerequisiteIds: ['B'] }, { id: 'D', prerequisiteIds: ['C', 'A'] },
+        { id: 'X', prerequisiteIds: [] }, { id: 'Y', prerequisiteIds: ['X'] },
+      ],
+      targets: [
+        { id: 'a1', conceptId: 'A', revision: 'r1', requiredLevel: 2 },
+        { id: 'd1', conceptId: 'D', revision: 'r1', requiredLevel: 2 },
+        { id: 'y1', conceptId: 'Y', revision: 'r1', requiredLevel: 2 },
+      ],
+    };
+    const y = observation('y1', '2026-02-02T00:00:00.000Z');
+    const shortBranch = base({ roadmap: branches, observations: [y], targetStarted: [started('y1', y.id, y.answeredAt)], targetLearned: [learned('y1', y.id, y.answeredAt)] });
+    // Y is second on its own branch; the longest chain, A → B → C → D, has four concepts.
+    expect(measure(shortBranch, 'frontier_depth')).toMatchObject({ value: 2, denominator: { value: 4 }, breakdown: { atStart: 0 } });
+    const d = observation('d1', '2026-02-03T00:00:00.000Z');
+    const longBranch = base({ roadmap: branches, observations: [y, d], targetLearned: [learned('y1', y.id, y.answeredAt), learned('d1', d.id, d.answeredAt)] });
+    expect(measure(longBranch, 'frontier_depth')).toMatchObject({ value: 4, denominator: { value: 4 } });
+  });
+
+  it('reads 0 without a learned target', () => {
+    const a = observation('a1', '2026-02-05T00:00:00.000Z', { verdict: 'fail', rating: Rating.Again });
+    expect(measure(base({ roadmap: chain, observations: [a], targetStarted: [started('a1', a.id, a.answeredAt)] }), 'frontier_depth'))
+      .toMatchObject({ value: 0, denominator: { value: 3 }, breakdown: { atStart: 0, conceptsStarted: 1, conceptsLearned: 0 } });
+  });
+});

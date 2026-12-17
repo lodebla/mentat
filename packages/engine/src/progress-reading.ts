@@ -61,6 +61,11 @@ export const MEASURE_DEFINITIONS: readonly MeasureDefinition[] = Object.freeze([
     definition: 'Obiettivi della roadmap in vigore alla fine del periodo il cui livello più alto superato (1 riconoscere, 2 ricordare e spiegare, 3 applicare) sale nel periodo, anche da nessuno a 1. Conta solo un superamento valido sulla revisione in vigore alla fine del periodo, senza chiarimento; vale anche il test-out, al suo livello. Le risposte del pretest sono indicazioni e non entrano nella lettura. Evidenze contestate, invalidate o tecniche non contano. Il dettaglio dà il livello più alto alla fine del periodo e gli obiettivi che nel periodo hanno raggiunto per la prima volta almeno il livello 2 o il livello 3.',
     denominator: 'Obiettivi della roadmap in vigore alla fine del periodo.',
   },
+  {
+    id: 'frontier_depth', version: 'frontier-depth-v1', introducedAt: '2026-12-17T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
+    definition: 'La profondità di un nodo è il numero di nodi sulla sua catena di prerequisiti più lunga, lui compreso: un nodo senza prerequisiti ha profondità 1. Il valore è la profondità più alta fra i nodi della roadmap in vigore alla fine del periodo con almeno un obiettivo appreso entro la fine del periodo, su qualunque revisione; 0 senza obiettivi appresi. Il dettaglio dà lo stesso valore prima dell’inizio del periodo, i nodi con almeno un obiettivo affrontato e i nodi appresi entro la fine del periodo.',
+    denominator: 'Profondità più alta nella roadmap in vigore alla fine del periodo.',
+  },
 ]);
 
 export interface ReadingObservation extends MemoryEvidence {
@@ -457,6 +462,24 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
           breakdown: { noLevel: atLevel(0), level1: atLevel(1), level2: atLevel(2), level3: atLevel(3), roseToLevel2: roseTo(2), roseToLevel3: roseTo(3) },
         });
       }
+      case 'frontier_depth': {
+        // Concepts of the end-of-period roadmap, each target on the concept it belongs to there.
+        const from = measurableFrom(definition);
+        const depths = conceptDepths(atEnd);
+        const deepest = (targetIds: Iterable<string>) => Math.max(0, ...[...targetIds].map((targetId) => depths.get(endTargetById.get(targetId)?.conceptId ?? '') ?? 0));
+        const startedConcepts = new Set(atEnd.targets.filter(({ id }) => firstFaced.has(id)).map(({ conceptId }) => conceptId));
+        const endConceptIds = new Set(atEnd.concepts.map(({ id }) => id));
+        return measure(definition, {
+          value: deepest(recallPopulation), denominator: Math.max(0, ...depths.values()), sampleSize: atEnd.concepts.length,
+          unmeasured: atEnd.concepts.length - startedConcepts.size,
+          unmeasuredDescription: 'Nodi senza alcun obiettivo affrontato entro la fine del periodo.',
+          breakdown: {
+            atStart: deepest(history.targets.filter((fact) => fact.learnedAt < from).map(({ targetId }) => targetId)),
+            conceptsStarted: startedConcepts.size,
+            conceptsLearned: new Set(history.concepts.map(({ conceptId }) => conceptId).filter((conceptId) => endConceptIds.has(conceptId))).size,
+          },
+        });
+      }
       default: throw new Error(`Unknown measure ${definition.id}`);
     }
   });
@@ -534,6 +557,29 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
     velocity,
     fsrs: input.fsrs,
   };
+}
+
+/**
+ * The depth of every concept of a roadmap: the number of concepts on its longest chain of prerequisites, itself included. A prerequisite
+ * outside the roadmap adds nothing; a cycle, which an approved roadmap never has, is cut where it closes.
+ */
+function conceptDepths(roadmap: RoadmapStructure): Map<string, number> {
+  const byId = new Map(roadmap.concepts.map((concept) => [concept.id, concept]));
+  const depths = new Map<string, number>();
+  const visiting = new Set<string>();
+  const depthOf = (conceptId: string): number => {
+    const known = depths.get(conceptId);
+    if (known !== undefined) return known;
+    const concept = byId.get(conceptId);
+    if (!concept || visiting.has(conceptId)) return 0;
+    visiting.add(conceptId);
+    const depth = 1 + Math.max(0, ...concept.prerequisiteIds.map(depthOf));
+    visiting.delete(conceptId);
+    depths.set(conceptId, depth);
+    return depth;
+  };
+  for (const { id } of roadmap.concepts) depthOf(id);
+  return depths;
 }
 
 const WEEK_MS = 7 * DAY_MS;
