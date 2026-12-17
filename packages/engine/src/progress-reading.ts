@@ -56,6 +56,26 @@ export const MEASURE_DEFINITIONS: readonly MeasureDefinition[] = Object.freeze([
     definition: 'Quota di richiami idonei a FSRS riusciti fra 25 e 35 giorni reali, bordi inclusi, dopo la precedente osservazione di memoria valida dello stesso target sulla stessa revisione. Good è un successo e Again un insuccesso, come salvati sull’evidenza. Conta ogni richiamo del periodo. Revisioni diverse, risposte non idonee ed evidenze contestate o invalidate restano a parte. Senza richiami nella finestra è non valutabile, né zero né superata.',
     denominator: 'Richiami idonei con un ritardo fra 25 e 35 giorni nel periodo.',
   },
+  {
+    id: 'level_progress', version: 'level-progress-v1', introducedAt: '2026-12-17T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
+    definition: 'Obiettivi della roadmap in vigore alla fine del periodo il cui livello più alto superato (1 riconoscere, 2 ricordare e spiegare, 3 applicare) sale nel periodo, anche da nessuno a 1. Conta solo un superamento valido sulla revisione in vigore alla fine del periodo, senza chiarimento; vale anche il test-out, al suo livello. Le risposte del pretest sono indicazioni e non entrano nella lettura. Evidenze contestate, invalidate o tecniche non contano. Il dettaglio dà il livello più alto alla fine del periodo e gli obiettivi che nel periodo hanno raggiunto per la prima volta almeno il livello 2 o il livello 3.',
+    denominator: 'Obiettivi della roadmap in vigore alla fine del periodo.',
+  },
+  {
+    id: 'frontier_depth', version: 'frontier-depth-v1', introducedAt: '2026-12-17T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
+    definition: 'La profondità di un nodo è il numero di nodi sulla sua catena di prerequisiti più lunga, lui compreso: un nodo senza prerequisiti ha profondità 1. Il valore è la profondità più alta fra i nodi della roadmap in vigore alla fine del periodo con almeno un obiettivo appreso entro la fine del periodo, su qualunque revisione; 0 senza obiettivi appresi. Il dettaglio dà lo stesso valore prima dell’inizio del periodo, i nodi con almeno un obiettivo affrontato e i nodi appresi entro la fine del periodo.',
+    denominator: 'Profondità più alta nella roadmap in vigore alla fine del periodo.',
+  },
+  {
+    id: 'first_attempt_success', version: 'first-attempt-success-v1', introducedAt: '2026-12-17T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
+    definition: 'Primi tentativi del periodo superati senza aiuto. Il primo tentativo è la prima risposta valida su una coppia obiettivo e livello, sulla revisione in vigore alla fine del periodo: una risposta valutata (superata, parziale o non superata) oppure «Non lo so». Pretest, test-out, risposte vuote o fuori tema ed evidenze contestate, invalidate o tecniche non sono tentativi. Una risposta dopo un chiarimento su quell’esercizio o «Non lo so» è con aiuto e non è mai un superamento senza aiuto. Un primo tentativo prima del periodo esclude la coppia anche se i tentativi successivi cadono nel periodo. Senza primi tentativi nel periodo è non valutabile.',
+    denominator: 'Primi tentativi nel periodo.',
+  },
+  {
+    id: 'repeated_recalls', version: 'repeated-recalls-v1', introducedAt: '2026-12-17T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
+    definition: 'Obiettivi appresi entro la fine del periodo con almeno tre richiami differiti riusciti entro la fine del periodo, anche prima del suo inizio. Un richiamo differito è quello del ricordo osservato: almeno un giorno dopo la precedente osservazione di memoria valida della stessa revisione, sulla revisione in vigore alla fine del periodo. I richiami su revisioni precedenti, quelli non riusciti e le evidenze contestate o invalidate non contano. Il dettaglio divide gli obiettivi appresi per numero di richiami riusciti: nessuno, uno, due, tre o più.',
+    denominator: 'Obiettivi appresi entro la fine del periodo.',
+  },
 ]);
 
 export interface ReadingObservation extends MemoryEvidence {
@@ -243,6 +263,8 @@ export interface ProgressReading {
 }
 
 const inPeriod = (at: string, period: { from: string; to: string }) => at >= period.from && at <= period.to;
+/** Verdicts of a first attempt: an evaluated answer, or «Non lo so», which is an answer with help. */
+const FIRST_ATTEMPT = new Set(['pass', 'partial', 'fail', 'dont_know']);
 const distinct = (values: readonly (string | null)[]) => [...new Set(values.filter((value): value is string => Boolean(value)))].sort();
 
 const NO_ROADMAP: RoadmapStructure = Object.freeze({ version: '0', concepts: [], targets: [] });
@@ -434,6 +456,85 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
           breakdown: { failed: observedRecalls.filter(({ success }) => !success).length, notLearned: [...window.keys()].filter((targetId) => !learnedTarget.has(targetId)).length },
         });
       }
+      case 'level_progress': {
+        // A valid pass without help on the end-of-period revision, test-outs included at their level.
+        const from = measurableFrom(definition);
+        const levels = atEnd.targets.map((target) => {
+          const onRevision = input.observations.filter((observation) => observation.targetId === target.id && observation.targetRevision === target.revision && observation.answeredAt <= period.to);
+          const passes = onRevision.filter((observation) => observation.validity === 'active' && !observation.afterClarification && observation.verdict === 'pass');
+          const highest = (list: readonly ReadingObservation[]) => Math.max(0, ...list.map(({ level }) => level));
+          return { before: highest(passes.filter(({ answeredAt }) => answeredAt < from)), end: highest(passes), answered: onRevision.length > 0 };
+        });
+        const atLevel = (level: number) => levels.filter(({ end }) => end === level).length;
+        const roseTo = (level: number) => levels.filter(({ before, end }) => before < level && end >= level).length;
+        return measure(definition, {
+          value: levels.filter(({ before, end }) => end > before).length, denominator: atEnd.targets.length, sampleSize: atEnd.targets.length,
+          unmeasured: levels.filter(({ answered }) => !answered).length,
+          unmeasuredDescription: 'Obiettivi senza alcuna risposta sulla revisione in vigore entro la fine del periodo: ancora da affrontare.',
+          breakdown: { noLevel: atLevel(0), level1: atLevel(1), level2: atLevel(2), level3: atLevel(3), roseToLevel2: roseTo(2), roseToLevel3: roseTo(3) },
+        });
+      }
+      case 'frontier_depth': {
+        // Concepts of the end-of-period roadmap, each target on the concept it belongs to there.
+        const from = measurableFrom(definition);
+        const depths = conceptDepths(atEnd);
+        const deepest = (targetIds: Iterable<string>) => Math.max(0, ...[...targetIds].map((targetId) => depths.get(endTargetById.get(targetId)?.conceptId ?? '') ?? 0));
+        const startedConcepts = new Set(atEnd.targets.filter(({ id }) => firstFaced.has(id)).map(({ conceptId }) => conceptId));
+        const endConceptIds = new Set(atEnd.concepts.map(({ id }) => id));
+        return measure(definition, {
+          value: deepest(recallPopulation), denominator: Math.max(0, ...depths.values()), sampleSize: atEnd.concepts.length,
+          unmeasured: atEnd.concepts.length - startedConcepts.size,
+          unmeasuredDescription: 'Nodi senza alcun obiettivo affrontato entro la fine del periodo.',
+          breakdown: {
+            atStart: deepest(history.targets.filter((fact) => fact.learnedAt < from).map(({ targetId }) => targetId)),
+            conceptsStarted: startedConcepts.size,
+            conceptsLearned: new Set(history.concepts.map(({ conceptId }) => conceptId).filter((conceptId) => endConceptIds.has(conceptId))).size,
+          },
+        });
+      }
+      case 'first_attempt_success': {
+        // The first valid, real answer on each (target, level) pair of the end-of-period revision; only those in the period are counted.
+        const firstAttempts = new Map<string, ReadingObservation>();
+        let excluded = 0;
+        for (const observation of [...input.observations].sort((left, right) => left.answeredAt.localeCompare(right.answeredAt) || left.sequence - right.sequence)) {
+          if (endTargetById.get(observation.targetId)?.revision !== observation.targetRevision || observation.answeredAt > period.to
+            || observation.assessment || observation.administrationType === 'pretest' || !FIRST_ATTEMPT.has(observation.verdict)) continue;
+          if (observation.validity !== 'active') {
+            if (measurable(definition, observation.answeredAt)) excluded += 1;
+            continue;
+          }
+          const key = `${observation.targetId}\u0000${observation.level}`;
+          if (!firstAttempts.has(key)) firstAttempts.set(key, observation);
+        }
+        const inRange = [...firstAttempts.values()].filter(({ answeredAt }) => measurable(definition, answeredAt));
+        const withHelp = (observation: ReadingObservation) => observation.afterClarification || observation.verdict === 'dont_know';
+        const passed = inRange.filter((observation) => observation.verdict === 'pass' && !withHelp(observation));
+        const atLevel = (list: readonly ReadingObservation[], level: number) => list.filter((observation) => observation.level === level).length;
+        return measure(definition, {
+          value: passed.length, denominator: inRange.length, sampleSize: inRange.length,
+          unmeasured: excluded, unmeasuredDescription: 'Risposte del periodo contestate o invalidate: escluse dai primi tentativi, mai contate come errori.',
+          breakdown: {
+            level1: atLevel(inRange, 1), level1Passed: atLevel(passed, 1), level2: atLevel(inRange, 2), level2Passed: atLevel(passed, 2),
+            level3: atLevel(inRange, 3), level3Passed: atLevel(passed, 3), withHelp: inRange.filter(withHelp).length,
+          },
+        });
+      }
+      case 'repeated_recalls': {
+        // The delayed recalls observed recall reads, by the end of the period rather than inside it.
+        const successes = new Map<string, number>();
+        for (const step of chronology) {
+          if (step.kind !== 'recall' || step.delayDays < 1 || !step.success || step.observation.answeredAt < definition.collectedSince || step.observation.answeredAt > period.to) continue;
+          if (endTargetById.get(step.observation.targetId)?.revision !== step.observation.targetRevision) continue;
+          successes.set(step.observation.targetId, (successes.get(step.observation.targetId) ?? 0) + 1);
+        }
+        const counts = recallPopulation.map((targetId) => successes.get(targetId) ?? 0);
+        const withCount = (matches: (count: number) => boolean) => counts.filter(matches).length;
+        return measure(definition, {
+          value: withCount((count) => count >= 3), denominator: recallPopulation.length, sampleSize: recallPopulation.length,
+          unmeasured: 0, unmeasuredDescription: 'Nessuno: un obiettivo appreso senza richiami riusciti conta fra quelli con nessun richiamo.',
+          breakdown: { none: withCount((count) => count === 0), one: withCount((count) => count === 1), two: withCount((count) => count === 2), threeOrMore: withCount((count) => count >= 3) },
+        });
+      }
       default: throw new Error(`Unknown measure ${definition.id}`);
     }
   });
@@ -511,6 +612,29 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
     velocity,
     fsrs: input.fsrs,
   };
+}
+
+/**
+ * The depth of every concept of a roadmap: the number of concepts on its longest chain of prerequisites, itself included. A prerequisite
+ * outside the roadmap adds nothing; a cycle, which an approved roadmap never has, is cut where it closes.
+ */
+function conceptDepths(roadmap: RoadmapStructure): Map<string, number> {
+  const byId = new Map(roadmap.concepts.map((concept) => [concept.id, concept]));
+  const depths = new Map<string, number>();
+  const visiting = new Set<string>();
+  const depthOf = (conceptId: string): number => {
+    const known = depths.get(conceptId);
+    if (known !== undefined) return known;
+    const concept = byId.get(conceptId);
+    if (!concept || visiting.has(conceptId)) return 0;
+    visiting.add(conceptId);
+    const depth = 1 + Math.max(0, ...concept.prerequisiteIds.map(depthOf));
+    visiting.delete(conceptId);
+    depths.set(conceptId, depth);
+    return depth;
+  };
+  for (const { id } of roadmap.concepts) depthOf(id);
+  return depths;
 }
 
 const WEEK_MS = 7 * DAY_MS;

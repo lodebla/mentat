@@ -12,7 +12,21 @@ const measureNames: Record<string, string> = {
   learned_concepts: 'Nodi appresi per la prima volta',
   reconfirmations: 'Riconferme su revisioni nuove',
   observed_recall: 'Ricordo osservato',
+  level_progress: 'Profondità',
+  frontier_depth: 'Frontiera',
+  first_attempt_success: 'Riuscita al primo tentativo',
+  repeated_recalls: 'Richiami ripetuti',
 };
+/** What a depth measure says, in one plain sentence beside its figure. */
+const measureSentences: Record<string, string> = {
+  level_progress: 'Obiettivi in cui sei salito di livello: dal riconoscere, al ricordare e spiegare, all’applicare.',
+  frontier_depth: 'Quanto sei avanti nella mappa: il nodo più lontano dall’inizio in cui hai appreso almeno un obiettivo.',
+  first_attempt_success: 'Risposte giuste al primo tentativo, senza chiarimenti e senza «Non lo so».',
+  repeated_recalls: 'Obiettivi che hai richiamato con successo in almeno tre giorni diversi: è ciò che li rende stabili.',
+};
+type ReadingMeasure = PersonalProgressReading['measures'][number];
+/** First attempts are a share: without any in the period the measure is «non valutabile», neither zero nor passed, as retention without recalls. */
+const notAssessable = (measure: ReadingMeasure) => measure.id === 'first_attempt_success' && measure.denominator.value === 0;
 const masteryWords = { mastered: 'padroneggiato', to_reconfirm: 'da riconfermare', learning: 'in corso', unseen: 'da iniziare' } as const;
 const masteryTones: Record<keyof typeof masteryWords, Tone> = { mastered: 'success', to_reconfirm: 'warning', learning: 'info', unseen: 'neutral' };
 /** The parts of a measure in words: first-time learning along the path apart from knowledge already demonstrated (pretest or test-out). */
@@ -20,6 +34,10 @@ const breakdownWords: Record<string, (breakdown: Readonly<Record<string, number>
   learned_targets: (breakdown) => `Di cui ${breakdown.path} lungo la roadmap e ${breakdown.demonstrated} già dimostrati (pretest o test-out); in totale ${breakdown.total} alla fine del periodo.`,
   learned_concepts: (breakdown) => `In totale ${breakdown.total} alla fine del periodo.`,
   observed_recall: (breakdown) => `Richiami non riusciti: ${breakdown.failed}. Obiettivi non ancora appresi con un richiamo, fuori dal conteggio: ${breakdown.notLearned}.`,
+  level_progress: (breakdown) => `Livello più alto alla fine del periodo: nessuno ${breakdown.noLevel}, livello 1 ${breakdown.level1}, livello 2 ${breakdown.level2}, livello 3 ${breakdown.level3}. Arrivati nel periodo almeno al livello 2: ${breakdown.roseToLevel2}; al livello 3: ${breakdown.roseToLevel3}.`,
+  frontier_depth: (breakdown) => `All’inizio del periodo: ${breakdown.atStart}. Nodi iniziati: ${breakdown.conceptsStarted}; nodi appresi: ${breakdown.conceptsLearned}.`,
+  first_attempt_success: (breakdown) => `Livello 1: ${breakdown.level1Passed} su ${breakdown.level1}; livello 2: ${breakdown.level2Passed} su ${breakdown.level2}; livello 3: ${breakdown.level3Passed} su ${breakdown.level3}. Con aiuto (dopo un chiarimento o «Non lo so»): ${breakdown.withHelp}.`,
+  repeated_recalls: (breakdown) => `Obiettivi per richiami riusciti: nessuno ${breakdown.none}, uno ${breakdown.one}, due ${breakdown.two}, tre o più ${breakdown.threeOrMore}.`,
 };
 
 /** The element id of a section or row of the reading, for the in-page index and the stat tiles: scoped to the project, never in the URL hash. */
@@ -373,11 +391,14 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
   // Each tile leads to its own row in words, to its section in the table. The figure leads; the denominator and a chart sit beside it.
   type Tile = { readonly id: string; readonly label: string; readonly value: string; readonly figure: string; readonly detail?: string; readonly ratio: number | null; readonly caption?: string; readonly target: string };
   const tiles: readonly Tile[] = reading ? [
-    ...reading.measures.map((measure): Tile => ({
+    ...reading.measures.map((measure): Tile => notAssessable(measure) ? {
+      id: measure.id, label: measureNames[measure.id] ?? measure.id, value: 'non valutabile', figure: 'non valutabile', ratio: null,
+      caption: 'nessun primo tentativo nel periodo', target: presentation === 'words' ? `measure-${measure.id}` : 'misure',
+    } : {
       id: measure.id, label: measureNames[measure.id] ?? measure.id, value: `${measure.value} su ${measure.denominator.value}`,
       figure: String(measure.value), detail: `su ${measure.denominator.value}`, ratio: measure.denominator.value > 0 ? measure.value / measure.denominator.value : null,
       caption: phrase(measure.denominator.description), target: presentation === 'words' ? `measure-${measure.id}` : 'misure',
-    })),
+    }),
     ...(reading.reviews ? [reading.reviews.adherence, reading.reviews.coverage] : []).map((measure): Tile => ({
       id: measure.id, label: reviewMeasureNames[measure.id] ?? measure.id, value: measure.value === null ? 'non valutabile' : percent(measure.value),
       figure: measure.value === null ? 'non valutabile' : percent(measure.value), ratio: measure.value,
@@ -453,8 +474,11 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
               <ul className="reading-list reading-measures" aria-label="Misure">
                 {reading.measures.map((measure) => (
                   <li key={measure.id} id={anchor(`measure-${measure.id}`)} tabIndex={-1} data-testid={`measure-${measure.id}`}>
-                    <span className="reading-headline"><Meter ratio={measure.denominator.value > 0 ? measure.value / measure.denominator.value : null} /><strong>{measureNames[measure.id] ?? measure.id}</strong>: <b className="reading-figure">{measure.value} su {measure.denominator.value}</b> ({measure.denominator.description.replace(/\.$/, '').toLowerCase()}).
-                      {measure.breakdown && breakdownWords[measure.id] && ` ${breakdownWords[measure.id]!(measure.breakdown)}`}</span>
+                    <span className="reading-headline"><Meter ratio={measure.denominator.value > 0 ? measure.value / measure.denominator.value : null} /><strong>{measureNames[measure.id] ?? measure.id}</strong>: {notAssessable(measure)
+                      ? <><b className="reading-figure">non valutabile</b>, senza primi tentativi: {measure.value} su {measure.denominator.value} ({measure.denominator.description.replace(/\.$/, '').toLowerCase()}).</>
+                      : <><b className="reading-figure">{measure.value} su {measure.denominator.value}</b> ({measure.denominator.description.replace(/\.$/, '').toLowerCase()}).</>}
+                      {measureSentences[measure.id] && ` ${measureSentences[measure.id]}`}
+                      {measure.breakdown && breakdownWords[measure.id] && !notAssessable(measure) && ` ${breakdownWords[measure.id]!(measure.breakdown)}`}</span>
                     <Method narrow={narrow} testId={`reading-method-${measure.id}-${projectId}`}>{' '}Casi non misurati: {measure.unmeasured.count} ({measure.unmeasured.description.replace(/\.$/, '').toLowerCase()}).
                       {' '}Numerosità: {measure.sampleSize}. Definizione {measure.version}, introdotta il {day(measure.introducedAt)}: {measure.definition}
                       {measure.period.neverCollectedBefore && ` Prima del ${day(measure.period.measurableFrom)} questi dati non venivano raccolti.`}</Method>
@@ -480,7 +504,7 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
                   <tbody>
                     {reading.measures.map((measure) => (
                       <tr key={measure.id}>
-                        <th scope="row">{measureNames[measure.id] ?? measure.id}</th><td>{measure.value}</td><td>{measure.denominator.value}</td>
+                        <th scope="row">{measureNames[measure.id] ?? measure.id}</th><td>{notAssessable(measure) ? 'non valutabile' : measure.value}</td><td>{measure.denominator.value}</td>
                         <td>{measure.unmeasured.count}</td><td>{measure.sampleSize}</td><td>{measure.version}</td>
                         <td>{measure.id === 'learned_targets' ? measure.breakdown?.path : '—'}</td><td>{measure.id === 'learned_targets' ? measure.breakdown?.demonstrated : '—'}</td>
                       </tr>
