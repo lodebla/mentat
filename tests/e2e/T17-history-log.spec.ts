@@ -6,9 +6,11 @@ import { openOnlyProject, reloadConversation } from '../../packages/testing/src/
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { openStudy, startProvider, type ProviderAnswer, type StudyProvider } from './support/fixtb-study';
 
-// LEARNQA: a typed message answers a question only once the Tutor's turn that takes it gives a verdict on it, so every turn after the
-// opening gives one. With no learner message to judge (a resumption) the verdict is ignored.
-const ask = (message: string, previousAnswer?: 'correct'): ProviderAnswer => ({ name: 'ask', args: { conceptId: 'a', intent: 'Verificare', presentation: { message }, response: { kind: 'free_text' }, ...(previousAnswer ? { previousAnswer } : {}) } });
+// LEARNQA: a typed message answers a question only once the Tutor's turn that takes it gives a verdict on it. The Tutor here does as
+// the prompt asks: it writes its question in `question`, and gives the verdict when its context says a message of the turn answers the
+// open question (`rispostaOra`). A verdict with no such message is refused.
+const ask = (message: string, previousAnswer?: 'correct'): ProviderAnswer => ({ name: 'ask', args: { conceptId: 'a', intent: 'Verificare', presentation: { message }, response: { kind: 'free_text' }, question: message, ...(previousAnswer ? { previousAnswer } : {}) } });
+const answersNow = (request: string): boolean => /rispostaOra\\?":true/.test(request);
 const FIRST_QUESTION = 'Quale replica preferisci?';
 const MESSAGES = 26;
 
@@ -20,8 +22,9 @@ let projectId = '';
 let tutorCalls = 0;
 
 test.beforeAll(async () => {
-  // The first call opens the conversation; the n-th message of the learner gets «Risposta n», which confirms it as the answer.
-  provider = await startProvider((kind) => (kind === 'tutor' ? (tutorCalls++ === 0 ? ask(FIRST_QUESTION) : ask(`Risposta ${tutorCalls - 1}`, 'correct')) : undefined), { secondNode: true });
+  // The first call opens the conversation; the n-th call after it gets «Risposta n», which confirms the learner's message as the
+  // answer when the turn takes one.
+  provider = await startProvider((kind, request) => (kind === 'tutor' ? (tutorCalls++ === 0 ? ask(FIRST_QUESTION) : ask(`Risposta ${tutorCalls - 1}`, answersNow(request) ? 'correct' : undefined)) : undefined), { secondNode: true });
 });
 test.afterAll(async () => { await provider.close(); });
 

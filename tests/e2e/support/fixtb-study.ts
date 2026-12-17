@@ -11,8 +11,11 @@ export interface StudyProvider { readonly url: string; readonly performanceId: {
 export const explainAnswer = (message: string): ProviderAnswer => ({ name: 'explain', args: { conceptId: 'a', intent: 'Rispondere', presentation: { message } } });
 export const artifactAnswer = (message: string, artifact: object): ProviderAnswer => ({ name: 'artifact', args: { conceptId: 'a', intent: 'Spiegare', presentation: { message }, artifact } });
 
-/** `respond` decides each Tutor or generator call; the roadmap is fixed (node «Alfa», with «Beta» too when `secondNode` is set). Returning `undefined` answers a Tutor call with a short explanation. */
-export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadmap'>) => ProviderAnswer | undefined, options: { secondNode?: boolean } = {}): Promise<StudyProvider> {
+/**
+ * `respond` decides each Tutor or generator call, and may read the request the model received (`request`, the body as sent); the roadmap
+ * is fixed (node «Alfa», with «Beta» too when `secondNode` is set). Returning `undefined` answers a Tutor call with a short explanation.
+ */
+export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadmap'>, request: string) => ProviderAnswer | undefined, options: { secondNode?: boolean } = {}): Promise<StudyProvider> {
   const performanceId = { current: '' };
   const server: Server = createServer((request, response) => {
     let body = '';
@@ -27,7 +30,7 @@ export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadm
           concepts: [{ id: 'a', title: 'Alfa', estimatedMinutes: 30, prerequisiteIds: [] }, ...(options.secondNode ? [{ id: 'b', title: 'Beta', estimatedMinutes: 30, prerequisiteIds: [] }] : [])],
           targets: [...[1, 2, 3].map((n) => ({ id: `a${n}`, conceptId: 'a', revision: '1', statement: `Alfa ${n}`, requiredLevel: 2 })), ...(options.secondNode ? [{ id: 'b1', conceptId: 'b', revision: '1', statement: 'Beta 1', requiredLevel: 2 }] : [])],
           performances: [{ id: performanceId.current, description: 'Risultato', conceptIds: options.secondNode ? ['a', 'b'] : ['a'] }] } }
-        : respond(kind) ?? (kind === 'tutor' ? explainAnswer('Va bene.') : undefined);
+        : respond(kind, body) ?? (kind === 'tutor' ? explainAnswer('Va bene.') : undefined);
       if (!answer) { response.writeHead(500, { 'content-type': 'application/json' }); response.end('{}'); return; }
       const chunk = (delta: object, finish: string | null = null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'browser-model', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
       response.writeHead(200, { 'content-type': 'text/event-stream' });
