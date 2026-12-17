@@ -10,9 +10,9 @@ import { runTutorAgent } from './tutor-agent';
 // node or a target's statement as the target. In the verification of 2026-12-09 the model gave the target id `joins-left` as
 // `conceptId` and the target statement as `knowledgeTarget`; «Usa il nodo attivo.» did not tell it which id, so it repeated the error.
 
-const configuration = createImmutableModelConfiguration({
+const configure = (parameters: { reasoningEffort?: 'medium' } = {}) => createImmutableModelConfiguration({
   role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'controlled-provider',
-  endpointCredentialId: '123e4567-e89b-42d3-a456-426614174001', apiKeyCredentialId: null, parameters: {},
+  endpointCredentialId: '123e4567-e89b-42d3-a456-426614174001', apiKeyCredentialId: null, parameters,
 });
 const script: { name: string; args: object }[] = [];
 const requests: Record<string, unknown>[] = [];
@@ -45,13 +45,24 @@ afterAll(async () => {
 
 const ask = (conceptId: string) => ({ name: 'ask', args: { conceptId, intent: 'Far provare', response: { kind: 'free_text' }, presentation: { message: 'Che cosa succede a Bruno?' } } });
 
-function run() {
+function run(parameters: { reasoningEffort?: 'medium' } = {}) {
   return runTutorAgent({
-    session: createPiModelSession({ configuration, endpoint }),
+    session: createPiModelSession({ configuration: configure(parameters), endpoint }),
     context: { node: { concept: { id: 'joins' }, targets: [{ id: 'joins-left', conceptId: 'joins' }] } },
     conceptId: 'joins', readNode: async () => null, silenceTimeoutMs: 5_000,
   });
 }
+
+describe('Tutor agent: reasoning effort of the role', () => {
+  it('sends the effort configured for the Tutor, and none when the role has no effort', async () => {
+    requests.length = 0;
+    script.push(ask('joins'), ask('joins'));
+    await run({ reasoningEffort: 'medium' });
+    await run();
+    expect(requests[0]).toMatchObject({ reasoning_effort: 'medium' });
+    expect(requests[1]).not.toHaveProperty('reasoning_effort');
+  });
+});
 
 describe('Tutor agent: ids of the node and of the target', () => {
   it('tells the Tutor which conceptId to use when it names something else, and accepts the corrected action', async () => {
