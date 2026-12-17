@@ -139,7 +139,7 @@ describe('retention at about 7 and 30 days (I07)', () => {
       expect(window.context).toEqual(reading.measures[0]!.context);
     }
     // The reading's measures are the four of I03 and the depth measures of LEARNQA: retention is read in its own section.
-    expect(reading.measures.map(({ id }) => id)).toEqual(['learned_targets', 'learned_concepts', 'reconfirmations', 'observed_recall', 'level_progress', 'frontier_depth', 'first_attempt_success']);
+    expect(reading.measures.map(({ id }) => id)).toEqual(['learned_targets', 'learned_concepts', 'reconfirmations', 'observed_recall', 'level_progress', 'frontier_depth', 'first_attempt_success', 'repeated_recalls']);
 
     const v2: MeasureDefinition = { ...MEASURE_DEFINITIONS.find(({ id }) => id === 'retention_7d')!, version: 'retention-7d-v2', introducedAt: at(5), collectedSince: at(10) };
     const next = calculateProgressReading(input(observations, { definitions: [v2] })).retention.windows;

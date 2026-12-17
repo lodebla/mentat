@@ -71,6 +71,11 @@ export const MEASURE_DEFINITIONS: readonly MeasureDefinition[] = Object.freeze([
     definition: 'Primi tentativi del periodo superati senza aiuto. Il primo tentativo è la prima risposta valida su una coppia obiettivo e livello, sulla revisione in vigore alla fine del periodo: una risposta valutata (superata, parziale o non superata) oppure «Non lo so». Pretest, test-out, risposte vuote o fuori tema ed evidenze contestate, invalidate o tecniche non sono tentativi. Una risposta dopo un chiarimento su quell’esercizio o «Non lo so» è con aiuto e non è mai un superamento senza aiuto. Un primo tentativo prima del periodo esclude la coppia anche se i tentativi successivi cadono nel periodo. Senza primi tentativi nel periodo è non valutabile.',
     denominator: 'Primi tentativi nel periodo.',
   },
+  {
+    id: 'repeated_recalls', version: 'repeated-recalls-v1', introducedAt: '2026-12-17T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
+    definition: 'Obiettivi appresi entro la fine del periodo con almeno tre richiami differiti riusciti entro la fine del periodo, anche prima del suo inizio. Un richiamo differito è quello del ricordo osservato: almeno un giorno dopo la precedente osservazione di memoria valida della stessa revisione, sulla revisione in vigore alla fine del periodo. I richiami su revisioni precedenti, quelli non riusciti e le evidenze contestate o invalidate non contano. Il dettaglio divide gli obiettivi appresi per numero di richiami riusciti: nessuno, uno, due, tre o più.',
+    denominator: 'Obiettivi appresi entro la fine del periodo.',
+  },
 ]);
 
 export interface ReadingObservation extends MemoryEvidence {
@@ -512,6 +517,22 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
             level1: atLevel(inRange, 1), level1Passed: atLevel(passed, 1), level2: atLevel(inRange, 2), level2Passed: atLevel(passed, 2),
             level3: atLevel(inRange, 3), level3Passed: atLevel(passed, 3), withHelp: inRange.filter(withHelp).length,
           },
+        });
+      }
+      case 'repeated_recalls': {
+        // The delayed recalls observed recall reads, by the end of the period rather than inside it.
+        const successes = new Map<string, number>();
+        for (const step of chronology) {
+          if (step.kind !== 'recall' || step.delayDays < 1 || !step.success || step.observation.answeredAt < definition.collectedSince || step.observation.answeredAt > period.to) continue;
+          if (endTargetById.get(step.observation.targetId)?.revision !== step.observation.targetRevision) continue;
+          successes.set(step.observation.targetId, (successes.get(step.observation.targetId) ?? 0) + 1);
+        }
+        const counts = recallPopulation.map((targetId) => successes.get(targetId) ?? 0);
+        const withCount = (matches: (count: number) => boolean) => counts.filter(matches).length;
+        return measure(definition, {
+          value: withCount((count) => count >= 3), denominator: recallPopulation.length, sampleSize: recallPopulation.length,
+          unmeasured: 0, unmeasuredDescription: 'Nessuno: un obiettivo appreso senza richiami riusciti conta fra quelli con nessun richiamo.',
+          breakdown: { none: withCount((count) => count === 0), one: withCount((count) => count === 1), two: withCount((count) => count === 2), threeOrMore: withCount((count) => count >= 3) },
         });
       }
       default: throw new Error(`Unknown measure ${definition.id}`);

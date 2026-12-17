@@ -210,3 +210,38 @@ describe('first_attempt_success: Riuscita al primo tentativo', () => {
     });
   });
 });
+
+describe('repeated_recalls: Richiami ripetuti', () => {
+  const day = (date: string) => `2026-02-${date}`;
+  const recalls = () => {
+    const t1 = [observation('t1', day('01T09:00:00.000Z')), observation('t1', day('02T09:00:00.000Z')), observation('t1', day('06T09:00:00.000Z')), observation('t1', day('16T09:00:00.000Z'))];
+    // Two answers on the same day as the previous observation: not delayed.
+    const t2 = [observation('t2', day('01T08:00:00.000Z')), observation('t2', day('01T10:00:00.000Z')), observation('t2', day('01T15:00:00.000Z'))];
+    // A failed delayed recall between two successful ones.
+    const t3 = [observation('t3', day('01T08:00:00.000Z')), observation('t3', day('03T08:00:00.000Z')), observation('t3', day('06T08:00:00.000Z'), { verdict: 'fail', rating: Rating.Again }), observation('t3', day('10T08:00:00.000Z'))];
+    return { t1, t2, t3 };
+  };
+
+  it('splits the learned targets by successful delayed recalls and counts those with three or more', () => {
+    const { t1, t2, t3 } = recalls();
+    const input = base({
+      observations: [...t1, ...t2, ...t3],
+      targetLearned: [learned('t1', t1[0]!.id, t1[0]!.answeredAt), learned('t2', t2[0]!.id, t2[0]!.answeredAt), learned('t3', t3[0]!.id, t3[0]!.answeredAt)],
+    });
+    expect(measure(input, 'repeated_recalls')).toMatchObject({
+      version: 'repeated-recalls-v1', value: 1, denominator: { value: 3 }, sampleSize: 3, breakdown: { none: 1, one: 0, two: 1, threeOrMore: 1 },
+    });
+    // Recalls before the period count; those after its end do not.
+    expect(measure({ ...input, period: { from: '2026-02-12T00:00:00.000Z', to: '2026-02-15T23:59:59.999Z' } }, 'repeated_recalls'))
+      .toMatchObject({ value: 0, denominator: { value: 3 }, breakdown: { none: 1, one: 0, two: 2, threeOrMore: 0 } });
+  });
+
+  it('does not count recalls on an earlier revision of a target a patch revised', () => {
+    const { t1 } = recalls();
+    const revised = base({
+      roadmap: { ...roadmap('r2'), version: '4' }, observations: t1, targetLearned: [learned('t1', t1[0]!.id, t1[0]!.answeredAt)],
+      replacedRoadmaps: [{ roadmap: roadmap('r1'), replacedAt: '2026-02-20T00:00:00.000Z', appliedVersion: 4 }],
+    });
+    expect(measure(revised, 'repeated_recalls')).toMatchObject({ value: 0, denominator: { value: 1 }, breakdown: { none: 1, threeOrMore: 0 } });
+  });
+});
