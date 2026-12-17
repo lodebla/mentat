@@ -537,9 +537,6 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await learnerPage.goto(new URL('/login', baseUrl).toString());
     await learnerPage.getByLabel('Email').fill('learner@example.test');
     await learnerPage.getByLabel('Password').fill('a-learner-test-password');
-    const disabledViewResponse = learnerPage.waitForResponse((response) =>
-      new URL(response.url()).pathname === '/api/account/tester-view',
-    );
     await learnerPage.getByTestId('login-submit').click();
     await learnerPage.waitForURL(baseUrl.toString());
     await expect(learnerPage.getByRole('heading', { name: 'Prima scelta sulla telemetria' })).toBeVisible();
@@ -548,7 +545,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(learnerPage.getByLabel(/Autorizzo l’invio dei contenuti del mio account/)).toBeDisabled();
     await learnerPage.getByTestId('telemetry-choice-submit').click();
     await expect(learnerPage.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
-    expect((await disabledViewResponse).status()).toBe(403);
+    // The page asks for the tester view only when the administrator enabled it; the route still refuses a direct read.
+    expect(await learnerPage.evaluate(async () => (await fetch('/api/account/tester-view')).status)).toBe(403);
     await expect(learnerPage.getByTestId('tester-view-toggle')).toHaveCount(0);
 
     await learnerPage.getByLabel('Argomento').fill('Progetto account di prova');
