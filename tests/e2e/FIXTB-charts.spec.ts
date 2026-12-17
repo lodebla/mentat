@@ -104,7 +104,11 @@ test('saves a change that is still waiting for its delay when the learner leaves
     await page.clock.install();
     await page.clock.pauseAt(new Date(Date.now() + 5_000));
     const saves: string[] = [];
-    page.on('request', (request) => { if (request.url().endsWith('/commands/record_artifact_interaction')) saves.push(request.postData() ?? ''); });
+    // The same command also records that the chart was displayed, and that record can arrive late: only the slider's changes count here.
+    page.on('request', (request) => {
+      const body = request.postData() ?? '';
+      if (request.url().endsWith('/commands/record_artifact_interaction') && !body.includes('"kind":"displayed"')) saves.push(body);
+    });
     await slider.focus();
     await page.keyboard.press('ArrowLeft');
     await expect(slider).toHaveValue('4');
