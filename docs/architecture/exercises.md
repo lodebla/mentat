@@ -58,8 +58,6 @@ Durante `tutor_study`, due esiti non `pass` consecutivi bloccano un altro eserci
 Dopo l'aiuto si riparte in B.
 Un richiamo scaduto in L2 preferisce item `recall`; se non ce ne sono, seleziona un item ordinario e annota `recall_not_measured`.
 In L1 e L3 il richiamo scaduto non cambia la scelta.
-Finché nessuna risposta ha misurato il richiamo dell'obiettivo (memoria `unknown`), in L2 la selezione preferisce un item `recall` se ce n'è uno idoneo, anche di un'altra fascia; se non ce ne sono sceglie come prima, senza nota (LEARNQA).
-Motivo: solo una risposta a un item `recall` dà all'obiettivo una memoria che FSRS può programmare. Un obiettivo appreso su un item `none` non ha una scadenza, e il piano di ripasso non lo propone mai.
 
 **Offerta «Spiegami di nuovo questo» (E20).**
 `decideExplainAgain` (engine, `explain-again.ts`) è la sola definizione di «due esiti non `pass` consecutivi sullo stesso target e livello»: riceve target, revisione, livello, evidenze e fatti di validità del progetto, l'istante `now` esplicito (evidenze e contestazioni successive non esistono ancora), la sorgente e se una prova è aperta.
@@ -139,8 +137,6 @@ Chi supera un esercizio sale di livello sullo stesso obiettivo, mentre un altro 
 `deliveryForClaimedWork` la calcola alla consegna, e all'inizio di ogni giro del dispatcher (5 s), prima della scansione e delle consegne, `reorderQueuedPoolPreparations` la ricalcola per i lavori ancora in coda (`created`, `retry`): quando il learner cambia nodo, l'ordine lo segue senza toccare i lavori già presi da un worker.
 Limite accettato: un lavoro che un worker prende fra il cambio di nodo e il giro successivo (al più un giro, o il giro in corso se ne salta uno) parte con la priorità del nodo precedente; non c'è un blocco che lo impedisca.
 Le richieste interattive restano sulla coda `exercise.prepare` con priorità 1 e `WorkerSlots` fa cedere loro il posto.
-Il primo posto del livello 2 di ogni obiettivo è chiesto al generatore come item `recall` (`memoryMeasurement: recall` nella richiesta della bozza), così il primo esercizio di livello 2 che il learner riceve misura il richiamo (LEARNQA).
-È una richiesta, non una condizione: un item valido che non misura il richiamo è ammesso lo stesso. Solo la preparazione di un campione di rientro rifiuta una bozza non `recall`.
 
 **Tetti di una chiamata e ripetizione (L3POOL).**
 `invokePiAi` ferma una chiamata dopo `modelSilenceMs` senza eventi, dopo `modelFirstContentMs` (90 s) senza un delta non vuoto di testo, ragionamento o argomenti, e dopo `modelTotalMs` (180 s) in tutto, anche se il flusso resta vivo.

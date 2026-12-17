@@ -230,12 +230,6 @@ function isReviewDue(input: ExerciseSelectionInput): boolean {
     Date.parse(memory.dueAt) <= input.now.getTime();
 }
 
-/** At least one answer measured the recall of the target, so FSRS has a memory to schedule and the review plan can propose the target. */
-function hasMeasuredRecall(input: ExerciseSelectionInput): boolean {
-  const memory = input.memory;
-  return memory?.status === 'scheduled' && memory.targetId === input.targetId && memory.targetRevision === input.targetRevision;
-}
-
 function hasHelpSince(input: ExerciseSelectionInput, evidence: Evidence): boolean {
   return input.helpSinceEvidence.some((help) =>
     help.targetId === input.targetId &&
@@ -385,11 +379,6 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     const recallCandidates = candidates.filter(({ item }) => item.memoryMeasurement === 'recall');
     if (recallCandidates.length > 0 || input.source === 'review') candidates = recallCandidates;
     else notes.push('recall_not_measured');
-  } else if (input.level === 2 && !hasMeasuredRecall(input)) {
-    // A target learned on an item that measures no recall has no memory to schedule, and the review plan never proposes it. Until one
-    // answer has measured its recall, a level 2 exercise is a recall item when one is eligible; with none the choice stays as it was.
-    const recallCandidates = candidates.filter(({ item }) => item.memoryMeasurement === 'recall');
-    if (recallCandidates.length > 0) candidates = recallCandidates;
   }
 
   const seen = new Set(input.seenItemIds ?? input.evidence.map(({ poolItemId }) => poolItemId));
