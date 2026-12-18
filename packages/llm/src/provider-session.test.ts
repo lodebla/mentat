@@ -1,9 +1,16 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { Type } from '@sinclair/typebox';
 import { describe, expect, it } from 'vitest';
 import { createImmutableModelConfiguration } from './model-configurations';
 import { invokePiAi } from './provider-runtime';
 import { createPiModelSession } from './provider-session';
+
+const summaryTool = {
+  name: 'submit_summary',
+  description: 'Submit the summary.',
+  parameters: Type.Object({ summary: Type.String({ minLength: 1, maxLength: 500 }) }, { additionalProperties: false }),
+};
 
 const localConfiguration = createImmutableModelConfiguration({
   role: 'reviewer',
@@ -27,7 +34,7 @@ describe('pi-ai provider requests', () => {
         for await (const chunk of request) body += Buffer.from(chunk).toString('utf8');
         requestObserved.resolve(JSON.parse(body) as Record<string, unknown>);
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
-        response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled-provider","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"mentat_model_verification","arguments":"{\\"ready\\":true,\\"summary\\":\\"streamed\\"}"}}]},"finish_reason":null}]}\n\n');
+        response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled-provider","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"submit_summary","arguments":"{\\"summary\\":\\"streamed\\"}"}}]},"finish_reason":null}]}\n\n');
         response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled-provider","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}\n\n');
         response.end('data: [DONE]\n\n');
       })();
@@ -44,6 +51,7 @@ describe('pi-ai provider requests', () => {
       });
       const result = await invokePiAi({
         ...session,
+        tools: [summaryTool],
         input: 'Verifica l’invocazione del reviewer.',
         silenceTimeoutMs: 1_000, firstContentTimeoutMs: 1_000, totalTimeoutMs: 5_000,
       });
@@ -56,7 +64,7 @@ describe('pi-ai provider requests', () => {
       expect(payload.parallel_tool_calls).toBe(false);
       expect(tools[0]?.function?.strict).toBe(true);
       expect(result.message.content).toEqual(expect.arrayContaining([
-        expect.objectContaining({ type: 'toolCall', name: 'mentat_model_verification' }),
+        expect.objectContaining({ type: 'toolCall', name: 'submit_summary' }),
       ]));
       expect(result.message.usage).toMatchObject({ input: 12, output: 3 });
       expect(session.capabilities).toEqual({ strictTools: true, parallelToolCallsDisabled: true });
@@ -94,6 +102,7 @@ describe('pi-ai provider requests', () => {
     });
     await expect(invokePiAi({
       ...session,
+      tools: [summaryTool],
       fetch: controlledFetch,
       input: 'Verifica i controlli del payload Responses.',
       silenceTimeoutMs: 1_000, firstContentTimeoutMs: 1_000, totalTimeoutMs: 5_000,
@@ -107,7 +116,7 @@ describe('pi-ai provider requests', () => {
     expect(payload.input).toEqual(expect.arrayContaining([
       expect.objectContaining({
         type: 'additional_tools',
-        tools: expect.arrayContaining([expect.objectContaining({ name: 'mentat_model_verification', strict: true })]),
+        tools: expect.arrayContaining([expect.objectContaining({ name: 'submit_summary', strict: true })]),
       }),
     ]));
     expect(session.capabilities).toEqual({ strictTools: true, parallelToolCallsDisabled: true, namespacedTools: false, disallowedParameters: [] });
@@ -195,6 +204,7 @@ describe('pi-ai provider requests', () => {
     });
     await expect(invokePiAi({
       ...session,
+      tools: [summaryTool],
       fetch: controlledFetch,
       input: 'Verifica gli strumenti strict di Anthropic.',
       silenceTimeoutMs: 1_000, firstContentTimeoutMs: 1_000, totalTimeoutMs: 5_000,
@@ -210,7 +220,7 @@ describe('pi-ai provider requests', () => {
     expect(payload.tool_choice).toEqual({ type: 'auto', disable_parallel_tool_use: true });
     // claude-opus-5-5 takes tool changes natively: pi-ai declares its deferred placeholder too, never active, left as it is.
     expect(tools).toHaveLength(2);
-    expect(tools[0]).toMatchObject({ name: 'mentat_model_verification', strict: true, input_schema: { type: 'object', additionalProperties: false } });
+    expect(tools[0]).toMatchObject({ name: 'submit_summary', strict: true, input_schema: { type: 'object', additionalProperties: false } });
     expect(tools[1]).toMatchObject({ defer_loading: true });
     expect(tools[1]).not.toHaveProperty('strict');
     // Anthropic refuses string length constraints in a strict schema: they move to the description.

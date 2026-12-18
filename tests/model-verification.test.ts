@@ -39,7 +39,7 @@ function writeTextChunk(response: ServerResponse, text: string): void {
 
 /** T24: every role is verified by its suite with the product's tool; the controlled provider answers the tool it is offered. */
 function toolArguments(request: Record<string, unknown>, unapproved: boolean): { name: string; args: Record<string, unknown> } {
-  const name = (request.tools as Array<{ function?: { name?: string } }> | undefined)?.[0]?.function?.name ?? 'mentat_model_verification';
+  const name = (request.tools as Array<{ function: { name: string } }>)[0]!.function.name;
   const extra = unapproved ? { unapproved: true } : {};
   if (name === 'propose_roadmap') {
     const messages = request.messages as Array<{ role: string; content: string | Array<{ text?: string }> }>;
@@ -55,8 +55,7 @@ function toolArguments(request: Record<string, unknown>, unapproved: boolean): {
       ...extra,
     } };
   }
-  if (name === 'submit_summary') return { name, args: { summary: 'streamed', ...extra } };
-  return { name, args: { ready: true, summary: 'streamed', ...extra } };
+  return { name, args: { summary: 'streamed', ...extra } };
 }
 
 function sendToolResponse(response: ServerResponse, request: Record<string, unknown>, unapproved = false, includeUsage = true, cost?: number): void {

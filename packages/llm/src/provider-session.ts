@@ -18,8 +18,8 @@ import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import * as anthropicMessages from '@earendil-works/pi-ai/api/anthropic-messages';
 import * as openaiCompletions from '@earendil-works/pi-ai/api/openai-completions';
 import * as openaiResponses from '@earendil-works/pi-ai/api/openai-responses';
-import { MODEL_VERIFICATION_TOOL, createModelVerificationPayloadHook, type ProviderRequestCapabilities } from './provider-policy';
-import { roleRequiresToolVerification, type ImmutableModelConfiguration } from './model-configurations';
+import { createModelVerificationPayloadHook, type ProviderRequestCapabilities } from './provider-policy';
+import type { ImmutableModelConfiguration } from './model-configurations';
 import { dropStrictNulls } from './strict-schema';
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -63,8 +63,6 @@ export interface PiModelSession {
   readonly model: Model<Api>;
   readonly apiKey?: string;
   readonly reasoning?: ThinkingLevel;
-  readonly systemPrompt: string;
-  readonly tools?: readonly [typeof MODEL_VERIFICATION_TOOL];
   readonly capabilities: ProviderRequestCapabilities;
   readonly onPayload: (payload: unknown, model: Model<Api>) => unknown;
   readonly catalogPrice?: CatalogPrice;
@@ -125,17 +123,11 @@ export function createPiModelSession(input: {
     api: { [configuration.api]: { stream: withContractArguments(providerApis[configuration.api].stream), streamSimple: withContractArguments(providerApis[configuration.api].streamSimple) } },
   });
   const capabilities: ProviderRequestCapabilities = { strictTools: false, parallelToolCallsDisabled: false };
-  const requiresTool = roleRequiresToolVerification(configuration.role);
-  const systemPrompt = requiresTool
-    ? `Perform a technical check for the ${configuration.role} role. Call the required ${MODEL_VERIFICATION_TOOL.name} tool once with ready=true and a short summary. Do not produce a learner result.`
-    : `Perform a technical check for the ${configuration.role} role. Return a brief UTF-8 confirmation. Do not produce a learner result.`;
   return {
     provider,
     model,
     ...(input.apiKey ? { apiKey: input.apiKey } : configuration.accessMode === 'local' ? { apiKey: 'mentat-local-endpoint' } : {}),
     ...(configuration.parameters.reasoningEffort ? { reasoning: configuration.parameters.reasoningEffort } : {}),
-    systemPrompt,
-    ...(requiresTool ? { tools: [MODEL_VERIFICATION_TOOL] as const } : {}),
     capabilities,
     onPayload: createModelVerificationPayloadHook(configuration.api, configuration.role, capabilities, {
       chatgptSubscription: configuration.accessMode === 'subscription',

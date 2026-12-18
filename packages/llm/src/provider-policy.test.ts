@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyModelVerificationPayloadPolicy } from './provider-policy';
 
-const verificationTool = { name: 'mentat_model_verification', input_schema: { type: 'object' } };
+const verificationTool = { name: 'submit_summary', input_schema: { type: 'object' } };
 
 describe('provider verification payload policy', () => {
   it.each([
@@ -26,7 +26,7 @@ describe('provider verification payload policy', () => {
       ],
       max_tokens: 128000,
       stream: true,
-      system: [{ type: 'text', text: 'Perform a technical check for the artifact_generator role.', cache_control: { type: 'ephemeral' } }],
+      system: [{ type: 'text', text: 'Submit a summary.', cache_control: { type: 'ephemeral' } }],
       tools: [verificationTool],
       thinking: { type: 'adaptive', display: 'summarized', block_binding: { prefix_mismatch_behavior: 'drop_block' } },
       output_config: { effort: 'low' },
