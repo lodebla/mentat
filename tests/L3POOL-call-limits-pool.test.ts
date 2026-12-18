@@ -67,7 +67,7 @@ const itemFor = (itemId: string, targetId: string, level: number) => level === 3
 let nextLevels: [2 | 3, 2 | 3] = [2, 2];
 let roadmaps = 0;
 /** Drafts in the order the provider received them. */
-const drafts: { itemId: string; targetId: string; level: number }[] = [];
+const drafts: { itemId: string; targetId: string; level: number; memoryMeasurement?: string }[] = [];
 /** What a call is about: the target and level of a draft or a decision, nothing for the other calls. */
 type Subject = { targetId?: string; level?: number };
 /**
@@ -168,7 +168,7 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
         }
         const content = input.messages.findLast((message) => message.role === 'user')!.content;
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; targetId?: string; level?: number; draft?: { itemId: string; knowledgeTarget: string; level: number } } : {};
+          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; targetId?: string; level?: number; memoryMeasurement?: string; draft?: { itemId: string; knowledgeTarget: string; level: number } } : {};
         const subject: Subject = preparation.draft ? { targetId: preparation.draft.knowledgeTarget, level: preparation.draft.level } : { targetId: preparation.targetId, level: preparation.level };
         // The item of a preparation carries its work id.
         const workId = preparation.draft?.itemId ?? preparation.itemId;
@@ -191,7 +191,7 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
             performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: [`joins-${n}`, `subqueries-${n}`] }],
           };
         } else if (name === 'submit_exercise_draft') {
-          drafts.push({ itemId: preparation.itemId!, targetId: preparation.targetId!, level: preparation.level! });
+          drafts.push({ itemId: preparation.itemId!, targetId: preparation.targetId!, level: preparation.level!, ...(preparation.memoryMeasurement ? { memoryMeasurement: preparation.memoryMeasurement } : {}) });
           output = { item: itemFor(preparation.itemId!, preparation.targetId!, preparation.level!) };
         } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
@@ -280,6 +280,22 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
       // The other node follows the same rule. Its first item of level 1 was the draft in progress: the first item of level 2 comes
       // next, then the second items of both levels, then the third ones.
       expect(rest.map((entry) => entry.level)).toEqual([2, 1, 2, 1, 2]);
+    });
+
+    it('asks the first place of every level 2 pool as a recall item of the intermediate band, and no other place', async () => {
+      const { projectId, targets: [a, b] } = project;
+      reply?.();
+      reply = null;
+      await expect.poll(() => pending(projectId), { timeout: 60_000 }).toBe(0);
+      const places = new Map((await database.pool.query<{ work_id: string; level: number; unlock_ordinal: number | null; difficulty_band: string | null }>(
+        'SELECT work_id, level, unlock_ordinal, difficulty_band FROM exercise_preparations WHERE project_id = $1', [projectId])).rows.map((row) => [row.work_id, row]));
+      const asked = drafts.slice(before).filter((entry) => entry.targetId === a || entry.targetId === b)
+        .map((entry) => ({ level: places.get(entry.itemId)!.level, place: places.get(entry.itemId)!.unlock_ordinal, band: places.get(entry.itemId)!.difficulty_band, memoryMeasurement: entry.memoryMeasurement ?? null }));
+      // The first level 2 pass of a target then measures its recall, in the band the selection asks first: the target gets a memory,
+      // and the review plan can propose it.
+      const first = { level: 2, place: 0, band: 'intermediate', memoryMeasurement: 'recall' };
+      expect(asked.filter((entry) => entry.level === 2 && entry.place === 0)).toEqual([first, first]);
+      expect(asked.filter((entry) => !(entry.level === 2 && entry.place === 0)).every((entry) => entry.memoryMeasurement === null)).toBe(true);
     });
   });
 

@@ -175,6 +175,9 @@ export function explainSelection(decision: SelectionExplainable): SelectionExpla
               : 'Verifica non disponibile: la preparazione non è disponibile ora e non viene riprovata da sola.',
     });
   }
+  if (has('first_recall_outside_band')) {
+    steps.push({ kind: 'recall', rule: 'first_recall', applied: true, text: `Primo richiamo: il target non ha ancora una misura del richiamo e nella fascia ${band(decision.requestedBand)} non c’è un item mai visto che la dia; si usa quello della fascia ${band(decision.selectedBand)}.` });
+  }
 
   if (decision.candidateItemId) {
     steps.push({ kind: 'candidate', rule: 'candidate_choice', applied: true, text: `Candidato scelto: ${decision.candidateItemId}${decision.candidatePoolItemVersion ? ` (versione ${decision.candidatePoolItemVersion})` : ''}, nella fascia ${band(decision.selectedBand)}: tra gli idonei, quello mai mostrato o usato meno di recente.` });

@@ -581,6 +581,26 @@ describe('selectProductiveExercise', () => {
       expect(due).toMatchObject({ recallDue: true });
     });
 
+    it('asks a recall item first at level 2 until one answer has measured the recall of the target', () => {
+      const recall = { memoryMeasurement: 'recall' as const };
+      // No memory yet: only a recall item gives the target a review date, so it is chosen inside the band of the request.
+      expect(selectProductiveExercise(input({ items: [item('plain', 'intermediate'), item('recall', 'intermediate', recall)] })))
+        .toMatchObject({ status: 'selected', candidate: { itemId: 'recall' }, recallDue: false, notes: [] });
+      // With no recall item in the chosen band, the recall item of the nearest band is chosen, and the move is noted.
+      expect(selectProductiveExercise(input({ items: [item('plain', 'intermediate'), item('recall-easy', 'easy', recall)] })))
+        .toMatchObject({ status: 'selected', candidate: { itemId: 'recall-easy' }, selectedBand: 'easy', availability: 'requested_band', notes: ['first_recall_outside_band'] });
+      // It never brings back a seen item either: with the only recall item seen, the new plain item is chosen.
+      expect(selectProductiveExercise(input({ seenItemIds: ['recall'], items: [item('plain', 'intermediate'), item('recall', 'intermediate', recall)] })))
+        .toMatchObject({ status: 'selected', candidate: { itemId: 'plain' } });
+      // With no recall item the choice is the ordinary one, and nothing is noted: no review was due.
+      expect(selectProductiveExercise(input({ items: [item('plain', 'intermediate')] })))
+        .toMatchObject({ status: 'selected', candidate: { itemId: 'plain' }, notes: [] });
+      // Once a recall was measured and its review is not due, the band decides again.
+      const measured = { status: 'scheduled' as const, targetId: 'target-1', targetRevision: '1', dueAt: '2026-12-12T12:00:00.000Z', lastRecallAt: '2026-11-11T12:00:00.000Z', supportEvidenceIds: ['memory-evidence'], schedulerVersion: 'fsrs-v1' };
+      expect(selectProductiveExercise(input({ memory: measured, items: [item('plain', 'intermediate'), item('recall-easy', 'easy', recall)] })))
+        .toMatchObject({ status: 'selected', candidate: { itemId: 'plain' }, recallDue: false });
+    });
+
     it('serves a direct request as before even when the target is satisfied: only the Tutor study stops at the ceiling', () => {
       expect(selectProductiveExercise(input({ source: 'code_selected', targetNeedsEvidence: false, evidence: [easyPassOnHard], items: [item('hard-old', 'hard')] }))).toMatchObject({
         status: 'preparation_required', availability: 'no_eligible_item', preparation: { difficultyBand: 'hard', priority: 'interactive' },

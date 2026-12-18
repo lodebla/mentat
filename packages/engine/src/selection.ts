@@ -103,6 +103,7 @@ export type ExerciseSelectionNote =
   | 'recall_not_measured'
   | 'recall_due_ignored_for_level'
   | 'difficulty_band_unavailable'
+  | 'first_recall_outside_band'
   | 'no_new_item'
   | 'verification_unavailable'
   | 'history_item_missing';
@@ -434,6 +435,18 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     if (backgroundBlocked) notes.push('verification_unavailable');
   }
 
+  // A target learned on an item that measures no recall has no memory to schedule, and the review plan never proposes it. Until one
+  // answer has measured its recall, a level 2 exercise is a recall item the learner has not seen: of the chosen band when it holds one,
+  // else of the nearest band that does. A seen item never comes back for it.
+  if (input.level === 2 && !hasMeasuredRecall) {
+    const unseenRecalls = candidates.filter(({ item }) => item.memoryMeasurement === 'recall' && !seen.has(item.itemId));
+    if (unseenRecalls.length > 0) {
+      const recallBand = nearestAvailableBand(selectedBand, [...new Set(unseenRecalls.map(({ item }) => item.difficultyBand))]);
+      if (recallBand !== selectedBand) notes.push('first_recall_outside_band');
+      selectedBand = recallBand;
+      inBand = unseenRecalls.filter(({ item }) => item.difficultyBand === recallBand);
+    }
+  }
   const candidate = chooseLeastRecent(inBand, mostRecentlyUsedAt(input.evidence), seen);
 
   return {
