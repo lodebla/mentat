@@ -9,6 +9,7 @@
 //   è l'avviso previsto per una fonte privata, identico per cartella locale, host interno e repository con token.
 // Il collettore locale verifica soltanto il payload in prova: nessun invio reale viene dichiarato.
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -17,6 +18,7 @@ import type { AddressInfo, Server as NetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -44,6 +46,8 @@ const INTERNAL_FILE_MARKER = 'fileInterno_1e7b';
 const INTERNAL_TEXT_MARKER = 'testoInterno_2f8a';
 const ATTACHMENT_MARKER = 'allegato_3a9f';
 const BARRIER_MARKER = 'barriera_4b0e';
+const NAMES_MARKER = 'contenutoNomi_5c1e';
+const CONCEPT_TITLE = 'Ricorsione';
 
 let environment: TestEnvironment;
 let providerUrl = '';
@@ -354,5 +358,67 @@ describe('I13 acceptance: Contenuti solo con consenso corrente, senza fonti priv
     for (const absent of [LOCAL_FILE_MARKER, LOCAL_TEXT_MARKER, INTERNAL_FILE_MARKER, INTERNAL_TEXT_MARKER, ATTACHMENT_MARKER, `127.0.0.1:${gitPort}`, 'local:appunti']) {
       expect(sent).not.toContain(absent);
     }
+  }, 300_000);
+
+  it('un titolo di concetto del progetto o una tecnologia comune, isolati nella frase, restano nel testo e nella risposta; i nomi no', async () => {
+    await consentEverywhere();
+    const projectId = await readyProject(admin, 'Funzioni ricorsive');
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      await database.pool.query(`INSERT INTO project_roadmaps (project_id, version, status, proposal, performance_version) VALUES ($1, 1, 'approved', $2::jsonb, 1)`, [projectId, JSON.stringify({
+        version: '1', concepts: [{ id: 'node-a', title: CONCEPT_TITLE, estimatedMinutes: 30, prerequisiteIds: [] }],
+        targets: [{ id: 't1', conceptId: 'node-a', revision: '1', statement: 'Scrivere il caso base', requiredLevel: 2 }], performances: [],
+      })]);
+      const projectStudy = await activate(admin, projectId);
+      await say(admin, projectStudy, `Oggi ripasso la ${CONCEPT_TITLE} in Python con Marta, mi chiamo ${CONCEPT_TITLE} e Anna Rossi lo sa ${NAMES_MARKER}`);
+
+      // An answered exercise of an admitted item prepared without private context: its answer is a nested value.
+      const client = await database.pool.connect();
+      try {
+        await client.query('BEGIN');
+        const { account_id: accountId } = (await client.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = $1', [projectId])).rows[0]!;
+        const [preparationWorkId, evaluationWorkId, exerciseId, runId, itemId] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), `names-${randomUUID()}`];
+        const item = { itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 2, estimatedDurationSeconds: 30,
+          version: 1, status: 'validated', type: 'completion', ordered: true, prompt: `Completa il caso base della ${CONCEPT_TITLE} in Python`, spaces: [{ id: 's1', acceptedAnswers: ['n == 0'] }] };
+        const response = { type: 'completion', answers: [{ spaceId: 's1', value: `la ${CONCEPT_TITLE} in Git, me l'ha spiegata Marta ${NAMES_MARKER}` }] };
+        await client.query(`INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at, completed_at)
+          VALUES ($1, $2, $1, $3, 'prepare_exercise', 'completed', 1, now(), now())`, [preparationWorkId, accountId, projectId]);
+        await client.query(`INSERT INTO exercise_preparations (work_id, project_id, target_id, target_revision, target_statement, level, roadmap_version, status, item_id, final_item, completed_at, provenance)
+          VALUES ($1, $2, 't1', '1', 'Scrivere il caso base', 2, 1, 'admitted', $3, $4::jsonb, now(), '{"private":false}'::jsonb)`, [preparationWorkId, projectId, itemId, JSON.stringify(item)]);
+        await client.query(
+          `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, shown_at, session_id, target_statement,
+             evaluation_status, answer, answered_at, answer_event_id, difficulty_status, perceived_difficulty, difficulty_reported_at)
+           VALUES ($1, $2, $3, $4::jsonb, 't1', '1', now(), $5, 'Scrivere il caso base', 'evaluated', $6::jsonb, now(), $7, 'recorded', 'easy', now())`,
+          [exerciseId, accountId, projectId, JSON.stringify(item), projectStudy.sessionId, JSON.stringify({ kind: 'answer', response }), randomUUID()]);
+        await client.query(`INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at, completed_at)
+          VALUES ($1, $2, $1, $3, 'evaluate_exercise', 'completed', 1, now(), now())`, [evaluationWorkId, accountId, projectId]);
+        await client.query(`INSERT INTO exercise_evaluation_runs (id, exercise_id, work_id, cycle_number, status, created_at, closed_at) VALUES ($1, $2, $3, 1, 'evaluated', now(), now())`,
+          [runId, exerciseId, evaluationWorkId]);
+        await client.query(
+          `INSERT INTO exercise_evidences (id, exercise_id, evaluation_run_id, account_id, project_id, target_id, target_revision, outcome, criteria, detail, answered_at,
+             engine_version, policy_version, created_at, recall_outcome, fsrs_rating, recall_rule_version, scheduler_policy_version)
+           SELECT $1, $2, $3, $4, p.id, 't1', '1', 'pass', '[]'::jsonb, '{}'::jsonb, now(), 'seeded', 'seeded', now(), 'not_measured', NULL, m.recall_rule_version, m.version
+           FROM projects p JOIN memory_policies m ON m.version = p.memory_policy_version WHERE p.id = $5`,
+          [randomUUID(), exerciseId, runId, accountId, projectId]);
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+    } finally {
+      await database.pool.end();
+    }
+
+    const sentWithMarker = (category: string) => contentRecords().find((record) => record.category === category && JSON.stringify(record).includes(NAMES_MARKER));
+    await expect.poll(() => sentWithMarker('answer_verdict'), { timeout: 90_000 }).toBeDefined();
+    await expect.poll(() => sentWithMarker('transcript'), { timeout: 90_000 }).toBeDefined();
+    expect(sentWithMarker('transcript')?.text).toBe(`Oggi ripasso la ${CONCEPT_TITLE} in Python con [nome], mi chiamo [nome] e [nome] lo sa ${NAMES_MARKER}`);
+    expect(sentWithMarker('answer_verdict')).toMatchObject({
+      exercise: { type: 'completion', prompt: `Completa il caso base della ${CONCEPT_TITLE} in Python` },
+      answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: `la ${CONCEPT_TITLE} in Git, me l'ha spiegata [nome] ${NAMES_MARKER}` }] } },
+    });
+    expect(sentContent()).not.toContain('Marta');
   }, 300_000);
 });

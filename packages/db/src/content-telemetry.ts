@@ -98,18 +98,22 @@ interface ProjectFacts {
   readonly hasRepository: boolean;
   readonly hasAttachments: boolean;
   readonly attachmentNames: readonly string[];
+  /** Titles of the concepts of the approved roadmap: a lone capitalized word that is exactly one of them is not a name. */
+  readonly conceptTitles: readonly string[];
   readonly commits: ReadonlyMap<string, string>;
 }
 
 async function readProjectFacts(database: PoolClient, projectIds: readonly string[]): Promise<Map<string, ProjectFacts>> {
   const rows = await database.query<{
     id: string; source_url: string | null; source_commit: string | null; has_import: boolean; has_attachments: boolean;
-    attachment_names: string[]; snapshots: Record<string, string> | null;
+    attachment_names: string[]; concept_titles: string[]; snapshots: Record<string, string> | null;
   }>(
     `SELECT p.id, s.url AS source_url, current.commit_id AS source_commit,
             EXISTS (SELECT 1 FROM repository_imports i WHERE i.project_id = p.id) AS has_import,
             (p.first_attachment_at IS NOT NULL OR EXISTS (SELECT 1 FROM project_attachments a WHERE a.project_id = p.id)) AS has_attachments,
             COALESCE((SELECT array_agg(a.name) FROM project_attachments a WHERE a.project_id = p.id), '{}') AS attachment_names,
+            COALESCE((SELECT array_agg(c->>'title') FROM project_roadmaps r, jsonb_array_elements(r.proposal->'concepts') c
+                      WHERE r.project_id = p.id AND r.status = 'approved'), '{}') AS concept_titles,
             (SELECT jsonb_object_agg(snap.id::text, snap.commit_id) FROM repository_snapshots snap WHERE snap.project_id = p.id) AS snapshots
      FROM projects p
      LEFT JOIN repository_sources s ON s.project_id = p.id
@@ -122,6 +126,7 @@ async function readProjectFacts(database: PoolClient, projectIds: readonly strin
     hasRepository: row.source_url !== null || row.has_import,
     hasAttachments: row.has_attachments,
     attachmentNames: row.attachment_names,
+    conceptTitles: row.concept_titles,
     commits: new Map(Object.entries(row.snapshots ?? {})),
   }]));
 }
@@ -259,9 +264,11 @@ export async function prepareContentCopies(pool: Pool, context: ContentTelemetry
     const projectIds = [...new Set([...found.entries, ...found.exercises, ...found.evidences, ...found.contestations, ...found.artifacts].map((row) => row.project_id))];
     const projects = await readProjectFacts(client, projectIds);
     const prepared: Prepared[] = [];
+    const minimization = (accountId: string, facts: ProjectFacts) =>
+      ({ knownIdentifiers: [...accounts.get(accountId)!.identifiers, ...facts.attachmentNames], conceptTitles: facts.conceptTitles });
     const minimizer = (accountId: string, projectId: string) => {
       const facts = projects.get(projectId)!;
-      const options = { knownIdentifiers: [...accounts.get(accountId)!.identifiers, ...facts.attachmentNames] };
+      const options = minimization(accountId, facts);
       return (text: string) => minimizePersonalData(facts.hasRepository ? withoutCode(text) : text, options);
     };
     const base = (kind: SourceKind, row: { id: string; project_id: string; session_id: string | null; account_id: string; content_seq: string }) =>
@@ -291,7 +298,7 @@ export async function prepareContentCopies(pool: Pool, context: ContentTelemetry
       prepared.push({ ...base('evidence', row), copy: exercise ? { category: 'answer_verdict', fields: {
         exercise, verdict: row.outcome, criteria,
         answer: answer?.kind === 'dont_know' ? { kind: 'dont_know' } : facts.hasRepository ? { kind: 'answer' }
-          : { kind: 'answer', response: minimizePersonalDataIn(answer?.response ?? null, { knownIdentifiers: [...accounts.get(row.account_id)!.identifiers, ...facts.attachmentNames] }) },
+          : { kind: 'answer', response: minimizePersonalDataIn(answer?.response ?? null, minimization(row.account_id, facts)) },
       } } : null });
     }
     for (const row of found.contestations) {

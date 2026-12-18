@@ -2,13 +2,17 @@
  * Minimization of personal data in the texts a Content copy carries (§16.9). It is a best effort, never declared infallible:
  * it removes email addresses, telephone numbers, links, secret-looking tokens, the identifiers the instance knows and the proper
  * names it recognizes: capitalized words introduced as a name, two or more capitalized words in a row, and any capitalized word
- * inside a sentence. In doubt a word goes: a place, a product or a technology written with a capital inside a sentence is removed
- * too (accepted false positives). A name written in lower case, a name at the start of a sentence without a cue or a number
- * written in words are not recognized.
+ * inside a sentence. A capitalized word alone inside a sentence stays only when it is exactly a concept title of the project's
+ * roadmap or a common technology (I13): a name cue, a sequence of capitalized words and a known identifier still go. In doubt a
+ * word goes: a place, a product or a technology the list lacks, written with a capital inside a sentence, is removed too (accepted
+ * false positives). A name written in lower case, a name at the start of a sentence without a cue, a name that is also a concept
+ * title or a listed technology, or a number written in words are not recognized.
  */
 export interface PersonalDataOptions {
   /** Identifiers the instance knows to be personal (username, email address, file names of attachments). */
   readonly knownIdentifiers?: readonly string[];
+  /** Concept titles of the project's roadmap, kept where one stands exactly, capitalized and alone, inside a sentence. */
+  readonly conceptTitles?: readonly string[];
 }
 
 const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
@@ -35,6 +39,16 @@ const NOT_A_NAME = new Set([
   'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica', 'gennaio', 'febbraio', 'marzo', 'aprile', 'maggio',
   'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre',
 ]);
+/**
+ * Common technologies written as one capitalized word, kept alone inside a sentence. Technologies that are also common first names
+ * (Ruby, Julia, Ada, Pascal) are left out: in doubt they go.
+ */
+const COMMON_TECHNOLOGIES = new Set([
+  'Python', 'Java', 'Kotlin', 'Swift', 'Rust', 'Go', 'Scala', 'Haskell', 'Perl', 'Lua', 'Dart', 'Elixir', 'Erlang', 'Clojure', 'Fortran',
+  'Cobol', 'Prolog', 'Lisp', 'Bash', 'Linux', 'Unix', 'Windows', 'Android', 'Ubuntu', 'Debian', 'Git', 'Docker', 'Kubernetes', 'Postgres',
+  'Redis', 'Kafka', 'Excel', 'Node', 'React', 'Angular', 'Vue', 'Svelte', 'Django', 'Flask', 'Rails', 'Spring', 'Laravel', 'Terraform',
+  'Ansible', 'Jupyter', 'Pandas', 'Numpy', 'Matlab', 'Arduino', 'Chrome', 'Firefox',
+]);
 
 export function minimizePersonalData(text: string, options: PersonalDataOptions = {}): string {
   let result = text;
@@ -43,6 +57,7 @@ export function minimizePersonalData(text: string, options: PersonalDataOptions 
     const escaped = identifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     result = result.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, 'giu'), '[identificativo]');
   }
+  const conceptTitles = new Set(options.conceptTitles);
   return result
     .replace(EMAIL, '[email]')
     .replace(LINK, '[link]')
@@ -64,7 +79,7 @@ export function minimizePersonalData(text: string, options: PersonalDataOptions 
       }
       return words.some((word) => NOT_A_NAME.has(word.toLowerCase())) ? match : '[nome]';
     })
-    .replace(LONE_NAME, (word) => (NOT_A_NAME.has(word.toLowerCase()) ? word : '[nome]'));
+    .replace(LONE_NAME, (word) => (NOT_A_NAME.has(word.toLowerCase()) || COMMON_TECHNOLOGIES.has(word) || conceptTitles.has(word) ? word : '[nome]'));
 }
 
 /** Every string of a JSON value minimized; keys and other values are kept. */

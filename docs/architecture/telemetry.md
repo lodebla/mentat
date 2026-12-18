@@ -72,7 +72,8 @@ Archiviazione chiude le copie non inviate; la cancellazione mirata elimina quell
 Il collettore dei test controlla solo il payload: non prova protocollo, credenziali o cancellazione di un servizio reale.
 
 Revisione I13: la privatezza di una risposta del Tutor è fissata quando un'erasure riscrive le sue letture (`tutor_turns.content_excluded`, mai riportato a falso); preparazione e presa dei lotti prendono i lock per account della cancellazione mirata e marcano `attempted_at` prima della richiesta, così una copia cancellata in volo resta come riferimento (id, account, scadenza, senza fonte né categoria) fino alla scadenza.
-La minimizzazione toglie anche ogni parola maiuscola dentro la frase (falsi positivi accettati: luoghi, tecnologie) e, nei progetti con repository, le righe che sembrano codice.
+La minimizzazione toglie anche ogni parola maiuscola dentro la frase (falsi positivi accettati: luoghi, tecnologie fuori elenco) e, nei progetti con repository, le righe che sembrano codice.
+Eccezioni (NAMES): resta una parola maiuscola isolata dentro la frase che è esattamente il titolo di un concetto della roadmap approvata del progetto o una tecnologia comune dell'elenco di `personal-data.ts`, nei testi come in ogni stringa annidata di una risposta; segnali di nome, sequenze di parole maiuscole, identificativi noti, nomi degli allegati e segreti restano tolti.
 
 # Telemetria Qualità (I14)
 

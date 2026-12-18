@@ -4,7 +4,7 @@ import { minimizePersonalData, minimizePersonalDataIn } from './personal-data';
 describe('personal data minimization (controlled cases)', () => {
   it.each([
     ['Sono Giulia Bianchi, scrivimi a giulia.bianchi@example.org o chiamami al +39 333 123 4567: ok', 'Sono [nome], scrivimi a [email] o chiamami al [telefono]: ok'],
-    ['mi chiamo Marco e studio Git', 'mi chiamo [nome] e studio [nome]'],
+    ['mi chiamo Marco e studio Git', 'mi chiamo [nome] e studio Git'],
     ['Ne ho parlato con Giulia ieri', 'Ne ho parlato con [nome] ieri'],
     ['Ciao, oggi con Paolo, Sara e Luca ripasso', 'Ciao, oggi con [nome], [nome] e [nome] ripasso'],
     ['Ieri ho parlato con Anna Maria Rossi del progetto', 'Ieri ho parlato con [nome] del progetto'],
@@ -33,8 +33,24 @@ describe('personal data minimization (controlled cases)', () => {
     expect(minimizePersonalData(text)).toBe(text);
   });
 
-  it('in doubt removes a capitalized word inside a sentence: a technology or a place goes too (accepted false positive)', () => {
-    expect(minimizePersonalData('Studio con Python a Roma')).toBe('Studio con [nome] a [nome]');
+  it('in doubt removes a capitalized word inside a sentence: a place or a technology the list lacks goes (accepted false positive)', () => {
+    expect(minimizePersonalData('Studio con Python a Roma')).toBe('Studio con Python a [nome]');
+    expect(minimizePersonalData('Oggi uso Ruby con Ada')).toBe('Oggi uso [nome] con [nome]');
+  });
+
+  it('keeps a lone capitalized word that is exactly a concept title of the project or a common technology', () => {
+    const conceptTitles = ['Ricorsione', 'Ricorsione di coda'];
+    expect(minimizePersonalData('Oggi ripasso la Ricorsione in Python con Marta', { conceptTitles })).toBe('Oggi ripasso la Ricorsione in Python con [nome]');
+    expect(minimizePersonalData('Oggi ripasso la Ricorsione con Marta')).toBe('Oggi ripasso la [nome] con [nome]');
+    expect(minimizePersonalData('ripasso la Coda oggi', { conceptTitles })).toBe('ripasso la [nome] oggi');
+    expect(minimizePersonalData('ripasso la RICORSIONE e la Ricorsioni', { conceptTitles })).toBe('ripasso la RICORSIONE e la [nome]');
+  });
+
+  it('still removes a concept title or a technology given as a name, in a sequence or as a known identifier', () => {
+    const conceptTitles = ['Ricorsione', 'Appunti'];
+    expect(minimizePersonalData('Mi chiamo Python e studio la Ricorsione', { conceptTitles })).toBe('Mi chiamo [nome] e studio la Ricorsione');
+    expect(minimizePersonalData('ciao Ricorsione, ne parlo con Ricorsione Bianchi', { conceptTitles })).toBe('ciao [nome], ne parlo con [nome]');
+    expect(minimizePersonalData('ti mando Appunti stasera', { conceptTitles, knownIdentifiers: ['Appunti'] })).toBe('ti mando [identificativo] stasera');
   });
 
   it('declares its limits: a lower-case name and a name opening a sentence without a cue are not recognized', () => {
@@ -44,5 +60,10 @@ describe('personal data minimization (controlled cases)', () => {
 
   it('minimizes every string of a structured answer and keeps the rest', () => {
     expect(minimizePersonalDataIn({ text: 'scrivi a a@b.it', choice: ['a'], score: 3 })).toEqual({ text: 'scrivi a [email]', choice: ['a'], score: 3 });
+  });
+
+  it('applies the same exceptions to every nested string of an answer', () => {
+    expect(minimizePersonalDataIn({ answers: [{ value: 'la Ricorsione in Git, chiedi a Marta' }, { value: 'mi chiamo Ricorsione' }] }, { conceptTitles: ['Ricorsione'] }))
+      .toEqual({ answers: [{ value: 'la Ricorsione in Git, chiedi a [nome]' }, { value: 'mi chiamo [nome]' }] });
   });
 });
