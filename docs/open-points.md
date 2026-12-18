@@ -1,6 +1,6 @@
 ---
 title: Punti aperti del flusso di apprendimento
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-18
 knowledge:
   - intent
   - decision
@@ -9,31 +9,31 @@ knowledge:
 
 # Punti aperti del flusso di apprendimento
 
-Riferimento unico dei punti rimasti aperti dopo il lavoro sul flusso di apprendimento (decisioni D1–D28, 10–13 dicembre 2026) e dopo i nodi `TUTOR12`, `L3POOL`, `SUITE2`, `SUITE3` e `TUTOR13` (14 dicembre). Stato del codice: 14 dicembre 2026, 137 migrazioni, in produzione.
+Questo registro separa le verifiche di rilascio dell'MVP dalle misure che richiedono persone e tempo. Le decisioni del 18 dicembre sono nella [specifica](../learning-harness-mvp-spec.md), nel [pretest](architecture/pretest.md), negli [esercizi](architecture/exercises.md) e nel [ripasso](architecture/review.md). Una modifica sul ramo di lavoro non è un rilascio.
 
 Regola della pagina: un punto chiuso si toglie da qui; la sua descrizione va nella pagina di architettura che lo riguarda. Un punto nuovo si aggiunge nella sezione giusta, con la prova (file, riga, voce della simulazione).
 
 Le prove citate come «SIM2» vengono dalla seconda simulazione con una learner simulata (13 dicembre). I file stanno fuori da questo repository, in `/workspace/headquarters/.artifacts/pedagogy/`: `metriche-flusso-2.md`, `simulazione-percentuali-2.md`, `report-finale.md`, `decisioni.md`. I numeri fra parentesi sono i `seq` delle voci della chat in quella trascrizione.
 
-## 1. Da misurare dopo `TUTOR12` e `L3POOL`
+## 1. Verifiche per il rilascio
 
-I due nodi sono in produzione dal 14 dicembre. Il codice e i test coprono i punti di questa sezione. L'effetto con una learner non è ancora misurato: serve una terza simulazione.
+Prima di cambiare l'istanza in uso, verificare il Tutor v15 e il Generatore v10 con i modelli configurati per l'istanza. Una prova su dati inventati con `gpt-6.3-astra` a sforzo medio non vale per i modelli predefiniti. Dopo il rilascio ripetere la verifica dei due ruoli e controllare `mentat models gate`.
 
-### 1.1 Tutor (prompt v12)
+### 1.1 Tutor
 
 - **Da rimisurare con una simulazione:** obiettivi dichiarati troppo larghi (SIM2: 19 voci su 33); esercizio diverso da quello annunciato (SIM2: 89, 143, 240, 253); domande già risolte riproposte (SIM2: 152, 222, 302, 316); domanda su un altro nodo trattata per intero (SIM2: 226–236); deriva verso il nodo successivo (SIM2: 122, 125, 128, 158, 161); rimando al nodo sbagliato (SIM2: 155). La verifica dei modelli li prova con gli scenari `open_unverified`, `confirmation_coverage`, `other_node_brief`, `stay_on_node` e `try_without_explanation`: in produzione passano tutti, 3 corse su 3.
-- **`open_node` cambia D13, da confermare con l'autore.** Finché il nodo attivo non è appreso, il codice rifiuta `open_node` senza le parole dello studente che chiede di cambiare nodo ([history.md](architecture/history.md)).
+- **«Lo so già».** Nella prova mirata il Tutor ha proposto un esercizio per la richiesta diretta e una spiegazione per la negazione e la citazione di un collega. Ripetere i tre casi nella verifica del ruolo. Il Tutor interpreta il messaggio intero. Il codice controlla la provenienza delle parole, non il loro significato.
 - **`other_node_brief` non giudica una domanda lasciata sull'altro argomento.** I fatti dell'azione non dicono su quale argomento è la domanda: lo scenario accetta la domanda con cui il Tutor torna al nodo attivo (`TUTOR13`).
 
 ### 1.2 Livello 3 e coda del pool
 
 - **Chiamate appese: fermate, non evitate.** Una chiamata senza contenuto dopo 90 s o più lunga di 180 s viene fermata e ripetuta una volta per preparazione ([exercises.md](architecture/exercises.md)). Visto in produzione il 14 dicembre: una chiamata del Generatore fermata a 180,0 s (`stop_reason = total_duration`), la corsa ripetuta, verifica passata. Prima restava appesa 900 s. La causa resta: il Generatore continua a trasmettere dopo il primo contenuto.
-- **Proposta: sforzo di ragionamento del Generatore da «high» a «medium».** La spec (§16.7) indica «medium»; con «high» 62 chiamate nella storia sono rimaste appese (11 a livello 1, 36 a livello 2, 15 a livello 3).
+- **Generatore su «medium».** È il valore iniziale e quello scelto per l'MVP. Confrontare qualità e attese prima di toccare la configurazione esistente. Con «high» 62 chiamate nella storia sono rimaste appese (11 a livello 1, 36 a livello 2, 15 a livello 3).
 - **Costo del limite di 180 s:** una chiamata riuscita nella storia è durata 459 s; oggi sarebbe fermata.
 - **Da rimisurare con una simulazione:** quanti livelli 3 arrivano; se un nodo si chiude (SIM2: «0 di 4 obiettivi appresi» dopo 22 mosse); se «Prossimo nodo» propone qualcosa (D3); quanto ci mette il pool di un progetto nuovo ora che il nodo attivo passa per primo.
-- `tester-operations.ts` riporta solo l'arresto per silenzio, non i due motivi nuovi.
+- **Varietà fra livelli.** Con l'esercizio precedente nel contesto, il generatore è passato dalle scarpe da 84 € con sconto del 5% (SIM2, 242 e 255) a uno zaino da 58 € con sconto del 15%. Controllare le prove preparate in parallelo, quando il generatore non ha ancora visto l'altra prova.
 
-### 1.3 Ritmo del Tutor, ordine del pool e primo richiamo (`LEARNQA`, non ancora in produzione)
+### 1.3 Ritmo del Tutor, ordine del pool e primo richiamo (`LEARNQA`)
 
 Le prove citate come «banco» vengono dal banco d'apprendimento di `LEARNQA`: un learner simulato con un quaderno, modelli reali, da 14 a 48 azioni su tre argomenti (percentuali, SQL, probabilità condizionata). I file stanno fuori da questo repository, in `/workspace/headquarters/.artifacts/learnqa/` (`strategie.md`, `decisions.tsv`).
 
@@ -49,31 +49,20 @@ Le prove citate come «banco» vengono dal banco d'apprendimento di `LEARNQA`: u
 - **Primo richiamo, seconda prova con i due difetti corretti (18 dicembre).** Tre bracci sullo stesso `main`, 4 prove ciascuno (probabilità condizionata × 3, SQL × 1), regola scritta prima. Obiettivi appresi con una data di ripasso: senza modifica 0 su 6, 0 su 6, 1 su 6, 6 su 6; con la modifica corretta 7 su 7, 4 su 6, 5 su 7, 8 su 8. Obiettivi appresi: 6, 6, 6, 6 contro 7, 6, 7, 8; livello 3 superato 16 su 17 contro 19 su 20: il costo della prima prova non si ripete. Non tenuta per la regola, che chiedeva almeno 0,8 in ogni prova. Causa letta nei dati: il generatore sceglie la fascia «facile» per 32 item `recall` su 36, la selezione comincia dalla fascia intermedia e la preferenza restava nella fascia scelta, quindi il richiamo arrivava per primo solo quando gli item intermedi non erano ancora pronti (22 obiettivi su 26). Una variante con un esercizio di livello 2 in più dopo il richiamo è andata peggio (obiettivi appresi 5, 6, 4, 3).
 - **Primo richiamo, terza prova (H9d, 18 dicembre): tenuta, da verificare in produzione.** Decisioni dell'autore: il primo posto del livello 2 si chiede nella fascia intermedia; se nella fascia scelta non c'è un item `recall` mai visto, va bene quello della fascia più vicina; la soglia di 0,8 si conta su tutte le prove insieme. Banco, due bracci, 4 prove ciascuno: obiettivi appresi con una data di ripasso 20 su 21 contro 7 su 23 senza modifica; primo esercizio di livello 2 con richiamo 21 obiettivi su 22 (l'unico mancato: item non ancora pronto). Obiettivi appresi 4, 7, 4, 6 contro 5, 6, 6, 6 (media −0,5, dentro lo scarto); livello 3 superato 13 su 14 contro 15 su 16. Gli item `recall` sono superati al primo tentativo 18 volte su 21. La scelta in un'altra fascia non è mai servita (0 su 30). Dopo il rilascio leggere in produzione la quota di obiettivi appresi con una data di ripasso (il 17 dicembre 6 su 22) e il primo tentativo al livello 2.
 
-## 2. Aperti senza un nodo
+## 2. Cosa verificare dopo l'integrazione
 
 ### 2.1 Prodotto
 
-- **Sonda del pretest.** Il pretest si ferma al primo errore (D22, voluto). La sonda di un nodo è però l'obiettivo con `requiredLevel` più alto ([pretest.md](architecture/pretest.md)): chi sa le basi ma non quello chiude il pretest con una domanda sola (SIM2: 1 domanda su 6).
-- **Profondità e pretest.** La misura «Profondità» (`level_progress`) conta il test-out al suo livello ma non il pretest: le sue risposte non arrivano alla lettura personale (`feedsLearning`, D24). La richiesta di LEARNQA le contava come superamenti; da decidere con l'autore se il pretest debba contare per il livello.
-- **«Lo so già» accettato non si distingue nei dati.** L'esercizio è un livello 1 normale (`test_out = false`, nessuna `learnerRequest`).
-- **Citazione di «lo so già».** Quando è il Tutor a far partire un esercizio su un obiettivo non trattato, deve citare una frase dello studente. Il codice controlla solo che la citazione compaia in un messaggio dello studente dopo l'ultimo esercizio, non che dica davvero «lo so già» ([exercises.md](architecture/exercises.md), «Prima la spiegazione»). Da decidere se renderlo più forte.
-- **«Chiedi un esercizio» con una domanda del Tutor aperta.** Oggi il pulsante lascia la domanda senza risposta. Da decidere se va bene.
-- **Stesso scenario in due livelli.** Livello 1 e livello 2 dello stesso obiettivo con gli stessi numeri (SIM2: 242 e 255, «scarpe 84 €, sconto 5%»).
-- **Piano del ripasso e pool lento.** Un obiettivo studiato pochi minuti prima può mancare dal piano del giorno finché il suo pool non è pronto (`composeReviewPlan`, `packages/engine/src/review-plan.ts`). Trovato con il test V03.
-- **Tutor in silenzio dopo una preparazione fallita.** Quando la preparazione chiesta dallo studente fallisce e non ci sono messaggi in coda, il Tutor non dice niente: lo studente vede solo il pannello (`tests/T09-pool-return.test.ts`, `preparationStops`).
-- **Obiettivi appresi senza una misura del richiamo.** Restano fuori dal ripasso: solo una risposta a un item `recall` dà all'obiettivo una data, e nello studio nessuna regola chiede un item `recall` per un obiettivo che non ha ancora una memoria. Il tipo dell'item di livello 2 lo sceglie il generatore. In produzione il 17 dicembre sono 16 obiettivi appresi su 22. Serve una regola per il primo ripasso di un obiettivo senza memoria (`orderReviewQueue`, `packages/engine/src/budget.ts`): la specifica non la dà. Una modifica provata e ritirata è in §1.3.
-- **Al rientro il piano propone pochi ripassi.** Sul banco, dopo 3 e dopo 7 giorni di pausa, il piano ha proposto 1 o 2 esercizi per 4 obiettivi superati al livello 2: un campione per concetto, il resto nei giorni seguenti (V07, V09). È voluto. Da osservare con learner veri se basta.
+- Misurare se chi supera la sola domanda sulle basi riesce poi a studiare l'obiettivo mancato, senza confondere l'orientamento con un risultato di studio.
+- Al rientro osservare quante prove pronte entrano nel tempo disponibile dopo il primo giro per concetto. Il piano non aspetta gli esercizi ancora in preparazione.
+- Confrontare i dati sul primo richiamo con quelli del 17 dicembre (§1.3). Un obiettivo appreso senza una misura di richiamo non ha ancora una scadenza.
+- Dopo un errore in ripasso, verificare se alla domanda «Perché ho sbagliato?» il Tutor fa riferimento alla prova appena valutata. È la verifica riservata all'autore in `decisioni-utente.md` (V05/T21).
+- Riprendere con l'autore le osservazioni didattiche del 16 dicembre in `/workspace/headquarters/.artifacts/browser-qa/20261216T0555Z-b2e2c170-cloud/report.md`. In particolare, distinguere un errore di valutazione da un dubbio non chiarito nel feedback (A-01 e A-02). Il caso A-15 sulla differenza tra orientamento e apprendimento è trattato in [Pretest](architecture/pretest.md).
 
 ### 2.2 Codice e test
 
-- `readEvidenceRows` (`packages/db/src/learning-progress.ts`) legge `row.answer.kind` senza controllo sul valore nullo. Oggi lo protegge un vincolo del database.
-- Suite intera sul sandbox (14 dicembre): un solo test rosso, `tests/e2e/project-creation.spec.ts` («a self-hosted administrator manages an account…», 45,6 s); da solo passa (2 corse su 2, 24,9 s e 44,3 s).
-- `tests/E19-policy.test.ts`, caso «keeps an overdue level 2 review a recall exercise»: rosso una volta in una corsa intera del 14 dicembre, verde da solo (13 su 13) e nella corsa intera seguente. Il motivo non era nel registro.
-- Le spec e2e `G07`, `G09`, `G10`, `G11`, `FIXG`, `FIXT13` e `FIXTB` scrivono fixture nella cartella temporanea di sistema.
-- `tests/e2e/project-creation.spec.ts`: il test ripete l'invio del login dopo il logout, perché la pagina perde il primo invio. Il codice del login non è stato toccato. Il motivo del rosso nella suite intera (vedi sopra) non è stato cercato.
-- `tests/e2e/project-creation.spec.ts` è da rivedere per intero. È un solo test di 638 righe che percorre molte funzioni di seguito (registrazione, token Git, account, vista tester, due progetti). È nell'elenco condiviso dei test instabili, e questo ha nascosto un fallimento vero: su `LEARNQA` falliva 4 volte su 4 per un'attesa che il ramo aveva reso impossibile, ed è stato letto come instabile in tre suite intere. Da fare: dividerlo in test brevi, uno per funzione, e toglierlo dall'elenco.
-- Nodi rimandati nel meta-progetto: `EPOCH0` (codice morto di F10 e compatibilità con stati mai rilasciati), `NAMES` (eccezioni per i nomi nelle copie inviate, I13).
-- Il ramo `exp/tutor-flow` (prove sul prompt) non è unito.
+- `E19-policy` e `V14-acceptance` hanno superato insieme la prova su Boat con due worker. Verificare che restino stabili anche nella suite di CI. Il primo aspetta che finisca la preparazione successiva all'esito prima di ritirare gli esercizi. Il secondo aspetta che finiscano le preparazioni prima di confrontare lo storico completo ai due lati del riavvio.
+- Su Boat, in avvio concorrente, Next ha letto un manifest JSON incompleto in `setupFsCheck` prima dell'avvio dei test (`R09-pretest`, `I16`). Non escludere questi test dai controlli.
 
 ### 2.3 Non provato in produzione
 
@@ -85,12 +74,15 @@ Coperti solo dai test: «Nuova chat»; ritorno a un nodo con il commento differi
 - Una learner simulata non impara. Correttezza senza aiuto su un item nuovo, transfer e ritenzione vanno misurati con persone reali.
 - Il primo richiamo ritardato di un obiettivo appreso non è mai stato osservato (sessioni singole).
 - In produzione restano due progetti di simulazione dell'account di prova: `ea9a2b69-5d05-432c-8fcd-88461c390cd1` e `d811199f-6c98-43ad-ab69-140f5e13a6ae`.
-- Il ritmo del Tutor non è fra le misure. La lettura del progresso (`MEASURE_DEFINITIONS`, `packages/engine/src/progress-reading.ts`) non riceve i messaggi del Tutor: non può dire «molte spiegazioni e poche prove». Servono un ingresso con le azioni del Tutor della sessione e la misura «messaggi di fila senza esercizio valutato».
+- Per misurare il ritmo usare «Ritmo del Tutor» nella diagnostica del tester. La serie massima senza un esercizio valutato non misura la qualità della lezione.
 - Sul banco di `LEARNQA` gli obiettivi appresi seguono l'esame del learner simulato solo in parte (correlazione di Spearman 0,68 su 23 prove; una parte del legame è per costruzione, perché il learner simulato prende più note sugli obiettivi che esercita). Un Tutor reso vago fa superare gli esercizi e l'esame quasi come quello normale: gli obiettivi appresi da soli non provano che le spiegazioni funzionano.
 
 ## 3. Limiti accettati
 
 Comportamenti noti, lasciati così per scelta. Vanno ripresi solo se danno un problema reale.
+
+- `readEvidenceRows` legge la risposta delle sole prove valutate. Il vincolo del database garantisce che ci sia.
+- `exp/tutor-flow` è uno strumento di esperimento che permette di sostituire il prompt (`d7484b926`). Non fa parte del prodotto.
 
 - Una risposta vera dello studente con le stesse parole del pulsante («Vorrei fare un esercizio.») non conta come risposta fino al messaggio dopo.
 - Lo stop pubblicato nel pannello dice che la generazione è ferma, non che nessun item si può servire: un item già visto che torna idoneo può ancora essere servito mentre il pannello dice «Verifica non disponibile».
