@@ -2,7 +2,7 @@ import { orderReviewQueue, planWithinBudget } from './budget';
 import type { ReviewQueueCandidate } from './budget';
 
 /** Rules of the daily review plan: Fondamenta's queue and budget over every project of the learner, one budget for all of them. */
-export const REVIEW_PLAN_RULES_VERSION = 'review-plan-v1';
+export const REVIEW_PLAN_RULES_VERSION = 'review-plan-v2';
 /** «Durata preferita delle review» when the learner never chose one; the instance may configure another initial value. */
 export const DEFAULT_REVIEW_DURATION_MINUTES = 10;
 
@@ -197,12 +197,10 @@ export function composeReviewPlan(input: ComposeReviewPlanInput): ComposedReview
   const priority = input.priorityConcepts;
   const isPriority = ({ candidate: { source } }: (typeof queue)[number]) => priority?.has(`${source.projectId}\u0000${source.conceptId}`) === true;
   const ordered = priority && priority.size > 0 ? [...queue.filter(isPriority), ...queue.filter((entry) => !isPriority(entry))] : queue;
-  // V07: a return samples one recall per concept, on the priority target of the concept in the queue (one without a ready item keeps
-  // the place, nothing replaces it), and puts the prerequisites of the reference node first; the rest keeps the ordinary global order.
-  // A sample without an item takes its place in the budget too, at the shortest estimate of a ready item (REENTRY_SAMPLE_SECONDS when
-  // none is ready): Exercises is asked only for the samples the budget lets in.
+  // Reserve one recall per concept, prerequisites first. Further recalls use only the remaining budget.
+  // A missing item costs the shortest ready estimate, or REENTRY_SAMPLE_SECONDS if none is ready.
   const reentry = input.reentry;
-  const sampled = reentry ? reentrySample(ordered, reentry) : ordered;
+  const sampled = reentry ? reentryOrder(ordered, reentry) : ordered;
   const ready = ordered.flatMap(({ candidate: { source } }) => source.recallOnly ? source.estimatedDurationSeconds ?? [] : []);
   const sampleSeconds = ready.length > 0 ? Math.min(...ready) : REENTRY_SAMPLE_SECONDS;
   const budgeted = reentry
@@ -251,11 +249,12 @@ export function composeReviewPlan(input: ComposeReviewPlanInput): ComposedReview
   };
 }
 
-function reentrySample<E extends { readonly candidate: { readonly source: ReviewPlanCandidate } }>(ordered: readonly E[], reentry: ReviewReentryOrder): E[] {
+function reentryOrder<E extends { readonly candidate: { readonly source: ReviewPlanCandidate } }>(ordered: readonly E[], reentry: ReviewReentryOrder): E[] {
   const concepts = new Set<string>();
   const prerequisites = new Set(reentry.prerequisiteConceptIds);
   const first: E[] = [];
   const rest: E[] = [];
+  const additional: E[] = [];
   for (const entry of ordered) {
     const { source } = entry.candidate;
     // A reconfirmation can lead the ordinary queue without measuring recall (e.g. L3 application).
@@ -263,12 +262,15 @@ function reentrySample<E extends { readonly candidate: { readonly source: Review
     // A target no item can come for is never the concept's sample: the next target of the concept is, or none.
     if (source.estimatedDurationSeconds === null && source.itemObtainable === false) continue;
     const concept = `${source.projectId}\u0000${source.conceptId}`;
-    if (concepts.has(concept)) continue;
+    if (concepts.has(concept)) {
+      additional.push(entry);
+      continue;
+    }
     concepts.add(concept);
     const isPrerequisite = source.projectId === reentry.projectId && prerequisites.has(source.conceptId);
     (isPrerequisite ? first : rest).push(entry);
   }
-  return first.concat(rest);
+  return first.concat(rest, additional);
 }
 
 const DAY_MILLISECONDS = 86_400_000;

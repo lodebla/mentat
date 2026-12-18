@@ -203,7 +203,7 @@ describe('composeReviewPlan at a return after a significant pause (V07)', () => 
     expect(plan.need.find((item) => item.targetId === 'a')).toMatchObject({ proposed: false });
   });
 
-  it('samples one recall per concept on its priority target, puts the prerequisites of the reference node first, then the ordinary global order', () => {
+  it('covers each concept before spending the spare time on other due recalls in queue order', () => {
     const plan = composeReviewPlan({
       now, timeZone: null, budgetSeconds: 600, reservedSeconds: 0,
       reentry: { projectId: 'p', prerequisiteConceptIds: ['basics', 'foundations'] },
@@ -218,15 +218,14 @@ describe('composeReviewPlan at a return after a significant pause (V07)', () => 
         candidate('q', 'b0', { ...equal, conceptId: 'basics' }),
       ],
     });
-    expect(plan.items.map(({ projectId, targetId }) => `${projectId}/${targetId}`)).toEqual(['p/y1', 'p/z1', 'p/a1', 'q/b0', 'p/m1']);
-    // The need stays whole: the second target of a sampled concept is left in the queue, never certified.
-    expect(plan.need.find((entry) => entry.targetId === 'z2')).toMatchObject({ plannable: true, proposed: false });
+    expect(plan.items.map(({ projectId, targetId }) => `${projectId}/${targetId}`)).toEqual(['p/y1', 'p/z1', 'p/a1', 'q/b0', 'p/m1', 'p/z2']);
+    expect(plan.need.find((entry) => entry.targetId === 'z2')).toMatchObject({ plannable: true, proposed: true });
     expect(plan.samplesWithoutItem).toEqual([]);
   });
 
-  it('keeps the priority target of a concept even when it has no ready item: no other target of the concept replaces it, and it is asked for', () => {
+  it('reserves the missing first recall before adding a ready second recall of the same concept', () => {
     const plan = composeReviewPlan({
-      now, timeZone: null, budgetSeconds: 600, reservedSeconds: 0,
+      now, timeZone: null, budgetSeconds: 180, reservedSeconds: 0,
       reentry: { projectId: 'p', prerequisiteConceptIds: ['basics'] },
       candidates: [
         candidate('p', 'z1', { ...late(3, 4), conceptId: 'basics', estimatedDurationSeconds: null }),
@@ -234,7 +233,7 @@ describe('composeReviewPlan at a return after a significant pause (V07)', () => 
         candidate('p', 'm1', { ...equal, conceptId: 'joins' }),
       ],
     });
-    expect(plan.items.map(({ targetId }) => targetId)).toEqual(['m1']);
+    expect(plan.items.map(({ targetId }) => targetId)).toEqual(['m1', 'z2']);
     expect(plan.samplesWithoutItem).toEqual([{ projectId: 'p', targetId: 'z1', targetRevision: '1', conceptId: 'basics', level: 2, recallOnly: true }]);
   });
 
@@ -297,9 +296,9 @@ describe('composeReviewPlan at a return after a significant pause (V07)', () => 
     expect(plan.totalEstimatedSeconds).toBe(90);
   });
 
-  it('without a reference node keeps the ordinary order, still one recall per concept', () => {
+  it('does not spend time reserved for earlier sessions on a second recall', () => {
     const plan = composeReviewPlan({
-      now, timeZone: null, budgetSeconds: 600, reservedSeconds: 0,
+      now, timeZone: null, budgetSeconds: 180, reservedSeconds: 60,
       reentry: { projectId: 'p', prerequisiteConceptIds: [] },
       candidates: [
         candidate('p', 'b', { ...equal, conceptId: 'c1' }),

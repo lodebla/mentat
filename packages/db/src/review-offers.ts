@@ -142,7 +142,7 @@ export async function startQuickReview(
        ORDER BY started_at DESC, id DESC LIMIT 1 FOR UPDATE`, [input.projectId, planDay],
     )).rows[0];
     if (open) return reopenReview(scope, open, open.session_id!, input.dontKnowExerciseId, await startedFields(client, open.id));
-    // V07: on the day of a return the quick session starts where the return's plan does, one recall per concept.
+    // The quick session uses the same first round as the return's plan before repeating a concept.
     const { items: queue } = await readReviewQueue(client, input.accountId, input.now, 'any', true);
     const picked = selectQuickReview(queue);
     if (!queue.some((item) => item.projectId === input.projectId)) return noEligibleReview(scope, 'Per questo progetto non c’è nessun ripasso da fare ora: nessuna prova è stata creata.');

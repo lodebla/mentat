@@ -403,15 +403,14 @@ describe('V12 acceptance: un account disattivato non riceve piani né promemoria
     expect(await preferencesOf(suspended)).toEqual(preferencesBefore);
     expect(await getJson<unknown>('/api/account/return-plan', suspended.jar)).toEqual(returnPlanBefore);
 
-    // The next plan reads the real time gone from the original due dates: a return, both targets due, no memory moved. A return's plan
-    // proposes one recall per concept (V07): one of the two due targets of «joins», the other left to the distribution after the sample.
+    // Both overdue recalls of «joins» fit after the pause. Planning moves neither date.
     const plan = await getJson<ReviewPlan>('/api/review-plan', suspended.jar);
     expect(plan.planDay).toBe(planDayOf(33));
     expect(plan.budgetSeconds).toBe(budgetBefore);
     expect(plan.reentry).not.toBeNull();
     const proposed = plan.projects.find(({ projectId }) => projectId === suspended.projectId)?.items ?? [];
-    expect(proposed.map(({ reason }) => reason)).toEqual(['due']);
-    expect(TARGET_IDS).toContain(proposed[0]!.targetId);
+    expect(proposed.map(({ reason }) => reason)).toEqual(['due', 'due']);
+    expect(proposed.map(({ targetId }) => targetId).sort()).toEqual(TARGET_IDS);
     for (const entry of await memoryAt(suspended)) {
       const before = memoryBefore.find(({ targetId }) => targetId === entry.targetId)!;
       expect(entry.memory.dueAt).toBe(before.memory.dueAt);

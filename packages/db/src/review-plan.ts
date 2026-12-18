@@ -237,7 +237,7 @@ export async function accountPlanDay(client: Queryable, accountId: string, now: 
  *
  * V07: the first plan computed after a significant pause records the return (one per last effective study activity, so a refresh, a
  * retry, two tabs or a restart never record a second one) and always a version of its own, linked to it. The plans of that day are
- * composed as the return's: one recall per concept, the prerequisites of the reference node first.
+ * composed as the return's: one recall per concept first, then other due recalls within the same budget.
  */
 export async function ensureReviewPlanInTransaction(
   client: PoolClient,

@@ -366,9 +366,9 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
 
     await travel(10);
     const first = await reviewPlan();
-    // One recall per concept on its priority target: z2 never stands in for z1, which waits for its item.
+    // z1 keeps its place while it waits for an item. z2 fits after the first round.
     expect(first.reentry).toMatchObject({ referenceProjectId: projectId, referenceNodeId: 'joins' });
-    expect(planTargets(first, projectId)).toEqual(['j1']);
+    expect(planTargets(first, projectId)).toEqual(['j1', 'z2']);
     await expect.poll(async () => (await preparationsOf(projectId, 'z1')).slice(before.z1).map(({ status, priority }) => [status, priority]), { timeout: 120_000 })
       .toEqual([['admitted', 'interactive']]);
     await expect.poll(async () => (await preparationsOf(projectId, 's1')).slice(before.s1).map(({ status }) => status), { timeout: 120_000 }).toEqual(['hold']);
@@ -377,7 +377,7 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
     const second = await reviewPlan();
     expect(second.version).toBeGreaterThan(first.version);
     expect(second.reentry?.eventId).toBe(first.reentry!.eventId);
-    expect(planTargets(second, projectId)).toEqual(['z1', 'j1']);
+    expect(planTargets(second, projectId)).toEqual(['z1', 'j1', 'z2']);
     expect(second.reentry?.orderReason).toBe('Partendo da ciò che serve per Join.');
     await reviewPlan();
     await travel(0);

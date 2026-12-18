@@ -305,6 +305,7 @@ describe('V09 acceptance: dopo il campione le review residue si distribuiscono n
       concepts: [{ id: 'basics', title: 'Basi', prerequisiteIds: [] }, { id: 'orders', title: 'Ordini', prerequisiteIds: [] }],
       targets: [{ id: 'a1', conceptId: 'basics' }, { id: 'a2', conceptId: 'basics' }, { id: 'r1', conceptId: 'orders' }, { id: 'r2', conceptId: 'orders' }],
     });
+    await client.setReviewDuration({ commandId: newCommandId(), minutes: 2 });
     for (const { id } of roadmap.targets) await passTarget(projectId, id);
     await travel(10);
     const plan = await reviewPlan();
@@ -329,6 +330,7 @@ describe('V09 acceptance: dopo il campione le review residue si distribuiscono n
       concepts: [{ id: 'basics', title: 'Basi', prerequisiteIds: [] }, { id: 'orders', title: 'Ordini', prerequisiteIds: [] }],
       targets: [{ id: 'a1', conceptId: 'basics' }, { id: 'a2', conceptId: 'basics' }, { id: 'r1', conceptId: 'orders' }],
     });
+    await client.setReviewDuration({ commandId: newCommandId(), minutes: 2 });
     for (const { id } of roadmap.targets) await passTarget(projectId, id);
     await travel(10);
     const plan = await reviewPlan();
@@ -447,7 +449,7 @@ describe('V09 acceptance: dopo il campione le review residue si distribuiscono n
   it('fail e partial danno Again solo al target, il concetto resta prioritario senza ripetere la prova; un guasto del Reviewer si recupera sulla stessa somministrazione; un arresto prima del fatto di distribuzione è completato dalla lettura seguente', async () => {
     await start();
     const projectId = await approvedProject('Esiti campionati', ROADMAP_OUTCOMES);
-    await client.setReviewDuration({ commandId: newCommandId(), minutes: 10 });
+    await client.setReviewDuration({ commandId: newCommandId(), minutes: 3 });
     for (const { id } of ROADMAP_OUTCOMES.targets) await passTarget(projectId, id);
 
     await travel(10);
@@ -503,6 +505,8 @@ describe('V09 acceptance: dopo il campione le review residue si distribuiscono n
     expect((await historyOf(projectId)).filter(({ type, data }) => type === 'exercise_evaluation_completed' && JSON.stringify(data).includes(broken.exerciseId))).toEqual([]);
 
     // Next session: the failed and partial concepts come first; the pending r1 is not proposed again.
+    // Leave room for every due item, so absence tests the exclusion rather than the budget cut.
+    await client.setReviewDuration({ commandId: newCommandId(), minutes: 10 });
     await travel(1);
     const next = await reviewPlan();
     const nextItems = next.projects.find((project) => project.projectId === projectId)?.items ?? [];

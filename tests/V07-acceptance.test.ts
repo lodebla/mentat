@@ -292,7 +292,7 @@ describe('V07 acceptance: un solo piano di rientro campionato, senza toccare la 
     }
   });
 
-  it('crea un solo rientro con prerequisiti prima, un richiamo per concetto e scadenze intatte; senza studio precedente nessun rientro', async () => {
+  it('crea un solo rientro con prerequisiti prima, poi gli altri richiami nel budget e scadenze intatte; senza studio precedente nessun rientro', async () => {
     await start();
     const projectId = await approvedProject('Join SQL', ROADMAP_ONE, ['a2']);
 
@@ -327,10 +327,8 @@ describe('V07 acceptance: un solo piano di rientro campionato, senza toccare la 
     expect(reentry).toMatchObject({ referenceProjectId: projectId, referenceNodeId: 'joins', orderReason: expect.stringContaining('Join') });
     expect(reentry.orderReason).not.toMatch(/rientr|assenz|giorn|pers[ei]/i);
 
-    // Prerequisiti diretti e indiretti di join, poi l'ordine ordinario; un solo target per concetto; a2 impegnato escluso.
-    expect(planTargets(plan, projectId)).toEqual(['y1', 'z1', 'a1', 'm1']);
-    const concepts = plan.projects.flatMap((project) => project.items.map(({ conceptId }) => conceptId));
-    expect(new Set(concepts).size).toBe(concepts.length);
+    // z2 follows the first pass through every concept. a2 is still being evaluated.
+    expect(planTargets(plan, projectId)).toEqual(['y1', 'z1', 'a1', 'm1', 'z2']);
     expect(plan.totalEstimatedSeconds).toBeLessThanOrEqual(plan.budgetSeconds);
 
     // Refresh, riapertura e riavvio non creano un secondo rientro né un'altra versione, ancora prima di nuovo studio.

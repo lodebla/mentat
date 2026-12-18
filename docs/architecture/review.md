@@ -10,6 +10,8 @@ Ogni learner ha un piano del giorno, unico per tutti i progetti (`review_plans`,
 - Il calcolo è puro (`composeReviewPlan` in `packages/engine/src/review-plan.ts`).
   L'ordine è quello di Fondamenta: prima le riconferme, poi il ritardo relativo decrescente, poi `targetId`.
   Le proposte sono raggruppate per progetto e restano entro `budget − già prenotato`.
+  Il piano mostra solo esercizi pronti da svolgere.
+  Una preparazione conclusa dopo la lettura può rendere disponibile un altro ripasso al calcolo successivo.
 - **Giorno del piano (TZ).**
   È il giorno di calendario nel fuso dell'account (`accounts.time_zone`, nome IANA; UTC finché è vuoto), unica fonte per piano e promemoria.
   Tutti i lettori e scrittori del giorno (piano, coda lampo e «Ripassa ancora», chiusura della sessione, migrazione della policy, avvio della review, distribuzione del rientro, «review prevista oggi» del Tutor, giorno «oggi» della lettura dei progressi) passano da `accountPlanDay` → `reviewPlanDay` (engine).
@@ -202,7 +204,8 @@ Senza studio precedente non c’è rientro.
 Dopo il commit, sotto il lock del progetto, `publishReviewPlanFacts` pubblica `review_reentry_recorded` nel progetto dell’attività (mai su un progetto archiviato) e poi i fatti di versione (`reentryEventId` sulla versione del rientro; i fatti precedenti restano validi senza il campo).
 
 **Composizione.**
-Nel giorno del rientro il piano sceglie al massimo un richiamo scaduto per concetto, prima sui prerequisiti del nodo dell’ultima attività e poi nell’ordine della coda ordinaria, sempre nel budget unico.
+Nel giorno del rientro il piano propone prima un richiamo scaduto per nodo, dando precedenza ai prerequisiti del nodo dell’ultima attività.
+Se resta tempo, aggiunge gli altri richiami scaduti in ordine di coda, senza superare il tempo disponibile per la giornata.
 Una prova di applicazione per riconfermare un obiettivo non sostituisce il richiamo e resta in coda.
 Se manca il richiamo, il piano riserva il posto e chiede una sola preparazione di livello 2, senza suggerimenti e idonea a FSRS (`review_reentry_preparations`).
 Se per lo stesso obiettivo, revisione e livello è già in preparazione un esercizio ordinario, il piano ne attende l’esito senza cambiarne il destinatario.
