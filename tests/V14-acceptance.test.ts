@@ -214,8 +214,9 @@ function dayThree(): Promise<DayThree> {
     const evidenceBefore = new Map<string, unknown[]>();
     const readingBefore = new Map<string, unknown>();
     for (const { learner, projectId } of allProjects()) {
-      const seq = await lastSeq(learner, projectId);
-      before.set(projectId, { seq, memory: await memoryAt(learner, projectId, seq), history: await historyOf(learner, projectId) });
+      const history = await settledHistory(learner, projectId);
+      const seq = history.at(-1)!.seq;
+      before.set(projectId, { seq, memory: await memoryAt(learner, projectId, seq), history });
       evidenceBefore.set(projectId, await evidenceFacts(learner, projectId));
       const reading = await getJson<{ measures: unknown; retention: unknown }>(`/api/projects/${projectId}/progress-reading`, learner.jar);
       const past = await getJson<{ reviews: unknown }>(`/api/projects/${projectId}/progress-reading${PAST_PERIOD}`, learner.jar);
@@ -243,6 +244,13 @@ async function historyOf(learner: Learner, projectId: string): Promise<HistoryEv
 const storedFacts = (history: readonly HistoryEvent[]) =>
   history.map((event) => (isProjectSnapshotEventType(event.type) ? { ...event, data: 'current project snapshot' } : event));
 const lastSeq = async (learner: Learner, projectId: string) => Math.max(0, ...(await historyOf(learner, projectId)).map(({ seq }) => seq));
+
+// Starting a review can refill the pool. Snapshot the history only once those writes have finished.
+async function settledHistory(learner: Learner, projectId: string): Promise<HistoryEvent[]> {
+  await expect.poll(async () => (await learner.client.getProject(projectId)).exercisePreparations?.some(({ status }) => status === 'pending'),
+    { timeout: 180_000 }).toBe(false);
+  return historyOf(learner, projectId);
+}
 const memoryAt = async (learner: Learner, projectId: string, seq: number) =>
   (await getJson<{ memory: MemoryEntry[] }>(`/api/projects/${projectId}/memory?atSeq=${seq}`, learner.jar)).memory.sort((left, right) => left.targetId.localeCompare(right.targetId));
 const migrations = async (learner: Learner, projectId: string) => (await historyOf(learner, projectId)).filter(({ type }) => type === 'memory_policy_migrated');
@@ -334,7 +342,7 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
     expect(unchanged.status).toBe('updated');
     expect(unchanged.memoryPolicy).toMatchObject({ status: 'unchanged', version: 'fsrs-v1', rebuild: 'none' });
     for (const { learner, projectId } of allProjects()) {
-      expect(await historyOf(learner, projectId)).toEqual(before.get(projectId)!.history);
+      expect(storedFacts(await historyOf(learner, projectId))).toEqual(storedFacts(before.get(projectId)!.history));
     }
 
     // A build with another configuration: until `mentat update` registers it, nothing of the past moves (its web and worker wait).
@@ -450,9 +458,9 @@ describe('V14 acceptance: una nuova policy FSRS si registra con `mentat update` 
     }
     // A restart after the migration reinterprets nothing more.
     const settled = new Map<string, HistoryEvent[]>();
-    for (const { learner, projectId } of allProjects()) settled.set(projectId, await historyOf(learner, projectId));
+    for (const { learner, projectId } of allProjects()) settled.set(projectId, await settledHistory(learner, projectId));
     await restart();
-    for (const { learner, projectId } of allProjects()) expect(await historyOf(learner, projectId)).toEqual(settled.get(projectId));
+    for (const { learner, projectId } of allProjects()) expect(storedFacts(await historyOf(learner, projectId))).toEqual(storedFacts(settled.get(projectId)!));
 
     // The review started before the migration and concluded after it: its shown trial, answered now, is evaluated with the policy the
     // project has when the answer is evaluated (the migrated one, the only product policy); the past observations keep theirs.

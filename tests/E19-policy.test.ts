@@ -11,7 +11,7 @@ import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
 interface ItemInfo { level: 1 | 2; band: string; recall: boolean; targetId: string }
-interface PreparationRequest { itemId: string; targetId: string; level: 1 | 2; difficultyBand?: string; draft?: object }
+interface PreparationRequest { itemId: string; targetId: string; level: 1 | 2; difficultyBand?: string; memoryMeasurement?: 'recall'; draft?: object }
 
 const performanceId = crypto.randomUUID();
 const DAY = 24 * 60 * 60 * 1000;
@@ -49,7 +49,7 @@ const explain = { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare
 
 function itemFor(request: PreparationRequest): object {
   const band = request.difficultyBand ?? 'intermediate';
-  const recall = request.level === 2 && recallCounter++ % 2 === 0;
+  const recall = request.level === 2 && (request.memoryMeasurement === 'recall' || recallCounter++ % 2 === 0);
   made.set(request.itemId, { level: request.level, band, recall, targetId: request.targetId });
   const common = { itemId: request.itemId, knowledgeTarget: request.targetId, targetRevision: '1', difficultyBand: band, estimatedDurationSeconds: 45, version: 1, status: 'draft', level: request.level };
   if (request.level === 1) {
@@ -494,6 +494,9 @@ describe('E19 policy over the real signals of the trial', () => {
     await enableTesterView();
 
     // With no item left that measures recall, the review is declared not measured, and an ordinary item is administered.
+    // The last answer can still be filling a slot after restart. Retiring before it settles leaves a fresh recall behind.
+    await eventually(() => client.getProject(id), (snapshot) => !snapshot.exercisePreparations?.some((entry) =>
+      entry.targetId === 't1' && entry.level === 2 && entry.status === 'pending'), 'The post-answer preparation did not settle.');
     const recallItems = (await database.pool.query<{ item_id: string; level: number }>("SELECT item_id, level FROM exercise_preparations WHERE project_id=$1 AND status='admitted' AND target_id='t1' AND level=2 AND item_id IS NOT NULL", [id])).rows.filter((row) => made.get(row.item_id)?.recall);
     for (const row of recallItems) {
       await database.pool.query(
