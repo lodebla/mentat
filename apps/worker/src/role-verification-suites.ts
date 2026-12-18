@@ -22,6 +22,7 @@ import {
   listReferenceSetInputs,
   finishModelVerificationWithConfigurationError,
   recordReferenceResult,
+  recordProviderAttemptPartialText,
   recordProviderAttemptReceived,
   recordProviderAttemptRequestCapabilities,
   recordProviderRejectionAndRequeue,
@@ -89,9 +90,9 @@ import {
 import { tutorScenarioTools } from './tutor-scenario-tools';
 
 /*
- * The scenario suites of the Tutor, the Reviewer and the solver (T23). Every provider request is a recorded attempt of the
- * verification, linked to its run. A request the provider refuses or breaks makes its run unevaluable and a new run repeats the
- * scenario; a configuration or quota problem stops the suite; a busy provider requeues it like the technical check.
+ * The scenario suites of every role (T23, T24). Every provider request is a recorded attempt of the verification, linked to its run.
+ * A request the provider refuses or breaks makes its run unevaluable and a new run repeats the scenario; a configuration or quota
+ * problem stops the suite; a busy provider requeues it.
  */
 
 type RunResult =
@@ -229,6 +230,54 @@ async function failedRequest(context: RunContext, failure: ProviderFailure): Pro
   return { kind: 'unevaluable', failure: failure.message };
 }
 
+interface PartialText {
+  update(text: string): void;
+  /** Saves the last text and stops saving; throws the error of a save that failed. */
+  stop(): Promise<void>;
+}
+
+const NO_PARTIAL_TEXT: PartialText = { update: () => undefined, stop: async () => undefined };
+
+/**
+ * The text a request streams, saved on its attempt about once a second (F13): the project stream shows it while the attempt is sent,
+ * withdraws it once refused, and an interruption keeps the last saved text. A reference case quotes a learner's answer: none is kept.
+ */
+function partialText(context: RunContext, attemptId: string): PartialText {
+  if (context.learnerMaterial) return NO_PARTIAL_TEXT;
+  const { pool } = context.input.database;
+  let text = '';
+  let savedText = '';
+  let saving = Promise.resolve();
+  let failure: unknown;
+  let stopped = false;
+  const save = () => {
+    saving = saving.then(async () => {
+      const current = text;
+      if (current === savedText) return;
+      await recordProviderAttemptPartialText(pool, { providerAttemptId: attemptId, text: current, savedAt: context.input.now() });
+      savedText = current;
+    }).catch((error: unknown) => {
+      failure ??= error;
+    });
+    return saving;
+  };
+  const timer = setInterval(() => void save(), 1_000);
+  return {
+    update: (next) => {
+      text = next;
+    },
+    stop: async () => {
+      if (stopped) await saving;
+      else {
+        stopped = true;
+        clearInterval(timer);
+        await save();
+      }
+      if (failure) throw failure;
+    },
+  };
+}
+
 async function startAttempt(context: RunContext): Promise<string> {
   const attemptId = randomUUID();
   await createProviderAttempt(context.input.database.pool, {
@@ -254,6 +303,8 @@ type Invocation = { readonly kind: 'received'; readonly message: unknown } | { r
  */
 async function invokeOnce(context: RunContext, tool: Tool, systemPrompt: string, userMessage: string): Promise<Invocation> {
   const attemptId = await startAttempt(context);
+  const streamed = partialText(context, attemptId);
+  let text = '';
   let capabilities: ProviderRequestCapabilities | null = null;
   let httpRequests = 0;
   try {
@@ -274,7 +325,13 @@ async function invokeOnce(context: RunContext, tool: Tool, systemPrompt: string,
         await recordProviderAttemptRequestCapabilities(context.input.database.pool, attemptId, capabilities);
         return requestPayload;
       },
+      onEvent: (event) => {
+        if (event.type !== 'text_delta') return;
+        text += event.delta;
+        streamed.update(text);
+      },
     });
+    await streamed.stop();
     const eliminatory = invocationEliminatoryFailure({
       role: context.role, capabilities, firstTokenMs: result.firstTokenMs, httpRequests, message: result.message, tools: [tool],
     });
@@ -285,6 +342,7 @@ async function invokeOnce(context: RunContext, tool: Tool, systemPrompt: string,
     if (eliminatory) return { kind: 'ended', result: { kind: 'evaluated', passed: false, eliminatory, failure: null } };
     return { kind: 'received', message: result.message };
   } catch (error) {
+    await streamed.stop();
     const invocationError = error instanceof PiAiInvocationError ? error : undefined;
     return { kind: 'ended', result: await failedRequest(context, {
       attemptId,
@@ -357,6 +415,7 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
   const { registry, offered, internalTools, readNode, openNode } = tutorScenarioTools(scenario, (name, args) => reads.push({ name, args }));
 
   let attemptId = '';
+  let streamed = NO_PARTIAL_TEXT;
   let started = 0;
   let firstTokenMs: number | undefined;
   let capabilities: ProviderRequestCapabilities | null = null;
@@ -394,6 +453,7 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
       ...(context.input.fetch ? { fetch: context.input.fetch as typeof fetch } : {}),
       onInvocationStart: async () => {
         attemptId = await startAttempt(context);
+        streamed = partialText(context, attemptId);
         started = performance.now();
         firstTokenMs = undefined;
         capabilities = null;
@@ -401,7 +461,11 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
       onFirstToken: async () => {
         firstTokenMs = performance.now() - started;
       },
+      onProvisional: async (text) => {
+        streamed.update(text);
+      },
       onMessage: async (message, usage, reportedUsd, _accepted, status, retryAfterMs, rejectionReason, transportErrorCode) => {
+        await streamed.stop();
         if (capabilities) await recordProviderAttemptRequestCapabilities(pool, attemptId, capabilities);
         const durationMs = performance.now() - started;
         if (message.stopReason === 'error' || message.stopReason === 'aborted') {
@@ -428,6 +492,8 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
   } catch (error) {
     // The turn ends without an action when the provider fails or the Tutor exhausts its correction budget; anything else is a bug.
     if (!(error instanceof TutorProviderError) && !(error instanceof Error && error.message === 'Il Tutor non è riuscito a rispondere.')) throw error;
+  } finally {
+    await streamed.stop();
   }
   if (providerFailure) return providerFailure;
   if (eliminatory) return { kind: 'evaluated', passed: false, eliminatory, failure: null };

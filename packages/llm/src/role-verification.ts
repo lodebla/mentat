@@ -54,20 +54,10 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
-/**
- * The reason an unsuitable role is blocked, from the outcome stored with its classification. Outcomes stored before T23 (the single
- * technical check: `{ result, streaming, strictTools, … }`) carry no reason: it is derived from the check that failed.
- */
+/** The reason an unsuitable role is blocked, stored with its classification. */
 export function roleBlockedReason(role: ProviderRole, outcome: unknown): string {
-  const stored = record(outcome);
-  if (typeof stored?.blockedReason === 'string' && stored.blockedReason) return stored.blockedReason;
-  const failed = (key: string) => stored?.[key] === 'failed';
-  const requirement: EliminatoryRequirement = failed('streaming') ? 'streaming'
-    : failed('strictTools') ? 'strict_tools'
-      : failed('parallelToolCallsDisabled') ? 'parallel_tool_calls'
-        : failed('textUtf8') ? 'utf8_text'
-          : 'technical_check';
-  return unsuitableReason(role, requirement);
+  const reason = record(outcome)?.blockedReason;
+  return typeof reason === 'string' && reason ? reason : unsuitableReason(role, 'technical_check');
 }
 
 export interface ConfigurationVerificationView {
@@ -77,7 +67,7 @@ export interface ConfigurationVerificationView {
   readonly failedScenarios: string[];
 }
 
-/** What the administrator sees of a role's active configuration; readable on outcomes stored before T23. */
+/** What the administrator sees of a role's active configuration. */
 export function configurationVerificationView(role: ProviderRole, verificationStatus: string, outcome: unknown): ConfigurationVerificationView {
   const stored = record(outcome);
   const failedScenarios = Array.isArray(stored?.failedScenarios) ? stored.failedScenarios.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0) : [];

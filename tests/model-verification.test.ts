@@ -2,7 +2,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { createDatabase } from '../packages/db/src/index';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ModelConfigurationRequest, ModelVerificationReceipt, ModelVerificationRequest } from '../packages/contract/src/index';
+import type { ModelConfigurationRequest } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -19,6 +19,8 @@ let controlledResponseGate: Promise<void> = Promise.resolve();
 let markControlledResponseStarted: () => void = () => undefined;
 let releaseControlledResponse: () => void = () => undefined;
 let holdAllProviderResponses = false;
+/** Every request streams its text and then breaks: each run of the suite is unevaluable. */
+let interruptEveryResponse = false;
 
 function holdNextProviderResponse(): void {
   controlledResponseStarted = new Promise((resolve) => { markControlledResponseStarted = resolve; });
@@ -93,7 +95,7 @@ async function startControlledProvider(): Promise<void> {
       const payload = JSON.parse(body) as Record<string, unknown>;
       providerRequests.push(payload);
       providerAuthorizations.push(request.headers.authorization ?? '');
-      const responseMode = nextProviderResponse;
+      const responseMode = interruptEveryResponse ? 'interrupted' : nextProviderResponse;
       nextProviderResponse = 'success';
       if (responseMode === 'busy') {
         response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '45' });
@@ -120,6 +122,7 @@ async function startControlledProvider(): Promise<void> {
         if (responseMode === 'usage_interrupted') response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [], usage: { prompt_tokens: 12, completion_tokens: 3, cost_usd: 0.123 } })}\n\n`);
         markControlledResponseStarted();
         await controlledResponseGate;
+        if (interruptEveryResponse) await textSavedOnSendingAttempt();
         if (responseMode === 'usage_interrupted') response.end('data: {"error":{"message":"stream failed","type":"server_error"}}\n\n');
         else response.destroy();
         return;
@@ -168,40 +171,23 @@ async function getSnapshot(verificationId: string): Promise<Record<string, unkno
   return await apiClient().getModelVerification(verificationId) as unknown as Record<string, unknown>;
 }
 
-/**
- * T24: a generator or continuity verification that began as the single technical check before T24 and is resumed after the update.
- * A busy provider requeues the verification; its scenario run is then taken away, leaving the pre-T24 form (an attempt, no run).
- * The caller resumes it with `resumeNow`, and the worker finishes it as the technical check it began.
- */
-async function startedBeforeT24(request: ModelVerificationRequest): Promise<ModelVerificationReceipt> {
-  nextProviderResponse = 'busy';
-  const receipt = await apiClient().verifyModel(request);
-  await eventually(() => getSnapshot(receipt.verificationId), (value) => value.status === 'queued' && (value.attempts as unknown[]).length === 1, 'The pre-T24 verification was not requeued.');
-  const database = createDatabase(environment.databaseUrl);
-  try {
-    await database.pool.query('UPDATE provider_attempts SET verification_run_id = NULL WHERE verification_id = $1', [receipt.verificationId]);
-    await database.pool.query('DELETE FROM model_verification_runs WHERE verification_id = $1', [receipt.verificationId]);
-  } finally {
-    await database.pool.end();
-  }
-  return receipt;
-}
-
-async function resumeNow(verificationId: string): Promise<void> {
-  const database = createDatabase(environment.databaseUrl);
-  try {
-    await database.pool.query('UPDATE model_verifications SET available_at = $2, queued_at = NULL WHERE id = $1', [verificationId, environment.clock.now()]);
-  } finally {
-    await database.pool.end();
-  }
-}
-
 /** T24: a suite keeps calling the provider after the held request; wait until no verification is queued or running. */
 async function verificationsSettled(): Promise<void> {
   const database = createDatabase(environment.databaseUrl);
   try {
     await eventually(async () => (await database.pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM model_verifications WHERE status IN ('queued', 'running')`)).rows[0]!.n,
       (count) => count === 0, 'The verifications did not settle.');
+  } finally {
+    await database.pool.end();
+  }
+}
+
+/** The worker saves the streamed text about once a second: the request in flight breaks only once its text is saved. */
+async function textSavedOnSendingAttempt(): Promise<void> {
+  const database = createDatabase(environment.databaseUrl);
+  try {
+    await eventually(async () => (await database.pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM provider_attempts WHERE status = 'sending' AND partial_text IS NOT NULL`)).rows[0]!.n,
+      (count) => count > 0, 'The streamed text was not saved.');
   } finally {
     await database.pool.end();
   }
@@ -481,7 +467,7 @@ describe('tracked provider model verification', () => {
     expect((recovered.attempts as Array<Record<string, unknown>>).map((attempt) => attempt.class)).toEqual(['failed', 'received', 'received', 'received']);
     expect(providerRequests).toHaveLength(before + 6);
   }, 120_000);
-  it('streams saved provider text, survives stream reconnection, and recovers interruption via API', async () => {
+  it('streams the saved text of a suite request, survives stream reconnection, and keeps it when the suite fails', async () => {
     const project = await createReadyProject();
     const configuration = await configureLocalModel('exercise_generator');
     const unknownProject = await fetch(`${baseUrl}/api/models/verify`, {
@@ -496,17 +482,18 @@ describe('tracked provider model verification', () => {
     });
     expect(unknownProject.status).toBe(404);
 
+    // Every request of the provider breaks from here on: the suites of the earlier tests must be over.
+    await verificationsSettled();
+    providerRequests = [];
     const firstStream = await openProjectStream(project.projectId, project.afterSeq);
-    // T24: the provisional text belongs to the technical check, still run only by a verification started before T24.
-    const receipt = await startedBeforeT24({
+    holdNextProviderResponse();
+    interruptEveryResponse = true;
+    const receipt = await apiClient().verifyModel({
       role: 'exercise_generator',
       modelConfigId: configuration.modelConfigId,
       approved: true,
       projectId: project.projectId,
     });
-    holdNextProviderResponse();
-    nextProviderResponse = 'interrupted';
-    await resumeNow(receipt.verificationId);
     let recoveredStream: ProjectProvisionalReader | undefined;
     try {
       await controlledResponseStarted;
@@ -532,6 +519,7 @@ describe('tracked provider model verification', () => {
       });
       expect(recoveredStream.lastFrame).not.toMatch(/^id:/m);
 
+      // Every run breaks after its text: three unevaluable runs end the suite without a classification.
       releaseControlledResponse();
       const interrupted = await recoveredStream.next('work_interrupted');
       expect(interrupted).toMatchObject({
@@ -540,35 +528,37 @@ describe('tracked provider model verification', () => {
       });
       const finalSnapshot = await eventually(
         () => getSnapshot(receipt.verificationId),
-        (value) => value.status === 'failed' || value.status === 'uncertain',
-        'The interrupted verification did not reach a durable failed/uncertain state.',
+        (value) => value.status === 'failed',
+        'The interrupted suite did not end as failed.',
       );
-      expect(finalSnapshot.interruptedResponse).toMatchObject({
-        workId: receipt.workId,
-        text: 'Interruption saved in the provider attempt.',
+      expect(finalSnapshot).toMatchObject({
+        classification: null,
+        scenarios: [{ scenarioId: 'target_pool', passedRuns: 0, failedRuns: 0, unevaluableRuns: 3 }],
+        interruptedResponse: { workId: receipt.workId, text: 'Interruption saved in the provider attempt.' },
       });
+      expect(finalSnapshot.attempts).toHaveLength(3);
+      expect(providerRequests).toHaveLength(3);
       expect((await apiClient().getProject(project.projectId)).asOfSeq).toBe(project.afterSeq);
     } finally {
+      interruptEveryResponse = false;
       releaseControlledResponse();
       await firstStream.cancel();
       await recoveredStream?.cancel();
     }
   }, 120_000);
 
-  it('withdraws rejected provider text before accepting a corrected verification', async () => {
+  it('withdraws the text of a refused suite response and never confirms it', async () => {
     const project = await createReadyProject();
-    // T24: the retraction belongs to the technical check, still run only by a verification started before T24.
-    const artifactGenerator = await configureLocalModel('artifact_generator');
+    const configuration = await configureLocalModel('roadmap_generator');
     const stream = await openProjectStream(project.projectId, project.afterSeq);
-    const receipt = await startedBeforeT24({
-      role: 'artifact_generator',
-      modelConfigId: artifactGenerator.modelConfigId,
+    holdNextProviderResponse();
+    nextProviderResponse = 'invalid_tool_text';
+    const receipt = await apiClient().verifyModel({
+      role: 'roadmap_generator',
+      modelConfigId: configuration.modelConfigId,
       approved: true,
       projectId: project.projectId,
     });
-    holdNextProviderResponse();
-    nextProviderResponse = 'invalid_tool_text';
-    await resumeNow(receipt.verificationId);
     try {
       await controlledResponseStarted;
       const delta = await stream.next('work_delta');
@@ -580,39 +570,39 @@ describe('tracked provider model verification', () => {
       releaseControlledResponse();
       const retracted = await stream.next('work_retracted');
       expect(retracted).toMatchObject({ workId: receipt.workId, position: 0, text: '' });
+      // Tool arguments outside the schema miss strict tools, an eliminatory requirement: the role is unsuitable.
       const snapshot = await eventually(
         () => getSnapshot(receipt.verificationId),
-        (value) => value.status === 'passed',
-        'The corrected verification did not finish.',
+        (value) => value.status === 'unsuitable',
+        'The suite with a refused response did not conclude.',
       );
-      const attempts = snapshot.attempts as Array<Record<string, unknown>>;
-      expect(attempts[0]).toMatchObject({ class: 'rejected', unavailability: 'provider_busy' });
-      expect(attempts.slice(1).map((attempt) => [attempt.class, attempt.validation])).toEqual([
+      expect((snapshot.attempts as Array<Record<string, unknown>>).map((attempt) => [attempt.class, attempt.validation])).toEqual([
         ['failed', 'refused'],
         ['received', 'accepted'],
+        ['received', 'accepted'],
       ]);
+      expect(snapshot).toMatchObject({ classification: 'unsuitable', interruptedResponse: null });
       expect((await apiClient().getProject(project.projectId)).asOfSeq).toBe(project.afterSeq);
     } finally {
       releaseControlledResponse();
       await stream.cancel();
     }
   }, 120_000);
-  it('recovers an interrupted provider invocation as uncertain without evidence or automatic reissue', async () => {
+
+  it('recovers a request interrupted by a worker crash as uncertain, withdraws its text and repeats the run', async () => {
     providerRequests = [];
     const project = await createReadyProject();
     const configuration = await configureLocalModel('continuity_summary');
     const stream = await openProjectStream(project.projectId, project.afterSeq);
     let persistedStream: ProjectProvisionalReader | undefined;
-    // T24: an interrupted technical check, still run only by a verification started before T24.
-    const receipt = await startedBeforeT24({
+    holdNextProviderResponse();
+    nextProviderResponse = 'interrupted';
+    const receipt = await apiClient().verifyModel({
       role: 'continuity_summary',
       modelConfigId: configuration.modelConfigId,
       approved: true,
       projectId: project.projectId,
     });
-    holdNextProviderResponse();
-    nextProviderResponse = 'interrupted';
-    await resumeNow(receipt.verificationId);
     try {
       await controlledResponseStarted;
       await expect(stream.next('work_delta')).resolves.toMatchObject({
@@ -627,29 +617,30 @@ describe('tracked provider model verification', () => {
       await environment.killWorkers();
       releaseControlledResponse();
       await stream.cancel();
-      await persistedStream.cancel();
       await environment.startWorker();
 
+      // The request in flight is never resumed: its run is unevaluable and a new run repeats the scenario, whose text replaces it.
+      await expect(persistedStream.next('work_retracted')).resolves.toMatchObject({ workId: receipt.workId, position: 0, text: '' });
       const recovered = await eventually(
         () => getSnapshot(receipt.verificationId),
-        (value) => value.status === 'uncertain',
-        'The incomplete provider invocation was not recovered as uncertain.',
+        (value) => value.status === 'passed',
+        'The suite did not go on after the interrupted request.',
       );
       expect(recovered).toMatchObject({
-        status: 'uncertain',
-        outcome: null,
-        interruptedResponse: {
-          workId: receipt.workId,
-          text: 'Interruption saved in the provider attempt.',
-        },
+        classification: 'suitable',
+        scenarios: [{ scenarioId: 'continuity_streaming', passedRuns: 3, unevaluableRuns: 1 }],
+        interruptedResponse: null,
       });
       expect(recovered.attempts).toMatchObject([
-        { attemptNumber: 1, class: 'rejected' },
-        { attemptNumber: 2, status: 'uncertain', class: 'uncertain' },
+        { attemptNumber: 1, status: 'uncertain', class: 'uncertain', cost: { usd: null, provenance: 'unknown' } },
+        { attemptNumber: 2, class: 'received' },
+        { attemptNumber: 3, class: 'received' },
+        { attemptNumber: 4, class: 'received' },
       ]);
-      expect(providerRequests).toHaveLength(2);
+      expect(providerRequests).toHaveLength(4);
       const cliSnapshot = JSON.parse(await environment.runCli(['models', 'status', '--id', receipt.verificationId])) as Record<string, unknown>;
-      expect(cliSnapshot).toMatchObject({ status: 'uncertain' });
+      expect(cliSnapshot).toMatchObject({ status: 'passed' });
+      expect((await apiClient().getProject(project.projectId)).asOfSeq).toBe(project.afterSeq);
     } finally {
       releaseControlledResponse();
       await stream.cancel();

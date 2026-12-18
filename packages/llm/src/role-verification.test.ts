@@ -203,12 +203,10 @@ describe('role verification suites', () => {
     expect(failure.evaluate({ ...feedback, cannotDetermine: true, missingInformation: ['Il diagramma non è disponibile'] })).toBeNull();
   });
 
-  it('reads role outcomes stored before T23', () => {
-    // The single technical check stored `{ result, streaming, strictTools, … }` and no reason.
-    const legacy = { result: 'unsuitable', streaming: 'passed', strictTools: 'failed', parallelToolCallsDisabled: 'passed', textUtf8: 'passed' };
-    expect(roleBlockedReason('reviewer', legacy)).toMatch(/Reviewer non è adatto: non rispetta gli strumenti/);
-    expect(configurationVerificationView('reviewer', 'unsuitable', legacy)).toMatchObject({ reverificationRequired: false, blockedReason: expect.stringMatching(/non è adatto/), failedScenarios: [] });
-    expect(configurationVerificationView('tutor', 'verified', { result: 'passed' })).toEqual({ reverificationRequired: false, warning: null, blockedReason: null, failedScenarios: [] });
+  it('reads the classification stored by a role suite', () => {
+    const unsuitable = { classification: 'unsuitable', failedScenarios: ['file_read'], blockedReason: 'Il modello del Reviewer non è adatto: non garantisce la chiamata agli strumenti.' };
+    expect(configurationVerificationView('reviewer', 'unsuitable', unsuitable)).toEqual({ reverificationRequired: false, warning: null, blockedReason: unsuitable.blockedReason, failedScenarios: ['file_read'] });
+    expect(configurationVerificationView('tutor', 'verified', { classification: 'suitable', failedScenarios: [], blockedReason: null })).toEqual({ reverificationRequired: false, warning: null, blockedReason: null, failedScenarios: [] });
     expect(configurationVerificationView('solver', 'experimental', null)).toMatchObject({ reverificationRequired: true, warning: expect.any(String), blockedReason: null });
     expect(configurationVerificationView('tutor', 'limited', { classification: 'limited', failedScenarios: ['file_read'], blockedReason: null }))
       .toMatchObject({ warning: expect.stringContaining('file_read'), failedScenarios: ['file_read'] });

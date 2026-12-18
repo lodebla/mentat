@@ -2,8 +2,8 @@ import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import type { Cookie, Page, Route } from '@playwright/test';
 import { expect, test as base } from './support/audited-test';
-import { busyAnswer, resumeAsStartedBeforeT24 } from './support/pre-t24-verification';
 import { openTab, tabTo } from '../../packages/testing/src/browser';
+import { textSavedOnSendingAttempt } from './support/saved-attempt-text';
 
 interface ControlledProvider {
   readonly endpoint: string;
@@ -17,16 +17,10 @@ async function startInterruptedProvider(): Promise<ControlledProvider> {
   let release: () => void = () => undefined;
   const started = new Promise<void>((resolve) => { markStarted = resolve; });
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  let requests = 0;
   const server = createServer((request, response: ServerResponse) => {
     void (async () => {
       for await (const chunk of request) void chunk;
-      requests += 1;
-      // T24: the first request is refused as busy, so the verification is requeued and can be put in its pre-T24 form.
-      if (requests === 1) {
-        busyAnswer(response);
-        return;
-      }
+      // Every request of the suite streams its text and then breaks: once released, the runs left break at once and the suite fails.
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
       response.write(`data: ${JSON.stringify({
         id: 'browser-controlled',
@@ -37,6 +31,7 @@ async function startInterruptedProvider(): Promise<ControlledProvider> {
       })}\n\n`);
       markStarted();
       await gate;
+      await textSavedOnSendingAttempt();
       response.destroy();
     })();
   });
@@ -444,7 +439,6 @@ test('an interrupted verification survives stream resync and reload without chan
       };
     }, { modelConfigId, projectId: receipt.projectId });
     expect(setup.verificationStatus).toBe(202);
-    await resumeAsStartedBeforeT24(setup.verificationId);
 
     await controlledProvider.started;
     await expect(mirrorPage.getByRole('status').filter({ hasText: /Lavoro in corso da/ })).toBeVisible();

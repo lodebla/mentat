@@ -121,8 +121,8 @@ const CLASSIFICATIONS: Readonly<Record<string, ModelVerificationSnapshot['classi
 const CONFIGURATION_STATUS: Readonly<Record<string, string>> = { passed: 'verified', limited: 'limited', unsuitable: 'unsuitable' };
 
 /**
- * The public view of a verification. A role suite stores its classification in `outcome` and its runs apart; a technical check (and
- * every verification stored before T23) keeps the original outcome, and its classification is read from the status.
+ * The public view of a verification: a role suite stores its classification in `outcome` and its runs apart; the classification is
+ * read from the status.
  */
 export function modelVerificationSnapshot(
   verification: ModelVerificationRecord,
@@ -132,9 +132,8 @@ export function modelVerificationSnapshot(
 ): ModelVerificationSnapshot {
   const role = verification.role as ModelVerificationSnapshot['role'];
   const stored = verification.outcome;
-  // The technical check keeps its outcome at the top; the continuity suite (T24) keeps the same checks under `checks`.
-  const checks = stored && 'checks' in stored && stored.checks && typeof stored.checks === 'object' ? stored.checks : null;
-  const technicalOutcome = (stored && 'result' in stored ? stored : checks) as ModelVerificationSnapshot['outcome'];
+  // The continuity suite (T24) reports its applicable checks under `checks`.
+  const checks = (stored && 'checks' in stored && stored.checks && typeof stored.checks === 'object' ? stored.checks : null) as ModelVerificationSnapshot['outcome'];
   const concluded = CONFIGURATION_STATUS[verification.status];
   const view = concluded ? configurationVerificationView(role, concluded, verification.outcome) : null;
   // A suite that could not run (the isolated artifact check unavailable) says why, without classifying the role.
@@ -165,7 +164,7 @@ export function modelVerificationSnapshot(
     startedAt: verification.startedAt?.toISOString() ?? null,
     completedAt: verification.completedAt?.toISOString() ?? null,
     attempts: attempts.map(providerAttemptSnapshot),
-    outcome: technicalOutcome,
+    outcome: checks,
     classification: CLASSIFICATIONS[verification.status] ?? null,
     blockedReason: view?.blockedReason ?? unconcludedReason,
     failedScenarios: view?.failedScenarios ?? [],

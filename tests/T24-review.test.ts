@@ -6,10 +6,10 @@ import { MentatClient } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { processProviderVerification, type ProviderVerificationWorkerInput } from '../apps/worker/src/provider-verifications';
 
-// T24 review: a technical check begun before T24 never verifies a role; roadmap and exercise scenarios that refuse structured
-// outputs; an unavailable isolated check is no failure of the exercise generator; a two-request run interrupted by a restart or by
-// the worker's shutdown is repeated. FIXT23: the role suites (Tutor, Reviewer, solver) on a busy provider and across a worker
-// restart: the interrupted or refused execution is unevaluable and repeated, attempt numbers go on, the suite ends with a classification.
+// T24 review: roadmap and exercise scenarios that refuse structured outputs; an unavailable isolated check is no failure of the
+// exercise generator; a two-request run interrupted by a restart or by the worker's shutdown is repeated. FIXT23: the role suites
+// (Tutor, Reviewer, solver) on a busy provider and across a worker restart: the interrupted or refused execution is unevaluable and
+// repeated, attempt numbers go on, the suite ends with a classification.
 
 type Fetch = NonNullable<ProviderVerificationWorkerInput['fetch']>;
 type Answer = { readonly name: string; readonly args: unknown };
@@ -53,15 +53,13 @@ function toolStream({ name, args }: Answer): Response {
   return new Response(`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')}data: [DONE]\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
 }
 
-const busy = () => new Response(JSON.stringify({ error: { message: 'Rate limit reached' } }), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '45' } });
-
 /** The controlled provider: answers the tool it is offered; `calls` and `tools` record what was sent. */
 function provider(answer: (tool: string, body: string, call: number) => Answer | Response) {
   const sent = { calls: 0, tools: [] as string[] };
   const fetchProvider: Fetch = async (request, init) => {
     const body = init?.body !== undefined && init.body !== null ? await new Response(init.body).text() : request instanceof Request ? await request.clone().text() : '';
     // The offered tool, wherever the Responses request carries it (`tools` or an `additional_tools` input item).
-    const tool = /"name":"(propose_roadmap|submit_exercise_draft|submit_exercise_decision|mentat_model_verification)"/.exec(body)?.[1] ?? '';
+    const tool = /"name":"(propose_roadmap|submit_exercise_draft|submit_exercise_decision)"/.exec(body)?.[1] ?? '';
     sent.calls += 1;
     sent.tools.push(tool);
     const answered = answer(tool, body, sent.calls);
@@ -171,23 +169,6 @@ afterAll(async () => {
 });
 
 describe('T24 review: generator suites', () => {
-  it('finishes a technical check begun before T24 without verifying the role: the configuration is to be verified again', async () => {
-    const verificationId = await verification('roadmap_generator', 'gpt-6.1-pre-t24');
-    await processProviderVerification(work(provider(() => busy()).fetchProvider), verificationId);
-    // The pre-T24 form: an attempt and no scenario run, resumed after the update.
-    await database.pool.query('UPDATE provider_attempts SET verification_run_id = NULL WHERE verification_id = $1', [verificationId]);
-    await database.pool.query('DELETE FROM model_verification_runs WHERE verification_id = $1', [verificationId]);
-    await database.pool.query('UPDATE model_verifications SET available_at = $2, queued_at = NULL WHERE id = $1', [verificationId, environment.clock.now()]);
-
-    const technical = provider((tool) => ({ name: tool, args: { ready: true, summary: 'Verifica tecnica completata.' } }));
-    await processProviderVerification(work(technical.fetchProvider), verificationId);
-    expect(technical.sent.tools).toEqual(['mentat_model_verification']);
-    // The verification itself stays the technical fact it was, read as T23 reads a stored technical pass (no scenario run).
-    expect(await snapshot(verificationId)).toMatchObject({ status: 'passed', classification: 'suitable', scenarios: [] });
-    // The role is not verified by it: the configuration is to be verified by its suite.
-    expect(await configurationOf('roadmap_generator')).toMatchObject({ verificationStatus: 'experimental', reverificationRequired: true, blockedReason: null });
-  }, 60_000);
-
   it('counts as failed a roadmap the product would refuse: with warnings only, or not for the confirmed performances', async () => {
     const warnings = await verification('roadmap_generator', 'gpt-6.1-one-target');
     await processProviderVerification(work(provider((_tool, body) => roadmap(body, 1)).fetchProvider), warnings);

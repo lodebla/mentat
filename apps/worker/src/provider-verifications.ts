@@ -1,34 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { PgBoss } from 'pg-boss';
-import { modelCallLimits } from '../../../packages/instance/src/limits';
+import type { AttemptClass, CycleAttempt, ProviderObservation, TokenUsage } from '@mentat/engine';
 import {
-  classifyProviderAttempt,
-  costOfInvocation,
-  decideNextInvocation,
-  waitAfterRejection,
-  type AttemptClass,
-  type CycleAttempt,
-  type ProviderObservation,
-  type ProviderRole,
-  type TokenUsage,
-} from '@mentat/engine';
-import {
-  createProviderAttempt,
-  finishModelVerification,
   getModelVerification,
-  listProviderAttempts,
   modelVerificationQueue,
-  listModelVerificationRuns,
   pendingModelVerifications,
   recoverRunningModelVerifications,
-  finishModelVerificationWithConfigurationError,
-  recordProviderAttemptReceived,
-  recordProviderAttemptPartialText,
-  recordProviderAttemptRequestCapabilities,
-  recordProviderRejectionAndRequeue,
   startModelVerification,
-  updateProviderAttempt,
-  updateProviderAttemptValidation,
   enqueueModelVerification,
   type DatabaseConnection,
   type ModelVerificationRecord,
@@ -39,7 +17,7 @@ import { Value } from '@sinclair/typebox/value';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import type { FetchFunction, OAuthAuth, OAuthCredential } from '@earendil-works/pi-ai';
 import { CredentialVaultError, type CredentialWrite } from '@mentat/secrets/vault';
-import { createPiModelSession, GENERATOR_SCENARIO_IDS, hasScenarioSuite, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, reviewerPromptVersion, roleRequiresToolVerification, type PiModelSession, type ProviderRequestCapabilities } from '@mentat/llm';
+import { hasScenarioSuite, PiAiInvocationError, reviewerPromptVersion } from '@mentat/llm';
 import { runRoleVerificationSuite } from './role-verification-suites';
 
 interface InstanceCredential {
@@ -193,52 +171,6 @@ export async function readProviderSecrets(
   return { endpoint, apiKey };
 }
 
-function object(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
-
-function isUtf8(value: unknown): boolean {
-  if (typeof value === 'string') {
-    try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(new TextEncoder().encode(value)) === value;
-    } catch {
-      return false;
-    }
-  }
-  if (Array.isArray(value)) return value.every(isUtf8);
-  const source = object(value);
-  return !source || Object.entries(source).every(([key, item]) => isUtf8(key) && isUtf8(item));
-}
-
-function textFromMessage(message: unknown): string {
-  const content = object(message)?.content;
-  if (!Array.isArray(content)) return '';
-  return content.flatMap((entry) => {
-    const value = object(entry);
-    return value?.type === 'text' && typeof value.text === 'string' ? [value.text] : [];
-  }).join('');
-}
-
-function verificationToolResult(message: unknown): { readonly ready: boolean; readonly summary: string } | null {
-  const content = object(message)?.content;
-  if (!Array.isArray(content)) return null;
-  const toolCalls = content.filter((entry) => object(entry)?.type === 'toolCall');
-  if (toolCalls.length !== 1) return null;
-  const toolCall = object(toolCalls[0]);
-  if (toolCall?.name !== 'mentat_model_verification') return null;
-  let args = object(toolCall.arguments);
-  if (!args && typeof toolCall.arguments === 'string') {
-    try {
-      args = object(JSON.parse(toolCall.arguments));
-    } catch {
-      args = undefined;
-    }
-  }
-  if (!args || !Value.Check(ModelVerificationToolArgumentsSchema, args)) return null;
-  const parsed = args as { readonly ready: boolean; readonly summary: string };
-  return parsed.summary.trim() ? { ready: parsed.ready, summary: parsed.summary } : null;
-}
-
 export function usageForCost(usage: Partial<TokenUsage> | undefined): TokenUsage | undefined {
   return usage?.input !== undefined && usage.output !== undefined
     ? { ...usage, input: usage.input, output: usage.output }
@@ -293,83 +225,6 @@ export function configurationUnavailability(error: unknown):
   return /credential|reconnect|api key/i.test(failureMessage(error)) ? 'reconnect_required' : 'misconfigured';
 }
 
-function outcomeFor(
-  verification: ModelVerificationRecord,
-  message: unknown,
-  capabilities: ProviderRequestCapabilities,
-  firstTokenMs: number | undefined,
-): Record<string, unknown> & { result: 'passed' | 'unsuitable' } {
-  const requiresTool = roleRequiresToolVerification(verification.role as ProviderRole);
-  const utf8 = isUtf8(message);
-  const toolResult = requiresTool ? verificationToolResult(message) : null;
-  const validOutput = requiresTool ? toolResult !== null && toolResult.ready : textFromMessage(message).trim().length > 0;
-  const strictTools = !requiresTool ? 'not_applicable' : capabilities.strictTools ? 'passed' : 'failed';
-  const parallel = !requiresTool ? 'not_applicable' : capabilities.parallelToolCallsDisabled ? 'passed' : 'failed';
-  const passed = utf8 && validOutput && firstTokenMs !== undefined &&
-    (!requiresTool || (strictTools === 'passed' && parallel === 'passed'));
-  return {
-    result: passed ? 'passed' : 'unsuitable',
-    streaming: firstTokenMs === undefined ? 'failed' : 'passed',
-    strictTools,
-    parallelToolCallsDisabled: parallel,
-    sdkRetriesDisabled: 'passed',
-    textUtf8: utf8 ? 'passed' : 'failed',
-  };
-}
-
-function capabilitiesFor(attempt: ProviderAttemptRecord): ProviderRequestCapabilities {
-  return attempt.requestCapabilities ?? { strictTools: false, parallelToolCallsDisabled: false };
-}
-
-/**
- * The end of a technical check. Only a generator or continuity verification begun before T24 still runs it, for a role now
- * classified by its suite: its pass never verifies the configuration, which stays to be verified again (see 0077).
- */
-async function finish(
-  database: DatabaseConnection,
-  verification: ModelVerificationRecord,
-  status: string,
-  outcome: Record<string, unknown> | null,
-  now: Date,
-): Promise<void> {
-  await finishModelVerification(database.pool, {
-    verificationId: verification.verificationId,
-    role: verification.role,
-    modelConfigId: verification.modelConfigId,
-    status,
-    outcome,
-    now,
-    technicalCheck: true,
-  });
-}
-
-async function validateReceived(
-  database: DatabaseConnection,
-  verification: ModelVerificationRecord,
-  attempt: ProviderAttemptRecord,
-  now: Date,
-): Promise<boolean> {
-  const outcome = outcomeFor(verification, attempt.rawOutput, capabilitiesFor(attempt), attempt.firstTokenMs ?? undefined);
-  if (attempt.validation === 'pending') {
-    await updateProviderAttemptValidation(database.pool, attempt.providerAttemptId, outcome.result === 'passed' ? 'accepted' : 'refused');
-  }
-  if (outcome.result === 'passed') {
-    await finish(database, verification, 'passed', outcome, now);
-    return true;
-  }
-  const latest = await listProviderAttempts(database.pool, verification.verificationId);
-  const next = decideNextInvocation(verification.role as ProviderRole, cycleAttempts(latest));
-  if (next.action === 'send') return false;
-  await finish(database, verification, 'unsuitable', outcome, now);
-  return true;
-}
-
-async function startedAsTechnicalCheck(database: DatabaseConnection, verification: ModelVerificationRecord): Promise<boolean> {
-  if (!Object.hasOwn(GENERATOR_SCENARIO_IDS, verification.role)) return false;
-  const attempts = await listProviderAttempts(database.pool, verification.verificationId);
-  return attempts.length > 0 && (await listModelVerificationRuns(database.pool, verification.verificationId)).length === 0;
-}
-
 export async function dispatchPendingProviderVerifications(input: ProviderVerificationWorkerInput): Promise<void> {
   for (const verificationId of await pendingModelVerifications(input.database.pool, input.now())) {
     await enqueueModelVerification(input.database.pool, verificationId, input.now(), (client) =>
@@ -380,210 +235,14 @@ export async function dispatchPendingProviderVerifications(input: ProviderVerifi
   }
 }
 
+/** Every role is verified by its scenario suite (T23, T24). */
 export async function processProviderVerification(input: ProviderVerificationWorkInput, verificationId: string): Promise<void> {
   const { database } = input;
   if (!await startModelVerification(database.pool, verificationId, input.now(), reviewerPromptVersion())) return;
   const verification = await getModelVerification(database.pool, verificationId);
   if (!verification) return;
-  // Every role is verified by its scenario suite. A generator or continuity verification that started as the single technical check
-  // before T24 (provider attempts, no scenario run) and is resumed after the update finishes as the technical check it began; its
-  // pass leaves the configuration experimental, to be verified by the suite.
-  if (hasScenarioSuite(verification.role) && !await startedAsTechnicalCheck(database, verification)) {
-    return runRoleVerificationSuite(input, verification, verification.role);
-  }
-
-  while (true) {
-    const attempts = await listProviderAttempts(database.pool, verificationId);
-    const decision = decideNextInvocation(verification.role as ProviderRole, cycleAttempts(attempts));
-    if (decision.action === 'stop') {
-      const last = attempts.at(-1);
-      const unsuitable = decision.reason === 'limit_reached' && last?.cause === 'invalid_output';
-      const status = decision.reason === 'configuration_error' ? 'configuration_error'
-        : decision.reason === 'quota_exhausted' ? 'quota_exhausted'
-          : decision.reason === 'interrupted' ? 'uncertain'
-            : decision.reason === 'completed' ? 'passed'
-              : unsuitable ? 'unsuitable' : 'failed';
-      const outcome = last && (decision.reason === 'completed' || unsuitable)
-        ? outcomeFor(verification, last.rawOutput, capabilitiesFor(last), last.firstTokenMs ?? undefined)
-        : null;
-      await finish(database, verification, status, outcome, input.now());
-      return;
-    }
-    if (decision.action === 'resume_validation') {
-      const last = attempts.at(-1);
-      if (!last) {
-        await finish(database, verification, 'failed', null, input.now());
-        return;
-      }
-      if (await validateReceived(database, verification, last, input.now())) return;
-      continue;
-    }
-
-    let configuration: ModelConfigurationRequest;
-    let session: PiModelSession;
-    try {
-      configuration = asConfiguration(verification);
-      const secrets = await readProviderSecrets(input.vault, configuration, verification.requestedByAccountId, input.now, input.oauth);
-      session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
-    } catch (error) {
-      const message = failureMessage(error);
-      const unavailability = configurationUnavailability(error);
-      await finishModelVerificationWithConfigurationError(database.pool, {
-        providerAttemptId: randomUUID(),
-        verification,
-        attemptNumber: attempts.length + 1,
-        now: input.now(),
-        unavailability,
-        message,
-      });
-      return;
-    }
-
-    const providerAttemptId = randomUUID();
-    await createProviderAttempt(database.pool, {
-      providerAttemptId,
-      verification,
-      attemptNumber: attempts.length + 1,
-      startedAt: input.now(),
-    });
-    const prompt = decision.reason === 'correction'
-      ? 'The preceding response did not satisfy the required technical check. Correct the output and call the required verification tool.'
-      : 'Run the single approved technical verification now.';
-    let partialText = '';
-    let persistedText = '';
-    let partialSave = Promise.resolve();
-    let partialSaveError: unknown;
-    let partialSaveStopped = false;
-    const queuePartialSave = () => {
-      partialSave = partialSave.then(async () => {
-        const text = partialText;
-        if (text === persistedText) return;
-        await recordProviderAttemptPartialText(database.pool, {
-          providerAttemptId,
-          text,
-          savedAt: input.now(),
-        });
-        persistedText = text;
-      }).catch((error: unknown) => {
-        partialSaveError = error;
-      });
-      return partialSave;
-    };
-    const partialSaveTimer = setInterval(() => void queuePartialSave(), 1_000);
-    const stopPartialSave = async () => {
-      if (!partialSaveStopped) {
-        clearInterval(partialSaveTimer);
-        partialSaveStopped = true;
-        await queuePartialSave();
-      } else {
-        await partialSave;
-      }
-      if (partialSaveError) throw partialSaveError;
-    };
-    try {
-      const result = await invokePiAi({
-        ...session,
-        input: prompt,
-        ...modelCallLimits(),
-        fetch: input.fetch,
-        now: input.now,
-        onPayload: async (payload, model) => {
-          const requestPayload = session.onPayload(payload, model);
-          await recordProviderAttemptRequestCapabilities(database.pool, providerAttemptId, session.capabilities);
-          return requestPayload;
-        },
-        onEvent: (event) => {
-          if (event.type === 'text_delta') partialText += event.delta;
-        },
-      });
-      await stopPartialSave();
-      const usage = usageForCost(result.observedUsage);
-      const estimate = costOfInvocation({
-        attemptClass: 'received',
-        accessMode: configuration.accessMode,
-        ...(usage ? { usage } : {}),
-        ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}),
-      });
-      const cost = result.providerReportedUsd === undefined ? estimate : costOfInvocation({
-        attemptClass: 'received',
-        accessMode: configuration.accessMode,
-        providerReportedUsd: result.providerReportedUsd,
-      });
-      const completedAt = input.now();
-      await recordProviderAttemptReceived(database.pool, {
-        providerAttemptId,
-        rawOutput: result.message,
-        tokenUsage: storedUsage(result.observedUsage),
-        costUsd: cost.usd,
-        catalogEstimateUsd: estimate.usd,
-        providerReportedUsd: result.providerReportedUsd ?? null,
-        costProvenance: cost.provenance,
-        completedAt,
-        durationMs: Math.round(result.durationMs),
-        firstTokenMs: result.firstTokenMs === undefined ? null : Math.round(result.firstTokenMs),
-        providerStatus: result.response?.status ?? null,
-      });
-      const saved = await listProviderAttempts(database.pool, verificationId);
-      const received = saved.at(-1);
-      if (!received) throw new Error('Provider response was not persisted.');
-      if (await validateReceived(database, verification, received, completedAt)) return;
-    } catch (error) {
-      if (!partialSaveStopped) await stopPartialSave();
-      const observation = observationForError(error);
-      const classification = classifyProviderAttempt(observation);
-      const completedAt = input.now();
-      const status = error instanceof PiAiInvocationError ? error.status ?? null : null;
-      const retryAfterMs = error instanceof PiAiInvocationError ? error.retryAfterMs ?? null : null;
-      const message = failureMessage(error);
-      if (classification.class === 'rejected' && classification.unavailability === 'provider_busy') {
-        const wait = waitAfterRejection({
-          mode: 'background',
-          consecutiveRejections: verification.consecutiveRejections + 1,
-          waitedMs: verification.waitedMs,
-          ...(retryAfterMs === null ? {} : { retryAfterMs }),
-        });
-        if (wait.action === 'requeue') {
-          await recordProviderRejectionAndRequeue(database.pool, {
-            providerAttemptId,
-            verificationId,
-            unavailability: 'provider_busy',
-            providerStatus: status,
-            retryAfterMs,
-            errorMessage: message,
-            completedAt,
-            durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0,
-            consecutiveRejections: verification.consecutiveRejections + 1,
-            waitedMs: verification.waitedMs + wait.waitMs,
-            delayMs: wait.waitMs,
-            now: completedAt,
-          });
-          return;
-        }
-      }
-      const observed = error instanceof PiAiInvocationError ? error.observedUsage : undefined;
-      const reported = error instanceof PiAiInvocationError ? error.providerReportedUsd : undefined;
-      const usage = usageForCost(observed);
-      const estimate = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
-      const cost = reported === undefined ? estimate : costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, providerReportedUsd: reported });
-      await updateProviderAttempt(database.pool, {
-        providerAttemptId,
-        attemptClass: classification.class,
-        cause: classification.cause ?? null, stopReason: classification.stopReason ?? null,
-        unavailability: classification.unavailability ?? null,
-        providerStatus: status,
-        retryAfterMs,
-        errorMessage: message,
-        costUsd: cost.usd,
-        tokenUsage: storedUsage(observed),
-        catalogEstimateUsd: estimate.usd,
-        providerReportedUsd: reported ?? null,
-        costProvenance: cost.provenance,
-        completedAt,
-        durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0,
-        firstTokenMs: error instanceof PiAiInvocationError && error.firstTokenMs !== undefined ? Math.round(error.firstTokenMs) : null,
-      });
-    }
-  }
+  if (!hasScenarioSuite(verification.role)) throw new TypeError(`No verification suite for the role ${verification.role}.`);
+  await runRoleVerificationSuite(input, verification, verification.role);
 }
 
 export async function recoverProviderVerifications(input: ProviderVerificationWorkerInput): Promise<void> {

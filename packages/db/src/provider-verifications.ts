@@ -620,8 +620,8 @@ export async function createProviderAttempt(
 
 /**
  * A configuration the worker cannot use (secrets unreadable, a credential to reconnect): the attempt that records it and the end of
- * the verification are one write, so a worker stopping in between never leaves a verification with an attempt and no run, the form
- * of a technical check begun before T24 (T24). The configuration's classification does not change.
+ * the verification are one write, so a worker stopping in between never leaves the attempt with a verification still running.
+ * The configuration's classification does not change.
  */
 export async function finishModelVerificationWithConfigurationError(
   pool: Pool,
@@ -822,42 +822,20 @@ export async function markSendingAttemptsUncertain(pool: Pool, verificationId: s
   );
 }
 
+/**
+ * After a restart every running suite goes back to the queue: a request left `sending` is `uncertain` and never resumed, its run is
+ * unevaluable, and the suite repeats the scenario with a new run.
+ */
 export async function recoverRunningModelVerifications(pool: Pool, now: Date): Promise<void> {
-  const running = await pool.query<{
-    id: string;
-    role: string;
-    model_config_id: string;
-    has_sending_attempt: boolean;
-    has_runs: boolean;
-  }>(
-    `SELECT v.id, v.role, v.model_config_id,
-       EXISTS (SELECT 1 FROM provider_attempts a WHERE a.verification_id = v.id AND a.status = 'sending') AS has_sending_attempt,
-       EXISTS (SELECT 1 FROM model_verification_runs r WHERE r.verification_id = v.id) AS has_runs
-     FROM model_verifications v WHERE v.status = 'running'`,
-  );
-  for (const verification of running.rows) {
-    if (verification.has_runs) {
-      // A role suite: the interrupted run is a provider failure, unevaluable, and the suite goes on with a new run.
-      await markSendingAttemptsUncertain(pool, verification.id, now);
-      await pool.query(
-        `UPDATE model_verification_runs SET status = 'unevaluable', failure = 'Il worker si è fermato prima della risposta completa.', completed_at = $2
-         WHERE verification_id = $1 AND status = 'running'`,
-        [verification.id, now],
-      );
-    }
-    if (verification.has_sending_attempt && !verification.has_runs) {
-      await markSendingAttemptsUncertain(pool, verification.id, now);
-      await finishModelVerification(pool, {
-        verificationId: verification.id,
-        role: verification.role,
-        modelConfigId: verification.model_config_id,
-        status: 'uncertain',
-        outcome: null,
-        now,
-      });
-    } else {
-      await requeueModelVerification(pool, verification.id, now);
-    }
+  const running = await pool.query<{ id: string }>(`SELECT id FROM model_verifications WHERE status = 'running'`);
+  for (const { id } of running.rows) {
+    await markSendingAttemptsUncertain(pool, id, now);
+    await pool.query(
+      `UPDATE model_verification_runs SET status = 'unevaluable', failure = 'Il worker si è fermato prima della risposta completa.', completed_at = $2
+       WHERE verification_id = $1 AND status = 'running'`,
+      [id, now],
+    );
+    await requeueModelVerification(pool, id, now);
   }
 }
 
@@ -928,11 +906,6 @@ export async function finishModelVerification(
     readonly outcome: Record<string, unknown> | null;
     readonly now: Date;
     /**
-     * The verification is the technical check begun before T24 for a role now classified by its suite: its pass leaves the
-     * configuration experimental, to be verified again, as migration 0077 does for the technical passes stored before T24.
-     */
-    readonly technicalCheck?: boolean;
-    /**
      * The current Reviewer prompt version (T25): a Reviewer verification carried out under another one (resumed after a release, R2)
      * classifies the old prompt, so the role stays experimental, to be verified again. Without it a Reviewer classification counts as old.
      */
@@ -948,7 +921,7 @@ export async function finishModelVerification(
        WHERE id = $1 RETURNING reviewer_prompt_version`,
       [input.verificationId, input.status, input.outcome, input.now],
     );
-    const classification = input.status === 'passed' ? (input.technicalCheck ? 'experimental' : 'verified')
+    const classification = input.status === 'passed' ? 'verified'
       : input.status === 'unsuitable' || input.status === 'limited' ? input.status : null;
     const oldReviewerPrompt = input.role === 'reviewer' && (!input.reviewerPromptVersion || finished.rows[0]?.reviewer_prompt_version !== input.reviewerPromptVersion);
     const configStatus = classification && oldReviewerPrompt ? 'experimental' : classification;
