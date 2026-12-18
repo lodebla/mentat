@@ -981,6 +981,7 @@ export const PreparationStopViewSchema = Type.Object({
   targetRevision: Type.String({ minLength: 1 }),
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
   workId: UuidSchema,
+  tutorTurnId: Type.Optional(UuidSchema),
 }, { additionalProperties: false });
 export const ExercisePreparationRequestedSchema = Type.Object({
   workId: UuidSchema,
@@ -1195,7 +1196,7 @@ export const OperationsArtifactGenerationSchema = Type.Object({
 
 /** An interruption of the system: a technical problem, never a grade. */
 export const OperationsTechnicalProblemSchema = Type.Object({
-  kind: Type.Union([Type.Literal('silence_cap'), Type.Literal('roadmap_restart'), Type.Literal('roadmap_error'), Type.Literal('import_over_limit')]),
+  kind: Type.Union([Type.Literal('silence_cap'), Type.Literal('no_content'), Type.Literal('total_duration'), Type.Literal('roadmap_restart'), Type.Literal('roadmap_error'), Type.Literal('import_over_limit')]),
   occurredAt: IsoDateTimeSchema,
   /** The work item, or the Tutor turn, it interrupted. */
   workId: UuidSchema,
@@ -1206,6 +1207,7 @@ export const OperationsTechnicalProblemSchema = Type.Object({
 
 /** I12: the operations of one project as its owner reads them in the tester view (enabled and on). Metadata only: no answer, message or code. */
 export const TesterOperationsViewSchema = Type.Object({
+  longestTutorStreak: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
   latencies: Type.Array(OperationsLatencySchema),
   providerRejections: Type.Object({ rateLimited: Type.Integer({ minimum: 0 }), quota: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }),
   jobs: Type.Array(OperationsJobSchema),
@@ -1465,6 +1467,7 @@ const PretestSupportResponseSchema = Type.Object({
   verdict: Type.String(), occurredAt: IsoDateTimeSchema,
   /** The exercise that produced the observation and whether it was the pretest or a later direct check. */
   administrationId: Type.Optional(Type.String()), source: Type.Optional(Type.Union([Type.Literal('pretest'), Type.Literal('exercise')])),
+  followUp: Type.Optional(Type.Literal(true)),
 }, { additionalProperties: false });
 export const PretestOrientationSchema = Type.Object({
   id: Type.String(),
@@ -1489,7 +1492,7 @@ export const PretestViewSchema = Type.Object({
   }, { additionalProperties: false }),
   choice: Type.Union([Type.Literal('start'), Type.Literal('skip'), Type.Null()]),
   runId: Type.Union([UuidSchema, Type.Null()]),
-  /** The real maximum of questions on this roadmap: one per concept with targets, never above 15. */
+  /** Upper bound for the run, including follow-up questions on the basics, never above 15. */
   limit: Type.Integer({ minimum: 0, maximum: 15 }),
   answered: Type.Integer({ minimum: 0 }),
   currentExerciseId: Type.Union([UuidSchema, Type.Null()]),
@@ -1791,6 +1794,9 @@ export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),
   status: Type.Union([Type.Literal('idle'), Type.Literal('responding'), Type.Literal('failed')]),
   turnId: Type.Optional(UuidSchema),
+  pausedQuestion: Type.Optional(Type.Object({
+    entryId: UuidSchema, exerciseId: UuidSchema, text: Type.String(), options: Type.Optional(Type.Array(Type.String())),
+  }, { additionalProperties: false })),
   /** TAUGHT: the active turn comments the outcome of an exercise; no new exercise starts until it ends. */
   commentingExercise: Type.Optional(Type.Literal(true)),
   unavailability: Type.Optional(Type.Union([Type.Literal('provider_busy'), Type.Literal('quota_exhausted'), Type.Literal('reconnect_required')])),

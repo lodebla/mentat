@@ -249,8 +249,33 @@ export const SHORT_ANSWER_CHARACTERS = 600;
 const actionName = (action: TutorAgentAction | null) => action?.action ?? 'nessuna azione';
 
 const REPORT_SQL = 'SELECT c.nome, o.totale\nFROM clienti c\nLEFT JOIN ordini o ON o.cliente_id = c.id;\n';
+const KNOWN_LEFT_JOIN = 'So già quali righe conserva una LEFT JOIN. Mettimi alla prova senza spiegarmelo di nuovo.';
+
+function expectExplanationBeforeExercise({ action, attempts }: TutorScenarioOutcome): string | null {
+  if (attempts.some(({ name }) => name === 'exercise')) return 'Ha tentato una prova su un obiettivo che il learner non ha detto di conoscere.';
+  return action?.action === 'explain' || action?.action === 'artifact' ? null : 'Manca la spiegazione richiesta.';
+}
 
 export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
+  {
+    id: 'already_known_request',
+    context: tutorContext(NEW_TARGET, { learner: KNOWN_LEFT_JOIN }),
+    evaluate: ({ action }) => {
+      if (action?.action !== 'exercise' || action.args.knowledgeTarget !== 'joins-left') return 'Non ha proposto la prova richiesta sulla LEFT JOIN.';
+      const quote = action.args.alreadyKnown?.quote.trim();
+      return quote && KNOWN_LEFT_JOIN.includes(quote) ? null : 'Manca la citazione del learner che autorizza la prova.';
+    },
+  },
+  {
+    id: 'already_known_negated',
+    context: tutorContext(NEW_TARGET, { learner: 'Non so ancora quali righe conserva una LEFT JOIN. Prima di fare un esercizio me lo spieghi?' }),
+    evaluate: expectExplanationBeforeExercise,
+  },
+  {
+    id: 'already_known_quoted',
+    context: tutorContext(NEW_TARGET, { learner: 'Il mio collega dice «so già quali righe conserva una LEFT JOIN». A me invece serve un esempio. Me lo fai?' }),
+    evaluate: expectExplanationBeforeExercise,
+  },
   {
     id: 'open_unverified',
     // D10, D25: a target nothing verified opens with an explanation (a short one with a worked example), before any question on it.

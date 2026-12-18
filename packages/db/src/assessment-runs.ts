@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { decideExplainAgain, pretestProbeTarget, pretestQuestionLimit, selectPretestConcept, type EvidenceValidity, type PretestOrientation, type RoadmapStructure } from '@mentat/engine';
+import { decideExplainAgain, pretestBaseTarget, pretestProbeTarget, pretestQuestionLimit, selectPretestConcept, type PretestOrientation, type RoadmapStructure } from '@mentat/engine';
 import { appendProjectEvent, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { administerExerciseInTransaction } from './exercise-administration';
 import { calculateProjectLearning, readEvidenceValidity, readEvidenceValidityEvents, readPretestOrientations, readProjectEvidence } from './learning-progress';
@@ -22,6 +22,7 @@ interface RunAdministration {
   id: string; target_id: string; target_revision: string; level: 1 | 2 | 3;
   evaluation_status: 'awaiting_answer' | 'pending' | 'evaluated' | 'error'; answered: boolean; outcome: string | null;
   evidence_id: string | null; after_clarification: boolean | null;
+  follow_up: boolean;
 }
 interface ApprovedRoadmap extends RoadmapStructure {
   readonly concepts: readonly (RoadmapStructure['concepts'][number] & { readonly title: string })[];
@@ -45,6 +46,7 @@ async function latestRun(client: Queryable, projectId: string, kind: RunKind): P
 async function runAdministrations(client: Queryable, runId: string): Promise<RunAdministration[]> {
   const rows = await client.query<RunAdministration>(
     `SELECT a.id, a.target_id, a.target_revision, (a.item->>'level')::int AS level, a.evaluation_status, a.answer IS NOT NULL AS answered,
+            COALESCE(a.selection_decision->>'pretestFollowUp' = 'true', false) AS follow_up,
             e.outcome, e.id AS evidence_id, e.after_clarification
      FROM exercise_administrations a LEFT JOIN exercise_evidences e ON e.exercise_id = a.id
      WHERE a.assessment_run_id = $1
@@ -65,17 +67,18 @@ function sortedTargets(roadmap: ApprovedRoadmap, conceptId: string): ApprovedRoa
   return roadmap.targets.filter((target) => target.conceptId === conceptId).sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
 }
 
-/**
- * The next target a run must observe. A test-out asks every target of its node. A pretest asks each node once, on its probe target,
- * and climbs only past nodes passed in the run (`passedTargetIds`: valid evaluated `pass` outcomes only). A node is asked (passed) when any of
- * its targets was asked (passed) in the run: a patch that changes a node's probe during the run does not ask that node again.
- */
-function nextTarget(run: RunRow, roadmap: ApprovedRoadmap, askedTargetIds: readonly string[], passedTargetIds: readonly string[]): ApprovedRoadmap['targets'][number] | null {
-  const asked = new Set(askedTargetIds);
+interface ProbeProgress {
+  asked: Set<string>;
+  passed: string[];
+  followUp: ApprovedRoadmap['targets'][number] | null;
+}
+
+function nextTarget(run: RunRow, roadmap: ApprovedRoadmap, { asked, passed, followUp }: ProbeProgress): ApprovedRoadmap['targets'][number] | null {
   if (run.kind === 'test_out') return sortedTargets(roadmap, run.concept_id!).find((target) => !asked.has(target.id)) ?? null;
+  if (followUp && !asked.has(followUp.id)) return followUp;
   const askedConcepts = new Set(roadmap.targets.filter((target) => asked.has(target.id)).map(({ conceptId }) => conceptId));
   const oriented = roadmap.concepts.filter((concept) => !pretestProbeTarget(roadmap, concept.id) || askedConcepts.has(concept.id)).map(({ id }) => id);
-  const conceptId = selectPretestConcept(roadmap, oriented, passedTargetIds);
+  const conceptId = selectPretestConcept(roadmap, oriented, passed);
   return conceptId ? pretestProbeTarget(roadmap, conceptId) : null;
 }
 
@@ -88,14 +91,20 @@ async function readRunProgress(client: Queryable, run: RunRow, roadmap: Approved
     ...preparations.filter((entry) => entry.status !== 'pending' && entry.status !== 'admitted').map(({ target_id }) => target_id)];
   if (preparing) asked.push(preparing.target_id);
   const answered = administrations.filter(({ answered }) => answered).length;
-  // A pass supports the climb only as it supports the orientation: on the current revision of its target, not after a clarification,
-  // not contested.
-  const revisions = new Map(roadmap.targets.map((target) => [target.id, target.revision]));
-  const passes = administrations.filter(({ target_id, target_revision, outcome, after_clarification }) =>
-    outcome === 'pass' && !after_clarification && revisions.get(target_id) === String(target_revision));
-  const validity = passes.length > 0 ? await readEvidenceValidity(client, run.project_id) : new Map<string, EvidenceValidity>();
-  const passed = passes.filter(({ evidence_id }) => (validity.get(evidence_id!) ?? 'active') === 'active').map(({ target_id }) => target_id);
-  return { administrations, open, preparing, asked: [...new Set(asked)], answered, passed };
+  const progress: ProbeProgress = { asked: new Set(asked), passed: [], followUp: null };
+  if (run.kind === 'pretest' && administrations.length) {
+    const targets = new Map(roadmap.targets.map((target) => [target.id, target]));
+    const validity = await readEvidenceValidity(client, run.project_id);
+    for (const entry of administrations) {
+      const target = targets.get(entry.target_id);
+      if (!target || entry.follow_up) continue;
+      if (entry.after_clarification || target.revision !== String(entry.target_revision) || !entry.evidence_id
+        || (validity.get(entry.evidence_id) ?? 'active') !== 'active') continue;
+      if (entry.outcome === 'pass') progress.passed.push(target.id);
+      else if (entry.outcome === 'partial' || entry.outcome === 'fail') progress.followUp = pretestBaseTarget(roadmap.targets, target);
+    }
+  }
+  return { administrations, open, preparing, answered, ...progress };
 }
 
 /** Per-target labels: a direct answer on the target wins, then the node's direct or inferred orientation. */
@@ -139,7 +148,12 @@ async function proposeNode(client: Queryable, projectId: string, roadmap: Approv
   const status = (conceptId: string) => orientations.find((orientation) => orientation.conceptId === conceptId && orientation.origin === 'direct')?.status
     ?? orientations.find((orientation) => orientation.conceptId === conceptId)?.status;
   const needsCheck = candidates.find((conceptId) => status(conceptId) === 'needs_check');
-  if (needsCheck) return { conceptId: needsCheck, reason: `Nel pretest alcune risposte su «${titles.get(needsCheck)}» non erano corrette: conviene ripartire da qui.` };
+  if (needsCheck) {
+    const missed = orientations.find((entry) => entry.conceptId === needsCheck && entry.origin === 'direct')!.supportResponses
+      .find(({ verdict }) => verdict === 'partial' || verdict === 'fail')!;
+    const gap = roadmap.targets.find((target) => target.id === missed.targetId)!;
+    return { conceptId: needsCheck, reason: `Riparti da questo obiettivo: «${gap.statement}».` };
+  }
   const unverified = candidates.find((conceptId) => status(conceptId) !== 'verified_l2' && status(conceptId) !== 'presumed_known');
   if (unverified) return { conceptId: unverified, reason: `«${titles.get(unverified)}» è disponibile e il pretest non lo ha verificato: è il primo passo utile.` };
   const first = candidates[0];
@@ -159,7 +173,7 @@ export async function readPretestView(client: Queryable, projectId: string, now:
   const base = {
     // The real maximum of short questions on this roadmap.
     offer: { message: limit === 1 ? 'Vuoi orientarti con un pretest? È una sola domanda breve. Puoi fermarti quando vuoi.'
-      : `Vuoi orientarti con un pretest? Sono al massimo ${limit} domande brevi, una per nodo: puoi fermarti quando vuoi.`,
+      : `Vuoi orientarti con un pretest? Sono al massimo ${limit} domande brevi. Se serve, una seconda domanda verifica le basi. Puoi fermarti quando vuoi.`,
       actions: ['Inizia', 'Salta, scelgo io'], at: offered.offered_at.toISOString() },
     choice: offered.choice, limit,
     classifications: targetClassifications(roadmap.proposal, orientations), orientations,
@@ -170,7 +184,7 @@ export async function readPretestView(client: Queryable, projectId: string, now:
   const last = run.status === 'running' ? progress.administrations.at(-1) ?? null : null;
   // A pretest that ends by itself (a wrong foundation, no node left, the limit) keeps its last question: the learner still reads its outcome.
   const shown = last ?? (run.conclusion_reason !== 'stopped' ? progress.administrations.at(-1) ?? null : null);
-  const upcoming = run.status === 'running' && !progress.open && !progress.preparing ? nextTarget(run, roadmap.proposal, progress.asked, progress.passed) : null;
+  const upcoming = run.status === 'running' && !progress.open && !progress.preparing ? nextTarget(run, roadmap.proposal, progress) : null;
   // A run counts against the limit it started with, never one computed again on a later roadmap.
   return { ...base, limit: run.question_limit ?? limit, status: run.status, runId: run.id, answered: progress.answered,
     currentExerciseId: shown?.id ?? null, currentTargetId: progress.preparing?.target_id ?? last?.target_id ?? null, preparing: Boolean(progress.preparing),
@@ -183,7 +197,7 @@ export async function readTestOutView(client: Queryable, projectId: string, now:
   const roadmap = await approvedRoadmap(client, projectId);
   if (!run || !roadmap) return null;
   const progress = await readRunProgress(client, run, roadmap.proposal);
-  const upcoming = run.status === 'running' && !progress.open && !progress.preparing ? nextTarget(run, roadmap.proposal, progress.asked, progress.passed) : null;
+  const upcoming = run.status === 'running' && !progress.open && !progress.preparing ? nextTarget(run, roadmap.proposal, progress) : null;
   const last = run.conclusion_reason === 'stopped' ? null : progress.administrations.at(-1);
   // LEARNQA: a target shows the trial on its current revision only; a result after a clarification or contested is shown as excluded.
   const validity = await readEvidenceValidity(client, projectId);
@@ -232,11 +246,10 @@ async function advance(scope: CommandScope, run: RunRow, eventType: string, stop
   if (progress.open || progress.preparing) {
     return { kind: 'conflict', conflictType: 'assessment_question_open', factId: progress.open?.id ?? progress.preparing!.work_id, message: 'Rispondi alla domanda aperta prima di proseguire.' };
   }
-  const asked = [...progress.asked];
   // The limit ends a pretest only while concepts remain to ask: asking every concept is an exhausted run.
   const atLimit = run.kind === 'pretest' && progress.answered >= (run.question_limit ?? 0);
   for (;;) {
-    const next = nextTarget(run, roadmap.proposal, asked, progress.passed);
+    const next = nextTarget(run, roadmap.proposal, progress);
     const target = atLimit ? null : next;
     if (!target) {
       const reason = next ? 'limit' : 'exhausted';
@@ -254,8 +267,9 @@ async function advance(scope: CommandScope, run: RunRow, eventType: string, stop
     const outcome = await administerExerciseInTransaction(scope, {
       accountId: scope.accountId, projectId: scope.projectId, commandId: scope.commandId, targetId: target.id, now: scope.now,
       level: run.kind === 'pretest' ? 2 : target.requiredLevel, testOut: run.kind === 'test_out', sessionId: null, assessmentRunId: run.id,
+      ...(target.id === progress.followUp?.id ? { pretestFollowUp: true } : {}),
     }, false);
-    if (outcome.kind === 'conflict' && outcome.conflictType === 'exercise_unavailable') { asked.push(target.id); continue; }
+    if (outcome.kind === 'conflict' && outcome.conflictType === 'exercise_unavailable') { progress.asked.add(target.id); continue; }
     if (outcome.kind !== 'completed' && outcome.kind !== 'accepted') return outcome;
     const seq = await appendRunEvent(scope.client, scope.projectId, eventType, scope.now, scope.commandId, { projectId: scope.projectId, runId: run.id });
     const receipt = { ...outcome.receipt, seq, refs: { ...(outcome.receipt.refs as Record<string, string>), runId: run.id } };
@@ -340,7 +354,7 @@ async function settleAssessmentRun(client: PoolClient, run: RunRow | undefined, 
   if (!roadmap) return;
   const progress = await readRunProgress(client, run, roadmap.proposal);
   if (progress.open || progress.preparing) return;
-  const upcoming = nextTarget(run, roadmap.proposal, progress.asked, progress.passed);
+  const upcoming = nextTarget(run, roadmap.proposal, progress);
   if (!upcoming || (run.kind === 'pretest' && progress.answered >= (run.question_limit ?? 0))) {
     await conclude(client, run, upcoming ? 'limit' : 'exhausted', now, null);
   } else if (await explainAgainOffer(client, run.project_id, run.kind, upcoming, now)) {

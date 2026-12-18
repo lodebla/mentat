@@ -231,11 +231,16 @@ export async function readLatencies(client: PoolClient, projectIds: readonly str
 }
 
 async function readTechnicalProblems(client: PoolClient, projectId: string, attempts: readonly AttemptRow[]): Promise<OperationsTechnicalProblem[]> {
-  // The silence ceiling is the persistent code of the stop (I12); a cancellation, or a stop older than the code, is not one.
-  const problems: OperationsTechnicalProblem[] = attempts.filter((attempt) => attempt.stop_reason === 'silence').map((attempt) => ({
-    kind: 'silence_cap', occurredAt: (attempt.completed_at ?? attempt.started_at).toISOString(), workId: attempt.tutor_turn_id ?? attempt.work_id!, reason: operationalCode(attempt.role),
-    ...(attempt.simulated ? { simulated: true as const } : {}),
-  }));
+  const problems: OperationsTechnicalProblem[] = [];
+  for (const attempt of attempts) {
+    const stop = attempt.stop_reason;
+    if (!stop || stop === 'cancelled') continue;
+    problems.push({
+      kind: stop === 'silence' ? 'silence_cap' : stop, occurredAt: (attempt.completed_at ?? attempt.started_at).toISOString(),
+      workId: attempt.tutor_turn_id ?? attempt.work_id!, reason: operationalCode(attempt.role),
+      ...(attempt.simulated ? { simulated: true as const } : {}),
+    });
+  }
   // A cycle of a roadmap generation after its first one is a restart.
   for (const [workId, own] of groupBy(attempts, (attempt) => attempt.roadmap_generation_work_id)) {
     const firstCycle = own.reduce((first, attempt) => attempt.attempt_number < first.attempt_number ? attempt : first).cycle_id;
@@ -296,7 +301,22 @@ export async function readTesterOperations(pool: Pool, input: { accountId: strin
     const attempts = await readAttempts(client, projectId, cutoff);
     const turns = await readTurnRows(client, projectId);
     const rejected = attempts.filter((attempt) => attempt.attempt_class === 'rejected');
+    const rhythm = await client.query<{ longest: number | null }>(
+      `WITH steps AS (
+         SELECT session_id, seq, false AS evaluated FROM tutor_entries
+         WHERE project_id = $1 AND author = 'tutor' AND delivery_status = 'delivered' AND NOT interrupted
+         UNION ALL
+         SELECT session_id, seq, true FROM project_events
+         WHERE project_id = $1 AND event_type = 'exercise_evaluation_completed'
+       ), runs AS (
+         SELECT steps.session_id, evaluated, count(*) FILTER (WHERE evaluated) OVER (PARTITION BY steps.session_id ORDER BY steps.seq) AS segment
+         FROM steps JOIN learning_sessions s ON s.id = steps.session_id WHERE s.kind = 'study'
+       )
+       SELECT max(messages)::int AS longest FROM (
+         SELECT count(*) AS messages FROM runs WHERE NOT evaluated GROUP BY session_id, segment
+       ) lengths`, [projectId]);
     return {
+      longestTutorStreak: rhythm.rows[0]!.longest,
       latencies: (await readLatencies(client, [projectId])).latencies,
       providerRejections: {
         rateLimited: rejected.filter((attempt) => attempt.unavailability === 'provider_busy' && (attempt.provider_status === 429 || attempt.provider_status === 529)).length,

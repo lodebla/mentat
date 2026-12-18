@@ -193,6 +193,7 @@ export interface PretestSupportResponse {
   readonly administrationId?: string;
   /** `pretest` for the orientation run, `exercise` for a later direct check. */
   readonly source?: 'pretest' | 'exercise';
+  readonly followUp?: true;
 }
 
 export interface PretestOrientation {

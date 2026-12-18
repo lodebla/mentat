@@ -4,8 +4,11 @@ import { expect, test } from './support/audited-test';
 import { reloadConversation } from '../../packages/testing/src/browser';
 import { tutorRequestContext } from '../../packages/testing/src/tutor-requests';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { createDatabase } from '../../packages/db/src/index';
+import { readConversation } from '../../packages/db/src/tutor-conversation';
 
 const prompt = 'Quale join conserva tutte le righe a sinistra?';
+const pendingQuestion = 'Che cosa succede alle righe senza corrispondenza?';
 const itemFor = (itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt,
   options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 60, version: 1, status: 'draft' });
 
@@ -27,20 +30,33 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
         tutorBodies.push(body);
         if (tutorBodies.length === 1) {
           name = 'explain';
-          args = { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Una LEFT JOIN conserva tutte le righe a sinistra.' }, targetIds: ['t1'] };
+          args = { conceptId: 'joins', intent: 'Spiegare', presentation: { message: `Una LEFT JOIN conserva tutte le righe a sinistra. ${pendingQuestion}` }, question: pendingQuestion, targetIds: ['t1'] };
         } else if (tutorBodies.length === 2) {
           await gate.promise;
           name = 'exercise';
           args = { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare senza aiuti', presentation: { message: 'Facciamo una prova.' } };
+        } else if (tutorBodies.length === 4) {
+          name = 'explain';
+          args = { conceptId: 'joins', intent: 'Collegare', presentation: { message: 'Esatto. La INNER JOIN invece scarta le righe senza corrispondenza.' }, targetIds: ['t2'] };
+        } else if (tutorBodies.length === 5) {
+          name = 'exercise';
+          args = { conceptId: 'joins', knowledgeTarget: 't2', intent: 'Verificare', presentation: { message: 'Proviamo la INNER JOIN.' } };
         } else {
           name = 'explain';
           args = { conceptId: 'joins', intent: 'Commentare', presentation: { message: 'Commento del Tutor sull’esito della prova.' } };
         }
-      } else if (name === 'propose_roadmap') args = { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] };
+      } else if (name === 'propose_roadmap') args = { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [
+        { id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 },
+        { id: 't2', conceptId: 'joins', revision: '1', statement: 'Usare la INNER JOIN', requiredLevel: 2 },
+      ], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] };
       else {
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
         const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
-        if (name === 'submit_exercise_draft') args = { item: itemFor((JSON.parse(text) as { itemId: string }).itemId) };
+        if (name === 'submit_exercise_draft') {
+          const draft = JSON.parse(text) as { itemId: string; targetId: string };
+          if (draft.targetId === 't2') { response.writeHead(500); response.end('unavailable'); return; }
+          args = { item: itemFor(draft.itemId) };
+        }
         else if (name === 'submit_solver_feedback') args = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else { const draft = (JSON.parse(text) as { draft: object }).draft; args = { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item: draft }; }
       }
@@ -108,6 +124,8 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
     // The Tutor introduces the exercise: the pool item replaces the composer and the message announces its wait.
     const panel = page.getByTestId('exercise-panel');
     await expect(panel.getByText(prompt)).toBeVisible();
+    const resumed = chat.getByRole('region', { name: 'Domanda da riprendere' });
+    await expect(resumed).toHaveCount(0);
     await expect(page.getByLabel('Messaggio al Tutor')).toHaveCount(0);
     await expect(chat.getByText('arriverà dopo l’esercizio', { exact: true })).toBeVisible();
     await reloadConversation(page);
@@ -126,6 +144,34 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
     expect(tutorBodies).toHaveLength(3);
     expect(tutorRequestContext(tutorBodies[2]!).evento).toMatchObject({ tipo: 'esito_esercizio', targetId: 't1', esercizio: { prompt }, esito: { risultato: 'fail' } });
     expect(tutorBodies[2]).toContain('Una domanda per dopo la prova');
+    await expect(resumed).toContainText(pendingQuestion);
+    const conversation = (await client.getProject(projectId)).conversation!;
+    const questionId = conversation.entries[0]!.entryId;
+    const { pool } = createDatabase(process.env.DATABASE_URL);
+    try {
+      const lastPage = await readConversation(pool, projectId, conversation.sessionId!, { limit: 1 });
+      expect(lastPage).toMatchObject({ entries: [{ text: 'Commento del Tutor sull’esito della prova.' }],
+        pausedQuestion: { entryId: questionId, text: pendingQuestion } });
+    } finally {
+      await pool.end();
+    }
+    await reloadConversation(page);
+    await resumed.getByRole('button', { name: 'Rispondi' }).click();
+    await composer.fill('Restano, con valori NULL.');
+    await composer.press('Enter');
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.at(-1)?.text).toContain('Esatto. La INNER JOIN');
+    await expect(chat.getByText(/Esatto. La INNER JOIN/)).toBeVisible();
+    await expect(resumed).toHaveCount(0);
+    const entries = (await client.getProject(projectId)).conversation!.entries;
+    expect(entries.find((entry) => entry.text === 'Restano, con valori NULL.')?.replyToEntryId).toBe(questionId);
+    await askExercise.click();
+    await expect.poll(async () => {
+      const state = await client.getProject(projectId);
+      return state.preparationStops?.some((stop) => stop.targetId === 't2' && stop.tutorTurnId === state.conversation?.turnId);
+    }, { timeout: 60_000 }).toBe(true);
+    await expect(chat.getByRole('status').filter({ hasText: 'Mentat non è riuscito a preparare l’esercizio' })).toBeVisible();
+    await expect(composer).toBeEditable();
+    expect(tutorBodies).toHaveLength(5);
   } finally {
     gate.resolve();
     provider.closeAllConnections();

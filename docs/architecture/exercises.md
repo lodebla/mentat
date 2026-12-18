@@ -34,12 +34,18 @@ Una richiesta d'aiuto scritta dopo la domanda non la chiude e non copre: la doma
 La regola è una sola, nella lettura `readCoverage`, che usano il controllo, lo snapshot (`coveredTargets`), il campo `covered` del contesto del Tutor e l'interruttore di test.
 Il controllo è uno solo, in `decideAdministration`, per ogni origine di un esercizio di studio (pannello, azione `exercise`, e quindi anche `probeExerciseAdministration`): su un target non coperto la risposta è il conflitto `target_not_covered`, che il Tutor riceve come correzione con i due rimedi.
 Fa eccezione la dichiarazione del learner di saperlo già (`alreadyKnown`): `true` dal comando del pannello («Lo so già»), oppure `{ quote }` dall'azione `exercise`, valida solo se la citazione normalizzata appare in un messaggio del learner dopo l'ultimo esercizio (come `learnerRequest`; la cancellazione mirata la toglie allo stesso modo).
+Il Tutor valuta la frase intera: una domanda, un dubbio o la richiesta di un esercizio non sono una dichiarazione di conoscenza. La decisione di selezione distingue il pulsante dalla dichiarazione in chat senza copiare di nuovo il messaggio.
 Pretest, test-out, ripasso e la continuazione di una preparazione non passano dal controllo.
 Nella chat di studio si conclude una prova prima di aprirne un’altra, anche da due schede diverse.
 Se una prova è già in preparazione per quella sezione, un altro obiettivo aspetta; la preparazione in anticipo del pool non occupa la chat.
 Lo snapshot pubblica `coveredTargets`: il pannello non offre l'azione principale su un target non coperto, dice che prima viene la spiegazione e offre «Lo so già»; rilegge lo snapshot dopo una spiegazione o un blocco del Tutor e dopo ogni messaggio del learner della sessione di studio (la domanda a cui risponde può essere fuori dalla pagina dell'evento), senza ricaricare la pagina.
 Nel composer, accanto all'allegato, il pulsante «Chiedi un esercizio» invia il normale messaggio «Vorrei fare un esercizio.»
 (`EXERCISE_REQUEST_MESSAGE`), che non vale come risposta a una domanda.
+Dopo l'esito e il commento, la chat ripresenta la domanda lasciata in sospeso.
+«Rispondi» e le opzioni si riferiscono alla domanda originale.
+Il voto dell'esercizio non la chiude.
+Se si ferma la preparazione richiesta in chat, Mentat lo segnala nel turno che l'ha chiesta e indica dove preparare un altro esercizio.
+Non richiama il Tutor per scrivere l'avviso e non blocca la chat.
 In test l'interruttore `MENTAT_TEST_TARGETS_COVERED=all` (solo con `MENTAT_TEST_MODE=1`, default dell'harness) conta come coperto ogni target.
 
 **Ritorno dopo ogni esito.**
@@ -143,6 +149,11 @@ Le richieste interattive restano sulla coda `exercise.prepare` con priorità 1 e
 Il primo posto del livello 2 di ogni obiettivo è chiesto al generatore come item `recall` (`memoryMeasurement: recall` nella richiesta della bozza) nella fascia intermedia, quella con cui la selezione comincia (`initial_intermediate`), così il primo esercizio di livello 2 che il learner riceve misura il richiamo senza cambiare fascia (LEARNQA).
 È una richiesta, non una condizione: un item valido che non misura il richiamo è ammesso lo stesso. Solo la preparazione di un campione di rientro rifiuta una bozza non `recall`.
 
+**Varietà fra livelli.**
+Il generatore cambia la situazione o i valori degli esempi fra livelli, senza cambiare i fatti di una fonte.
+Per gli esercizi preparati in parallelo riceve indicazioni distinte per riconoscimento, richiamo e applicazione.
+Quando ha a disposizione gli esercizi già affrontati, deve evitare di riprenderne il problema anche cambiando formato.
+
 **Tetti di una chiamata e ripetizione (L3POOL).**
 `invokePiAi` ferma una chiamata dopo `modelSilenceMs` senza eventi, dopo `modelFirstContentMs` (90 s) senza un delta non vuoto di testo, ragionamento o argomenti, e dopo `modelTotalMs` (180 s) in tutto, anche se il flusso resta vivo.
 I tre valori stanno in `config/limits.json` (`modelCallLimits`) e valgono per ogni ruolo che passa da `invokePiAi`; il Tutor e il chiarimento hanno il loro ciclo e non cambiano.
@@ -152,6 +163,7 @@ Prima del tetto totale una chiamata appesa del generatore restava aperta finché
 La chiamata fermata è registrata come `failed`, `cause = 'stopped'`, con `stop_reason` `no_content` o `total_duration` (migrazione `0136_L3POOL_call_limits`), distinta da un flusso chiuso dal provider (`provider_fault`).
 Il motivo viaggia come codice (`stopReason` della classificazione, `updateProviderAttempt`), non dal testo del messaggio: resta anche quando un caso di riferimento del Reviewer sostituisce il messaggio, e lo stato operativo dice quale tetto ha fermato la chiamata.
 In una verifica di ruolo una chiamata fermata prima del primo contenuto manca il requisito di streaming; fermata dopo, il run è non valutabile e si ripete.
+
 Nella preparazione un guasto accertato della chiamata (errore o flusso interrotto, silenzio, tetto, connessione caduta prima della risposta) ripete la stessa chiamata una sola volta in tutta la preparazione, a ogni livello (`preparationRepeatsCall`, `PREPARATION_FAULT_REPETITION_LIMIT`): è una ripetizione tecnica, distinta dal limite di invocazioni del ruolo.
 Un output non valido, un rifiuto, un annullamento, un esito incerto dopo un crash e un errore nel salvare un output ricevuto non si ripetono.
 La chiamata il cui output non risulta salvato resta `sending` fino al commit finale del lavoro, che la chiude `uncertain`; una riga `received` resta com'è.
@@ -500,4 +512,8 @@ Non avvia nulla: nessuna generazione, nessun ritiro, nessun effetto sulla scelta
   Diventano disponibili quando una somministrazione dell'item ha un'evidenza (valutazione conclusa, come la soluzione nella vista dell'esercizio); una risposta inviata la cui valutazione è in errore non basta.
   Una preparazione trattenuta o fallita non ha esercizio: i suoi testi restano nascosti.
 - Interfaccia: l'elenco «Tracce di preparazione degli esercizi» nella diagnostica operativa (`apps/web/app/tester-operations.tsx`), letto indipendentemente dal resto: se la lettura delle tracce fallisce il resto resta.
+- La diagnostica distingue un flusso silenzioso, uno senza contenuto utile e una chiamata che supera la durata massima.
+- «Ritmo del Tutor» mostra la serie più lunga di messaggi consegnati e non interrotti fra due valutazioni, compresa la serie iniziale e quella finale.
+  Il conteggio riparte per ogni sessione di studio, esclude preparazione e ripasso e non legge il testo dei messaggi.
+  Senza messaggi mostra «nessuna osservazione».
 - Non è un fatto di progetto (corpus invariato) e non ha tabelle proprie: la cancellazione mirata la copre già.

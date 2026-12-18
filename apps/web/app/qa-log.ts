@@ -5,7 +5,7 @@ import type { CommandExchange } from '@mentat/sdk';
  * I20: the tester's QA surface on the integrated screens. Every entry and every panel value is made of identifiers, sequences, versions and
  * codes only: never the learner's text, a solution, a criterion or a provider's message.
  */
-export type QaKind = 'command' | 'receipt' | 'sse' | 'resync' | 'job' | 'invocation' | 'silence_cap' | 'quota' | 'simulation';
+export type QaKind = 'command' | 'receipt' | 'sse' | 'resync' | 'job' | 'invocation' | 'silence_cap' | 'no_content' | 'total_duration' | 'quota' | 'simulation';
 export type QaRecord = { readonly mentat: 'qa'; readonly kind: QaKind } & Readonly<Record<string, string | number | null | Readonly<Record<string, string>>>>;
 export interface QaEntry { readonly kind: QaKind; readonly text: string; readonly record: QaRecord }
 
@@ -172,11 +172,13 @@ export function operationsEntries(projectId: string, view: TesterOperationsView,
     }
   }
   for (const problem of view.technicalProblems) {
-    if (problem.kind !== 'silence_cap') continue;
-    add(`silence:${problem.workId}:${problem.occurredAt}`, () => ({
-      kind: 'silence_cap',
-      text: `Tetto di silenzio raggiunto${simulatedWords(problem.simulated)}: lavoro ${problem.workId} interrotto${problem.reason ? `, ${problem.reason}` : ''}.`,
-      record: { mentat: 'qa', kind: 'silence_cap', projectId, workId: problem.workId, reason: problem.reason, ...origin(problem.simulated) },
+    const { kind } = problem;
+    if (kind !== 'silence_cap' && kind !== 'no_content' && kind !== 'total_duration') continue;
+    const label = kind === 'silence_cap' ? 'Tetto di silenzio raggiunto' : kind === 'no_content' ? 'Nessun contenuto entro il tempo previsto' : 'Durata massima della chiamata raggiunta';
+    add(`${kind}:${problem.workId}:${problem.occurredAt}`, () => ({
+      kind,
+      text: `${label}${simulatedWords(problem.simulated)}: lavoro ${problem.workId} interrotto${problem.reason ? `, ${problem.reason}` : ''}.`,
+      record: { mentat: 'qa', kind, projectId, workId: problem.workId, reason: problem.reason, ...origin(problem.simulated) },
     }));
   }
   return entries;

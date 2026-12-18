@@ -24,6 +24,8 @@ export interface PretestResponseObservation {
   readonly source?: 'pretest' | 'exercise';
   /** The pretest run of an answer: a later run that asked the same target and revision again replaces the earlier runs' answers there. */
   readonly assessmentRunId?: string;
+  /** A follow-up on the basics can orient this target, never the entire node. */
+  readonly followUp?: boolean;
 }
 
 export interface ClassifyPretestInput {
@@ -110,18 +112,21 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
         firstCurrent.set(response.targetId, index);
       }
     }
+    // A successful redo replaces the fallback it no longer needs, not independent observations of another target.
+    const redo = responses.findLastIndex((response) => response.source === 'pretest' && !response.followUp && response.verdict === 'pass');
     const deciding: PretestResponseObservation[] = [];
     const superseded: PretestResponseObservation[] = [];
     for (const [index, response] of responses.entries()) {
-      if (index < firstCurrent.get(response.targetId)!) superseded.push(response);
+      if (index < firstCurrent.get(response.targetId)! || (response.followUp && index < redo)) superseded.push(response);
       else deciding.push(response);
     }
     const hasDifficulty = deciding.some(({ verdict }) => verdict === 'partial' || verdict === 'fail');
     const passes = deciding.filter(({ verdict }) => verdict === 'pass');
-    const passedTargets = new Set(passes.map(({ targetId }) => targetId));
+    const primaryPass = passes.some((response) => !response.followUp && (response.source !== 'exercise'
+      || !responses.some((other) => other.targetId === response.targetId && other.followUp)));
     let status: PretestOrientation['status'] = 'unassessed';
     if (hasDifficulty) status = 'needs_check';
-    else if (passedTargets.size > 0 && passedTargets.size === firstCurrent.size) status = 'verified_l2';
+    else if (primaryPass && deciding.every(({ verdict }) => verdict === 'pass')) status = 'verified_l2';
     const supportingResponses = status === 'verified_l2' ? passes : deciding;
     const targetRevisions: TargetRevisionRef[] = [
       ...new Map(supportingResponses.map(({ targetId, targetRevision }) => [
@@ -138,6 +143,7 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
       occurredAt: response.observedAt,
       ...(response.administrationId ? { administrationId: response.administrationId } : {}),
       ...(response.source ? { source: response.source } : {}),
+      ...(response.followUp ? { followUp: true } : {}),
     });
     orientations.push(withOrientationId(input.runId, {
       conceptId,
@@ -205,7 +211,7 @@ export const PRETEST_MAX_DURATION_SECONDS = 45;
 const PRETEST_QUESTION_CAP = 15;
 
 /**
- * The one target a pretest asks of a concept (its probe): the one with the highest required level, the last in roadmap order among
+ * The first target a pretest asks of a concept: the one with the highest required level, the last in roadmap order among
  * equals. `null` for a concept without targets, which is never asked.
  */
 export function pretestProbeTarget<Target extends RoadmapTarget>(roadmap: { readonly targets: readonly Target[] }, conceptId: string): Target | null {
@@ -216,10 +222,23 @@ export function pretestProbeTarget<Target extends RoadmapTarget>(roadmap: { read
   return probe;
 }
 
-/** The real maximum of a pretest on this roadmap: one question per concept with targets, never above the cap. */
+/** After a missed probe, ask about the first target at the lowest strictly easier required level. */
+export function pretestBaseTarget<Target extends RoadmapTarget>(targets: readonly Target[], probe: Target): Target | null {
+  let base: Target | null = null;
+  for (const target of targets) {
+    if (target.conceptId === probe.conceptId && target.requiredLevel < (base ?? probe).requiredLevel) base = target;
+  }
+  return base;
+}
+
+/** One primary probe per node, plus at most one follow-up where the levels differ. */
 export function pretestQuestionLimit(roadmap: RoadmapStructure): number {
-  const asked = new Set(roadmap.targets.map(({ conceptId }) => conceptId));
-  return Math.min(PRETEST_QUESTION_CAP, roadmap.concepts.filter(({ id }) => asked.has(id)).length);
+  let limit = 0;
+  for (const targets of Map.groupBy(roadmap.targets, (target) => target.conceptId).values()) {
+    limit += targets.some((target) => target.requiredLevel !== targets[0]!.requiredLevel) ? 2 : 1;
+    if (limit >= PRETEST_QUESTION_CAP) return PRETEST_QUESTION_CAP;
+  }
+  return limit;
 }
 
 /**

@@ -14,6 +14,8 @@ let cookie = '';
 let generated = 0;
 let performanceId = '';
 
+let mixedLevels = false;
+
 test.beforeAll(async ({ baseURL }) => {
   provider = createServer((request, response) => {
     let body = '';
@@ -29,7 +31,8 @@ test.beforeAll(async ({ baseURL }) => {
         { id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] },
         { id: 'subqueries', title: 'Sottoquery', estimatedMinutes: 30, prerequisiteIds: ['joins'] },
       ], targets: [
-        { id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 },
+        { id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: mixedLevels ? 3 : 2 },
+        ...(mixedLevels ? [{ id: 'base', conceptId: 'joins', revision: '1', statement: 'Individuare la chiave comune', requiredLevel: 2 }] : []),
         { id: 't2', conceptId: 'subqueries', revision: '1', statement: 'Richiamare una sottoquery', requiredLevel: 2 },
       ], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subqueries'] }] };
       else if (name === 'submit_exercise_draft') {
@@ -90,7 +93,7 @@ test.afterAll(async () => {
 test.beforeEach(async ({ page, baseURL }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
-  await openOnlyProject(page);
+  if (!mixedLevels) await openOnlyProject(page);
 });
 
 /** A wrong answer: an open one to a pretest probe, a completion to a test-out trial. */
@@ -108,7 +111,7 @@ async function answerWrong(scope: Locator) {
 test('the single initial offer can be skipped: the available nodes are listed without a recommendation, and the choice persists', async ({ page }) => {
   const pretest = page.getByRole('region', { name: 'Pretest' });
   // One short question per node with targets: two nodes, two questions at most.
-  await expect(pretest.getByText('Sono al massimo 2 domande brevi, una per nodo: puoi fermarti quando vuoi.')).toBeVisible();
+  await expect(pretest.getByText(/Sono al massimo 2 domande brevi/)).toBeVisible();
   await pretest.getByRole('button', { name: 'Salta, scelgo io' }).click();
   await expect(pretest.getByRole('list', { name: 'Nodi disponibili' }).getByRole('button', { name: 'Join' })).toBeVisible();
   await expect(pretest.getByText(/^Proposta:/)).toHaveCount(0);
@@ -127,6 +130,7 @@ test('a pretest from the menu shows its counter, ends by itself past a missed fo
   // A wrong answer on the only foundation leaves nothing above it to ask: the pretest ends by itself.
   await expect(pretest.getByText('Pretest concluso: per ora non ci sono altre domande utili. Risposte: 1 di 2.')).toBeVisible();
   await expect(outcomes).toContainText('Riconoscere le join: da controllare');
+  await expect(pretest.getByText(/Il pretest indica il livello di partenza/)).toBeVisible();
   await expect(outcomes).toContainText('Richiamare una sottoquery: materiale non valutato');
   // Stopped mid-way: before any answer, whatever the first step shows.
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
@@ -235,4 +239,37 @@ test('a passed probe opens the dependent node «con riserva» from the pretest, 
   await expect.poll(async () => (await client.getProject(passedId)).focus.access.filter(({ conceptId }) => conceptId === 'subqueries')
     .map(({ mode, reasons }) => ({ mode, reasons: reasons.map(({ prerequisiteId, reason }) => ({ prerequisiteId, reason })) })), { timeout: 30_000 })
     .toEqual([{ mode: 'relaxed', reasons: [{ prerequisiteId: 'joins', reason: 'pretest' }] }]);
+});
+
+test.describe('a second probe on the basics', () => {
+  test.beforeAll(() => { mixedLevels = true; });
+  for (const width of [1280, 390]) test(`at ${width}px a correct follow-up orients only the base after reload`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const topic = `SQL R09 basi ${width}`;
+    const id = await approvedProject(topic);
+    await page.goto('/');
+    const href = await page.locator('[data-testid^="home-project-"]').filter({ hasText: topic }).getAttribute('href');
+    await page.goto(new URL(href!.replace(/:studio$/, ''), page.url()).toString());
+    const pretest = page.getByRole('region', { name: 'Pretest' });
+    await pretest.getByRole('button', { name: 'Inizia' }).click();
+    await answerWrong(pretest);
+    await expect.poll(async () => (await client.getProject(id)).pretest?.classifications.t1).toBe('needs_check');
+    await pretest.getByRole('button', { name: 'Prossima domanda' }).click();
+    await expect.poll(async () => (await client.getProject(id)).exercises?.at(-1)?.targetId).toBe('base');
+    await page.reload();
+    const panel = pretest.getByTestId('exercise-panel');
+    await panel.getByTestId('exercise-open-answer').fill(PROBE_RIGHT_ANSWER);
+    await panel.getByTestId('exercise-submit').click();
+    await panel.getByTestId('exercise-difficulty-easy').click();
+    await expect.poll(async () => (await client.getProject(id)).pretest?.status).toBe('concluded');
+    await expect(pretest.getByTestId('pretest-proposal')).toContainText('Riconoscere le join');
+    await expect(pretest.getByRole('button', { name: 'Parti da qui' })).toBeVisible();
+    await expect(pretest.getByRole('list', { name: 'Esito del pretest' })).toContainText('Individuare la chiave comune: verificato a livello 2');
+    const result = await client.getProject(id);
+    expect(result.coveredTargets).toEqual(['base']);
+    expect(result.pretest?.classifications).toEqual({ t1: 'needs_check', base: 'verified_l2' });
+    const learning = result.learning as { projections: { targets: { progress: string }[]; availability: { conceptId: string; availability: string }[] } };
+    expect(learning.projections.targets.some(({ progress }) => progress === 'learned')).toBe(false);
+    expect(learning.projections.availability.find(({ conceptId }) => conceptId === 'subqueries')?.availability).toBe('locked');
+  });
 });

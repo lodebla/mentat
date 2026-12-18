@@ -40,7 +40,7 @@ interface PreparationKey { projectId: string; targetId: string; targetRevision: 
  * attempt after an outcome, a review re-entry, also when a request without a learner cause promoted it). Recorded on the row, never read
  * from the queue priority (migration `0135_FLAKY`).
  */
-interface LastPreparation { work_id: string; status: string; automatic: boolean }
+interface LastPreparation { work_id: string; status: string; automatic: boolean; tutor_turn_id: string | null }
 
 /**
  * The last preparation of each key (same project and purpose), by the order the requests use: a pending one first, then the most recent.
@@ -50,9 +50,9 @@ interface LastPreparation { work_id: string; status: string; automatic: boolean 
  */
 async function lastPreparations(client: Pool | PoolClient, projectId: string, keys: readonly Omit<PreparationKey, 'projectId' | 'probe'>[],
   scope: { band?: ExerciseDifficultyBand | null; requestsOnly?: boolean; reviewAware?: boolean; probe?: { runId: string } | undefined }): Promise<(LastPreparation | undefined)[]> {
-  const rows = await client.query<{ work_id: string | null; status: string; automatic: boolean }>(
-    `SELECT last.work_id, last.status, last.automatic FROM unnest($2::text[], $3::text[], $4::int[]) WITH ORDINALITY AS k(target_id, target_revision, level, ord)
-     LEFT JOIN LATERAL (SELECT p.work_id, p.status, (p.purpose = 'study' AND p.automatic) AS automatic
+  const rows = await client.query<{ work_id: string | null; status: string; automatic: boolean; tutor_turn_id: string | null }>(
+    `SELECT last.work_id, last.status, last.automatic, last.tutor_turn_id FROM unnest($2::text[], $3::text[], $4::int[]) WITH ORDINALITY AS k(target_id, target_revision, level, ord)
+     LEFT JOIN LATERAL (SELECT p.work_id, p.status, (p.purpose = 'study' AND p.automatic) AS automatic, p.administration_request->>'tutorTurnId' AS tutor_turn_id
        FROM exercise_preparations p JOIN work_items w ON w.id = p.work_id
        WHERE p.project_id = $1 AND p.target_id = k.target_id AND p.target_revision = k.target_revision AND p.level = k.level
          AND ($5::text IS NULL OR p.difficulty_band = $5 OR p.difficulty_band IS NULL)
@@ -64,7 +64,7 @@ async function lastPreparations(client: Pool | PoolClient, projectId: string, ke
      ORDER BY k.ord`,
     [projectId, keys.map((key) => key.targetId), keys.map((key) => key.targetRevision), keys.map((key) => key.level), scope.band ?? null,
       scope.requestsOnly === true, scope.reviewAware === true, scope.probe ? 'pretest_probe' : 'study', scope.probe?.runId ?? null]);
-  return rows.rows.map((row) => row.work_id === null ? undefined : { work_id: row.work_id, status: row.status, automatic: row.automatic });
+  return rows.rows.map((row) => row.work_id === null ? undefined : { ...row, work_id: row.work_id });
 }
 
 /**
@@ -106,7 +106,7 @@ export async function lastPreparationStopped(client: Pool | PoolClient, key: Pre
 }
 
 /** A study request of the learner stopped on a target × revision × level, and the preparation that stops it (`stops`). */
-export interface PreparationStop { targetId: string; targetRevision: string; level: 1 | 2 | 3; workId: string }
+export interface PreparationStop { targetId: string; targetRevision: string; level: 1 | 2 | 3; workId: string; tutorTurnId?: string }
 
 /**
  * The stops of a learner's study request on every target of the approved roadmap (`targets`, as the caller read it), at the level its next
@@ -119,7 +119,11 @@ export async function readPreparationStops(client: Pool | PoolClient, projectId:
     .map((level) => ({ targetId: target.id, targetRevision: target.revision, level })));
   if (keys.length === 0) return [];
   const last = await lastForInteractive(client, projectId, keys, true);
-  return keys.flatMap((key, index) => stops(last[index], true) ? [{ ...key, workId: last[index]!.work_id }] : []);
+  return keys.flatMap((key, index) => {
+    const preparation = last[index];
+    if (!preparation || !stops(preparation, true)) return [];
+    return [{ ...key, workId: preparation.work_id, ...(preparation.tutor_turn_id ? { tutorTurnId: preparation.tutor_turn_id } : {}) }];
+  });
 }
 
 /** Caller holds the project lock. Failed automatic work is never silently retried: only a new outcome gets one attempt (`afterOutcome`). */

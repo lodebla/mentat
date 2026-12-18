@@ -449,6 +449,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // An outcome stands where its exercise was given: what the Tutor and the learner write after it goes below it, at the end and in view.
   // An exercise still to answer is the thing to do, so it closes the log.
   const exercisePlace = exercise && !exerciseBlocking ? exercise.administeredSeq ?? Infinity : Infinity;
+  // Resume the original question, not a second Tutor turn. Its confirmed reply closes both views, also after a reload.
+  const resume = exercise?.phase === 'evaluated' && !responding && !shown?.commentingExercise
+    && shown?.pausedQuestion?.exerciseId === exercise.exerciseId ? shown.pausedQuestion : undefined;
   const logOf = (shownItems: typeof items) => <ArtifactsReadOnly.Provider value={away !== null}><div className="tutor-log" aria-live="polite" aria-relevant="additions text">
     {shownItems.map(({ seq, entry, resumption, section }) => section ? <h3 key={`section:${seq}`} id={`tutor-section-${sessionId ?? ''}-${seq}`} tabIndex={-1} className="tutor-section-heading" data-testid="tutor-section-heading">{nodeTitle(section.nodeId)}</h3> : resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
       {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}
@@ -538,6 +541,14 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && latest.options && <div className="tutor-options" aria-label="Opzioni di risposta">{latest.options.map((option, index) => <button key={option} type="button" data-testid={`tutor-option-${latest.entryId}-${index}`} onClick={() => void send(option, latest.entryId)}><span><InlineMarkdown text={option} /></span></button>)}</div>}
         {responding && <p role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta rispondendo…</p>}
         {itemsAfter.length === 0 && exerciseBlock}
+        {!away && !exerciseBlocking && shown?.turnId && snapshot.preparationStops?.some((stop) => stop.tutorTurnId === shown.turnId) &&
+          <p role="status" className="tutor-note">Mentat non è riuscito a preparare l’esercizio. Puoi continuare la chat o scegliere «Prepara un nuovo esercizio» nel pannello degli esercizi.</p>}
+        {resume && <section className="open-question" aria-label="Domanda da riprendere">
+          <strong>Riprendiamo la domanda</strong>
+          <TutorMarkdown text={resume.text} />
+          {resume.options?.map((option) => <button key={option} type="button" onClick={() => void send(option, resume.entryId)}><InlineMarkdown text={option} /></button>)}
+          <button type="button" className="small" onClick={() => { setReplyTo({ entryId: resume.entryId, text: resume.text }); composer.current?.focus(); }}>Rispondi</button>
+        </section>}
         {cards && !exercise && <div className="tutor-cards">{cards}</div>}
         <div ref={end} className="tutor-end" aria-hidden="true" />
       </div>

@@ -1,4 +1,4 @@
-import { attachmentPlaceholder, preparationContext, probeVerifiedConceptIds, REPHRASE_LABELS, type ConceptAvailability, type LearningResult, type PreparationProjectFacts, type PrerequisiteToRevisit, type PretestOrientation, type RephraseChoice, type ReviewNeedFact, type RoadmapProposal, type SummaryAttachment, type TargetExerciseState, type TargetProgress } from '@mentat/engine';
+import { attachmentPlaceholder, preparationContext, probeVerifiedTargetIds, REPHRASE_LABELS, type ConceptAvailability, type LearningResult, type PreparationProjectFacts, type PrerequisiteToRevisit, type PretestOrientation, type RephraseChoice, type ReviewNeedFact, type RoadmapProposal, type SummaryAttachment, type TargetExerciseState, type TargetProgress } from '@mentat/engine';
 import { dataDate, withoutInactiveSourceContent, type PretestQuestion, type ReviewReport, type StoredSummary } from '@mentat/db';
 
 /*
@@ -189,12 +189,9 @@ const PROGRESS_WORDS: Readonly<Record<TargetProgress, string>> = { unseen: 'da i
 const ACCESS_WORDS: Readonly<Record<ConceptAvailability, string>> = { available: 'disponibile', available_relaxed: 'con riserva', locked: 'bloccato dai prerequisiti' };
 
 /**
- * What the pretest says of a node (`readPretestOrientations`): verified when its own pretest probe passed (`probeVerifiedConceptIds`, the
- * qualification the coverage gate and the ladder read), to check by a direct answer that did not pass, presumed from a verified node that
- * needs it, otherwise not assessed (a `verified_l2` resting only on study passes is no pretest result).
+ * A primary pass verifies the node; a follow-up pass verifies only the objective it tested.
  */
-function pretestReading(orientations: readonly PretestOrientation[], conceptId: string, verified: ReadonlySet<string>): 'verificato' | 'da verificare' | 'presunto' | 'non valutato' {
-  if (verified.has(conceptId)) return 'verificato';
+function pretestReading(orientations: readonly PretestOrientation[], conceptId: string): 'da verificare' | 'presunto' | 'non valutato' {
   const own = orientations.filter((orientation) => orientation.conceptId === conceptId);
   if (own.some((orientation) => orientation.origin === 'direct' && orientation.status !== 'unassessed' && orientation.status !== 'verified_l2')) return 'da verificare';
   return own.some((orientation) => orientation.origin === 'inferred' && orientation.status === 'presumed_known') ? 'presunto' : 'non valutato';
@@ -216,8 +213,8 @@ export interface TutorActionFact {
  * pretest of the node, covered, the highest level passed and the last outcome (`targetExerciseStates`). TUTOR12: every other node with the
  * id and statement of its targets, so that the Tutor finds in the map the node where a topic is treated (a question or request that belongs
  * to another node is pointed there by the map, never by a name in the conversation); the rest of them it reads with `read_node`. Each
- * target of the active node says how to open it (`partenza`, D25): from a problem when its node's own pretest probe passed
- * (`probeVerifiedConceptIds`) or it has a valid pass, otherwise from an explanation; and how many questions in a row the Tutor asked on it
+ * target of the active node says how to open it (`partenza`, D25): from a problem when the pretest verified it
+ * (`probeVerifiedTargetIds`) or it has a valid pass, otherwise from an explanation; and how many questions in a row the Tutor asked on it
  * (`domandeDiFila`): the latest Tutor messages that are `ask` declaring it. No rule of the code acts on either: the prompt does.
  */
 export function tutorMap(input: {
@@ -228,7 +225,7 @@ export function tutorMap(input: {
   const active = roadmap.concepts.find((concept) => concept.id === nodeId);
   const withTargets = new Set([nodeId, ...active?.prerequisiteIds ?? [], ...roadmap.concepts.filter((concept) => concept.prerequisiteIds.includes(nodeId)).map((concept) => concept.id)]);
   const states = new Map(input.targetStates.map((state) => [state.targetId, state]));
-  const verified = probeVerifiedConceptIds(input.pretestOrientations, roadmap.targets);
+  const verified = probeVerifiedTargetIds(input.pretestOrientations, roadmap.targets);
   const asksInARow = (targetId: string) => {
     const broken = input.tutorActions.findIndex((entry) => entry.action !== 'ask' || !entry.targetIds.includes(targetId));
     return broken < 0 ? input.tutorActions.length : broken;
@@ -238,9 +235,10 @@ export function tutorMap(input: {
     const availability = learning?.projections.availability.find((entry) => entry.conceptId === concept.id)?.availability ?? 'locked';
     const node = { id: concept.id, titolo: concept.title, stato: PROGRESS_WORDS[progress], accesso: ACCESS_WORDS[availability], prerequisiti: concept.prerequisiteIds };
     if (!withTargets.has(concept.id)) return { ...node, obiettivi: roadmap.targets.filter((target) => target.conceptId === concept.id).map((target) => ({ id: target.id, enunciato: target.statement })) };
-    const pretest = pretestReading(input.pretestOrientations, concept.id, verified);
+    const nodePretest = pretestReading(input.pretestOrientations, concept.id);
     return { ...node, obiettivi: roadmap.targets.filter((target) => target.conceptId === concept.id).map((target) => {
       const state = states.get(target.id);
+      const pretest = verified.has(target.id) ? 'verificato' : nodePretest;
       const objective = { id: target.id, enunciato: target.statement, livelloRichiesto: target.requiredLevel, pretest, coperto: state?.covered ?? false,
         livelloSuperato: state?.highestPassedLevel ?? null, ultimoEsito: state?.lastOutcome ?? null };
       if (concept.id !== nodeId) return objective;

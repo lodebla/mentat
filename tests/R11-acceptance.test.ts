@@ -350,7 +350,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     const projectId = await approvedProject('Pretest saltato');
     const offered = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
     // One short question per node with targets: two at most.
-    expect(JSON.stringify(offered.pretest)).toContain('al massimo 2 domande brevi, una per nodo: puoi fermarti quando vuoi');
+    expect(JSON.stringify(offered.pretest)).toContain('al massimo 2 domande brevi');
     // The same skip command twice is one choice.
     const skip = { commandId: newCommandId(), choice: 'skip' as const };
     await client.choosePretest(projectId, skip);

@@ -36,7 +36,7 @@ const allowed = { strictTools: true, parallelToolCallsDisabled: true };
 
 describe('role verification suites', () => {
   it('declares its scenarios with three evaluable runs and the invocation cap for each suite role', () => {
-    for (const [role, scenarios] of [['tutor', 14], ['reviewer', 5], ['solver', 5]] as const) {
+    for (const [role, scenarios] of [['tutor', 17], ['reviewer', 5], ['solver', 5]] as const) {
       const consumption = declaredVerificationConsumption(role);
       expect(consumption).toMatchObject({ scenarios, runsPerScenario: 3 });
       expect(consumption.maxInvocations).toBeGreaterThanOrEqual(15);

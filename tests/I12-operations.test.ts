@@ -104,6 +104,7 @@ describe('I12: operations diagnostics, access and history before I12', () => {
     const attempts = await database.pool.query<{ attempt_class: string; cause: string | null }>('SELECT attempt_class, cause FROM provider_attempts WHERE tutor_turn_id = $1 ORDER BY attempt_number', [turnId]);
     expect(attempts.rows).toEqual([{ attempt_class: 'uncertain', cause: 'provider_fault' }, { attempt_class: 'received', cause: null }]);
     const view = await client.getTesterOperations(projectId);
+    expect(view.longestTutorStreak).toBe(1);
     expect(view.jobs.find(({ workId }) => workId === turnId)).toMatchObject({ type: 'tutor_turn', attempt: 2, outcome: 'completed', interruptionReason: null });
     expect(view.turns.find((turn) => turn.turnId === turnId)).toMatchObject({ status: 'completed', corrections: [] });
   }, 120_000);
@@ -114,6 +115,7 @@ describe('I12: operations diagnostics, access and history before I12', () => {
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Storico precedente', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
     await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');
     const empty = await client.getTesterOperations(projectId);
+    expect(empty.longestTutorStreak).toBeNull();
     // No observation is never a zero (the creation of the project has waited in the queue, for 0 ms on the test clock).
     for (const latency of empty.latencies) {
       expect(latency.median === null && latency.p95 === null).toBe(latency.sampleSize === 0);
@@ -143,6 +145,10 @@ describe('I12: operations diagnostics, access and history before I12', () => {
     const silentTurn = await turn(0);
     await tutorAttempt(silentTurn, 1, 1, { attemptClass: 'received', validation: 'refused', rejection: 'invalid_arguments', firstTokenMs: 400 });
     await tutorAttempt(silentTurn, 2, 2, { attemptClass: 'failed', cause: 'stopped', stopReason: 'silence' });
+    const emptyTurn = await turn(6);
+    await tutorAttempt(emptyTurn, 1, 6, { attemptClass: 'failed', cause: 'stopped', stopReason: 'no_content' });
+    const tooLong = await turn(12);
+    await tutorAttempt(tooLong, 1, 12, { attemptClass: 'failed', cause: 'stopped', stopReason: 'total_duration' });
     // A cancellation is no silence; nor is a stop written before I12, which has no code.
     const cancelledTurn = await turn(20);
     await tutorAttempt(cancelledTurn, 1, 20, { attemptClass: 'failed', cause: 'stopped', stopReason: 'cancelled' });
@@ -194,6 +200,10 @@ describe('I12: operations diagnostics, access and history before I12', () => {
 
     const view: TesterOperationsView = await client.getTesterOperations(projectId);
     expect(view.technicalProblems.filter(({ kind }) => kind === 'silence_cap')).toEqual([{ kind: 'silence_cap', occurredAt: at(4).toISOString(), workId: silentTurn, reason: 'tutor' }]);
+    expect(view.technicalProblems.filter(({ kind }) => kind === 'no_content' || kind === 'total_duration')).toEqual([
+      { kind: 'total_duration', occurredAt: at(14).toISOString(), workId: tooLong, reason: 'tutor' },
+      { kind: 'no_content', occurredAt: at(8).toISOString(), workId: emptyTurn, reason: 'tutor' },
+    ]);
     expect(view.technicalProblems.find(({ kind }) => kind === 'roadmap_error')).toEqual({ kind: 'roadmap_error', occurredAt: at(230).toISOString(), workId: roadmapWork, reason: 'technical_error' });
     expect(view.technicalProblems.filter(({ kind }) => kind === 'roadmap_restart')).toEqual([{ kind: 'roadmap_restart', occurredAt: at(221).toISOString(), workId: roadmapWork, reason: null }]);
     expect(view.turns.find(({ turnId }) => turnId === silentTurn)).toMatchObject({ corrections: [{ reason: 'invalid_arguments', modelConfigId }], continuitySummaryMissing: false });
@@ -212,7 +222,7 @@ describe('I12: operations diagnostics, access and history before I12', () => {
     expect(view.administrations).toEqual([{ exerciseId, cycles: [expect.objectContaining({ cycleId: runId, status: 'evaluated', invocations: [expect.objectContaining({ role: 'reviewer', status: 'received' })] })] }]);
     const latency = (phase: string) => view.latencies.find((entry) => entry.phase === phase);
     expect(latency('tutor_first_token')).toEqual({ phase: 'tutor_first_token', median: 1_400, p95: 1_400, sampleSize: 1 });
-    expect(latency('tutor_turn_end')).toEqual({ phase: 'tutor_turn_end', median: 5_000, p95: 5_000, sampleSize: 5 });
+    expect(latency('tutor_turn_end')).toEqual({ phase: 'tutor_turn_end', median: 5_000, p95: 5_000, sampleSize: 7 });
     expect(latency('evaluation_wait')).toEqual({ phase: 'evaluation_wait', median: 12_000, p95: 12_000, sampleSize: 1 });
     expect(latency('roadmap_generation')).toEqual({ phase: 'roadmap_generation', median: 30_000, p95: 30_000, sampleSize: 1 });
     expect(latency('pool_generation')).toEqual({ phase: 'pool_generation', median: 20_000, p95: 20_000, sampleSize: 1 });

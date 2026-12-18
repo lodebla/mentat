@@ -107,10 +107,23 @@ export async function readConversation(client: Queryable, projectId: string, req
   const hasOlder = pageSize !== null && page.rows.length > pageSize;
   const entries = { rows: hasOlder ? page.rows.slice(1) : page.rows };
   const entryIds = entries.rows.map((entry) => entry.id);
-  const open = sessionId ? await client.query<{ id: string }>(
-    `SELECT a.id FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id WHERE a.session_id = $1 AND ${OPEN_QUESTION}`, [sessionId],
+  const open = sessionId ? await client.query<{ id: string; text: string; options: string[] | null; exercise_id: string | null }>(
+    `SELECT a.id, COALESCE(a.question, a.text) AS text, a.options, paused.exercise_id
+     FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id
+     LEFT JOIN LATERAL (
+       SELECT x.id AS exercise_id FROM tutor_entries request
+       JOIN exercise_administrations x ON x.tutor_turn_id = request.turn_id AND x.session_id = request.session_id
+       WHERE request.session_id = a.session_id AND request.author = 'learner' AND request.text = $2 AND request.seq > a.seq
+         AND x.evaluation_status = 'evaluated'
+         AND NOT EXISTS (SELECT 1 FROM tutor_entries t WHERE t.session_id = a.session_id AND t.author = 'tutor'
+           AND NOT t.interrupted AND t.seq > a.seq AND t.seq < request.seq)
+         AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id = a.session_id AND c.seq > a.seq)
+       ORDER BY request.seq DESC LIMIT 1
+     ) paused ON true
+     WHERE a.session_id = $1 AND ${OPEN_QUESTION} ORDER BY a.seq DESC`, [sessionId, EXERCISE_REQUEST_MESSAGE],
   ) : { rows: [] };
   const openQuestions = new Set(open.rows.map((row) => row.id));
+  const paused = before === null ? open.rows.find((row) => row.exercise_id) : undefined;
   const latest = sessionId ? await client.query<{ id: string; status: string; stopped_by_learner: boolean; unavailability: string | null; retry_after_ms: number | null; completed_at: Date | null; comments_exercise: boolean }>(
     `SELECT t.id, t.status, t.stopped_by_learner, COALESCE(t.failure_unavailability, attempt.unavailability) AS unavailability, attempt.retry_after_ms, attempt.completed_at,
        t.exercise_id IS NOT NULL AS comments_exercise
@@ -235,6 +248,8 @@ export async function readConversation(client: Queryable, projectId: string, req
     ...((status === 'accepted' || status === 'running') && latest.rows[0]?.comments_exercise ? { commentingExercise: true as const } : {}),
     ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}),
     ...(nextStep ? { nextStep } : {}),
+    ...(paused ? { pausedQuestion: { entryId: paused.id, text: paused.text, exerciseId: paused.exercise_id,
+      ...(paused.options ? { options: paused.options } : {}) } } : {}),
     ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),
     ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: resumptionLabel(row.suspended_at) })) } : {}),
     // ONECHAT: a chat that crossed nodes is divided in sections, the first from the start of the log; all of them, whatever page this is.

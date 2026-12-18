@@ -23,7 +23,7 @@ export interface MeasureDefinition {
 export const MEASURE_DEFINITIONS: readonly MeasureDefinition[] = Object.freeze([
   {
     id: 'learned_targets', version: 'learned-targets-v1', introducedAt: '2026-01-01T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
-    definition: 'Target distinti che raggiungono per la prima volta «appreso» nel periodo, separando il percorso dalle conoscenze già dimostrate nel pretest o nel test-out. Una riconferma di una revisione nuova non è un nuovo target appreso. Il denominatore conta i target di ogni versione della roadmap in vigore nel periodo: una patch successiva non lo cambia.',
+    definition: 'Target distinti che raggiungono per la prima volta «appreso» nel periodo, separando il percorso dalle conoscenze già dimostrate nel test-out. Una riconferma di una revisione nuova non è un nuovo target appreso. Il denominatore conta i target di ogni versione della roadmap in vigore nel periodo: una patch successiva non lo cambia.',
     denominator: 'Target della roadmap nel periodo.',
   },
   {
@@ -43,7 +43,7 @@ export const MEASURE_DEFINITIONS: readonly MeasureDefinition[] = Object.freeze([
   },
   {
     id: 'learning_speed', version: 'learning-speed-v1', introducedAt: '2026-01-01T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
-    definition: 'Target e concetti appresi per la prima volta in ogni settimana (lunedì UTC) del periodo; per ogni target, i tentativi reali (valutati, validi, non tecnici) e i giorni di calendario dal primo tentativo alla prima milestone, con mediana e numerosità sui target appresi lungo il percorso. I target non ancora appresi restano «in corso». Le riconferme e le nuove revisioni non sono nuove prime milestone; i target già dimostrati nel pretest o nel test-out sono contati a parte.',
+    definition: 'Target e concetti appresi per la prima volta in ogni settimana (lunedì UTC) del periodo; per ogni target, i tentativi reali (valutati, validi, non tecnici) e i giorni di calendario dal primo tentativo alla prima milestone, con mediana e numerosità sui target appresi lungo il percorso. I target non ancora appresi restano «in corso». Le riconferme e le nuove revisioni non sono nuove prime milestone; i target già dimostrati nel test-out sono contati a parte.',
     denominator: 'Target appresi per la prima volta nel periodo lungo il percorso, con almeno un tentativo reale osservato.',
   },
   {

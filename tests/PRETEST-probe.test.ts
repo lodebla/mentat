@@ -1,4 +1,4 @@
-// PRETEST at the database boundary: the pretest asks one probe per concept (its target with the highest required level), climbs only past
+// PRETEST at the database boundary: the pretest probes a concept first on its highest required level and climbs only past
 // a passed probe, serves only items prepared as probes, and its answers are hints: they orient the concept, never make a target learned
 // nor raise the study ladder above level 2. The pool and the evaluations are written as rows (no worker, no model); the pretest commands
 // and the administrations are the real ones.
@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { activateLearningSession, administerExercise, calculateProjectLearning, choosePretest, contestEvaluation, createDatabase, exerciseInFlight, projectCandidates, readCoveredTargetIds, readPretestView, readProgressReading, readTestOutView, readTesterPoolDiagnostics, reserveQualityReport, retireContestedItem, retireExerciseItem, sendTutorMessage, settleAssessmentRunAfterPreparation, stopPretest, submitExerciseAnswer, type DatabaseConnection } from '../packages/db/src/index';
 import { readProjectSnapshot } from '../apps/web/src/lib/projects';
-import { readPretestVerifiedConcepts } from '../packages/db/src/learning-progress';
+import { readPretestVerifiedTargets } from '../packages/db/src/learning-progress';
 import { applyMigrations, MIGRATION_ADVISORY_LOCK } from '../packages/db/src/migrations';
 import { newCommandId } from '../packages/sdk/src/index';
 import { createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -146,7 +146,7 @@ async function failedPreparation(learner: Learner, targetId: string, level: 1 | 
     VALUES ($1, $2, $3, '1', 'Obiettivo', $4, 1, 'failed', $5, $6)`, [workId, learner.projectId, targetId, level, T0, purpose]);
 }
 
-describe('PRETEST: one probe per concept, a hint and never a proof', () => {
+describe('PRETEST: probes orient study and never prove learning', () => {
   beforeAll(async () => {
     environment = await createTestEnvironment({ startWeb: false, startWorker: false });
     database = createDatabase(environment.databaseUrl, 2);
@@ -157,12 +157,12 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     await environment?.close();
   });
 
-  it('asks each concept with targets once, on its probe, climbing past passed probes: at most as many questions as those concepts', async () => {
+  it('climbs past passed probes without asking about the basics', async () => {
     const learner = await project();
     await pool(learner);
     const offered = await pretestView(learner);
-    expect(offered.limit).toBe(3);
-    expect(offered.offer.message).toContain('al massimo 3 domande brevi');
+    expect(offered.limit).toBe(4);
+    expect(offered.offer.message).toContain('al massimo 4 domande brevi');
 
     expect(await choose(learner, 'start')).toBe('completed');
     const asked: { targetId: string; itemId: string; level: number }[] = [];
@@ -178,20 +178,65 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
       { targetId: 'f-1', itemId: 'probe-f-1', level: 2 },
     ]);
     // Every concept was asked: the run is exhausted, not stopped by the limit.
-    expect(await pretestView(learner)).toMatchObject({ status: 'concluded', conclusionReason: 'exhausted', answered: 3, limit: 3 });
+    expect(await pretestView(learner)).toMatchObject({ status: 'concluded', conclusionReason: 'exhausted', answered: 3, limit: 4 });
   });
 
-  it('stops past a failed prerequisite, and never serves an ordinary item: without a probe it waits for one prepared for the pretest', async () => {
+  it.each(['contest', 'replace', 'redo'] as const)('keeps the follow-up separate when the primary changes: %s', async (change) => {
     const learner = await project();
     await pool(learner);
+    await admit(learner, 'b-1', 2, 'probe-b-1', 'pretest_probe');
+    await choose(learner, 'start');
+    const first = await question(learner);
+    await grade(learner, first.exerciseId, 'fail');
+    await choose(learner, 'next');
+    const base = await question(learner);
+    await grade(learner, base.exerciseId, change === 'redo' ? 'fail' : 'pass');
+    if (change === 'replace') {
+      await database.pool.query(`UPDATE project_roadmaps SET proposal = jsonb_set(proposal, '{targets}',
+        (SELECT jsonb_agg(CASE WHEN t->>'id' = 'b-3' THEN jsonb_set(t, '{id}', '"replacement"') ELSE t END ORDER BY n)
+         FROM jsonb_array_elements(proposal->'targets') WITH ORDINALITY x(t, n))) WHERE project_id = $1`, [learner.projectId]);
+    }
+    await choose(learner, 'next');
+    expect(await pretestView(learner)).toMatchObject({ status: 'concluded', answered: 2 });
+    if (change === 'redo') {
+      await admit(learner, 'b-3', 2, 'second-b-3', 'pretest_probe');
+      await choose(learner, 'start');
+      await grade(learner, (await question(learner)).exerciseId, 'pass');
+      expect(await readCoveredTargetIds(database.pool, learner.projectId, tick())).toEqual(new Set(['b-1', 'b-2', 'b-3']));
+      return;
+    }
+    if (change === 'contest') {
+      expect((await contestEvaluation(database.pool, { ...learner, commandId: newCommandId(), exerciseId: first.exerciseId, reason: 'Domanda ambigua', now: tick() })).kind).toBe('completed');
+      await answered(learner, 'b-1', 2, 'pass', null);
+    }
+    expect(await readCoveredTargetIds(database.pool, learner.projectId, tick())).toEqual(new Set(['b-1']));
+  });
+
+  it.each(['fail', 'partial'] as const)('after %s a pass on the basics orients only that objective and leaves the dependent closed', async (outcome) => {
+    const learner = await project();
+    await pool(learner);
+    await admit(learner, 'b-1', 2, 'probe-b-1', 'pretest_probe');
     await choose(learner, 'start');
     const first = await question(learner);
     expect(first).toMatchObject({ targetId: 'b-3', itemId: 'probe-b-3' });
-    await grade(learner, first.exerciseId, 'fail');
+    await grade(learner, first.exerciseId, outcome);
     await choose(learner, 'next');
-    expect(await pretestView(learner)).toMatchObject({ status: 'concluded', conclusionReason: 'exhausted', answered: 1 });
+    const base = await question(learner);
+    expect(base).toMatchObject({ targetId: 'b-1', itemId: 'probe-b-1', level: 2 });
+    await grade(learner, base.exerciseId, 'pass');
+    await choose(learner, 'next');
+    expect(await pretestView(learner)).toMatchObject({ status: 'concluded', conclusionReason: 'exhausted', answered: 2,
+      classifications: { 'b-3': 'needs_check', 'b-1': 'verified_l2', 'b-2': 'unassessed' },
+      proposal: { conceptId: 'basi', reason: expect.stringContaining('Ordinare i risultati') } });
+    const learning = await calculateProjectLearning(database.pool, learner.projectId, tick());
+    expect(learning!.projections.availability.find(({ conceptId }) => conceptId === 'join')?.availability).toBe('locked');
+    expect(learning!.concessions.targetLearned).toEqual([]);
+    expect(await readCoveredTargetIds(database.pool, learner.projectId, tick())).toEqual(new Set(['b-1']));
+    expect(await study(learner, 'b-1')).toEqual({ preparedLevel: 2, purpose: 'study' });
+    expect(await study(learner, 'b-3')).toEqual({ preparedLevel: 1, purpose: 'study' });
+  });
 
-    // A second learner with only ordinary items: the pretest asks for a probe preparation instead of serving one of them.
+  it('without a probe it waits for one prepared for the pretest, never serving an ordinary item', async () => {
     const other = await project();
     await admit(other, 'b-3', 2, 'ordinary-b-3', 'study');
     expect(await choose(other, 'start')).toBe('accepted');
@@ -302,13 +347,16 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
   it('a finished run keeps the limit it started with when the roadmap grows', async () => {
     const learner = await project();
     await pool(learner);
+    await admit(learner, 'b-1', 2, 'probe-b-1', 'pretest_probe');
     await choose(learner, 'start');
+    await grade(learner, (await question(learner)).exerciseId, 'fail');
+    await choose(learner, 'next');
     await grade(learner, (await question(learner)).exerciseId, 'fail');
     await choose(learner, 'next');
     await database.pool.query(`UPDATE project_roadmaps SET proposal = jsonb_set(jsonb_set(proposal, '{concepts}', proposal->'concepts' || $2::jsonb), '{targets}', proposal->'targets' || $3::jsonb) WHERE project_id = $1`,
       [learner.projectId, JSON.stringify([{ id: 'viste', title: 'Viste', estimatedMinutes: 30, prerequisiteIds: [] }]),
         JSON.stringify([{ id: 'v-1', conceptId: 'viste', revision: '1', statement: 'Creare una vista', requiredLevel: 2 }])]);
-    expect(await pretestView(learner)).toMatchObject({ status: 'concluded', answered: 1, limit: 3 });
+    expect(await pretestView(learner)).toMatchObject({ status: 'concluded', answered: 2, limit: 4 });
   });
 
   it('the replacement of a retired probe is a probe again, within its 45 seconds', async () => {
@@ -339,7 +387,7 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     await choose(learner, 'next');
     await database.pool.query("UPDATE assessment_runs SET status = 'concluded', concluded_at = $2, conclusion_reason = 'stopped' WHERE project_id = $1 AND status = 'running'", [learner.projectId, tick()]);
     await answered(learner, 'j-1', 2, 'pass', null);
-    expect([...await readPretestVerifiedConcepts(database.pool, learner.projectId, tick())]).toEqual(['basi']);
+    expect(await readPretestVerifiedTargets(database.pool, learner.projectId, tick())).toEqual(new Set(['b-1', 'b-2', 'b-3']));
   });
 
   it('a study pass confirming the passed probe keeps the node verified: its sibling target stays covered and starts at level 2', async () => {
@@ -351,7 +399,7 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     await database.pool.query("UPDATE assessment_runs SET status = 'concluded', concluded_at = $2, conclusion_reason = 'stopped' WHERE project_id = $1 AND status = 'running'", [learner.projectId, tick()]);
     // The probe was b-3; a study pass at level 2 on b-3 now supersedes it.
     await answered(learner, 'b-3', 2, 'pass', null);
-    expect([...await readPretestVerifiedConcepts(database.pool, learner.projectId, tick())]).toEqual(['basi']);
+    expect(await readPretestVerifiedTargets(database.pool, learner.projectId, tick())).toEqual(new Set(['b-1', 'b-2', 'b-3']));
     expect(await readCoveredTargetIds(database.pool, learner.projectId, tick())).toContain('b-1');
     expect(await study(learner, 'b-1')).toEqual({ preparedLevel: 2, purpose: 'study' });
   });

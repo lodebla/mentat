@@ -26,8 +26,9 @@ sources:
 ## Selezione della frontiera
 
 Il pretest parte dalle fondamenta e sale solo sulle risposte corrette.
-Chiede al massimo una domanda per nodo, sulla sua sonda: il target con il `requiredLevel` più alto, a parità l'ultimo nell'ordine della roadmap (`pretestProbeTarget`).
-`selectPretestConcept` riceve il grafo pedagogico completo, i nodi già orientati e i target superati nel run: solo esiti `pass` già valutati e validi, cioè non dati dopo un chiarimento e non contestati (`readRunProgress`), come quelli che sostengono l'orientamento.
+La prima domanda riguarda l'obiettivo con il `requiredLevel` più alto, a parità l'ultimo nell'ordine della roadmap.
+Se la risposta valida è errata o parziale, il pretest fa una sola domanda sulle basi dello stesso nodo, sempre a L2. Sceglie il primo obiettivo con il livello richiesto più basso, solo se è inferiore a quello della prima domanda. Un guasto tecnico o una risposta contestata non attivano questa domanda.
+Solo il superamento valido della prima domanda permette di passare ai nodi successivi.
 Sono candidati i nodi non orientati i cui prerequisiti diretti sono tutti superati, cioè con la sonda risposta `pass` valido nel run; un prerequisito senza target conta come superato se lo sono i suoi prerequisiti.
 Un `pass` contestato prima della domanda successiva non fa salire: i discendenti di quel nodo non vengono chiesti.
 Conta solo un `pass` sulla revisione corrente del target nella roadmap approvata: se la roadmap cambia la revisione prima della domanda successiva, quel `pass` non fa salire.
@@ -35,8 +36,8 @@ Le radici sono sempre candidate.
 Vince il candidato con meno antenati transitivi, poi il primo nell'ordine della roadmap.
 Restituisce `null` quando nessun nodo è candidato: il run si conclude come `exhausted`.
 
-Il limite è il numero reale di domande: `pretestQuestionLimit` = nodi con target, al massimo 15.
-L'offerta («Sono al massimo N domande brevi, una per nodo») e il contatore lo mostrano; il run si conclude come `limit` solo se, raggiunto il limite, restano nodi da chiedere.
+Il massimo mostrato nell'offerta e nel contatore è una domanda per nodo con obiettivi più una per ogni nodo con livelli richiesti diversi, fino a 15 domande in tutto.
+Il pretest termina prima se non restano domande utili.
 Il run conserva il limite con cui è partito (`assessment_runs.question_limit`): un run concluso mostra il suo, anche se la roadmap poi cambia.
 La migrazione `0132` dà 15 ai run precedenti e conclude come `stopped` i pretest ancora in corso.
 
@@ -62,7 +63,7 @@ Il piano dei ripassi e la prontezza degli esercizi di studio leggono solo item e
 
 ## Un indizio, non una prova
 
-L'esito del pretest conta solo attraverso l'orientamento del nodo (`verified_l2` o `needs_check`): i nodi dipendenti si aprono con riserva, i target di un nodo `verified_l2` partono da L2 nella scala di studio ([esercizi](exercises.md)), la copertura del nodo lo conta, il Tutor lo legge.
+Se supera la prima domanda, lo studente parte da L2 negli esercizi del nodo e può aprire i nodi dipendenti con riserva. Se supera soltanto la domanda sulle basi, parte da L2 solo su quell'obiettivo. Il nodo resta da controllare e la proposta indica l'obiettivo su cui ha incontrato la difficoltà.
 Nient'altro: il predicato `feedsLearning` (falso per un'evidenza di un run del pretest, `administrationType: 'pretest'`) esclude quelle evidenze da ogni concessione (`TargetStarted`, `TargetAttempted`, `TargetLearned`, `ConceptLearned`, supporto all'accesso `first_pass`), dalla scala di studio, dalla copertura, dalla ricostruzione FSRS (nessun ripasso dovuto), dall'aggiornamento e dal ricalcolo Elo, e dalla finestra di «Spiegami di nuovo questo» fuori dal pretest stesso.
 Restano nello storico.
 La migrazione `0132` toglie le concessioni date su evidenze del pretest senza un sostegno indipendente: un `TargetLearned` con un `pass` valido dello stesso learner fuori dal pretest (sulla revisione della concessione, al livello che quella revisione richiede) resta, legato al primo di quei `pass`, e i `ConceptLearned` che lo citavano lo seguono; gli altri, e i `TargetStarted`/`TargetAttempted` nati da una risposta del pretest, vengono tolti (il calcolo li ridà dalla prima risposta fuori dal pretest).
@@ -78,7 +79,7 @@ Nell'esportazione Qualità resta nei dati dell'item (`exercise_outcomes`) ma non
 Contestarla non ricalcola l'Elo (non l'ha alimentato); una catena di sonde contestate smette di sostituirle oltre la soglia ma non mette mai il target in revisione per lo studio.
 Decisione D1 del responsabile: un item superato nel pretest non torna nello studio, anche per gli item di pretest precedenti.
 
-Dentro un run un nodo conta come chiesto (e come superato) quando uno qualunque dei suoi target è stato chiesto (superato) in quel run: una patch confermata durante il pretest che cambia la sonda di un nodo già chiesto non lo fa chiedere di nuovo.
+Una modifica della roadmap non fa ripetere la prima domanda di un nodo già affrontato. Il superamento della domanda sulle basi non sostituisce mai la prima risposta.
 Limite noto: il nodo di una domanda si ricava dal target sulla roadmap corrente, perché né il run né la somministrazione né la richiesta di preparazione registrano il nodo; una patch `new_objective` confermata durante il pretest che sostituisce il target già chiesto lo toglie dalla roadmap, e quel nodo può essere chiesto una seconda volta (una domanda ripetuta, solo dopo questa sequenza rara).
 Una domanda rimasta senza risposta quando il suo run si conclude («Interrompi», o un run fermato dalla migrazione `0132`) resta com'è, senza risposta né esito, e non trattiene «Verifica questo obiettivo», il piano dei ripassi né il pannello della roadmap, che non la offre; una risposta a quella domanda è rifiutata (`assessment_run_concluded`; `abandonedTrial`, `packages/db/src/abandoned-trial.ts`).
 Il Tutor ignora ogni prova senza sessione di un run concluso (`concludedRunTrial`), anche una risposta data che aspetta ancora la scelta della difficoltà o la valutazione: quella resta nel pannello del nodo, dove la si completa.

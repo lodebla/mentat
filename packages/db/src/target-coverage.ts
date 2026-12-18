@@ -1,7 +1,7 @@
 import { coveredTargetIds, targetExerciseStates, type EvidenceOrigin, type TargetExerciseState } from '@mentat/engine';
 import type { Pool, PoolClient } from 'pg';
 import { readTestMode } from '../../instance/src/test-mode';
-import { readEvidenceValidityEvents, readPretestVerifiedConcepts, readProjectEvidence } from './learning-progress';
+import { readEvidenceValidityEvents, readPretestVerifiedTargets, readProjectEvidence } from './learning-progress';
 import { readLastExercise } from './exercise-administration';
 
 type Queryable = Pool | PoolClient;
@@ -28,7 +28,8 @@ async function readCoverage(client: Queryable, projectId: string, now: Date) {
   const evidence = await readProjectEvidence(client, projectId);
   const validityEvents = await readEvidenceValidityEvents(client, projectId);
   const origins = await readOrigins(client, projectId);
-  if (readTestMode().targetsCovered) return { targets, evidence, validityEvents, origins, covered: new Set(targets.map((target) => target.id)) };
+  const pretestVerifiedTargetIds = await readPretestVerifiedTargets(client, projectId, now);
+  if (readTestMode().targetsCovered) return { targets, evidence, validityEvents, origins, pretestVerifiedTargetIds, covered: new Set(targets.map((target) => target.id)) };
   const declared = await client.query<{ target_id: string }>(
     `SELECT DISTINCT unnest(a.covered_target_ids) AS target_id FROM tutor_entries a
      WHERE a.project_id = $1 AND a.author = 'tutor' AND a.delivery_status = 'delivered' AND NOT a.interrupted
@@ -36,8 +37,8 @@ async function readCoverage(client: Queryable, projectId: string, now: Date) {
          AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id = a.session_id AND c.seq > a.seq AND c.seq < r.seq)))`,
     [projectId]);
   const covered = coveredTargetIds({ targets, declaredTargetIds: declared.rows.map((row) => row.target_id), evidence, validityEvents, origins,
-    pretestVerifiedConceptIds: await readPretestVerifiedConcepts(client, projectId, now), now });
-  return { targets, evidence, validityEvents, origins, covered };
+    pretestVerifiedTargetIds, now });
+  return { targets, evidence, validityEvents, origins, pretestVerifiedTargetIds, covered };
 }
 
 /** The covered targets of the project's approved roadmap: a study exercise is administered only on one of these, or on the learner's claim. */
@@ -50,14 +51,14 @@ export async function readCoveredTargetIds(client: Queryable, projectId: string,
  * every turn, and those of the node's direct neighbours in the map (TUTORCTX).
  */
 export async function readTargetExerciseStates(client: Queryable, projectId: string, now: Date): Promise<TargetExerciseState[]> {
-  const { targets, evidence, validityEvents, origins, covered } = await readCoverage(client, projectId, now);
+  const { targets, evidence, validityEvents, origins, covered, pretestVerifiedTargetIds } = await readCoverage(client, projectId, now);
   // The study pool only: a pretest probe is never served by a study exercise.
   const pool = await client.query<{ item_id: string; target_id: string; target_revision: string; level: number }>(
     `SELECT p.item_id, p.target_id, p.target_revision, p.level FROM exercise_preparations p
      WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL AND p.purpose = 'study'
        AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)`, [projectId]);
   return targetExerciseStates({ targets, covered, evidence, validityEvents, origins, now,
-    pretestVerifiedConceptIds: await readPretestVerifiedConcepts(client, projectId, now),
+    pretestVerifiedTargetIds,
     poolItems: pool.rows.map((row) => ({ itemId: row.item_id, targetId: row.target_id, targetRevision: row.target_revision, level: Number(row.level) })),
     lastItemId: (await readLastExercise(client, projectId))?.itemId ?? null });
 }

@@ -252,12 +252,13 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Guarda, la INNER JOIN la so già: fammi provare.' });
     const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'The quoted claim did not start the exercise.');
     expect(tutorRequests.length - before).toBe(2);
-    const served = await database.pool.query<{ target_id: string }>('SELECT target_id FROM exercise_administrations WHERE id = $1', [administered.exercises![0]!.exerciseId]);
-    expect(served.rows[0]!.target_id).toBe('t2');
+    const served = await database.pool.query("SELECT target_id, selection_decision->>'claimOrigin' AS origin FROM exercise_administrations WHERE id = $1", [administered.exercises![0]!.exerciseId]);
+    expect(served.rows[0]).toEqual({ target_id: 't2', origin: 'tutor' });
 
     const panel = await study('Lo so già dal pannello');
     await expect(client.administerExercise(panel.id, { commandId: newCommandId(), targetId: 't1' })).rejects.toMatchObject(refusal('target_not_covered'));
-    expect(await administeredExerciseId(client, panel.id, { commandId: newCommandId(), targetId: 't1', alreadyKnown: true })).toBeTruthy();
+    const exerciseId = await administeredExerciseId(client, panel.id, { commandId: newCommandId(), targetId: 't1', alreadyKnown: true });
+    expect((await database.pool.query("SELECT selection_decision->>'claimOrigin' AS origin FROM exercise_administrations WHERE id = $1", [exerciseId])).rows[0]).toEqual({ origin: 'panel' });
   }, 240_000);
 
   /** The trial a command admitted past the gate: an administration of the project, or a preparation that will administer it (its request). */

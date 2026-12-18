@@ -37,6 +37,7 @@ describe('pretestProbeTarget', () => {
     expect(pretestProbeTarget(probing, 'a')?.id).toBe('a-3-last');
     expect(pretestProbeTarget(probing, 'b')?.id).toBe('b-0');
     expect(pretestProbeTarget(probing, 'empty')).toBeNull();
+    expect(pretestQuestionLimit(probing)).toBe(3);
   });
 
   it('bounds the pretest by its concepts with targets, never above fifteen', () => {

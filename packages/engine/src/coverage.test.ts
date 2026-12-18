@@ -14,7 +14,7 @@ function evidence(overrides: Partial<Evidence>): Evidence {
 
 const base: CoverageInput = {
   targets: [{ id: 't1', conceptId: 'joins' }, { id: 't2', conceptId: 'joins' }, { id: 't3', conceptId: 'keys' }],
-  declaredTargetIds: [], evidence: [], validityEvents: [], origins: new Map(), pretestVerifiedConceptIds: new Set<string>(), now,
+  declaredTargetIds: [], evidence: [], validityEvents: [], origins: new Map(), pretestVerifiedTargetIds: new Set<string>(), now,
 };
 
 describe('TAUGHT: covered targets', () => {
@@ -40,8 +40,8 @@ describe('TAUGHT: covered targets', () => {
     expect([...coveredTargetIds({ ...base, evidence: facts, validityEvents })]).toEqual([]);
   });
 
-  it('a concept verified by its own passed probe covers all its targets', () => {
-    expect([...coveredTargetIds({ ...base, pretestVerifiedConceptIds: new Set(['joins']) })]).toEqual(['t1', 't2']);
+  it('covers exactly the targets the pretest verified', () => {
+    expect([...coveredTargetIds({ ...base, pretestVerifiedTargetIds: new Set(['t1']) })]).toEqual(['t1']);
   });
 
   it('only a direct verified_l2 with a passed pretest answer of the current revision qualifies, also once a later study pass superseded it', () => {
@@ -78,7 +78,7 @@ describe('TAUGHT: the exercises of each target in the Tutor’s context', () => 
     const facts = [evidence({ id: 'e1', administrationId: 'pretest', administrationType: 'pretest', targetId: 't1', level: 2, verdict: 'pass', sequence: 1 }),
       evidence({ id: 'e2', administrationId: 'study', targetId: 't1', level: 3, verdict: 'fail', sequence: 2, answeredAt: '2026-12-10T11:00:00.000Z' })];
     const states = targetExerciseStates({ targets: [{ id: 't1', conceptId: 'joins', revision: '1', requiredLevel: 3 }, { id: 't2', conceptId: 'keys', revision: '1', requiredLevel: 2 }],
-      covered: new Set(['t2']), pretestVerifiedConceptIds: new Set(['joins']),
+      covered: new Set(['t2']), pretestVerifiedTargetIds: new Set(['t1']),
       evidence: facts, validityEvents: [], origins: new Map([['pretest', 'pretest' as const]]), now, lastItemId: null,
       poolItems: [{ itemId: 'i-t1', targetId: 't1', targetRevision: '1', level: 2 }, { itemId: 'i-t2', targetId: 't2', targetRevision: '1', level: 2 }] });
     expect(states).toEqual([
@@ -90,7 +90,7 @@ describe('TAUGHT: the exercises of each target in the Tutor’s context', () => 
   it('an item is ready as the selector serves it: a failed item comes back, the item just served and a passed item do not', () => {
     const target = { id: 't1', conceptId: 'joins', revision: '1', requiredLevel: 1 as const };
     const failed = [evidence({ id: 'e1', administrationId: 'a1', poolItemId: 'failed', verdict: 'fail' })];
-    const ready = (lastItemId: string | null, facts: Evidence[], itemId: string) => targetExerciseStates({ targets: [target], covered: new Set(), pretestVerifiedConceptIds: new Set(), evidence: facts, validityEvents: [], origins: new Map(), now,
+    const ready = (lastItemId: string | null, facts: Evidence[], itemId: string) => targetExerciseStates({ targets: [target], covered: new Set(), pretestVerifiedTargetIds: new Set(), evidence: facts, validityEvents: [], origins: new Map(), now,
       lastItemId, poolItems: [{ itemId, targetId: 't1', targetRevision: '1', level: 1 }] })[0]!.itemReady;
     expect(ready('other', failed, 'failed')).toBe(true);
     expect(ready('failed', failed, 'failed')).toBe(false);
@@ -101,7 +101,7 @@ describe('TAUGHT: the exercises of each target in the Tutor’s context', () => 
     const facts = [evidence({ id: 'e1', administrationId: 'a1', verdict: 'pass', level: 1, answeredAt: '2026-12-10T10:00:00.000Z' }),
       evidence({ id: 'e2', administrationId: 'a2', verdict: 'fail', level: 1, afterClarification: true, sequence: 2, answeredAt: '2026-12-10T12:00:00.000Z' }),
       evidence({ id: 'e3', administrationId: 'a3', verdict: 'pass', level: 2, afterClarification: true, sequence: 3, answeredAt: '2026-12-10T11:00:00.000Z' })];
-    const [state] = targetExerciseStates({ targets: [{ id: 't1', conceptId: 'joins', revision: '1', requiredLevel: 2 }], covered: new Set(), pretestVerifiedConceptIds: new Set(), evidence: facts, validityEvents: [], origins: new Map(), now, lastItemId: null, poolItems: [] });
+    const [state] = targetExerciseStates({ targets: [{ id: 't1', conceptId: 'joins', revision: '1', requiredLevel: 2 }], covered: new Set(), pretestVerifiedTargetIds: new Set(), evidence: facts, validityEvents: [], origins: new Map(), now, lastItemId: null, poolItems: [] });
     expect(state).toMatchObject({ highestPassedLevel: 1, lastOutcome: { outcome: 'fail', answeredAt: '2026-12-10T12:00:00.000Z' } });
   });
 
@@ -109,7 +109,7 @@ describe('TAUGHT: the exercises of each target in the Tutor’s context', () => 
     const at = '2026-12-10T10:00:00.000Z';
     const facts = [evidence({ id: 'e9', administrationId: 'a2', verdict: 'pass', sequence: 2, answeredAt: at }), evidence({ id: 'e1', administrationId: 'a1', verdict: 'fail', sequence: 1, answeredAt: at })];
     for (const order of [facts, [...facts].reverse()]) {
-      const [state] = targetExerciseStates({ targets: [{ id: 't1', conceptId: 'joins', revision: '1', requiredLevel: 2 }], covered: new Set(), pretestVerifiedConceptIds: new Set(), evidence: order, validityEvents: [], origins: new Map(), now, lastItemId: null, poolItems: [] });
+      const [state] = targetExerciseStates({ targets: [{ id: 't1', conceptId: 'joins', revision: '1', requiredLevel: 2 }], covered: new Set(), pretestVerifiedTargetIds: new Set(), evidence: order, validityEvents: [], origins: new Map(), now, lastItemId: null, poolItems: [] });
       expect(state!.lastOutcome).toMatchObject({ outcome: 'pass' });
     }
   });

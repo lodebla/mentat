@@ -46,7 +46,7 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
       const expected = tutorTurnContext({
         roadmap: TUTOR_SCENARIO_ROADMAP, nodeId: concept.id, goal, learning, pretestOrientations: verified ? [verifiedJoins] : [],
         node: tutorNode({ roadmap: TUTOR_SCENARIO_ROADMAP, concept, learning: null, evidence: verified ? [probeRow] : [], inactive: new Map() }),
-        targetStates: targetExerciseStates({ targets: TUTOR_SCENARIO_ROADMAP.targets, covered, pretestVerifiedConceptIds: new Set(verified ? [concept.id] : []),
+        targetStates: targetExerciseStates({ targets: TUTOR_SCENARIO_ROADMAP.targets, covered, pretestVerifiedTargetIds: new Set(verified ? exercises.map((entry) => entry.targetId) : []),
           evidence: verified ? [probeEvidence] : [], validityEvents: [], origins: new Map([[question.exerciseId, 'pretest' as const]]), poolItems: [], lastItemId: null,
           now: new Date('2026-12-10T00:00:00.000Z') }),
         // The session's Tutor messages as the web turn reads them, the latest first. An explanation's targetIds (exercise_on_request's

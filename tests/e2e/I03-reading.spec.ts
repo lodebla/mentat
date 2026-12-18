@@ -71,7 +71,7 @@ test('the personal reading names quantities, denominators and states in words an
     // The reading names every quantity with its denominator and unmeasured cases, in words.
     const reading = page.getByRole('region', { name: 'Lettura personale per SQL lettura' });
     const measures = reading.getByRole('list', { name: 'Misure' });
-    await expect(measures.getByText(/Obiettivi appresi per la prima volta: 0 su 1 \(target della roadmap nel periodo\)\. Di cui 0 lungo la roadmap e 0 già dimostrati \(pretest o test-out\); in totale 0 alla fine del periodo\. Casi non misurati: 1/)).toBeVisible();
+    await expect(measures.getByText(/Obiettivi appresi per la prima volta: 0 su 1 \(target della roadmap nel periodo\)\. Di cui 0 lungo la roadmap e 0 già dimostrati nel test-out; in totale 0 alla fine del periodo\. Casi non misurati: 1/)).toBeVisible();
     await expect(measures.getByText(/Ricordo osservato: 0 su 0 \(target appresi entro la fine del periodo\)\./)).toBeVisible();
     await expect(measures.getByText(/Definizione observed-recall-v1, introdotta il/)).toBeVisible();
     await expect(reading.getByRole('list', { name: 'Padronanza corrente' }).getByText('Obiettivo t1, revisione 1: da iniziare.')).toBeVisible();

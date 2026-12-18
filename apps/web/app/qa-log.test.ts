@@ -13,6 +13,7 @@ const attempt = (id: string, status: 'rejected' | 'received', unavailability: st
   providerAttemptId: `00000000-0000-4000-8000-0000000000f${id}`, role: 'reviewer', status, unavailability, cause: null, startedAt: '2026-02-01T08:00:00.000Z', durationMs: 10,
 });
 const operations: TesterOperationsView = {
+  longestTutorStreak: null,
   latencies: [], providerRejections: { rateLimited: 0, quota: 1 }, artifactChecks: [], artifactGenerations: [], turns: [],
   jobs: [{ workId, type: 'exercise_evaluation', priority: 1, slot: 'interactive', slotNumber: 1, attempt: 1, queuedAt: null, startedAt: '2026-02-01T08:00:00.000Z', finishedAt: null, outcome: 'succeeded', interruptionReason: null, technicalDetails: 'available' }],
   administrations: [{ exerciseId, cycles: [
@@ -105,5 +106,13 @@ describe('I20 event log entries', () => {
     expect(operationsEntries(projectId, operations, seen, false)).toEqual([]);
     const closed = { ...operations, administrations: [{ exerciseId, cycles: [{ ...operations.administrations[0]!.cycles[1]!, status: 'error' as const, failureReason: 'invalid_output' }] }] };
     expect(operationsEntries(projectId, closed, seen, false).map((entry) => entry.text)).toEqual([`Ciclo di valutazione ${secondRunId}, esercizio ${exerciseId}: stato error, motivo invalid_output.`]);
+  });
+
+  it('distinguishes no content from a call that ran too long even at the same instant', () => {
+    const problems = (['no_content', 'total_duration'] as const).map((kind) => ({ ...operations.technicalProblems[0]!, kind }));
+    const entries = operationsEntries(projectId, { ...operations, administrations: [], jobs: [], technicalProblems: problems }, new Set(), false);
+    expect(entries.map((entry) => entry.record.kind)).toEqual(['no_content', 'total_duration']);
+    expect(entries[0]!.text).toContain('Nessun contenuto');
+    expect(entries[1]!.text).toContain('Durata massima');
   });
 });

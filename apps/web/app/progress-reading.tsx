@@ -29,12 +29,12 @@ type ReadingMeasure = PersonalProgressReading['measures'][number];
 const notAssessable = (measure: ReadingMeasure) => measure.id === 'first_attempt_success' && measure.denominator.value === 0;
 const masteryWords = { mastered: 'padroneggiato', to_reconfirm: 'da riconfermare', learning: 'in corso', unseen: 'da iniziare' } as const;
 const masteryTones: Record<keyof typeof masteryWords, Tone> = { mastered: 'success', to_reconfirm: 'warning', learning: 'info', unseen: 'neutral' };
-/** The parts of a measure in words: first-time learning along the path apart from knowledge already demonstrated (pretest or test-out). */
+/** Separate learning along the path from knowledge demonstrated in a test-out. */
 const breakdownWords: Record<string, (breakdown: Readonly<Record<string, number>>) => string> = {
-  learned_targets: (breakdown) => `Di cui ${breakdown.path} lungo la roadmap e ${breakdown.demonstrated} già dimostrati (pretest o test-out); in totale ${breakdown.total} alla fine del periodo.`,
+  learned_targets: (breakdown) => `Di cui ${breakdown.path} lungo la roadmap e ${breakdown.demonstrated} già dimostrati nel test-out; in totale ${breakdown.total} alla fine del periodo.`,
   learned_concepts: (breakdown) => `In totale ${breakdown.total} alla fine del periodo.`,
   observed_recall: (breakdown) => `Richiami non riusciti: ${breakdown.failed}. Obiettivi non ancora appresi con un richiamo, fuori dal conteggio: ${breakdown.notLearned}.`,
-  level_progress: (breakdown) => `Livello più alto alla fine del periodo: nessuno ${breakdown.noLevel}, livello 1 ${breakdown.level1}, livello 2 ${breakdown.level2}, livello 3 ${breakdown.level3}. Arrivati nel periodo almeno al livello 2: ${breakdown.roseToLevel2}; al livello 3: ${breakdown.roseToLevel3}.`,
+  level_progress: (breakdown) => `Livello più alto alla fine del periodo: nessuno ${breakdown.noLevel}, livello 1 ${breakdown.level1}, livello 2 ${breakdown.level2}, livello 3 ${breakdown.level3}. Arrivati nel periodo almeno al livello 2: ${breakdown.roseToLevel2}; al livello 3: ${breakdown.roseToLevel3}. Il pretest orienta lo studio e non aumenta la Profondità.`,
   frontier_depth: (breakdown) => `All’inizio del periodo: ${breakdown.atStart}. Nodi iniziati: ${breakdown.conceptsStarted}; nodi appresi: ${breakdown.conceptsLearned}.`,
   first_attempt_success: (breakdown) => `Livello 1: ${breakdown.level1Passed} su ${breakdown.level1}; livello 2: ${breakdown.level2Passed} su ${breakdown.level2}; livello 3: ${breakdown.level3Passed} su ${breakdown.level3}. Con aiuto (dopo un chiarimento o «Non lo so»): ${breakdown.withHelp}.`,
   repeated_recalls: (breakdown) => `Obiettivi per richiami riusciti: nessuno ${breakdown.none}, uno ${breakdown.one}, due ${breakdown.two}, tre o più ${breakdown.threeOrMore}.`,
@@ -211,7 +211,7 @@ function VelocitySection({ velocity, presentation, uncounted, anchor }: { veloci
   return (
     <div className="reading-block">
       <h4 id={anchor} tabIndex={-1}>Velocità di apprendimento</h4>
-      <p className="reading-lede" data-testid="velocity-median">{medianWords(velocity.firstMilestone)} Numerosità: {completed.sampleSize}. Già dimostrati nel pretest o nel test-out, fuori dalla mediana: {completed.demonstrated}. Prime milestone senza tentativi osservati: {completed.unmeasured.count} ({completed.unmeasured.description.replace(/\.$/, '').toLowerCase()}).</p>
+      <p className="reading-lede" data-testid="velocity-median">{medianWords(velocity.firstMilestone)} Numerosità: {completed.sampleSize}. Già dimostrati nel test-out, fuori dalla mediana: {completed.demonstrated}. Prime milestone senza tentativi osservati: {completed.unmeasured.count} ({completed.unmeasured.description.replace(/\.$/, '').toLowerCase()}).</p>
       <div className="reading-grid">
         <div>
           <p className="reading-caption">Ancora in corso</p>

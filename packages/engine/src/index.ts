@@ -2,7 +2,7 @@ export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
 export { decideExplainAgain } from './explain-again';
 export type { ExplainAgainDecision, ExplainAgainInput, TrialSource } from './explain-again';
-export { coveredTargetIds, learnerClaimVerified, probeVerifiedConceptIds, targetExerciseStates } from './coverage';
+export { coveredTargetIds, learnerClaimVerified, probeVerifiedConceptIds, probeVerifiedTargetIds, targetExerciseStates } from './coverage';
 export type { CoverageInput, EvidenceOrigin, TargetExerciseState } from './coverage';
 export { orderReviewQueue, planReviewQueue, planWithinBudget } from './budget';
 export type { BudgetCandidate, BudgetPlan, OrderedReviewCandidate, ReviewQueueCandidate } from './budget';
@@ -130,7 +130,7 @@ export type {
   RoadmapValidationOptions,
   RoadmapValidationResult,
 } from './roadmap';
-export { classifyPretest, PRETEST_MAX_DURATION_SECONDS, pretestProbeTarget, pretestQuestionLimit, selectPretestConcept } from './pretest';
+export { classifyPretest, PRETEST_MAX_DURATION_SECONDS, pretestBaseTarget, pretestProbeTarget, pretestQuestionLimit, selectPretestConcept } from './pretest';
 export type { ClassifyPretestInput, PretestResponseObservation } from './pretest';
 export {
   CLOSED_SCORER_VERSION,

@@ -14,6 +14,8 @@ const phaseText: Record<OperationsLatency['phase'], string> = {
 };
 const problemText: Record<OperationsTechnicalProblem['kind'], string> = {
   silence_cap: 'Tetto di silenzio',
+  no_content: 'Nessun contenuto entro il tempo previsto',
+  total_duration: 'Durata massima della chiamata raggiunta',
   roadmap_restart: 'Ripartenza della roadmap',
   roadmap_error: 'Errore della roadmap',
   import_over_limit: 'Importazione oltre limite',
@@ -69,6 +71,7 @@ export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapsh
     <h4>Diagnostica operativa: {snapshot.topic}</h4>
     <p>Misure osservative: mediana, 95° percentile e numero di osservazioni. Non sono confrontate con soglie e non producono avvisi. Gli elenchi mostrano le voci più recenti, al massimo cento.</p>
     <button type="button" onClick={reload} data-testid={`tester-operations-reload-${snapshot.projectId}`}>Aggiorna la diagnostica operativa</button>
+    <p>Ritmo del Tutor. Serie più lunga di messaggi consecutivi senza un esercizio valutato nella stessa sessione di studio: <strong>{view.longestTutorStreak ?? 'nessuna osservazione'}</strong>.</p>
     <table aria-label="Tempi di attesa">
       <thead><tr><th>Attesa</th><th>Mediana</th><th>95° percentile</th><th>Osservazioni</th></tr></thead>
       <tbody>{view.latencies.map((latency) => <tr key={latency.phase} data-testid={`operations-latency-${latency.phase}`}>

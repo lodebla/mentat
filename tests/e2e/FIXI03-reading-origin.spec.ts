@@ -100,7 +100,7 @@ test('words and table separate first-time learning along the path from knowledge
 
     const reading = page.getByRole('region', { name: 'Lettura personale per SQL origini' });
     const measures = reading.getByRole('list', { name: 'Misure' });
-    await expect(measures.getByTestId('measure-learned_targets')).toContainText('Obiettivi appresi per la prima volta: 2 su 2 (target della roadmap nel periodo). Di cui 1 lungo la roadmap e 1 già dimostrati (pretest o test-out); in totale 2 alla fine del periodo.');
+    await expect(measures.getByTestId('measure-learned_targets')).toContainText('Obiettivi appresi per la prima volta: 2 su 2 (target della roadmap nel periodo). Di cui 1 lungo la roadmap e 1 già dimostrati nel test-out; in totale 2 alla fine del periodo.');
     // Reconfirmations stay a quantity of their own.
     await expect(measures.getByTestId('measure-reconfirmations')).toContainText('Riconferme su revisioni nuove: 0 su 0');
 

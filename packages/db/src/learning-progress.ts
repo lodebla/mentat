@@ -1,4 +1,4 @@
-import { calculateLearningState, classifyPretest, memoryChronology, probeVerifiedConceptIds, projectEvidenceValidity } from '@mentat/engine';
+import { calculateLearningState, classifyPretest, memoryChronology, probeVerifiedTargetIds, projectEvidenceValidity } from '@mentat/engine';
 import type { AccessRequest, Evidence, EvidenceValidity, EvidenceValidityEvent, LearningConcession, LearningResult, LearningState, MemoryObservation, MemorySnapshot, PretestOrientation, RecallOutcome, ReconstructedMemoryState, RoadmapStructure } from '@mentat/engine';
 import type { Pool, PoolClient } from 'pg';
 
@@ -102,40 +102,45 @@ export async function readPretestOrientations(client: Queryable, projectId: stri
   if (!run.rows[0] || !roadmap.rows[0]) return [];
   const proposal = roadmap.rows[0].proposal;
   // The learner's answer, not the end of a delayed evaluation, determines which observation came last.
-  const answers = await client.query<{ id: string; target_id: string; run_id: string | null; seq: number | null }>(
-    `SELECT a.id, a.target_id, r.id AS run_id, answer.seq FROM exercise_administrations a
+  const answers = await client.query<{ id: string; target_id: string; run_id: string | null; seq: number | null; follow_up: boolean }>(
+    `SELECT a.id, a.target_id, r.id AS run_id, answer.seq, COALESCE(a.selection_decision->>'pretestFollowUp' = 'true', false) AS follow_up
+     FROM exercise_administrations a
      LEFT JOIN assessment_runs r ON r.id = a.assessment_run_id AND r.kind = 'pretest'
      LEFT JOIN project_events answer ON answer.event_id = a.answer_event_id
      WHERE a.project_id = $1 AND a.answer IS NOT NULL AND (
        r.id IS NOT NULL OR a.answered_at > $2 OR
        (a.answered_at = $2 AND answer.seq > (SELECT min(seq) FROM project_events WHERE project_id = $1 AND event_type = 'pretest_started'))
-     )`, [projectId, run.rows[0].first_start],
+     ) ORDER BY a.answered_at, answer.seq`, [projectId, run.rows[0].first_start],
   );
   const answerById = new Map(answers.rows.map((answer) => [answer.id, answer]));
-  const queriedConceptIds = [...new Set(answers.rows.filter(({ run_id }) => run_id !== null)
-    .map(({ target_id }) => proposal.targets.find((target) => target.id === target_id)?.conceptId)
-    .filter((conceptId): conceptId is string => Boolean(conceptId)))];
+  const concepts = new Map(proposal.targets.map((target) => [target.id, target.conceptId]));
+  const queriedConceptIds = new Set<string>();
+  for (const answer of answers.rows) {
+    const concept = concepts.get(answer.target_id);
+    if (!answer.run_id || !concept) continue;
+    queriedConceptIds.add(concept);
+  }
   const allEvidence = await readProjectEvidence(client, projectId);
   const validity = await readEvidenceValidity(client, projectId, allEvidence);
   const evidence = allEvidence.filter(({ administrationId }) => answerById.has(administrationId));
   return classifyPretest({
-    roadmap: proposal, runId: run.rows[0].id, queriedConceptIds, now,
+    roadmap: proposal, runId: run.rows[0].id, queriedConceptIds: [...queriedConceptIds], now,
     responses: evidence.map((entry) => {
-      const { run_id: assessmentRunId, seq } = answerById.get(entry.administrationId)!;
+      const { run_id: assessmentRunId, seq, follow_up: followUp } = answerById.get(entry.administrationId)!;
       return {
         evidenceId: entry.id, targetId: entry.targetId, targetRevision: entry.targetRevision, level: entry.level,
         verdict: entry.verdict, response: entry.response, observedAt: entry.answeredAt, validity: validity.get(entry.id) ?? 'active',
         afterClarification: entry.afterClarification, administrationId: entry.administrationId, sequence: seq ?? entry.sequence,
-        ...(assessmentRunId ? { source: 'pretest' as const, assessmentRunId } : { source: 'exercise' as const }),
+        ...(assessmentRunId ? { source: 'pretest' as const, assessmentRunId, followUp } : { source: 'exercise' as const }),
       };
     }),
   });
 }
 
-/** The concepts verified by their own passed pretest probe (`probeVerifiedConceptIds`): covered, and their targets start at level 2. */
-export async function readPretestVerifiedConcepts(client: Queryable, projectId: string, now: Date): Promise<Set<string>> {
+/** A primary pass covers the node. A follow-up pass covers only the target that was asked. */
+export async function readPretestVerifiedTargets(client: Queryable, projectId: string, now: Date): Promise<Set<string>> {
   const roadmap = await client.query<{ proposal: RoadmapStructure }>(`SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId]);
-  return probeVerifiedConceptIds(await readPretestOrientations(client, projectId, now), roadmap.rows[0]?.proposal.targets ?? []);
+  return probeVerifiedTargetIds(await readPretestOrientations(client, projectId, now), roadmap.rows[0]?.proposal.targets ?? []);
 }
 
 /** The contestations of a project as validity events: validity is a projection of these, never a rewrite of the evidence. */

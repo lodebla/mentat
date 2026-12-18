@@ -4,7 +4,7 @@ import { calculateEloPrediction, learnerClaimVerified, recordSelection, recordSe
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { abandonedTrial } from './abandoned-trial';
 import { readCurrentEloState } from './elo-state';
-import { calculateProjectLearning, readEvidenceValidityEvents, readPretestVerifiedConcepts, readProjectEvidence, readTargetMemory } from './learning-progress';
+import { calculateProjectLearning, readEvidenceValidityEvents, readPretestVerifiedTargets, readProjectEvidence, readTargetMemory } from './learning-progress';
 import { blockedPreparations, lastPreparationStopped, requestExercisePreparation } from './exercise-preparations';
 import { readCoveredTargetIds } from './target-coverage';
 import { chatLeftTargetNode } from './learning-sessions';
@@ -35,6 +35,7 @@ interface AdministrationInput {
   level?: 1 | 2 | 3;
   /** Pretest or test-out run that owns this administration; never a learning session. */
   assessmentRunId?: string;
+  pretestFollowUp?: true;
   /** What the Tutor's `exercise` action quoted from the learner; the code checks the quote, the Tutor's word is not a signal. */
   learnerRequest?: { kind: 'more_challenge' | 'consolidate' | 'less_load'; quote: string };
   /** The next planned item of a review session (V03): a ready item of the planned revision that fits the time left, never a preparation to wait for. */
@@ -45,6 +46,8 @@ interface AdministrationInput {
    * request against the learner's messages since the last exercise.
    */
   alreadyKnown?: true | { quote: string };
+  /** Accepted claim carried through preparation without persisting a second copy of the message. */
+  claimOrigin?: 'panel' | 'tutor';
   /**
    * No learner caused this request: the Tutor's `exercise` in a turn that answers no learner's message (its return after an outcome).
    * Automatic work that failed or was held stops it, as it stops automatic requests; absent, it stops only what a learner's request started
@@ -71,9 +74,9 @@ export async function readStudyLevels(client: Pool | PoolClient, projectId: stri
   if (targets.length === 0) return {};
   const evidence = await readProjectEvidence(client, projectId);
   const validityEvents = await readEvidenceValidityEvents(client, projectId);
-  const verified = await readPretestVerifiedConcepts(client, projectId, now);
+  const verified = await readPretestVerifiedTargets(client, projectId, now);
   return Object.fromEntries(targets.map((target) => [target.id,
-    studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence, validityEvents, now, pretestVerified: verified.has(target.conceptId) })]));
+    studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence, validityEvents, now, pretestVerified: verified.has(target.id) })]));
 }
 
 type ContinuationIntent = Pick<AdministrationInput, 'assessmentRunId' | 'testOut' | 'learnerRequest'> & { sessionId: string | null };
@@ -179,7 +182,7 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     // The code chooses the level of a study exercise (side panel, offer, the Tutor's action): one step above the highest valid pass.
     const level = input.testOut ? target.requiredLevel
       : input.level ?? studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence, validityEvents, now: input.now,
-        pretestVerified: (await readPretestVerifiedConcepts(client, input.projectId, input.now)).has(target.conceptId) });
+        pretestVerified: (await readPretestVerifiedTargets(client, input.projectId, input.now)).has(target.id) });
     // A retired item stays in the list as retired (its version may be referenced by evidence) and is never a candidate.
     const poolItems = await client.query<{ final_item: ExerciseItem; retired: boolean; probe: boolean }>(
       `SELECT p.final_item, EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id) AS retired, p.purpose = 'pretest_probe' AS probe
@@ -189,7 +192,8 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     // TAUGHT, one gate for every origin of a study exercise (side panel, the Tutor's action): its target is covered (explained by the
     // Tutor, passed, verified in the pretest), or the learner says they already know it. Pretest, test-out and review are not gated.
     const study = !input.testOut && input.assessmentRunId === undefined && !input.review && !input.preparationCompleted;
-    if (study && !(await readCoveredTargetIds(client, input.projectId, input.now)).has(target.id) && !await learnerClaimHolds(client, input, lastExercise)) {
+    const needsClaim = study && !(await readCoveredTargetIds(client, input.projectId, input.now)).has(target.id);
+    if (needsClaim && !await learnerClaimHolds(client, input, lastExercise)) {
       return { conflict: { kind: 'conflict', conflictType: 'target_not_covered', factId: input.projectId, message: 'Prima la spiegazione: questo obiettivo non è ancora stato spiegato.' } satisfies CommandOutcome };
     }
     const seen = await client.query<{ item_id: string }>('SELECT DISTINCT item->>\'itemId\' AS item_id FROM exercise_administrations WHERE project_id = $1', [input.projectId]);
@@ -210,7 +214,8 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
       items: poolItems.rows.map(({ final_item, retired, probe }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version), ...(probe ? { probe } : {}) })), evidence, validityEvents, learnerMessages, learnerRequest: input.learnerRequest ?? null,
       lastExercise, seenItemIds: seen.rows.map((row) => row.item_id), helpSinceEvidence: await readHelpSinceEvidence(client, input.projectId, target, evidence), memory, eloRating: ratingState?.rating ?? null,
       targetNeedsEvidence, blockedPreparations: input.afterOutcome ? { ...blocked, interactive: false } : blocked });
-    return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision, probe, targetNeedsEvidence };
+    const claimOrigin = needsClaim ? input.alreadyKnown === true ? 'panel' : 'tutor' : input.claimOrigin;
+    return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision, probe, targetNeedsEvidence, claimOrigin };
 }
 
 /**
@@ -275,7 +280,7 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     const causedBy = input.causedBy === undefined ? input.commandId : input.causedBy;
     const decided = await decideAdministration(scope.client, input);
     if (decided.conflict) return decided.conflict;
-    const { roadmapVersion, target, sessionId, level, ratingState, decision, probe } = decided;
+    const { roadmapVersion, target, sessionId, level, ratingState, decision, probe, claimOrigin } = decided;
     // A review never waits for a preparation: without a ready item that fits, the planned item is left undone.
     if (input.review && decision.status !== 'selected') {
       return { kind: 'conflict', conflictType: 'exercise_unavailable', factId: input.projectId, message: 'Nessun esercizio pronto entra nel tempo rimasto del ripasso.' };
@@ -298,6 +303,8 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
           await scope.client.query(`UPDATE exercise_preparations SET administration_request=${takeOver ? '$2::jsonb' : 'COALESCE(administration_request,$2::jsonb)'} WHERE work_id=$1`, [preparationWorkId, JSON.stringify({ accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, targetId: target.id, level, sessionId, ...(input.assessmentRunId ? { assessmentRunId: input.assessmentRunId } : {}),
             // A test-out stays one when the worker administers the prepared item: the reading counts its pass as demonstrated knowledge.
             ...(input.testOut ? { testOut: true } : {}),
+            ...(claimOrigin ? { claimOrigin } : {}),
+            pretestFollowUp: input.pretestFollowUp,
             // The quoted request travels with the continuation: the worker selects again when the item is ready, and the code checks the quote again then.
             ...(input.learnerRequest ? { learnerRequest: input.learnerRequest } : {}),
             ...(input.tutorTurnId ? { tutorTurnId: input.tutorTurnId, conceptId: input.conceptId, causedBy } : {}) })]);
@@ -321,7 +328,7 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     await scope.client.query(
       `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction, session_id, target_statement, assessment_run_id, tutor_turn_id, test_out)
        VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14, $15)`,
-      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify(recordSelection(decision)), JSON.stringify(prediction), sessionId, target.statement, input.assessmentRunId ?? null, input.tutorTurnId ?? null, input.testOut === true],
+      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify({ ...recordSelection(decision), claimOrigin, pretestFollowUp: input.pretestFollowUp }), JSON.stringify(prediction), sessionId, target.statement, input.assessmentRunId ?? null, input.tutorTurnId ?? null, input.testOut === true],
     );
     const view = await buildExerciseView(scope.client, exerciseId);
     if (!view) throw new Error('Administration disappeared');

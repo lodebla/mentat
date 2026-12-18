@@ -59,6 +59,7 @@ test('the tester reads waits, jobs and a failed roadmap as a technical problem i
     await expect(panel.getByTestId('operations-latency-roadmap_generation')).toContainText('Generazione della roadmap');
     await expect(panel.getByTestId('operations-sample-roadmap_generation')).toHaveText('1');
     await expect(panel.getByTestId('operations-latency-tutor_first_token')).toContainText('nessuna osservazione');
+    await expect(panel.getByText(/^Ritmo del Tutor/)).toContainText('nessuna osservazione');
     await expect(panel.getByTestId('operations-problem-roadmap_error')).toContainText('problema tecnico, non un voto');
     await expect(panel.getByTestId('operations-problem-roadmap_restart')).toContainText('Ripartenza della roadmap');
     await expect(panel.getByTestId(`operations-job-${roadmapJob.workId}`)).toContainText('limit_reached');

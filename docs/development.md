@@ -566,6 +566,8 @@ Due scenari della verifica del ruolo `tutor` controllano l'eccezione. `explanati
 Con il modello vero la v13 supera il primo in 0 turni su 6 e la v14 in 6 su 6. La v14 supera il secondo in 6 turni su 6 (sulla v13 non è misurato). `exercise_after_confirmations` resta a 6 su 6.
 Prima del rilascio verificare di nuovo il ruolo `tutor` con `mentat models verify` e controllare il rapporto di `mentat models gate`.
 
+**Verifica di «Lo so già» (`tutor-prompt-v15`).** Su un obiettivo non ancora trattato, `already_known_request` chiede una prova immediata sulla LEFT JOIN con le parole di chi studia. `already_known_negated` e `already_known_quoted` chiedono una spiegazione. Né una negazione né le parole di un collega autorizzano la prova, nemmeno se il Tutor corregge il tentativo nel turno.
+
 **Nota d'aggiornamento (`exercise-generator-prompt-v9`, LEARNQA).** La richiesta di bozza per il primo posto del livello 2 di ogni obiettivo porta `memoryMeasurement: recall`, e il prompt dice al generatore di usare la misura della richiesta quando c'è.
 Prima il generatore sceglieva da solo fra `recall` e `none`, e un obiettivo superato su un item `none` non riceveva una data di ripasso.
 Prima del rilascio verificare di nuovo il ruolo `exercise_generator` con `mentat models verify` e controllare il rapporto di `mentat models gate`.

@@ -37,9 +37,9 @@ import { reviewerPromptVersion } from './reviewer-tool';
  * under `TUTOR_RULES_REVISION`.
  */
 export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer'>, string>> = {
-  tutor: 'tutor-prompt-v14',
+  tutor: 'tutor-prompt-v15',
   solver: 'solver-prompt-v2',
-  exercise_generator: 'exercise-generator-prompt-v9',
+  exercise_generator: 'exercise-generator-prompt-v10',
   roadmap_generator: 'roadmap-generator-prompt-v4',
   artifact_generator: 'artifact-generator-prompt-v4',
   continuity_summary: 'continuity-summary-prompt-v1',
