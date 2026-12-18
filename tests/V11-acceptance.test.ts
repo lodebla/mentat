@@ -351,7 +351,9 @@ describe('V11 acceptance: il rientro è un ripasso ordinario con il solo motivo 
     expect(planOf(afterNotNow, projectId)).toEqual(planOf(plan, projectId));
     const historyAfter = await historyOf(projectId);
     expect(JSON.stringify(planVersions(historyAfter))).toBe(JSON.stringify(planVersions(historyBefore)));
-    expect(historyAfter.map(({ type }) => type)).toEqual(historyBefore.map(({ type }) => type));
+    // The pool keeps preparing exercises in the background; those facts are not caused by «Non ora».
+    const ownFacts = (history: typeof historyAfter) => history.map(({ type }) => type).filter((type) => !type.startsWith('exercise_preparation_'));
+    expect(ownFacts(historyAfter)).toEqual(ownFacts(historyBefore));
     expect(await memoryOf(projectId)).toEqual(memoryBefore);
 
     // The suspended study session is still reachable, and opening it is not routed through the review.
