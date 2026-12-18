@@ -1,7 +1,7 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
-import type { BrowserContext, Page, Route } from '@playwright/test';
-import { expect, test } from './support/audited-test';
+import type { Cookie, Page, Route } from '@playwright/test';
+import { expect, test as base } from './support/audited-test';
 import { busyAnswer, resumeAsStartedBeforeT24 } from './support/pre-t24-verification';
 import { openTab, tabTo } from '../../packages/testing/src/browser';
 
@@ -58,21 +58,14 @@ async function startInterruptedProvider(): Promise<ControlledProvider> {
 }
 
 let controlledProvider: ControlledProvider;
-test.beforeAll(async () => {
-  controlledProvider = await startInterruptedProvider();
-});
-test.afterAll(async () => {
-  await controlledProvider?.close();
-});
+let adminCookies: Cookie[];
+let modelConfigId: string;
 
-test('a self-hosted administrator manages an account and only an enabled owner sees the tester panel', async ({ page, browser }, testInfo) => {
-  testInfo.setTimeout(90_000);
+const test = base.extend({
+  page: async ({ page }, use, testInfo) => {
   const consoleRecords: string[] = [];
   const networkRecords: string[] = [];
 
-  let mirror: Page | undefined;
-  let learnerContext: BrowserContext | undefined;
-  let releaseProjectEvents: () => void = () => undefined;
   const redact = (text: string) => text.replace(/[A-Za-z0-9_-]{32,}/g, '[redacted]');
   page.on('console', (message) => {
     consoleRecords.push(JSON.stringify({ type: message.type(), text: redact(message.text()) }));
@@ -98,6 +91,49 @@ test('a self-hosted administrator manages an account and only an enabled owner s
   });
 
   try {
+    await page.context().addCookies(adminCookies);
+    await page.goto('/');
+    await expect(page.getByRole('link', { name: 'Amministrazione' })).toBeVisible();
+    await use(page);
+  } finally {
+    for (const secret of [
+      'e2e-instance-key-secret-1001',
+      'e2e-git-secret-4004',
+    ]) {
+      expect(consoleRecords.join('\n')).not.toContain(secret);
+    }
+    const browserState = await page.evaluate(() => {
+      const form = document.querySelector('form');
+      const codeInput = document.querySelector<HTMLInputElement>('input[name="code"]');
+      const passwordInput = document.querySelector<HTMLInputElement>('input[name="password"]');
+      const url = new URL(location.href);
+      return {
+        path: url.pathname,
+        queryKeys: [...url.searchParams.keys()],
+        codeFilled: Boolean(codeInput?.value),
+        passwordFilled: Boolean(passwordInput?.value),
+        reactFormKeys: Object.keys(form ?? {}).filter((key) => key.startsWith('__react')),
+      };
+    }).catch(() => ({ path: 'unavailable', queryKeys: [], codeFilled: false, passwordFilled: false, reactFormKeys: [] }));
+    console.log(`BROWSER_STATE ${JSON.stringify(browserState)}`);
+    console.log(`BROWSER_CONSOLE_DIAGNOSTICS\n${consoleRecords.join('\n')}`);
+    console.log(`BROWSER_NETWORK_DIAGNOSTICS\n${networkRecords.join('\n')}`);
+    await testInfo.attach('console.jsonl', {
+      body: consoleRecords.join('\n'),
+      contentType: 'application/x-ndjson',
+    });
+    await testInfo.attach('network.jsonl', {
+      body: networkRecords.join('\n'),
+      contentType: 'application/x-ndjson',
+    });
+  }
+  },
+});
+
+test.beforeAll(async ({ browser, baseURL }) => {
+  controlledProvider = await startInterruptedProvider();
+  const page = await browser.newPage({ baseURL: baseURL! });
+  try {
     const code = process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
     if (!code) throw new Error('The e2e harness did not provide a bootstrap token.');
 
@@ -117,23 +153,56 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByText(/nessuna configurata; nessun dato telemetrico viene inviato/)).toBeVisible();
     await page.getByTestId('telemetry-choice-submit').click();
     await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
+    adminCookies = await page.context().cookies();
+    modelConfigId = await configureProvider(page);
+  } finally {
+    await page.close();
+  }
+});
 
-    const mirrorPage = await page.context().newPage();
-    mirror = mirrorPage;
-    await mirrorPage.goto('/');
-    await expect(mirrorPage.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
-    await page.bringToFront();
+test.afterAll(async () => {
+  await controlledProvider?.close();
+});
 
-    let openProjectEvents: () => void = () => undefined;
-    let resolveProjectEventsContinued: () => void = () => undefined;
-    const projectEventsGate = new Promise<void>((resolve) => { openProjectEvents = resolve; });
-    const projectEventsContinued = new Promise<void>((resolve) => { resolveProjectEventsContinued = resolve; });
-    releaseProjectEvents = openProjectEvents;
+async function configureProvider(page: Page) {
+    const setup = await page.evaluate(async (endpoint) => {
+      const credentialResponse = await fetch('/api/admin/credentials', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'provider_endpoint', provider: 'openai-compatible', value: endpoint }),
+      });
+      const credential = await credentialResponse.json() as { credentialId: string };
+      const configurationResponse = await fetch('/api/models/configurations', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          role: 'exercise_generator',
+          provider: 'openai-compatible',
+          api: 'openai-completions',
+          accessMode: 'local',
+          model: 'browser-test-model',
+          endpointCredentialId: credential.credentialId,
+          apiKeyCredentialId: null,
+          parameters: { reasoningEffort: 'medium' },
+        }),
+      });
+      const configuration = await configurationResponse.json() as { modelConfigId: string };
+      return { credentialStatus: credentialResponse.status, configurationStatus: configurationResponse.status, modelConfigId: configuration.modelConfigId };
+    }, controlledProvider.endpoint);
+    expect(setup).toMatchObject({ credentialStatus: 200, configurationStatus: 201 });
+    return setup.modelConfigId;
+}
+
+async function createProject(page: Page) {
+    await page.getByTestId('nav-new-project').click();
+    const projectEventsGate = Promise.withResolvers<void>();
+    const projectEventsContinued = Promise.withResolvers<void>();
+
     // FINAL punto 1: the events of the projects arrive on the one stream of the tab, `/api/events?project=<id>:<cursor>…`.
     await page.route('**/api/events?**', async (route) => {
-      await projectEventsGate;
+      await projectEventsGate.promise;
       await route.continue();
-      resolveProjectEventsContinued();
+      projectEventsContinued.resolve();
     });
     await page.getByLabel('Argomento').fill('Progetto Playwright');
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Come un log replicato resta coerente.');
@@ -155,10 +224,10 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByRole('status').filter({ hasText: 'Comando accettato. Creazione del progetto in corso.' })).toContainText('Comando accettato. Creazione del progetto in corso.');
     // Until its events arrive the project is neither shown nor listed in the sidebar.
     await expect(page.getByTestId(`project-workspace-${receipt.projectId}`)).toHaveCount(0);
-    await expect(page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: 'Progetto Playwright', exact: true })).toHaveCount(0);
+    await expect(page.getByTestId(`nav-project-${receipt.projectId}`)).toHaveCount(0);
 
-    openProjectEvents();
-    await projectEventsContinued;
+    projectEventsGate.resolve();
+    await projectEventsContinued.promise;
     await page.unroute('**/api/events?**');
     await expect(page.getByRole('status').filter({ hasText: 'Progetto creato: Progetto Playwright.' })).toContainText('Progetto creato: Progetto Playwright.');
     // The checks read the workspace of this project: its header (status) and the initial conversation (goals).
@@ -166,6 +235,44 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(workspace).toContainText('In preparazione');
     await expect(workspace).toContainText('Come un log replicato resta coerente.');
     await expect(workspace).toContainText('Diagnosticare uno split brain.');
+    return receipt;
+}
+
+test('a project appears only after its events arrive and a reused command creates no duplicate', async ({ page }) => {
+    const receipt = await createProject(page);
+    await page.bringToFront();
+    // A second project starts from «Nuovo progetto»: the composer is on «Oggi», not on a project's page.
+    await page.getByTestId('nav-new-project').click();
+    await page.getByLabel('Argomento').fill('Progetto in conflitto');
+    await page.getByLabel('Cosa ti aspetti di sapere?').fill('Una risposta diversa non va applicata.');
+    await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Verificare che esista un solo progetto.');
+    await page.route('**/api/projects', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.continue();
+        return;
+      }
+      const input = route.request().postDataJSON() as {
+        commandId: string;
+        topic: string;
+        goal: { expectedKnowledge: string; expectedCapabilities: string };
+      };
+      await route.continue({ postData: JSON.stringify({ ...input, commandId: receipt.commandId }) });
+    });
+    const reusedResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/api/projects') && response.request().method() === 'POST',
+    );
+    await page.getByTestId('create-project').click();
+    const reused = await reusedResponse;
+    expect(reused.status()).toBe(409);
+    expect(await reused.json()).toMatchObject({ error: 'command_id_reused' });
+    // «Oggi» and the sidebar list every project of the account: still one.
+    await expect(page.locator('[data-testid^="home-project-"]')).toHaveCount(1);
+    await expect(page.getByRole('navigation', { name: 'Navigazione principale' }).locator('a[href^="/#project-"]')).toHaveCount(1);
+    await page.unroute('**/api/projects');
+});
+
+test('a repository redirect requires explicit approval before import', async ({ page }) => {
+    const receipt = await createProject(page);
     const movedRepositoryUrl = 'https://new-host.example.test/group/repository.git';
     const importCommands: Array<{ commandId: string; url: string; reference?: string }> = [];
     await page.route(`**/api/projects/${receipt.projectId}`, async (route) => {
@@ -217,6 +324,13 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     expect(importCommands[0]?.url).toBe(movedRepositoryUrl);
     await page.unroute(`**/api/projects/${receipt.projectId}`);
     await page.unroute(`**/api/projects/${receipt.projectId}/commands/import_repository`);
+});
+
+test('two tabs racing to change nodes agree on a single active chat', async ({ page }) => {
+    const mirrorPage = await page.context().newPage();
+    await mirrorPage.goto('/');
+    await expect(mirrorPage.getByRole('link', { name: 'Amministrazione' })).toBeVisible();
+    const receipt = await createProject(page);
     await mirrorPage.bringToFront();
     await mirrorPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     // The second tab is on «Oggi», where the new project is a row of «I tuoi progetti»: it opens from there.
@@ -280,6 +394,13 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       await expect(tab.getByTestId(/^session-nodes-/)).toContainText('node-base');
       await expect(tab.getByTestId(/^session-nodes-/)).toContainText(winnerNode);
     }
+});
+
+test('an interrupted verification survives stream resync and reload without changing the project', async ({ page }) => {
+    const receipt = await createProject(page);
+    const mirrorPage = await page.context().newPage();
+    await mirrorPage.goto(page.url());
+    await expect(mirrorPage.getByTestId(`project-workspace-${receipt.projectId}`)).toBeVisible();
 
     let forcedResync = false;
     const streamCursors: string[] = [];
@@ -302,28 +423,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     // after creation, whatever the test does meanwhile. Settled first, so that the snapshot read below is the latest fact when the stream reconnects.
     await expect.poll(() => page.evaluate(async (projectId) => ((await (await fetch(`/api/projects/${projectId}/events/history?limit=20`)).json()) as { events: { type: string }[] })
       .events.some((event) => event.type === 'performance_proposal_failed'), receipt.projectId), { timeout: 30_000 }).toBe(true);
-    const setup = await page.evaluate(async ({ endpoint, projectId }) => {
-      const credentialResponse = await fetch('/api/admin/credentials', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'provider_endpoint', provider: 'openai-compatible', value: endpoint }),
-      });
-      const credential = await credentialResponse.json() as { credentialId: string };
-      const configurationResponse = await fetch('/api/models/configurations', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          role: 'exercise_generator',
-          provider: 'openai-compatible',
-          api: 'openai-completions',
-          accessMode: 'local',
-          model: 'browser-test-model',
-          endpointCredentialId: credential.credentialId,
-          apiKeyCredentialId: null,
-          parameters: { reasoningEffort: 'medium' },
-        }),
-      });
-      const configuration = await configurationResponse.json() as { modelConfigId: string };
+    const setup = await page.evaluate(async ({ modelConfigId, projectId }) => {
       const projectResponse = await fetch(`/api/projects/${projectId}`);
       const project = await projectResponse.json() as { asOfSeq: number };
       const verificationResponse = await fetch('/api/models/verify', {
@@ -331,21 +431,19 @@ test('a self-hosted administrator manages an account and only an enabled owner s
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           role: 'exercise_generator',
-          modelConfigId: configuration.modelConfigId,
+          modelConfigId,
           approved: true,
           projectId,
         }),
       });
       const verification = await verificationResponse.json() as { verificationId: string };
       return {
-        credentialStatus: credentialResponse.status,
-        configurationStatus: configurationResponse.status,
         verificationStatus: verificationResponse.status,
         verificationId: verification.verificationId,
         projectAsOfSeq: project.asOfSeq,
       };
-    }, { endpoint: controlledProvider.endpoint, projectId: receipt.projectId });
-    expect(setup).toMatchObject({ credentialStatus: 200, configurationStatus: 201, verificationStatus: 202 });
+    }, { modelConfigId, projectId: receipt.projectId });
+    expect(setup.verificationStatus).toBe(202);
     await resumeAsStartedBeforeT24(setup.verificationId);
 
     await controlledProvider.started;
@@ -378,51 +476,23 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     }, receipt.projectId);
     expect(finalProject.asOfSeq).toBe(setup.projectAsOfSeq);
 
-    await page.unroute('**/api/events?**');
+    await mirrorPage.unroute('**/api/events?**');
+});
 
-    await page.bringToFront();
-    // A second project starts from «Nuovo progetto»: the composer is on «Oggi», not on a project's page.
-    await page.getByTestId('nav-new-project').click();
-    await page.getByLabel('Argomento').fill('Progetto in conflitto');
-    await page.getByLabel('Cosa ti aspetti di sapere?').fill('Una risposta diversa non va applicata.');
-    await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Verificare che esista un solo progetto.');
-    await page.route('**/api/projects', async (route) => {
-      if (route.request().method() !== 'POST') {
-        await route.continue();
-        return;
-      }
-      const input = route.request().postDataJSON() as {
-        commandId: string;
-        topic: string;
-        goal: { expectedKnowledge: string; expectedCapabilities: string };
-      };
-      await route.continue({ postData: JSON.stringify({ ...input, commandId: receipt.commandId }) });
-    });
-    const reusedResponse = page.waitForResponse((response) =>
-      response.url().endsWith('/api/projects') && response.request().method() === 'POST',
-    );
-    await page.getByTestId('create-project').click();
-    const reused = await reusedResponse;
-    expect(reused.status()).toBe(409);
-    expect(await reused.json()).toMatchObject({ error: 'command_id_reused' });
-    // «Oggi» and the sidebar list every project of the account: still one.
-    await expect(page.locator('[data-testid^="home-project-"]')).toHaveCount(1);
-    await expect(page.getByRole('navigation', { name: 'Navigazione principale' }).locator('a[href^="/#project-"]')).toHaveCount(1);
-    await page.unroute('**/api/projects');
-    await mirrorPage.close();
-    mirror = undefined;
-    await page.context().clearCookies();
-    await page.goto('/login');
+test('the first login after revocation reaches the account page by keyboard', async ({ page }) => {
+    await page.goto('/account');
+    await page.getByRole('listitem').filter({ hasText: 'Questo accesso' }).getByRole('button', { name: 'Revoca questo accesso' }).click();
+    await page.waitForURL('/login');
     await expect(page.getByText(/Servizi email assenti/)).toBeVisible();
     await expect(page.getByText(/reimpostarla dalla CLI dell’host/)).toBeVisible();
     await expect(page.getByRole('link', { name: 'Password dimenticata' })).toHaveCount(0);
-    // A submit the page drops while it is still settling after the logout (no POST reaches the server) is sent again.
-    await expect(async () => {
-      await page.getByLabel('Email').fill('browser@example.test');
-      await page.getByLabel('Password').fill('a-browser-test-password');
-      await page.getByTestId('login-submit').click();
-      await page.waitForURL('/', { timeout: 5_000 });
-    }).toPass({ timeout: 30_000 });
+    await page.getByLabel('Email').fill('browser@example.test');
+    await page.getByLabel('Password').fill('a-browser-test-password');
+    const login = page.waitForResponse((response) => response.url().endsWith('/api/auth/login') && response.request().method() === 'POST');
+    await page.getByTestId('login-submit').click();
+    expect((await login).ok()).toBe(true);
+    await page.waitForURL('/');
+    adminCookies = await page.context().cookies();
     await expect(page.getByRole('link', { name: 'Amministrazione' })).toBeVisible();
     // The links live in the sidebar: reached by keyboard, whatever precedes them in the shell.
     await tabTo(page, 'telemetry-link');
@@ -434,28 +504,39 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByRole('heading', { name: 'Accessi attivi' })).toBeVisible();
     await expect(page.getByRole('listitem').filter({ hasText: 'Chrome' }).first()).toContainText('Ultimo utilizzo');
     await expect(page.getByRole('button', { name: 'Revoca tutti gli accessi' })).toBeEnabled();
-    await page.goto('/');
+});
+
+async function createAccount(page: Page, email: string) {
     await page.getByRole('link', { name: 'Amministrazione' }).click();
     await page.waitForURL('/admin');
     await expect(page.getByRole('heading', { name: 'Amministrazione dell’istanza' })).toBeVisible();
     await expect(page.getByText('Servizi email: assenti')).toBeVisible();
     await expect(page.getByText(/non i contenuti o i progressi dei learner/)).toBeVisible();
     await page.getByRole('tab', { name: 'Account' }).click();
-    await page.getByLabel('Email', { exact: true }).fill('learner@example.test');
+    await page.getByLabel('Email', { exact: true }).fill(email);
     await page.getByLabel('Password iniziale (almeno 12 caratteri)').fill('a-learner-test-password');
     await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1995');
     await page.getByLabel(/Account di prova \(fissato alla creazione/).check();
     await page.getByRole('button', { name: 'Crea account' }).click();
-    const learnerRow = page.getByRole('listitem').filter({ hasText: 'learner@example.test' });
+    const learnerRow = page.getByRole('listitem').filter({ hasText: email });
     await expect(learnerRow).toContainText('email non verificata');
     await expect(learnerRow).toContainText('account di prova');
     await expect(learnerRow).toContainText('account attivo');
+    return learnerRow;
+}
+
+test('an administrator can suspend and reactivate a test account', async ({ page }) => {
+    const learnerRow = await createAccount(page, 'suspended@example.test');
     await learnerRow.getByRole('button', { name: 'Disattiva account' }).click();
     await expect(learnerRow).toContainText('account disattivato');
     await expect(page.getByRole('status').filter({ hasText: 'nuovi lavori sono sospesi' }))
       .toContainText('nuovi lavori sono sospesi');
     await learnerRow.getByRole('button', { name: 'Riattiva account' }).click();
     await expect(learnerRow).toContainText('account attivo');
+});
+
+test('instance credentials stay hidden and provider disclosure applies to all roles', async ({ page }) => {
+    await page.goto('/admin');
 
     await page.getByRole('tab', { name: 'Credenziali' }).click();
     const instanceSecret = 'e2e-instance-key-secret-1001';
@@ -481,6 +562,11 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByText('Categorie previste: obiettivi di apprendimento, esercizi e contesto richiesto.')).toBeVisible();
     await expect(page.getByText(/non dichiarate o non note per questo endpoint personalizzato/)).toBeVisible();
 
+});
+
+test('cancelling and restarting ChatGPT authorization keeps the host identity', async ({ page }) => {
+    await page.goto('/account');
+    await page.getByRole('tab', { name: 'Modelli e provider' }).click();
     await page.getByRole('button', { name: 'Collega ChatGPT' }).click();
     const authorizationLink = page.getByRole('link', { name: 'Apri ChatGPT per autorizzare' });
     await expect(authorizationLink).toHaveAttribute('href', /^https:\/\/auth\.openai\.com\//);
@@ -501,6 +587,11 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await page.getByRole('button', { name: 'Annulla connessione' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Connessione ChatGPT annullata.' }))
       .toContainText('Connessione ChatGPT annullata.');
+});
+
+test('a read-only Git token can be attached and removed without displaying its value', async ({ page }) => {
+    const receipt = await createProject(page);
+    await page.goto('/account');
 
     await page.getByRole('tab', { name: 'Token Git' }).click();
     await page.getByLabel('ID della fonte').fill(receipt.projectId);
@@ -515,15 +606,10 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByRole('status').filter({ hasText: 'Revocalo anche presso il servizio Git' }))
       .toContainText('Revocalo anche presso il servizio Git');
 
-    for (const secret of [
-      'e2e-instance-key-secret-1001',
-      'e2e-git-secret-4004',
-    ]) {
-      expect(consoleRecords.join('\n')).not.toContain(secret);
-    }
-    await page.goto('/admin');
-    await expect(page.getByRole('heading', { name: 'Amministrazione dell’istanza' })).toBeVisible();
-    await page.getByRole('tab', { name: 'Account' }).click();
+});
+
+test('only the enabled owner sees the tester panel across two projects', async ({ page, browser }) => {
+    const learnerRow = await createAccount(page, 'learner@example.test');
 
     const learnerId = await page.evaluate(async () => {
       const accounts = await (await fetch('/api/admin/accounts')).json() as Array<{ accountId: string; email: string }>;
@@ -531,7 +617,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     });
     if (!learnerId) throw new Error('The administrator account list did not include the learner.');
 
-    learnerContext = await browser.newContext();
+    const learnerContext = await browser.newContext();
+  try {
     const learnerPage = await learnerContext.newPage();
     const baseUrl = new URL('/', page.url());
     await learnerPage.goto(new URL('/login', baseUrl).toString());
@@ -607,32 +694,6 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(panel).not.toContainText(testReceipt.projectId);
     await expect(panel).not.toContainText(testerReceipt.projectId);
   } finally {
-    await learnerContext?.close();
-    releaseProjectEvents();
-    await mirror?.close();
-    const browserState = await page.evaluate(() => {
-      const form = document.querySelector('form');
-      const codeInput = document.querySelector<HTMLInputElement>('input[name="code"]');
-      const passwordInput = document.querySelector<HTMLInputElement>('input[name="password"]');
-      const url = new URL(location.href);
-      return {
-        path: url.pathname,
-        queryKeys: [...url.searchParams.keys()],
-        codeFilled: Boolean(codeInput?.value),
-        passwordFilled: Boolean(passwordInput?.value),
-        reactFormKeys: Object.keys(form ?? {}).filter((key) => key.startsWith('__react')),
-      };
-    }).catch(() => ({ path: 'unavailable', queryKeys: [], codeFilled: false, passwordFilled: false, reactFormKeys: [] }));
-    console.log(`BROWSER_STATE ${JSON.stringify(browserState)}`);
-    console.log(`BROWSER_CONSOLE_DIAGNOSTICS\n${consoleRecords.join('\n')}`);
-    console.log(`BROWSER_NETWORK_DIAGNOSTICS\n${networkRecords.join('\n')}`);
-    await testInfo.attach('console.jsonl', {
-      body: consoleRecords.join('\n'),
-      contentType: 'application/x-ndjson',
-    });
-    await testInfo.attach('network.jsonl', {
-      body: networkRecords.join('\n'),
-      contentType: 'application/x-ndjson',
-    });
+    await learnerContext.close();
   }
 });

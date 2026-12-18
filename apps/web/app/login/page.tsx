@@ -97,6 +97,7 @@ export default function LoginPage() {
             id="identifier"
             name="identifier"
             type={usernameLogin ? 'text' : 'email'}
+            disabled={!hydrated}
             value={identifier}
             onChange={(event) => setIdentifier(event.target.value)}
             required
@@ -106,7 +107,7 @@ export default function LoginPage() {
           />
         </Field>
         <Field id="password" label="Password">
-          <input id="password" name="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required maxLength={256} autoComplete="current-password" />
+          <input id="password" name="password" type="password" disabled={!hydrated} value={password} onChange={(event) => setPassword(event.target.value)} required maxLength={256} autoComplete="current-password" />
         </Field>
         <button type="submit" data-testid="login-submit" disabled={busy !== null || !hydrated} aria-busy={busy === 'login' || !hydrated}>Accedi</button>
       </form>

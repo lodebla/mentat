@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { answerReturnPlanForNewAccounts, createBootstrapCode, createTestEnvironment, createTestWebBuild, vapidKeys, type TestEnvironmentOptions } from './index.js';
 
 /** Specs that need an optional service of the instance configured, or the real coverage of targets (TAUGHT); every other spec runs without them. */
 const specEnvironments: Readonly<Record<string, TestEnvironmentOptions>> = {
   'V08-push.spec.ts': { push: { ...vapidKeys(), subject: 'mailto:operator@example.test', endpointOrigins: [] } },
+  'R09-pretest.spec.ts': { coverage: 'recorded' },
   'T09-exercise-return.spec.ts': { coverage: 'recorded' },
   'TAUGHT-practice.spec.ts': { coverage: 'recorded' },
 };
@@ -41,13 +42,18 @@ const failedFiles: string[] = [];
 try {
   for (const [fileIndex, testFile] of selectedFiles.entries()) {
     const environment = await createTestEnvironment({ startWeb: true, startWorker: true, ...specEnvironments[basename(testFile)] });
+    const fixtures = join(repositoryRoot, 'test-results', 'fixtures');
+    let temporary: string | undefined;
     try {
+      await mkdir(fixtures, { recursive: true });
+      temporary = await mkdtemp(join(fixtures, 'pw-'));
       if (!returnPlanDueSpecs[basename(testFile)]) await answerReturnPlanForNewAccounts(environment.databaseUrl);
       const code = await createBootstrapCode(environment);
       const baseUrl = environment.baseUrl;
       if (!baseUrl) throw new Error('The Playwright web server did not start.');
       const childEnvironment = {
         ...process.env,
+        TMPDIR: temporary,
         MENTAT_BASE_URL: baseUrl,
         MENTAT_E2E_BOOTSTRAP_TOKEN: code,
         DATABASE_URL: environment.databaseUrl,
@@ -68,6 +74,7 @@ try {
       }
     } finally {
       await environment.close();
+      if (temporary) await rm(temporary, { recursive: true, force: true });
     }
   }
 } finally {
