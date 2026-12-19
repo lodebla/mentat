@@ -150,7 +150,9 @@ export async function readConversation(client: Queryable, projectId: string, req
   const reusedStatic = reuses.rows.flatMap(({ static_id }) => static_id ? [static_id] : []);
   const reusedBlocks = reuses.rows.flatMap(({ block_id }) => block_id ? [block_id] : []);
   const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null; outcome: string | null } & ArtifactDataColumns>(
-    `SELECT s.id, s.entry_id, s.type, s.status, s.retired_at, s.replaces_artifact_id, s.reason, s.source, s.svg, s.semantic_summary, s.citations,
+    `SELECT s.id, s.entry_id, s.type, s.status, s.retired_at, s.replaces_artifact_id, s.reason,
+            CASE WHEN $3 AND s.type IN ('interactive','animation') THEN NULL ELSE s.source END AS source,
+            CASE WHEN $3 AND s.type IN ('interactive','animation') THEN NULL ELSE s.svg END AS svg, s.semantic_summary, s.citations,
             s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version, o.kind AS outcome,
             ${ARTIFACT_DATA_COLUMNS}
      FROM static_artifacts s
@@ -164,6 +166,7 @@ export async function readConversation(client: Queryable, projectId: string, req
   const view = (artifact: (typeof artifacts.rows)[number]) => {
     const ready = artifact.status === 'ready';
     const active = ready && !artifact.outcome;
+    const lab = artifact.type === 'interactive' || artifact.type === 'animation';
     const interactive = artifact.type === 'interactive_chart' && active && !artifact.fixed_fallback && !artifact.retired_at;
     return {
       artifactId: artifact.id, type: ready && artifact.fixed_fallback ? 'chart' : artifact.type,
@@ -171,13 +174,16 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(ready ? { artifactVersion: artifact.content_version, ...artifactDataView(artifact, active && !artifact.retired_at) } : {}),
       ...(artifact.replaces_artifact_id ? { replacesArtifactId: artifact.replaces_artifact_id } : {}),
       ...(artifact.citations.length ? { citations: artifact.citations } : {}),
-      ...(ready ? { semanticSummary: artifact.semantic_summary, ...(active ? { source: artifact.source, svg: artifact.svg } : {}) } : {}),
+      ...(ready ? { semanticSummary: artifact.semantic_summary, ...(active && artifact.source !== null ? { source: artifact.source, svg: artifact.svg } : {}) } : {}),
       // Interactive charts claim only what the checks proved: the deterministic sample, never correctness.
-      ...(interactive ? { controls: artifact.controls ?? [], sampledStates: artifact.sampled_states ?? 1, ...(artifact.value ? { values: artifact.value.values, version: artifact.version } : {}) } : {}),
+      ...(interactive ? { controls: artifact.controls ?? [], sampledStates: artifact.sampled_states ?? 1 } : {}),
+      ...((interactive || (lab && active && !artifact.retired_at)) && artifact.value ? { values: artifact.value.values, version: artifact.version } : {}),
       note: artifact.retired_at ? ARTIFACT_NOTES.retired
-        : artifact.outcome === 'browser_failure' ? ARTIFACT_NOTES.browserFailure
+        : artifact.outcome === 'browser_failure' ? (lab ? ARTIFACT_NOTES.failedLab : ARTIFACT_NOTES.browserFailure)
         : artifact.outcome === 'report' ? ARTIFACT_NOTES.reported
         : interactive ? interactiveChartNote(artifact.sampled_states ?? 1)
+        : lab && ready ? ARTIFACT_NOTES.checkedLab
+        : lab && artifact.status === 'pending' ? ARTIFACT_NOTES.preparingLab
         : ready ? (artifact.fixed_fallback ? ARTIFACT_NOTES.fixedFallback : ARTIFACT_NOTES.checked)
           : artifact.status === 'fallback' ? (artifact.type === 'interactive_chart' ? ARTIFACT_NOTES.chartFailed : ARTIFACT_NOTES.artifactFailed)
             : artifact.type === 'interactive_chart' ? ARTIFACT_NOTES.preparingChart : ARTIFACT_NOTES.preparingDiagram,

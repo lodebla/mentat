@@ -11,6 +11,7 @@ import { readLimits } from '../../../packages/instance/src/limits.js';
 import { readTestMode, testModeStartupLine, testModeStatus } from '../../../packages/instance/src/test-mode.js';
 import { beginWebShutdown, closeRuntime, getRuntime, isWebDraining, setKnownMigrations } from './lib/runtime.js';
 import { crossSiteRefusal } from './lib/request-origin.js';
+import { startLabServer } from './lab-server.js';
 
 const appDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dev = process.env.NODE_ENV !== 'production';
@@ -30,6 +31,9 @@ if (testModeLine) console.warn(testModeLine);
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
 await waitForCompatibleSchema(process.env.DATABASE_URL, { process: 'web app' });
 setKnownMigrations(knownMigrations());
+const lab = await startLabServer(process.env, readTestMode().enabled);
+// Only the vetted public origin, never an address supplied by the request, reaches React and the Tutor.
+process.env.MENTAT_LAB_ORIGIN = lab?.origin ?? '';
 await app.prepare();
 const webRuntime = await getRuntime();
 // The heartbeat of this version, which `mentat update` reads before migrating; it carries the test switches of this process (B-TESTMODE).
@@ -40,7 +44,7 @@ const heartbeat = await startRuntimeHeartbeat(webRuntime.database.pool, {
 const requestHandler = app.getRequestHandler();
 const server = createServer((request, response) => {
   const nonce = randomBytes(18).toString('base64');
-  const policy = `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'${dev ? ' ws:' : ''}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`;
+  const policy = `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'${dev ? ' ws:' : ''}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'${lab ? `; frame-src ${lab.origin}` : ''}`;
   // Next reads the request CSP to nonce its framework and hydration scripts.
   request.headers['content-security-policy'] = policy;
   request.headers['x-nonce'] = nonce;
@@ -91,6 +95,8 @@ const shutdown = () => {
   if (closing) return;
   closing = true;
   beginWebShutdown();
+  lab?.server.close();
+  lab?.server.closeAllConnections();
   console.log('WEB_DRAINING');
   void (async () => {
     await delay(shutdownDrainMilliseconds);

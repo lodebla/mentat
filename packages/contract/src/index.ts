@@ -1626,6 +1626,12 @@ export const RephraseTutorEntryRequestSchema = Type.Object({
 export type RephraseTutorEntryRequest = Static<typeof RephraseTutorEntryRequestSchema>;
 /** Control values of an interactive chart: the learner's slider positions and menu choices. */
 export const ChartControlValuesSchema = Type.Record(Type.String({ minLength: 1, maxLength: 100 }), Type.Union([Type.Number(), Type.String({ maxLength: 200 }), Type.Boolean()]), { minProperties: 1, maxProperties: 3 });
+const ArtifactControlValuesSchema = Type.Union([
+  ChartControlValuesSchema,
+  Type.Record(Type.String({ pattern: '^[a-zA-Z][a-zA-Z0-9_-]{0,47}$' }), Type.Union([Type.Number(), Type.String({ maxLength: 160 }), Type.Boolean()]),
+    { minProperties: 1, maxProperties: 16, additionalProperties: false }),
+]);
+const GeneratedArtifactType = Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart'), Type.Literal('interactive'), Type.Literal('animation')]);
 export const ArtifactReportReasonSchema = Type.Union([Type.Literal('wrong'), Type.Literal('not_working')]);
 export type ArtifactReportReason = Static<typeof ArtifactReportReasonSchema>;
 const ArtifactOutcomeInput = { commandId: UuidV7Schema, artifactId: UuidSchema, version: Type.Integer({ minimum: 1 }) };
@@ -1646,8 +1652,8 @@ export const RecordArtifactInteractionRequestSchema = Type.Union([
   Type.Object({
     commandId: UuidV7Schema,
     artifactId: UuidSchema,
-    /** Every control of the chart with the value the learner chose. */
-    values: ChartControlValuesSchema,
+    /** A chart's complete control set or the last states of a simulation, checked against its stored type. */
+    values: ArtifactControlValuesSchema,
   }, { additionalProperties: false }),
   Type.Object({
     commandId: UuidV7Schema,
@@ -1665,7 +1671,7 @@ export const RecordArtifactInteractionReceiptSchema = Type.Object({
   ...CompletedReceiptSchema.properties,
   step: Type.Optional(Type.Integer({ minimum: 1 })),
   choice: Type.Optional(Type.Integer({ minimum: 1 })),
-  values: Type.Optional(ChartControlValuesSchema),
+  values: Type.Optional(ArtifactControlValuesSchema),
   message: Type.Optional(Type.String()),
   /** Version of the `ArtifactEvent` that now holds the artifact state. */
   version: Type.Integer({ minimum: 1 }),
@@ -1697,7 +1703,7 @@ export const ArtifactDataSourceSchema = Type.Object({
 }, { additionalProperties: false });
 export const StaticArtifactSchema = Type.Object({
   artifactId: UuidSchema,
-  type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]),
+  type: GeneratedArtifactType,
   status: Type.Union([Type.Literal('pending'), Type.Literal('ready'), Type.Literal('fallback'), Type.Literal('retired'), Type.Literal('broken'), Type.Literal('reported')]),
   artifactVersion: Type.Optional(Type.Integer({ minimum: 1 })),
   replacesArtifactId: Type.Optional(UuidSchema),
@@ -1710,8 +1716,8 @@ export const StaticArtifactSchema = Type.Object({
   controls: Type.Optional(Type.Array(ChartControlSchema)),
   /** Interactive charts: states of the deterministic sample that the chart passed. */
   sampledStates: Type.Optional(Type.Integer({ minimum: 1 })),
-  /** Interactive charts: values of the latest `ArtifactEvent`, and its version. */
-  values: Type.Optional(ChartControlValuesSchema),
+  /** Latest confirmed values and event version in this presentation session. */
+  values: Type.Optional(ArtifactControlValuesSchema),
   version: Type.Optional(Type.Integer({ minimum: 1 })),
   /** Charts whose data the worker downloaded from `dataSource`: address and day of the copy shown, «Dati del … · Fonte». */
   dataSource: Type.Optional(ArtifactDataSourceSchema),
@@ -1730,7 +1736,7 @@ export type RefreshArtifactDataRequest = Static<typeof RefreshArtifactDataReques
 export const ArtifactVersionSchema = Type.Object({
   artifactId: UuidSchema,
   artifactVersion: Type.Integer({ minimum: 1 }),
-  type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]),
+  type: GeneratedArtifactType,
   source: Type.String(),
   svg: Type.String(),
   semanticSummary: Type.String(),

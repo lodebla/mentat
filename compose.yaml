@@ -54,6 +54,7 @@ services:
       MENTAT_TELEMETRY_DESTINATION: ${MENTAT_TELEMETRY_DESTINATION:-}
       MENTAT_GIT_INTERNAL_HOSTS: ${MENTAT_GIT_INTERNAL_HOSTS:-}
       MENTAT_WEB_SEARCH_ORIGIN: ${MENTAT_WEB_SEARCH_ORIGIN:-}
+      MENTAT_LAB_ORIGIN: ${MENTAT_LAB_ORIGIN:-}
       MENTAT_MASTER_KEY_FILE: ${MENTAT_MASTER_KEY_FILE:-/var/lib/mentat/keys/master-key.json}
       MENTAT_LEARN_REPOSITORY_URL: ${MENTAT_LEARN_REPOSITORY_URL:-}
       MENTAT_LIMITS_FILE: ${MENTAT_LIMITS_FILE:-/app/config/limits.json}
@@ -63,6 +64,7 @@ services:
       - mentat-exports:/var/lib/mentat/exports
     ports:
       - "${MENTAT_PORT:-3000}:3000"
+      - "127.0.0.1:${MENTAT_LAB_PORT:-3001}:3001"
     depends_on:
       update:
         condition: service_completed_successfully

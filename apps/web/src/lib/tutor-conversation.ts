@@ -296,6 +296,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
          AND seq > COALESCE((SELECT max(seq) FROM tutor_entries WHERE session_id=$1 AND author='tutor' AND NOT interrupted), 0) ORDER BY seq DESC LIMIT 1`, [turn.session_id]);
     const repository = createRepositoryReader(pool, turn.account_id, turn.project_id);
     const hasRepository = project.rows[0]?.has_repository ?? false;
+    const labsEnabled = Boolean(process.env.MENTAT_LAB_ORIGIN);
     const attachments = await repository.activeAttachments();
     const rephrase = await readRephraseIntent(pool, turn.session_id);
     const rephraseDays = readLimits().rephraseWindowDays;
@@ -461,6 +462,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const validateAction = async (args: Exclude<TutorAgentAction, { action: 'next' | 'open_node' }>['args']) => {
       // The words of the preparation mode are the Tutor's only: no diagram or chart is drawn before the roadmap is approved.
       if (turn.kind === 'preparation' && args.presentation.artifacts?.length) return PREPARATION_ARTIFACT_REFUSAL;
+      if (!labsEnabled && 'artifact' in args && 'type' in args.artifact && (args.artifact.type === 'interactive' || args.artifact.type === 'animation')) {
+        return 'Le simulazioni non sono configurate. Usa un blocco del catalogo o spiega a parole.';
+      }
       if ('artifact' in args && 'artifactId' in args.artifact && !await canReuseTutorArtifact(pool, { ...artifactScope, conceptId: args.conceptId }, args.artifact)) {
         return ARTIFACT_NOT_REUSABLE;
       }
@@ -524,6 +528,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     let simulated: ProviderSimulationOutcome | null = null;
     const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, ...(openNode ? { openNode } : {}), context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
       hasWebRead: web ? () => Boolean(webRead.webResources || webRead.webSearchIssue) : undefined,
+      labsEnabled,
       // A simulated timeout starts a question on the turn's concept, then falls silent: the interrupted reply of a real silence ceiling.
       fetch: (...args: Parameters<typeof fetch>) => (simulated ? simulatedProviderFetch(simulated, { name: 'ask', partialArguments: `{"conceptId":${JSON.stringify(turn.node_id)},"presentation":{"message":"Risposta interrotta (timeout simulato dalla vista tester)` }) : fetch)(...args), onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
@@ -765,8 +770,8 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
           const { artifact } = action.args;
           if ('artifactId' in artifact) {
             await reuseTutorArtifact(client, { ...artifactEntry, conceptId: action.args.conceptId }, entryId, artifact);
-          } else if (artifact.type === 'interactive_chart') {
-            await requestStaticArtifacts(client, { ...artifactEntry, requests: [{ type: 'interactive_chart', goal: artifact.goal }] });
+          } else if ('goal' in artifact) {
+            await requestStaticArtifacts(client, { ...artifactEntry, requests: [artifact] });
           } else {
             await publishTutorBlock(client, { ...artifactEntry, block: artifact, semanticSummary: summarizeArtifactSpec(artifact) });
           }

@@ -116,7 +116,7 @@ function artifact(type: 'diagram' | 'interactive_chart', goal: string, summaryRe
       let output;
       try { output = artifactOutput(message, type); } catch { return { failure: 'La risposta non è un artefatto del tipo richiesto.' }; }
       // The scenario has no project and no internet data: references and downloads are never part of it.
-      if (output.codeRefs?.length || (output.type !== 'diagram' && output.dataSource)) return { failure: 'Lo scenario chiede dati in linea, senza riferimenti al codice né dataSource.' };
+      if (output.codeRefs?.length || ('dataSource' in output && output.dataSource)) return { failure: 'Lo scenario chiede dati in linea, senza riferimenti al codice né dataSource.' };
       if (summaryRequired && !output.semanticSummary.trim()) return { failure: 'La semanticSummary è vuota.' };
       // An unavailable check process is not the model's failure: it propagates and stops the verification.
       try { await validateStaticArtifactInChild(output.source, type); } catch (error) {

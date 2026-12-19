@@ -211,6 +211,9 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   // The instances of the harness are test instances, and say so (the nightly simulated learners run only on one).
   childEnvironment.MENTAT_INSTANCE_KIND = 'test';
   childEnvironment.MENTAT_PUBLIC_URL = options.publicUrl ?? '';
+  // Never send a fixture to an existing lab instance. The optional server binds a fresh loopback port per test.
+  delete childEnvironment.MENTAT_LAB_ORIGIN;
+  delete childEnvironment.MENTAT_LAB_PORT;
   delete childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION;
   delete childEnvironment.MENTAT_TEST_ARTIFACT_CHECKER;
   delete childEnvironment.MENTAT_TEST_PROMPT_REVISIONS;

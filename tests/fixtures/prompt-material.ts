@@ -42,7 +42,7 @@ export const PROMPT_TOOLS: Readonly<Record<keyof typeof PROMPT_SOURCES, readonly
   solver: [SOLVER_FEEDBACK_TOOL],
   exercise_generator: [draftTool, decisionTool, ...REPOSITORY_TUTOR_TOOLS],
   roadmap_generator: [proposalTool, RoadmapPatchOutputSchema, refreshRepositoryReferencesTool, ...REPOSITORY_TUTOR_TOOLS],
-  artifact_generator: [artifactTool('diagram'), artifactTool('chart'), artifactTool('interactive_chart')],
+  artifact_generator: [artifactTool('diagram'), artifactTool('chart'), artifactTool('interactive_chart'), artifactTool('interactive'), artifactTool('animation')],
   continuity_summary: [summaryTool],
   reviewer: [REVIEWER_VERDICT_TOOL],
   tutor_rules: [],

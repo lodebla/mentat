@@ -171,3 +171,12 @@ async function captureDrawing(button: HTMLButtonElement): Promise<string> {
 export function SaveTutorDrawing() {
   return <AppuntiAction testId="tutor-save-image" read={captureDrawing}>Salva immagine in Appunti</AppuntiAction>;
 }
+
+/** Only the worker's raster preview belongs in Markdown, never the program or an SVG supplied by the generator. */
+export function SaveLabPreview({ preview }: { preview: string }) {
+  return <AppuntiAction testId="tutor-save-lab" read={async () => {
+    const png = /<image [^>]*href="(data:image\/png;base64,[a-zA-Z0-9+/]+=*)"\s*\/>/.exec(preview)?.[1];
+    if (!png) throw new Error('Anteprima non disponibile');
+    return `![Simulazione, stato iniziale](${png})\n\n— Tutor`;
+  }}>Salva anteprima in Appunti</AppuntiAction>;
+}

@@ -66,6 +66,7 @@ export const ArtifactSpecSchema = Type.Union([
     { additionalProperties: false },
   ),
   InteractiveChartRequestSchema,
+  Type.Object({ type: Type.Union([Type.Literal('interactive'), Type.Literal('animation')]), goal: Text }, { additionalProperties: false }),
 ]);
 
 const base = { conceptId: Text, intent: Text, presentation: PresentationSchema };
@@ -280,5 +281,9 @@ export function summarizeArtifactSpec(artifact: ArtifactSpec): string {
       return `Previsione: ${artifact.question} Opzioni: ${artifact.options.join('; ')}.`;
     case 'interactive_chart':
       return `Grafico interattivo: ${artifact.goal}`;
+    case 'interactive':
+      return `Simulazione: ${artifact.goal}`;
+    case 'animation':
+      return `Animazione: ${artifact.goal}`;
   }
 }

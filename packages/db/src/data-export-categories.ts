@@ -117,6 +117,7 @@ function shownArtifacts(artifacts: readonly ShownArtifact[] | undefined): ShownA
 
 const ARTIFACT_LABELS: Record<string, string> = {
   steps: 'Spiegazione a passi', compare: 'Confronto', predict: 'Previsione', diagram: 'Diagramma', chart: 'Grafico', interactive_chart: 'Grafico interattivo',
+  interactive: 'Simulazione', animation: 'Animazione',
 };
 
 /** An artifact in Markdown: its description, its content in words, and a link to its drawing beside the session file. */

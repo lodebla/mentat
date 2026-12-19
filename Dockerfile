@@ -14,10 +14,13 @@ ARG MENTAT_SOURCE_URL=https://github.com/lodebla/mentat
 ARG MENTAT_SOURCE_COMMIT=unknown
 RUN MENTAT_SOURCE_URL="$MENTAT_SOURCE_URL" MENTAT_SOURCE_COMMIT="$MENTAT_SOURCE_COMMIT" \
     node -e "const fs=require('fs'); const p=require('./package.json'); fs.writeFileSync('build-info.json', JSON.stringify({repositoryUrl:process.env.MENTAT_SOURCE_URL,commit:process.env.MENTAT_SOURCE_COMMIT,version:p.version})+'\\n')"
-RUN pnpm install --frozen-lockfile && pnpm --filter @mentat/web build
+RUN pnpm install --frozen-lockfile \
+    && pnpm --filter @mentat/worker exec playwright install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/* \
+    && pnpm --filter @mentat/web build
 
 ENV NODE_ENV=production
 # `pnpm --filter` starts web and worker in their package directory: the default relative `build-info.json` is not found from there.
 ENV MENTAT_BUILD_INFO_FILE=/app/build-info.json
-EXPOSE 3000
+EXPOSE 3000 3001
 CMD ["pnpm", "--filter", "@mentat/web", "start"]

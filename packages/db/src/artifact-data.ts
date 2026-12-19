@@ -1,3 +1,4 @@
+import type { StaticArtifact } from '@mentat/contract';
 import type { Pool, PoolClient } from 'pg';
 import { dataSourceLabel } from './model-read-texts';
 
@@ -38,7 +39,7 @@ export function artifactDataView(row: ArtifactDataColumns, refreshable: boolean)
 export interface ArtifactVersionView {
   artifactId: string;
   artifactVersion: number;
-  type: 'diagram' | 'chart' | 'interactive_chart';
+  type: StaticArtifact['type'];
   source: string;
   svg: string;
   semanticSummary: string;
@@ -52,7 +53,7 @@ export interface ArtifactVersionView {
  * the ones «Aggiorna dati» replaced in `static_artifact_versions`. Undefined when the project, artifact or version is not theirs.
  */
 export async function readArtifactVersion(client: Pick<Pool | PoolClient, 'query'>, input: { accountId: string; projectId: string; artifactId: string; version: number }): Promise<ArtifactVersionView | undefined> {
-  const found = await client.query<{ type: 'diagram' | 'chart' | 'interactive_chart'; fixed_fallback: boolean; source: string; svg: string; semantic_summary: string;
+  const found = await client.query<{ type: ArtifactVersionView['type']; fixed_fallback: boolean; source: string; svg: string; semantic_summary: string;
     controls: unknown[] | null; sampled_states: number | null; data_source: { url: string } | null; data_retrieved_at: Date | null }>(
     `SELECT s.type, s.fixed_fallback, COALESCE(v.source, s.source) AS source, COALESCE(v.svg, s.svg) AS svg,
             COALESCE(v.semantic_summary, s.semantic_summary) AS semantic_summary,

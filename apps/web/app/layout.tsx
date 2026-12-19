@@ -11,6 +11,7 @@ import './styles/notebook-map.css';
 import './styles/notebook-reader.css';
 import './styles/notebook.css';
 import './styles/web-search.css';
+import './styles/lab-display.css';
 import { AccountNotices } from './account-notices';
 import { AppShell, type ShellAccount, type ShellProject } from './app-shell';
 import type { ThemeChoice } from './theme-switch';
@@ -66,7 +67,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const shell = await shellState();
   return (
     <html lang="it" data-theme={theme === 'system' ? undefined : theme} className={mona.variable}>
-      <body>
+      <body data-lab-origin={process.env.MENTAT_LAB_ORIGIN || undefined}>
         <AccountNotices />
         {shell
           ? <AppShell account={shell.account} projects={shell.projects} theme={theme}>{children}</AppShell>

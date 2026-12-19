@@ -17,6 +17,9 @@ export const ARTIFACT_NOTES = {
   artifactFailed: 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.',
   preparingChart: 'Sto preparando il grafico interattivo…',
   preparingDiagram: 'Sto preparando il diagramma…',
+  preparingLab: 'Sto preparando la simulazione…',
+  checkedLab: 'Caricamento verificato. Il risultato della simulazione può contenere errori.',
+  failedLab: 'Non è stato possibile visualizzare la simulazione. Puoi proseguire con la descrizione.',
 } as const;
 
 /** The note of an interactive chart: what its checks proved, the deterministic sample, never correctness. */

@@ -17,9 +17,12 @@
     "@sinclair/typebox": "0.34.52",
     "nodemailer": "10.5.0",
     "pele": "1.13.0",
-    "pg-boss": "12.38.2"
+    "pg-boss": "12.38.2",
+    "playwright": "1.65.0",
+    "pngjs": "7.0.0"
   },
   "devDependencies": {
-    "@types/nodemailer": "8.0.2"
+    "@types/nodemailer": "8.0.2",
+    "@types/pngjs": "6.0.5"
   }
 }

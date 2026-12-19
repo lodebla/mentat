@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
+import type { StaticArtifact } from '@mentat/contract';
 import { createRepositoryReader } from './repository-tools';
 import type { CodeRef } from '@mentat/engine';
 
 /** Requests and their worker jobs commit with the original Tutor message. */
-export async function requestStaticArtifacts(client: PoolClient, input: { entryId: string; sessionId: string; projectId: string; accountId: string; seq: number; now: Date; requests: readonly { type: 'diagram' | 'chart' | 'interactive_chart'; goal: string; codeRefs?: readonly CodeRef[] }[]; block?: { blockId: string; step: number } | { blockId: string; reveal: true } }): Promise<void> {
+export async function requestStaticArtifacts(client: PoolClient, input: { entryId: string; sessionId: string; projectId: string; accountId: string; seq: number; now: Date; requests: readonly { type: StaticArtifact['type']; goal: string; codeRefs?: readonly CodeRef[] }[]; block?: { blockId: string; step: number } | { blockId: string; reveal: true } }): Promise<void> {
   for (const [index, request] of input.requests.entries()) {
     const resolved = await createRepositoryReader(client, input.accountId, input.projectId).resolveReferences(request);
     if (resolved.error) throw new Error(resolved.error);

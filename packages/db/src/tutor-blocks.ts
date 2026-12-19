@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { RecordArtifactInteractionRequest } from '@mentat/contract';
 import type { CodeRef } from '@mentat/engine';
 import { isSliderPosition } from '../../artifacts/src/slider-grid';
+import { validLabState } from '../../artifacts/src/lab-state';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import { accountNow } from './test-qa';
@@ -152,9 +153,15 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
          FOR UPDATE OF s`, [artifactId, projectId, accountId]);
       const row = chart.rows[0];
       if (!row) return { kind: 'not_found' };
-      if (row.type !== 'interactive_chart' || row.status !== 'ready' || row.fixed_fallback || !row.controls) return { kind: 'invalid_request', message: 'Only a published interactive chart records control values.' };
-      const problem = controlValuesProblem(row.controls, input.values);
-      if (problem) return { kind: 'invalid_request', message: problem };
+      const lab = row.type === 'interactive' || row.type === 'animation';
+      if (row.status !== 'ready' || row.fixed_fallback) return { kind: 'invalid_request', message: 'Controls are not available.' };
+      if (lab) {
+        if (!validLabState(input.values)) return { kind: 'invalid_request', message: 'Invalid simulation control values.' };
+      } else {
+        if (row.type !== 'interactive_chart' || !row.controls) return { kind: 'invalid_request', message: 'Only a published interactive chart records control values.' };
+        const problem = controlValuesProblem(row.controls, input.values);
+        if (problem) return { kind: 'invalid_request', message: problem };
+      }
       sessionId = row.session_id;
       event = { column: 'chart_id', kind: 'controls_set', value: { values: input.values }, contentVersion: row.content_version };
     } else {
