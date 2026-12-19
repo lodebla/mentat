@@ -7,6 +7,7 @@ import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ProvisionalDisplay } from './provisional-state';
 import { TutorMarkdown } from './tutor-markdown';
 import { Icon } from './icons';
+import { NotebookCitations, SaveTutorSelection } from './notebook-context';
 
 const PREPARATION_CLOSED = 'La preparazione è conclusa: scrivi al Tutor dalla conversazione di studio.';
 
@@ -43,10 +44,11 @@ export function PreparationLog({ projectId, conversation, client }: { projectId:
     {cursor !== undefined && <div className="tutor-older"><button type="button" className="ghost small" data-testid="preparation-show-older" disabled={loading} aria-busy={loading} onClick={() => void showOlder()}>Mostra messaggi precedenti</button></div>}
     {failed && <p role="alert">Non è stato possibile caricare i messaggi precedenti. Riprova.</p>}
     <div className="tutor-log" aria-live="polite" aria-relevant="additions text">
-      {entries.map((entry) => <div key={entry.entryId} className="tutor-entry" data-author={entry.author} data-interrupted={entry.interrupted || undefined}>
+      {entries.map((entry) => <div key={entry.entryId} className="tutor-entry" data-entry-id={entry.entryId} tabIndex={-1} data-author={entry.author} data-interrupted={entry.interrupted || undefined}>
         {entry.author === 'tutor'
           ? <div className="tutor-text"><strong>Tutor:</strong> <TutorMarkdown text={entry.text} /></div>
           : <p className="tutor-text"><strong>Tu:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>}
+        <NotebookCitations entryId={entry.entryId} />
         {entry.interrupted && <p className="tutor-note" data-tone="danger">risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}
         {entry.delivery === 'queued' && <p className="tutor-note">{entry.deliveryNote ?? 'in coda'}</p>}
       </div>)}
@@ -133,6 +135,7 @@ export function PreparationConversation({ snapshot, provisionals }: { snapshot: 
   const composerId = `preparation-message-${snapshot.projectId}`;
   const turnProvisionals = provisionals.filter((provisional) => provisional.turnId !== null);
   return <section className="preparation-conversation" aria-label="Conversazione della preparazione" data-testid={`preparation-conversation-${snapshot.projectId}`}>
+    <SaveTutorSelection />
     {conversation && conversation.entries.length > 0
       ? <PreparationLog projectId={snapshot.projectId} conversation={conversation} client={client} />
       : <p className="preparation-hint">Hai un dubbio sulle competenze o sulla roadmap? Chiedi al Tutor: ti spiega e ti indica il passo da fare. Confermi e approvi dalle schede.</p>}

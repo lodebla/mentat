@@ -25,6 +25,7 @@ interface Command {
 
 const TABS: readonly { tab: WorkspaceTab; label: string; icon: IconName }[] = [
   { tab: 'percorso', label: 'Roadmap', icon: 'map' },
+  { tab: 'notebook', label: 'Notebook · Fonti e appunti', icon: 'book' },
   { tab: 'ripasso', label: 'Ripasso', icon: 'repeat' },
   { tab: 'progressi', label: 'Progressi · Lettura', icon: 'chart' },
   { tab: 'esperienza', label: 'Progressi · Esperienza e affidabilità', icon: 'pulse' },

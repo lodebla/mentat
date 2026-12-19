@@ -17,6 +17,7 @@ import { EmptyState } from './ui';
 import { InlineMarkdown, TutorMarkdown } from './tutor-markdown';
 import { Icon } from './icons';
 import { PreparationLog } from './preparation-conversation';
+import { NotebookCitations, SaveTutorSelection } from './notebook-context';
 
 function toBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -31,6 +32,7 @@ function readSourceLabel(source: string): string {
 
 /** The same, while the Tutor is still reading it. */
 function sourceBeingRead(source: string): string {
+  if (source.startsWith('quaderno:')) return source.slice('quaderno:'.length);
   return source.startsWith('repository:') ? source.slice(11) : source.startsWith('storico:') ? source.slice(8) : `il nodo ${source}`;
 }
 
@@ -468,7 +470,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const resume = exercise?.phase === 'evaluated' && !responding && !shown?.commentingExercise
     && shown?.pausedQuestion?.exerciseId === exercise.exerciseId ? shown.pausedQuestion : undefined;
   const logOf = (shownItems: typeof items) => <ArtifactsReadOnly.Provider value={away !== null}><div className="tutor-log" aria-live="polite" aria-relevant="additions text">
-    {shownItems.map(({ seq, entry, resumption, section }) => section ? <h3 key={`section:${seq}`} id={`tutor-section-${sessionId ?? ''}-${seq}`} tabIndex={-1} className="tutor-section-heading" data-testid="tutor-section-heading">{nodeTitle(section.nodeId)}</h3> : resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
+    {shownItems.map(({ seq, entry, resumption, section }) => section ? <h3 key={`section:${seq}`} id={`tutor-section-${sessionId ?? ''}-${seq}`} tabIndex={-1} className="tutor-section-heading" data-testid="tutor-section-heading">{nodeTitle(section.nodeId)}</h3> : resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" data-entry-id={entry.entryId} tabIndex={-1} data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
       {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}
       {entry.author === 'tutor'
         ? <div className="tutor-text"><strong>Tutor:</strong> <TutorMarkdown text={entry.text} /></div>
@@ -478,6 +480,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.delivery === 'queued' && <p className="tutor-note">{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}
       {entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}
       {entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}
+      <NotebookCitations entryId={entry.entryId} />
       {entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" className="small" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}
       {entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && !away && <RephraseControl entryId={entry.entryId} latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}
     </div>)}
@@ -527,8 +530,11 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         aria-current={section === sections.at(-1) ? 'step' : undefined} disabled={loadingOlder} onClick={() => void showSection(section.seq)}>{nodeTitle(section.nodeId)}</button></li>)}</ol>
     </nav>
   </div> : null;
+  const reads = shown?.reads?.filter((read) => !provisionals.some((item) => item.state === 'reading' && item.turnId === read.turnId)) ?? [];
+  const sources = [...new Set(reads.flatMap((read) => read.sources).filter((source) => !source.startsWith('quaderno:')))];
   return <section className="tutor-conversation" aria-label="Conversazione di studio">
     <h2 className="visually-hidden">Conversazione</h2>
+    <SaveTutorSelection />
     {phone && headSlot && sectionsControl ? createPortal(sectionsControl, headSlot) : sectionsControl}
     {away && <div role="alert" className="tutor-callout" data-tone="warning"><Icon name="alert" /><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" className="primary" data-testid="tutor-follow-active-session" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></div>}
     {!away && snapshot.conversation?.status === 'failed' && <div role="alert" className="tutor-callout" data-tone="danger"><Icon name="error" /><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account" data-testid="tutor-failure-account">Account</a></>}</p><button type="button" data-testid="tutor-retry-turn" disabled={pending || responding} aria-busy={pending} onClick={() => void retryTurn()}><Icon name="repeat" />Riprova</button></div>}
@@ -541,12 +547,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         {logOf(itemsAfter.length > 0 ? items.filter((item) => item.seq <= exercisePlace) : items)}
         {itemsAfter.length > 0 && exerciseBlock}
         {itemsAfter.length > 0 && logOf(itemsAfter)}
-        {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
-          <summary data-testid={`tutor-reads-${read.turnId}`}>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
-          <ul>{read.sources.map((source, index) => <li key={`${index}:${source}`}>{readSourceLabel(source)}</li>)}</ul>
-        </details>)}
+        {sources.length > 0 && <details className="tutor-reads">
+          <summary data-testid={`tutor-reads-${reads[0]!.turnId}`}>Ha letto {sources.length} {sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
+          <ul>{sources.map((source) => <li key={source}>{readSourceLabel(source)}</li>)}</ul>
+        </details>}
         {provisionals.filter((provisional) => provisional.state === 'reading').map((provisional) => <div key={`${provisional.turnId}:reads`} className="tutor-reading" role="status">
-          {provisional.sources?.map((source, index) => <p key={`${index}:${source}`}>Sto leggendo {sourceBeingRead(source)}…</p>)}
+          {[...new Set(provisional.sources)].map((source) => <p key={source}>Sto leggendo {sourceBeingRead(source)}…</p>)}
         </div>)}
         {provisionals.filter((provisional) => provisional.turnId !== null).map((provisional) => provisional.state === 'provider_busy'
           ? <p key={`${provisional.turnId}:busy`} role="status">{provisional.text}</p>

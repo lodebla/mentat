@@ -4,6 +4,7 @@ import type { StaticArtifact } from '@mentat/contract';
 import { InteractiveChartDisplay } from './interactive-chart';
 import { ArtifactReport, useArtifactDisplayOutcome } from './artifact-outcome';
 import { ArtifactDataSource } from './artifact-data-source';
+import { SaveTutorDrawing } from './notebook-context';
 
 /**
  * A diagram or fixed chart is shown as the drawing the worker rendered and checked with the instance limits: the browser draws
@@ -27,6 +28,7 @@ export function StaticArtifactDisplay({ artifact, projectId }: { artifact: Stati
   return <figure className="static-artifact" style={{ marginInline: 0, maxWidth: '100%' }} aria-label={artifact.semanticSummary}>
     {drawing ? <div role="img" aria-label={artifact.semanticSummary} style={{ maxWidth: '100%', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: drawing }} /> : <p>Il diagramma non può essere mostrato in questo browser.</p>}
     <figcaption><p>{artifact.semanticSummary}</p><small>{artifact.note}</small><ArtifactDataSource artifact={artifact} projectId={projectId} /></figcaption>
+    {drawing && <SaveTutorDrawing />}
     {artifact.status === 'ready' && <ArtifactReport projectId={projectId} artifactId={artifact.artifactId} version={artifact.artifactVersion} />}
   </figure>;
 }

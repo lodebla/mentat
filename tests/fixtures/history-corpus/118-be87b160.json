@@ -1,0 +1,9 @@
+{"commit":"068b12378be4681fe76275e93260d822c403648a","subject":"NOTEBOOK: importa le fonti personali e collega le letture del Tutor ai passaggi","date":"2026-12-19","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
+ "data":{
+  "e083b429fc882b87":{"sourceId":"0190f3a2-7b1c-7d4e-8f00-000000000009"},
+  "9b5e1772c3bf4670":{"sourceId":"0190f3a2-7b1c-7d4e-8f00-000000000007"}
+ },
+ "events":[
+  {"type":"notebook_changed","variant":"full","sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000003","causedBy":"0190f3a2-7b1c-7d4e-8f00-000000000006","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000008"},"supportDeleted":true,"data":"e083b429fc882b87"},
+  {"type":"notebook_changed","variant":"lean","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000006"},"data":"9b5e1772c3bf4670"}
+ ]}

@@ -1,0 +1,164 @@
+'use client';
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { CompletedReceipt, Notebook, NotebookChange, NotebookLink, ProjectSnapshot } from '@mentat/contract';
+import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
+import { workspaceHash } from './workspace-nav';
+import { Icon } from './icons';
+import { quoteMarkdown } from './notebook-reader-text';
+
+interface ProjectNotes {
+  projectId: string;
+  data: Notebook | null;
+  byEntry: Map<string, NotebookLink[]>;
+  titles: Map<string, string>;
+  error: string;
+  refresh: () => Promise<void>;
+  change: (change: NotebookChange) => Promise<CompletedReceipt>;
+}
+
+export const NotebookContext = createContext<ProjectNotes | null>(null);
+
+export function ProjectNotebook({ snapshot, client, revision, children }: {
+  snapshot: ProjectSnapshot; client: MentatClient; revision?: number; children: ReactNode;
+}) {
+  const { projectId } = snapshot;
+  const [data, setData] = useState<Notebook | null>(null);
+  const [error, setError] = useState('');
+  const generation = useRef(0);
+  const refresh = useCallback(async () => {
+    const request = ++generation.current;
+    try {
+      const next = await client.getNotebook(projectId);
+      if (generation.current === request) { setData(next); setError(''); }
+    } catch {
+      if (generation.current === request) setError('Non è stato possibile aggiornare il Notebook.');
+    }
+  }, [client, projectId]);
+  const lastEntry = snapshot.conversation?.entries.at(-1)?.entryId;
+  const lastPreparation = snapshot.preparation?.entries.at(-1)?.entryId;
+  useEffect(() => {
+    if (snapshot.status === 'ready') void refresh();
+  }, [snapshot.status, refresh, lastEntry, lastPreparation, revision]);
+  const retry = useRef<{ change: NotebookChange; commandId: string } | null>(null);
+  const change = useCallback(async (change: NotebookChange) => {
+    const previous = retry.current;
+    const request = previous && JSON.stringify(previous.change) === JSON.stringify(change) ? previous : { change, commandId: newCommandId() };
+    try {
+      const receipt = await client.updateNotebook(projectId, request);
+      retry.current = null;
+      await refresh();
+      return receipt;
+    } catch (reason) {
+      if (!(reason instanceof MentatApiError) || reason.status >= 500) retry.current = request;
+      if (reason instanceof MentatApiError && reason.status === 409) void refresh();
+      throw reason;
+    }
+  }, [client, projectId, refresh]);
+  const value = useMemo(() => {
+    const byEntry = new Map<string, NotebookLink[]>();
+    for (const link of data?.links ?? []) {
+      const links = byEntry.get(link.entryId);
+      if (links) links.push(link);
+      else byEntry.set(link.entryId, [link]);
+    }
+    const titles = new Map(data?.sources.map((item) => [item.sourceId, item.title]));
+    return { data, projectId, change, error, refresh, byEntry, titles };
+  }, [data, projectId, change, error, refresh]);
+  return <NotebookContext.Provider value={value}>{children}</NotebookContext.Provider>;
+}
+
+export function NotebookCitations({ entryId }: { entryId: string }) {
+  const notes = useContext(NotebookContext);
+  const links = notes?.byEntry.get(entryId);
+  if (!notes || !links?.length) return null;
+  const label = links[0]!.author === 'tutor' ? 'Consultato' : 'Dal brano';
+  const citations = links.map((link, index) => {
+    const title = notes.titles.get(link.sourceId);
+    const path = `${link.sourceId}/${link.version}/${link.start}/${link.end}`;
+    return <a key={path} className="notebook-citation" href={`${workspaceHash(notes.projectId, 'notebook')}/${path}`}
+      data-testid={`notebook-citation-${entryId}-${index}`} title={link.quote}>
+      <Icon name="link" /><span>{title}{link.markId && ' · nota'}{links.length > 1 && ` · ${link.quote.slice(0, 60)}${link.quote.length > 60 ? '…' : ''}`}</span>
+    </a>;
+  });
+  return links.length === 1 ? <div className="notebook-citations">{label} {citations}</div>
+    : <details className="notebook-citations"><summary data-testid={`notebook-citations-${entryId}`}>{links.length} passaggi consultati</summary>{citations}</details>;
+}
+
+function AppuntiAction({ read, testId, children }: { read: (button: HTMLButtonElement) => Promise<string>; testId: string; children: ReactNode }) {
+  const notes = useContext(NotebookContext);
+  const [status, setStatus] = useState<'pending' | 'done' | 'idle'>('idle');
+  const [error, setError] = useState('');
+  if (!notes) return null;
+  if (status === 'done') return <a role="status" data-testid={`${testId}-saved`} href={`${workspaceHash(notes.projectId, 'notebook')}/appunti`}>Salvato · Apri Appunti</a>;
+  return <><button type="button" className="small" data-testid={testId} disabled={status === 'pending'} onMouseDown={(event) => event.preventDefault()}
+    onClick={async (event) => {
+      setStatus('pending');
+      setError('');
+      try {
+        const markdown = await read(event.currentTarget);
+        await notes.change({ action: 'append', markdown });
+        setStatus('done');
+      } catch (reason) {
+        setError(reason instanceof MentatApiError ? reason.message : 'Non salvato. Riprova.');
+        setStatus('idle');
+      }
+    }}><Icon name="book" />{children}</button>{error && <span role="alert">{error}</span>}</>;
+}
+
+/** A single selection listener per conversation, including its older pages. */
+export function SaveTutorSelection() {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [clip, setClip] = useState<{ text: string; left: number; top: number }>();
+  useEffect(() => {
+    const root = anchor.current!.parentElement!;
+    const capture = () => {
+      const selection = window.getSelection();
+      if (!selection?.rangeCount || selection.isCollapsed) { setClip(undefined); return; }
+      const range = selection.getRangeAt(0);
+      const node = range.commonAncestorContainer;
+      const entry = (node instanceof Element ? node : node.parentElement)?.closest('.tutor-entry[data-author="tutor"]');
+      if (!entry || !root.contains(entry)) { setClip(undefined); return; }
+      const text = selection.toString().trim();
+      if (!text) { setClip(undefined); return; }
+      const bounds = range.getBoundingClientRect();
+      setClip({ text, left: Math.max(8, Math.min(window.innerWidth - 214, bounds.left)), top: bounds.top > 56 ? bounds.top - 48 : Math.min(bounds.bottom + 5, window.innerHeight - 52) });
+    };
+    document.addEventListener('selectionchange', capture);
+    document.addEventListener('scroll', capture, true);
+    return () => { document.removeEventListener('selectionchange', capture); document.removeEventListener('scroll', capture, true); };
+  }, []);
+  return <span ref={anchor} className="notebook-clip" hidden={!clip} style={clip && { left: clip.left, top: clip.top }}>
+    {clip && <AppuntiAction key={clip.text} testId="tutor-clip" read={async () => quoteMarkdown(clip, new Map(), { start: 0, end: clip.text.length })}>Salva in Appunti</AppuntiAction>}
+  </span>;
+}
+
+async function captureDrawing(button: HTMLButtonElement): Promise<string> {
+  const svg = button.closest('figure')!.querySelector('svg')!;
+  const bounds = svg.getBoundingClientRect();
+  const scale = Math.min(2, 2048 / Math.max(bounds.width, bounds.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(bounds.width * scale);
+  canvas.height = Math.ceil(bounds.height * scale);
+  const image = new Image();
+  const copy = svg.cloneNode(true) as SVGSVGElement;
+  copy.setAttribute('width', String(canvas.width));
+  const elements = svg.querySelectorAll('*');
+  const copies = copy.querySelectorAll('*');
+  for (const [index, node] of elements.entries()) {
+    const style = getComputedStyle(node);
+    for (const property of ['fill', 'stroke', 'stroke-width', 'font-size', 'font-family', 'font-weight', 'text-anchor']) {
+      copies[index]!.setAttribute(property, style.getPropertyValue(property));
+    }
+  }
+  copy.setAttribute('height', String(canvas.height));
+  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
+  await image.decode();
+  canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const alt = svg.parentElement?.getAttribute('aria-label')?.replace(/[\[\]\r\n]/g, ' ') || 'Diagramma del Tutor';
+  return `![${alt}](${canvas.toDataURL('image/png')})\n\n— Tutor`;
+}
+
+export function SaveTutorDrawing() {
+  return <AppuntiAction testId="tutor-save-image" read={captureDrawing}>Salva immagine in Appunti</AppuntiAction>;
+}

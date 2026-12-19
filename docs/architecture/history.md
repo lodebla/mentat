@@ -1,6 +1,6 @@
 ---
 title: Storico ricercabile e domande aperte (T17)
-lastUpdated: 2026-11-23
+lastUpdated: 2026-12-19
 knowledge:
   - observed
 ---
@@ -36,6 +36,41 @@ Il risultato non viene conservato in `confirmed_reads` né altrove: vive solo ne
 L'etichetta di una sessione non raggiungibile è generica.
 La cancellazione mirata (sessione o progetto) toglie le etichette `storico:` dai turni e dagli eventi di tutti i progetti dell'account (`eraseHistoryCopies`).
 `read_history` impagina un unico flusso ordinato di messaggi ed esiti: limite e cursori valgono per entrambi.
+
+## Notebook personale e chat
+
+Ogni progetto ha un Notebook distinto dagli allegati della chat.
+Da **Notebook** si apre la mappa dei collegamenti per fonte o per conversazione; i due pulsanti su ogni riga aprono il brano e il messaggio.
+Il lettore occupa la pagina, oppure condivide lo spazio con la chat attiva: **Scambia** inverte le viste, il separatore si sposta con il puntatore o con le frecce.
+Su telefono le due viste stanno una sopra l’altra.
+Una selezione apre **Evidenzia**, **Sottolinea**, **Annota**, **Chiedi al Tutor**, **Salva in Appunti** e **A parole tue**.
+Alt+↓ e Alt+↑ selezionano una frase, Maiusc estende la selezione, Invio porta alle azioni ed Esc le chiude.
+**A parole tue** copre il brano mentre lo studente lo spiega, poi propone il confronto con l’originale e il salvataggio facoltativo come nota, senza voto.
+
+Il Notebook conserva il testo estratto e le immagini incorporate, non il file originale.
+I link HTTPS pubblici passano per il controllo di uscita anche dopo un reindirizzamento; le immagini remote non si caricano nel lettore.
+Il limite è di 20 MiB per documento, due milioni di caratteri di testo e 20 MiB di indirizzi immagine incorporati; il lettore segnala quando l’importazione si ferma prima della fine.
+I PDF conservano il testo selezionabile e una copia visiva delle pagine con immagini o senza testo, fino a 2.000 pagine; non c’è riconoscimento ottico.
+**Appunti.md** nasce solo con **Crea Appunti** o con il primo ritaglio da una fonte o dal Tutor.
+Lo studente ordina il Markdown a mano; i riferimenti brevi alle immagini nell’editor diventano immagini incorporate nel file scaricato.
+Una modifica manuale richiede la versione aperta, mentre un ritaglio si aggiunge alla versione corrente.
+Se la versione cambia, l’editor conserva la bozza da scaricare invece di sovrascrivere il file.
+
+Un riferimento contiene l’identità della fonte, la versione e le due posizioni nel testo, in unità UTF-16, con fine esclusa.
+Un’immagine vale una posizione.
+Il server verifica la citazione nella copia del progetto prima di registrare il messaggio.
+Il testo citato non vale come risposta a una domanda, richiesta di cambio nodo o dichiarazione di padronanza.
+Se lo studente riorganizza gli Appunti, il collegamento segue il testo invariato o riconoscibile senza ambiguità; altrimenti resta visibile la citazione precedente.
+L’evento `notebook_changed` contiene solo l’identificativo della fonte.
+
+In studio e in ripasso il Tutor può usare `search_notebook` nel solo progetto corrente.
+La ricerca testuale locale restituisce fino a sei passaggi, comprese note e Appunti, al provider configurato.
+Il collegamento mostra che il Tutor ha consultato il brano, non certifica la correttezza né attribuisce singole parole della risposta a una fonte.
+Diventa visibile con il messaggio consegnato, non per un turno interrotto o senza risposta.
+Le altre letture sono raccolte senza ripetizioni in un solo riepilogo espandibile nella chat.
+La rimozione di una fonte elimina indice, segni, note e collegamenti, non i messaggi o i ritagli già salvati altrove.
+La cancellazione di una sessione toglie i suoi collegamenti ma non i documenti del progetto.
+L’esportazione dell’account include `notebook/<projectId>/` con le copie Markdown e la categoria `notebook` con i riferimenti.
 
 ## Log paginato e domande aperte
 

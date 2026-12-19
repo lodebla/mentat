@@ -25,6 +25,7 @@ import { openNavigation } from './app-shell';
 
 /** The sections of the project reached from the conversation: each one is a page of the project, and Back returns to the conversation. */
 const STUDY_SECTIONS: readonly { readonly tab: WorkspaceTab; readonly label: string; readonly icon: IconName }[] = [
+  { tab: 'notebook', label: 'Notebook', icon: 'book' },
   { tab: 'ripasso', label: 'Ripasso', icon: 'repeat' },
   { tab: 'progressi', label: 'Progressi', icon: 'chart' },
   { tab: 'obiettivi', label: 'Competenze', icon: 'target' },

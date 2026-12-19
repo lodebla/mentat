@@ -52,6 +52,7 @@ Qualità e Contenuti sono fuori da questo exporter.
 
 ## Autorizzazione corrente
 Una fonte (voce di conversazione, esercizio, risposta con verdetto, contestazione, artefatto) entra in una copia solo se, quando il worker la prepara e di nuovo prima dell'invio, Contenuti è autorizzato per l'account: in self-hosted decisione dell'amministratore e consenso del learner, in managed il learner; mai minori né account di test; sempre per la versione corrente dell'informativa e la destinazione dichiarata.
+Dal primo salvataggio nel Notebook, il progetto non è più idoneo per Contenuti: il testo delle fonti può restare nelle risposte del Tutor anche dopo la rimozione della fonte.
 Le fonti e le decisioni condividono la sequenza `content_source_seq` (migrazione 0062): una fonte è coperta solo se successiva a tutte le decisioni correnti richieste, quindi il cambio d'informativa sospende gli invii e il consenso dato dopo non recupera il passato.
 Le fonti precedenti alla migrazione non sono mai copiate.
 

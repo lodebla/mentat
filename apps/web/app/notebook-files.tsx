@@ -1,0 +1,157 @@
+'use client';
+
+import { useContext, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { notebookMarkdown, type NotebookDocument, type NotebookImport } from '@mentat/contract';
+import { MentatApiError } from '@mentat/sdk';
+import { NotebookContext } from './notebook-context';
+import { Icon } from './icons';
+import { Field, Tabs } from './ui';
+
+const methods = [
+  { id: 'file', label: 'File', testId: 'notebook-import-file' },
+  { id: 'url', label: 'Link', testId: 'notebook-import-url' },
+  { id: 'text', label: 'Testo', testId: 'notebook-import-text' },
+];
+
+async function readFile(file: File): Promise<NotebookImport> {
+  if (!file.size || file.size > 20 * 1024 * 1024) throw new Error('Scegli un file non vuoto di massimo 20 MiB.');
+  const data = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error(`Impossibile leggere ${file.name}.`));
+    reader.readAsDataURL(file);
+  });
+  return { kind: 'file', name: file.name, contentBase64: data.slice(data.indexOf(',') + 1) };
+}
+
+export function ImportSources({ onOpen, onClose }: { onOpen: (sourceId: string) => void; onClose: () => void }) {
+  const { change } = useContext(NotebookContext)!;
+  const [method, setMethod] = useState('file');
+  const [pending, setPending] = useState('');
+  const [error, setError] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current!.showModal(); }, []);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const element = event.currentTarget;
+    const form = new FormData(element);
+    const files = form.getAll('file') as File[];
+    const inputs: (File | NotebookImport)[] = method === 'file' ? files : method === 'url'
+      ? [{ kind: 'url', url: String(form.get('url')).trim() }]
+      : [{ kind: 'text', title: String(form.get('title')).trim(), text: String(form.get('text')) }];
+    let sourceId: string | undefined;
+    const failures: string[] = [];
+    for (const [index, item] of inputs.entries()) {
+      setPending(inputs.length > 1 ? `Importo ${index + 1} di ${inputs.length}…` : 'Importo…');
+      try {
+        const input = item instanceof File ? await readFile(item) : item;
+        const { refs } = await change({ action: 'import', input });
+        sourceId = refs.sourceId;
+      } catch (reason) {
+        const message = reason instanceof MentatApiError && reason.status >= 500 ? 'Servizio non disponibile. Riprova.'
+          : reason instanceof Error ? reason.message : 'Importazione non riuscita.';
+        failures.push(item instanceof File ? `${item.name}: ${message}` : message);
+      }
+    }
+    setPending('');
+    if (failures.length) {
+      if (files.length > 1) element.reset();
+      setError(`${inputs.length > 1 ? `Importati ${inputs.length - failures.length} di ${inputs.length}. ` : ''}${failures.join(' ')}`);
+      return;
+    }
+    onClose();
+    if (sourceId && inputs.length === 1) onOpen(sourceId);
+  }
+  return <dialog className="notebook-modal" ref={dialog} aria-labelledby="notebook-add-title" onCancel={(event) => { if (pending) event.preventDefault(); else onClose(); }}>
+    <div className="nb-row"><h2 id="notebook-add-title">Aggiungi una fonte</h2><button className="icon-button" type="button" data-testid="notebook-import-close" aria-label="Chiudi" disabled={!!pending} onClick={onClose}><Icon name="x" /></button></div>
+    <Tabs idBase="notebook-input" label="Tipo di fonte" items={methods} value={method} onChange={(value) => { if (!pending) { setMethod(value); setError(''); } }} />
+    <form onSubmit={submit} role="tabpanel" aria-label="Nuova fonte">
+      <fieldset disabled={!!pending}>
+        {method === 'file' ? <Field id="notebook-files" label="Scegli uno o più file" hint="Fino a 20 MiB ciascuno. PDF con testo, Markdown, ePub, Word, Excel, PowerPoint, OpenDocument, HTML, immagini, CSV, codice e testo.">
+          <input type="file" name="file" required multiple id="notebook-files" aria-describedby="notebook-files-hint" data-testid="notebook-file" />
+        </Field> : method === 'url' ? <Field id="notebook-url" label="Indirizzo pubblico HTTPS" hint="Mentat salva una copia della pagina o del documento. Le modifiche successive non sono sincronizzate.">
+          <input type="url" name="url" id="notebook-url" required aria-describedby="notebook-url-hint" maxLength={4096} placeholder="https://…" data-testid="notebook-url" />
+        </Field> : <>
+          <Field id="notebook-title" label="Titolo"><input id="notebook-title" name="title" maxLength={256} required data-testid="notebook-title" /></Field>
+          <Field id="notebook-text" label="Testo della fonte"><textarea rows={7} id="notebook-text" name="text" maxLength={2000000} required data-testid="notebook-text" /></Field>
+        </>}
+      </fieldset>
+      <p className="field-hint">Il Tutor può cercare nelle fonti, nelle annotazioni e negli Appunti di questo progetto. I passaggi pertinenti possono essere inviati al provider del Tutor.</p>
+      {error && <p role="alert" className="field-error">{error}</p>}
+      <div className="nb-row"><button type="button" className="ghost" data-testid="notebook-import-cancel" disabled={!!pending} onClick={onClose}>Annulla</button>
+        <button type="submit" className="primary" disabled={!!pending} aria-busy={!!pending} data-testid="notebook-import-submit">{pending || 'Importa'}</button></div>
+    </form>
+  </dialog>;
+}
+
+function download(markdown: string) {
+  const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'Appunti.md';
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/** Short addresses keep the image bytes out of the editor. Expand them only on save or download. */
+export function PersonalNotes({ page, onSaved }: { page: NotebookDocument; onSaved: () => void }) {
+  const { change } = useContext(NotebookContext)!;
+  const [original, setOriginal] = useState(page);
+  const initial = useMemo(() => editable(original), [original]);
+  const [draft, setDraft] = useState(initial);
+  const saved = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const stale = page.version !== original.version;
+  const dirty = draft !== initial;
+  useEffect(() => {
+    if (!dirty) return;
+    const address = window.location.href;
+    const unload = (event: BeforeUnloadEvent) => { if (!saved.current) event.preventDefault(); };
+    const navigate = () => {
+      if (saved.current || address === window.location.href) return;
+      if (window.confirm('Scartare le modifiche non salvate ad Appunti.md?')) saved.current = true;
+      else window.history.replaceState(window.history.state, '', address);
+    };
+    window.addEventListener('beforeunload', unload);
+    window.addEventListener('hashchange', navigate, true);
+    window.addEventListener('popstate', navigate, true);
+    return () => {
+      window.removeEventListener('beforeunload', unload);
+      window.removeEventListener('hashchange', navigate, true);
+      window.removeEventListener('popstate', navigate, true);
+    };
+  }, [dirty]);
+  function editable(source: NotebookDocument) {
+    return notebookMarkdown({ text: source.text, images: source.images.map((image, index) => ({ ...image, dataUrl: `immagine:${index + 1}` })) });
+  }
+  function expanded() {
+    return draft.replace(/(!\[[^\]\n]*\])\(immagine:(\d+)\)/g, (token, alt: string, n: string) => {
+      const image = original.images[Number(n) - 1];
+      return image ? `${alt}(${image.dataUrl})` : token;
+    });
+  }
+  async function save() {
+    setSaving(true);
+    setError('');
+    try {
+      await change({ action: 'save', expectedVersion: original.version, markdown: expanded() });
+      saved.current = true;
+      onSaved();
+    } catch (reason) {
+      setError(reason instanceof MentatApiError && reason.status === 409 ? reason.message : 'Appunti non salvati. Puoi scaricare la bozza prima di riprovare.');
+    } finally { setSaving(false); }
+  }
+  return <section className="nb-editor" aria-label="Modifica Appunti.md">
+    <div className="nb-row"><label htmlFor="nb-markdown">Appunti.md</label>
+      <button type="button" className="small ghost" data-testid="notebook-download" onClick={() => download(expanded())}><Icon name="download" />Scarica .md</button></div>
+    <textarea id="nb-markdown" value={draft} disabled={saving} data-testid="notebook-editor" autoFocus placeholder="Scrivi e organizza qui i tuoi appunti in Markdown." onChange={(event) => setDraft(event.target.value)} />
+    {original.images.length > 0 && <p className="field-hint">Sposta le immagini insieme ai loro richiami, per esempio ![grafico](immagine:1). Il file scaricato contiene le immagini.</p>}
+    {stale && !saving && <div role="alert">Ci sono nuovi ritagli o modifiche. Scarica la bozza prima di ricaricare il file.
+      <button className="small" data-testid="notebook-reload-notes" type="button" onClick={() => { setOriginal(page); setDraft(editable(page)); setError(''); }}>Ricarica e scarta la bozza</button></div>}
+    {error && <p role="alert" className="field-error">{error}</p>}
+    <div className="nb-row"><button type="button" className="ghost" disabled={saving} data-testid="notebook-cancel-edit" onClick={onSaved}>Annulla</button>
+      <button type="button" className="primary" disabled={saving || stale} data-testid="notebook-save" onClick={() => void save()}>{saving ? 'Salvo…' : 'Salva'}</button></div>
+  </section>;
+}

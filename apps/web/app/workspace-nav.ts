@@ -1,6 +1,6 @@
 /** The project workspace's tabs, in reading order. «Competenze» joins the tabs once the roadmap is approved: before, it leads «Roadmap».
  *  «Progressi» has three views (reading, experience, costs): `esperienza` and `costi` are views of that tab, with their own address. */
-export type WorkspaceTab = 'percorso' | 'ripasso' | 'progressi' | 'esperienza' | 'costi' | 'obiettivi' | 'repository' | 'sessioni';
+export type WorkspaceTab = 'percorso' | 'notebook' | 'ripasso' | 'progressi' | 'esperienza' | 'costi' | 'obiettivi' | 'repository' | 'sessioni';
 
 let requestedHash: string | null = null;
 

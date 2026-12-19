@@ -40,9 +40,12 @@ import { Badge, Callout, Disclosure, Field, TabPanel, Tabs, type TabItem } from 
 import { Icon } from './icons';
 import { openWorkspace, projectHomeHash, restoreWorkspaceHash, workspaceHash, workspaceScreen, type WorkspaceTab } from './workspace-nav';
 import { projectState } from './project-state';
+import { ProjectNotebook } from './notebook-context';
+import { NotebookPage } from './notebook-page';
 
 const WORKSPACE_TABS: readonly TabItem[] = [
   { id: 'percorso', label: 'Roadmap', icon: 'map', testId: 'workspace-tab-percorso' },
+  { id: 'notebook', label: 'Notebook', icon: 'book', testId: 'workspace-tab-notebook' },
   { id: 'ripasso', label: 'Ripasso', icon: 'repeat', testId: 'workspace-tab-ripasso' },
   { id: 'progressi', label: 'Progressi', icon: 'chart', testId: 'workspace-tab-progressi' },
   { id: 'obiettivi', label: 'Competenze', icon: 'target', testId: 'workspace-tab-obiettivi' },
@@ -63,7 +66,7 @@ function parseWorkspaceHash(hash: string): { projectId: string; tab: WorkspaceTa
   const repository = new RegExp(`^#repository-(${UUID})$`, 'i').exec(hash);
   if (repository) return { projectId: repository[1]!, tab: 'repository' };
   // «Roadmap» may carry the view open over it (`:studio`, `:mappa`, `:nodo/<id>`): the map reads it, the page is the same.
-  const project = new RegExp(`^#project-(${UUID})(?:-(ripasso|progressi|esperienza|costi|obiettivi|sessioni)|:.*)?$`, 'i').exec(hash);
+  const project = new RegExp(`^#project-(${UUID})(?:-(notebook|ripasso|progressi|esperienza|costi|obiettivi|sessioni)(?:/[^#]*)?|:.*)?$`, 'i').exec(hash);
   if (project) return { projectId: project[1]!, tab: (project[2] as WorkspaceTab | undefined) ?? 'percorso' };
   return null;
 }
@@ -192,6 +195,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [eloRevisions, setEloRevisions] = useState<ReadonlyMap<string, number>>(new Map());
   const [poolRevisions, setPoolRevisions] = useState<ReadonlyMap<string, number>>(new Map());
   const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, ProjectSnapshot>>(() => new Map());
+  const [notebookRevisions, setNotebookRevisions] = useState<ReadonlyMap<string, number>>(() => new Map());
   const snapshotsRef = useRef(projectSnapshots);
   snapshotsRef.current = projectSnapshots;
   // The session this tab keeps showing, read-only, after another tab moved the project to a different node.
@@ -503,6 +507,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       } else {
         setMessage('Repository importato e snapshot disponibile.');
       }
+      return;
+    }
+    if (event.type === 'notebook_changed') {
+      setNotebookRevisions((current) => new Map(current).set(event.projectId, event.seq));
       return;
     }
     if (event.type === 'conversation_updated') {
@@ -1260,7 +1268,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               ? repositoryReport.entries : repositorySource?.snapshot.importReport.excluded ?? [];
             const provisionals = [...provisionalTurns].filter(([key]) => key.startsWith(`${project.projectId}:`));
             const setup = snapshot?.roadmap?.status !== 'approved';
-            const tabs = snapshot ? WORKSPACE_TABS.filter((item) => (item.id !== 'obiettivi' || !setup) && (item.id !== 'repository' || snapshot.status === 'ready')) : [];
+            const tabs = snapshot ? WORKSPACE_TABS.filter((item) => (item.id !== 'obiettivi' || !setup) && (!['repository', 'notebook'].includes(item.id) || snapshot.status === 'ready')) : [];
             const progressView = view.tab === 'esperienza' || view.tab === 'costi' ? view.tab : 'progressi';
             const requested: WorkspaceTab = progressView === 'progressi' ? view.tab : 'progressi';
             const tab: WorkspaceTab = view.projectId === project.projectId && tabs.some((item) => item.id === requested) ? requested : 'percorso';
@@ -1310,10 +1318,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                   </section>
                 ))}
                 {snapshot ? (
-                  <>
+                  <ProjectNotebook snapshot={snapshot} client={client} revision={notebookRevisions.get(snapshot.projectId)}>
                     <Tabs label={`Sezioni di ${snapshot.topic}`} idBase={`project-${project.projectId}`} items={tabs} value={tab}
                       onChange={(next) => { setMessage(''); openWorkspace(project.projectId, next as WorkspaceTab); }} className="project-tabs" />
                     <TabPanel idBase={`project-${project.projectId}`} id={tab}>
+                    {tab === 'notebook' && <NotebookPage snapshot={snapshot} client={client} provisionals={provisionals.map(([, item]) => item)}
+                      away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)}
+                      onStudy={(nodeId) => chooseNode(snapshot, nodeId, 'learner_request')} />}
                     {(tab === 'obiettivi' || (tab === 'percorso' && setup)) && (
                     <div className="project-group" data-group="obiettivi" data-setup={setup || undefined}>
                     {/* The preparation is a conversation: the questions and the learner's answers first, then each step as a card under them. */}
@@ -1711,7 +1722,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               </section>
             )}
                     </TabPanel>
-                  </>
+                  </ProjectNotebook>
                 ) : (
                   <div className="workspace-loading" role="status" aria-label="Caricamento del progetto"><span className="skeleton" /><span className="skeleton" /><span className="skeleton" /></div>
                 )}

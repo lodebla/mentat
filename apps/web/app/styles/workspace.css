@@ -209,9 +209,7 @@
   .workarea > main.workspace:has(.project-tabs) { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
   html:has(.project-tabs) { scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
 }
-/* Narrowest phones (under 375px): six labels no longer fit side by side, so only the selected tab spells its name; the others keep it
-   for assistive technology and show their icon, as native tab bars do. */
-@media (max-width: 374px) {
+@media (max-width: 440px) {
   .tabs.project-tabs > [role="tab"]:not([aria-selected="true"]) > span:not(.tab-badge) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .tabs.project-tabs > [role="tab"] .icon { width: 22px; height: 22px; }
 }

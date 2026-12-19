@@ -1095,7 +1095,7 @@ flowchart LR
 ### Strumenti
 
 - **Pedagogici:** `ask`, `explain`, `artifact`, `exercise`, `next` (§11; argomenti in §12). Chiudono il turno.
-- **Interni:** letture che il Tutor può fare prima di decidere, senza chiudere il turno: `read_node` (target, stato e prerequisiti di qualsiasi nodo della roadmap) e `list_artifacts` (artefatti già validati di un nodo, per riusarli). In futuro anche `web_search` (§15.7) e la ricerca nel Notebook (§15.1).
+- **Interni:** letture che il Tutor può fare prima di decidere, senza chiudere il turno: `read_node` (target, stato e prerequisiti di qualsiasi nodo della roadmap), `list_artifacts` (artefatti già validati di un nodo, per riusarli) e `search_notebook` (passaggi pertinenti nel progetto corrente, §15.1). In futuro anche `web_search` (§15.7).
 - **Interni, solo con un repository o allegati:** `list_files`, `read_file` e `search_code` leggono la copia del repository del progetto e la cartella in sola lettura `allegati/` con gli allegati attivi (§3, §7; argomenti in §12). L'interfaccia mostra ogni lettura mentre avviene, per esempio "Sto leggendo `apps/worker/jobs.ts`…": il learner vede subito che il Tutor sta lavorando.
 - **Interni, storico delle sessioni:** `list_sessions(scope?, limit?)` elenca le sessioni dalla più recente con progetto, nodo, date, numero di messaggi e riassunto di continuità; `search_history(query, scope?, from?, to?, limit?)` fa una ricerca full-text e restituisce voce, progetto, sessione, nodo, data, autore e un estratto di circa 300 caratteri (default 10 risultati); `read_history(sessionId, before?|after?, limit?)` legge le voci attorno a un cursore (default 20). Restituiscono solo voci che il modello potrebbe già vedere, mai soluzioni, criteri riservati o voci solo per interfaccia e statistiche, con le esclusioni dei materiali archiviati (§16.10). `scope` vale `"project"` (default), `"all"` o l'ID di un progetto dello stesso learner, non archiviato e senza l'impostazione «Escludi dalla ricerca dagli altri progetti»; da un altro progetto si leggono messaggi ed esiti, mentre allegati e letture di repository o allegati diventano «[fonte del progetto X: allegato/repository]». Quanto letto è contesto della conversazione: non crea evidenze né progresso. Ogni lettura è visibile, per esempio "Sto rileggendo la sessione del 3 novembre…". Solo il Tutor li usa; i generatori ricevono il riassunto della chat (§7).
 - Il modello chiama sempre uno strumento alla volta: la scelta di uno strumento è obbligatoria e le chiamate in parallelo sono disattivate, come permettono le API dei provider.
@@ -1792,15 +1792,21 @@ In futuro la correttezza può migliorare con fonti esterne citate (§15.7) e con
 
 ## 15.1 Notebook personale del Learning Space
 
-Ogni Learning Project dovrebbe evolvere verso un vero **notebook di conoscenza personale**.
+Ogni Learning Project ha un **Notebook personale**. Lo studente vi importa PDF, link HTTPS pubblici, Markdown, documenti di testo e di Office, ePub, immagini o testo incollato. La copia non si aggiorna se cambia l’originale.
 
 L'ispirazione è vicina a NotebookLM e a progetti open source come **Open Notebook**, ma integrata direttamente nel ciclo di apprendimento.
 
-Il notebook deve contenere due categorie principali.
+La mappa affianca ogni passaggio al messaggio che lo usa. Si può partire dalla fonte o dalla conversazione, anche quando due brani hanno lo stesso testo. **Chiedi al Tutor** invia la selezione con una richiesta di spiegazione. Una risposta del Tutor indica quali passaggi ha consultato con la ricerca, senza ripetere una sezione «Fonti» sotto ogni turno.
+
+Il lettore si apre a pagina intera. Con il Tutor aperto lo studente può ridimensionare e scambiare le due viste. Può evidenziare, sottolineare, annotare o provare a spiegare un passaggio senza guardarlo e poi confrontarlo con l’originale. I segni e le note hanno elenchi separati.
+
+**Appunti.md** è facoltativo. Lo studente lo crea con un pulsante o quando salva il primo ritaglio da una fonte o dalla chat del Tutor. Può raccogliere testo, formule e immagini, ordinare il Markdown a mano e scaricarlo. I passaggi pertinenti di fonti, note e Appunti possono raggiungere il provider del Tutor. La ricerca è testuale e locale; l’indice vettoriale dello schema seguente resta uno sviluppo futuro.
+
+La raccolta può estendersi a due categorie di contenuti.
 
 ### Contenuti prodotti durante l'apprendimento
 
-L'utente può salvare nel notebook:
+Oltre ai ritagli del Tutor, la raccolta potrà conservare come oggetti autonomi:
 
 - spiegazioni del Tutor;
 - diagrammi;
@@ -1825,7 +1831,7 @@ L'utente può aggiungere:
 - URL;
 - altre risorse esterne.
 
-Queste risorse diventano fonti interrogabili attraverso un sistema RAG.
+Il Tutor cerca nel testo estratto. Una scansione senza livello di testo resta un’immagine, non diventa testo interrogabile.
 
 ```mermaid
 flowchart LR
@@ -1881,7 +1887,7 @@ Possono influenzare:
 
 La roadmap diventa quindi anche una struttura per organizzare le fonti.
 
-Le fonti del Notebook useranno la stessa struttura dei repository dell'MVP (§3): fonti collegate al progetto, copie immutabili e riferimenti verificati dal codice.
+Come per i repository dell'MVP (§3), le fonti appartengono al progetto, le copie importate sono immutabili e il codice verifica i riferimenti. Gli Appunti, invece, sono modificabili e hanno una versione.
 
 ---
 
