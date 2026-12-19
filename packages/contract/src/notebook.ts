@@ -1,5 +1,11 @@
 import { Type, type Static } from '@sinclair/typebox';
 
+export const NOTEBOOK_LIMITS = {
+  fileBytes: 20 * 1024 * 1024, documentText: 2_000_000, imageUrls: 20 * 1024 * 1024,
+  personalText: 8_000_000, passage: 10_000,
+} as const;
+export const PERSONAL_MARKDOWN_LIMIT = NOTEBOOK_LIMITS.personalText + NOTEBOOK_LIMITS.imageUrls;
+
 const id = Type.String({ format: 'uuid' });
 const version = Type.Integer({ minimum: 1 });
 const title = Type.String({ minLength: 1, maxLength: 256, pattern: '\\S' });
@@ -21,7 +27,6 @@ export const NotebookDocumentSchema = Type.Object({
 }, strict);
 export type NotebookDocument = Static<typeof NotebookDocumentSchema>;
 
-/** Reading uses one code unit per image. The portable Markdown file carries its own pixels. */
 export function notebookMarkdown({ text, images }: Pick<NotebookDocument, 'text' | 'images'>): string {
   if (!images.length) return text;
   const parts: string[] = [];
@@ -48,18 +53,18 @@ export const NotebookSchema = Type.Object({
 export type Notebook = Static<typeof NotebookSchema>;
 
 export const NotebookImportSchema = Type.Union([
-  Type.Object({ kind: Type.Literal('file'), name: title, contentBase64: Type.String({ minLength: 1, maxLength: 28000000 }) }, strict),
+  Type.Object({ kind: Type.Literal('file'), name: title, contentBase64: Type.String({ minLength: 1, maxLength: 4 * Math.ceil(NOTEBOOK_LIMITS.fileBytes / 3) }) }, strict),
   Type.Object({ kind: Type.Literal('url'), url: Type.String({ minLength: 1, maxLength: 4096 }) }, strict),
-  Type.Object({ kind: Type.Literal('text'), title, text: Type.String({ minLength: 1, maxLength: 2000000, pattern: '\\S' }) }, strict),
+  Type.Object({ kind: Type.Literal('text'), title, text: Type.String({ minLength: 1, maxLength: NOTEBOOK_LIMITS.documentText, pattern: '\\S' }) }, strict),
 ]);
 export type NotebookImport = Static<typeof NotebookImportSchema>;
-const markdown = Type.String({ maxLength: 8000000 });
+const markdown = Type.String({ maxLength: PERSONAL_MARKDOWN_LIMIT });
 export const NotebookChangeSchema = Type.Union([
   Type.Object({ action: Type.Literal('import'), input: NotebookImportSchema }, strict),
   Type.Object({ action: Type.Literal('remove'), sourceId: id, version }, strict),
-  Type.Object({ action: Type.Literal('mark'), passage: NotebookPassageSchema, kind: decoration, note: Type.Optional(Type.String({ maxLength: 10000 })) }, strict),
+  Type.Object({ action: Type.Literal('mark'), passage: NotebookPassageSchema, kind: decoration, note: Type.Optional(Type.String({ maxLength: NOTEBOOK_LIMITS.passage })) }, strict),
   Type.Object({ action: Type.Literal('unmark'), markId: id }, strict),
-  Type.Object({ action: Type.Literal('editNote'), markId: id, note: Type.String({ minLength: 1, maxLength: 10000, pattern: '\\S' }) }, strict),
+  Type.Object({ action: Type.Literal('editNote'), markId: id, note: Type.String({ minLength: 1, maxLength: NOTEBOOK_LIMITS.passage, pattern: '\\S' }) }, strict),
   Type.Object({ action: Type.Literal('save'), expectedVersion: Type.Integer({ minimum: 0 }), markdown }, strict),
   Type.Object({ action: Type.Literal('append'), markdown }, strict),
 ]);

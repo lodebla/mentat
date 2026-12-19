@@ -2,7 +2,6 @@ import type { NotebookPassage } from '@mentat/contract';
 
 export type NotebookHit = NotebookPassage & { title: string; text: string; markId?: string; note?: string };
 
-/** Words that carry no topic in an Italian or English question; dropped unless the query has nothing else. */
 const STOPWORDS = new Set(`
 a ad al allo ai agli all alla alle anche c che chi ci col come con cos cosa cui d da dal dallo dai dagli dall dalla dalle de dei del dello degli dell della delle di dove e ed gli ha hanno ho i il in l la le lo loro ma mi ne nel nello nei negli nell nella nelle no non o per perche piu po qual quale quali quando quanto questa queste questi questo quella quelle quelli quello se si sia sono su sul sullo sui sugli sull sulla sulle ti tra fra tu un una uno vi
 about an and are as at be by can do does for from how i if is it its of on or that the this to was what when where which who why with
@@ -12,12 +11,10 @@ const FIELD_WEIGHT = { text: 1, title: 1.5, note: 1.2 } as const;
 type Field = keyof typeof FIELD_WEIGHT;
 const FIELDS = Object.keys(FIELD_WEIGHT) as Field[];
 
-/** Accent-free, lower-case word stems; `+` and `#` stay attached so C++ and C# remain distinct terms. */
 function words(value: string): string[] {
   return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+[+#]*/gu) ?? [];
 }
 
-/** A light stem for Italian inflection: algoritmo and algoritmi meet, short words stay whole. */
 function stem(word: string): string {
   let end = word.length;
   if (end < 5) return word;
@@ -33,7 +30,27 @@ export function indexTerms(text: string): string[] {
   return words(text).map((word) => stem(word.replace(/[+#]+$/, '')));
 }
 
-/** Positions of each term in a field's sequence of content stems. */
+const MAX_QUERY_TERMS = 24;
+
+export function searchTerms(query: string): string[] {
+  const all = words(query);
+  const content = all.filter((word) => !STOPWORDS.has(word));
+  return [...new Set((content.length ? content : all).map((word) => stem(word.replace(/[+#]+$/, ''))))].slice(0, MAX_QUERY_TERMS);
+}
+
+export function matchingParagraphs(hit: NotebookHit, terms: readonly string[]): NotebookHit {
+  if (!hit.text.includes('\n\n')) return hit;
+  let first = -1;
+  let last = 0;
+  for (const paragraph of hit.text.matchAll(/[^\n]+(?:\n(?!\n)[^\n]+)*/g)) {
+    if (!indexTerms(paragraph[0]).some((word) => terms.includes(word))) continue;
+    if (first < 0) first = paragraph.index;
+    last = paragraph.index + paragraph[0].length;
+  }
+  if (first < 0 || (first === 0 && last === hit.text.length)) return hit;
+  return { ...hit, start: hit.start + first, end: hit.start + last, text: hit.text.slice(first, last) };
+}
+
 function positions(sequence: readonly string[]): Map<string, number[]> {
   const found = new Map<string, number[]>();
   sequence.forEach((term, index) => { const list = found.get(term); if (list) list.push(index); else found.set(term, [index]); });
@@ -47,7 +64,6 @@ function containsPhrase(sequence: readonly string[], phrase: readonly string[]):
   return false;
 }
 
-/** Share of the matched terms over the shortest stretch of the field that holds them all: 1 when they stand side by side. */
 function closeness(found: Map<string, number[]>, matched: readonly string[]): number {
   if (matched.length < 2) return 0;
   const events = matched.flatMap((term, which) => (found.get(term) ?? []).map((at) => ({ at, which }))).sort((a, b) => a.at - b.at);
@@ -67,11 +83,6 @@ function closeness(found: Map<string, number[]>, matched: readonly string[]): nu
   return Number.isFinite(best) ? matched.length / best : 0;
 }
 
-/**
- * Orders preselected passages for a query: a passage holding every query term side by side and in order comes first, then the
- * others by inverse term frequency over the candidates, closeness of the terms and coverage of the query. Title and note count
- * as well as the text. Returns the original objects, at most `limit`, one per passage, and none without a matching term.
- */
 export function rankNotebook(hits: readonly NotebookHit[], query: string, limit: number): NotebookHit[] {
   const count = Math.floor(limit);
   if (!(count > 0) || hits.length === 0) return [];

@@ -53,6 +53,7 @@ Il limite è di 20 MiB per documento, due milioni di caratteri di testo e 20 MiB
 I PDF conservano il testo selezionabile e una copia visiva delle pagine con immagini o senza testo, fino a 2.000 pagine; non c’è riconoscimento ottico.
 **Appunti.md** nasce solo con **Crea Appunti** o con il primo ritaglio da una fonte o dal Tutor.
 Lo studente ordina il Markdown a mano; i riferimenti brevi alle immagini nell’editor diventano immagini incorporate nel file scaricato.
+Gli Appunti possono contenere fino a otto milioni di caratteri di testo e 20 MiB di indirizzi immagine incorporati, con un limite di 32 MiB per richiesta.
 Una modifica manuale richiede la versione aperta, mentre un ritaglio si aggiunge alla versione corrente.
 Se la versione cambia, l’editor conserva la bozza da scaricare invece di sovrascrivere il file.
 

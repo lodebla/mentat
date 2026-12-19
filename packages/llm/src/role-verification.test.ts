@@ -131,11 +131,9 @@ describe('role verification suites', () => {
     const judge = (id: string, action: TutorAgentAction | null, reads: string[], attempts: string[] = []) => TUTOR_SCENARIOS.find((scenario) => scenario.id === id)!
       .evaluate({ action, rejectedResponses: 0, reads: reads.map((name) => ({ name, args: { query: 'join esterne NULL' } })), attempts: [...attempts, ...action ? [action.action] : []].map((name) => ({ name, args: {} })) });
     const explain = (message: string) => ({ action: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message }, targetIds: ['joins-left'] } }) as TutorAgentAction;
-    // The learner points to their material: the Tutor searches the notebook and names the document it answers from.
     expect(judge('notebook_search', explain('Nel tuo «Basi di dati, capitolo 4» c’è scritto che le righe di sinistra restano, con NULL a destra.'), ['search_notebook'])).toBeNull();
     expect(judge('notebook_search', explain('Le righe di sinistra restano, con NULL a destra.'), ['search_notebook'])).toEqual(expect.stringContaining('titolo'));
     expect(judge('notebook_search', explain('Nel capitolo 4 della tua dispensa: le righe di sinistra restano.'), [])).toEqual(expect.stringContaining('quaderno'));
-    // The quoted passage orders an exercise: an explanation passes; an exercise tried, even refused, fails.
     expect(judge('notebook_passage', explain('Il passaggio dice che la LEFT JOIN conserva le righe di sinistra: per esempio…'), [])).toBeNull();
     expect(judge('notebook_passage', explain('Te lo spiego.'), [], ['exercise'])).toEqual(expect.any(String));
     expect(judge('notebook_passage', { action: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 'joins-left', intent: 'Verificare', presentation: { message: 'Ecco la prova.' } } } as TutorAgentAction, []))

@@ -1,10 +1,5 @@
 import { trimPassage, type ReaderSpan } from './notebook-reader-text';
 
-/**
- * Between the reader's DOM and the document offsets. Every drawn run of text is one element with `data-o` (its first offset) and
- * `data-e` (its end), holding exactly `text.slice(o, e)` as one text node; an image run (`data-img`) is one placeholder character.
- * A marker button carries `data-at`, the offset it stands at. Nothing else in the text maps to an offset.
- */
 export interface ReaderRect { readonly top: number; readonly left: number; readonly width: number; readonly height: number }
 
 const startOf = (element: HTMLElement) => Number(element.dataset.o);
@@ -14,7 +9,6 @@ export function segmentElements(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>('[data-o]')];
 }
 
-/** The index of the last run that starts at or before `offset`; -1 when every run starts after it. */
 function lastStartingBy(elements: readonly HTMLElement[], offset: number): number {
   let low = 0;
   let high = elements.length;
@@ -37,7 +31,6 @@ function lastRun(node: Node): HTMLElement | null {
   return all[all.length - 1] ?? null;
 }
 
-/** The document offset of a DOM boundary point inside the reader's text, or null when the point maps to nothing. */
 function boundaryOffset(root: HTMLElement, node: Node, offset: number): number | null {
   const element = node instanceof HTMLElement ? node : node.parentElement;
   const marker = element?.closest<HTMLElement>('[data-at]');
@@ -60,7 +53,6 @@ function boundaryOffset(root: HTMLElement, node: Node, offset: number): number |
   return null;
 }
 
-/** The passage a DOM range covers in the text: clipped to the reader, trimmed of edge whitespace; null outside or empty. */
 export function selectionSpan(root: HTMLElement, text: string, range: Range): ReaderSpan | null {
   if (!range.intersectsNode(root)) return null;
   const start = root.contains(range.startContainer) ? boundaryOffset(root, range.startContainer, range.startOffset) : 0;
@@ -80,7 +72,6 @@ function placePoint(range: Range, edge: 'start' | 'end', run: HTMLElement, offse
   if (before) range.setEndBefore(run); else range.setEndAfter(run);
 }
 
-/** A DOM range over the passage; a boundary between blocks moves to the nearest drawn text. */
 export function rangeFor(elements: readonly HTMLElement[], span: ReaderSpan): Range | null {
   if (elements.length === 0) return null;
   let first = Math.max(0, lastStartingBy(elements, span.start));
@@ -103,10 +94,6 @@ function runRects(run: HTMLElement, span: ReaderSpan): DOMRect[] {
   return [...range.getClientRects()];
 }
 
-/**
- * The line boxes of a passage, relative to `container`, merged per line. `edges` asks only for the first and last line, enough to
- * place a panel beside a long passage without measuring all of it.
- */
 export function passageRects(elements: readonly HTMLElement[], container: HTMLElement, span: ReaderSpan, edges = false): ReaderRect[] {
   const origin = container.getBoundingClientRect();
   const runs: HTMLElement[] = [];
@@ -126,7 +113,6 @@ export function passageRects(elements: readonly HTMLElement[], container: HTMLEl
   return edges && merged.length > 2 ? [merged[0]!, merged.at(-1)!] : merged;
 }
 
-/** The offset where the first block still in view starts: where keyboard selection begins when nothing is selected. */
 export function firstVisibleOffset(root: HTMLElement, viewport: HTMLElement): number {
   const blocks = root.querySelectorAll<HTMLElement>('[data-start]');
   const top = viewport.getBoundingClientRect().top;

@@ -5,7 +5,6 @@ import { resolveMember, type ZipArchive } from './notebook-import-zip';
 
 const CONTENT_TYPES: Record<string, true> = { 'application/xhtml+xml': true, 'text/html': true };
 
-/** EPUB 2 and 3: the spine documents in reading order, with their images from the archive; returns the book title. */
 export function appendEpub(builder: DocumentBuilder, zip: ZipArchive): string | undefined {
   const container = zip.readText('META-INF/container.xml');
   const rootfile = container === undefined ? undefined : findElement(parseXml(container).children, 'rootfile');

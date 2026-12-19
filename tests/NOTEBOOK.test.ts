@@ -23,7 +23,7 @@ describe('Notebook personale', () => {
     origin = await createTestHttpsOrigin({ 'lezioni.example.test': '93.184.216.34', 'interno.example.test': '10.22.0.7' }, (_, response) => {
       fetches++;
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      response.end('<title>Dispensa</title><article><h1>Leggi del moto</h1><p>Una massa accelera.</p><script>segreto()</script></article>');
+      response.end('<title>Dispensa</title><article><h1>Leggi del moto</h1><p>Una massa accelera.</p><a href="/prove">Esempi</a><script>segreto()</script></article>');
     });
     environment = await createTestEnvironment({ startWeb: true, startWorker: true, egress: origin.egress });
     let cookie = '';
@@ -102,6 +102,7 @@ describe('Notebook personale', () => {
     expect(await change(id, request, commandId)).toEqual(first);
     const doc = await client.getNotebookDocument(id, first.refs.sourceId!);
     expect(doc.text).toContain('Una massa accelera.');
+    expect(doc.text).toContain('Esempi (https://lezioni.example.test/prove)');
     expect(doc.text).not.toContain('segreto');
     await expect(change(id, { action: 'import', input: { kind: 'url', url: 'https://interno.example.test/lezione' } })).rejects.toMatchObject({ status: 400 });
     expect(fetches).toBe(1);

@@ -1,4 +1,3 @@
-/** A two-page PDF: page 1 has text in Helvetica, page 2 only paints an image, as a scan does. */
 export function pdf(): Buffer {
   const text = 'BT /F1 24 Tf 40 150 Td (Ciao dal PDF) Tj ET';
   const paint = 'q 200 0 0 200 50 50 cm /Im1 Do Q';

@@ -1,6 +1,5 @@
 import type { DocumentBuilder } from './notebook-import-document';
 
-/** Destinations whose content is not document text. */
 const SKIPPED: Record<string, true> = {
   fonttbl: true, colortbl: true, stylesheet: true, info: true, pict: true, header: true, headerl: true, headerr: true, headerf: true,
   footer: true, footerl: true, footerr: true, footerf: true, object: true, themedata: true, colorschememapping: true, latentstyles: true,
@@ -20,10 +19,6 @@ function codepage(code: number): TextDecoder {
   }
 }
 
-/**
- * Rich Text Format: paragraphs, tabs, Unicode and code-page characters, field results; tables as tab-separated lines.
- * Pictures, headers, footers and the other non-text destinations are skipped and pictures are reported to the reader.
- */
 export function appendRtf(builder: DocumentBuilder, source: string): void {
   const states: { skip: boolean; unicodeSkip: number }[] = [];
   let state = { skip: false, unicodeSkip: 1 };

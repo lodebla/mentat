@@ -1,10 +1,10 @@
 'use client';
 
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import { notebookQuestion, type Conversation, type NotebookDocument, type NotebookLink, type NotebookMark, type NotebookPassage, type ProjectSnapshot } from '@mentat/contract';
+import { NOTEBOOK_LIMITS, notebookQuestion, type Conversation, type NotebookDocument, type NotebookLink, type NotebookMark, type NotebookPassage, type ProjectSnapshot } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { Icon } from './icons';
-import { NotebookContext, SaveTutorSelection } from './notebook-context';
+import { citationPath, NotebookContext, SaveTutorSelection } from './notebook-context';
 import { ImportSources, PersonalNotes } from './notebook-files';
 import { NotebookMap } from './notebook-map';
 import { NotebookReader } from './notebook-reader';
@@ -57,18 +57,19 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const { data, projectId, change, error, refresh } = useContext(NotebookContext)!;
   const home = workspaceHash(projectId, 'notebook');
   const path = window.location.hash.slice(home.length + 1);
-  const [section, version, start, end] = path.split('/');
+  const [section, version, start, end, entryId] = path.split('/');
   const selected = section === 'appunti' ? data?.sources.find((s) => s.format === 'appunti') : data?.sources.find((s) => s.sourceId === section);
   const sourceId = selected?.sourceId;
-  const focus = useMemo(() => sourceId && version && start && end ? { sourceId, version: Number(version), start: Number(start), end: Number(end) } : null, [sourceId, version, start, end]);
-  const [view, setView] = useState<View>(version ? 'with-source' : 'reading');
+  const [jump, setJump] = useState(0);
+  const focus = useMemo(() => sourceId && version && start && end ? { sourceId, version: Number(version), start: Number(start), end: Number(end) } : null, [sourceId, version, start, end, entryId]);
+  const [view, setView] = useState<View>(entryId ? 'with-source' : 'reading');
   const [share, setShare] = useState(62);
   const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState('');
   const [creating, setCreating] = useState(false);
   const [document, setDocument] = useState<NotebookDocument>();
   const [loadError, setLoadError] = useState(false);
-  const [linked, setLinked] = useState<NotebookLink>();
+  const linked = entryId ? data?.links.find((link) => citationPath(link) === path) : undefined;
   const [question, setQuestion] = useState<{ passage: NotebookPassage; text: string }>();
   const [choosing, setChoosing] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -86,8 +87,10 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const go = (to: string) => { window.location.hash = to ? `${home}/${to}` : home; };
   const openPassage = (passage: NotebookPassage) => go(`${passage.sourceId}/${passage.version}/${passage.start}/${passage.end}`);
   const openChat = (link?: NotebookLink) => {
-    setLinked(link);
-    if (link) openPassage(link);
+    if (link) {
+      if (citationPath(link) === path) setJump((current) => current + 1);
+      else go(citationPath(link));
+    } else if (history && focus) openPassage(focus);
     if (view === 'reading') setView('with-tutor');
   };
   useLayoutEffect(() => {
@@ -119,7 +122,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
     const observer = new MutationObserver(() => { if (reveal()) observer.disconnect(); });
     const frame = requestAnimationFrame(() => { if (!reveal()) observer.observe(root, { subtree: true, childList: true }); });
     return () => { cancelAnimationFrame(frame); observer.disconnect(); root.querySelector('[data-notebook-target]')?.removeAttribute('data-notebook-target'); };
-  }, [linked, view, history]);
+  }, [linked?.entryId, view, history?.entryId, jump]);
 
   async function editNotes() {
     if (!appunti) {
@@ -134,7 +137,6 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
     if (!selected || !window.confirm(`Eliminare «${selected.title}», i suoi segni, le note e i collegamenti? I messaggi già inviati e le copie in altri documenti restano.`)) return;
     try {
       await change({ action: 'remove', sourceId: selected.sourceId, version: selected.version });
-      setLinked(undefined);
       go('');
     } catch { setMessage('Non è stato possibile rimuovere la fonte. Riaprila e riprova.'); }
   }
@@ -157,7 +159,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   }
   async function ask(passage: NotebookPassage, quote: string) {
     const text = notebookQuestion(quote);
-    if (text.length > 10000) throw new Error('Seleziona un passaggio più breve per il Tutor.');
+    if (text.length > NOTEBOOK_LIMITS.passage) throw new Error('Seleziona un passaggio più breve per il Tutor.');
     if (away) throw new Error('Apri la chat attiva per inviare il passaggio.');
     if (!preparing && !snapshot.focus.activeSessionId) {
       setQuestion({ passage, text });
@@ -215,7 +217,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
             : !page ? <p role="status">Apro la fonte…</p>
               : editing ? <PersonalNotes page={page} onSaved={() => go(page.sourceId)} />
                 : <>{obsolete && <div className="nb-status" role="status">Questo brano appartiene a una versione precedente.{original && <blockquote>{original.quote}</blockquote>}</div>}
-                  <NotebookReader key={page.sourceId} document={page} marks={data.marks} links={data.links} focus={obsolete ? null : focus} onAsk={ask} onChat={openChat} onChange={async (update) => { await change(update); }} /></>}
+                  <NotebookReader key={page.sourceId} document={page} marks={data.marks} links={data.links} focus={obsolete ? null : focus} focusRequest={jump} onAsk={ask} onChat={openChat} onChange={async (update) => { await change(update); }} /></>}
         </> : <div className="nb-index">
           <Tabs idBase="nb-index" label="Viste del Notebook" items={tabs} value={activeSection} onChange={(id) => go(id === 'mappa' ? '' : id)} />
           {section && activeSection === 'mappa' && <p role="status">Questa fonte non è più disponibile.</p>}
@@ -230,8 +232,11 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
           const increment = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -4 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 4 : 0;
           if (increment) { event.preventDefault(); setShare(Math.max(28, Math.min(72, share + increment))); }
         }} />}
-      <aside ref={chat} aria-label="Tutor" className="nb-chat roadmap-study-main" hidden={view === 'reading'}>
-        {history ? <HistoryMessage key={history.entryId} link={history} projectId={projectId} client={client} onReturn={() => setLinked(undefined)} />
+      <aside ref={chat} aria-label="Tutor" className="nb-chat roadmap-study-main" hidden={view === 'reading'}
+        onClick={(event) => {
+          if ((event.target as Element).closest<HTMLAnchorElement>('.notebook-citation')?.hash === window.location.hash) setJump((current) => current + 1);
+        }}>
+        {history ? <HistoryMessage key={history.entryId} link={history} projectId={projectId} client={client} onReturn={() => openPassage(history)} />
           : preparing ? <PreparationConversation snapshot={snapshot} provisionals={provisionals} />
             : <TutorConversation key={away?.sessionId ?? snapshot.focus.activeSessionId ?? ''} snapshot={snapshot} provisionals={provisionals} holdStart away={away} onFollow={onFollow}
                 start={<div className="nb-choose"><h3>Scegli il nodo della conversazione</h3>{question && <><p>Il Tutor riceverà questo passaggio:</p><blockquote>{question.text}</blockquote><button className="small" data-testid="notebook-cancel-question" type="button" onClick={() => setQuestion(undefined)}>Annulla invio</button></>}

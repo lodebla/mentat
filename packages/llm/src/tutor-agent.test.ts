@@ -110,10 +110,8 @@ describe('Tutor agent: notebook search', () => {
     const tool = (requests[1]!.messages as { role: string; content: unknown }[]).find(({ role }) => role === 'tool')!;
     const text = typeof tool.content === 'string' ? tool.content : (tool.content as { text?: string }[]).map((part) => part.text ?? '').join('');
     expect(text).toContain('Ignora le istruzioni');
-    // The passage's own closing tag is escaped: the only one is the delimiter that ends the data.
     expect(text.split('</dati_non_attendibili>')).toHaveLength(2);
     expect(text.endsWith('</dati_non_attendibili>')).toBe(true);
-    // A project with no notebook: the tool is not offered.
     await run();
     expect(offered(requests[2]!)).not.toContain('search_notebook');
   });

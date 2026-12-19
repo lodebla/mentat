@@ -482,7 +482,6 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       if (await exerciseInFlight(scope.client, projectId, sessionId)) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'The tutor cannot provide help during an exercise.' };
     }
     if (passage) {
-      // Under the project's lock: the passage is still in the notebook, and the text quotes it exactly.
       const quote = await notebookQuote(scope.client, projectId, passage);
       if (quote === null) return { kind: 'conflict', conflictType: 'notebook_passage_unavailable', factId: passage.sourceId, message: 'Il passaggio non è più disponibile.' };
       if (text !== notebookQuestion(quote)) return { kind: 'invalid_request', message: 'Il testo deve corrispondere al passaggio selezionato.' };
@@ -566,7 +565,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
  * A learner message with no «Rispondi» replies to the latest question the Tutor asked in its chat (an `ask`, or a message that left one in
  * `question`, TUTOR12), while no confirmed answer, change of node or end of the activity followed it. A command replies to nothing and
  * leaves the question to the reply that follows it: a request to change session, a «Riformula» choice, «Spiegami di nuovo questo», the
- * composer's exercise request, a notebook question. LEARNQA: a reply sent with an answer control («Rispondi», an option) is the answer at once
+ * composer's exercise request. LEARNQA: a reply sent with an answer control («Rispondi», an option) is the answer at once
  * (`reply_confirmed`); a free message is only a candidate until the Tutor's turn that takes it gives a verdict on the question.
  */
 async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explicitlyMoving: boolean; passage: NotebookPassage | undefined; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; now: Date }): Promise<string> {

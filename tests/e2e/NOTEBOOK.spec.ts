@@ -132,12 +132,18 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     const before = (await paper.boundingBox())!.width;
     await divider.press('ArrowLeft');
     await expect.poll(async () => (await paper.boundingBox())!.width).toBeLessThan(before);
+    await expect(citation).toHaveAttribute('title', passage);
     await shot('reading-chat');
+    await expect(control('page').getByText('Il moto circolare', { exact: true })).toBeVisible();
     await control('swap').click();
     await expect.poll(async () => (await reader.boundingBox())!.x).toBeGreaterThan((await chat.boundingBox())!.x);
     await citation.click();
     await expect(control('page').locator('[data-kind="focus"]').first()).toBeVisible();
     await shot('chat-reading');
+    await page.reload();
+    await expect(chat.locator('[data-notebook-target]')).toContainText('La direzione cambia');
+    await expect(reader).toContainText(passage);
+    await expect(control('page').locator('[data-kind="focus"]').first()).toBeVisible();
     await control('back').click();
     await control('tutor').click();
     await expect(chat).toBeHidden();
@@ -186,6 +192,8 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     expect(saved).toContain('data:image/png;base64,');
     expect(saved).toContain('data:image/jpeg;base64,');
     expect(saved).not.toContain('immagine:');
+    await page.reload();
+    await expect(editor).toHaveValue(/^# Da ricordare/);
     await control('cancel-edit').click();
     await expect(reader).toContainText('Da ricordare');
     page.once('dialog', (dialog) => dialog.accept());

@@ -5,7 +5,7 @@ import { NODE_UNAVAILABLE, openNodeRefusal, tutorPretestRead } from '../../web/s
 
 /**
  * The tools of a Tutor scenario of the model verification as the web turn offers them (`apps/web/src/lib/tutor-conversation.ts`): the
- * history tools always, the repository tools with a repository, search_notebook with a notebook (its passages, whatever the query). Each read is recorded; the history tools answer as on a project with no
+ * history tools always, the repository tools with a repository. Each read is recorded; the history tools answer as on a project with no
  * other session and no reusable artifact, `read_pretest` gives the question that verified the node when the scenario says the pretest
  * did, and `read_node` gives the node of the scenario roadmap it is asked for (the node in study with that question's evidence when the
  * pretest verified it). Only the Tutor is offered the history tools: this module serves its verification alone, never a generator.

@@ -10,7 +10,6 @@ const IGNORED: Record<string, true> = {
   'presentation:notes': true, 'office:scripts': true, 'office:event-listeners': true, 'text:note': true,
 };
 
-/** The formula of an embedded object, as its source annotation (StarMath or TeX), if any. */
 function formula(zip: ZipArchive, href: string): string | undefined {
   const member = resolveMember('content.xml', `${href.replace(/\/$/, '')}/content.xml`);
   const xml = member === undefined ? undefined : zip.readText(member);
@@ -20,10 +19,6 @@ function formula(zip: ZipArchive, href: string): string | undefined {
   return value === '' ? undefined : value;
 }
 
-/**
- * OpenDocument text, spreadsheet and presentation (.odt, .ods, .odp and their templates): paragraphs, headings, lists,
- * tables and sheets (repeated cells never expanded), slides, pictures, formulas as their source and notes at the end.
- */
 export function appendOdf(builder: DocumentBuilder, zip: ZipArchive): void {
   const xml = zip.readText('content.xml');
   if (xml === undefined) return;

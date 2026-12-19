@@ -93,7 +93,6 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
       expect(pretest.questions.map(({ exerciseId, conceptId, outcome }) => ({ exerciseId, conceptId, outcome })), scenario.id).toEqual(scenario.pretestVerified
         ? [{ exerciseId: question.exerciseId, conceptId: 'joins', outcome: 'pass' }] : []);
       expect(recorded).toEqual(['read_node', 'read_node', 'read_node', 'list_artifacts', 'list_sessions', 'search_history', 'read_history', 'read_pretest']);
-      // A scenario with a notebook gives its passages, as the web turn gives those its search finds.
       if (scenario.notebook) expect(await internalTools.search_notebook!({ query: 'join esterne' }), scenario.id).toEqual(scenario.notebook);
     }
     // D13: the map of every scenario gives «aggregazioni» blocked by its prerequisites; the web turn refuses to open it, as the node in study.

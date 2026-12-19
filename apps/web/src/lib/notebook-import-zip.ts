@@ -2,9 +2,7 @@ import { inflateRawSync } from 'node:zlib';
 import { NotebookImportError } from './notebook-import-document';
 
 const MAX_ENTRIES = 20_000;
-/** Largest single member once inflated. */
 const MAX_ENTRY_BYTES = 32 * 1024 * 1024;
-/** Largest total inflated by one import: a compressed archive cannot expand without bound. */
 const MAX_INFLATED_BYTES = 96 * 1024 * 1024;
 
 type Entry = { readonly method: number; readonly flags: number; readonly compressedSize: number; readonly size: number; readonly localOffset: number };
@@ -12,10 +10,6 @@ type Entry = { readonly method: number; readonly flags: number; readonly compres
 const tooLarge = () => new NotebookImportError('Il documento, una volta decompresso, supera i limiti di importazione.');
 const corrupt = () => new NotebookImportError('Il file è un archivio ZIP danneggiato.');
 
-/**
- * A read-only ZIP archive (the container of DOCX, PPTX, XLSX, ODF and EPUB). Members are inflated on demand with a
- * per-member and a per-archive output limit; encrypted, ZIP64 and multi-disk archives are refused.
- */
 export class ZipArchive {
   readonly #bytes: Buffer;
   readonly #entries = new Map<string, Entry>();
@@ -64,7 +58,6 @@ export class ZipArchive {
     return [...this.#entries.keys()];
   }
 
-  /** The bytes of a member, or undefined when absent. */
   read(name: string): Buffer | undefined {
     const entry = this.#entries.get(name);
     if (!entry) return undefined;
@@ -96,14 +89,12 @@ export class ZipArchive {
     return content;
   }
 
-  /** A member decoded as UTF-8 text. */
   readText(name: string): string | undefined {
     const content = this.read(name);
     return content === undefined ? undefined : new TextDecoder('utf-8').decode(content);
   }
 }
 
-/** Resolves a relative member reference against the member that holds it, as POSIX paths inside the archive. */
 export function resolveMember(from: string, reference: string): string | undefined {
   let target: string;
   try {

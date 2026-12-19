@@ -171,10 +171,12 @@ describe('T03: read budget, technical timings, isolation', () => {
   it('lega solo il passaggio inviato e le letture effettive del Tutor ai rispettivi messaggi, nello stesso progetto', async () => {
     const projectId = await createReadyProject('Forze');
     const otherId = await createReadyProject('Biologia');
-    const text = 'Moto circolare e forza centripeta.';
+    const paragraph = 'Moto circolare e forza centripeta.';
+    const text = `Introduzione alla dinamica.\n\n${paragraph}\n\nDomanda successiva.`;
     const { refs } = await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'import', input: { kind: 'text', title: 'Prima lezione', text } } });
     const doc = await client.getNotebookDocument(projectId, refs.sourceId!);
-    const passage = { sourceId: doc.sourceId, version: doc.version, start: 17, end: 33 };
+    const start = text.indexOf('forza');
+    const passage = { sourceId: doc.sourceId, version: doc.version, start, end: start + 'forza centripeta'.length };
     const quote = text.slice(passage.start, passage.end);
     const { refs: notes } = await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'append', markdown: 'Centripeta: ricordare la direzione radiale.' } });
     await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'mark', kind: 'note', passage, note: 'Centripeta: esempio della fionda.' } });
@@ -189,6 +191,7 @@ describe('T03: read budget, technical timings, isolation', () => {
     const sent = requests.slice(offset).join('\\n');
     expect(sent).toContain('direzione radiale');
     expect(sent).toContain('esempio della fionda');
+    expect(sent).not.toContain('Domanda successiva.');
     expect(sent).not.toContain('privato-altro-progetto');
     const entries = (await client.getProject(projectId)).conversation!.entries;
     const learner = entries.find((entry) => entry.author === 'learner')!;
@@ -196,6 +199,7 @@ describe('T03: read budget, technical timings, isolation', () => {
     const { links } = await client.getNotebook(projectId);
     expect(links.filter((link) => link.author === 'learner')).toMatchObject([{ ...passage, quote, sessionId, entryId: learner.entryId }]);
     expect(links).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceId: doc.sourceId, quote: paragraph, start: text.indexOf(paragraph), end: text.indexOf(paragraph) + paragraph.length, entryId: tutor.entryId }),
       expect.objectContaining({ sourceId: doc.sourceId, sessionId, entryId: tutor.entryId, author: 'tutor', markId: expect.any(String) }),
       expect.objectContaining({ sourceId: notes.sourceId, sessionId, entryId: tutor.entryId, author: 'tutor' }),
     ]));

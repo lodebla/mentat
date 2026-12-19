@@ -1,7 +1,7 @@
 'use client';
 
 import { useContext, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { notebookMarkdown, type NotebookDocument, type NotebookImport } from '@mentat/contract';
+import { NOTEBOOK_LIMITS, notebookMarkdown, type NotebookDocument, type NotebookImport } from '@mentat/contract';
 import { MentatApiError } from '@mentat/sdk';
 import { NotebookContext } from './notebook-context';
 import { Icon } from './icons';
@@ -14,7 +14,7 @@ const methods = [
 ];
 
 async function readFile(file: File): Promise<NotebookImport> {
-  if (!file.size || file.size > 20 * 1024 * 1024) throw new Error('Scegli un file non vuoto di massimo 20 MiB.');
+  if (!file.size || file.size > NOTEBOOK_LIMITS.fileBytes) throw new Error('Scegli un file non vuoto di massimo 20 MiB.');
   const data = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -74,7 +74,7 @@ export function ImportSources({ onOpen, onClose }: { onOpen: (sourceId: string) 
           <input type="url" name="url" id="notebook-url" required aria-describedby="notebook-url-hint" maxLength={4096} placeholder="https://…" data-testid="notebook-url" />
         </Field> : <>
           <Field id="notebook-title" label="Titolo"><input id="notebook-title" name="title" maxLength={256} required data-testid="notebook-title" /></Field>
-          <Field id="notebook-text" label="Testo della fonte"><textarea rows={7} id="notebook-text" name="text" maxLength={2000000} required data-testid="notebook-text" /></Field>
+          <Field id="notebook-text" label="Testo della fonte"><textarea rows={7} id="notebook-text" name="text" maxLength={NOTEBOOK_LIMITS.documentText} required data-testid="notebook-text" /></Field>
         </>}
       </fieldset>
       <p className="field-hint">Il Tutor può cercare nelle fonti, nelle annotazioni e negli Appunti di questo progetto. I passaggi pertinenti possono essere inviati al provider del Tutor.</p>
@@ -94,7 +94,6 @@ function download(markdown: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-/** Short addresses keep the image bytes out of the editor. Expand them only on save or download. */
 export function PersonalNotes({ page, onSaved }: { page: NotebookDocument; onSaved: () => void }) {
   const { change } = useContext(NotebookContext)!;
   const [original, setOriginal] = useState(page);
@@ -144,7 +143,7 @@ export function PersonalNotes({ page, onSaved }: { page: NotebookDocument; onSav
     } finally { setSaving(false); }
   }
   return <section className="nb-editor" aria-label="Modifica Appunti.md">
-    <div className="nb-row"><label htmlFor="nb-markdown">Appunti.md</label>
+    <div className="nb-row"><label htmlFor="nb-markdown">Testo Markdown</label>
       <button type="button" className="small ghost" data-testid="notebook-download" onClick={() => download(expanded())}><Icon name="download" />Scarica .md</button></div>
     <textarea id="nb-markdown" value={draft} disabled={saving} data-testid="notebook-editor" autoFocus placeholder="Scrivi e organizza qui i tuoi appunti in Markdown." onChange={(event) => setDraft(event.target.value)} />
     {original.images.length > 0 && <p className="field-hint">Sposta le immagini insieme ai loro richiami, per esempio ![grafico](immagine:1). Il file scaricato contiene le immagini.</p>}

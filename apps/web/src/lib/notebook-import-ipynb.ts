@@ -1,6 +1,6 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
-import { NotebookImportError, type DocumentBuilder } from './notebook-import-document';
+import { appendCode, NotebookImportError, type DocumentBuilder } from './notebook-import-document';
 import { appendMarkdown, parseMarkdown } from './notebook-import-markdown';
 
 /** nbformat stores multi-line strings either whole or as an array of lines. */
@@ -27,7 +27,6 @@ const joined = (value: unknown): string =>
 
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
 
-/** The base64 image of a MIME bundle, the first raster type present. */
 function bundleImage(bundle: MimeBundle): { type: string; base64: string } | undefined {
   for (const type of IMAGE_TYPES) {
     const base64 = joined(bundle[type]).replace(/\s+/g, '');
@@ -36,7 +35,6 @@ function bundleImage(bundle: MimeBundle): { type: string; base64: string } | und
   return undefined;
 }
 
-/** Jupyter notebooks (nbformat 4): Markdown cells as Markdown, code cells as code, outputs as text and images. Nothing is run. */
 export function appendIpynb(builder: DocumentBuilder, source: string): void {
   let notebook: unknown;
   try {
@@ -57,7 +55,8 @@ export function appendIpynb(builder: DocumentBuilder, source: string): void {
       appendMarkdown(builder, parseMarkdown(text));
       continue;
     }
-    builder.text(text);
+    if (cell.cell_type === 'code') appendCode(builder, text);
+    else builder.text(text);
     for (const output of cell.cell_type === 'code' ? cell.outputs ?? [] : []) {
       builder.break(2);
       const image = output.data && bundleImage(output.data);

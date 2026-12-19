@@ -36,7 +36,6 @@ export interface AuthorizedAccount {
 /** Sources per kind and run: a backlog is drained over the following runs. */
 const PREPARATION_BATCH = 200;
 
-/** Private material can persist in later answers, including after a source was removed. Alias `p`. */
 const ADMISSIBLE_PROJECT = `
   NOT EXISTS (SELECT 1 FROM repository_imports pi WHERE pi.project_id = p.id AND (pi.is_private OR pi.private))
   AND NOT EXISTS (SELECT 1 FROM repository_sources ps WHERE ps.project_id = p.id AND (ps.is_private OR ps.private))

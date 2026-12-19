@@ -30,7 +30,6 @@ async function withoutInactiveSources<T>(pool: Pool, projectId: string, value: T
   return withoutInactiveSourceContent(value, await inactiveSourcePlaceholders(pool, projectId, value));
 }
 
-/** The label a notebook search records among the turn's reads: fixed, never the query or what it found (the learner's private material). */
 const NOTEBOOK_READ_SOURCE = 'quaderno:i documenti e gli appunti';
 
 /** `node_id`: the session's node; for a `preparation` session, which has none, {@link PREPARATION_CONCEPT_ID}, the concept its actions name. */
@@ -73,7 +72,7 @@ type TutorQuestions = { solved: TutorQuestionFact[]; open: (TutorQuestionFact & 
  * the open question of this chat. The open one is the question that a message this turn takes answers (the entry it replies to, else the
  * latest question before it in the same section of the chat), while it is not solved: only then is a verdict admitted; otherwise it is the
  * latest question of the chat while it is not solved. A command answers nothing: a «Riformula» choice, «Spiegami di nuovo questo», the
- * composer's exercise request, a notebook question (its quote is the document's, not the learner's answer).
+ * composer's exercise request.
  */
 async function readTutorQuestions(db: Pool | PoolClient, turn: TutorTurn, taken: readonly TakenMessage[]): Promise<TutorQuestions> {
   const solved = await db.query<{ seq: number; question: string; question_node_id: string }>(
@@ -385,7 +384,6 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     };
     const readNodeForTurn = (conceptId: string) => recordRead(conceptId, () => readNode(conceptId));
     const hasSources = hasRepository || attachments.length > 0;
-    // The notebook is offered only when the project has one: its documents, notes and Appunti are read for this turn alone.
     const notebook = turn.kind !== 'preparation' && await hasNotebook(pool, turn.project_id);
     // The history tools are the Tutor's alone: no generator registry carries them. A study chat's Tutor may also open another node (ONECHAT).
     const movable = turn.kind === 'study' && !explainAgain;
@@ -407,8 +405,6 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         return tutorPretestRead({ questions, roadmap, inactive: await inactiveSourcePlaceholders(pool, turn.project_id, questions.map((question) => question.item)) });
       }, false),
     };
-    // A notebook search is never kept for a retry (`confirmed_reads`) and its label names no query: what it finds is the learner's own
-    // material, which an erasure or a removal must take away; the locations it read are recorded with the turn by `searchNotebook`.
     const notebookTools: Readonly<Record<string, (args: unknown) => Promise<unknown>>> = notebook ? {
       search_notebook: (args: unknown) => recordRead(NOTEBOOK_READ_SOURCE, () => searchNotebook(pool, {
         accountId: turn.account_id, projectId: turn.project_id, turnId, query: (args as SearchNotebookArgs).query }), false),
@@ -423,7 +419,6 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // TUTOR12: while the active node is not learned, the Tutor moves the chat only on the learner's request, quoted from a message this
     // turn takes (`readTakenMessages`): a request an earlier turn took, served or followed by the learner's choice to stay, is no request.
     const activeLearned = learning?.projections.concepts.find((concept) => concept.conceptId === turn.node_id)?.progress === 'learned';
-    // The quote of a notebook question is the document's words, never the learner's request.
     const takenMessages = taken.filter((message) => !message.from_notebook).map((message) => ({ role: 'learner' as const, content: message.text, sequence: message.seq }));
     const openNode = movable ? async ({ conceptId, learnerRequest }: OpenNodeArgs) => openNodeRefusal({ conceptId, activeNodeId: turn.node_id, known: roadmap?.concepts.some((concept) => concept.id === conceptId) ?? false,
       locked: learning?.projections.availability.find((node) => node.conceptId === conceptId)?.availability === 'locked' && !learning.concessions.accessGranted.some((grant) => grant.conceptId === conceptId), idleSection,

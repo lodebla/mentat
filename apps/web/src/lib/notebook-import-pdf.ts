@@ -3,11 +3,8 @@ import { createCanvas } from '@napi-rs/canvas';
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { NotebookImportError, type DocumentBuilder } from './notebook-import-document';
 
-/** Pages read; a longer document is imported up to here, with a notice. */
 const MAX_PAGES = 2_000;
-/** Largest decoded image inside a PDF, in pixels: a crafted image cannot claim gigabytes of memory. */
 const MAX_PDF_IMAGE_PIXELS = 16_000_000;
-/** Page facsimiles: about 150 dpi on an A4 page, never more than 2.5 million pixels, JPEG at this quality. */
 const FACSIMILE_SCALE = 150 / 72;
 const MAX_FACSIMILE_PIXELS = 2_500_000;
 const FACSIMILE_QUALITY = 75;
@@ -31,10 +28,6 @@ function pdfAssets(): PdfAssets {
   return assets;
 }
 
-/**
- * PDF: the selectable text of every page and, for every page that paints an image or has no text at all (a scan), a
- * JPEG facsimile of the page before its text. Nothing in the PDF is run: no scripts and no XFA.
- */
 export async function appendPdf(builder: DocumentBuilder, bytes: Uint8Array): Promise<string | undefined> {
   const task = getDocument({
     // pdf.js transfers the buffer it is given: a copy keeps the caller's bytes intact.

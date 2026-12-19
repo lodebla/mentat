@@ -18,7 +18,6 @@ import { ZipArchive } from './notebook-import-zip';
 
 export { IMAGE_PLACEHOLDER, MAX_IMAGE_DATA_URL_CHARACTERS, MAX_INPUT_BYTES, MAX_TEXT_CHARACTERS, NotebookImportError } from './notebook-import-document';
 
-/** The whole download of a URL, DNS and redirects included. */
 export const NOTEBOOK_URL_TIMEOUT_MS = 20_000;
 
 const MARKDOWN_EXTENSIONS: Record<string, true> = { md: true, markdown: true, mdown: true, mkd: true, mkdn: true, mdx: true, rmd: true, qmd: true };
@@ -33,7 +32,7 @@ const CODE_EXTENSIONS: Record<string, true> = Object.fromEntries((
 const IMAGE_FORMATS_MESSAGE = 'Questo formato di immagine non è supportato: usa PNG, JPEG, WebP o GIF.';
 
 type Extracted = { format: string; text: string; images: ImportedDocument['images']; title?: string | undefined };
-type Hints = { readonly name: string; readonly mediaType?: string; readonly charset?: string };
+type Hints = { readonly name: string; readonly mediaType?: string; readonly charset?: string; readonly base?: URL };
 
 function extension(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? '';
@@ -41,7 +40,6 @@ function extension(name: string): string {
   return dot > 0 ? base.slice(dot + 1).toLowerCase() : base.toLowerCase();
 }
 
-/** Text with Markdown images embedded as `data:` URLs turned into images: base64 never stays in the text. */
 function appendPlainText(builder: DocumentBuilder, text: string): void {
   const embedded = /!\[([^\]\n]{0,1000})\]\(\s*(data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+?)\s*\)/gi;
   let last = 0;
@@ -57,7 +55,6 @@ function appendPlainText(builder: DocumentBuilder, text: string): void {
 
 const ODF_FORMATS: Record<string, string> = { text: 'odt', spreadsheet: 'ods', presentation: 'odp', graphics: 'odg' };
 
-/** The format of a ZIP container: EPUB, OpenDocument (`odt`, `ods`, `odp`, `odg`) or Office Open XML. */
 function zipFormat(zip: ZipArchive): string {
   const mimetype = zip.has('mimetype') ? zip.readText('mimetype')?.trim() : undefined;
   if (mimetype === 'application/epub+zip' || (mimetype === undefined && zip.has('META-INF/container.xml') && !zip.has('content.xml'))) return 'epub';
@@ -81,7 +78,6 @@ function refuseBinary(bytes: Uint8Array, ext: string): void {
   }
 }
 
-/** Recognises the format by content first, the name and media type only for text, and extracts it. */
 async function extract(bytes: Uint8Array, hints: Hints): Promise<Extracted> {
   if (bytes.length === 0) throw new NotebookImportError('Il file è vuoto.');
   if (bytes.length > MAX_INPUT_BYTES) throw new NotebookImportError('Il documento supera il limite di 20 MiB.');
@@ -122,24 +118,22 @@ async function extract(bytes: Uint8Array, hints: Hints): Promise<Extracted> {
   if (mediaType === 'text/html' || mediaType === 'application/xhtml+xml' || HTML_EXTENSIONS[ext] === true
     || (mediaType === '' && /^\s*(<!--[\s\S]*?-->\s*)*<(!doctype\s+html|html[\s>])/i.test(text.slice(0, 4096)))) {
     const document = parseHtml(text);
-    appendHtml(builder, mainContent(document));
+    appendHtml(builder, mainContent(document), { base: hints.base });
     return done('html', htmlTitle(document));
   }
   if (mediaType === 'text/markdown' || mediaType === 'text/x-markdown' || MARKDOWN_EXTENSIONS[ext] === true) {
     const root = parseMarkdown(text);
-    appendMarkdown(builder, root);
+    appendMarkdown(builder, root, hints.base);
     return done('markdown', markdownTitle(root));
   }
   appendPlainText(builder, text);
   return done(CODE_EXTENSIONS[ext] === true ? 'code' : 'text');
 }
 
-/** The charset an HTML document declares in its first bytes. */
 function metaCharset(bytes: Uint8Array): string | undefined {
   return /<meta[^>]+charset\s*=\s*["']?\s*([\w.:-]+)/i.exec(Buffer.from(bytes.subarray(0, 4096)).toString('latin1'))?.[1];
 }
 
-/** A file name without its extension, as a title. */
 function baseName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? name;
   const dot = base.lastIndexOf('.');
@@ -161,7 +155,6 @@ const EGRESS_MESSAGES: Record<EgressErrorCode, string> = {
   aborted: `Il download ha superato ${NOTEBOOK_URL_TIMEOUT_MS / 1000} secondi.`,
 };
 
-/** The body as sent, at most {@link MAX_INPUT_BYTES}; the stream is destroyed past the limit or at the deadline. */
 async function readBody(body: Readable, signal: AbortSignal): Promise<Buffer> {
   const stop = () => body.destroy();
   signal.addEventListener('abort', stop, { once: true });
@@ -187,7 +180,6 @@ async function readBody(body: Readable, signal: AbortSignal): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-/** Undoes the HTTP content coding with the same 20 MiB limit on the decoded size. */
 function decodeContent(bytes: Buffer, coding: string): Buffer {
   const options = { maxOutputLength: MAX_INPUT_BYTES };
   try {
@@ -222,7 +214,6 @@ async function download(url: URL): Promise<{ response: EgressResponse; bytes: Bu
   try {
     // The DNS lookup cannot be cancelled: the race keeps it inside the same deadline.
     response = await Promise.race([egressGet(url, {
-      // Any public https site: egress refuses private, reserved and non-https addresses at every hop.
       hostPolicy: () => ({ allow: true }),
       signal,
       headers: () => ({
@@ -270,7 +261,7 @@ async function fromUrl(address: string): Promise<ImportedDocument> {
   const contentType = String(response.headers['content-type'] ?? '').toLowerCase();
   const [mediaType = '', ...parameters] = contentType.split(';').map((part) => part.trim());
   const charset = parameters.find((parameter) => parameter.startsWith('charset='))?.slice('charset='.length).replace(/^"|"$/g, '');
-  const extracted = await extract(bytes, { name, mediaType, ...(charset ? { charset } : {}) });
+  const extracted = await extract(bytes, { name, mediaType, base: finalUrl, ...(charset ? { charset } : {}) });
   return {
     title: documentTitle([extracted.title, baseName(name), finalUrl.hostname]),
     format: extracted.format,
@@ -282,11 +273,6 @@ async function fromUrl(address: string): Promise<ImportedDocument> {
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
-/**
- * Imports a document into the notebook: an uploaded file, a public https page or file, or pasted text. Returns its
- * canonical readable text, with one U+FFFC per image at the image's `offset`, and the images as PNG, JPEG, WebP or GIF
- * `data:` URLs. Expected refusals are {@link NotebookImportError}s with an Italian message for the learner.
- */
 export async function importNotebookDocument(input: NotebookImport): Promise<ImportedDocument> {
   if (input.kind === 'text') {
     const builder = new DocumentBuilder();

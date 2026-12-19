@@ -1,12 +1,11 @@
 import type { ChildNode, Element } from 'domhandler';
 import { isTag } from 'domhandler';
-import type { DocumentBuilder } from './notebook-import-document';
+import { appendLink, type DocumentBuilder } from './notebook-import-document';
 import { findElement, findElements, localName, parseXml, plainText, walkDom, type DomVisitor } from './notebook-import-html';
 import { resolveMember, type ZipArchive } from './notebook-import-zip';
 
-type Relationship = { readonly type: string; readonly target: string | undefined };
+type Relationship = { readonly type: string; readonly target: string | undefined; readonly href?: string };
 
-/** The relationships of a part, by id; internal targets resolved to archive members. */
 function relationships(zip: ZipArchive, part: string): Map<string, Relationship> {
   const slash = part.lastIndexOf('/');
   const xml = zip.readText(`${part.slice(0, slash + 1)}_rels/${part.slice(slash + 1)}.rels`);
@@ -14,14 +13,16 @@ function relationships(zip: ZipArchive, part: string): Map<string, Relationship>
   if (xml === undefined) return found;
   for (const element of findElements(parseXml(xml).children, 'Relationship')) {
     const { Id: id, Type: type = '', Target: target = '', TargetMode: mode } = element.attribs;
-    if (id) found.set(id, { type, target: mode === 'External' ? undefined : resolveMember(part, target) });
+    if (!id) continue;
+    if (mode === 'External') {
+      if (type.endsWith('/hyperlink')) found.set(id, { type, target: undefined, href: target });
+    } else found.set(id, { type, target: resolveMember(part, target) });
   }
   return found;
 }
 
 const byType = (rels: Map<string, Relationship>, suffix: string) => [...rels.values()].find((rel) => rel.type.endsWith(suffix))?.target;
 
-/** The main part of a package from its root relationships, e.g. `word/document.xml`. */
 function mainPart(zip: ZipArchive, fallback: string): string {
   return byType(relationships(zip, ''), '/officeDocument') ?? fallback;
 }
@@ -39,11 +40,9 @@ type Notes = { readonly elements: Map<string, Element>; readonly cited: { label:
 
 type OoxmlWalker = {
   walk(nodes: readonly ChildNode[]): void;
-  /** A note label already opened the line: the next paragraph continues it. */
   continueLine(): void;
 };
 
-/** Text, paragraphs, lists, tables, notes and images of WordprocessingML and DrawingML. */
 function ooxmlWalker(builder: DocumentBuilder, zip: ZipArchive, rels: Map<string, Relationship>, notes?: Notes): OoxmlWalker {
   let inText = 0;
   let marked = false;
@@ -89,6 +88,18 @@ function ooxmlWalker(builder: DocumentBuilder, zip: ZipArchive, rels: Map<string
           }
           return true;
         }
+        case 'm:oMath': builder.text('$'); return true;
+        case 'm:num': builder.text('\\frac{'); return true;
+        case 'm:den': builder.text('{'); return true;
+        case 'm:sup': builder.text('^{'); return true;
+        case 'm:sub': builder.text('_{'); return true;
+        case 'm:rad': {
+          const degree = element.children.find((child) => isTag(child) && child.name === 'm:deg');
+          const index = degree && isTag(degree) ? plainText(degree.children).trim() : '';
+          builder.text(index ? `\\sqrt[${index}]{` : '\\sqrt{');
+          return true;
+        }
+        case 'm:deg': return false;
         case 'w:t': case 'a:t': case 'm:t':
           inText += 1;
           return true;
@@ -142,6 +153,13 @@ function ooxmlWalker(builder: DocumentBuilder, zip: ZipArchive, rels: Map<string
     },
     leave(element) {
       switch (element.name) {
+        case 'w:hyperlink': {
+          const href = rels.get(element.attribs['r:id'] ?? '')?.href;
+          if (href) appendLink(builder, href, plainText(element.children));
+          break;
+        }
+        case 'm:oMath': builder.text('$'); break;
+        case 'm:num': case 'm:den': case 'm:sup': case 'm:sub': case 'm:rad': builder.text('}'); break;
         case 'w:t': case 'a:t': case 'm:t': inText -= 1; break;
         case 'w:tbl': case 'a:tbl': case 'p:sp': case 'p:graphicFrame': builder.break(2); break;
         case 'w:tr': case 'a:tr': cells.pop(); builder.break(1); break;
@@ -159,7 +177,6 @@ function ooxmlWalker(builder: DocumentBuilder, zip: ZipArchive, rels: Map<string
   };
 }
 
-/** WordprocessingML (.docx, .docm, .dotx): body text, lists, tables, text boxes, images, footnotes and endnotes. */
 export function appendDocx(builder: DocumentBuilder, zip: ZipArchive): void {
   const part = mainPart(zip, 'word/document.xml');
   const xml = zip.readText(part);
@@ -180,7 +197,6 @@ export function appendDocx(builder: DocumentBuilder, zip: ZipArchive): void {
   if (notes.cited.length === 0) return;
   builder.break(2);
   builder.text('Note');
-  // Notes cited inside notes are appended to the same list and reached by the same loop.
   for (let index = 0; index < notes.cited.length; index += 1) {
     const { label, element } = notes.cited[index]!;
     builder.break(2);
@@ -190,7 +206,6 @@ export function appendDocx(builder: DocumentBuilder, zip: ZipArchive): void {
   }
 }
 
-/** PresentationML (.pptx, .pptm, .ppsx): slides in order with their text, tables and pictures, then the speaker notes. */
 export function appendPptx(builder: DocumentBuilder, zip: ZipArchive): void {
   const part = mainPart(zip, 'ppt/presentation.xml');
   const xml = zip.readText(part);
@@ -228,7 +243,6 @@ function columnIndex(reference: string | undefined, fallback: number): number {
   return index - 1;
 }
 
-/** SpreadsheetML (.xlsx, .xlsm): every sheet by name, one line per row, cells separated by tabs; values as stored. */
 export function appendXlsx(builder: DocumentBuilder, zip: ZipArchive): void {
   const part = mainPart(zip, 'xl/workbook.xml');
   const xml = zip.readText(part);

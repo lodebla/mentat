@@ -1,16 +1,14 @@
 import type { ChildNode, Document, Element } from 'domhandler';
 import { isCDATA, isDocument, isTag, isText } from 'domhandler';
 import { DomUtils, parseDocument } from 'htmlparser2';
-import { dataUrlBytes, type DocumentBuilder } from './notebook-import-document';
+import { appendLink, dataUrlBytes, type DocumentBuilder } from './notebook-import-document';
 
 export type DomVisitor = {
-  /** Returns false to skip the children (and the matching `leave`). */
   enter(element: Element): boolean;
   leave?(element: Element): void;
   text(value: string): void;
 };
 
-/** Depth-first walk without recursion, so a deeply nested document cannot exhaust the stack. */
 export function walkDom(nodes: readonly ChildNode[], visitor: DomVisitor): void {
   const stack: { node: ChildNode; leaving: boolean }[] = [];
   for (let index = nodes.length - 1; index >= 0; index -= 1) stack.push({ node: nodes[index]!, leaving: false });
@@ -31,34 +29,28 @@ export function walkDom(nodes: readonly ChildNode[], visitor: DomVisitor): void 
   }
 }
 
-/** All text below `nodes`, without recursion. */
 export function plainText(nodes: readonly ChildNode[]): string {
   const parts: string[] = [];
   walkDom(nodes, { enter: () => true, text: (value) => parts.push(value) });
   return parts.join('');
 }
 
-/** Parses HTML or XHTML; scripts are never run and external resources never fetched. */
 export function parseHtml(html: string): Document {
   return parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true });
 }
 
-/** Parses an XML part of an office document or EPUB; DTDs and external entities are never expanded. */
 export function parseXml(xml: string): Document {
   return parseDocument(xml, { xmlMode: true, decodeEntities: true });
 }
 
-/** An element name without its namespace prefix. */
 export function localName(element: Element): string {
   return element.name.slice(element.name.indexOf(':') + 1);
 }
 
-/** The first element below `nodes` whose name, with prefix, is one of `names`. */
 export function findElement(nodes: ChildNode[], ...names: string[]): Element | undefined {
   return DomUtils.findOne((element) => names.includes(element.name), nodes) ?? undefined;
 }
 
-/** Every element below `nodes` whose name, with prefix, is one of `names`, in document order. */
 export function findElements(nodes: ChildNode[], ...names: string[]): Element[] {
   return DomUtils.findAll((element) => names.includes(element.name), nodes);
 }
@@ -70,7 +62,6 @@ export function htmlTitle(document: Document): string | undefined {
   return [title ? plainText(title.children) : undefined, meta?.attribs.content, heading ? plainText(heading.children) : undefined].find((value) => value !== undefined && /\S/.test(value));
 }
 
-/** The main content of a page: `<main>`, then a single `<article>`, then the body. */
 export function mainContent(document: Document): readonly ChildNode[] {
   const main = DomUtils.findOne((element) => element.name === 'main' || element.attribs.role === 'main', document.children);
   if (main) return [main];
@@ -92,7 +83,7 @@ function flags(names: string): Record<string, true> {
 }
 
 export type HtmlOptions = {
-  /** Bytes of an image referenced by `src`; `data:` URLs are always read, other references only through this. */
+  readonly base?: URL | undefined;
   readonly resolveImage?: (src: string) => Uint8Array | undefined;
 };
 
@@ -104,10 +95,6 @@ function texAnnotation(math: Element): string | undefined {
   return annotation ? plainText(annotation.children).trim() : undefined;
 }
 
-/**
- * Appends the readable text of HTML nodes: blocks become paragraphs, lists keep a marker, table cells a tab, `<pre>` its
- * whitespace, MathML its TeX annotation. Navigation, forms, scripts, hidden and decorative content are dropped.
- */
 export function appendHtml(builder: DocumentBuilder, nodes: readonly ChildNode[], options: HtmlOptions = {}): void {
   let pendingSpace = false;
   let preformatted = 0;
@@ -137,6 +124,14 @@ export function appendHtml(builder: DocumentBuilder, nodes: readonly ChildNode[]
       const name = element.name.toLowerCase();
       if (SKIPPED[name] === true || element.attribs.hidden !== undefined || element.attribs['aria-hidden'] === 'true'
         || /display\s*:\s*none|visibility\s*:\s*hidden/i.test(element.attribs.style ?? '')) return false;
+      if (element.attribs.class?.split(/\s+/).includes('mwe-math-element')) {
+        const math = findElement(element.children, 'math');
+        const tex = math && (texAnnotation(math) || math.attribs.alttext);
+        if (tex) {
+          write(`$${tex}$`);
+          return false;
+        }
+      }
       if (name === 'br') {
         builder.text('\n');
         pendingSpace = false;
@@ -202,7 +197,10 @@ export function appendHtml(builder: DocumentBuilder, nodes: readonly ChildNode[]
     },
     leave(element) {
       const name = element.name.toLowerCase();
-      if (name === 'pre') {
+      if (name === 'a') {
+        const first = element.children[0];
+        appendLink(builder, element.attribs.href, first && isText(first) ? first.data : '', options.base);
+      } else if (name === 'pre') {
         preformatted -= 1;
         block(2);
       } else if (name === 'ul' || name === 'ol' || name === 'menu') {

@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { notebookMarkdown, type Notebook, type NotebookDocument, type NotebookImport, type NotebookPassage, type UpdateNotebookRequest } from '@mentat/contract';
+import { NOTEBOOK_LIMITS, PERSONAL_MARKDOWN_LIMIT, notebookMarkdown, type Notebook, type NotebookDocument, type NotebookImport, type NotebookPassage, type UpdateNotebookRequest } from '@mentat/contract';
 import { appendProjectEvent, canonicalJson, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
-import { notebookChunks, personalPage, relocatedAnchors } from './notebook-text';
-import { indexTerms, rankNotebook, type NotebookHit } from './notebook-rank';
+import { READ_PASSAGE_CHARS, notebookChunks, personalPage, relocatedAnchors } from './notebook-text';
+import { indexTerms, matchingParagraphs, rankNotebook, searchTerms, type NotebookHit } from './notebook-rank';
 
 type Owner = { accountId: string; projectId: string };
 type Source = Omit<NotebookDocument, 'sourceId' | 'version'>;
@@ -14,7 +14,6 @@ const activeProject = `p.id = $1 AND p.account_id = $2 AND NOT EXISTS (
     WHERE project_id = p.id AND object_type = 'project' AND object_id = p.id::text ORDER BY transition_order DESC LIMIT 1) last_state
   WHERE last_state.transition = 'archived')`;
 
-/** A single snapshot of navigation, not a download of all the books or of every chat. */
 export async function readNotebook(pool: Pool, owner: Owner): Promise<Notebook | null> {
   const result = await pool.query<Notebook>(`SELECT
     COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('sourceId', s.id, 'title', s.title, 'format', s.format,
@@ -43,9 +42,8 @@ export async function readNotebookDocument(pool: Pool, input: Owner & { sourceId
   return url ? { ...doc, url } : doc;
 }
 
-/** The client supplies coordinates, never the canonical quotation. Offsets count UTF-16 units, not Postgres characters. */
 export async function notebookQuote(client: PoolClient, projectId: string, passage: NotebookPassage): Promise<string | null> {
-  if (passage.end <= passage.start || passage.end - passage.start > 10000) return null;
+  if (passage.end <= passage.start || passage.end - passage.start > NOTEBOOK_LIMITS.passage) return null;
   const result = await client.query<{ body: string }>('SELECT body FROM notebook_sources WHERE project_id = $1 AND id = $2 AND version = $3',
     [projectId, passage.sourceId, passage.version]);
   const body = result.rows[0]?.body;
@@ -111,9 +109,14 @@ async function applyChange(scope: CommandScope, input: Write, imported?: Source)
       if (change.action === 'save' && (page?.version ?? 0) !== change.expectedVersion) return changed(page?.sourceId ?? projectId);
       if (change.action === 'append' && !change.markdown.trim()) return { kind: 'invalid_request', message: 'Seleziona qualcosa da salvare.' };
       const markdown = change.action === 'append' && page?.text ? `${notebookMarkdown(page)}\n\n${change.markdown}` : change.markdown;
-      if (markdown.length > 8000000) return { kind: 'invalid_request', message: 'Appunti.md supera 8 milioni di caratteri. Scaricalo e riduci il contenuto.' };
+      if (markdown.length > PERSONAL_MARKDOWN_LIMIT) return { kind: 'invalid_request', message: 'Appunti.md è troppo grande. Scaricalo e riduci il contenuto.' };
+      const personal = personalPage(markdown);
+      if (personal.text.length > NOTEBOOK_LIMITS.personalText) return { kind: 'invalid_request', message: 'Appunti.md supera 8 milioni di caratteri di testo. Scaricalo e riduci il contenuto.' };
+      if (personal.images.reduce((size, image) => size + image.dataUrl.length, 0) > NOTEBOOK_LIMITS.imageUrls) {
+        return { kind: 'invalid_request', message: 'Le immagini in Appunti.md superano 20 MiB. Scaricalo e rimuovi qualche immagine.' };
+      }
       sourceId = page?.sourceId ?? randomUUID();
-      await persistDocument(client, input, sourceId, { title: 'Appunti.md', format: 'appunti', ...personalPage(markdown) }, page);
+      await persistDocument(client, input, sourceId, { title: 'Appunti.md', format: 'appunti', ...personal }, page);
       break;
     }
     case 'remove': {
@@ -172,7 +175,6 @@ export async function updateNotebook(pool: Pool, input: Write, extract: (input: 
   const command = { commandId, accountId, projectId, now, commandType: 'update_notebook', payload };
   let imported: Source | undefined;
   if (change.action === 'import') {
-    // Never open a URL on behalf of a non-owner or hold a database lock during a network request. Recheck on commit.
     const { rows: [owner] } = await pool.query<{ replay: boolean }>(`SELECT EXISTS(
         SELECT 1 FROM commands WHERE account_id = $2 AND command_id = $3) AS replay
       FROM projects WHERE id = $1 AND account_id = $2`, [projectId, accountId, commandId]);
@@ -188,10 +190,12 @@ export async function hasNotebook(pool: Pool, projectId: string): Promise<boolea
   return Boolean(result.rowCount);
 }
 
-/** Only live turns can record local reads. Links become visible when that turn actually publishes a reply. */
+const READ_NOTE_CHARS = 650;
+const NOTE_LEADING_CONTEXT = 200;
+
 export async function searchNotebook(pool: Pool, input: Owner & { turnId: string; query: string }): Promise<NotebookHit[]> {
   const { projectId, accountId, turnId, query } = input;
-  const words = [...new Set(indexTerms(query))].slice(0, 24);
+  const words = searchTerms(query);
   if (!words.length) return [];
   const client = await pool.connect();
   try {
@@ -212,20 +216,20 @@ export async function searchNotebook(pool: Pool, input: Owner & { turnId: string
       WHERE s.project_id = $1 AND m.kind = 'note' AND m.version = s.version
         AND m.note_terms @@ to_tsquery('simple', $2)
       ORDER BY ts_rank_cd(m.note_terms, to_tsquery('simple', $2)) DESC, m.id LIMIT 20`, [projectId, words.join(' | ')]);
-    const hits = rankNotebook([...notes.rows, ...chunks.rows], query, 6);
+    const hits = rankNotebook(notes.rows.concat(chunks.rows.map((row) => matchingParagraphs(row, words))), query, 6);
     for (const hit of hits) {
       await client.query(`INSERT INTO notebook_links (id, turn_id, source_id, version, from_offset, to_offset, quote, mark_id)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
       [randomUUID(), turnId, hit.sourceId, hit.version, hit.start, hit.end, hit.text, hit.markId ?? null]);
-      if (hit.text.length > 1100) hit.text = hit.text.slice(0, 1100).toWellFormed();
-      if (hit.note && hit.note.length > 650) {
+      if (hit.text.length > READ_PASSAGE_CHARS) hit.text = hit.text.slice(0, READ_PASSAGE_CHARS).toWellFormed();
+      if (hit.note && hit.note.length > READ_NOTE_CHARS) {
         let start = 0;
         for (const match of hit.note.matchAll(/[\p{L}\p{N}]+/gu)) {
           if (!words.includes(indexTerms(match[0])[0]!)) continue;
-          start = Math.max(0, match.index - 200);
+          start = Math.max(0, match.index - NOTE_LEADING_CONTEXT);
           break;
         }
-        hit.note = hit.note.slice(start, start + 650).toWellFormed();
+        hit.note = hit.note.slice(start, start + READ_NOTE_CHARS).toWellFormed();
       }
     }
     await client.query('COMMIT');

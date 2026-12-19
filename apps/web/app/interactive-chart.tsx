@@ -6,6 +6,7 @@ import { MentatClient, newCommandId } from '@mentat/sdk';
 import { useArtifactState } from './artifact-state';
 import { ArtifactsReadOnly } from './artifact-read-only';
 import { ArtifactReport, useArtifactDisplayOutcome } from './artifact-outcome';
+import { SaveTutorDrawing } from './notebook-context';
 
 type Values = Record<string, number | string | boolean>;
 type Handle = { svg(): Promise<string>; set(values: Values): Promise<string>; close(): void };
@@ -84,6 +85,7 @@ export function InteractiveChartDisplay({ artifact, projectId }: { artifact: Sta
     </div>
     {ready && safe ? <div role="img" aria-label={description} style={{ maxWidth: '100%', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: safe }} /> : <p role="status">Sto preparando il grafico…</p>}
     <figcaption><p id={labelId}>{artifact.semanticSummary}</p><small>{artifact.note}</small>{unsaved && <p role="status">Le ultime scelte non sono state salvate: le ritroverai dall’ultimo salvataggio.</p>}</figcaption>
+    {ready && safe && <SaveTutorDrawing key={description} />}
     {ready && safe && <ArtifactReport projectId={projectId} artifactId={artifact.artifactId} version={artifact.artifactVersion} />}
   </figure>;
 }

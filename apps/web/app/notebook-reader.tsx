@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, memo, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import type { NotebookChange, NotebookDocument, NotebookLink, NotebookMark, NotebookPassage } from '@mentat/contract';
+import { NOTEBOOK_LIMITS, type NotebookChange, type NotebookDocument, type NotebookLink, type NotebookMark, type NotebookPassage } from '@mentat/contract';
 import { Icon } from './icons';
 import { Field, fieldHintIds } from './ui';
 import { firstVisibleOffset, passageRects, rangeFor, segmentElements, selectionSpan, type ReaderRect } from './notebook-reader-dom';
@@ -15,12 +15,12 @@ export interface NotebookReaderProps {
   marks: readonly NotebookMark[];
   links: readonly NotebookLink[];
   focus: NotebookPassage | null;
+  focusRequest: number;
   onChat: (link: NotebookLink) => void;
   onAsk: (passage: NotebookPassage, quote: string) => Promise<string>;
   onChange: (change: NotebookChange) => Promise<void>;
 }
 
-/** What the panel beside the text is doing; only one thing at a time, and it always names the passage it acts on. */
 type Panel =
   | { mode: 'closed' }
   | { mode: 'selection'; span: ReaderSpan }
@@ -34,13 +34,12 @@ type Panel =
 type OverlayKind = 'focus' | 'pending' | 'cover' | 'preview';
 interface Overlay { kind: OverlayKind; rects: readonly ReaderRect[] }
 
-const NOTE_MAX = 10000;
+const SELECTION_SETTLE_MS = 200;
 const NARROW_WIDTH = 640;
 const KIND_LABEL: Record<NotebookMark['kind'], string> = { highlight: 'Evidenziato', underline: 'Sottolineato', note: 'Nota' };
 const REMOVED: Record<NotebookMark['kind'], string> = { highlight: 'Evidenziazione rimossa.', underline: 'Sottolineatura rimossa.', note: 'Nota rimossa.' };
 const FAILED = 'Non è stato possibile completare l’operazione. Riprova.';
 
-/** Reader glyphs in the 16 px line family of icons.tsx. */
 const GLYPHS = {
   highlight: <><path d="m9.75 2.5 3.75 3.75-5.75 5.75H4v-3.75Z" /><path d="M2.5 14h6" /></>,
   underline: <path d="M4.5 2.5v4.25a3.5 3.5 0 0 0 7 0V2.5M3.5 13.75h9" />,
@@ -107,16 +106,10 @@ function BlockView({ block, plan, text, images }: { block: ReaderBlock; plan: Re
   return <div className="nr-block" data-kind={block.kind} data-start={block.start}>{content}</div>;
 }
 
-/** A block draws again only when its own decorations change: a new mark elsewhere leaves the native selection in it alone. */
 const Block = memo(BlockView, (before, after) => before.block === after.block && before.text === after.text && before.images === after.images
   && before.plan.signature === after.plan.signature);
 
-/**
- * The reader of one imported document: its exact text, with the learner's highlights, underlines and notes inline and a marker
- * beside each passage that has notes or messages. A native selection (mouse, touch, or Alt+↓ by sentence) opens the actions on the
- * passage; the text scrolls inside the reader, so the parent gives it a flex column with a bounded height.
- */
-export function NotebookReader({ document: source, marks, links, focus, onChat, onAsk, onChange }: NotebookReaderProps) {
+export function NotebookReader({ document: source, marks, links, focus, focusRequest, onChat, onAsk, onChange }: NotebookReaderProps) {
   const { text } = source;
   const id = useId().replaceAll(':', '');
   const rootRef = useRef<HTMLDivElement>(null);
@@ -154,7 +147,6 @@ export function NotebookReader({ document: source, marks, links, focus, onChat, 
   const plan = useMemo(() => readerPlan(text, blocks, ownMarks, ownLinks), [text, blocks, ownMarks, ownLinks]);
   const body = useMemo(() => blocks.map((block, index) => <Block key={block.start} block={block} plan={plan[index]!} text={text} images={images} />),
     [blocks, plan, text, images]);
-  // The identity of `focus` is the request: the same passage asked again is shown again.
   const focusSpan = useMemo(() => (focus && ownCopy && validSpan(text, focus) ? { start: focus.start, end: focus.end } : null), [focus, ownCopy, text]);
 
   const runs = () => {
@@ -180,7 +172,6 @@ export function NotebookReader({ document: source, marks, links, focus, onChat, 
     (opener?.isConnected ? opener : textRef.current)?.focus({ preventScroll: true });
   }
 
-  /** The scroll that brings a passage to the middle of the reader, or its first line to the top when it is taller than the reader. */
   function reveal(span: ReaderSpan, smooth: boolean) {
     const scroller = scrollRef.current;
     const content = contentRef.current;
@@ -207,7 +198,6 @@ export function NotebookReader({ document: source, marks, links, focus, onChat, 
 
   const hasDraft = () => busyRef.current || ((panel.mode === 'note' || panel.mode === 'editNote' || panel.mode === 'explain') && panel.draft.trim() !== '');
 
-  /** Opens the actions on the current native selection; true when the selection is a passage of this text. */
   function readSelection(): boolean {
     const root = textRef.current;
     const selection = window.getSelection();
@@ -222,12 +212,10 @@ export function NotebookReader({ document: source, marks, links, focus, onChat, 
     return true;
   }
 
-  // Timers call the latest render's reading, so a click that already opened another panel is not undone by a stale one.
   const settle = useEffectEvent(() => { readSelection(); });
   const onSelectionChange = useEffectEvent(() => {
     window.clearTimeout(settleRef.current);
-    // While the mouse drags, the passage is not chosen yet; touch handles and the keyboard settle after a short pause.
-    if (!pointerRef.current) settleRef.current = window.setTimeout(() => settle(), 200);
+    if (!pointerRef.current) settleRef.current = window.setTimeout(() => settle(), SELECTION_SETTLE_MS);
   });
   const onPointerRelease = useEffectEvent(() => {
     if (!pointerRef.current) return;
@@ -287,19 +275,16 @@ export function NotebookReader({ document: source, marks, links, focus, onChat, 
     reveal(focusSpan, true);
     setFlash((value) => value + 1);
     setAnnouncement(`Passaggio mostrato nel testo: ${quote(focusSpan)}`);
-    // Runs once per request: the identity of `focus` is the request.
-  }, [focus, focusSpan]);
+  }, [focus, focusSpan, focusRequest]);
 
   const pending = panel.mode === 'note' || panel.mode === 'editNote' || panel.mode === 'remove' || (panel.mode === 'explain' && panel.compare) ? panel.span : null;
   const cover = panel.mode === 'explain' && !panel.compare ? panel.span : null;
-  const overlayKey = [focusSpan, pending, cover, preview].map((span) => (span ? `${span.start}-${span.end}` : '')).join('|');
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (!content) return;
     const wanted: [OverlayKind, ReaderSpan | null][] = [['focus', focusSpan], ['pending', pending], ['cover', cover], ['preview', preview]];
     setOverlays(wanted.flatMap(([kind, span]) => (span ? [{ kind, rects: passageRects(runs(), content, span) }] : [])));
-    // overlayKey stands for the four spans.
-  }, [overlayKey, layout, body]);
+  }, [focusSpan, pending, cover, preview, layout, body]);
 
   const docked = narrow || coarse || panel.mode === 'explain' || panel.mode === 'done';
   useLayoutEffect(() => {
@@ -357,7 +342,6 @@ export function NotebookReader({ document: source, marks, links, focus, onChat, 
     window.getSelection()?.removeAllRanges();
     focusPanelRef.current = true;
     show({ mode: 'explain', span, draft: '', compare: false });
-    // The dock takes room at the bottom: the covered passage must stay in sight above it.
     window.requestAnimationFrame(() => { if (!inView(span)) reveal(span, true); });
   }
 
@@ -482,7 +466,6 @@ export function NotebookReader({ document: source, marks, links, focus, onChat, 
     buttons[next]?.focus();
   }
 
-  /** A press on a panel button keeps the native selection and the focus where they are; fields still take the focus. */
   function keepSelection(event: MouseEvent<HTMLDivElement>) {
     if (event.target instanceof Element && event.target.closest('button')) event.preventDefault();
   }
@@ -507,7 +490,6 @@ export function NotebookReader({ document: source, marks, links, focus, onChat, 
                 <button type="button" className="small ghost" data-testid="notebook-reader-edit-note"
                   onClick={() => {
                     focusPanelRef.current = true;
-                    // editNote only changes a note that exists: a highlight or underline without one gets a new note mark on its passage.
                     show(note ? { mode: 'editNote', span: itemSpan, markId: item.markId, draft: item.note } : { mode: 'note', span: itemSpan, draft: '' });
                   }}>
                   <Glyph name="note" />{note ? 'Modifica nota' : 'Aggiungi nota'}
@@ -524,7 +506,7 @@ export function NotebookReader({ document: source, marks, links, focus, onChat, 
           );
         })}
         {items.links.map((link) => (
-          <li key={link.entryId} className="nr-item" onMouseEnter={() => setPreview({ start: link.start, end: link.end })} onMouseLeave={() => setPreview(null)}>
+          <li key={`${link.entryId}:${link.start}:${link.end}`} className="nr-item" onMouseEnter={() => setPreview({ start: link.start, end: link.end })} onMouseLeave={() => setPreview(null)}>
             <p className="nr-item-head"><span className="nr-kind" data-kind="message">{link.author === 'tutor' ? 'Tutor' : 'Tu'}</span><span className="nr-message">{excerpt(link.message, 160)}</span></p>
             <button type="button" className="small" data-testid="notebook-reader-open-message" onClick={() => onChat(link)}>
               <Icon name="chat" />Apri nella conversazione
@@ -537,8 +519,8 @@ export function NotebookReader({ document: source, marks, links, focus, onChat, 
 
   function noteField(fieldId: string, label: string, hint: string, value: string, onValue: (value: string) => void, testId: string) {
     return (
-      <Field id={fieldId} label={label} hint={hint} count={value.length} max={NOTE_MAX}>
-        <textarea id={fieldId} value={value} maxLength={NOTE_MAX} rows={3} aria-describedby={fieldHintIds(fieldId, { hint })}
+      <Field id={fieldId} label={label} hint={hint} count={value.length} max={NOTEBOOK_LIMITS.passage}>
+        <textarea id={fieldId} value={value} maxLength={NOTEBOOK_LIMITS.passage} rows={3} aria-describedby={fieldHintIds(fieldId, { hint })}
           data-testid={testId} onChange={(event) => onValue(event.target.value)} />
       </Field>
     );

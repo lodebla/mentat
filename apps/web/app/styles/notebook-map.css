@@ -26,8 +26,9 @@
 .notebook-link[data-author="learner"] .notebook-link-message { background: var(--accent-soft); }
 .notebook-link-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; color: var(--muted); font-size: 0.86rem; font-variant-numeric: tabular-nums; }
 .notebook-link-source { color: var(--fg-strong); font-weight: 600; }
-.notebook-link-quote { margin: 0; padding: 0 0 0 0.75rem; border-inline-start: 2px solid var(--border-strong); color: var(--fg); white-space: pre-wrap; }
-.notebook-link-text, .notebook-link-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; color: var(--fg); white-space: pre-wrap; }
+.notebook-link-quote { margin: 0; padding: 0 0 0 0.75rem; border-inline-start: 2px solid var(--border-strong); color: var(--fg); }
+.notebook-link-text, .notebook-link-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; color: var(--fg); white-space: normal; }
+.notebook-link-meta:empty { display: none; }
 .notebook-link button { margin: 0; }
 
 @container notebook-map (min-width: 620px) {

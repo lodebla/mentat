@@ -26,7 +26,6 @@ function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, 
   return groups;
 }
 
-/** How many times the same words are linked at different places of one copy: «Stesso testo, 2 di 3» tells them apart. */
 function repeatedQuotes(links: readonly NotebookLink[]): Map<string, { index: number; of: number }> {
   const result = new Map<string, { index: number; of: number }>();
   for (const group of groupBy(links, (link) => `${link.sourceId}:${link.version}:${link.quote.trim()}`).values()) {

@@ -4,7 +4,7 @@ import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { mathFromMarkdown } from 'mdast-util-math';
 import { gfm } from 'micromark-extension-gfm';
 import { math } from 'micromark-extension-math';
-import { dataUrlBytes, NotebookImportError, type DocumentBuilder } from './notebook-import-document';
+import { appendCode, appendLink, dataUrlBytes, NotebookImportError, type DocumentBuilder } from './notebook-import-document';
 import { appendHtml, parseHtml } from './notebook-import-html';
 
 export function parseMarkdown(source: string): Root {
@@ -16,7 +16,6 @@ export function parseMarkdown(source: string): Root {
   }
 }
 
-/** The text of the first top-level heading, the most specific one first. */
 export function markdownTitle(root: Root): string | undefined {
   const headings = root.children.filter((node) => node.type === 'heading').sort((left, right) => left.depth - right.depth);
   const heading = headings[0];
@@ -31,11 +30,7 @@ export function markdownTitle(root: Root): string | undefined {
   return parts.join('');
 }
 
-/**
- * Appends the readable text of Markdown: syntax removed, formulas kept as `$…$` and `$$…$$`, embedded raster images
- * (`data:` URLs) as images, and any other image reference kept as its Markdown text, never loaded.
- */
-export function appendMarkdown(builder: DocumentBuilder, root: Root): void {
+export function appendMarkdown(builder: DocumentBuilder, root: Root, base?: URL): void {
   const definitions = new Map<string, Definition>();
   const pending: Nodes[] = [root];
   while (pending.length > 0) {
@@ -67,6 +62,11 @@ export function appendMarkdown(builder: DocumentBuilder, root: Root): void {
     const { node, leaving } = stack.pop()!;
     if (leaving) {
       switch (node.type) {
+        case 'link': case 'linkReference': {
+          const label = node.children.length === 1 && node.children[0]?.type === 'text' ? node.children[0].value : '';
+          appendLink(builder, node.type === 'link' ? node.url : definitions.get(node.identifier)?.url, label, base);
+          break;
+        }
         case 'paragraph': paragraphBreak(); break;
         case 'heading': case 'blockquote': case 'table': case 'footnoteDefinition': builder.break(2); break;
         case 'list': lists.pop(); builder.break(lists.length === 0 ? 2 : 1); break;
@@ -83,7 +83,7 @@ export function appendMarkdown(builder: DocumentBuilder, root: Root): void {
       case 'code':
         marked = false;
         builder.break(2);
-        builder.text(node.value);
+        appendCode(builder, node.value, node.lang);
         builder.break(2);
         break;
       case 'math':
@@ -94,7 +94,7 @@ export function appendMarkdown(builder: DocumentBuilder, root: Root): void {
         break;
       case 'html': {
         const document = parseHtml(node.value);
-        appendHtml(builder, document.children);
+        appendHtml(builder, document.children, { base });
         break;
       }
       case 'image': image(node.url, node.alt ?? ''); break;

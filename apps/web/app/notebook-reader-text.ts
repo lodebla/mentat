@@ -1,19 +1,13 @@
 import type { NotebookDocument, NotebookLink, NotebookMark } from '@mentat/contract';
 
-/**
- * The reader's model of a document, free of the DOM. Every offset is a UTF-16 code unit in the exact text of the imported copy,
- * end excluded, as the contract says; an image is one U+FFFC in that text, at the offset its record names.
- */
 export const IMAGE_PLACEHOLDER = '\uFFFC';
 
 export interface ReaderSpan { readonly start: number; readonly end: number }
 
-/** A block is drawn as one element; the blank lines between blocks are not drawn, a single line break inside a block is. */
 export type ReaderBlockKind = 'paragraph' | 'heading' | 'code' | 'formula' | 'figure';
 export interface ReaderBlock extends ReaderSpan { readonly kind: ReaderBlockKind; readonly level: number }
 
 export interface ReaderMarker { readonly at: number; readonly notes: number; readonly links: number }
-/** A run of text with one set of decorations; a marker after it opens the notes and messages whose passage ends there. */
 export interface ReaderSegment extends ReaderSpan {
   readonly image: boolean;
   readonly highlight: number;
@@ -30,7 +24,6 @@ const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 const HEADING = /^\s{0,3}(#{1,6})[ \t]+\S/;
 const FORMULA_FENCE = /^\s*\$\$\s*$/;
 const WHITESPACE = /\s/;
-/** Only an inline raster image may be shown: nothing is fetched and no SVG (which can carry script) is drawn. */
 const SAFE_IMAGE = /^data:image\/(?:png|jpeg|gif|webp|avif|bmp);base64,[A-Za-z0-9+/]+={0,2}$/;
 
 const splitsPair = (text: string, at: number) => {
@@ -41,7 +34,6 @@ const splitsPair = (text: string, at: number) => {
 };
 const clamp = (text: string, at: number) => Math.min(Math.max(0, Math.trunc(at)), text.length);
 
-/** A boundary never falls between the two halves of a character outside the Basic Multilingual Plane. */
 export function snapDown(text: string, at: number): number {
   const offset = clamp(text, at);
   return splitsPair(text, offset) ? offset - 1 : offset;
@@ -51,7 +43,6 @@ export function snapUp(text: string, at: number): number {
   return splitsPair(text, offset) ? offset + 1 : offset;
 }
 
-/** The passage a selection means: whitespace at its edges dropped, whole characters only; null when nothing is left. */
 export function trimPassage(text: string, start: number, end: number): ReaderSpan | null {
   let from = snapDown(text, Math.min(start, end));
   let to = snapUp(text, Math.max(start, end));
@@ -86,14 +77,8 @@ function fenceCloser(open: string): (line: string) => boolean {
   };
 }
 
-/** A block that ends a line keeps its trailing carriage return out, so a CRLF text draws no stray break. */
 const blockEnd = (text: string, end: number) => (end > 0 && text[end - 1] === '\r' ? end - 1 : end);
 
-/**
- * Paragraphs split at blank lines; a fenced code block (``` or ~~~) and a formula between `$$` lines stay whole across their blank
- * lines; a one-line `# title` is a heading. The Markdown signs stay in the text, so the offsets of what is drawn are the offsets of
- * the document. A block that is only an image placeholder is a figure.
- */
 export function readerBlocks(text: string): ReaderBlock[] {
   const lines = linesOf(text);
   const blocks: ReaderBlock[] = [];
@@ -125,7 +110,6 @@ export function readerBlocks(text: string): ReaderBlock[] {
   return blocks;
 }
 
-/** The images the reader may draw, by the offset of their placeholder; a record that does not point at a placeholder is ignored. */
 export function readerImages(document: Pick<NotebookDocument, 'text' | 'images'>): ReadonlyMap<number, ReaderImage> {
   const images = new Map<number, ReaderImage>();
   for (const image of document.images) {
@@ -135,7 +119,6 @@ export function readerImages(document: Pick<NotebookDocument, 'text' | 'images'>
   return images;
 }
 
-/** The first block that ends after `offset`; `blocks.length` when none does. */
 export function blockAfter(blocks: readonly ReaderSpan[], offset: number): number {
   let low = 0;
   let high = blocks.length;
@@ -146,14 +129,12 @@ export function blockAfter(blocks: readonly ReaderSpan[], offset: number): numbe
   return low;
 }
 
-/** A passage on this copy, inside its text and not empty. */
 export function validSpan<T extends ReaderSpan>(text: string, span: T): boolean {
   return Number.isInteger(span.start) && Number.isInteger(span.end) && span.start >= 0 && span.end <= text.length && span.start < span.end;
 }
 
 const hasNote = (mark: NotebookMark) => mark.kind === 'note' || mark.note.trim() !== '';
 
-/** Where the marker of a passage sits: at its end, or at the end of the last block it touches when it ends between blocks. */
 export function markerOffset(text: string, blocks: readonly ReaderBlock[], span: ReaderSpan): number | null {
   let index = blockAfter(blocks, span.start);
   let last = -1;
@@ -163,10 +144,6 @@ export function markerOffset(text: string, blocks: readonly ReaderBlock[], span:
   return Math.max(snapDown(text, Math.min(span.end, block.end)), Math.min(block.end, snapUp(text, block.start + 1)));
 }
 
-/**
- * The segments of every block: cut wherever a mark starts or ends, around every image and at every marker, so that one element
- * carries one set of decorations and its text node is exactly `text.slice(start, end)`.
- */
 export function readerPlan(text: string, blocks: readonly ReaderBlock[], marks: readonly NotebookMark[], links: readonly NotebookLink[]): ReaderBlockPlan[] {
   const blockMarks: NotebookMark[][] = blocks.map(() => []);
   const markers: Map<number, { notes: number; links: number }>[] = blocks.map(() => new Map());
@@ -221,14 +198,12 @@ function planBlock(text: string, block: ReaderBlock, marks: readonly NotebookMar
   return { segments, signature };
 }
 
-/** Marks and messages whose passage touches the span, in reading order. */
 export function passageItems(marks: readonly NotebookMark[], links: readonly NotebookLink[], span: ReaderSpan) {
   const touches = (item: ReaderSpan) => item.start < span.end && item.end > span.start;
   const order = (a: ReaderSpan, b: ReaderSpan) => a.start - b.start || a.end - b.end;
   return { marks: marks.filter(touches).sort(order), links: links.filter(touches).sort(order) };
 }
 
-/** The passage as a person reads it: each image named by its description, «[immagine: alt]», or «[immagine]» without one. */
 export function passageText(text: string, images: ReadonlyMap<number, ReaderImage>, span: ReaderSpan): string {
   let out = '';
   let from = span.start;
@@ -240,7 +215,6 @@ export function passageText(text: string, images: ReadonlyMap<number, ReaderImag
   return out + text.slice(from, span.end);
 }
 
-/** One line for labels and lists: whitespace collapsed, cut at a word with an ellipsis. */
 export function excerpt(text: string, max: number): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   if (flat.length <= max) return flat;
@@ -249,7 +223,6 @@ export function excerpt(text: string, max: number): string {
   return `${space > max * 0.6 ? cut.slice(0, space) : cut}…`;
 }
 
-/** Sentences of a block, trimmed, by the Italian rules of `Intl.Segmenter`; a line break also ends one. */
 export function sentences(text: string, block: ReaderSpan): ReaderSpan[] {
   const segmenter = new Intl.Segmenter('it', { granularity: 'sentence' });
   const found: ReaderSpan[] = [];
@@ -264,7 +237,6 @@ export function sentences(text: string, block: ReaderSpan): ReaderSpan[] {
   return found;
 }
 
-/** The sentence after `from` (direction 1) or the one ending before it (direction -1), across blocks; null at the edge of the text. */
 export function adjacentSentence(text: string, blocks: readonly ReaderBlock[], from: number, direction: 1 | -1): ReaderSpan | null {
   if (direction === 1) {
     for (let index = blockAfter(blocks, from); index < blocks.length; index += 1) {
@@ -280,14 +252,12 @@ export function adjacentSentence(text: string, blocks: readonly ReaderBlock[], f
   return null;
 }
 
-/** An HTML tag, comment, declaration or autolink could start here. */
 const HTML_START = /<(?=[A-Za-z/!?])/g;
 /** Inside TeX `<` is an operator: only a sequence that reads as a whole tag is broken, with a space TeX ignores. */
 const HTML_TAG_IN_MATH = /<(?=[/!?]|[A-Za-z][A-Za-z0-9-]*[\s/>])/g;
 const LINK_DESTINATION = /\]\(/g;
 const LINK_DEFINITION = /^(\s{0,3})\[(?=[^\]]*\]:)/;
 
-/** Plain Markdown text stays as written; only what could reach outside the note is escaped: HTML, links, images, link definitions. */
 const safeText = (text: string) => text.replace(HTML_START, '\\<').replace(LINK_DESTINATION, ']\\(');
 const safeMath = (tex: string) => tex.replace(HTML_TAG_IN_MATH, '< ');
 
@@ -299,10 +269,6 @@ function escapedAt(line: string, index: number): boolean {
 
 interface MarkdownState { fence: ((line: string) => boolean) | null; displayMath: boolean }
 
-/**
- * One line of the quotation: fenced code and code spans stay literal (they cannot carry HTML or links), `$…$` and `$$…$$` keep
- * their TeX, and the rest goes through `safeText`. A passage that starts inside a code block is treated as text: the safe side.
- */
 function safeLine(line: string, state: MarkdownState): string {
   if (state.fence) {
     if (state.fence(line)) state.fence = null;
@@ -357,11 +323,6 @@ function imageMarkdown(image: ReaderImage | undefined): string {
   return `\\[immagine${alt ? `: ${safeText(alt).replace(/[[\]]/g, '\\$&')}` : ''}\\]`;
 }
 
-/**
- * The passage as a Markdown quotation for «Appunti». The text stays as written, Markdown and TeX included, so a copied formula
- * reads the same in the notes; only HTML, links and images that would fetch from outside are escaped. Each image becomes its own
- * inline data URL (or its name when it cannot be shown), and the title of the source follows the quotation.
- */
 export function quoteMarkdown(document: Pick<NotebookDocument, 'text'> & { title?: string }, images: ReadonlyMap<number, ReaderImage>, span: ReaderSpan): string {
   const state: MarkdownState = { fence: null, displayMath: false };
   const fragment = document.text.slice(span.start, span.end);

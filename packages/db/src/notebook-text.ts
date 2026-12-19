@@ -13,27 +13,29 @@ export function personalPage(markdown: string): Pick<NotebookDocument, 'text' | 
   return { text, images };
 }
 
-/** Each passage fits the Tutor's read budget. A shared margin keeps sentences crossing a cut searchable. */
+export const READ_PASSAGE_CHARS = 1_100;
+const MIN_CHUNK_CHARS = 650;
+const CHUNK_OVERLAP_CHARS = 120;
+
 export function notebookChunks(text: string, title: string) {
   const chunks: { start: number; end: number; body: string; words: string }[] = [];
   const heading = indexTerms(title).join(' ');
   for (let start = 0; start < text.length;) {
-    let end = Math.min(start + 1100, text.length);
+    let end = Math.min(start + READ_PASSAGE_CHARS, text.length);
     if (end < text.length) {
       const paragraph = text.lastIndexOf('\n', end - 1);
-      if (paragraph > start + 650) end = paragraph + 1;
+      if (paragraph > start + MIN_CHUNK_CHARS) end = paragraph + 1;
       if (/[\uDC00-\uDFFF]/.test(text[end]!)) end--;
     }
     const body = text.slice(start, end);
     if (body.trim()) chunks.push({ start, end, body, words: `${heading} ${indexTerms(body).join(' ')}` });
     if (end === text.length) break;
-    start = end - 120;
+    start = end - CHUNK_OVERLAP_CHARS;
     if (/[\uDC00-\uDFFF]/.test(text[start]!)) start--;
   }
   return chunks;
 }
 
-/** Move only verifiable anchors: edits before or after a passage, or a uniquely identifiable moved quotation. */
 export function relocatedAnchors<T extends { id: string; start: number; quote: string }>(before: string, after: string, anchors: T[]) {
   if (!anchors.length) return [];
   const shortest = Math.min(before.length, after.length);

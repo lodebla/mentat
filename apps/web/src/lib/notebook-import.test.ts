@@ -13,7 +13,6 @@ const file = (name: string, content: string | Uint8Array): NotebookImport =>
 
 type ZipEntry = { name: string; content: string | Uint8Array; store?: boolean; declaredSize?: number };
 
-/** A ZIP archive as office suites write it: local headers, central directory, end record. */
 function zip(entries: readonly ZipEntry[]): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
@@ -64,7 +63,7 @@ const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const rels = (items: readonly [string, string, string][]) =>
   `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${
-    items.map(([id, type, target]) => `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"/>`).join('')}</Relationships>`;
+    items.map(([id, type, target]) => `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"${type === 'hyperlink' ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`;
 const drawing = (id: string, alt: string) => `<w:p><w:r><w:drawing><wp:inline><wp:docPr id="1" name="x" descr="${alt}"/><a:graphic><a:graphicData>`
   + `<pic:pic><pic:blipFill><a:blip r:embed="${id}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
 
@@ -92,6 +91,12 @@ describe('importNotebookDocument: pasted text', () => {
 });
 
 describe('importNotebookDocument: uploaded files', () => {
+  it('keeps fenced comments as code and references as plain URLs, without duplicating autolinks', async () => {
+    const markdown = '````python\n# Carica\n\nprint("```")\n````\n\nVedi [prova][1] e <https://example.org/>.\n\n[1]: https://example.org/prova';
+    const doc = await importNotebookDocument(file('prova.md', markdown));
+    expect(doc.text).toBe('````python\n# Carica\n\nprint("```")\n````\n\nVedi prova (https://example.org/prova) e https://example.org/.');
+  });
+
   it('reads Markdown as text, keeping formulas, embedding data images and leaving remote images as text', async () => {
     const markdown = [
       '# Appunti', '', 'Testo *enfatico* con formula $E = mc^2$.', '', '$$', '\\int_0^1 x\\,dx', '$$', '',
@@ -119,6 +124,19 @@ describe('importNotebookDocument: uploaded files', () => {
     expect(document.format).toBe('html');
     expect(document.text).toBe('Titolo\n\nTesto con grassetto.\n\n• uno\n• due\n\nFormula $x^2$\n\n\uFFFC[Immagine: Remota]');
     expect(document.images).toMatchObject([{ offset: document.text.indexOf('\uFFFC'), alt: 'Punto' }]);
+  });
+
+  it('recovers the accessible formula in a MediaWiki fallback, not arbitrary hidden content', async () => {
+    const html = '<p>Energia <span class="mwe-math-element"><span style="display: none;"><math><semantics><annotation encoding="application/x-tex">E=mc^2</annotation></semantics></math></span>'
+      + '<img alt="E=mc^2" aria-hidden="true"></span><span style="display: none;">invisibile</span></p>';
+    expect((await importNotebookDocument(file('energia.html', html))).text).toBe('Energia $E=mc^2$');
+  });
+
+  it('preserves Word fractions, roots, exponents, subscripts and the address of a citation', async () => {
+    const math = '<m:oMath><m:f><m:num><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:num>'
+      + '<m:den><m:rad><m:deg/><m:e><m:sSub><m:e><m:r><m:t>y</m:t></m:r></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub></m:sSub></m:e></m:rad></m:den></m:f></m:oMath>';
+    const bytes = docx(`<w:p>${math}</w:p><w:p><w:hyperlink r:id="cite"><w:r><w:t>Prova</w:t></w:r></w:hyperlink></w:p>`, [], [], [['cite', 'hyperlink', 'https://example.org/prova']]);
+    expect((await importNotebookDocument(file('formule.docx', bytes))).text).toBe('$\\frac{x^{2}}{\\sqrt{y_{i}}}$\n\nProva (https://example.org/prova)');
   });
 
   it('reads DOCX paragraphs, lists, tables, images and footnotes', async () => {
@@ -233,7 +251,7 @@ describe('importNotebookDocument: uploaded files', () => {
       ],
     };
     const document = await importNotebookDocument(file('analisi.ipynb', JSON.stringify(notebook)));
-    expect(document).toMatchObject({ format: 'ipynb', text: 'Titolo\n\n$x$\n\nprint(1)\n\n1\n\n\uFFFC', images: [{ alt: 'Risultato della cella' }] });
+    expect(document).toMatchObject({ format: 'ipynb', text: 'Titolo\n\n$x$\n\n```\nprint(1)\n```\n\n1\n\n\uFFFC', images: [{ alt: 'Risultato della cella' }] });
   });
 
   it('tells the reader when the text is cut at two million characters', async () => {

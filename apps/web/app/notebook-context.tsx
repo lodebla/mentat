@@ -68,6 +68,10 @@ export function ProjectNotebook({ snapshot, client, revision, children }: {
   return <NotebookContext.Provider value={value}>{children}</NotebookContext.Provider>;
 }
 
+export function citationPath(link: NotebookLink) {
+  return `${link.sourceId}/${link.version}/${link.start}/${link.end}/${link.entryId}`;
+}
+
 export function NotebookCitations({ entryId }: { entryId: string }) {
   const notes = useContext(NotebookContext);
   const links = notes?.byEntry.get(entryId);
@@ -75,7 +79,7 @@ export function NotebookCitations({ entryId }: { entryId: string }) {
   const label = links[0]!.author === 'tutor' ? 'Consultato' : 'Dal brano';
   const citations = links.map((link, index) => {
     const title = notes.titles.get(link.sourceId);
-    const path = `${link.sourceId}/${link.version}/${link.start}/${link.end}`;
+    const path = citationPath(link);
     return <a key={path} className="notebook-citation" href={`${workspaceHash(notes.projectId, 'notebook')}/${path}`}
       data-testid={`notebook-citation-${entryId}-${index}`} title={link.quote}>
       <Icon name="link" /><span>{title}{link.markId && ' · nota'}{links.length > 1 && ` · ${link.quote.slice(0, 60)}${link.quote.length > 60 ? '…' : ''}`}</span>
@@ -106,7 +110,6 @@ function AppuntiAction({ read, testId, children }: { read: (button: HTMLButtonEl
     }}><Icon name="book" />{children}</button>{error && <span role="alert">{error}</span>}</>;
 }
 
-/** A single selection listener per conversation, including its older pages. */
 export function SaveTutorSelection() {
   const anchor = useRef<HTMLSpanElement>(null);
   const [clip, setClip] = useState<{ text: string; left: number; top: number }>();
@@ -134,7 +137,7 @@ export function SaveTutorSelection() {
 }
 
 async function captureDrawing(button: HTMLButtonElement): Promise<string> {
-  const svg = button.closest('figure')!.querySelector('svg')!;
+  const svg = button.closest('figure')!.querySelector<SVGSVGElement>('[role="img"] svg')!;
   const bounds = svg.getBoundingClientRect();
   const scale = Math.min(2, 2048 / Math.max(bounds.width, bounds.height));
   const canvas = document.createElement('canvas');
