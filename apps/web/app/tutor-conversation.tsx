@@ -141,6 +141,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const [loadingOlder, setLoadingOlder] = useState(false);
   // The open question the next message answers, cited above the composer.
   const [replyTo, setReplyTo] = useState<{ entryId: string; text: string } | null>(null);
+  // DOCK: «Chiedi un esercizio» pressed while a question waits for the learner: the dock asks first, and the request leaves only once confirmed.
+  const [confirmingExercise, setConfirmingExercise] = useState(false);
+  const confirmFirst = useRef<HTMLButtonElement>(null);
+  const askExerciseButton = useRef<HTMLButtonElement>(null);
   const composer = useComposer(text);
   const scroller = useRef<HTMLDivElement>(null);
   // Whether the learner is at the end of the log: only then does new content scroll it.
@@ -187,6 +191,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const [workedOn, setWorkedOn] = useState<string>();
   if (exercise && exerciseBlocking && workedOn !== exercise.exerciseId) setWorkedOn(exercise.exerciseId);
   const latestTutorEntry = conversation.findLast((entry) => entry.author === 'tutor' && !entry.interrupted);
+  // The question waiting for the learner: the one the Tutor's last turn asks, else the latest one the conversation went past («domanda aperta»).
+  const waitingQuestion = latest?.author === 'tutor' && latest.action === 'ask' && !latest.interrupted ? latest : everyEntry.findLast((entry) => entry.open);
+  if (confirmingExercise && (!waitingQuestion || exerciseBlocking)) setConfirmingExercise(false);
+  useEffect(() => { if (confirmingExercise) confirmFirst.current?.focus(); }, [confirmingExercise]);
   useEffect(() => {
     if (waitingAfter !== null && (snapshot.conversation?.status === 'failed'
       || (snapshot.asOfSeq > waitingAfter && snapshot.conversation?.nextStep)
@@ -207,7 +215,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       })
       .finally(() => setPending(false));
   }, [client, exerciseBlocking, holdStart, sectionStart, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId, startKey]);
-  useEffect(() => { setWaitingAfter(null); setMessage(''); setUnsent([]); setReplyTo(null); }, [sessionId]);
+  useEffect(() => { setWaitingAfter(null); setMessage(''); setUnsent([]); setReplyTo(null); setConfirmingExercise(false); }, [sessionId]);
   // Each snapshot replaces the latest page: what it pushed out is kept, as long as the pages touch (otherwise the log would have a hole).
   useEffect(() => {
     if (!sessionId || shown?.sessionId !== sessionId || !shown.entries.length) return;
@@ -314,6 +322,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     const value = EXERCISE_REQUEST_MESSAGE;
     await deliver({ commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value }, value, false, false);
   }
+  /** DOCK: «Rispondi prima» leaves the exercise for later and turns to the question, cited above the composer when it is an open one. */
+  function answerFirst() {
+    setConfirmingExercise(false);
+    if (waitingQuestion?.open) setReplyTo({ entryId: waitingQuestion.entryId, text: waitingQuestion.text });
+    composer.current?.focus();
+  }
   async function resend(entry: UnsentMessage) {
     if (exerciseBlocking) return;
     setPending(true);
@@ -327,6 +341,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
    */
   async function deliver(command: SendTutorMessageRequest, value: string, withFiles: boolean, fromComposer: boolean) {
     setUnsent((list) => list.filter((entry) => entry.command.commandId !== command.commandId));
+    setConfirmingExercise(false);
     if (fromComposer) setText((current) => current === value ? '' : current);
     try {
       await client.sendTutorMessage(snapshot.projectId, command);
@@ -556,6 +571,19 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         {message && <p role="alert" className="tutor-composer-alert">{message} <a href="/account" data-testid="tutor-error-account">Controlla modelli e provider</a></p>}
         {!exerciseBlocking && <form className="tutor-composer" onSubmit={submit}><fieldset className="tutor-composer-fields" disabled={away !== null}>
           {replyTo && <p className="tutor-reply-to" aria-label="Domanda a cui rispondi"><Icon name="chat" /><span className="tutor-reply-text">Rispondi a: «{replyTo.text}»</span> <button type="button" className="ghost small" data-testid="tutor-reply-cancel" onClick={() => setReplyTo(null)}>Annulla</button></p>}
+          {confirmingExercise && <div role="alertdialog" id={`${composerId}-exercise-confirm`} className="tutor-exercise-confirm" data-testid="tutor-exercise-confirm" aria-labelledby={`${composerId}-exercise-confirm-text`}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return;
+              event.preventDefault();
+              setConfirmingExercise(false);
+              askExerciseButton.current?.focus();
+            }}>
+            <p id={`${composerId}-exercise-confirm-text`}>Il Tutor ti ha fatto una domanda a cui non hai ancora risposto. Vuoi comunque un esercizio?</p>
+            <div className="tutor-exercise-confirm-actions">
+              <button ref={confirmFirst} type="button" className="primary" data-testid="tutor-exercise-answer-first" onClick={answerFirst}>Rispondi prima</button>
+              <button type="button" data-testid="tutor-exercise-confirm-send" disabled={pending} onClick={() => void askExercise()}>Chiedi l’esercizio</button>
+            </div>
+          </div>}
           <label htmlFor={composerId} className="visually-hidden">Messaggio al Tutor</label>
           <div className="tutor-composer-box">
             {files.length > 0 && <ul className="tutor-files" aria-label="File da inviare">{files.map((file, index) => <li key={`${index}:${file.name}`}><Icon name="link" />{file.name}</li>)}</ul>}
@@ -568,7 +596,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
               </div>
               {/* TAUGHT: asking for an exercise is an ordinary message of the learner; the Tutor answers it (explaining first a target not covered yet). */}
               {/* While the Tutor comments an outcome the next exercise waits for it (TAUGHT): the button says so instead of asking. */}
-              <button type="button" className="tutor-exercise-button" data-testid="tutor-ask-exercise" title={shown?.commentingExercise ? 'Il Tutor sta commentando la tua risposta.' : 'Chiedi un esercizio'} disabled={pending || shown?.commentingExercise === true} onClick={() => void askExercise()}><Icon name="target" /><span className="visually-hidden">{shown?.commentingExercise ? 'Chiedi un esercizio: il Tutor sta commentando la tua risposta' : 'Chiedi un esercizio'}</span></button>
+              <button ref={askExerciseButton} type="button" className="tutor-exercise-button" data-testid="tutor-ask-exercise" title={shown?.commentingExercise ? 'Il Tutor sta commentando la tua risposta.' : 'Chiedi un esercizio'} disabled={pending || shown?.commentingExercise === true}
+                aria-expanded={waitingQuestion ? confirmingExercise : undefined} aria-controls={confirmingExercise ? `${composerId}-exercise-confirm` : undefined}
+                onClick={() => { if (waitingQuestion) setConfirmingExercise(true); else void askExercise(); }}><Icon name="target" /><span className="visually-hidden">{shown?.commentingExercise ? 'Chiedi un esercizio: il Tutor sta commentando la tua risposta' : 'Chiedi un esercizio'}</span></button>
               <div className="tutor-composer-actions">
                 {responding && !away && <button type="button" className="ghost" data-testid="tutor-stop" aria-keyshortcuts="Alt+." disabled={stopping} aria-busy={stopping} onClick={() => void stopTurn()}><Icon name="x" />Ferma</button>}
                 <button type="submit" className="tutor-send" data-testid="tutor-send" disabled={!text.trim()} aria-busy={pending && text === ''}><Icon name="arrowRight" />Invia</button>

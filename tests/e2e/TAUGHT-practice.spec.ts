@@ -173,6 +173,8 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     await expect(page.getByLabel('Domanda a cui rispondi')).toBeVisible();
     const sent = page.waitForRequest((request) => request.method() === 'POST' && request.url().includes('/commands/send_tutor_message'));
     await page.getByTestId('tutor-ask-exercise').click();
+    // The opening question is still open: the button asks first (DOCK), and the request leaves once confirmed.
+    await page.getByTestId('tutor-exercise-confirm-send').click();
     const command = (await sent).postDataJSON() as Record<string, unknown>;
     expect(command.text).toBe('Vorrei fare un esercizio.');
     expect(command).not.toHaveProperty('attachments');
