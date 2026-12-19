@@ -5,6 +5,7 @@ import { applyModelVerificationPayloadPolicy } from './provider-policy';
 import { REVIEWER_VERDICT_TOOL } from './reviewer-tool';
 import { SOLVER_FEEDBACK_TOOL } from './solver-tool';
 import { dropStrictNulls, toStrictToolSchema } from './strict-schema';
+import { NOTEBOOK_TUTOR_TOOL } from './tutor-agent';
 import { CORE_TUTOR_TOOLS, HISTORY_TUTOR_TOOLS, REPOSITORY_TUTOR_TOOLS } from './tutor-tools';
 
 type Json = Record<string, unknown>;
@@ -100,7 +101,7 @@ describe('strict tool schemas', () => {
   });
 
   it('sends every tool of the Tutor, the Reviewer and the solver inside the strict subset', () => {
-    const tools = [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS, REVIEWER_VERDICT_TOOL, SOLVER_FEEDBACK_TOOL];
+    const tools = [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, REVIEWER_VERDICT_TOOL, SOLVER_FEEDBACK_TOOL];
     const violations = tools.flatMap((tool) => strictViolations(toStrictToolSchema(tool.parameters)).map((violation) => `${tool.name}: ${violation}`));
     expect(violations).toEqual([]);
   });

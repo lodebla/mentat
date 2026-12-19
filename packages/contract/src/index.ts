@@ -5,6 +5,9 @@ import { CostTotalsSchema } from './project-costs';
 import { ExplainAgainOfferSchema, MemoryPolicyMigratedDataSchema, ReviewPlanVersionedDataSchema, ReviewReentryDistributedDataSchema, ReviewReentryRecordedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
 import { NextStepSchema, ProjectSessionFocusSchema, SessionClosureSchema } from './session-focus';
 import { StudyActivityRecordedDataSchema } from './study-activity';
+import { NotebookChangeSchema, NotebookPassageSchema } from './notebook';
+
+export * from './notebook';
 
 const CapabilitySchema = Type.Union([
   Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),
@@ -22,6 +25,14 @@ export const UuidSchema = Type.String({ format: 'uuid' });
 export const ObjectReferencesSchema = Type.Record(Type.String({ minLength: 1 }), UuidSchema, { minProperties: 1 });
 export const UuidV7Schema = Type.String({ format: 'uuid', pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', minLength: 36, maxLength: 36 });
 export const IsoDateTimeSchema = Type.String({ format: 'date-time' });
+export const UpdateNotebookRequestSchema = Type.Object({
+  commandId: UuidV7Schema, change: NotebookChangeSchema,
+}, { additionalProperties: false });
+export type UpdateNotebookRequest = Static<typeof UpdateNotebookRequestSchema>;
+
+export function notebookQuestion(quote: string): string {
+  return `Spiegami questo passaggio:\n\n${quote}`;
+}
 
 
 export const EmailSchema = Type.String({ format: 'email', maxLength: 254 });
@@ -1539,6 +1550,7 @@ export const SendTutorMessageRequestSchema = Type.Object({
   expectedActivationVersion: Type.Integer({ minimum: 1 }),
   text: Type.String({ minLength: 1, maxLength: 10000, pattern: '\\S' }),
   attachments: Type.Optional(Type.Array(AttachmentUploadSchema)),
+  passage: Type.Optional(NotebookPassageSchema),
   /** The offer chosen with «Spiegami di nuovo questo»: the Tutor answers this message with an explanation only. */
   explainAgain: Type.Optional(ExplainAgainOfferSchema),
   /** The open question this message answers («Rispondi»): an `ask` of this session that nobody answered and the conversation went past. */
@@ -1824,6 +1836,7 @@ export const SendPreparationMessageRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   expectedActivationVersion: Type.Integer({ minimum: 0 }),
   text: Type.String({ minLength: 1, maxLength: 10000, pattern: '\\S' }),
+  passage: Type.Optional(NotebookPassageSchema),
 }, { additionalProperties: false });
 export type SendPreparationMessageRequest = Static<typeof SendPreparationMessageRequestSchema>;
 
@@ -1986,6 +1999,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('attachment_archived', AttachmentArchivedSchema),
   confirmedProjectEventSchema('attachment_restored', AttachmentRestoredSchema),
   confirmedProjectEventSchema('attachment_deleted', AttachmentDeletedSchema),
+  confirmedProjectEventSchema('notebook_changed', Type.Object({ sourceId: UuidSchema }, { additionalProperties: false })),
   confirmedProjectEventSchema('exercise_item_retired', ExerciseItemRetiredSchema),
   confirmedProjectEventSchema('exercise_target_review_required', TargetReviewSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),

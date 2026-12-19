@@ -453,6 +453,10 @@ describe('F22 acceptance: esportazione personale completa, solo del proprietario
 
     // Ada's project: conversation with an attachment, an evaluated open answer, her tester annotation and her contestation.
     const projectId = await approvedProject(ada, 'Join di Ada');
+    const { refs: notes } = await ada.client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'append', markdown: '# Le join di Ada' } });
+    await expect(bruno.client.getNotebook(projectId)).rejects.toMatchObject({ status: 404 });
+    await expect(bruno.client.getNotebookDocument(projectId, notes.sourceId!)).rejects.toMatchObject({ status: 404 });
+    await expect(bruno.client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'append', markdown: 'Non mio' } })).rejects.toMatchObject({ status: 404 });
     const sessionId = await talk(ada, projectId, MESSAGE_A, [{ name: 'appunti.md', contentBase64: Buffer.from(NOTE_TEXT).toString('base64') }]);
     const attachment = (await ada.client.getProject(projectId)).attachments![0]!;
     const answered = await answerOpen(ada, projectId, ANSWER_A);
@@ -549,6 +553,8 @@ describe('F22 acceptance: esportazione personale completa, solo del proprietario
     }
     expect(readme).not.toMatch(/(puoi|potrai|si può|è possibile|consente di|permette di) (re)?importar/i);
     const fileOf = (id: string) => text(entries, manifest.categories.find((category) => category.id === id)!.file);
+    expect(fileOf('notebook')).toContain(notes.sourceId);
+    expect(text(entries, `notebook/${projectId}/Appunti.md`)).toBe('# Le join di Ada');
 
     // Every personal datum, in its category.
     const sessions = [...entries.keys()].filter((name) => name.startsWith('sessions/') && name.endsWith('.md'));

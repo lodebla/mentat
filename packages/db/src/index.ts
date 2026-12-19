@@ -65,6 +65,7 @@ export * from './memory-policies';
 export { renewCodeLinkedRevisions } from './repository-update';
 export * from './tutor-conversation';
 export * from './attachments';
+export { readNotebook, readNotebookDocument, updateNotebook, hasNotebook, searchNotebook } from './notebook';
 export * from './static-artifacts';
 export * from './tutor-artifact-reuse';
 export * from './artifact-data';

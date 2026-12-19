@@ -168,6 +168,43 @@ describe('T03: read budget, technical timings, isolation', () => {
     expect(environment.logs).not.toContain('Che cosa proveresti per primo?');
   }, 120_000);
 
+  it('lega solo il passaggio inviato e le letture effettive del Tutor ai rispettivi messaggi, nello stesso progetto', async () => {
+    const projectId = await createReadyProject('Forze');
+    const otherId = await createReadyProject('Biologia');
+    const text = 'Moto circolare e forza centripeta.';
+    const { refs } = await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'import', input: { kind: 'text', title: 'Prima lezione', text } } });
+    const doc = await client.getNotebookDocument(projectId, refs.sourceId!);
+    const passage = { sourceId: doc.sourceId, version: doc.version, start: 17, end: 33 };
+    const quote = text.slice(passage.start, passage.end);
+    const { refs: notes } = await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'append', markdown: 'Centripeta: ricordare la direzione radiale.' } });
+    await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'mark', kind: 'note', passage, note: 'Centripeta: esempio della fionda.' } });
+    await client.updateNotebook(otherId, { commandId: newCommandId(), change: { action: 'append', markdown: 'Centripeta: privato-altro-progetto' } });
+    const sessionId = await activate(projectId);
+    const question = { sessionId, expectedActivationVersion: 1, passage, text: `Spiegami questo passaggio:\n\n${quote}` };
+    await expect(client.sendTutorMessage(projectId, { commandId: newCommandId(), ...question, text: 'Una frase non selezionata' })).rejects.toMatchObject({ status: 400 });
+    const offset = requests.length;
+    scripts.push([{ name: 'search_notebook', args: { query: 'centripeta' } }], [ask]);
+    const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), ...question });
+    await waitForEvent(projectId, receipt.seq, 'conversation_updated');
+    const sent = requests.slice(offset).join('\\n');
+    expect(sent).toContain('direzione radiale');
+    expect(sent).toContain('esempio della fionda');
+    expect(sent).not.toContain('privato-altro-progetto');
+    const entries = (await client.getProject(projectId)).conversation!.entries;
+    const learner = entries.find((entry) => entry.author === 'learner')!;
+    const tutor = entries.find((entry) => entry.author === 'tutor')!;
+    const { links } = await client.getNotebook(projectId);
+    expect(links.filter((link) => link.author === 'learner')).toMatchObject([{ ...passage, quote, sessionId, entryId: learner.entryId }]);
+    expect(links).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceId: doc.sourceId, sessionId, entryId: tutor.entryId, author: 'tutor', markId: expect.any(String) }),
+      expect.objectContaining({ sourceId: notes.sourceId, sessionId, entryId: tutor.entryId, author: 'tutor' }),
+    ]));
+    await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'remove', sourceId: doc.sourceId, version: doc.version } });
+    expect((await client.getNotebook(projectId)).links.map((link) => link.sourceId)).toEqual([notes.sourceId]);
+    await environment.runCli(['erase', '--session', sessionId]);
+    expect(await client.getNotebook(projectId)).toMatchObject({ links: [], sources: [{ sourceId: notes.sourceId }] });
+  }, 120_000);
+
   it('rejected turns leave no effects and another account cannot see or drive the conversation', async () => {
     const projectId = await createReadyProject('Rejections and isolation');
     const sessionId = await activate(projectId);

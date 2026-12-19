@@ -1,6 +1,12 @@
 import { Value } from '@sinclair/typebox/value';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import {
+  NotebookSchema,
+  NotebookDocumentSchema,
+  UpdateNotebookRequestSchema,
+  type Notebook,
+  type NotebookDocument,
+  type UpdateNotebookRequest,
   InstanceCapabilitiesSchema,
   AccountDeletionCancelledSchema,
   AccountDeletionReceiptSchema,
@@ -926,6 +932,18 @@ export class MentatClient {
       { method: 'POST', body: JSON.stringify(input) },
       CompletedReceiptSchema,
     );
+  }
+  async getNotebook(projectId: string): Promise<Notebook> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/notebook`, { method: 'GET' }, NotebookSchema);
+  }
+  async getNotebookDocument(projectId: string, sourceId: string): Promise<NotebookDocument> {
+    const query = new URLSearchParams({ sourceId });
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/notebook?${query}`, { method: 'GET' }, NotebookDocumentSchema);
+  }
+  async updateNotebook(projectId: string, input: UpdateNotebookRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(UpdateNotebookRequestSchema, input)) throw new TypeError('Controlla il formato e la dimensione del contenuto.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/update_notebook`,
+      { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
   }
   async sendTutorMessage(projectId: string, input: SendTutorMessageRequest): Promise<CompletedReceipt> {
     if (!Value.Check(SendTutorMessageRequestSchema, input)) throw new TypeError('Invalid tutor message command.');

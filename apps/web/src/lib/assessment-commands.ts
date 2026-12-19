@@ -29,7 +29,7 @@ export async function handleAssessmentCommand<S extends TSchema>(
   context: { params: Promise<{ projectId: string }> },
   schema: S,
   execute: (command: AssessmentCommandContext<S>) => Promise<CommandOutcome>,
-  options: { readonly clock: 'learner' | 'instance' } = { clock: 'instance' },
+  options: { readonly clock: 'learner' | 'instance'; readonly maxBytes?: number } = { clock: 'instance' },
 ): Promise<Response> {
   const runtime = await getRuntime();
   const session = await authenticatedSession(runtime, request);
@@ -37,7 +37,7 @@ export async function handleAssessmentCommand<S extends TSchema>(
 
   const { projectId } = await context.params;
   if (!uuidPattern.test(projectId)) return errorResponse('not_found', 'Project not found.', 404);
-  const body: unknown = await readJson(request);
+  const body: unknown = await readJson(request, options.maxBytes);
   if (!Value.Check(schema, body)) return errorResponse('invalid_request', 'The command body does not match the public contract.', 400);
 
   let outcome: CommandOutcome;

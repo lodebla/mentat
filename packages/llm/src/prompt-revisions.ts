@@ -24,7 +24,8 @@ import { reviewerPromptVersion } from './reviewer-tool';
  * Outside the hashes, so without a revision of their own, is the logic of the database readers and tools that decides which data the
  * Tutor's context carries and what of it is withheld: the queries and selection of `readConversation` (entries, artifacts and their
  * notes, blocks, resumptions), `buildExerciseView`, `readSessionReviewView`, `readTutorArtifactOutcomes`, `activeAttachments`, of
- * `createRepositoryReader` and of `listSessions`, `searchHistory`, `readHistory` and `readPretest`, and the reads of the goal, the roadmap,
+ * `createRepositoryReader` and of `listSessions`, `searchHistory`, `readHistory`, `readPretest` and `searchNotebook` (what the notebook
+ * search finds and gives back), and the reads of the goal, the roadmap,
  * the preparation facts, the learning projections, the evidence rows and the summaries in `apps/web/src/lib/tutor-conversation.ts`; the selection of the prerequisites to
  * revisit, `reviewConversationScope` (`packages/engine/src/review-conversation.ts`); the redaction of archived and deleted attachments,
  * `inactiveSourcePlaceholders` and `withoutInactiveSourceContent` (`packages/db/src/attachment-archive.ts`), applied to the conversation
@@ -37,7 +38,7 @@ import { reviewerPromptVersion } from './reviewer-tool';
  * under `TUTOR_RULES_REVISION`.
  */
 export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer'>, string>> = {
-  tutor: 'tutor-prompt-v15',
+  tutor: 'tutor-prompt-v16',
   solver: 'solver-prompt-v2',
   exercise_generator: 'exercise-generator-prompt-v10',
   roadmap_generator: 'roadmap-generator-prompt-v4',

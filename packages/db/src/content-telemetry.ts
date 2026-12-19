@@ -36,10 +36,11 @@ export interface AuthorizedAccount {
 /** Sources per kind and run: a backlog is drained over the following runs. */
 const PREPARATION_BATCH = 200;
 
-/** A project whose sources may be copied: never archived, never with a private repository. Alias `p`. */
+/** Private material can persist in later answers, including after a source was removed. Alias `p`. */
 const ADMISSIBLE_PROJECT = `
   NOT EXISTS (SELECT 1 FROM repository_imports pi WHERE pi.project_id = p.id AND (pi.is_private OR pi.private))
   AND NOT EXISTS (SELECT 1 FROM repository_sources ps WHERE ps.project_id = p.id AND (ps.is_private OR ps.private))
+  AND NOT EXISTS (SELECT 1 FROM project_events ne WHERE ne.project_id = p.id AND ne.event_type = 'notebook_changed')
   AND COALESCE((SELECT l.transition FROM object_lifecycle_events l
                 WHERE l.project_id = p.id AND l.object_type = 'project' AND l.object_id = p.id::text
                 ORDER BY l.transition_order DESC LIMIT 1), 'restored') <> 'archived'`;

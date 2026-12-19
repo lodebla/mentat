@@ -1,5 +1,6 @@
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { describe, expect, it } from 'vitest';
+import { NOTEBOOK_TUTOR_TOOL } from './tutor-agent';
 import { CORE_TUTOR_TOOLS, HISTORY_TUTOR_TOOLS, REPOSITORY_TUTOR_TOOLS } from './tutor-tools';
 import { TRACE_FIELDS, tutorTraceSteps } from './tutor-trace';
 
@@ -22,7 +23,7 @@ const message = (content: AssistantMessage['content'], stopReason: AssistantMess
 describe('I21: the turn trace is structural', () => {
   it('classifies every string field of every Tutor tool schema', () => {
     const fields = new Set<string>();
-    for (const tool of [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS]) stringFields(tool.parameters, null, fields);
+    for (const tool of [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL]) stringFields(tool.parameters, null, fields);
     expect([...fields].filter((field) => !(field in TRACE_FIELDS))).toEqual([]);
   });
 

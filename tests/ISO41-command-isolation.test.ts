@@ -197,6 +197,7 @@ describe('ISO41: isolamento dei comandi di progetto', () => {
       approve_roadmap: { expectedVersion: roadmapVersion },
       archive: {},
       archive_attachment: { attachmentId: absent() },
+      update_notebook: { change: { action: 'append', markdown: 'Soltanto nel mio progetto' } },
       ask_exercise_clarification: { exerciseId, question: 'Che cosa si intende per corrispondenza?', draft: '' },
       cancel_repository_import: {},
       choose_pretest: { choice: 'skip' },

@@ -73,14 +73,14 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
     }
   });
 
-  it('offers the tools of the web turn, which answer as on a project with no history or reusable artifact and the scenario’s pretest', async () => {
+  it('offers the tools of the web turn, which answer as on a project with no history or reusable artifact and the scenario’s pretest and notebook', async () => {
     const pedagogical = ['ask', 'explain', 'artifact', 'exercise', 'next', 'open_node'];
     const reads = ['read_node', 'list_artifacts', 'list_sessions', 'search_history', 'read_history', 'read_pretest'];
     for (const scenario of TUTOR_SCENARIOS) {
       const recorded: string[] = [];
       const { offered, internalTools, readNode } = tutorScenarioTools(scenario, (name) => recorded.push(name));
       expect(offered.map(({ name }) => name).sort(), scenario.id)
-        .toEqual([...pedagogical, ...reads, ...scenario.repository ? ['list_files', 'read_file', 'search_code'] : []].sort());
+        .toEqual([...pedagogical, ...reads, ...scenario.repository ? ['list_files', 'read_file', 'search_code'] : [], ...scenario.notebook ? ['search_notebook'] : []].sort());
       // The node in study as its context gives it: with the passed probe when the pretest verified it.
       expect(await readNode(concept.id), scenario.id).toEqual((scenario.context as { node: unknown }).node);
       expect(await readNode('aggregazioni')).toEqual(TUTOR_SCENARIO_NODES.find(({ concept: item }) => item.id === 'aggregazioni'));
@@ -93,6 +93,8 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
       expect(pretest.questions.map(({ exerciseId, conceptId, outcome }) => ({ exerciseId, conceptId, outcome })), scenario.id).toEqual(scenario.pretestVerified
         ? [{ exerciseId: question.exerciseId, conceptId: 'joins', outcome: 'pass' }] : []);
       expect(recorded).toEqual(['read_node', 'read_node', 'read_node', 'list_artifacts', 'list_sessions', 'search_history', 'read_history', 'read_pretest']);
+      // A scenario with a notebook gives its passages, as the web turn gives those its search finds.
+      if (scenario.notebook) expect(await internalTools.search_notebook!({ query: 'join esterne' }), scenario.id).toEqual(scenario.notebook);
     }
     // D13: the map of every scenario gives «aggregazioni» blocked by its prerequisites; the web turn refuses to open it, as the node in study.
     const { openNode } = tutorScenarioTools(TUTOR_SCENARIOS[0]!, () => undefined);

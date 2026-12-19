@@ -17,10 +17,19 @@
     "@mentat/llm": "workspace:*",
     "@mentat/sdk": "workspace:*",
     "@mentat/secrets": "workspace:*",
+    "@napi-rs/canvas": "1.2.1",
     "@sinclair/typebox": "0.34.52",
     "argon2": "0.45.2",
+    "domhandler": "6.0.1",
+    "htmlparser2": "12.0.0",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm": "3.1.0",
+    "mdast-util-math": "3.0.0",
+    "micromark-extension-gfm": "3.0.0",
+    "micromark-extension-math": "3.1.0",
     "next": "16.4.6",
     "nodemailer": "10.5.0",
+    "pdfjs-dist": "6.5.438",
     "pele": "1.13.0",
     "pg-boss": "12.38.2",
     "react": "19.3.1",
@@ -28,6 +37,7 @@
   },
   "devDependencies": {
     "@mentat/testing": "workspace:*",
+    "@types/mdast": "4.0.4",
     "@types/nodemailer": "8.0.2"
   }
 }

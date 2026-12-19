@@ -1,11 +1,11 @@
 import { HISTORY_TOOL_TEXTS } from '@mentat/db';
 import { learnerClaimVerified } from '@mentat/engine';
-import { createTutorToolRegistry, HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, REPOSITORY_TUTOR_TOOLS, TUTOR_SCENARIO_NODE, TUTOR_SCENARIO_NODES, TUTOR_SCENARIO_PRETEST_QUESTION, TUTOR_SCENARIO_ROADMAP, TUTOR_SCENARIO_VERIFIED_NODE, type OpenNodeArgs, type TutorScenario } from '@mentat/llm';
+import { createTutorToolRegistry, HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, OPEN_NODE_TUTOR_TOOL, REPOSITORY_TUTOR_TOOLS, TUTOR_SCENARIO_NODE, TUTOR_SCENARIO_NODES, TUTOR_SCENARIO_PRETEST_QUESTION, TUTOR_SCENARIO_ROADMAP, TUTOR_SCENARIO_VERIFIED_NODE, type OpenNodeArgs, type TutorScenario } from '@mentat/llm';
 import { NODE_UNAVAILABLE, openNodeRefusal, tutorPretestRead } from '../../web/src/lib/tutor-context';
 
 /**
  * The tools of a Tutor scenario of the model verification as the web turn offers them (`apps/web/src/lib/tutor-conversation.ts`): the
- * history tools always, the repository tools with a repository. Each read is recorded; the history tools answer as on a project with no
+ * history tools always, the repository tools with a repository, search_notebook with a notebook (its passages, whatever the query). Each read is recorded; the history tools answer as on a project with no
  * other session and no reusable artifact, `read_pretest` gives the question that verified the node when the scenario says the pretest
  * did, and `read_node` gives the node of the scenario roadmap it is asked for (the node in study with that question's evidence when the
  * pretest verified it). Only the Tutor is offered the history tools: this module serves its verification alone, never a generator.
@@ -23,6 +23,7 @@ export function tutorScenarioTools(scenario: TutorScenario, record: (name: strin
     read_history: recorded('read_history', () => ({ error: HISTORY_TOOL_TEXTS.unavailableSession })),
     read_pretest: recorded('read_pretest', () => scenario.pretestVerified
       ? tutorPretestRead({ questions: [TUTOR_SCENARIO_PRETEST_QUESTION], roadmap: TUTOR_SCENARIO_ROADMAP, inactive: new Map() }) : { questions: [] }),
+    ...scenario.notebook ? { search_notebook: recorded('search_notebook', () => scenario.notebook) } : {},
     ...repository ? {
       list_files: recorded('list_files', () => ({ files: Object.keys(repository).map((path) => ({ path })) })),
       read_file: recorded('read_file', ({ path }) => {
@@ -35,7 +36,7 @@ export function tutorScenarioTools(scenario: TutorScenario, record: (name: strin
       })),
     } : {},
   };
-  const registry = createTutorToolRegistry().with([...repository ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL]);
+  const registry = createTutorToolRegistry().with([...repository ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS, ...scenario.notebook ? [NOTEBOOK_TUTOR_TOOL] : [], OPEN_NODE_TUTOR_TOOL]);
   // The tools runTutorAgent offers: every pedagogical action, read_node and the internal tools that have a handler.
   const offered = registry.tools.filter((tool) => tool.kind === 'pedagogical' || tool.name === 'read_node' || tool.name in internalTools);
   const nodes = TUTOR_SCENARIO_NODES.map((node) => (scenario.pretestVerified && node.concept.id === TUTOR_SCENARIO_VERIFIED_NODE.concept.id ? TUTOR_SCENARIO_VERIFIED_NODE : node));

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
+import { notebookMarkdown, type NotebookDocument } from '@mentat/contract';
 import { buildExerciseView } from './assessment';
 import { readConversation } from './tutor-conversation';
 
@@ -473,6 +474,27 @@ const CATEGORIES: readonly DataExportCategory[] = [
             'previousCommit', i.previous_commit, 'newCommit', i.new_commit, 'acceptedAt', ${iso('i.accepted_at')}, 'completedAt', ${iso('i.completed_at')}) ORDER BY i.accepted_at)
           FROM repository_imports i WHERE i.project_id = s.project_id AND i.account_id = $1), '[]'::jsonb)) AS record
       FROM repository_sources s WHERE s.account_id = $1 AND s.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY s.created_at, s.id`),
+  }),
+  category({
+    id: 'notebook', producer: 'notebook',
+    description: 'Le fonti personali, le tue annotazioni e i collegamenti ai messaggi. In notebook/<projectId> trovi anche Appunti.md, se lo hai creato, e il testo delle fonti con le immagini incorporate.',
+    fields: [['projectId', 'progetto'], ['sourceId', 'fonte'], ['version', 'versione'], ['title', 'titolo'], ['format', 'formato'], ['url', 'indirizzo originario'], ['marks', 'segni e note'], ['links', 'passaggi e messaggi']],
+    records: jsonRecords(`SELECT jsonb_build_object('projectId', s.project_id, 'sourceId', s.id, 'version', s.version,
+        'title', s.title, 'format', s.format, 'url', s.url,
+        'marks', COALESCE((SELECT jsonb_agg(to_jsonb(m) - 'note_terms' ORDER BY m.from_offset) FROM notebook_marks m WHERE m.source_id = s.id), '[]'::jsonb),
+        'links', COALESCE((SELECT jsonb_agg(to_jsonb(l) || jsonb_build_object('entryId', e.id, 'sessionId', e.session_id) ORDER BY e.seq)
+          FROM notebook_links l JOIN tutor_entries e ON e.id = l.entry_id OR (e.turn_id = l.turn_id AND e.author = 'tutor' AND NOT e.interrupted)
+          WHERE l.source_id = s.id AND e.project_id = s.project_id AND e.delivery_status = 'delivered'), '[]'::jsonb)) AS record
+      FROM notebook_sources s WHERE s.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY s.created_at, s.id`),
+    async *files(context) {
+      for await (const source of rows<{ project_id: string; id: string; format: string }>(context.client,
+        `SELECT project_id, id, format FROM notebook_sources WHERE project_id IN (${ACCOUNT_PROJECTS}) ORDER BY created_at, id`, [context.accountId])) {
+        const { rows: [document] } = await context.client.query<Pick<NotebookDocument, 'text' | 'images'>>(
+          'SELECT body AS text, images FROM notebook_sources WHERE id = $1 AND project_id = $2', [source.id, source.project_id]);
+        const file = source.format === 'appunti' ? 'Appunti.md' : `${source.id}.md`;
+        if (document) yield { path: ['notebook', source.project_id, file], chunks: [notebookMarkdown(document)] };
+      }
+    },
   }),
   category({
     id: 'attachments', producer: 'tutor/allegati (G13, G16)',

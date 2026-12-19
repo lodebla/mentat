@@ -645,6 +645,7 @@ async function eraseProject(
   await client.query('DELETE FROM target_memory_states WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM memory_snapshots WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM project_learning_cache WHERE project_id = $1', [projectId]);
+  await client.query('DELETE FROM notebook_sources WHERE project_id = $1', [projectId]);
   // Deleting the work items takes the import rows with them (cascade): a running import's temporary copy (an interrupted worker left
   // it) stays findable here.
   await client.query(
@@ -1038,6 +1039,7 @@ async function eraseSession(
     'DELETE FROM exercise_administrations WHERE project_id = ANY($1::uuid[]) AND id = ANY($2::uuid[])',
     [projectIds, exerciseIds],
   );
+  await client.query('DELETE FROM notebook_links WHERE turn_id IN (SELECT id FROM tutor_turns WHERE session_id = $1)', [sessionId]);
   await client.query("UPDATE tutor_turns SET read_sources='[]'::jsonb WHERE session_id=$1", [sessionId]);
   // Erase queued text and ask-answer links as well as already delivered conversation entries.
   // Attachments sent with this session's messages are learner content of the session: erase them too,

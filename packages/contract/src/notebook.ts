@@ -1,0 +1,66 @@
+import { Type, type Static } from '@sinclair/typebox';
+
+const id = Type.String({ format: 'uuid' });
+const version = Type.Integer({ minimum: 1 });
+const title = Type.String({ minLength: 1, maxLength: 256, pattern: '\\S' });
+const strict = { additionalProperties: false } as const;
+const passage = {
+  sourceId: id, version,
+  start: Type.Integer({ minimum: 0 }), end: Type.Integer({ minimum: 1 }),
+};
+/** Offsets in the exact text of the imported copy, in UTF-16 code units, end excluded. */
+export const NotebookPassageSchema = Type.Object(passage, strict);
+export type NotebookPassage = Static<typeof NotebookPassageSchema>;
+
+const source = {
+  sourceId: id, version, title, format: Type.String(), url: Type.Optional(Type.String()),
+};
+export const NotebookDocumentSchema = Type.Object({
+  ...source, text: Type.String(),
+  images: Type.Array(Type.Object({ offset: Type.Integer({ minimum: 0 }), alt: Type.String(), dataUrl: Type.String() }, strict)),
+}, strict);
+export type NotebookDocument = Static<typeof NotebookDocumentSchema>;
+
+/** Reading uses one code unit per image. The portable Markdown file carries its own pixels. */
+export function notebookMarkdown({ text, images }: Pick<NotebookDocument, 'text' | 'images'>): string {
+  if (!images.length) return text;
+  const parts: string[] = [];
+  let start = 0;
+  for (const { offset, alt, dataUrl } of images) {
+    parts.push(text.slice(start, offset), `![${alt.replace(/[[\]\\\r\n]/g, ' ')}](${dataUrl})`);
+    start = offset + 1;
+  }
+  return parts.join('') + text.slice(start);
+}
+
+const decoration = Type.Union([Type.Literal('highlight'), Type.Literal('underline'), Type.Literal('note')]);
+const mark = Type.Object({ ...passage, markId: id, kind: decoration, note: Type.String(), quote: Type.String() }, strict);
+export type NotebookMark = Static<typeof mark>;
+const link = Type.Object({
+  ...passage, entryId: id, sessionId: id, seq: Type.Integer({ minimum: 1 }),
+  author: Type.Union([Type.Literal('learner'), Type.Literal('tutor')]),
+  message: Type.String(), quote: Type.String(), markId: Type.Optional(id),
+}, strict);
+export type NotebookLink = Static<typeof link>;
+export const NotebookSchema = Type.Object({
+  sources: Type.Array(Type.Object(source, strict)), marks: Type.Array(mark), links: Type.Array(link),
+}, strict);
+export type Notebook = Static<typeof NotebookSchema>;
+
+export const NotebookImportSchema = Type.Union([
+  Type.Object({ kind: Type.Literal('file'), name: title, contentBase64: Type.String({ minLength: 1, maxLength: 28000000 }) }, strict),
+  Type.Object({ kind: Type.Literal('url'), url: Type.String({ minLength: 1, maxLength: 4096 }) }, strict),
+  Type.Object({ kind: Type.Literal('text'), title, text: Type.String({ minLength: 1, maxLength: 2000000, pattern: '\\S' }) }, strict),
+]);
+export type NotebookImport = Static<typeof NotebookImportSchema>;
+const markdown = Type.String({ maxLength: 8000000 });
+export const NotebookChangeSchema = Type.Union([
+  Type.Object({ action: Type.Literal('import'), input: NotebookImportSchema }, strict),
+  Type.Object({ action: Type.Literal('remove'), sourceId: id, version }, strict),
+  Type.Object({ action: Type.Literal('mark'), passage: NotebookPassageSchema, kind: decoration, note: Type.Optional(Type.String({ maxLength: 10000 })) }, strict),
+  Type.Object({ action: Type.Literal('unmark'), markId: id }, strict),
+  Type.Object({ action: Type.Literal('editNote'), markId: id, note: Type.String({ minLength: 1, maxLength: 10000, pattern: '\\S' }) }, strict),
+  Type.Object({ action: Type.Literal('save'), expectedVersion: Type.Integer({ minimum: 0 }), markdown }, strict),
+  Type.Object({ action: Type.Literal('append'), markdown }, strict),
+]);
+export type NotebookChange = Static<typeof NotebookChangeSchema>;

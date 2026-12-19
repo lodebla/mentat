@@ -1,0 +1,239 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
+import { notebookMarkdown, type Notebook, type NotebookDocument, type NotebookImport, type NotebookPassage, type UpdateNotebookRequest } from '@mentat/contract';
+import { appendProjectEvent, canonicalJson, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
+import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
+import { notebookChunks, personalPage, relocatedAnchors } from './notebook-text';
+import { indexTerms, rankNotebook, type NotebookHit } from './notebook-rank';
+
+type Owner = { accountId: string; projectId: string };
+type Source = Omit<NotebookDocument, 'sourceId' | 'version'>;
+type Write = Owner & UpdateNotebookRequest & { now: Date };
+const activeProject = `p.id = $1 AND p.account_id = $2 AND NOT EXISTS (
+  SELECT 1 FROM (SELECT transition FROM object_lifecycle_events
+    WHERE project_id = p.id AND object_type = 'project' AND object_id = p.id::text ORDER BY transition_order DESC LIMIT 1) last_state
+  WHERE last_state.transition = 'archived')`;
+
+/** A single snapshot of navigation, not a download of all the books or of every chat. */
+export async function readNotebook(pool: Pool, owner: Owner): Promise<Notebook | null> {
+  const result = await pool.query<Notebook>(`SELECT
+    COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('sourceId', s.id, 'title', s.title, 'format', s.format,
+        'url', s.url, 'version', s.version)) ORDER BY s.created_at, s.id)
+      FROM notebook_sources s WHERE s.project_id = p.id), '[]'::jsonb) AS sources,
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('sourceId', s.id, 'version', m.version, 'start', m.from_offset, 'end', m.to_offset,
+        'markId', m.id, 'kind', m.kind, 'note', m.note, 'quote', m.quote) ORDER BY s.created_at, m.from_offset, m.id)
+      FROM notebook_sources s JOIN notebook_marks m ON m.source_id = s.id WHERE s.project_id = p.id), '[]'::jsonb) AS marks,
+    COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('sourceId', s.id, 'version', l.version, 'start', l.from_offset,
+        'end', l.to_offset, 'quote', l.quote, 'entryId', e.id, 'sessionId', e.session_id, 'seq', e.seq, 'author', e.author,
+        'message', left(e.text, 220), 'markId', l.mark_id)) ORDER BY e.seq DESC, l.from_offset, l.id)
+      FROM notebook_sources s JOIN notebook_links l ON l.source_id = s.id
+      JOIN tutor_entries e ON e.id = l.entry_id OR (e.turn_id = l.turn_id AND e.author = 'tutor' AND NOT e.interrupted)
+      WHERE s.project_id = p.id AND e.project_id = p.id AND e.delivery_status = 'delivered'), '[]'::jsonb) AS links
+    FROM projects p WHERE ${activeProject}`, [owner.projectId, owner.accountId]);
+  return result.rows[0] ?? null;
+}
+
+export async function readNotebookDocument(pool: Pool, input: Owner & { sourceId: string }): Promise<NotebookDocument | null> {
+  const result = await pool.query<NotebookDocument & { url: string | null }>(
+    `SELECT s.id AS "sourceId", s.version, s.title, s.format, s.url, s.body AS text, s.images
+     FROM projects p JOIN notebook_sources s ON s.project_id = p.id WHERE ${activeProject} AND s.id = $3`,
+    [input.projectId, input.accountId, input.sourceId]);
+  if (!result.rows[0]) return null;
+  const { url, ...doc } = result.rows[0];
+  return url ? { ...doc, url } : doc;
+}
+
+/** The client supplies coordinates, never the canonical quotation. Offsets count UTF-16 units, not Postgres characters. */
+export async function notebookQuote(client: PoolClient, projectId: string, passage: NotebookPassage): Promise<string | null> {
+  if (passage.end <= passage.start || passage.end - passage.start > 10000) return null;
+  const result = await client.query<{ body: string }>('SELECT body FROM notebook_sources WHERE project_id = $1 AND id = $2 AND version = $3',
+    [projectId, passage.sourceId, passage.version]);
+  const body = result.rows[0]?.body;
+  if (!body || passage.end > body.length) return null;
+  const quote = body.slice(passage.start, passage.end);
+  return quote.trim() && quote.isWellFormed() ? quote : null;
+}
+
+export async function linkNotebookPassage(client: PoolClient, entryId: string, passage: NotebookPassage, quote: string): Promise<void> {
+  await client.query(`INSERT INTO notebook_links (id, source_id, version, from_offset, to_offset, quote, entry_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7)`, [randomUUID(), passage.sourceId, passage.version, passage.start, passage.end, quote, entryId]);
+}
+
+async function persistDocument(client: PoolClient, scope: Write, sourceId: string, source: Source, previous?: NotebookDocument) {
+  const { rows: [saved] } = await client.query<{ version: number }>(
+    `INSERT INTO notebook_sources (id, project_id, title, format, url, body, images, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
+     ON CONFLICT (id) DO UPDATE SET body = EXCLUDED.body, images = EXCLUDED.images, version = EXCLUDED.version
+     WHERE notebook_sources.project_id = EXCLUDED.project_id AND notebook_sources.format = 'appunti' RETURNING version`,
+    [sourceId, scope.projectId, source.title, source.format, source.url ?? null, source.text, JSON.stringify(source.images), scope.now]);
+  if (!saved) throw new Error('Invalid notebook source identity');
+  if (previous) {
+    const anchors = await client.query<{ id: string; start: number; quote: string }>(
+      `SELECT id, from_offset AS start, quote FROM notebook_marks WHERE source_id = $1 AND version = $2
+       UNION ALL SELECT id, from_offset, quote FROM notebook_links WHERE source_id = $1 AND version = $2`, [sourceId, previous.version]);
+    const moved = relocatedAnchors(previous.text, source.text, anchors.rows);
+    if (moved.length) {
+      const updates = JSON.stringify(moved);
+      await client.query(`UPDATE notebook_marks m SET version = $1, from_offset = r.start, to_offset = r.start + (m.to_offset - m.from_offset)
+        FROM jsonb_to_recordset($2::jsonb) r(id uuid, start integer) WHERE m.id = r.id AND m.source_id = $3`, [saved.version, updates, sourceId]);
+      await client.query(`UPDATE notebook_links l SET version = $1, from_offset = r.start, to_offset = r.start + (l.to_offset - l.from_offset)
+        FROM jsonb_to_recordset($2::jsonb) r(id uuid, start integer) WHERE l.id = r.id AND l.source_id = $3`, [saved.version, updates, sourceId]);
+    }
+    await client.query('DELETE FROM notebook_chunks WHERE source_id = $1', [sourceId]);
+  }
+  const chunks = notebookChunks(source.text, source.title);
+  if (chunks.length) await client.query(`INSERT INTO notebook_chunks (source_id, from_offset, to_offset, body, terms)
+    SELECT $1, c.start, c."end", c.body, to_tsvector('simple', c.words)
+    FROM jsonb_to_recordset($2::jsonb) c(start integer, "end" integer, body text, words text)`, [sourceId, JSON.stringify(chunks)]);
+}
+
+const missing = { kind: 'not_found' } as const;
+function changed(factId: string): CommandOutcome {
+  return { kind: 'conflict', conflictType: 'notebook_changed', factId, message: 'Gli Appunti sono cambiati. Conserva la tua bozza e riapri la versione aggiornata.' };
+}
+
+async function applyChange(scope: CommandScope, input: Write, imported?: Source): Promise<CommandOutcome> {
+  const { projectId, change, now, commandId } = input;
+  const { client } = scope;
+  let sourceId: string;
+  let markId: string | undefined;
+  switch (change.action) {
+    case 'import': {
+      if (!imported) throw new Error('Missing extracted document');
+      sourceId = randomUUID();
+      await persistDocument(client, input, sourceId, imported);
+      break;
+    }
+    case 'save':
+    case 'append': {
+      const { rows: [page] } = await client.query<NotebookDocument>(
+        `SELECT id AS "sourceId", title, format, version, body AS text, images FROM notebook_sources WHERE project_id = $1 AND format = 'appunti'`, [projectId]);
+      if (change.action === 'save' && (page?.version ?? 0) !== change.expectedVersion) return changed(page?.sourceId ?? projectId);
+      if (change.action === 'append' && !change.markdown.trim()) return { kind: 'invalid_request', message: 'Seleziona qualcosa da salvare.' };
+      const markdown = change.action === 'append' && page?.text ? `${notebookMarkdown(page)}\n\n${change.markdown}` : change.markdown;
+      if (markdown.length > 8000000) return { kind: 'invalid_request', message: 'Appunti.md supera 8 milioni di caratteri. Scaricalo e riduci il contenuto.' };
+      sourceId = page?.sourceId ?? randomUUID();
+      await persistDocument(client, input, sourceId, { title: 'Appunti.md', format: 'appunti', ...personalPage(markdown) }, page);
+      break;
+    }
+    case 'remove': {
+      sourceId = change.sourceId;
+      const deleted = await client.query('DELETE FROM notebook_sources WHERE project_id = $1 AND id = $2 AND version = $3', [projectId, sourceId, change.version]);
+      if (!deleted.rowCount) return missing;
+      break;
+    }
+    case 'mark': {
+      const { passage, kind } = change;
+      const note = change.note?.trim() ?? '';
+      sourceId = passage.sourceId;
+      if ((kind === 'note') !== Boolean(note)) return { kind: 'invalid_request', message: 'Scrivi il testo della nota.' };
+      const quote = await notebookQuote(client, projectId, passage);
+      if (!quote) {
+        const source = await client.query<{ version: number }>('SELECT version FROM notebook_sources WHERE project_id = $1 AND id = $2', [projectId, sourceId]);
+        if (!source.rows[0]) return missing;
+        if (source.rows[0].version !== passage.version) return changed(sourceId);
+        return { kind: 'invalid_request', message: 'Seleziona un passaggio di massimo 10.000 caratteri.' };
+      }
+      markId = randomUUID();
+      await client.query(`INSERT INTO notebook_marks (id, source_id, version, from_offset, to_offset, kind, note, quote, note_terms)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,to_tsvector('simple', $9))`,
+      [markId, sourceId, passage.version, passage.start, passage.end, kind, note, quote, note ? indexTerms(note).join(' ') : null]);
+      break;
+    }
+    case 'editNote':
+    case 'unmark': {
+      markId = change.markId;
+      const result = change.action === 'unmark'
+        ? await client.query<{ source_id: string }>(`DELETE FROM notebook_marks m USING notebook_sources s
+            WHERE m.id = $1 AND m.source_id = s.id AND s.project_id = $2 RETURNING m.source_id`, [markId, projectId])
+        : await client.query<{ source_id: string }>(`UPDATE notebook_marks m SET note = $3, note_terms = to_tsvector('simple', $4) FROM notebook_sources s
+            WHERE m.id = $1 AND m.source_id = s.id AND s.project_id = $2 AND m.kind = 'note' RETURNING m.source_id`,
+          [markId, projectId, change.note.trim(), indexTerms(change.note).join(' ')]);
+      if (!result.rows[0]) return missing;
+      sourceId = result.rows[0].source_id;
+      break;
+    }
+  }
+  const refs: Record<string, string> = markId ? { sourceId, markId } : { sourceId };
+  const event = await appendProjectEvent(client, { projectId, type: 'notebook_changed', now, causedBy: commandId, refs, data: { sourceId } });
+  const receipt = completedReceipt(input, refs, event.seq);
+  await storeCommand(scope, receipt, event.seq, null);
+  return { kind: 'completed', receipt, queueWorkId: null };
+}
+
+export async function updateNotebook(pool: Pool, input: Write, extract: (input: NotebookImport) => Promise<Source>): Promise<CommandOutcome> {
+  const { accountId, projectId, commandId, now, change } = input;
+  const fields = change.action === 'import' ? change.input : change;
+  for (const field of Object.values(fields)) {
+    if (typeof field === 'string' && (field.includes('\0') || !field.isWellFormed())) return { kind: 'invalid_request', message: 'Il testo contiene un carattere non valido.' };
+  }
+  const serialized = canonicalJson(change);
+  const payload = { digest: createHash('sha256').update(serialized).digest('hex') };
+  const command = { commandId, accountId, projectId, now, commandType: 'update_notebook', payload };
+  let imported: Source | undefined;
+  if (change.action === 'import') {
+    // Never open a URL on behalf of a non-owner or hold a database lock during a network request. Recheck on commit.
+    const { rows: [owner] } = await pool.query<{ replay: boolean }>(`SELECT EXISTS(
+        SELECT 1 FROM commands WHERE account_id = $2 AND command_id = $3) AS replay
+      FROM projects WHERE id = $1 AND account_id = $2`, [projectId, accountId, commandId]);
+    if (!owner) return missing;
+    if (await isProjectArchived(pool, projectId)) return projectArchivedConflict(projectId);
+    if (!owner.replay) imported = await extract(change.input);
+  }
+  return runCommand(pool, command, (scope) => applyChange(scope, input, imported));
+}
+
+export async function hasNotebook(pool: Pool, projectId: string): Promise<boolean> {
+  const result = await pool.query('SELECT 1 FROM notebook_sources WHERE project_id = $1 AND body <> $2 LIMIT 1', [projectId, '']);
+  return Boolean(result.rowCount);
+}
+
+/** Only live turns can record local reads. Links become visible when that turn actually publishes a reply. */
+export async function searchNotebook(pool: Pool, input: Owner & { turnId: string; query: string }): Promise<NotebookHit[]> {
+  const { projectId, accountId, turnId, query } = input;
+  const words = [...new Set(indexTerms(query))].slice(0, 24);
+  if (!words.length) return [];
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const live = await client.query(`SELECT 1 FROM projects p JOIN tutor_turns t ON t.project_id = p.id
+      WHERE ${activeProject} AND t.id = $3 AND t.account_id = $2 AND t.status = 'running' FOR SHARE OF p`, [projectId, accountId, turnId]);
+    if (!live.rowCount) {
+      await client.query('ROLLBACK');
+      return [];
+    }
+    const chunks = await client.query<NotebookHit>(`SELECT s.id AS "sourceId", s.version, s.title, c.from_offset AS start, c.to_offset AS "end", c.body AS text
+      FROM notebook_chunks c JOIN notebook_sources s ON s.id = c.source_id
+      WHERE s.project_id = $1 AND c.terms @@ to_tsquery('simple', $2)
+      ORDER BY ts_rank_cd(c.terms, to_tsquery('simple', $2)) DESC, s.id, c.from_offset LIMIT 80`, [projectId, words.join(' | ')]);
+    const notes = await client.query<NotebookHit>(`SELECT s.id AS "sourceId", s.version, s.title, m.from_offset AS start, m.to_offset AS "end",
+        m.quote AS text, m.id AS "markId", m.note
+      FROM notebook_marks m JOIN notebook_sources s ON s.id = m.source_id
+      WHERE s.project_id = $1 AND m.kind = 'note' AND m.version = s.version
+        AND m.note_terms @@ to_tsquery('simple', $2)
+      ORDER BY ts_rank_cd(m.note_terms, to_tsquery('simple', $2)) DESC, m.id LIMIT 20`, [projectId, words.join(' | ')]);
+    const hits = rankNotebook([...notes.rows, ...chunks.rows], query, 6);
+    for (const hit of hits) {
+      await client.query(`INSERT INTO notebook_links (id, turn_id, source_id, version, from_offset, to_offset, quote, mark_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
+      [randomUUID(), turnId, hit.sourceId, hit.version, hit.start, hit.end, hit.text, hit.markId ?? null]);
+      if (hit.text.length > 1100) hit.text = hit.text.slice(0, 1100).toWellFormed();
+      if (hit.note && hit.note.length > 650) {
+        let start = 0;
+        for (const match of hit.note.matchAll(/[\p{L}\p{N}]+/gu)) {
+          if (!words.includes(indexTerms(match[0])[0]!)) continue;
+          start = Math.max(0, match.index - 200);
+          break;
+        }
+        hit.note = hit.note.slice(start, start + 650).toWellFormed();
+      }
+    }
+    await client.query('COMMIT');
+    return hits;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
