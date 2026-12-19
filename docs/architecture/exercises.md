@@ -435,9 +435,10 @@ Un target è «affrontato» dalla sua prima `TargetStarted` entro la fine del pe
 
 ## Misure di profondità nella lettura personale (LEARNQA)
 
-Quattro misure in più in `MEASURE_DEFINITIONS` (`packages/engine/src/progress-reading.ts`), calcolate da `calculateProgressReading` sugli stessi fatti delle altre: sola lettura, nessun campo nuovo nell'input né nella lettura del database.
+Quattro misure in più in `MEASURE_DEFINITIONS` (`packages/engine/src/progress-reading.ts`), calcolate da `calculateProgressReading` sugli stessi fatti delle altre: sola lettura, l'unico campo nuovo dell'input è `pretestAnswers`, per la profondità.
 Tutte leggono la roadmap in vigore alla fine del periodo e la revisione in vigore allora; «entro la fine del periodo» comprende il suo ultimo istante; «prima del periodo» è prima di `measurableFrom`.
-`level_progress` («Profondità»): per ogni target, il livello più alto (1, 2, 3) con un `pass` valido, senza chiarimento, sulla revisione di fine periodo, prima del periodo e alla sua fine; un test-out conta al suo livello, le risposte del pretest non arrivano alla lettura (`feedsLearning`).
+`level_progress` («Profondità»): per ogni target, il livello più alto (1, 2, 3) con un `pass` valido, senza chiarimento, sulla revisione di fine periodo, prima del periodo e alla sua fine; pretest e test-out contano al loro livello.
+Le risposte del pretest restano fuori da `observations` (`feedsLearning`): `readProgressReading` le passa a parte in `pretestAnswers`, che legge solo `level_progress`.
 Valore di `level_progress`: target il cui livello sale; dettaglio `noLevel`, `level1..3`, `roseToLevel2`, `roseToLevel3` (target che nel periodo raggiungono per la prima volta almeno quel livello).
 `frontier_depth` («Frontiera»): la profondità di un concetto è il numero di concetti sulla sua catena di prerequisiti più lunga, lui compreso; valore la profondità più alta fra i concetti con un target appreso (storico, qualunque revisione), denominatore la profondità più alta della roadmap; dettaglio `atStart`, `conceptsStarted`, `conceptsLearned`.
 `first_attempt_success` («Riuscita al primo tentativo»): primo tentativo è la prima risposta valida di una coppia (target, livello) sulla revisione di fine periodo, con verdetto `pass`, `partial`, `fail` o `dont_know`; pretest, test-out, risposte vuote, fuori tema, tecniche, contestate o invalidate non lo sono.

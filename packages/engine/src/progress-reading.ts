@@ -58,7 +58,7 @@ export const MEASURE_DEFINITIONS: readonly MeasureDefinition[] = Object.freeze([
   },
   {
     id: 'level_progress', version: 'level-progress-v1', introducedAt: '2026-12-17T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
-    definition: 'Obiettivi della roadmap in vigore alla fine del periodo il cui livello più alto superato (1 riconoscere, 2 ricordare e spiegare, 3 applicare) sale nel periodo, anche da nessuno a 1. Conta solo un superamento valido sulla revisione in vigore alla fine del periodo, senza chiarimento; vale anche il test-out, al suo livello. Le risposte del pretest sono indicazioni e non entrano nella lettura. Evidenze contestate, invalidate o tecniche non contano. Il dettaglio dà il livello più alto alla fine del periodo e gli obiettivi che nel periodo hanno raggiunto per la prima volta almeno il livello 2 o il livello 3.',
+    definition: 'Obiettivi della roadmap in vigore alla fine del periodo il cui livello più alto superato (1 riconoscere, 2 ricordare e spiegare, 3 applicare) sale nel periodo, anche da nessuno a 1. Conta solo un superamento valido sulla revisione in vigore alla fine del periodo, senza chiarimento; valgono anche il pretest e il test-out, al loro livello. Evidenze contestate, invalidate o tecniche non contano. Il dettaglio dà il livello più alto alla fine del periodo e gli obiettivi che nel periodo hanno raggiunto per la prima volta almeno il livello 2 o il livello 3.',
     denominator: 'Obiettivi della roadmap in vigore alla fine del periodo.',
   },
   {
@@ -117,6 +117,11 @@ export interface ProgressReadingInput {
   /** Current projection of each target: whether its current revision still needs a reconfirmation. */
   readonly currentTargets: readonly { readonly targetId: string; readonly progress: string; readonly needsVerification: boolean }[];
   readonly observations: readonly ReadingObservation[];
+  /**
+   * Pretest answers, kept out of `observations` because a pretest feeds no learning state (`feedsLearning`). Only `level_progress` reads
+   * them: a valid pass there counts at its level.
+   */
+  readonly pretestAnswers?: readonly Pick<ReadingObservation, 'id' | 'targetId' | 'targetRevision' | 'answeredAt' | 'level' | 'verdict' | 'validity' | 'afterClarification'>[];
   readonly fsrs: readonly { readonly targetId: string; readonly targetRevision: string; readonly status: string; readonly dueAt: string | null }[];
   readonly definitions?: readonly MeasureDefinition[];
 }
@@ -457,12 +462,13 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
         });
       }
       case 'level_progress': {
-        // A valid pass without help on the end-of-period revision, test-outs included at their level.
+        // A valid pass without help on the end-of-period revision, pretest and test-out answers included at their level.
         const from = measurableFrom(definition);
+        const answers = [...input.observations, ...(input.pretestAnswers ?? [])];
         const levels = atEnd.targets.map((target) => {
-          const onRevision = input.observations.filter((observation) => observation.targetId === target.id && observation.targetRevision === target.revision && observation.answeredAt <= period.to);
+          const onRevision = answers.filter((observation) => observation.targetId === target.id && observation.targetRevision === target.revision && observation.answeredAt <= period.to);
           const passes = onRevision.filter((observation) => observation.validity === 'active' && !observation.afterClarification && observation.verdict === 'pass');
-          const highest = (list: readonly ReadingObservation[]) => Math.max(0, ...list.map(({ level }) => level));
+          const highest = (list: readonly { level: number }[]) => Math.max(0, ...list.map(({ level }) => level));
           return { before: highest(passes.filter(({ answeredAt }) => answeredAt < from)), end: highest(passes), answered: onRevision.length > 0 };
         });
         const atLevel = (level: number) => levels.filter(({ end }) => end === level).length;

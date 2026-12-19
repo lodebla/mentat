@@ -69,8 +69,14 @@ async function readInSnapshot(client: PoolClient, input: ReadingInput): Promise<
      LEFT JOIN exercise_preparations p ON p.project_id = a.project_id AND p.item_id = a.item->>'itemId' AND p.status = 'admitted'
      WHERE e.project_id = $1`, [input.projectId]);
   const byEvidence = new Map(administrations.rows.map((entry) => [entry.id, entry]));
-  // A pretest answer is a hint (`feedsLearning`): it stays in the history but faces no target, reconfirms nothing and is no recall.
-  const observations = (await readMemoryObservations(client, input.projectId)).filter(feedsLearning).map((observation) => {
+  // A pretest answer is a hint (`feedsLearning`): it stays in the history but faces no target, reconfirms nothing and is no recall. Only
+  // the depth measure reads it, apart, as a pass at its level.
+  const evidence = await readMemoryObservations(client, input.projectId);
+  const pretestAnswers = evidence.filter((observation) => !feedsLearning(observation)).map((observation) => ({
+    id: observation.id, targetId: observation.targetId, targetRevision: observation.targetRevision, answeredAt: observation.answeredAt,
+    level: byEvidence.get(observation.id)?.level ?? observation.level, verdict: observation.verdict, validity: observation.validity, afterClarification: observation.afterClarification,
+  }));
+  const observations = evidence.filter(feedsLearning).map((observation) => {
     const administration = byEvidence.get(observation.id);
     return {
       ...observation, conceptId: conceptOf.get(observation.targetId) ?? null, level: administration?.level ?? observation.level,
@@ -85,7 +91,7 @@ async function readInSnapshot(client: PoolClient, input: ReadingInput): Promise<
   const reading = calculateProgressReading({
     now: input.now, period, domain: row.topic, roadmap: proposal, approvedAt: roadmap.rows[0]?.approved_at?.toISOString() ?? null, replacedRoadmaps,
     targetStarted: learning?.concessions.targetStarted ?? [], targetLearned: learning?.concessions.targetLearned ?? [], conceptLearned: learning?.concessions.conceptLearned ?? [],
-    currentTargets: learning?.projections.targets ?? [], observations,
+    currentTargets: learning?.projections.targets ?? [], observations, pretestAnswers,
     fsrs: (learning?.projections.memory ?? []).map((memory) => ({ targetId: memory.targetId, targetRevision: memory.targetRevision, status: memory.status, dueAt: memory.dueAt })),
   });
   return { ...reading, realSample: !row.is_test, reviews: await reviewReading(client, input, { period, observations, versions: roadmapHistory({ approvedAt: roadmap.rows[0]?.approved_at?.toISOString() ?? null, replacedRoadmaps, roadmap: proposal }), targetLearned: learning?.concessions.targetLearned ?? [] }) };

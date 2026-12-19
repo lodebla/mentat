@@ -422,6 +422,21 @@ describe('PRETEST: one probe per concept, a hint and never a proof', () => {
     expect((await database.pool.query("SELECT 1 FROM exercise_evidences WHERE project_id = $1 AND target_id IN ('b-1', 'j-1')", [learner.projectId])).rowCount).toBe(2);
   });
 
+  it('the depth measure alone counts a pretest pass at its level (LEARNQA); the other measures still read no pretest answer', async () => {
+    const learner = await project();
+    await database.pool.query('UPDATE project_roadmaps SET approved_at = $2 WHERE project_id = $1', [learner.projectId, T0]);
+    const run = await pretestRun(learner);
+    await answered(learner, 'b-1', 2, 'pass', run);
+    await answered(learner, 'j-1', 2, 'fail', run);
+
+    const reading = (await readProgressReading(database.pool, { accountId: learner.accountId, projectId: learner.projectId, now: tick() }))!;
+    const depth = reading.measures.find(({ id }) => id === 'level_progress')!;
+    expect(depth).toMatchObject({ value: 1, breakdown: { level1: 0, level2: 1, level3: 0, roseToLevel2: 1, roseToLevel3: 0 } });
+    expect(depth.breakdown!.noLevel).toBe(depth.denominator.value - 1);
+    expect(reading.measures.find(({ id }) => id === 'first_attempt_success')).toMatchObject({ value: 0, denominator: { value: 0 } });
+    expect(reading.velocity.firstMilestone.inProgress.find(({ targetId }) => targetId === 'b-1')).toMatchObject({ faced: false, attempts: 0 });
+  });
+
   it('stopped at «Quanto ti è sembrato difficile?»: the answered question holds no Tutor message in a study node, and stays in the panel to complete', async () => {
     const learner = await project();
     await pool(learner);

@@ -38,7 +38,6 @@ I due nodi sono in produzione dal 14 dicembre. Il codice e i test coprono i punt
 ### 2.1 Prodotto
 
 - **Sonda del pretest.** Il pretest si ferma al primo errore (D22, voluto). La sonda di un nodo è però l'obiettivo con `requiredLevel` più alto ([pretest.md](architecture/pretest.md)): chi sa le basi ma non quello chiude il pretest con una domanda sola (SIM2: 1 domanda su 6).
-- **Profondità e pretest.** La misura «Profondità» (`level_progress`) conta il test-out al suo livello ma non il pretest: le sue risposte non arrivano alla lettura personale (`feedsLearning`, D24). La richiesta di LEARNQA le contava come superamenti; da decidere con l'autore se il pretest debba contare per il livello.
 - **«Lo so già» accettato non si distingue nei dati.** L'esercizio è un livello 1 normale (`test_out = false`, nessuna `learnerRequest`).
 - **Citazione di «lo so già».** Quando è il Tutor a far partire un esercizio su un obiettivo non trattato, deve citare una frase dello studente. Il codice controlla solo che la citazione compaia in un messaggio dello studente dopo l'ultimo esercizio, non che dica davvero «lo so già» ([exercises.md](architecture/exercises.md), «Prima la spiegazione»). Da decidere se renderlo più forte.
 - **«Chiedi un esercizio» con una domanda del Tutor aperta.** Oggi il pulsante lascia la domanda senza risposta. Da decidere se va bene.

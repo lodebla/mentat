@@ -245,3 +245,23 @@ describe('repeated_recalls: Richiami ripetuti', () => {
     expect(measure(revised, 'repeated_recalls')).toMatchObject({ value: 0, denominator: { value: 1 }, breakdown: { none: 1, threeOrMore: 0 } });
   });
 });
+
+describe('level_progress with pretest answers', () => {
+  it('counts a valid pretest pass at its level, never a contested one, a failed one or one on another revision', () => {
+    const pretest = (targetId: string, answeredAt: string, overrides: Partial<ReadingObservation> = {}) => {
+      const { id, targetRevision, level, verdict, validity, afterClarification } = observation(targetId, answeredAt, overrides);
+      return { id, targetId, targetRevision, answeredAt, level, verdict, validity, afterClarification };
+    };
+    const pretestAnswers = [
+      pretest('t1', '2026-02-02T00:00:00.000Z', { level: 3 }),
+      pretest('t2', '2026-02-02T00:00:00.000Z', { level: 2, validity: 'contested' }),
+      pretest('t3', '2026-02-02T00:00:00.000Z', { level: 2, verdict: 'fail' }),
+      pretest('t3', '2026-02-03T00:00:00.000Z', { level: 1, targetRevision: 'r0' }),
+    ];
+    expect(measure(base({ pretestAnswers }), 'level_progress')).toMatchObject({
+      value: 1, denominator: { value: 3 }, unmeasured: { count: 0 }, breakdown: { noLevel: 2, level3: 1, roseToLevel2: 1, roseToLevel3: 1 },
+    });
+    // The other measures do not read them: no first attempt.
+    expect(measure(base({ pretestAnswers }), 'first_attempt_success')).toMatchObject({ value: 0, denominator: { value: 0 } });
+  });
+});
