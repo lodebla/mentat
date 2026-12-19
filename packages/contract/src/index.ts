@@ -6,8 +6,10 @@ import { ExplainAgainOfferSchema, MemoryPolicyMigratedDataSchema, ReviewPlanVers
 import { NextStepSchema, ProjectSessionFocusSchema, SessionClosureSchema } from './session-focus';
 import { StudyActivityRecordedDataSchema } from './study-activity';
 import { NotebookChangeSchema, NotebookPassageSchema } from './notebook';
+import { ProjectWebSearchSchema, WebResourceSchema, WebSearchIssueSchema } from './web-search';
 
 export * from './notebook';
+export * from './web-search';
 
 const CapabilitySchema = Type.Union([
   Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),
@@ -879,6 +881,11 @@ export const SetSearchExclusionRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   excludeFromOtherProjectsSearch: Type.Boolean(),
 }, { additionalProperties: false });
+export const SetWebSearchRequestSchema = Type.Object({
+  commandId: UuidV7Schema, provider: ProjectWebSearchSchema.properties.provider,
+  enabled: Type.Boolean(), expectedVersion: Type.Integer({ minimum: 0 }),
+}, { additionalProperties: false });
+export type SetWebSearchRequest = Static<typeof SetWebSearchRequestSchema>;
 export const ApplyRepositoryExclusionsRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   excludedPaths: RepositoryExcludedPathsSchema,
@@ -1801,6 +1808,8 @@ export const ConversationEntrySchema = Type.Object({
   attachmentIds: Type.Optional(Type.Array(UuidSchema)),
   artifacts: Type.Optional(Type.Array(Type.Union([TutorBlockSchema, StaticArtifactSchema]))),
   citations: Type.Optional(Type.Array(CodeCitationSchema)),
+  webResources: Type.Optional(Type.Array(WebResourceSchema, { minItems: 1, maxItems: 2 })),
+  webSearchIssue: Type.Optional(WebSearchIssueSchema),
 }, { additionalProperties: false });
 export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),
@@ -1867,6 +1876,7 @@ export const ProjectSnapshotSchema = Type.Object(
     roadmap: Type.Optional(RoadmapViewSchema),
     roadmapPatch: Type.Optional(RoadmapPatchViewSchema),
     excludeFromOtherProjectsSearch: Type.Optional(Type.Boolean()),
+    webSearch: Type.Optional(ProjectWebSearchSchema),
     exercisePreparations: Type.Optional(Type.Array(ExercisePreparationViewSchema)),
     /** LADDER: by target of the approved roadmap, the level its next study exercise is asked at; the code chooses it, never the caller. */
     studyLevels: Type.Optional(Type.Record(Type.String(), Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]))),
@@ -1992,6 +2002,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('roadmap_patch_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('roadmap_patch_applied', ProjectSnapshotSchema),
   confirmedProjectEventSchema('project_search_exclusion_changed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('web_search_changed', ProjectWebSearchSchema),
   confirmedProjectEventSchema('exercise_preparation_accepted', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_requested', ExercisePreparationRequestedSchema),
   confirmedProjectEventSchema('exercise_preparation_completed', ProjectSnapshotSchema),

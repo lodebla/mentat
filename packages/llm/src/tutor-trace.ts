@@ -19,7 +19,7 @@ export const TRACE_FIELDS: Readonly<Record<string, 'keep' | 'verdict' | 'text' |
   conceptId: 'keep', knowledgeTarget: 'keep', type: 'keep', kind: 'keep', reason: 'keep', scope: 'keep', path: 'keep', from: 'keep', to: 'keep',
   artifactId: 'keep', sessionId: 'keep', targetIds: 'keep', previousAnswer: 'verdict',
   intent: 'text', message: 'text', goal: 'text', options: 'text', text: 'text', alternatives: 'text', cells: 'text', question: 'text',
-  pattern: 'text', query: 'text',
+  pattern: 'text', query: 'text', language: 'text',
   quote: 'learner', learnerRequest: 'learner', alreadyKnown: 'learner',
   criteria: 'criterion', rubric: 'criterion',
   solution: 'solution', referenceAnswer: 'solution', acceptedAnswers: 'solution', correct: 'solution', correctOptionId: 'solution', distractorRationale: 'solution',

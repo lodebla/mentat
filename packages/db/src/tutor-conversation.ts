@@ -5,7 +5,7 @@ import { concludedRunTrial } from './abandoned-trial';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import { accountNow } from './test-qa';
-import { EXERCISE_REQUEST_MESSAGE, notebookQuestion, type CodeCitation, type NotebookPassage } from '@mentat/contract';
+import { EXERCISE_REQUEST_MESSAGE, notebookQuestion, type CodeCitation, type NotebookPassage, type WebResource, type WebSearchIssue } from '@mentat/contract';
 import { DEFAULT_ATTACHMENT_LIMITS, isExplicitSessionChangeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 import { isArchivedNode } from './learning-progress';
@@ -98,9 +98,9 @@ export async function readConversation(client: Queryable, projectId: string, req
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
   const pageSize = window === 'all' ? null : window.limit ?? CONVERSATION_PAGE_ENTRIES;
   const before = window === 'all' ? null : window.before ?? null;
-  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; node_id: string | null }>(
+  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; node_id: string | null; web_resources: WebResource[] | null; web_search_issue: WebSearchIssue | null }>(
     `SELECT * FROM (
-       SELECT id, session_id, seq, author, text, action, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id
+       SELECT id, session_id, seq, author, text, action, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id, web_resources, web_search_issue
        FROM tutor_entries WHERE session_id = $1 AND ($2::int IS NULL OR seq < $2) ORDER BY seq DESC LIMIT $3
      ) latest ORDER BY seq`, [sessionId, before, pageSize === null ? null : pageSize + 1],
   ) : { rows: [] };
@@ -265,6 +265,8 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(entry.action ? { action: entry.action } : {}), ...(openQuestions.has(entry.id) ? { open: true } : {}), ...(entry.options ? { options: entry.options } : {}),
       ...(attachmentIds.has(entry.id) ? { attachmentIds: attachmentIds.get(entry.id) } : {}),
       ...(entry.citations.length ? { citations: entry.citations } : {}),
+      ...(entry.web_resources ? { webResources: entry.web_resources } : {}),
+      ...(entry.web_search_issue ? { webSearchIssue: entry.web_search_issue } : {}),
       ...(() => {
         const reuse = reusedByEntry.get(entry.id);
         const reusedVisual = reuse?.static_id ? artifacts.rows.find(({ id }) => id === reuse.static_id) : undefined;

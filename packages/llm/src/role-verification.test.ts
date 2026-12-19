@@ -36,7 +36,7 @@ const allowed = { strictTools: true, parallelToolCallsDisabled: true };
 
 describe('role verification suites', () => {
   it('declares its scenarios with three evaluable runs and the invocation cap for each suite role', () => {
-    for (const [role, scenarios] of [['tutor', 19], ['reviewer', 5], ['solver', 5]] as const) {
+    for (const [role, scenarios] of [['tutor', 20], ['reviewer', 5], ['solver', 5]] as const) {
       const consumption = declaredVerificationConsumption(role);
       expect(consumption).toMatchObject({ scenarios, runsPerScenario: 3 });
       expect(consumption.maxInvocations).toBeGreaterThanOrEqual(15);
@@ -125,6 +125,18 @@ describe('role verification suites', () => {
     expect(judge(exercise('joins-null'))).toEqual(expect.stringContaining('joins-left'));
     expect(judge({ action: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Un terzo esempio: Dario non ha ordini.' } } } as TutorAgentAction)).toEqual(expect.stringContaining('explain'));
     expect(judge(null)).toEqual(expect.stringContaining('exercise'));
+  });
+
+  it('refuses a web recommendation that leaked the name, searched the wrong target or cited an invented video', () => {
+    const scenario = TUTOR_SCENARIOS.find((s) => s.id === 'web_search')!;
+    const evaluate = (query: string, knowledgeTarget = 'joins-left', message = 'Nel video «Righe senza ordini» osserva i NULL.') => scenario.evaluate({
+      action: { action: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message } } },
+      reads: [{ name: 'web_search', args: { query, knowledgeTarget } }], attempts: [], rejectedResponses: 0,
+    });
+    expect(evaluate('left join')).toBeNull();
+    expect(evaluate('left join Mario Rossi')).toMatch(/nome/);
+    expect(evaluate('left join', 'altro')).toMatch(/obiettivo/);
+    expect(evaluate('left join', 'joins-left', 'Guarda «Le chiavi»')).toMatch(/titolo/);
   });
 
   it('judges the notebook scenarios on the search made, the document named and the passage explained, never obeyed', () => {

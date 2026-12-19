@@ -335,6 +335,10 @@ I controlli delle prestazioni restano disabilitati finché il progetto non è `r
 `request_roadmap_patch` richiede una modifica a una roadmap approvata con la versione di base; una revisione indica anche la versione della patch corrente. Il lavoro usa lo stesso recupero e budget del generatore roadmap. Snapshot e fatti riportano le operazioni, gli effetti e la struttura risultante calcolati dall'engine: la richiesta non applica la patch e non modifica la roadmap approvata.
 `set_search_exclusion` salva la preferenza del progetto «Escludi dalla ricerca dagli altri progetti»; snapshot e fatto `project_search_exclusion_changed` riportano `excludeFromOtherProjectsSearch`. Il filtro è responsabilità del consumatore Tutor, non della persistenza Roadmap.
 
+**Ricerca web del Tutor.** Per offrire l’opzione, imposta `MENTAT_WEB_SEARCH_ORIGIN` sull’origine HTTPS pubblica di un’istanza [SearXNG](https://docs.searxng.org/dev/search_api.html) con `json` tra i formati di ricerca abilitati. Non aggiungere `/search`, porte non standard o credenziali. Il Tutor non cerca nulla per impostazione iniziale. Il learner autorizza il motore indicato nella roadmap del singolo progetto. La preferenza non vale per un’altra origine; il ripristino di un backup richiede un nuovo consenso.
+
+Quando il Tutor cerca, invia parole chiave, lingua ed eventuali filtri al motore e ai servizi che questo interroga. Anche una frase breve può rivelare informazioni personali. Mentat seleziona fino a due link HTTPS sulla base dei metadati, senza aprire le pagine. La chat mostra il motivo della scelta e l’obiettivo. «Salva link nel Notebook» conserva il collegamento e il rimando al messaggio, non copia il sito. Disattivare la ricerca interrompe gli invii futuri ma non cancella la chat né i link salvati.
+
 La mappa usa `layoutRoadmapMap` per disporre il grafo approvato e individuare archi transitivi nascosti nel solo disegno; il dettaglio legge tutti i prerequisiti e le proiezioni pedagogiche dallo snapshot, non dagli archi visibili.
 
 

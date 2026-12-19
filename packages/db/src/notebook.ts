@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { NOTEBOOK_LIMITS, PERSONAL_MARKDOWN_LIMIT, notebookMarkdown, type Notebook, type NotebookDocument, type NotebookImport, type NotebookPassage, type UpdateNotebookRequest } from '@mentat/contract';
+import { NOTEBOOK_LIMITS, PERSONAL_MARKDOWN_LIMIT, notebookMarkdown, type Notebook, type NotebookDocument, type NotebookImport, type NotebookPassage, type UpdateNotebookRequest, type WebResource } from '@mentat/contract';
 import { appendProjectEvent, canonicalJson, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { withdrawAccountDataExports } from './data-exports';
 import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
@@ -112,6 +112,23 @@ async function applyChange(scope: CommandScope, input: Write, imported?: Source)
       if (!imported) throw new Error('Missing extracted document');
       sourceId = randomUUID();
       await persistDocument(client, input, sourceId, imported);
+      break;
+    }
+    case 'bookmark': {
+      const { rows: [entry] } = await client.query<{ web_resources: WebResource[] | null }>(
+        `SELECT web_resources FROM tutor_entries WHERE id=$1 AND project_id=$2 AND author='tutor' AND NOT interrupted AND delivery_status='delivered'`,
+        [change.entryId, projectId]);
+      const resource = entry?.web_resources?.find((item) => item.resourceId === change.resourceId);
+      if (!resource) return missing;
+      const { title, url, learningTarget, reasonForSelection } = resource;
+      const { rows: [previous] } = await client.query<{ id: string; version: number; title: string; linked: boolean }>(
+        `SELECT s.id, s.version, s.title, EXISTS(SELECT 1 FROM notebook_links WHERE source_id=s.id AND entry_id=$3) AS linked
+         FROM notebook_sources s WHERE s.project_id=$1 AND s.format='link' AND s.url=$2`, [projectId, url, change.entryId]);
+      sourceId = previous?.id ?? randomUUID();
+      const version = previous?.version ?? await persistDocument(client, input, sourceId, { format: 'link', title, url, images: [],
+        text: `${title}\n${url}\n\nObiettivo: ${learningTarget}\n${reasonForSelection}\n\nSolo collegamento. Il contenuto della pagina non è stato importato.` });
+      const quote = previous?.title ?? title;
+      if (!previous?.linked) await linkNotebookPassage(client, change.entryId, { sourceId, version, start: 0, end: quote.length }, quote);
       break;
     }
     case 'save':

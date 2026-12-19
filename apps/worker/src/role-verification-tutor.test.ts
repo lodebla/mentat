@@ -80,7 +80,7 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
       const recorded: string[] = [];
       const { offered, internalTools, readNode } = tutorScenarioTools(scenario, (name) => recorded.push(name));
       expect(offered.map(({ name }) => name).sort(), scenario.id)
-        .toEqual([...pedagogical, ...reads, ...scenario.repository ? ['list_files', 'read_file', 'search_code'] : [], ...scenario.notebook ? ['search_notebook'] : []].sort());
+        .toEqual([...pedagogical, ...reads, ...scenario.repository ? ['list_files', 'read_file', 'search_code'] : [], ...scenario.notebook ? ['search_notebook'] : [], ...scenario.webSearch ? ['web_search'] : []].sort());
       // The node in study as its context gives it: with the passed probe when the pretest verified it.
       expect(await readNode(concept.id), scenario.id).toEqual((scenario.context as { node: unknown }).node);
       expect(await readNode('aggregazioni')).toEqual(TUTOR_SCENARIO_NODES.find(({ concept: item }) => item.id === 'aggregazioni'));
@@ -94,6 +94,7 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
         ? [{ exerciseId: question.exerciseId, conceptId: 'joins', outcome: 'pass' }] : []);
       expect(recorded).toEqual(['read_node', 'read_node', 'read_node', 'list_artifacts', 'list_sessions', 'search_history', 'read_history', 'read_pretest']);
       if (scenario.notebook) expect(await internalTools.search_notebook!({ query: 'join esterne' }), scenario.id).toEqual(scenario.notebook);
+      if (scenario.webSearch) expect(await internalTools.web_search!({ query: 'left join', knowledgeTarget: 'joins-left' })).toMatchObject([{ contentType: 'video', title: 'Righe senza ordini: la LEFT JOIN' }]);
     }
     // D13: the map of every scenario gives «aggregazioni» blocked by its prerequisites; the web turn refuses to open it, as the node in study.
     const { openNode } = tutorScenarioTools(TUTOR_SCENARIOS[0]!, () => undefined);

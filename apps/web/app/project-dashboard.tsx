@@ -12,6 +12,7 @@ import { RoadmapMap } from './roadmap-map';
 import type { AwayView } from './tutor-conversation';
 import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
+import { WebSearchSettings } from './web-search';
 import { LearnMentat } from './learn-mentat';
 import { TesterElo, TesterEloCalibration } from './tester-elo';
 import { TesterSelections } from './tester-selections';
@@ -1377,6 +1378,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     }} />
                     {!setup && <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />}
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <WebSearchSettings key={snapshot.projectId} snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section className="path-facts" aria-label={`Informazioni sulla roadmap per ${snapshot.topic}`}>
                       <h3><Icon name="info" />Informazioni sulla roadmap</h3>
                       <p>Proposta di partenza: {snapshot.pretest?.proposal ? `${snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === snapshot.pretest!.proposal!.conceptId)?.title ?? snapshot.pretest.proposal.conceptId}. ${snapshot.pretest.proposal.reason}` : 'non ancora disponibile.'}</p>

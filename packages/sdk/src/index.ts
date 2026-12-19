@@ -88,6 +88,7 @@ import {
   RequestTestOutRequestSchema,
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
+  SetWebSearchRequestSchema,
   ApplyRepositoryExclusionsRequestSchema,
   ImportRepositoryRequestSchema,
   UpdateRepositoryRequestSchema,
@@ -193,6 +194,7 @@ import {
   type RequestTestOutRequest,
   type ApproveRoadmapRequest,
   type SetSearchExclusionRequest,
+  type SetWebSearchRequest,
   type ApplyRepositoryExclusionsRequest,
   type ActivateSessionRequest,
   type NextNodeRequest,
@@ -784,6 +786,12 @@ export class MentatClient {
   async setSearchExclusion(projectId: string, input: SetSearchExclusionRequest): Promise<CompletedReceipt> {
     if (!Value.Check(SetSearchExclusionRequestSchema, input)) throw new TypeError('Invalid search exclusion command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/set_search_exclusion`,
+      { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+
+  async setWebSearch(projectId: string, input: SetWebSearchRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(SetWebSearchRequestSchema, input)) throw new TypeError('Preferenza di ricerca web non valida.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/set_web_search`,
       { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
   }
 

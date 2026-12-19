@@ -18,6 +18,7 @@ import { InlineMarkdown, TutorMarkdown } from './tutor-markdown';
 import { Icon } from './icons';
 import { PreparationLog } from './preparation-conversation';
 import { NotebookCitations, SaveTutorSelection } from './notebook-context';
+import { WebSuggestions } from './web-search';
 
 function toBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -33,6 +34,7 @@ function readSourceLabel(source: string): string {
 /** The same, while the Tutor is still reading it. */
 function sourceBeingRead(source: string): string {
   if (source.startsWith('quaderno:')) return source.slice('quaderno:'.length);
+  if (source.startsWith('web:')) return 'risorse sul web';
   return source.startsWith('repository:') ? source.slice(11) : source.startsWith('storico:') ? source.slice(8) : `il nodo ${source}`;
 }
 
@@ -480,6 +482,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.delivery === 'queued' && <p className="tutor-note">{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}
       {entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}
       {entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}
+      <WebSuggestions entry={entry} />
       <NotebookCitations entryId={entry.entryId} />
       {entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" className="small" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}
       {entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && !away && <RephraseControl entryId={entry.entryId} latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}
@@ -531,7 +534,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     </nav>
   </div> : null;
   const reads = shown?.reads?.filter((read) => !provisionals.some((item) => item.state === 'reading' && item.turnId === read.turnId)) ?? [];
-  const sources = [...new Set(reads.flatMap((read) => read.sources).filter((source) => !source.startsWith('quaderno:')))];
+  const sources = [...new Set(reads.flatMap((read) => read.sources).filter((source) => !source.startsWith('quaderno:') && !source.startsWith('web:')))];
   return <section className="tutor-conversation" aria-label="Conversazione di studio">
     <h2 className="visually-hidden">Conversazione</h2>
     <SaveTutorSelection />

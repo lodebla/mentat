@@ -20,6 +20,8 @@ import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EV
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
 import type { ProviderSimulationOutcome } from '@mentat/contract';
 import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
+import { WEB_SEARCH_TUTOR_TOOL, type WebSearchArgs } from '@mentat/llm';
+import { searchForTurn, webSearchOrigin, type WebRead } from './web-search-permission';
 
 /**
  * A structured value the Tutor is about to receive, with the text of every excerpt or citation of an attachment that is no longer active replaced by its
@@ -31,6 +33,7 @@ async function withoutInactiveSources<T>(pool: Pool, projectId: string, value: T
 }
 
 const NOTEBOOK_READ_SOURCE = 'quaderno:i documenti e gli appunti';
+type DeliveredAction = TutorAgentAction & WebRead;
 
 /** `node_id`: the session's node; for a `preparation` session, which has none, {@link PREPARATION_CONCEPT_ID}, the concept its actions name. */
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review' | 'preparation'; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
@@ -164,7 +167,7 @@ async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<boolea
     );
     const turn = interrupted.rows[0];
     if (!turn) { await executeTutorTurn(runtime, turnId); return true; }
-    const saved = await owner.query<{ raw_output: TutorAgentAction }>(
+    const saved = await owner.query<{ raw_output: DeliveredAction }>(
       "SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND validation='accepted' AND raw_output IS NOT NULL ORDER BY attempt_number DESC LIMIT 1", [turnId],
     );
     if (saved.rows[0]) {
@@ -260,9 +263,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const compaction = await ensureSummary({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, kind: 'compaction', accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
     const continuity = await settleContinuity({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
     const conversation = await readConversation(pool, turn.project_id, turn.session_id, 'all');
-    const project = await pool.query<{ goal: unknown; proposal: RoadmapProposal | null; has_repository: boolean }>(
-      `SELECT p.goal, r.proposal, EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id=p.id AND s.current_snapshot_id IS NOT NULL) AS has_repository
+    const project = await pool.query<{ goal: unknown; proposal: RoadmapProposal | null; has_repository: boolean; web_provider: string | null; web_version: number | null }>(
+      `SELECT p.goal, r.proposal, web.provider AS web_provider, web.version AS web_version,
+              EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id=p.id AND s.current_snapshot_id IS NOT NULL) AS has_repository
        FROM projects p LEFT JOIN project_roadmaps r ON r.project_id=p.id AND r.status='approved'
+       LEFT JOIN project_web_search web ON web.project_id=p.id
        WHERE p.id=$1 AND p.account_id=$2`, [turn.project_id, turn.account_id]);
     const roadmap = project.rows[0]?.proposal;
     // I23: what the Tutor reads of the learning (progress, memory, the review) is as of the account's time (its test clock, if any).
@@ -329,10 +334,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       chat: await latestUsableSummary(pool, { projectId: turn.project_id, kind: 'chat', sessionId: null, now: runtime.clock.now() }),
     });
     // TUTORPREP: in preparation there is no node: the Tutor reads the preparation as the learner sees it, and the conversation.
+    const targetStates = turn.kind === 'preparation' ? [] : await readTargetExerciseStates(pool, turn.project_id, learnerTime);
     const context = turn.kind === 'preparation'
       ? tutorPreparationContext({ preparation: await readPreparationFacts(pool, turn.project_id), conversation: conversationContext })
       : tutorTurnContext({
-        roadmap, nodeId: turn.node_id, goal: project.rows[0]?.goal, node: await readNode(turn.node_id), learning, targetStates: await readTargetExerciseStates(pool, turn.project_id, learnerTime),
+        roadmap, nodeId: turn.node_id, goal: project.rows[0]?.goal, node: await readNode(turn.node_id), learning, targetStates,
         pretestOrientations: await readPretestOrientations(pool, turn.project_id, learnerTime),
         // The session's Tutor actions, the latest first: its messages and its `next` proposals, which write no entry. `domandeDiFila`
         // counts the questions in a row that declared each target; any other action breaks it. LEARNQA: among them, in their place in
@@ -385,12 +391,31 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const readNodeForTurn = (conceptId: string) => recordRead(conceptId, () => readNode(conceptId));
     const hasSources = hasRepository || attachments.length > 0;
     const notebook = turn.kind !== 'preparation' && await hasNotebook(pool, turn.project_id);
+    const provider = webSearchOrigin();
+    const version = project.rows[0]?.web_version;
+    const web = provider && version && project.rows[0]?.web_provider === provider && turn.kind !== 'preparation' && roadmap
+      ? { provider, version, targets: roadmap.targets.filter((t) => t.conceptId === turn.node_id) } : null;
     // The history tools are the Tutor's alone: no generator registry carries them. A study chat's Tutor may also open another node (ONECHAT).
     const movable = turn.kind === 'study' && !explainAgain;
-    const registry = createTutorToolRegistry().with([...hasSources ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS, ...notebook ? [NOTEBOOK_TUTOR_TOOL] : [], ...movable ? [OPEN_NODE_TUTOR_TOOL] : []]);
+    const registry = createTutorToolRegistry().with([
+      ...hasSources ? REPOSITORY_TUTOR_TOOLS : [], ...HISTORY_TUTOR_TOOLS, ...notebook ? [NOTEBOOK_TUTOR_TOOL] : [],
+      ...web?.targets.length ? [WEB_SEARCH_TUTOR_TOOL] : [], ...movable ? [OPEN_NODE_TUTOR_TOOL] : [],
+    ]);
     const historyCaller = { accountId: turn.account_id, projectId: turn.project_id, limits: readLimits().history };
     const artifactScope = { accountId: turn.account_id, projectId: turn.project_id, conceptId: turn.node_id };
+    let webRead: WebRead = {};
+    let sentWebQuery = false;
     const historyTools = {
+      ...web ? { web_search: (input: unknown) => recordRead('web:risorse didattiche', async () => {
+        if (sentWebQuery) return { error: 'search_limit' };
+        sentWebQuery = true;
+        const args = input as WebSearchArgs;
+        const target = web.targets.find((item) => item.id === args.knowledgeTarget);
+        webRead = await searchForTurn(pool, { projectId: turn.project_id, turnId, provider: web.provider, version: web.version,
+          target, state: targetStates.find((item) => item.targetId === args.knowledgeTarget), signal: cancellation.signal, now: runtime.clock.now() }, args);
+        return webRead.webResources?.map(({ title, source, resourceId, language, estimatedDuration, contentType, reasonForSelection }) =>
+          ({ title, source, resourceId, language, estimatedDuration, contentType, reasonForSelection })) ?? { error: webRead.webSearchIssue };
+      }, false) } : {},
       list_artifacts: (args: unknown) => {
         const { conceptId } = args as { conceptId: string };
         return recordRead(`artefatti:${conceptId}`, () => roadmap?.concepts.some(({ id }) => id === conceptId)
@@ -524,7 +549,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
       const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
       const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'artifact' || part.name === 'exercise' || part.name === 'next' || part.name === 'open_node')) : undefined;
-      const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments } : null;
+      const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments, ...webRead } : null;
       // A stop by Mentat keeps why as a code the technical retention never clears (I12): the silence ceiling or a cancellation.
       const stopReason = message.stopReason !== 'aborted' ? null : cancellation.signal.aborted ? 'cancelled' : 'silence';
       const trace = tutorTraceSteps({
@@ -584,7 +609,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }
     }
     await releaseDisclosure();
-    outcome = await completeTutorTurn(runtime, turnId, turn, action);
+    outcome = await completeTutorTurn(runtime, turnId, turn, { ...action, ...webRead });
   } catch (error) {
     console.error('Tutor turn failed.');
     if (attemptId) await pool.query("UPDATE provider_attempts SET status='failed', attempt_class='failed', completed_at=$2 WHERE id=$1 AND status='sending'", [attemptId, runtime.clock.now()]);
@@ -653,7 +678,7 @@ async function causeOfTurn(db: Pool | PoolClient, projectId: string, turnId: str
   return { causedBy: learner ?? started, learnerCause: learner !== null };
 }
 
-async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction): Promise<'completed' | 'superseded' | 'held'> {
+async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: DeliveredAction): Promise<'completed' | 'superseded' | 'held'> {
   const pool = runtime.database.pool;
   // The learner plan can insert proposals referencing this project. Refresh it before holding any project lock.
   const maySuggestReview = action.action === 'next' && action.args.reason !== 'learner_request';
@@ -720,7 +745,12 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         }
         // TUTOR12: the question is on the node its action names (a recall of a resumption: another node than the section's, D14).
         const question = 'question' in action.args && action.args.question ? action.args.question : null;
-        await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations, rephrase_of, covered_target_ids, question, question_node_id) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13)", [entryId, turn.session_id, turn.project_id, turnId, entrySeq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null, covered, question, question === null ? null : action.args.conceptId]);
+        await client.query(`INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations,
+            rephrase_of, covered_target_ids, question, question_node_id, web_resources, web_search_issue)
+          VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13,$14::jsonb,$15)`,
+        [entryId, turn.session_id, turn.project_id, turnId, entrySeq, action.args.presentation.message, action.action,
+          options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null,
+          covered, question, question === null ? null : action.args.conceptId, action.webResources ? JSON.stringify(action.webResources) : null, action.webSearchIssue ?? null]);
         const artifactEntry = { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: entrySeq, now };
         await requestStaticArtifacts(client, { ...artifactEntry, requests: action.args.presentation.artifacts ?? [] });
         if (action.action === 'artifact') {

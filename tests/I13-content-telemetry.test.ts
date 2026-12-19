@@ -7,9 +7,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { searchOrigin, webOrigin } from './fixtures/web-search';
 
 const TUTOR_MODEL = 'i13-copies-model';
 let environment: TestEnvironment;
+let search: Awaited<ReturnType<typeof searchOrigin>>;
 let database: DatabaseConnection;
 let client: MentatClient;
 let cookie = '';
@@ -97,7 +99,9 @@ async function say({ projectId, sessionId }: { projectId: string; sessionId: str
 describe('I13 Content copies', () => {
   beforeAll(async () => {
     const providerUrl = `http://127.0.0.1:${await listen(provider)}/v1`;
+    search = await searchOrigin();
     environment = await createTestEnvironment({
+      webSearchOrigin: webOrigin, egress: search.egress,
       startWeb: true, startWorker: true, telemetryDestination: `http://127.0.0.1:${await listen(collector)}`,
       limits: { contentTelemetryIntervalSeconds: 1 },
     });
@@ -127,6 +131,7 @@ describe('I13 Content copies', () => {
   afterAll(async () => {
     await database?.pool.end();
     await environment?.close();
+    await search?.close();
     for (const server of [provider, collector]) {
       if (!server.listening) continue;
       const closed = once(server, 'close');
@@ -246,6 +251,20 @@ describe('I13 Content copies', () => {
     await say(await study('Barriera letture'), 'BarrieraNotebook_9af2');
     await expect.poll(sent, { timeout: 90_000 }).toContain('BarrieraNotebook_9af2');
     for (const marker of ['privato_7af2', 'privata_8bf3', 'privata_9cf4']) {
+      expect(await copyWith(marker)).toBeNull();
+      expect(sent()).not.toContain(marker);
+    }
+  }, 180_000);
+
+  it('does not send the conversation of a project that authorised external search, even after revocation', async () => {
+    const chat = await study('Risorse esterne');
+    await client.setWebSearch(chat.projectId, { commandId: newCommandId(), provider: webOrigin, expectedVersion: 0, enabled: true });
+    await say(chat, 'RicercaRiservata_88f3');
+    await client.setWebSearch(chat.projectId, { commandId: newCommandId(), provider: webOrigin, expectedVersion: 1, enabled: false });
+    await say(chat, 'RicercaRevocata_8ac1');
+    await say(await study('Barriera ricerca'), 'BarrieraWeb_57c4');
+    await expect.poll(sent, { timeout: 90_000 }).toContain('BarrieraWeb_57c4');
+    for (const marker of ['RicercaRiservata_88f3', 'RicercaRevocata_8ac1']) {
       expect(await copyWith(marker)).toBeNull();
       expect(sent()).not.toContain(marker);
     }

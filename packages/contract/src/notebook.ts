@@ -61,6 +61,7 @@ export type NotebookImport = Static<typeof NotebookImportSchema>;
 const markdown = Type.String({ maxLength: PERSONAL_MARKDOWN_LIMIT });
 export const NotebookChangeSchema = Type.Union([
   Type.Object({ action: Type.Literal('import'), input: NotebookImportSchema }, strict),
+  Type.Object({ action: Type.Literal('bookmark'), entryId: id, resourceId: id }, strict),
   Type.Object({ action: Type.Literal('remove'), sourceId: id, version }, strict),
   Type.Object({ action: Type.Literal('mark'), passage: NotebookPassageSchema, kind: decoration, note: Type.Optional(Type.String({ maxLength: NOTEBOOK_LIMITS.passage })) }, strict),
   Type.Object({ action: Type.Literal('unmark'), markId: id }, strict),

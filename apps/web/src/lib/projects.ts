@@ -13,6 +13,7 @@ import { abandonedTrial, buildExerciseView, calculateProjectLearning, readConver
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { instanceClock } from '../../../../packages/instance/src/clock';
 import { PRIVATE_SOURCE_CONTENT_NOTICE } from '../../../../packages/instance/src/telemetry';
+import { webSearchOrigin } from './web-search-permission';
 
 const BUILD_PROBLEMS = {
   invalid_repository_url: 'l’URL del repository configurato non si può importare',
@@ -72,6 +73,8 @@ interface ProjectSnapshotRow {
   goal: ProjectSnapshot['goal'];
   status: ProjectSnapshot['status'];
   exclude_from_other_projects_search: boolean;
+  web_provider: string | null;
+  web_version: number | null;
   created_at: Date;
   updated_at: Date;
   as_of_seq: number;
@@ -185,6 +188,7 @@ export async function readProjectSnapshot(
     }
     const result = await client.query<ProjectSnapshotRow>(
       `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at, p.exclude_from_other_projects_search,
+              web.provider AS web_provider, web.version AS web_version,
               COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
               CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END AS archived_at,
               learn.follows_installed_version AS learn_follows,
@@ -247,6 +251,7 @@ export async function readProjectSnapshot(
                 'threshold', jsonb_array_length(tr.chain), 'chain', tr.chain, 'markedAt', to_char(tr.marked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
                 ORDER BY tr.marked_at, tr.target_id) FROM target_reviews tr WHERE tr.project_id = p.id), '[]'::jsonb) AS target_reviews
        FROM projects p
+       LEFT JOIN project_web_search web ON web.project_id = p.id
        LEFT JOIN project_performance_selections performances ON performances.project_id = p.id
        LEFT JOIN learn_mentat_projects learn ON learn.project_id = p.id
        LEFT JOIN project_roadmaps roadmap ON roadmap.project_id = p.id
@@ -380,12 +385,14 @@ export async function readProjectSnapshot(
     // TUTORPREP: the preparation conversation, once its first message opened it; open until the approval, then readable only.
     const preparationSession = (await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND kind = 'preparation'", [projectId])).rows[0];
     const studyLevels = await readStudyLevels(client, projectId, now);
+    const provider = webSearchOrigin();
     const snapshot: ProjectSnapshot = {
       projectId: project.id,
       topic: project.topic,
       goal: project.goal,
       status: project.status,
       excludeFromOtherProjectsSearch: project.exclude_from_other_projects_search,
+      ...(provider ? { webSearch: { provider, enabled: project.web_provider === provider, version: project.web_version ?? 0 } } : {}),
       focus: focus as ProjectSnapshot['focus'],
       conversation: await readConversation(client, projectId) as NonNullable<ProjectSnapshot['conversation']>,
       ...(preparationSession ? { preparation: await readConversation(client, projectId, preparationSession.id) as NonNullable<ProjectSnapshot['preparation']> } : {}),

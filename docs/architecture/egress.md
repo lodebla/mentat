@@ -31,6 +31,10 @@ Non contiene policy di prodotto.
 - Limiti di tempo (`signal`), dimensione, decompressione e formato del contenuto.
 - Git non passa da `egressGet`: l'importatore chiama `approveUrl` e fissa l'IP restituito nella connessione di git, senza reimplementare il controllo.
 
+## Ricerca web del Tutor
+
+Il learner autorizza per progetto l’origine HTTPS configurata con `MENTAT_WEB_SEARCH_ORIGIN`. Il server web può inviare a `/search` una POST SearXNG con una breve ricerca e i filtri. Non segue redirect, accetta solo JSON non compresso fino a 512 KiB e interrompe la ricerca entro 5 s, compresi DNS e verifica degli indirizzi dei risultati. Le pagine non vengono scaricate: il browser le apre solo se il learner segue un link. Il controllo DNS non garantisce il contenuto o gli indirizzi futuri della pagina. Un segnalibro non autorizza nuove richieste.
+
 ## Dati dei grafici (T22)
 
 - Il generatore di artefatti può indicare `dataSource {url, format: csv|json}` invece di scrivere i valori.

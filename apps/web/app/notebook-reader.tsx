@@ -507,7 +507,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
         })}
         {items.links.map((link) => (
           <li key={link.linkId} className="nr-item" onMouseEnter={() => setPreview({ start: link.start, end: link.end })} onMouseLeave={() => setPreview(null)}>
-            <p className="nr-item-head"><span className="nr-kind" data-kind="message">{link.clipped ? 'Ritaglio dal Tutor' : link.author === 'tutor' ? 'Tutor' : 'Tu'}</span><span className="nr-message">{excerpt(link.message, 160)}</span></p>
+            <p className="nr-item-head"><span className="nr-kind" data-kind="message">{link.clipped ? source.format === 'link' ? 'Link salvato' : 'Ritaglio dal Tutor' : link.author === 'tutor' ? 'Tutor' : 'Tu'}</span><span className="nr-message">{excerpt(link.message, 160)}</span></p>
             <button type="button" className="small" data-testid="notebook-reader-open-message" onClick={() => onChat(link)}>
               <Icon name="chat" />Apri nella conversazione
             </button>

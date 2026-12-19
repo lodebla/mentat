@@ -8,6 +8,7 @@ import type { ProvisionalDisplay } from './provisional-state';
 import { TutorMarkdown } from './tutor-markdown';
 import { Icon } from './icons';
 import { NotebookCitations, SaveTutorSelection } from './notebook-context';
+import { WebSuggestions } from './web-search';
 
 const PREPARATION_CLOSED = 'La preparazione è conclusa: scrivi al Tutor dalla conversazione di studio.';
 
@@ -48,6 +49,7 @@ export function PreparationLog({ projectId, conversation, client }: { projectId:
         {entry.author === 'tutor'
           ? <div className="tutor-text"><strong>Tutor:</strong> <TutorMarkdown text={entry.text} /></div>
           : <p className="tutor-text"><strong>Tu:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>}
+        <WebSuggestions entry={entry} />
         <NotebookCitations entryId={entry.entryId} />
         {entry.interrupted && <p className="tutor-note" data-tone="danger">risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}
         {entry.delivery === 'queued' && <p className="tutor-note">{entry.deliveryNote ?? 'in coda'}</p>}

@@ -88,7 +88,7 @@ export function NotebookCitations({ entryId }: { entryId: string }) {
     });
     return items.length === 1 ? <div className="notebook-citations">{label} {citations}</div>
       : <details className="notebook-citations"><summary data-testid={`notebook-citations-${entryId}${items[0]!.clipped ? '-clips' : ''}`}>
-        {items.length} {items[0]!.clipped ? 'ritagli negli Appunti' : 'passaggi consultati'}</summary>{citations}</details>;
+        {items.length} {items[0]!.clipped ? 'salvataggi nel Notebook' : 'passaggi consultati'}</summary>{citations}</details>;
   };
   return <>{render(links.filter((link) => !link.clipped), links[0]!.author === 'tutor' ? 'Consultato' : 'Dal brano')}
     {render(links.filter((link) => link.clipped), 'Salvato in')}</>;

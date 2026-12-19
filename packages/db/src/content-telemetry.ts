@@ -39,7 +39,7 @@ const PREPARATION_BATCH = 200;
 const ADMISSIBLE_PROJECT = `
   NOT EXISTS (SELECT 1 FROM repository_imports pi WHERE pi.project_id = p.id AND (pi.is_private OR pi.private))
   AND NOT EXISTS (SELECT 1 FROM repository_sources ps WHERE ps.project_id = p.id AND (ps.is_private OR ps.private))
-  AND NOT EXISTS (SELECT 1 FROM project_events ne WHERE ne.project_id = p.id AND ne.event_type = 'notebook_changed')
+  AND NOT EXISTS (SELECT 1 FROM project_events ne WHERE ne.project_id = p.id AND ne.event_type IN ('notebook_changed', 'web_search_changed'))
   AND COALESCE((SELECT l.transition FROM object_lifecycle_events l
                 WHERE l.project_id = p.id AND l.object_type = 'project' AND l.object_id = p.id::text
                 ORDER BY l.transition_order DESC LIMIT 1), 'restored') <> 'archived'`;

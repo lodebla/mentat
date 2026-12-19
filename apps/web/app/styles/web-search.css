@@ -4,7 +4,7 @@
 .web-search > p[role="alert"] { margin: 0.25rem 0 0; }
 .web-search > p[role="alert"] button { margin-inline-start: 0.4rem; }
 
-.web-resources { margin-block-start: 0.5rem; padding-inline-start: 0.75rem; border-inline-start: 2px solid var(--border-strong); font-size: 0.86rem; color: var(--muted); }
+.web-resources { margin-block-start: 0.5rem; padding-inline-start: 0.75rem; border-inline-start: 1px solid var(--border-strong); font-size: 0.86rem; color: var(--muted); }
 .web-resources-heading { display: flex; align-items: center; gap: 0.35rem; margin: 0 0 0.3rem; font-size: 0.8rem; }
 .web-resources-heading .icon { width: 0.9rem; height: 0.9rem; flex: none; }
 .web-resources ul { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }

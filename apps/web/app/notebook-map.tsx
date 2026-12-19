@@ -101,7 +101,7 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
         </div>
         <div className="notebook-link-message">
           <p className="notebook-link-meta">
-            <Badge tone={link.author === 'learner' ? 'accent' : 'neutral'}>{link.author === 'learner' ? 'Tua domanda' : link.clipped ? 'Ritaglio dal Tutor' : 'Consultata dal Tutor'}</Badge>
+            <Badge tone={link.author === 'learner' ? 'accent' : 'neutral'}>{link.author === 'learner' ? 'Tua domanda' : !link.clipped ? 'Consultata dal Tutor' : source.format === 'link' ? 'Link salvato' : 'Ritaglio dal Tutor'}</Badge>
             <span>{sessionNames.get(link.sessionId)} · messaggio {link.seq}</span>
           </p>
           <p id={messageId} className="notebook-link-text">{link.author === 'learner' ? 'Spiegami questo passaggio' : link.message}</p>

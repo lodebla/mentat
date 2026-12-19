@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { notebookMarkdown, type NotebookDocument } from '@mentat/contract';
+import { notebookMarkdown, type NotebookDocument, type WebResource } from '@mentat/contract';
 import { buildExerciseView } from './assessment';
 import { readConversation } from './tutor-conversation';
 
@@ -75,7 +75,7 @@ const category = (input: Omit<DataExportCategory, 'file' | 'schemaVersion'> & { 
 /** Every entry of a session, as the app shows it to the learner (the conversation view, one page holding all of it). */
 const WHOLE_SESSION = { limit: 2_147_483_646 } as const;
 
-type ShownEntry = { entryId: string; seq: number; author: string; text: string; interrupted?: boolean; artifacts?: ShownArtifact[] } & Record<string, unknown>;
+type ShownEntry = { entryId: string; seq: number; author: string; text: string; interrupted?: boolean; artifacts?: ShownArtifact[]; webResources?: WebResource[] } & Record<string, unknown>;
 type ShownArtifact = {
   artifactId: string; type: string; status: string; semanticSummary?: string; svg?: string; note?: string;
   steps?: { text: string; artifacts?: ShownArtifact[] }[];
@@ -164,6 +164,7 @@ async function* sessionMarkdown(client: PoolClient, session: { id: string; proje
     const at = times.get(entry.entryId);
     page += `## ${entry.author === 'learner' ? 'Tu' : 'Tutor'}${at ? ` — ${at}` : ''}\n\n${entry.text}${entry.interrupted ? '\n\n_(risposta interrotta)_' : ''}\n\n`;
     for (const artifact of entry.artifacts ?? []) page += `${artifactMarkdown(artifact, session.id)}\n`;
+    for (const resource of entry.webResources ?? []) page += `Dal web: ${resource.source} — <${resource.url}>\n\n`;
     if (page.length >= 64 * 1024) {
       yield page;
       page = '';
@@ -203,7 +204,7 @@ const CATEGORIES: readonly DataExportCategory[] = [
   category({
     id: 'projects', producer: 'roadmap (R01, R14)',
     description: 'I tuoi progetti, anche archiviati: argomento, obiettivo, competenze confermate, stato (`active` o `archived`) e lo storico di archiviazioni e ripristini di progetto, nodi, fonti e allegati.',
-    fields: [['projectId', 'identificativo'], ['topic', 'argomento'], ['goal', 'obiettivo dichiarato'], ['status', '`active` o `archived`'], ['performances', 'competenze confermate'], ['excludeFromOtherProjectsSearch', 'preferenza di ricerca'], ['learnMentat', 'per il progetto «Impara Mentat»: se segue la versione installata; altrimenti null'], ['lifecycle', 'archiviazioni e ripristini con data'], ['createdAt', 'creazione']],
+    fields: [['projectId', 'identificativo'], ['topic', 'argomento'], ['goal', 'obiettivo dichiarato'], ['status', '`active` o `archived`'], ['performances', 'competenze confermate'], ['excludeFromOtherProjectsSearch', 'preferenza di ricerca'], ['webSearchProvider', 'motore autorizzato per la ricerca web o null'], ['learnMentat', 'per il progetto «Impara Mentat»: se segue la versione installata; altrimenti null'], ['lifecycle', 'archiviazioni e ripristini con data'], ['createdAt', 'creazione']],
     records: jsonRecords(`SELECT jsonb_build_object(
         'projectId', p.id, 'topic', p.topic, 'goal', p.goal, 'createdAt', ${iso('p.created_at')}, 'updatedAt', ${iso('p.updated_at')},
         'learnMentat', (SELECT jsonb_build_object('followsInstalledVersion', m.follows_installed_version) FROM learn_mentat_projects m WHERE m.project_id = p.id),
@@ -211,6 +212,7 @@ const CATEGORIES: readonly DataExportCategory[] = [
                              ORDER BY l.transition_order DESC LIMIT 1) = 'archived' THEN 'archived' ELSE 'active' END,
         'performances', (SELECT s.confirmed FROM project_performance_selections s WHERE s.project_id = p.id),
         'excludeFromOtherProjectsSearch', p.exclude_from_other_projects_search,
+        'webSearchProvider', (SELECT w.provider FROM project_web_search w WHERE w.project_id = p.id),
         'lifecycle', COALESCE((SELECT jsonb_agg(jsonb_build_object('objectType', l.object_type, 'objectId', l.object_id, 'transition', l.transition, 'occurredAt', ${iso('l.occurred_at')})
           ORDER BY l.transition_order) FROM object_lifecycle_events l WHERE l.project_id = p.id), '[]'::jsonb)) AS record
       FROM projects p WHERE p.account_id = $1 ORDER BY p.created_at, p.id`),
@@ -252,7 +254,7 @@ const CATEGORIES: readonly DataExportCategory[] = [
   category({
     id: 'conversations', producer: 'tutor (T01, T06, T08, T10, T13, T22)',
     description: 'Le conversazioni delle sessioni come le vedi nell\'app, in forma strutturata: ogni messaggio con autore e testo, e i contenuti del Tutor che vi sono mostrati (spiegazioni a passi, confronti, previsioni con la tua scelta e il risultato, diagrammi e grafici con descrizione e disegno SVG). Il risultato di una previsione a cui non hai ancora risposto non c\'è, come nell\'app; di un diagramma segnalato o non mostrato restano stato e descrizione.',
-    fields: [['projectId', 'progetto'], ['sessionId', 'sessione'], ['entries', 'messaggi in ordine: `entryId`, `author`, `text`, `nodeId` (il nodo su cui è stato scritto, in una chat passata per più nodi), e in `artifacts` i contenuti mostrati con `artifactId` (lo stesso di `artifact_interactions`)'], ['sections', 'in una chat passata per più nodi, i cambi di nodo in ordine: `seq` da cui inizia la sezione, `nodeId`, `by` (`learner` o `tutor`, chi ha spostato la chat)']],
+    fields: [['projectId', 'progetto'], ['sessionId', 'sessione'], ['entries', 'messaggi in ordine: `entryId`, `author`, `text`, `nodeId` (il nodo su cui è stato scritto, in una chat passata per più nodi), `webResources` (link esterni scelti per il messaggio), e in `artifacts` i contenuti mostrati con `artifactId` (lo stesso di `artifact_interactions`)'], ['sections', 'in una chat passata per più nodi, i cambi di nodo in ordine: `seq` da cui inizia la sezione, `nodeId`, `by` (`learner` o `tutor`, chi ha spostato la chat)']],
     async *records(context) {
       for await (const session of rows<{ id: string; project_id: string }>(context.client,
         'SELECT s.id, s.project_id FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE p.account_id = $1 ORDER BY s.started_at, s.id', [context.accountId])) {

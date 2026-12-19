@@ -89,6 +89,7 @@ export interface TestEnvironmentOptions {
   readonly deploymentMode?: 'self-hosted' | 'managed';
   readonly allowUsernames?: boolean;
   readonly telemetryDestination?: string;
+  readonly webSearchOrigin?: string;
   /** Conversation entries beyond which the Tutor context is compacted (the installation default otherwise). */
   readonly compactionThresholdEntries?: number;
   /** Days in which the «Riformula» choices are counted (the installation default otherwise). */
@@ -250,6 +251,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
     delete childEnvironment.MENTAT_PUSH_SUBJECT;
     delete childEnvironment.MENTAT_PUSH_ENDPOINT_ORIGINS;
   }
+  if (options.webSearchOrigin && options.egress) childEnvironment.MENTAT_WEB_SEARCH_ORIGIN = options.webSearchOrigin;
+  else delete childEnvironment.MENTAT_WEB_SEARCH_ORIGIN;
   if (options.egress) {
     childEnvironment.MENTAT_TEST_DNS_SERVER = options.egress.dnsServer;
     childEnvironment.MENTAT_TEST_EGRESS_ROUTES = JSON.stringify(options.egress.routes);

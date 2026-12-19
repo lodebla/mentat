@@ -133,6 +133,9 @@ describe('F24: restore of a dump taken before account deletions', () => {
     // Before the dump: Contenuti on, an unsent copy, a Git token, a session.
     const { learner, copyId, credentialId } = await withDatabase(async (database) => {
       const learner = await account(database, before);
+      const projectId = randomUUID();
+      await database.pool.query("INSERT INTO projects (id, account_id, topic, status, created_at, updated_at) VALUES ($1,$2,'Web','ready',$3,$3)", [projectId, learner, before]);
+      await database.pool.query("INSERT INTO project_web_search (project_id, provider, version) VALUES ($1,'https://motore.example.org',1)", [projectId]);
       await database.pool.query(
         `INSERT INTO telemetry_decisions (id, scope, account_id, author_account_id, level, enabled, destination, information_version, decided_at)
          VALUES ($1, 'account', $2, $2, 'content', true, 'https://collector.example.test', 'v1', $3)`, [randomUUID(), learner, before]);
@@ -194,6 +197,8 @@ describe('F24: restore of a dump taken before account deletions', () => {
     expect(await leftovers()).toEqual([]);
 
     await withDatabase(async (database) => {
+      expect((await database.pool.query('SELECT w.provider, w.version FROM project_web_search w JOIN projects p ON p.id=w.project_id WHERE p.account_id=$1', [learner])).rows)
+        .toEqual([{ provider: null, version: 2 }]);
       // The revocation holds: Contenuti off, the copy a marker without content that never leaves.
       expect((await database.pool.query<{ enabled: boolean }>(
         `SELECT enabled FROM telemetry_decisions WHERE scope = 'account' AND account_id = $1 AND level = 'content'

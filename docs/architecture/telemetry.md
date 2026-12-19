@@ -58,6 +58,7 @@ Le fonti precedenti alla migrazione non sono mai copiate.
 
 ## Esclusioni e minimizzazione
 Un progetto con una sorgente privata (token, cartella `local:`, host di `MENTAT_GIT_INTERNAL_HOSTS`) o archiviato non produce copie; la sorgente privata mostra l'avviso `PRIVATE_SOURCE_CONTENT_NOTICE`.
+La stessa esclusione vale dopo la prima modifica del Notebook o della preferenza di ricerca web nel progetto. Resta in vigore dopo la rimozione dell’ultima fonte o la revoca della ricerca.
 Allegati, letture di altri progetti e risposte che hanno letto allegati restano marcatori senza contenuto.
 Del codice pubblico partono solo riferimenti (URL, commit, file, righe); nei progetti con repository il codice nei testi è sostituito da `[codice omesso]`.
 I testi passano per `minimizePersonalData` (email, telefoni, link, segreti, identificativi noti dell'account, nomi riconosciuti da segnali o da due parole maiuscole).

@@ -2,6 +2,7 @@ import { HISTORY_TOOL_TEXTS } from '@mentat/db';
 import { learnerClaimVerified } from '@mentat/engine';
 import { createTutorToolRegistry, HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, OPEN_NODE_TUTOR_TOOL, REPOSITORY_TUTOR_TOOLS, TUTOR_SCENARIO_NODE, TUTOR_SCENARIO_NODES, TUTOR_SCENARIO_PRETEST_QUESTION, TUTOR_SCENARIO_ROADMAP, TUTOR_SCENARIO_VERIFIED_NODE, type OpenNodeArgs, type TutorScenario } from '@mentat/llm';
 import { NODE_UNAVAILABLE, openNodeRefusal, tutorPretestRead } from '../../web/src/lib/tutor-context';
+import { WEB_SEARCH_TUTOR_TOOL } from '@mentat/llm';
 
 /**
  * The tools of a Tutor scenario of the model verification as the web turn offers them (`apps/web/src/lib/tutor-conversation.ts`): the
@@ -24,6 +25,9 @@ export function tutorScenarioTools(scenario: TutorScenario, record: (name: strin
     read_pretest: recorded('read_pretest', () => scenario.pretestVerified
       ? tutorPretestRead({ questions: [TUTOR_SCENARIO_PRETEST_QUESTION], roadmap: TUTOR_SCENARIO_ROADMAP, inactive: new Map() }) : { questions: [] }),
     ...scenario.notebook ? { search_notebook: recorded('search_notebook', () => scenario.notebook) } : {},
+    ...scenario.webSearch ? { web_search: recorded('web_search', () => [{ title: 'Righe senza ordini: la LEFT JOIN', source: 'aula.example.org',
+      resourceId: '818508ca-3f70-4450-88f2-4c0709903253', language: 'it', estimatedDuration: 120, contentType: 'video',
+      reasonForSelection: 'Un esempio introduttivo sul caso di un cliente senza ordini.' }]) } : {},
     ...repository ? {
       list_files: recorded('list_files', () => ({ files: Object.keys(repository).map((path) => ({ path })) })),
       read_file: recorded('read_file', ({ path }) => {
@@ -36,7 +40,10 @@ export function tutorScenarioTools(scenario: TutorScenario, record: (name: strin
       })),
     } : {},
   };
-  const registry = createTutorToolRegistry().with([...repository ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS, ...scenario.notebook ? [NOTEBOOK_TUTOR_TOOL] : [], OPEN_NODE_TUTOR_TOOL]);
+  const registry = createTutorToolRegistry().with([
+    ...repository ? REPOSITORY_TUTOR_TOOLS : [], ...HISTORY_TUTOR_TOOLS, ...scenario.notebook ? [NOTEBOOK_TUTOR_TOOL] : [],
+    ...scenario.webSearch ? [WEB_SEARCH_TUTOR_TOOL] : [], OPEN_NODE_TUTOR_TOOL,
+  ]);
   // The tools runTutorAgent offers: every pedagogical action, read_node and the internal tools that have a handler.
   const offered = registry.tools.filter((tool) => tool.kind === 'pedagogical' || tool.name === 'read_node' || tool.name in internalTools);
   const nodes = TUTOR_SCENARIO_NODES.map((node) => (scenario.pretestVerified && node.concept.id === TUTOR_SCENARIO_VERIFIED_NODE.concept.id ? TUTOR_SCENARIO_VERIFIED_NODE : node));
