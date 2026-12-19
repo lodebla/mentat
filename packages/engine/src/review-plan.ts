@@ -263,7 +263,8 @@ function reentryOrder<E extends { readonly candidate: { readonly source: ReviewP
     if (source.estimatedDurationSeconds === null && source.itemObtainable === false) continue;
     const concept = `${source.projectId}\u0000${source.conceptId}`;
     if (concepts.has(concept)) {
-      additional.push(entry);
+      // Spare time goes only to ready recalls: a further recall without an item would take the place of a ready one and ask for an item.
+      if (source.estimatedDurationSeconds !== null) additional.push(entry);
       continue;
     }
     concepts.add(concept);

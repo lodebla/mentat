@@ -237,6 +237,20 @@ describe('composeReviewPlan at a return after a significant pause (V07)', () => 
     expect(plan.samplesWithoutItem).toEqual([{ projectId: 'p', targetId: 'z1', targetRevision: '1', conceptId: 'basics', level: 2, recallOnly: true }]);
   });
 
+  it('spends the spare time on a ready further recall, never on one without an item', () => {
+    const plan = composeReviewPlan({
+      now, timeZone: null, budgetSeconds: 120, reservedSeconds: 0,
+      reentry: { projectId: 'p', prerequisiteConceptIds: [] },
+      candidates: [
+        candidate('p', 'z1', { ...late(4, 4), conceptId: 'basics' }),
+        candidate('p', 'z2', { ...late(3, 4), conceptId: 'basics', estimatedDurationSeconds: null }),
+        candidate('p', 'z3', { ...equal, conceptId: 'basics' }),
+      ],
+    });
+    expect(plan.items.map(({ targetId }) => targetId)).toEqual(['z1', 'z3']);
+    expect(plan.samplesWithoutItem).toEqual([]);
+  });
+
   it('asks Exercises only for the samples the budget lets in: a sample without an item takes the place of the shortest ready estimate', () => {
     const plan = composeReviewPlan({
       now, timeZone: null, budgetSeconds: 120, reservedSeconds: 0,

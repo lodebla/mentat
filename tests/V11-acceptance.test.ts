@@ -298,6 +298,8 @@ describe('V11 acceptance: il rientro è un ripasso ordinario con il solo motivo 
     // The study session on «Repliche» is left suspended: the learner moved on to «Sharding» before the pause (no study there).
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'sharding', access: 'learner_request', newChat: true });
     await expect.poll(async () => (await client.getProject(projectId)).focus.sessions.find(({ sessionId }) => sessionId === studySessionId)?.status, { timeout: 60_000 }).toBe('suspended');
+    // Room for one recall per concept only: r2 stays to the distribution after the sample, which the conclusion below reads.
+    await client.setReviewDuration({ commandId: newCommandId(), minutes: 2 });
     await travel(10);
     const plan = await reviewPlan();
     expect(plan.reentry!.orderReason).toMatch(REASON);
