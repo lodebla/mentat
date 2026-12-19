@@ -1,0 +1,49 @@
+/* Notebook map: sources, passages and chat messages side by side. Every rule is scoped to .notebook-map; tokens come from styles.css. */
+
+.notebook-map { container: notebook-map / inline-size; display: grid; gap: 0.75rem; min-width: 0; }
+.notebook-map ul { list-style: none; margin: 0; padding: 0; }
+.notebook-map li { margin: 0; }
+.notebook-map p { margin: 0; max-width: none; }
+
+/* Bar: the two ways in, as a segmented control that stays in reach while the list scrolls. */
+.notebook-map-bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 0.5rem; padding-block: 0.25rem; background: var(--surface); }
+.notebook-map-views { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-inner); background: var(--surface-3); }
+.notebook-map-views button { margin: 0; border-color: transparent; background: transparent; box-shadow: none; color: var(--muted); border-radius: var(--r-control); }
+.notebook-map-views button[aria-pressed="true"] { background: var(--surface); border-color: var(--border); color: var(--fg-strong); box-shadow: 0 1px 2px light-dark(rgb(15 20 30 / 0.08), rgb(0 0 0 / 0.4)); }
+.notebook-map-n { font-size: 0.78rem; font-weight: 620; color: var(--muted); font-variant-numeric: tabular-nums; }
+.notebook-map-hint { color: var(--muted); font-size: 0.93rem; }
+
+/* Groups: one per source or per chat, separated by a rule; no card per group. */
+.notebook-groups > li + li { border-top: 1px solid var(--border); padding-top: 0.75rem; margin-top: 0.75rem; }
+.notebook-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; }
+.notebook-group-title { display: flex; align-items: center; gap: 0.4rem; min-width: 0; margin: 0; font-size: 0.96rem; }
+.notebook-group-title .icon { color: var(--muted); }
+.notebook-group[data-format="appunti"] .notebook-group-title .icon { color: var(--accent-text); }
+.notebook-group-count { color: var(--muted); font-size: 0.86rem; }
+.notebook-group-open { margin-inline-start: auto; }
+
+/* A link: the passage and the message it belongs to, beside each other when there is room, one above the other when not. */
+.notebook-map .notebook-links { display: grid; gap: 0.5rem; margin-top: 0.6rem; }
+.notebook-link { display: grid; grid-template-columns: 1fr; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface-2); overflow: hidden; }
+.notebook-link > div { display: grid; align-content: start; justify-items: start; gap: 0.4rem; min-width: 0; padding: 0.6rem 0.75rem; }
+.notebook-link-message { border-top: 1px solid var(--border); background: var(--surface); }
+.notebook-link[data-author="learner"] .notebook-link-message { background: var(--accent-soft); }
+.notebook-link-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; color: var(--muted); font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+.notebook-link-source { color: var(--fg-strong); font-weight: 600; }
+.notebook-link-quote { margin: 0; padding: 0 0 0 0.75rem; border-inline-start: 2px solid var(--border-strong); color: var(--fg); white-space: pre-wrap; }
+.notebook-link-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; color: var(--fg); white-space: pre-wrap; }
+.notebook-link button { margin: 0; }
+
+@container notebook-map (min-width: 620px) {
+  .notebook-link { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .notebook-link-message { border-top: 0; border-inline-start: 1px solid var(--border); }
+}
+
+@container notebook-map (max-width: 360px) {
+  .notebook-group-open { margin-inline-start: 0; }
+  .notebook-link > div { padding: 0.5rem 0.6rem; }
+}
+
+@media (pointer: coarse) {
+  .notebook-map button.small { min-height: 44px; padding-inline: 0.8rem; }
+}

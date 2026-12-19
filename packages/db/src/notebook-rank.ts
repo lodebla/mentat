@@ -1,0 +1,119 @@
+import type { NotebookPassage } from '../../contract/src/notebook';
+
+export type NotebookHit = NotebookPassage & { title: string; text: string; markId?: string; note?: string };
+
+/** Words that carry no topic in an Italian or English question; dropped unless the query has nothing else. */
+const STOPWORDS = new Set(`
+a ad al allo ai agli all alla alle anche c che chi ci col come con cos cosa cui d da dal dallo dai dagli dall dalla dalle de dei del dello degli dell della delle di dove e ed gli ha hanno ho i il in l la le lo loro ma mi ne nel nello nei negli nell nella nelle no non o per perche piu po qual quale quali quando quanto questa queste questi questo quella quelle quelli quello se si sia sono su sul sullo sui sugli sull sulla sulle ti tra fra tu un una uno vi
+about an and are as at be by can do does for from how i if is it its of on or that the this to was what when where which who why with
+`.trim().split(/\s+/));
+
+const FIELD_WEIGHT = { text: 1, title: 1.5, note: 1.2 } as const;
+type Field = keyof typeof FIELD_WEIGHT;
+
+/** Accent-free, lower-case word stems; `+` and `#` stay attached so C++ and C# remain distinct terms. */
+function words(value: string): string[] {
+  return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+[+#]*/gu) ?? [];
+}
+
+/** A light stem for Italian inflection: algoritmo and algoritmi meet, short words stay whole. */
+function stem(word: string): string {
+  let end = word.length;
+  if (end < 5) return word;
+  while (end > 4 && 'aeiou'.includes(word[end - 1]!)) end -= 1;
+  return word.slice(0, end);
+}
+
+function terms(value: string, keepStopwords: boolean): string[] {
+  return words(value).filter((word) => keepStopwords || !STOPWORDS.has(word)).map(stem);
+}
+
+/** Positions of each term in a field's sequence of content stems. */
+function positions(sequence: readonly string[]): Map<string, number[]> {
+  const found = new Map<string, number[]>();
+  sequence.forEach((term, index) => { const list = found.get(term); if (list) list.push(index); else found.set(term, [index]); });
+  return found;
+}
+
+function containsPhrase(sequence: readonly string[], phrase: readonly string[]): boolean {
+  for (let start = 0; start + phrase.length <= sequence.length; start += 1) {
+    if (phrase.every((term, offset) => sequence[start + offset] === term)) return true;
+  }
+  return false;
+}
+
+/** Share of the matched terms over the shortest stretch of the field that holds them all: 1 when they stand side by side. */
+function closeness(found: Map<string, number[]>, matched: readonly string[]): number {
+  if (matched.length < 2) return 0;
+  const events = matched.flatMap((term, which) => (found.get(term) ?? []).map((at) => ({ at, which }))).sort((a, b) => a.at - b.at);
+  const seen = new Map<number, number>();
+  let best = Infinity;
+  let left = 0;
+  for (const event of events) {
+    seen.set(event.which, (seen.get(event.which) ?? 0) + 1);
+    while (seen.size === matched.length) {
+      const first = events[left]!;
+      best = Math.min(best, event.at - first.at + 1);
+      const count = seen.get(first.which)! - 1;
+      if (count) seen.set(first.which, count); else seen.delete(first.which);
+      left += 1;
+    }
+  }
+  return Number.isFinite(best) ? matched.length / best : 0;
+}
+
+/**
+ * Orders preselected passages for a query: a passage holding every query term side by side and in order comes first, then the
+ * others by inverse term frequency over the candidates, closeness of the terms and coverage of the query. Title and note count
+ * as well as the text. Returns the original objects, at most `limit`, one per passage, and none without a matching term.
+ */
+export function rankNotebook(hits: readonly NotebookHit[], query: string, limit: number): NotebookHit[] {
+  const count = Math.floor(limit);
+  if (!(count > 0) || hits.length === 0) return [];
+  const content = terms(query, false);
+  const keepStopwords = content.length === 0;
+  const phrase = keepStopwords ? terms(query, true) : content;
+  const unique = [...new Set(phrase)];
+  if (unique.length === 0) return [];
+
+  const documents = hits.map((hit) => {
+    const sequences: Record<Field, string[]> = { text: terms(hit.text, keepStopwords), title: terms(hit.title, keepStopwords), note: terms(hit.note ?? '', keepStopwords) };
+    const fields: Record<Field, Map<string, number[]>> = { text: positions(sequences.text), title: positions(sequences.title), note: positions(sequences.note) };
+    return { hit, fields, sequences };
+  });
+  const averageLength = documents.reduce((sum, doc) => sum + doc.sequences.text.length, 0) / documents.length || 1;
+  const rarity = new Map(unique.map((term) => {
+    const frequency = documents.filter((doc) => (Object.keys(FIELD_WEIGHT) as Field[]).some((field) => doc.fields[field].has(term))).length;
+    return [term, Math.log(1 + (documents.length - frequency + 0.5) / (frequency + 0.5))];
+  }));
+  const totalRarity = unique.reduce((sum, term) => sum + rarity.get(term)!, 0);
+
+  const scored = documents.flatMap((doc, index) => {
+    const matched = unique.filter((term) => (Object.keys(FIELD_WEIGHT) as Field[]).some((field) => doc.fields[field].has(term)));
+    if (matched.length === 0) return [];
+    const length = doc.sequences.text.length;
+    let relevance = 0;
+    for (const term of matched) {
+      const frequency = doc.fields.text.get(term)?.length ?? 0;
+      const saturated = (frequency * 2.2) / (frequency + 1.2 * (0.25 + 0.75 * (length / averageLength)));
+      const elsewhere = (doc.fields.title.has(term) ? FIELD_WEIGHT.title : 0) + (doc.fields.note.has(term) ? FIELD_WEIGHT.note : 0);
+      relevance += rarity.get(term)! * (saturated + elsewhere);
+    }
+    const coverage = matched.reduce((sum, term) => sum + rarity.get(term)!, 0) / totalRarity;
+    const near = Math.max(...(Object.keys(FIELD_WEIGHT) as Field[]).map((field) => closeness(doc.fields[field], matched.filter((term) => doc.fields[field].has(term)))));
+    const whole = (Object.keys(FIELD_WEIGHT) as Field[]).some((field) => containsPhrase(doc.sequences[field], phrase));
+    return [{ hit: doc.hit, index, whole, score: coverage * coverage * (relevance + near * totalRarity) }];
+  });
+
+  scored.sort((a, b) => Number(b.whole) - Number(a.whole) || b.score - a.score || a.index - b.index);
+  const taken = new Set<string>();
+  const ranked: NotebookHit[] = [];
+  for (const { hit } of scored) {
+    const key = `${hit.sourceId}\u0000${hit.version}\u0000${hit.start}\u0000${hit.end}`;
+    if (taken.has(key)) continue;
+    taken.add(key);
+    ranked.push(hit);
+    if (ranked.length === count) break;
+  }
+  return ranked;
+}
