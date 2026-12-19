@@ -98,7 +98,8 @@ test('phone: an unanswered question makes «Chiedi un esercizio» ask first, the
   }, { timeout: 30_000 }).toBe('admitted');
   await reloadConversation(page);
   const chat = page.getByRole('region', { name: 'Conversazione di studio' });
-  await expect(chat.getByText(question)).toBeVisible();
+  // The entry itself, not the streamed text that precedes it: only a delivered question waits for an answer.
+  await expect(chat.locator('.tutor-entry[data-author="tutor"]').filter({ hasText: question })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
 
   let sends = 0;
