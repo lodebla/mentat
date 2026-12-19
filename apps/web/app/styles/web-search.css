@@ -1,0 +1,23 @@
+/* Web search of the Tutor: the project setting (laid out as .search-exclusion) and the pages found under a Tutor message. */
+.web-search-host { font-weight: 540; color: var(--fg-strong); overflow-wrap: anywhere; }
+.web-search .search-exclusion-hint { max-width: 72ch; }
+.web-search > p[role="alert"] { margin: 0.25rem 0 0; }
+.web-search > p[role="alert"] button { margin-inline-start: 0.4rem; }
+
+.web-resources { margin-block-start: 0.5rem; padding-inline-start: 0.75rem; border-inline-start: 2px solid var(--border-strong); font-size: 0.86rem; color: var(--muted); }
+.web-resources-heading { display: flex; align-items: center; gap: 0.35rem; margin: 0 0 0.3rem; font-size: 0.8rem; }
+.web-resources-heading .icon { width: 0.9rem; height: 0.9rem; flex: none; }
+.web-resources ul { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.web-resource { display: grid; gap: 0.1rem; min-width: 0; }
+.web-resource p { margin: 0; overflow-wrap: anywhere; }
+.web-resource-link { display: inline-flex; align-items: baseline; gap: 0.3rem; width: fit-content; max-width: 100%; font-weight: 540; color: var(--accent-text); text-decoration: none; overflow-wrap: anywhere; padding-block: 0.15rem; }
+.web-resource-link:hover { text-decoration: underline; }
+.web-resource-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.web-resource-link .icon { width: 0.85rem; height: 0.85rem; flex: none; align-self: center; }
+.web-resource-meta { font-size: 0.8rem; }
+.web-resource-why { color: var(--fg); }
+.web-resource-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; margin-block-start: 0.2rem; }
+.web-resource-saved { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; color: var(--success); }
+.web-resource-saved .icon { width: 0.9rem; height: 0.9rem; flex: none; }
+.web-resource-saved button { color: var(--fg-strong); }
+.web-resource-error { color: var(--danger); overflow-wrap: anywhere; }
