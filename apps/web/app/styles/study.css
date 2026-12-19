@@ -3,7 +3,7 @@
 
 /* Flex rows below space their buttons with `gap`, not the global `button + button` margin. */
 :is(.exercise-submit-bar, .assessment-bar, .review-bar, .session-actions, .roadmap-entry-bar, .tutor-composer-actions, .row-actions,
-  .exercise-error, .tutor-callout, .node-detail-cta, .review-ask, .tutor-options, .attachment-archive-notice .actions) > button + button { margin-inline-start: 0; }
+  .exercise-error, .tutor-callout, .node-detail-cta, .review-ask, .tutor-options, .attachment-archive-notice .actions, .tutor-exercise-confirm-actions) > button + button { margin-inline-start: 0; }
 
 /* ---------- Availability colours: one dot per node, the same everywhere ---------- */
 .node-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
@@ -403,11 +403,17 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 .tutor-composer-alert { margin: 0; }
 .tutor-reply-to { display: flex; align-items: center; gap: 0.5rem; margin: 0; padding: 0.35rem 0.4rem 0.35rem 0.7rem; border-radius: var(--r-inner); background: var(--warning-soft); font-size: 0.84rem; }
 .tutor-reply-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* DOCK: «Chiedi un esercizio» with a question still waiting for the learner asks first, in the dock, above the composer. */
+.tutor-exercise-confirm { display: grid; gap: 0.5rem; padding: 0.6rem 0.75rem; border-radius: var(--r-inner); background: var(--warning-soft); font-size: 0.88rem; }
+.tutor-exercise-confirm > p { margin: 0; color: var(--fg-strong); }
+.tutor-exercise-confirm-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.tutor-exercise-confirm-actions > button { min-height: 40px; }
 .tutor-composer-box { display: grid; gap: 0.4rem; width: 100%; padding: 0.4rem 0.4rem 0.4rem 0.5rem; border: 1px solid var(--border-strong); border-radius: var(--r-card); background: var(--input, var(--surface)); box-shadow: var(--shadow-raised); transition: border-color 140ms ease-out, box-shadow 140ms ease-out; }
 .tutor-composer-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.4rem; min-width: 0; }
 .tutor-composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-/* One line at rest; grows with the text (field-sizing) up to about eight lines, then scrolls. */
-.tutor-composer-box textarea { flex: 1 1 11rem; min-width: 0; min-height: 40px; max-height: calc(7lh + 40px); padding: max(0px, 20px - 0.5lh) 0; border: 0; background: transparent; box-shadow: none; resize: none; field-sizing: content; }
+/* One line at rest; grows with the text (field-sizing) up to about eight lines, never past a third of the visible height (DOCK: with the
+   keyboard open on a phone the screen is short), then scrolls inside. */
+.tutor-composer-box textarea { flex: 1 1 11rem; min-width: 0; min-height: 40px; max-height: min(calc(7lh + 40px), 30dvh); overflow-y: auto; padding: max(0px, 20px - 0.5lh) 0; border: 0; background: transparent; box-shadow: none; resize: none; field-sizing: content; }
 .tutor-composer-box textarea:focus, .tutor-composer-box textarea:focus-visible { outline: none; box-shadow: none; }
 .tutor-composer-actions { display: flex; align-items: center; gap: 0.35rem; }
 .tutor-composer-actions > button { min-height: 40px; }
@@ -498,6 +504,11 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 /* The global fieldset rule starts its items: the answer field takes the whole width, empty or not. */
 .exercise-open { display: grid; justify-self: stretch; gap: 0.35rem; font-size: 0.86rem; }
 .exercise-open textarea { width: 100%; }
+/* DOCK: an open answer starts at three lines and grows like the composer, scrolling inside past its cap. Its form (field, «Invia», «Non lo
+   so») sticks to the bottom of the scroller while the learner scrolls up through a long statement: the log on a desktop, the screen on a
+   phone. It sticks within the exercise card only, so it never covers what comes before or after the card. */
+.exercise-form:has(> .exercise-answer[data-type="open_short"]) { position: sticky; bottom: 0; z-index: 2; margin-inline: -1.25rem; padding: 0.75rem 1.25rem calc(0.75rem + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border); background: var(--surface); }
+.exercise-answer[data-type="open_short"] textarea { min-height: calc(3lh + 0.7rem + 2px); max-height: min(calc(7lh + 0.7rem + 2px), 30dvh); overflow-y: auto; }
 .exercise-submit-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .exercise-submit-bar > button.large { min-height: 44px; min-width: 7rem; }
 .exercise-unclear { margin-inline-start: auto; color: var(--muted); }
@@ -696,6 +707,9 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
   .node-detail-cta { justify-items: stretch; flex-basis: 100%; }
   .node-detail-cta > button { width: 100%; }
   .exercise-panel { padding: 1rem; }
+  .exercise-form:has(> .exercise-answer[data-type="open_short"]) { margin-inline: -1rem; padding-inline: 1rem; }
+  /* The keyboard shortcuts stay the form's text for a screen reader; on a phone the line goes to the answer. */
+  .exercise-hint { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .exercise-option { justify-self: stretch; width: 100%; }
   .exercise-difficulty { grid-template-columns: minmax(0, 1fr); }
   .exercise-pair { grid-template-columns: minmax(0, 1fr); }

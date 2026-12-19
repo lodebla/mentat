@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import { cookies, headers } from 'next/headers';
 import './styles.css';
@@ -35,6 +35,10 @@ export const metadata: Metadata = {
   title: 'Mentat',
   description: 'Ambiente persistente di apprendimento.',
 };
+
+// DOCK: on Android Chrome the keyboard shrinks the layout viewport instead of covering it, so what sticks to the bottom of the screen
+// (the composer, the answer of an exercise) stays above the keyboard.
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, interactiveWidget: 'resizes-content' };
 
 async function shellState(): Promise<{ account: ShellAccount; projects: ShellProject[] } | null> {
   try {
