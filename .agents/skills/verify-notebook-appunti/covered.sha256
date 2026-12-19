@@ -1,0 +1,4 @@
+d98e3bd6799ca6cd125bd0233c1d1a3a4476d55ab133513029520551158f3a01  packages/db/src/notebook.ts
+599ae461e6c152be2334a813bb5e3325152f3fe4ddd8ee391c0453ba5582b2ee  packages/db/src/assessment.ts
+ce9c761fc02ffcd0a978426ee9f2e93fc31156b6a0f43126128a021b593cb237  packages/db/migrations/0140_NOTEBOOK_personal_sources.sql
+1ea16ad715f37bdf4c9d95be2cbd62f86177d0d12176ebd32f8dfdb81eaf2475  packages/contract/src/notebook.ts
