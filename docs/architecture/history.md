@@ -66,7 +66,7 @@ Il nodo attivo e i suoi vicini diretti (prerequisiti e nodi che lo richiedono) p
 Ogni altro nodo porta `obiettivi` con solo `id` ed `enunciato` (TUTOR12): il Tutor trova nella mappa il nodo in cui si tratta un argomento, e una domanda o un rinvio a un altro nodo lo nomina dalla mappa, mai da un nome detto prima nella conversazione.
 Solo i target del nodo attivo portano:
 
-- `partenza`, decisa dal codice: `problema` se il nodo è verificato dalla sua prova del pretest (`probeVerifiedConceptIds`: orientamento diretto `verified_l2` con un superamento del pretest sulla revisione corrente di un suo target, la stessa qualifica della copertura e della scala dei livelli; anche `pretest` dice «verificato» solo allora) o il target ha un superamento valido (`livelloSuperato`), altrimenti `spiegazione`.
+- `partenza`, decisa dal codice: `problema` se il pretest ha verificato il target (`probeVerifiedTargetIds`: tutti i target di un nodo con la prima domanda superata, oppure il solo target di una domanda sulle basi superata; la stessa qualifica della copertura e della scala dei livelli) o il target ha un superamento valido (`livelloSuperato`), altrimenti `spiegazione`.
   Un nodo solo presunto dal pretest parte dalla spiegazione.
 - `domandeDiFila`: le azioni `ask` consecutive del Tutor della sessione, dalla più recente, che hanno dichiarato il target in `targetIds` (`tutor_entries.covered_target_ids`, voci non interrotte); ogni altra azione interrompe la serie, anche un `next`, che non scrive voci (l'evento `next_step_proposed` della sessione), un esercizio somministrato nella sessione e un cambio di nodo.
   Nessuna regola del codice agisce su questo numero: è un'informazione per il Tutor.

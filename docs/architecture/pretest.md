@@ -73,7 +73,7 @@ Gli stati di memoria e gli aggiornamenti Elo già registrati da risposte del pre
 
 Il beneficio sul nodo intero (tutti i target coperti, la scala che parte da L2) richiede la sonda superata di quel nodo: un orientamento diretto `verified_l2` con un `pass` dato nel pretest sulla revisione corrente di un suo target, che lo sostenga ancora o che un `pass` di studio successivo sullo stesso target abbia sostituito confermandolo (`probeVerifiedConceptIds`, engine `coverage.ts`).
 Un fallimento successivo porta il nodo a `needs_check` e toglie il beneficio; un `verified_l2` di un nodo mai sondato, nato solo da `pass` di studio, è la verifica di quei target e non copre i fratelli.
-È la sola qualificazione letta dal gate di copertura, dal pannello, dalla scala e dal contesto del Tutor.
+La copertura, la scala e il contesto del Tutor leggono la qualificazione per target (`probeVerifiedTargetIds`): i target di un nodo con la sonda superata, più il solo target di una domanda sulle basi superata.
 Una risposta del pretest non misura il richiamo (`recall_outcome = 'not_measured'`, nessun voto FSRS) e la lettura dei progressi (target affrontati, riconferme, copertura dei ripassi, ritenzione) non la conta; resta nello storico.
 Nell'esportazione Qualità resta nei dati dell'item (`exercise_outcomes`) ma non è un tentativo di apprendimento (`learning_measures`); nella diagnostica del pool una sonda si confronta solo con altre sonde.
 Contestarla non ricalcola l'Elo (non l'ha alimentato); una catena di sonde contestate smette di sostituirle oltre la soglia ma non mette mai il target in revisione per lo studio.
