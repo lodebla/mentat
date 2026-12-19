@@ -73,7 +73,7 @@ function fold(text: string): string {
 }
 
 function terms(text: string): string[] {
-  return fold(text).split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 2 && !STOPWORDS.has(word));
+  return (fold(text).match(/[cf]#|c\+\+|[\p{L}\p{N}]+/gu) ?? []).filter((word) => word.length >= 2 && !STOPWORDS.has(word));
 }
 
 /** Light stemming: words of five letters or more match on their first five, so «derivata» matches «derivate». */

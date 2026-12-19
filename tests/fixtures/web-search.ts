@@ -13,7 +13,7 @@ export async function searchOrigin() {
     request.on('end', () => {
       const fields = Object.fromEntries(new URLSearchParams(body));
       requests.push({ path: request.url!, method: request.method!, fields });
-      if (fields.q === 'indisponibile') { response.writeHead(503); response.end('Solo il gestore deve vedere questo.'); return; }
+      if (fields.q === 'indisponibile' || fields.time_range === 'year') { response.writeHead(503); response.end('Solo il gestore deve vedere questo.'); return; }
       if (fields.q === 'trasferimento') { response.writeHead(307, { location: 'https://ateneo.example.org/altro' }); response.end(); return; }
       if (fields.q === 'troppi risultati') { response.writeHead(200, { 'content-type': 'application/json' }); response.end(' '.repeat(524_288) + '{"results":[]}'); return; }
       response.writeHead(200, { 'content-type': 'application/json' });

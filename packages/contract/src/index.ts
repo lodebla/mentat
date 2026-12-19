@@ -881,9 +881,11 @@ export const SetSearchExclusionRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   excludeFromOtherProjectsSearch: Type.Boolean(),
 }, { additionalProperties: false });
+const PublicTermsSchema = Type.String({ minLength: 1, maxLength: 960 });
 export const SetWebSearchRequestSchema = Type.Object({
   commandId: UuidV7Schema, provider: ProjectWebSearchSchema.properties.provider,
   enabled: Type.Boolean(), expectedVersion: Type.Integer({ minimum: 0 }),
+  publicTerms: Type.Optional(PublicTermsSchema),
 }, { additionalProperties: false });
 export type SetWebSearchRequest = Static<typeof SetWebSearchRequestSchema>;
 export const ApplyRepositoryExclusionsRequestSchema = Type.Object({
@@ -1876,7 +1878,7 @@ export const ProjectSnapshotSchema = Type.Object(
     roadmap: Type.Optional(RoadmapViewSchema),
     roadmapPatch: Type.Optional(RoadmapPatchViewSchema),
     excludeFromOtherProjectsSearch: Type.Optional(Type.Boolean()),
-    webSearch: Type.Optional(ProjectWebSearchSchema),
+    webSearch: Type.Optional(Type.Object({ ...ProjectWebSearchSchema.properties, publicTerms: Type.Optional(PublicTermsSchema) }, { additionalProperties: false })),
     exercisePreparations: Type.Optional(Type.Array(ExercisePreparationViewSchema)),
     /** LADDER: by target of the approved roadmap, the level its next study exercise is asked at; the code chooses it, never the caller. */
     studyLevels: Type.Optional(Type.Record(Type.String(), Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]))),

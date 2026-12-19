@@ -213,6 +213,7 @@ const CATEGORIES: readonly DataExportCategory[] = [
         'performances', (SELECT s.confirmed FROM project_performance_selections s WHERE s.project_id = p.id),
         'excludeFromOtherProjectsSearch', p.exclude_from_other_projects_search,
         'webSearchProvider', (SELECT w.provider FROM project_web_search w WHERE w.project_id = p.id),
+        'webSearchTerms', (SELECT w.public_terms FROM project_web_search w WHERE w.project_id = p.id),
         'lifecycle', COALESCE((SELECT jsonb_agg(jsonb_build_object('objectType', l.object_type, 'objectId', l.object_id, 'transition', l.transition, 'occurredAt', ${iso('l.occurred_at')})
           ORDER BY l.transition_order) FROM object_lifecycle_events l WHERE l.project_id = p.id), '[]'::jsonb)) AS record
       FROM projects p WHERE p.account_id = $1 ORDER BY p.created_at, p.id`),

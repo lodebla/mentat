@@ -6,6 +6,7 @@ import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { NotebookContext } from './notebook-context';
 import { Icon } from './icons';
 import { Spinner } from './ui';
+import { approvedWords } from '../src/lib/public-search-terms';
 
 function hostOf(url: string): string {
   try { return new URL(url).host; } catch { return url; }
@@ -15,18 +16,23 @@ function hostOf(url: string): string {
 export function WebSearchSettings({ snapshot, client, onReload }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
   const { projectId } = snapshot;
   const setting = snapshot.webSearch;
+  const [draft, setDraft] = useState<{ projectId: string; version: number; text: string }>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const pending = useRef<SetWebSearchRequest | null>(null);
   if (!setting) return null;
   const { provider, version, enabled } = setting;
+  const words = draft?.projectId === projectId && draft.version === version ? draft.text : setting.publicTerms ?? snapshot.topic;
+  const publicTerms = approvedWords(words);
 
   async function save(want: boolean) {
     if (busy) return;
     // Retry an unconfirmed command only for the same intention on the same version; anything else is a new command.
     const previous = pending.current;
-    const command = previous && previous.enabled === want && previous.expectedVersion === version && previous.provider === provider
-      ? previous : { commandId: newCommandId(), provider, expectedVersion: version, enabled: want };
+    if (want && !publicTerms) return;
+    const allowed = want ? publicTerms ?? undefined : undefined;
+    const command = previous && previous.enabled === want && previous.expectedVersion === version && previous.provider === provider && previous.publicTerms === allowed
+      ? previous : { commandId: newCommandId(), provider, expectedVersion: version, enabled: want, ...(allowed ? { publicTerms: allowed } : {}) };
     pending.current = command;
     setBusy(true);
     setMessage('');
@@ -39,6 +45,7 @@ export function WebSearchSettings({ snapshot, client, onReload }: { snapshot: Pr
         conflict = true;
       }
       const current = await client.getProject(projectId);
+      if (!want && !conflict && current.webSearch?.version === version + 1) setDraft({ projectId, version: version + 1, text: words });
       onReload(current);
       pending.current = null;
       if (conflict) setMessage('La preferenza è cambiata altrove. Controlla lo stato aggiornato prima di riprovare.');
@@ -54,16 +61,21 @@ export function WebSearchSettings({ snapshot, client, onReload }: { snapshot: Pr
   return <section className="search-exclusion web-search" aria-label={`Ricerca web per ${snapshot.topic}`} aria-busy={busy || undefined}>
     <div className="search-exclusion-row">
       <label className="search-exclusion-label">
-        <input type="checkbox" className="switch" data-testid={`web-search-${projectId}`} aria-describedby={hintId} checked={enabled} disabled={busy}
+        <input type="checkbox" className="switch" data-testid={`web-search-${projectId}`} aria-describedby={hintId} checked={enabled} disabled={busy || (!enabled && !publicTerms)}
           onChange={(event) => void save(event.currentTarget.checked)} />
         Ricerca web del Tutor
       </label>
       {busy && <Spinner label="Salvataggio in corso" />}
     </div>
     <p className="search-exclusion-hint" id={hintId}>
-      Il Tutor può inviare brevi ricerche a <span className="web-search-host">{host}</span> e ai motori che usa, senza chiedertelo ogni volta.
-      Le parole cercate possono rivelare argomenti privati. Puoi disattivare la ricerca qui in qualsiasi momento.
+      Il Tutor può cercare solo con queste parole e i filtri di ricerca. Le invia a <span className="web-search-host">{host}</span> e ai motori che usa, senza chiedertelo ogni volta.
+      {enabled ? ' Disattiva per cambiare le parole o fermare le ricerche.' : ' Prima di attivare, togli i dati privati.'}
     </p>
+    <label className="web-search-terms">Parole pubbliche
+      <textarea rows={2} maxLength={960} readOnly={enabled} disabled={busy} value={words}
+        onChange={(event) => setDraft({ projectId, version, text: event.currentTarget.value })} />
+    </label>
+    {!enabled && !publicTerms && <p className="search-exclusion-hint">Scrivi fino a 96 parole separate da spazi, senza frasi tra virgolette, indirizzi o link.</p>}
     {message && <p role="alert" className="web-search-error">{message}</p>}
   </section>;
 }
@@ -98,7 +110,7 @@ const normal = (text: string) => text.trim().toLocaleLowerCase('it').replace(/[.
 
 /** The pages the Tutor found on the web for one of its messages: external links, never part of the Tutor's text or of the Notebook until saved. */
 const issues: Record<WebSearchIssue, string> = {
-  refused: 'Ricerca non inviata. Verifica le preferenze del progetto o prova con sole parole chiave pubbliche.',
+  refused: 'Ricerca non inviata. Servono un obiettivo attivo e parole autorizzate nella roadmap del progetto.',
   empty: 'Nessun link pertinente trovato sul web.',
   unavailable: 'Ricerca web non disponibile per questa risposta.',
 };

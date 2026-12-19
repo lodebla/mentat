@@ -75,6 +75,7 @@ interface ProjectSnapshotRow {
   exclude_from_other_projects_search: boolean;
   web_provider: string | null;
   web_version: number | null;
+  web_terms: string | null;
   created_at: Date;
   updated_at: Date;
   as_of_seq: number;
@@ -188,7 +189,7 @@ export async function readProjectSnapshot(
     }
     const result = await client.query<ProjectSnapshotRow>(
       `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at, p.exclude_from_other_projects_search,
-              web.provider AS web_provider, web.version AS web_version,
+              web.provider AS web_provider, web.version AS web_version, web.public_terms AS web_terms,
               COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
               CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END AS archived_at,
               learn.follows_installed_version AS learn_follows,
@@ -392,7 +393,8 @@ export async function readProjectSnapshot(
       goal: project.goal,
       status: project.status,
       excludeFromOtherProjectsSearch: project.exclude_from_other_projects_search,
-      ...(provider ? { webSearch: { provider, enabled: project.web_provider === provider, version: project.web_version ?? 0 } } : {}),
+      ...(provider ? { webSearch: { provider, enabled: project.web_provider === provider, version: project.web_version ?? 0,
+        ...(project.web_provider === provider && project.web_terms ? { publicTerms: project.web_terms } : {}) } } : {}),
       focus: focus as ProjectSnapshot['focus'],
       conversation: await readConversation(client, projectId) as NonNullable<ProjectSnapshot['conversation']>,
       ...(preparationSession ? { preparation: await readConversation(client, projectId, preparationSession.id) as NonNullable<ProjectSnapshot['preparation']> } : {}),

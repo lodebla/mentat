@@ -258,7 +258,7 @@ describe('I13 Content copies', () => {
 
   it('does not send the conversation of a project that authorised external search, even after revocation', async () => {
     const chat = await study('Risorse esterne');
-    await client.setWebSearch(chat.projectId, { commandId: newCommandId(), provider: webOrigin, expectedVersion: 0, enabled: true });
+    await client.setWebSearch(chat.projectId, { commandId: newCommandId(), provider: webOrigin, expectedVersion: 0, enabled: true, publicTerms: 'fisica' });
     await say(chat, 'RicercaRiservata_88f3');
     await client.setWebSearch(chat.projectId, { commandId: newCommandId(), provider: webOrigin, expectedVersion: 1, enabled: false });
     await say(chat, 'RicercaRevocata_8ac1');

@@ -8,7 +8,7 @@ test('dalla ricerca autorizzata alla fonte e alla chat, anche dopo la revoca', a
   test.setTimeout(150_000);
   const search = await searchOrigin();
   const responses = [query, explainAnswer('Nel video «Particelle alfa: una dimostrazione» osserva la direzione del fascio.'),
-    { ...query, args: { ...query.args, query: 'indisponibile' } }, explainAnswer('Ripartiamo dal fascio di particelle.')];
+    { ...query, args: { ...query.args, recent: true } }, explainAnswer('Ripartiamo dal fascio di particelle.')];
   const provider = await startProvider((kind) => kind === 'tutor' ? responses.shift() : undefined);
   const environment = await createTestEnvironment({ startWeb: true, startWorker: true, webSearchOrigin: webOrigin, egress: search.egress });
   const context = await browser.newContext({ baseURL: environment.baseUrl!, viewport: { width: 1360, height: 900 } });
@@ -28,6 +28,12 @@ test('dalla ricerca autorizzata alla fonte e alla chat, anche dopo la revoca', a
       onMap: async () => {
         await expect(setting).not.toBeChecked();
         await expect(page.getByText('ricerca.example.test', { exact: true })).toBeVisible();
+        const terms = page.getByLabel('Parole pubbliche');
+        await terms.fill('cliente@privato.test');
+        await expect(setting).toBeDisabled();
+        await terms.fill('a a');
+        await expect(setting).toBeDisabled();
+        await terms.fill('Particelle alfa Rutherford');
         await setting.scrollIntoViewIfNeeded();
         await shot('consenso');
         await toggle(true);
@@ -58,13 +64,14 @@ test('dalla ricerca autorizzata alla fonte e alla chat, anche dopo la revoca', a
     await shot('motore-non-disponibile');
     await page.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await toggle(false);
+    await expect(page.getByLabel('Parole pubbliche')).toHaveValue('particelle alfa rutherford');
     await page.getByTestId(/^project-overview-study-/).click();
     await saved.click();
     await expect(page.getByTestId('notebook-origin')).toHaveAttribute('href', webUrl);
     await expect(page.getByTestId('notebook-reader-text')).toContainText('Solo collegamento');
     await expect(chat.locator('[data-notebook-target]')).toContainText('direzione del fascio');
     await shot('ritorno');
-    expect(search.requests.map((request) => request.fields.q)).toEqual([query.args.query, 'indisponibile']);
+    expect(search.requests.map((request) => request.fields.q)).toEqual([query.args.query, query.args.query]);
   } finally {
     await context.close();
     await environment.close();

@@ -5,7 +5,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 export type ProviderKind = 'tutor' | 'generator' | 'roadmap';
 /** The tool call the provider makes, optionally only after `hold` has resolved. */
-export interface ProviderAnswer { name: string; args: object; hold?: Promise<void> }
+export interface ProviderAnswer { name: string; args: object; hold?: Promise<void>; rateLimited?: boolean }
 export interface StudyProvider { readonly url: string; readonly performanceId: { current: string }; close(): Promise<void> }
 
 export const explainAnswer = (message: string): ProviderAnswer => ({ name: 'explain', args: { conceptId: 'a', intent: 'Rispondere', presentation: { message } } });
@@ -32,6 +32,11 @@ export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadm
           performances: [{ id: performanceId.current, description: 'Risultato', conceptIds: options.secondNode ? ['a', 'b'] : ['a'] }] } }
         : respond(kind, body) ?? (kind === 'tutor' ? explainAnswer('Va bene.') : undefined);
       if (!answer) { response.writeHead(500, { 'content-type': 'application/json' }); response.end('{}'); return; }
+      if (answer.rateLimited) {
+        response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1' });
+        response.end('{"error":{"message":"Rate limited"}}');
+        return;
+      }
       const chunk = (delta: object, finish: string | null = null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'browser-model', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       void (answer.hold ?? Promise.resolve()).then(() => {

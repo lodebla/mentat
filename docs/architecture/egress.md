@@ -35,6 +35,8 @@ Non contiene policy di prodotto.
 
 Il learner autorizza per progetto l’origine HTTPS configurata con `MENTAT_WEB_SEARCH_ORIGIN`. Il server web può inviare a `/search` una POST SearXNG con una breve ricerca e i filtri. Non segue redirect, accetta solo JSON non compresso fino a 512 KiB e interrompe la ricerca entro 5 s, compresi DNS e verifica degli indirizzi dei risultati. Le pagine non vengono scaricate: il browser le apre solo se il learner segue un link. Il controllo DNS non garantisce il contenuto o gli indirizzi futuri della pagina. Un segnalibro non autorizza nuove richieste.
 
+Per il testo della query il server usa solo le parole pubbliche del consenso attivo, nell’ordine autorizzato. Il Tutor ne seleziona un sottoinsieme; non può aggiungere parole da un messaggio, un file o lo storico. Se ne propone altre, non parte alcuna richiesta. I filtri riguardano lingua, formato e attualità. L’autorizzazione riguarda l’istanza SearXNG e i suoi inoltri, non identifica singolarmente i motori a valle. Revoca e ripristino eliminano l’elenco attivo.
+
 ## Dati dei grafici (T22)
 
 - Il generatore di artefatti può indicare `dataSource {url, format: csv|json}` invece di scrivere i valori.

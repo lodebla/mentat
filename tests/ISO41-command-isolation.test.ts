@@ -228,7 +228,7 @@ describe('ISO41: isolamento dei comandi di progetto', () => {
       send_preparation_message: { expectedActivationVersion: focus.activationVersion, text: 'Da dove conviene partire?' },
       send_tutor_message: { ...activation, text: 'Puoi spiegarmi il LEFT JOIN?' },
       set_search_exclusion: { excludeFromOtherProjectsSearch: true },
-      set_web_search: { provider: 'https://ricerca.example.test', expectedVersion: 0, enabled: true },
+      set_web_search: { provider: 'https://ricerca.example.test', expectedVersion: 0, enabled: true, publicTerms: 'fisica' },
       start_quick_review: {},
       start_review: { expectedPlanVersion: 1 },
       start_tutor: activation,

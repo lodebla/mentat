@@ -48,14 +48,15 @@ export function validWebQuery(query: string): boolean {
   const text = query.trim();
   if (text.length < 2 || text.length > 96) return false;
   if (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(text) || !/\p{L}/u.test(text)) return false;
-  if (/[@{}<>;`\\|$[\]"*~^=#&%_:]/.test(text) || /\.\.|\/\//.test(text)) return false;
+  if (/[@{}<>;`\\|$[\]"*~^=&%_:]/.test(text) || /\.\.|\/\//.test(text)) return false;
   // Long digit runs, and phone numbers written in groups: nine digits or more joined by short separators.
   if (/\d{5,}/.test(text) || (text.match(/\+?\d(?:[\s().\/-]{0,2}\d)+/g) ?? []).some((run) => (run.match(/\d/g)?.length ?? 0) >= 9)) return false;
   const words = text.split(/\s+/);
   if (words.length > 12) return false;
   return words.every((word) => {
     if (OPERATOR_WORDS.has(word) || /^[-+!]/.test(word) || !/[\p{L}\p{N}]/u.test(word)) return false;
-    if (word.length > 24 || /\.[\p{L}\p{N}-]{2,}/u.test(word)) return false;
+    if (word.includes('#') && !/^[cf]#$/i.test(word)) return false;
+    if (word.length > 24 || (/\.[\p{L}\p{N}-]{2,}/u.test(word) && !/^\d{1,3}\.\d{1,3}$/.test(word))) return false;
     const digits = word.match(/\p{N}/gu)?.length ?? 0;
     return !(word.length >= 8 && digits >= 3 && /\p{L}/u.test(word));
   });

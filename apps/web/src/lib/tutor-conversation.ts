@@ -263,8 +263,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const compaction = await ensureSummary({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, kind: 'compaction', accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
     const continuity = await settleContinuity({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
     const conversation = await readConversation(pool, turn.project_id, turn.session_id, 'all');
-    const project = await pool.query<{ goal: unknown; proposal: RoadmapProposal | null; has_repository: boolean; web_provider: string | null; web_version: number | null }>(
-      `SELECT p.goal, r.proposal, web.provider AS web_provider, web.version AS web_version,
+    const project = await pool.query<{ goal: unknown; proposal: RoadmapProposal | null; has_repository: boolean; web_provider: string | null; web_version: number | null; web_terms: string | null }>(
+      `SELECT p.goal, r.proposal, web.provider AS web_provider, web.version AS web_version, web.public_terms AS web_terms,
               EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id=p.id AND s.current_snapshot_id IS NOT NULL) AS has_repository
        FROM projects p LEFT JOIN project_roadmaps r ON r.project_id=p.id AND r.status='approved'
        LEFT JOIN project_web_search web ON web.project_id=p.id
@@ -335,7 +335,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     });
     // TUTORPREP: in preparation there is no node: the Tutor reads the preparation as the learner sees it, and the conversation.
     const targetStates = turn.kind === 'preparation' ? [] : await readTargetExerciseStates(pool, turn.project_id, learnerTime);
-    const context = turn.kind === 'preparation'
+    const turnContext = turn.kind === 'preparation'
       ? tutorPreparationContext({ preparation: await readPreparationFacts(pool, turn.project_id), conversation: conversationContext })
       : tutorTurnContext({
         roadmap, nodeId: turn.node_id, goal: project.rows[0]?.goal, node: await readNode(turn.node_id), learning, targetStates,
@@ -393,8 +393,10 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const notebook = turn.kind !== 'preparation' && await hasNotebook(pool, turn.project_id);
     const provider = webSearchOrigin();
     const version = project.rows[0]?.web_version;
-    const web = provider && version && project.rows[0]?.web_provider === provider && turn.kind !== 'preparation' && roadmap
-      ? { provider, version, targets: roadmap.targets.filter((t) => t.conceptId === turn.node_id) } : null;
+    const terms = project.rows[0]?.web_terms;
+    const web = provider && version && terms && project.rows[0]?.web_provider === provider && turn.kind !== 'preparation' && roadmap
+      ? { provider, version, terms, targets: roadmap.targets.filter((t) => t.conceptId === turn.node_id) } : null;
+    const context = web?.targets.length ? { ...turnContext, paroleWeb: web.terms } : turnContext;
     // The history tools are the Tutor's alone: no generator registry carries them. A study chat's Tutor may also open another node (ONECHAT).
     const movable = turn.kind === 'study' && !explainAgain;
     const registry = createTutorToolRegistry().with([
@@ -408,13 +410,17 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const historyTools = {
       ...web ? { web_search: (input: unknown) => recordRead('web:risorse didattiche', async () => {
         if (sentWebQuery) return { error: 'search_limit' };
-        sentWebQuery = true;
         const args = input as WebSearchArgs;
         const target = web.targets.find((item) => item.id === args.knowledgeTarget);
         webRead = await searchForTurn(pool, { projectId: turn.project_id, turnId, provider: web.provider, version: web.version,
           target, state: targetStates.find((item) => item.targetId === args.knowledgeTarget), signal: cancellation.signal, now: runtime.clock.now() }, args);
-        return webRead.webResources?.map(({ title, source, resourceId, language, estimatedDuration, contentType, reasonForSelection }) =>
+        if (webRead.webSearchIssue === 'refused') return { error: 'refused', hint: 'Usa solo paroleWeb e un obiettivo del nodo attivo.' };
+        sentWebQuery = true;
+        const result = webRead.webResources?.map(({ title, source, resourceId, language, estimatedDuration, contentType, reasonForSelection }) =>
           ({ title, source, resourceId, language, estimatedDuration, contentType, reasonForSelection })) ?? { error: webRead.webSearchIssue };
+        // A provider retry restarts the agent. Replay only this turn's selection, in memory, without a second external request.
+        confirmedReads.push({ conceptId: 'web:risorse didattiche', result });
+        return result;
       }, false) } : {},
       list_artifacts: (args: unknown) => {
         const { conceptId } = args as { conceptId: string };
@@ -517,6 +523,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     let promptPending = true;
     let simulated: ProviderSimulationOutcome | null = null;
     const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, ...(openNode ? { openNode } : {}), context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
+      hasWebRead: web ? () => Boolean(webRead.webResources || webRead.webSearchIssue) : undefined,
       // A simulated timeout starts a question on the turn's concept, then falls silent: the interrupted reply of a real silence ceiling.
       fetch: (...args: Parameters<typeof fetch>) => (simulated ? simulatedProviderFetch(simulated, { name: 'ask', partialArguments: `{"conceptId":${JSON.stringify(turn.node_id)},"presentation":{"message":"Risposta interrotta (timeout simulato dalla vista tester)` }) : fetch)(...args), onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
@@ -719,8 +726,9 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         // ONECHAT: the announcement is the last entry of the section it closes, on the node left.
         entryId = randomUUID();
         const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
-        await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, citations, covered_target_ids) VALUES ($1,$2,$3,$4,$5,'tutor',$6,'open_node','[]'::jsonb,'{}'::text[])",
-          [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.message]);
+        await client.query(`INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, citations, covered_target_ids, web_resources, web_search_issue)
+          VALUES ($1,$2,$3,$4,$5,'tutor',$6,'open_node','[]'::jsonb,'{}'::text[],$7::jsonb,$8)`,
+        [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.message, action.webResources ? JSON.stringify(action.webResources) : null, action.webSearchIssue ?? null]);
       } else {
         entryId = randomUUID();
         const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);

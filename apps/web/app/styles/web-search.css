@@ -1,6 +1,9 @@
 /* Web search of the Tutor: the project setting (laid out as .search-exclusion) and the pages found under a Tutor message. */
 .web-search-host { font-weight: 540; color: var(--fg-strong); overflow-wrap: anywhere; }
 .web-search .search-exclusion-hint { max-width: 72ch; }
+.web-search-terms { display: grid; gap: 0.25rem; max-width: 62ch; font-size: 0.88rem; }
+.web-search-terms textarea { width: 100%; min-width: 0; resize: vertical; font: inherit; }
+.web-search-terms textarea:read-only { color: var(--muted); }
 .web-search > p[role="alert"] { margin: 0.25rem 0 0; }
 .web-search > p[role="alert"] button { margin-inline-start: 0.4rem; }
 

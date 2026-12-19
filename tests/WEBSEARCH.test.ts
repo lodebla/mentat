@@ -12,7 +12,8 @@ let client: MentatClient;
 const answers: ProviderAnswer[] = [];
 const requests: string[] = [];
 const explanation = explainAnswer('Ecco cosa mostrano gli esempi.');
-const preference = (enabled: boolean, expectedVersion: number) => ({ commandId: newCommandId(), provider: webOrigin, expectedVersion, enabled });
+const preference = (enabled: boolean, expectedVersion: number, publicTerms = 'particelle alfa') =>
+  ({ commandId: newCommandId(), provider: webOrigin, expectedVersion, enabled, ...(enabled ? { publicTerms } : {}) });
 function offered(index: number) {
   const request = JSON.parse(requests[index]!) as { tools: { function: { name: string } }[] };
   return request.tools.map((tool) => tool.function.name);
@@ -30,10 +31,12 @@ async function project(topic: string) {
   const sessionId = activation.refs.sessionId!;
   const send = async (...calls: ProviderAnswer[]) => {
     const offset = requests.length;
-    answers.push(...calls, explanation);
-    const sent = await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Una risorsa? Mio codice privato: PROGETTO-SEGRETO-4738' });
+    const move = calls.at(-1)?.name === 'open_node';
+    answers.push(...calls, ...(move ? [] : [explanation]));
+    const sent = await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1,
+      text: move ? 'Trovami una risorsa e passiamo a Beta.' : 'Una risorsa? Mio codice privato: PROGETTO-SEGRETO-4738' });
     const read = async () => (await client.getProject(id)).conversation!.entries.find((entry) => entry.author === 'tutor' && entry.seq > sent.seq);
-    await expect.poll(read, { timeout: 30_000 }).toMatchObject({ action: 'explain' });
+    await expect.poll(read, { timeout: 30_000 }).toMatchObject({ action: move ? 'open_node' : 'explain' });
     return { offset, entry: (await read())! };
   };
   return { id, sessionId, send };
@@ -46,7 +49,7 @@ describe('Risorse esterne del Tutor', () => {
       if (kind !== 'tutor') return;
       requests.push(body);
       return answers.shift();
-    });
+    }, { secondNode: true });
     environment = await createTestEnvironment({ startWeb: true, startWorker: true, webSearchOrigin: webOrigin, egress: search.egress });
     let cookie = '';
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (url, options) => {
@@ -111,9 +114,9 @@ describe('Risorse esterne del Tutor', () => {
 
   it('non invia dati sensibili o obiettivi fuori nodo, rifiuta i redirect e non interrompe la chat se il motore fallisce', async () => {
     const { id, send } = await project('Lettura di una lezione');
-    await client.setWebSearch(id, preference(true, 0));
+    await client.setWebSearch(id, preference(true, 0, 'trasferimento indisponibile troppi risultati nessun risultato particelle alfa'));
     const before = search.requests.length;
-    for (const args of [{ query: 'persona@example.org' }, { knowledgeTarget: 'altro-nodo' }, { query: 'https://privato.test' }]) {
+    for (const args of [{ query: 'persona@example.org' }, { knowledgeTarget: 'altro-nodo' }, { query: 'https://privato.test' }, { query: 'Cliente Acme rinvia fusione' }]) {
       const { entry } = await send({ ...query, args: { ...query.args, ...args } });
       expect(entry.webResources).toBeUndefined();
     }
@@ -126,6 +129,23 @@ describe('Risorse esterne del Tutor', () => {
     }
     expect(search.requests.slice(before).map((r) => r.path)).toEqual(Array(4).fill('/search'));
   }, 180_000);
+
+  it('corregge un rifiuto locale, ripropone gli stessi risultati dopo un 429 e non li perde avanzando', async () => {
+    const { id, send } = await project('Titolo da non inviare');
+    await expect(client.setWebSearch(id, preference(true, 0, 'persona@example.com'))).rejects.toMatchObject({ status: 400 });
+    await client.setWebSearch(id, preference(true, 0, 'Particelle Alfa'));
+    const before = search.requests.length;
+    const corrected = await send({ ...query, args: { ...query.args, query: 'Cliente Acme rinvia fusione' } }, query);
+    expect(corrected.entry.webResources?.[0]?.url).toBe(webUrl);
+    const retry = await send(query, { name: 'temporary', args: {}, rateLimited: true });
+    expect(requests[retry.offset + 2]).toContain('web:risorse didattiche');
+    expect(retry.entry.webResources?.[0]?.url).toBe(webUrl);
+    const delivered = await send(query, { name: 'next', args: { reason: 'objective_met' } });
+    expect(delivered.entry.webResources?.[0]?.url).toBe(webUrl);
+    const moved = await send(query, { name: 'open_node', args: { conceptId: 'b', message: 'Il video di Alfa prima di Beta.', learnerRequest: { quote: 'passiamo a Beta' } } });
+    expect(moved.entry.webResources?.[0]?.url).toBe(webUrl);
+    expect(search.requests.slice(before).map((r) => r.fields.q)).toEqual(Array(4).fill('particelle alfa'));
+  }, 150_000);
 
   it('una revoca dopo l’offerta dello strumento ma prima della ricerca impedisce l’uscita', async () => {
     const { id, send } = await project('Revoca');

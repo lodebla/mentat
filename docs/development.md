@@ -337,6 +337,8 @@ I controlli delle prestazioni restano disabilitati finché il progetto non è `r
 
 **Ricerca web del Tutor.** Per offrire l’opzione, imposta `MENTAT_WEB_SEARCH_ORIGIN` sull’origine HTTPS pubblica di un’istanza [SearXNG](https://docs.searxng.org/dev/search_api.html) con `json` tra i formati di ricerca abilitati. Non aggiungere `/search`, porte non standard o credenziali. Il Tutor non cerca nulla per impostazione iniziale. Il learner autorizza il motore indicato nella roadmap del singolo progetto. La preferenza non vale per un’altra origine; il ripristino di un backup richiede un nuovo consenso.
 
+Prima di attivare la ricerca, controlla il campo **Parole pubbliche**. Il titolo del progetto è solo una proposta: puoi sostituirlo con gli argomenti da cercare. Il Tutor sceglie fino a 12 parole dall’elenco, senza conferme a ogni invio. Per cambiare l’elenco, disattiva la ricerca e riattivala dopo la modifica. Se nessuna parola è adatta, la chat continua senza inviarne altre.
+
 Quando il Tutor cerca, invia parole chiave, lingua ed eventuali filtri al motore e ai servizi che questo interroga. Anche una frase breve può rivelare informazioni personali. Mentat seleziona fino a due link HTTPS sulla base dei metadati, senza aprire le pagine. La chat mostra il motivo della scelta e l’obiettivo. «Salva link nel Notebook» conserva il collegamento e il rimando al messaggio, non copia il sito. Disattivare la ricerca interrompe gli invii futuri ma non cancella la chat né i link salvati.
 
 La mappa usa `layoutRoadmapMap` per disporre il grafo approvato e individuare archi transitivi nascosti nel solo disegno; il dettaglio legge tutti i prerequisiti e le proiezioni pedagogiche dallo snapshot, non dagli archi visibili.

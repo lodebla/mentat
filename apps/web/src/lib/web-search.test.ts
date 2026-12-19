@@ -38,6 +38,12 @@ describe('validWebQuery', () => {
   });
 });
 
+it.each(['C++', 'C#'])('trova la guida al linguaggio %s senza confonderlo con C', (query) => {
+  expect(validWebQuery(query)).toBe(true);
+  const matches = rankSearchResults([result({ title: 'Programmare in C' }), result({ title: `Introduzione a ${query}`, url: 'https://uni.example.org/guida' })], { ...BASE, query });
+  expect(matches.map((item) => item.title)).toEqual([`Introduzione a ${query}`]);
+});
+
 describe('searchWeb', () => {
   const input: WebSearchInput = { ...BASE, endpoint: 'https://search.example.org/search', signal: new AbortController().signal };
 

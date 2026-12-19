@@ -386,7 +386,7 @@ export async function runRestoreCommand(args: readonly string[]): Promise<void> 
             // Nothing runs on the restored data yet: the heartbeats it carries are of processes long gone.
             await client.query('DELETE FROM runtime_heartbeats');
             // A dump may precede a revocation. No search leaves a restored instance without fresh consent.
-            await client.query('UPDATE project_web_search SET provider = NULL, version = version + 1');
+            await client.query('UPDATE project_web_search SET provider = NULL, public_terms = NULL, version = version + 1');
             await client.query('COMMIT');
           } catch (error) {
             await client.query('ROLLBACK').catch(() => undefined);
