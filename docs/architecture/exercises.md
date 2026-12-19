@@ -42,6 +42,8 @@ Se una prova è già in preparazione per quella sezione, un altro obiettivo aspe
 Lo snapshot pubblica `coveredTargets`: il pannello non offre l'azione principale su un target non coperto, dice che prima viene la spiegazione e offre «Lo so già»; rilegge lo snapshot dopo una spiegazione o un blocco del Tutor e dopo ogni messaggio del learner della sessione di studio (la domanda a cui risponde può essere fuori dalla pagina dell'evento), senza ricaricare la pagina.
 Nel composer, accanto all'allegato, il pulsante «Chiedi un esercizio» invia il normale messaggio «Vorrei fare un esercizio.»
 (`EXERCISE_REQUEST_MESSAGE`), che non vale come risposta a una domanda.
+Se il Tutor aspetta una risposta (l'ultimo turno è una domanda, o c'è una «domanda aperta»), il pulsante chiede prima conferma nel composer: «Chiedi l’esercizio» invia la richiesta, «Rispondi prima» la lascia e porta al composer, con la domanda aperta citata come risposta.
+Durante un esercizio a risposta aperta il campo con «Invia» e «Non lo so» resta in fondo allo schermo mentre si scorre il testo dell'esercizio.
 Dopo l'esito e il commento, la chat ripresenta la domanda lasciata in sospeso.
 «Rispondi» e le opzioni si riferiscono alla domanda originale.
 Il voto dell'esercizio non la chiude.
