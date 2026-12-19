@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Server } from 'node:http';
 import { checkLab } from '../apps/worker/src/lab-check';
+import { artifactOutput } from '../apps/worker/src/static-artifacts';
 import { startLabServer } from '../apps/web/src/lab-server';
 import { validLabState } from '../packages/artifacts/src/lab-state';
 import { acceleration, oscillation } from './fixtures/lab';
@@ -46,10 +47,30 @@ describe('Simulazioni in una pagina separata', () => {
     }
   });
 
+  it('tratta la sintesi come testo, non come un secondo canale per sorgente o immagini', () => {
+    const source = '<p>Forza e massa</p>';
+    for (const semanticSummary of [source, 'Il risultato: <img src="x">', 'data:image/png;base64,test', '   ']) {
+      expect(() => artifactOutput({ content: [{ type: 'toolCall', name: 'submit_artifact', arguments: { type: 'interactive', source, semanticSummary } }] }, 'interactive')).toThrow('separate text');
+    }
+    expect(validLabState({ value: source })).toBe(false);
+  });
+
+  it('il costo delle sostituzioni non è cumulativo tra le chiamate di un’animazione', async () => {
+    const batch = `<script>for (let i=0; i<1100; i++) {
+      const next = document.createElement('span'); out.replaceChildren(next); next.append(String(i));
+    }</script>`;
+    const checked = await checkLab(`<h3>Contatore</h3><div id="out"></div><script>const out = document.getElementById('out')</script>${batch.repeat(10)}`);
+    expect(checked.svg).toContain('data:image/png');
+  });
+
   it.each([
     ['nascosta', '<p hidden>Non visibile</p>', /lab_preview_empty/],
     ['invisibile', '<div style="opacity:0">Trasparente</div>', /lab_preview_empty/],
     ['script non valido', '<p>Prova</p><script>1 + </script>', /lab_failure/],
+    ['Promise non osservata', '<p>Prova</p><script>Promise.reject(Error("guasto"))</script>', /lab_failure/],
+    ['funzione asincrona', '<p>Prova</p><script>(async () => {throw Error()})()</script>', /lab_failure/],
+    ['compilazione dinamica', '<p>Prova</p><script>(()=>{}).constructor("return 1")()</script>', /lab_failure/],
+    ['scelta multipla non ripristinabile', '<select multiple><option>A</option><option>B</option></select>', /lab_failure/],
     ['errore dopo l’avvio', '<p>Prova</p><script>requestAnimationFrame(() => { throw Error("animazione") })</script>', /lab_failure/],
     ['blocco del programma', '<p>Prova</p><script>while (true) {}</script>', /lab_failure: .*Tempo/],
     ['richiesta esterna', '<p>Prova</p><script>fetch("https://example.org")</script>', /lab_failure/],

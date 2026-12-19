@@ -7,6 +7,11 @@
 export const GUEST_PRELUDE = String.raw`(function (h) {
 'use strict';
 var g = globalThis;
+// No unobserved Promise jobs or constructors that can compile an unchecked program.
+for (var proto of [Function.prototype, Object.getPrototypeOf(function* () {})]) {
+  Object.defineProperty(proto, 'constructor', { value: undefined, configurable: false, writable: false });
+}
+for (var key of ['eval', 'Function', 'Promise']) Object.defineProperty(g, key, { value: undefined, configurable: false, writable: false });
 var tokens = new WeakMap();
 var wrappers = new Map();
 var listeners = new Map();
@@ -117,8 +122,10 @@ var ElementProto = {
 ['tagName', 'nodeName', 'valueAsNumber', 'clientWidth', 'clientHeight', 'offsetWidth', 'offsetHeight', 'isConnected'].forEach(function (name) {
   Object.defineProperty(ElementProto, name, { get: function () { return h('getprop', tok(this), name); } });
 });
+var handlerSlots = [];
 ['click', 'input', 'change', 'keydown', 'keyup', 'pointerdown', 'pointermove', 'pointerup'].forEach(function (type) {
   var slot = new Map();
+  handlerSlots.push(slot);
   Object.defineProperty(ElementProto, 'on' + type, {
     get: function () { return slot.get(tok(this)) || null; },
     set: function (f) {
@@ -241,9 +248,17 @@ function timer(callback, ms, args, repeat) {
 g.setTimeout = function (callback, ms) { return timer(callback, ms, Array.prototype.slice.call(arguments, 2), false); };
 g.setInterval = function (callback, ms) { return timer(callback, ms, Array.prototype.slice.call(arguments, 2), true); };
 g.clearTimeout = g.clearInterval = function (id) { if (timers.delete(id)) h('cleartimer', id); };
-g.queueMicrotask = function (callback) { Promise.resolve().then(fn(callback, 'queueMicrotask')); };
 
 return function dispatch(kind, id, a, b, c, d, e) {
+  if (kind === 'release') {
+    var removed = new Set(id.split(',').map(Number));
+    for (var token of removed) {
+      wrappers.delete(token); styles.delete(token); contexts.delete(token);
+      for (var slot of handlerSlots) slot.delete(token);
+    }
+    for (var [key, listener] of listeners) if (removed.has(listener.t)) listeners.delete(key);
+    return;
+  }
   if (kind === 'event') {
     var l = listeners.get(id);
     if (!l) return;

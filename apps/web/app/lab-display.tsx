@@ -1,7 +1,7 @@
 'use client';
 
 import { useContext, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from 'react';
-import type { StaticArtifact } from '@mentat/contract';
+import type { ArtifactVersion, StaticArtifact } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
 import { useArtifactState } from './artifact-state';
 import { ArtifactsReadOnly } from './artifact-read-only';
@@ -63,6 +63,20 @@ function parseMessage(data: unknown): FrameMessage | null {
  * has acted in it; a newer saved state from another tab restarts the frame with it, the learner's own changes never do.
  */
 export function LabDisplay({ artifact, projectId }: { artifact: StaticArtifact; projectId?: string }) {
+  const region = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    let intersects = false;
+    const update = () => setVisible(intersects && !document.hidden);
+    const observer = new IntersectionObserver(([entry]) => { intersects = !!entry?.isIntersecting; update(); });
+    observer.observe(region.current!);
+    document.addEventListener('visibilitychange', update);
+    return () => { observer.disconnect(); document.removeEventListener('visibilitychange', update); };
+  }, []);
+  return <div ref={region}><LabProgram key={`${artifact.artifactId}:${artifact.artifactVersion}`} artifact={artifact} projectId={projectId} visible={visible} /></div>;
+}
+
+function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact; projectId?: string; visible: boolean }) {
   const client = useMemo(() => new MentatClient(), []);
   const readOnly = useContext(ArtifactsReadOnly) || !projectId;
   const animation = artifact.type === 'animation';
@@ -86,9 +100,20 @@ export function LabDisplay({ artifact, projectId }: { artifact: StaticArtifact; 
   const ready = useRef(false);
   const engaged = useRef(false);
   const summaryId = useId();
-  const source = artifact.status === 'ready' ? artifact.source : undefined;
+  const [program, setProgram] = useState<ArtifactVersion>();
+  const source = program?.source;
+  const [download, setDownload] = useState(0);
 
   useEffect(() => { setOrigin(labOrigin(document.body.dataset.labOrigin, window.location.hostname)); }, []);
+  useEffect(() => {
+    if (!visible || !origin || !projectId || !artifact.artifactVersion) return;
+    let current = true;
+    setPhase('loading');
+    void client.getArtifactVersion(projectId, artifact.artifactId, artifact.artifactVersion).then((content) => {
+      if (current) setProgram(content);
+    }, () => { if (current) setPhase('failed'); });
+    return () => { current = false; setProgram(undefined); };
+  }, [client, visible, origin, projectId, artifact.artifactId, artifact.artifactVersion, download]);
 
   // A saved state that differs from what the frame shows came from elsewhere: the frame restarts with it.
   useEffect(() => {
@@ -99,16 +124,15 @@ export function LabDisplay({ artifact, projectId }: { artifact: StaticArtifact; 
 
   // Every new frame starts from the current values and has a bounded time to say it is ready.
   useLayoutEffect(() => {
-    if (!origin || !source) return;
+    if (!visible || !origin) return;
     started.current = false;
     ready.current = false;
     engaged.current = false;
     frameValues.current = state.current();
     setPhase('loading');
-    setHeight(DEFAULT_HEIGHT);
     const timer = window.setTimeout(() => { if (!ready.current) setPhase('timeout'); }, START_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
-  }, [generation, origin, artifact.artifactId, artifact.artifactVersion]);
+  }, [generation, visible, origin, source]);
 
   const receive = useRef<(message: FrameMessage) => void>(() => undefined);
   receive.current = (message) => {
@@ -152,7 +176,7 @@ export function LabDisplay({ artifact, projectId }: { artifact: StaticArtifact; 
   };
 
   useArtifactDisplayOutcome(projectId, artifact.artifactId, artifact.artifactVersion,
-    phase === 'ready' ? 'displayed' : phase === 'failed' ? 'browser_failure' : undefined);
+    phase === 'ready' ? 'displayed' : undefined);
 
   const kind = animation ? 'L’animazione' : 'La simulazione';
   const caption = <figcaption>
@@ -163,7 +187,7 @@ export function LabDisplay({ artifact, projectId }: { artifact: StaticArtifact; 
   </figcaption>;
   const report = <ArtifactReport projectId={projectId} artifactId={artifact.artifactId} version={artifact.artifactVersion} />;
 
-  if (!source) return <figure className="lab-display"><p role="status">{artifact.note || `${kind} non è disponibile.`}</p>{caption}</figure>;
+  if (!projectId || !artifact.artifactVersion) return <figure className="lab-display">{caption}</figure>;
   if (origin === undefined) return <figure className="lab-display" aria-describedby={summaryId}><p role="status">Sto preparando {kind.toLowerCase()}…</p>{caption}</figure>;
   if (origin === null) {
     return <figure className="lab-display" aria-describedby={summaryId}>
@@ -171,18 +195,19 @@ export function LabDisplay({ artifact, projectId }: { artifact: StaticArtifact; 
       {caption}{report}
     </figure>;
   }
+  if (!visible) return <figure className="lab-display"><div style={{ height }} />{caption}</figure>;
   if (phase === 'failed' || phase === 'timeout') {
     return <figure className="lab-display" aria-describedby={summaryId}>
       <div className="lab-fallback" role="alert">
         <p>{phase === 'failed' ? `${kind} si è interrotta.` : `${kind} non ha risposto in tempo: il servizio che la esegue potrebbe essere bloccato o irraggiungibile.`}</p>
-        <button type="button" className="small" data-testid={`lab-retry-${artifact.artifactId}`} onClick={() => setGeneration((current) => current + 1)}>Riprova</button>
+        <button type="button" className="small" data-testid={`lab-retry-${artifact.artifactId}`} onClick={() => source ? setGeneration((current) => current + 1) : setDownload((count) => count + 1)}>Riprova</button>
       </div>
       {caption}{report}
     </figure>;
   }
   return <figure className="lab-display" aria-describedby={summaryId}>
     <div className="lab-stage" aria-busy={phase === 'loading'}>
-      <iframe
+      {source && <iframe
         key={`${artifact.artifactId}:${artifact.artifactVersion ?? 0}:${generation}`}
         ref={frame}
         className="lab-frame"
@@ -195,14 +220,14 @@ export function LabDisplay({ artifact, projectId }: { artifact: StaticArtifact; 
         title={animation ? 'Animazione' : 'Simulazione interattiva'}
         style={{ height }}
         onLoad={start}
-      />
+      />}
       {phase === 'loading' && <p role="status">Sto avviando {kind.toLowerCase()}…</p>}
     </div>
     {phase === 'ready' && <div className="lab-toolbar">
       <button type="button" className="ghost small" data-testid={`lab-restart-${artifact.artifactId}`} onClick={() => setGeneration((current) => current + 1)}>
         {animation ? 'Riavvia l’animazione' : 'Ricarica la simulazione'}
       </button>
-      {artifact.svg && <SaveLabPreview preview={artifact.svg} />}
+      {program?.svg && <SaveLabPreview preview={program.svg} />}
       {readOnly && <small>Le scelte fatte qui non vengono salvate.</small>}
     </div>}
     {caption}{report}

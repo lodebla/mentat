@@ -42,7 +42,7 @@ export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'revie
   solver: 'solver-prompt-v2',
   exercise_generator: 'exercise-generator-prompt-v11',
   roadmap_generator: 'roadmap-generator-prompt-v5',
-  artifact_generator: 'artifact-generator-prompt-v5',
+  artifact_generator: 'artifact-generator-prompt-v6',
   continuity_summary: 'continuity-summary-prompt-v1',
 };
 

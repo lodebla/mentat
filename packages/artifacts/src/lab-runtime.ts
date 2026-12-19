@@ -9,9 +9,10 @@ const HEAP_BYTES = 24 * 1024 * 1024;
 const STACK_BYTES = 512 * 1024;
 const SCRIPT_MS = 1000;
 const EVENT_MS = 200;
-const FRAME_MS = 40;
+const FRAME_MS = 32;
+const CALLBACK_BURST_MS = 120;
+const CALLBACK_SHARE = 0.25;
 const OPS_PER_ENTRY = 20_000;
-const JOBS_PER_ENTRY = 10_000;
 const MAX_ELEMENTS = 10_000;
 const MAX_LISTENERS = 500;
 const MAX_TIMERS = 64;
@@ -176,8 +177,11 @@ export async function mountLab(
   let budget: string | null = null;
   let interaction = false;
   const pending = new Map<string, Value>();
-  let appendedText = 0;
+  const removed = new Set<Element>();
+  let allocatedText = 0;
   let textNodes = 0;
+  let credits = CALLBACK_BURST_MS;
+  let lastCallback = performance.now();
   const startBy = performance.now() + SCRIPT_MS;
   let mounted = false;
   let dispatch: QuickJSHandle | null = null;
@@ -195,6 +199,49 @@ export async function mountLab(
   const element = (value: Value | undefined): Element => {
     const found = typeof value === 'number' ? elements.get(value) : undefined;
     return found ?? refuse('Elemento sconosciuto');
+  };
+  // A move within one callback preserves the handle. Only subtrees still detached on return lose their guest handles.
+  const releaseRemoved = () => {
+    if (!removed.size || !dispatch) return;
+    const retired: number[] = [];
+    const release = (node: Element) => {
+      const id = tokens.get(node);
+      if (id === undefined) return;
+      elements.delete(id); tokens.delete(node); canvases.delete(id); retired.push(id);
+    };
+    for (const root of removed) {
+      if (container.contains(root)) continue;
+      release(root);
+      for (const node of root.querySelectorAll('*')) release(node);
+    }
+    removed.clear();
+    if (!retired.length) return;
+    for (const [id, item] of listeners) {
+      if (item.target === document || tokens.has(item.target as Element)) continue;
+      item.target.removeEventListener(item.type, item.handler);
+      listeners.delete(id);
+    }
+    const kind = context.newString('release');
+    const ids = context.newString(retired.join(','));
+    try { context.unwrapResult(context.callFunction(dispatch, context.undefined, kind, ids)).dispose(); }
+    finally { ids.dispose(); kind.dispose(); }
+  };
+  const writeText = (node: Element, value: string, replace: boolean) => {
+    if (replace) {
+      for (const child of node.children) removed.add(child);
+      node.replaceChildren();
+    }
+    if (!value) return;
+    // Recount only under pressure. Replacing a counter each frame must not exhaust a lifetime allowance.
+    if (textNodes >= MAX_ELEMENTS || allocatedText + value.length > 1_000_000) {
+      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+      textNodes = 0; allocatedText = 0;
+      while (walker.nextNode()) { textNodes++; allocatedText += (walker.currentNode as Text).length; }
+      if (textNodes >= MAX_ELEMENTS || allocatedText + value.length > 1_000_000) refuse('Troppo testo nel documento');
+    }
+    textNodes++;
+    allocatedText += value.length;
+    node.append(document.createTextNode(value));
   };
   const setChecked = (target: Element, name: string, value: string): void => {
     const attribute = target.namespaceURI === SVG_NS ? name : name.toLowerCase();
@@ -230,7 +277,7 @@ export async function mountLab(
   };
   const setProperty = (target: Element, name: string, value: Value | undefined): void => {
     switch (name) {
-      case 'textContent': case 'innerText': target.textContent = text(value, MAX_TEXT); return;
+      case 'textContent': case 'innerText': writeText(target, text(value, MAX_TEXT), true); return;
       case 'value':
         if (target.localName === 'progress' || target.localName === 'meter') { (target as HTMLProgressElement).value = finite(Number(value)); return; }
         if (!control(target)) refuse('value non supportato su questo elemento');
@@ -263,14 +310,7 @@ export async function mountLab(
       case 'rmattr': element(a[0]).removeAttribute(text(a[1], 60)); return;
       case 'getprop': return getProperty(element(a[0]), text(a[1], 40));
       case 'setprop': setProperty(element(a[0]), text(a[1], 40), a[2]); return;
-      case 'settext': element(a[0]).textContent = text(a[1], MAX_TEXT); return;
-      case 'appendtext': {
-        const fragment = text(a[1], MAX_TEXT);
-        appendedText += fragment.length;
-        if (++textNodes > MAX_ELEMENTS || appendedText > 1_000_000) refuse('Troppo testo nel documento');
-        element(a[0]).append(document.createTextNode(fragment));
-        return;
-      }
+      case 'settext': case 'appendtext': writeText(element(a[0]), text(a[1], MAX_TEXT), name === 'settext'); return;
       case 'create': {
         const namespace = text(a[0], 60);
         const made = createAllowed(document, namespace === '' ? null : namespace, text(a[1], 40));
@@ -288,9 +328,13 @@ export async function mountLab(
       case 'removechild': {
         const child = element(a[1]);
         if (child.parentNode !== element(a[0])) refuse('Il nodo non è un figlio');
-        child.remove(); return;
+        removed.add(child); child.remove(); return;
       }
-      case 'remove': if (a[0] === 0) refuse('Rimozione non valida'); element(a[0]).remove(); return;
+      case 'remove': {
+        if (a[0] === 0) refuse('Rimozione non valida');
+        const node = element(a[0]);
+        removed.add(node); node.remove(); return;
+      }
       case 'query': {
         let found: Element[];
         try { found = Array.from(element(a[0]).querySelectorAll(text(a[1], 200))).slice(0, 2000); } catch { return refuse('Selettore non valido'); }
@@ -410,24 +454,29 @@ export async function mountLab(
     return `Errore nello script: ${message.slice(0, 160)}`;
   };
 
-  /** One bounded entry into the guest: time, host operations and pending jobs; throws a short diagnostic. */
+  /** One bounded entry. All animation and timer callbacks share a replenishing budget, not one allowance per timer. */
   const run = (execute: () => VmCallResult<QuickJSHandle>, ms: number, userEvent: boolean): void => {
     if (busy || stopped) return;
     busy = true; ops = 0; budget = null; interaction = userEvent; pending.clear();
-    deadline = mounted ? performance.now() + ms : startBy;
+    const begin = performance.now();
+    const recurring = mounted && !userEvent;
+    if (recurring) {
+      credits = Math.min(CALLBACK_BURST_MS, credits + (begin - lastCallback) * CALLBACK_SHARE);
+      lastCallback = begin;
+    }
+    deadline = mounted ? begin + (recurring ? Math.min(ms, credits) : ms) : startBy;
     let failure: string | null = null;
     try {
       const result = execute();
       if (result.error) failure = describe(result.error);
       else {
         result.value.dispose();
-        let jobs = 0;
-        while (failure === null && runtime.hasPendingJob() && jobs < JOBS_PER_ENTRY) {
-          const done = runtime.executePendingJobs(JOBS_PER_ENTRY - jobs);
-          if (done.error) failure = describe(done.error); else jobs += done.value;
-        }
+        releaseRemoved();
       }
-    } finally { busy = false; interaction = false; }
+    } finally {
+      if (recurring) credits -= performance.now() - begin;
+      busy = false; interaction = false;
+    }
     if (budget !== null) failure = budget;
     if (!failure && (performance.now() > deadline || runtime.hasPendingJob())) failure = 'Tempo di esecuzione esaurito';
     if (failure !== null) refuse(failure);

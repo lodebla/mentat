@@ -211,6 +211,9 @@ importers:
       '@jitl/quickjs-singlefile-cjs-release-sync':
         specifier: 0.32.0
         version: 0.32.0
+      acorn:
+        specifier: 8.19.0
+        version: 8.19.0
       esbuild:
         specifier: 0.28.2
         version: 0.28.2

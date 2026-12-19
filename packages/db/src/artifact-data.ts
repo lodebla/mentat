@@ -63,7 +63,11 @@ export async function readArtifactVersion(client: Pick<Pool | PoolClient, 'query
             CASE WHEN v.artifact_id IS NULL THEN s.data_retrieved_at ELSE v.data_retrieved_at END AS data_retrieved_at
      FROM static_artifacts s JOIN projects p ON p.id=s.project_id AND p.account_id=$2
      LEFT JOIN static_artifact_versions v ON v.artifact_id=s.id AND v.version=$4
-     WHERE s.id=$3 AND s.project_id=$1 AND s.status='ready' AND (v.artifact_id IS NOT NULL OR s.content_version=$4)`,
+     WHERE s.id=$3 AND s.project_id=$1 AND s.status='ready' AND (v.artifact_id IS NOT NULL OR s.content_version=$4)
+       AND (s.type NOT IN ('interactive','animation') OR (s.retired_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM artifact_events a WHERE a.chart_id=s.id AND a.kind IN ('report','browser_failure'))
+         AND (SELECT transition FROM object_lifecycle_events WHERE project_id=p.id AND object_type='project'
+           AND object_id=p.id::text ORDER BY transition_order DESC LIMIT 1) IS DISTINCT FROM 'archived'))`,
     [input.projectId, input.accountId, input.artifactId, input.version]);
   const row = found.rows[0];
   if (!row) return undefined;

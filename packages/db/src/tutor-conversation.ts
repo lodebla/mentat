@@ -91,7 +91,7 @@ export async function readOpenQuestions(client: Queryable, sessionId: string): P
 }
 
 /** What of the log to read: all of it (the Tutor's own context), or one page of it, ending before the entry with sequence `before`. */
-export type ConversationWindow = 'all' | { readonly before?: number; readonly limit?: number };
+export type ConversationWindow = 'all' | { readonly before?: number; readonly limit?: number; readonly includeLabFiles?: boolean };
 
 export async function readConversation(client: Queryable, projectId: string, requestedSessionId?: string, window: ConversationWindow = {}): Promise<Record<string, unknown>> {
   const active = requestedSessionId ? null : await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [projectId]);
@@ -151,8 +151,8 @@ export async function readConversation(client: Queryable, projectId: string, req
   const reusedBlocks = reuses.rows.flatMap(({ block_id }) => block_id ? [block_id] : []);
   const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null; outcome: string | null } & ArtifactDataColumns>(
     `SELECT s.id, s.entry_id, s.type, s.status, s.retired_at, s.replaces_artifact_id, s.reason,
-            CASE WHEN $3 AND s.type IN ('interactive','animation') THEN NULL ELSE s.source END AS source,
-            CASE WHEN $3 AND s.type IN ('interactive','animation') THEN NULL ELSE s.svg END AS svg, s.semantic_summary, s.citations,
+            CASE WHEN NOT $6 AND s.type IN ('interactive','animation') THEN NULL ELSE s.source END AS source,
+            CASE WHEN NOT $6 AND s.type IN ('interactive','animation') THEN NULL ELSE s.svg END AS svg, s.semantic_summary, s.citations,
             s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version, o.kind AS outcome,
             ${ARTIFACT_DATA_COLUMNS}
      FROM static_artifacts s
@@ -161,7 +161,7 @@ export async function readConversation(client: Queryable, projectId: string, req
      ${ARTIFACT_DATA_REFRESH_JOIN}
      WHERE ((s.session_id=$1 AND s.entry_id=ANY($2::uuid[])) OR s.id=ANY($4::uuid[]) OR s.block_id=ANY($5::uuid[]))
        AND (NOT $3::boolean OR s.retired_at IS NULL)
-     ORDER BY s.reveal_index, s.retired_at NULLS LAST, s.id`, [sessionId, entryIds, window === 'all', reusedStatic, reusedBlocks],
+     ORDER BY s.reveal_index, s.retired_at NULLS LAST, s.id`, [sessionId, entryIds, window === 'all', reusedStatic, reusedBlocks, window !== 'all' && !!window.includeLabFiles],
   ) : { rows: [] };
   const view = (artifact: (typeof artifacts.rows)[number]) => {
     const ready = artifact.status === 'ready';

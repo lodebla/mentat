@@ -73,6 +73,7 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // tutor-prompt-v17 (WEBSEARCH): a short public query for a goal of this node, only when this project authorised the engine.
 // WEBSEARCH: only learner-approved terms; deliver the search before next.
 // HTMLLAB: HTML simulation and animation requests and corrections. Shared tutor-tools literals also affect exercise and roadmap fingerprints.
+// HTMLLAB: synchronous guest code only and plain text summaries.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
   tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'e2d6b0116fb84218', 'tutor-prompt-v3': 'a19d52a765096703', 'tutor-prompt-v4': '2201bde51486bc26', 'tutor-prompt-v5': '88d9cb721a0e6e06', 'tutor-prompt-v6': 'b647d471a4249997', 'tutor-prompt-v7': 'a402c6c9f5ee615b', 'tutor-prompt-v8': 'f998d1a9c4cad5fd', 'tutor-prompt-v9': 'cf02ca394826a6af', 'tutor-prompt-v10': '04c7c8345b04844c', 'tutor-prompt-v11': '7c0c448c6533039c', 'tutor-prompt-v12': 'c4c943053c0f2970', 'tutor-prompt-v13': '95660c8bc6ef286c', 'tutor-prompt-v14': 'acef4ead9abdfcc0',
     'tutor-prompt-v15': '901fa8b9f155d529', 'tutor-prompt-v16': 'eda56f53d629a2fb', 'tutor-prompt-v17': '631ccf6f51bf1487',
@@ -84,7 +85,8 @@ const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<str
   roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9', 'roadmap-generator-prompt-v2': 'da74e505ac36d584', 'roadmap-generator-prompt-v3': 'd0a8afb095f3061c', 'roadmap-generator-prompt-v4': '8735df91883cfa58',
     'roadmap-generator-prompt-v5': '08416320f598103f' },
   artifact_generator: { 'artifact-generator-prompt-v1': '703cc716fa89cac1', 'artifact-generator-prompt-v2': 'be16c2979d55d8f5', 'artifact-generator-prompt-v3': '291271a4170e4a0f', 'artifact-generator-prompt-v4': 'a6021e1b9a7facb2',
-    'artifact-generator-prompt-v5': '65605d3ff85042ac' },
+    'artifact-generator-prompt-v5': '65605d3ff85042ac',
+    'artifact-generator-prompt-v6': '3e18629a010b4e49' },
   continuity_summary: { 'continuity-summary-prompt-v1': 'f1fc3439ecf87e1f' },
   reviewer: { 'reviewer-prompt-v2': '8da11b1ea6458065' },
   tutor_rules: { 'tutor-rules-v1': 'c1ad52fc3b353fae', 'tutor-rules-v2': '05d453c4789d0d59', 'tutor-rules-v3': '35183b3c7b4af689', 'tutor-rules-v4': '5b309ee6ad9fa7b6' },

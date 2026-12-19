@@ -13,7 +13,7 @@ test('la simulazione resta isolata, ricorda la scelta, la spiega al Tutor e salv
   let tutorInput = '';
   const provider = await startProvider((kind, body) => {
     if (kind === 'generator') return { name: 'submit_artifact', args: animation
-      ? { type: 'animation', source: oscillation, semanticSummary: 'Il verso si inverte agli estremi.' }
+      ? { type: 'animation', source: oscillation + `<script>document.addEventListener('keydown', e => { if (e.key === 'z') throw Error('guasto') })</script>`, semanticSummary: 'Il verso si inverte agli estremi.' }
       : { type: 'interactive', source: acceleration, semanticSummary: 'La forza cresce con la massa.' } };
     if (first) {
       first = false;
@@ -38,11 +38,18 @@ test('la simulazione resta isolata, ricorda la scelta, la spiega al Tutor e salv
     await expect(slider).toBeVisible({ timeout: 15_000 });
     const artifact = (await read())!;
     expect(artifact.values).toBeUndefined();
+    expect(artifact.source).toBeUndefined();
+    expect(artifact.svg).toBeUndefined();
+    const versionUrl = `${url}/artifacts/${artifact.artifactId}/versions/${artifact.artifactVersion}`;
+    expect(await (await page.request.get(versionUrl)).json()).toMatchObject({ source: acceleration, svg: expect.stringContaining('data:image/png') });
     await page.evaluate(() => window.postMessage({ type: 'interaction', value: { name: 'fake', value: 7 } }, '*'));
     await expect(lab.getByText('2 kg → 6 N')).toBeVisible();
     await slider.press('ArrowRight');
     await expect(lab.getByText('3 kg → 9 N')).toBeVisible();
     await expect.poll(async () => (await read())?.values).toEqual({ massa: 3 });
+    expect((await read())?.source).toBeUndefined();
+    const localFailure = await page.request.post(`${url}/commands/record_artifact_interaction`, { data: { commandId: newCommandId(), artifactId: artifact.artifactId, version: 1, kind: 'browser_failure' } });
+    expect(localFailure.status()).toBe(400);
     const invalid = await page.request.post(`${url}/commands/record_artifact_interaction`, { data: { commandId: newCommandId(), artifactId: artifact.artifactId, values: { constructor: true } } });
     expect(invalid.status()).toBe(400);
     await shot('simulazione');
@@ -64,6 +71,13 @@ test('la simulazione resta isolata, ricorda la scelta, la spiega al Tutor e salv
     expect(tutorInput).toContain('massa\\":3');
     expect(tutorInput).not.toMatch(/getElementById|data:image\/png|spoof/);
     await shot('animazione-in-pausa');
+    await movie.getByRole('button', { name: 'Continua' }).press('z');
+    await chat.getByRole('button', { name: 'Riprova', exact: true }).click();
+    await expect(movie.getByRole('button', { name: 'Pausa' })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 500 });
+    // Resizing can scroll the movie out of view. Its caption survives; the frame and toolbar do not.
+    await chat.getByText('Il verso si inverte agli estremi.', { exact: true }).scrollIntoViewIfNeeded({ timeout: 10_000 });
+    await expect(frame).toHaveCount(0);
     await chat.getByRole('button', { name: 'Riavvia l’animazione' }).click();
     await expect(movie.getByRole('button', { name: 'Pausa' })).toBeVisible();
   } finally { await provider.close(); }

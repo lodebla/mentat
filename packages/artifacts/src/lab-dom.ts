@@ -1,3 +1,5 @@
+import { parse } from 'acorn';
+
 /**
  * Inert reading of a generated HTML lab and rebuilding of its allowed content. The source is parsed by DOMParser (no scripts,
  * resource fetches denied by the shell CSP), then every node is recreated with createElement in the real document, attribute by attribute. Anything
@@ -29,7 +31,7 @@ const HTML_GLOBAL = new Set(['id', 'class', 'title', 'lang', 'dir', 'hidden', 't
 const HTML_ATTRS: Readonly<Record<string, readonly string[]>> = {
   label: ['for'], output: ['for', 'name'],
   input: ['type', 'name', 'value', 'min', 'max', 'step', 'checked', 'disabled', 'readonly', 'placeholder', 'size', 'maxlength'],
-  button: ['type', 'name', 'value', 'disabled'], select: ['name', 'disabled', 'multiple', 'size'],
+  button: ['type', 'name', 'value', 'disabled'], select: ['name', 'disabled', 'size'],
   option: ['value', 'selected', 'disabled', 'label'], optgroup: ['label', 'disabled'],
   textarea: ['name', 'rows', 'cols', 'disabled', 'readonly', 'placeholder', 'maxlength'], fieldset: ['disabled'], details: ['open'],
   progress: ['value', 'max'], meter: ['value', 'min', 'max', 'low', 'high', 'optimum'], canvas: ['width', 'height'],
@@ -125,7 +127,14 @@ function scriptText(element: Element): string {
     if (attribute.name === 'type' && ['', 'text/javascript', 'application/javascript'].includes(attribute.value.trim().toLowerCase())) continue;
     refuse(`Attributo di script non ammesso: ${attribute.name}`);
   }
-  return element.textContent ?? '';
+  const script = element.textContent ?? '';
+  // This QuickJS binding has no rejection tracker. Only callbacks dispatched by the shell can run later.
+  parse(script, { ecmaVersion: 'latest', sourceType: 'script', onToken(token) {
+    if (token.type.keyword === 'import' || (token.type.label === 'name' && 'value' in token && token.value === 'async')) {
+      refuse('Usa funzioni sincrone e requestAnimationFrame, senza import o async');
+    }
+  } });
+  return script;
 }
 
 function styleText(element: Element): string {

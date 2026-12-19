@@ -73,7 +73,7 @@ const category = (input: Omit<DataExportCategory, 'file' | 'schemaVersion'> & { 
 });
 
 /** Every entry of a session, as the app shows it to the learner (the conversation view, one page holding all of it). */
-const WHOLE_SESSION = { limit: 2_147_483_646 } as const;
+const WHOLE_SESSION = { limit: 2_147_483_646, includeLabFiles: true } as const;
 
 type ShownEntry = { entryId: string; seq: number; author: string; text: string; interrupted?: boolean; artifacts?: ShownArtifact[]; webResources?: WebResource[] } & Record<string, unknown>;
 type ShownArtifact = {

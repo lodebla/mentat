@@ -59,6 +59,27 @@ const PARENT = `(args) => new Promise((resolve) => {
 })`;
 const TWO_FRAMES = 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))';
 
+function launch(timeout: number) {
+  return chromium.launch({
+    headless: true, timeout, env: browserEnvironment(),
+    args: [
+      '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking', '--disable-component-update',
+      '--disable-extensions', '--disable-sync', '--disable-default-apps', '--no-first-run', '--disable-breakpad', '--renderer-process-limit=2',
+      '--js-flags=--max-old-space-size=128',
+    ],
+  });
+}
+
+let probe: Promise<void> | undefined;
+/** Do not spend a generation on a worker that cannot load its interpreter or launch Chromium. */
+export function requireLabChecker(): Promise<void> {
+  return probe ??= (async () => {
+    await labPage();
+    const browser = await launch(BUDGET_MS);
+    await browser.close();
+  })();
+}
+
 /**
  * Mounts a level 3 HTML program in the trusted lab shell, inside a fresh headless Chromium that reaches no network, and returns a
  * screenshot of its first paint as preview. The generated program is only ever handed to the shell as a string by postMessage.
@@ -82,16 +103,7 @@ export async function checkLab(source: string): Promise<{ svg: string; states: n
   const timer = setTimeout(() => stop(new Error('lab_timeout')), remaining());
   try {
     try {
-      browser = await chromium.launch({
-        headless: true,
-        timeout: remaining(),
-        env: browserEnvironment(),
-        args: [
-          '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking', '--disable-component-update',
-          '--disable-extensions', '--disable-sync', '--disable-default-apps', '--no-first-run', '--disable-breakpad', '--renderer-process-limit=2',
-          '--js-flags=--max-old-space-size=128',
-        ],
-      });
+      browser = await launch(remaining());
     } catch (error) {
       if (outcome) throw outcome;
       throw new ArtifactControlUnavailableError(`lab_browser_unavailable: ${short(error)}`);
@@ -194,7 +206,19 @@ function preview(screenshot: Buffer): string {
       || Math.abs(data[i + 2]! - blue) >= VISIBLE_DELTA) visible += 1;
   }
   if (visible < MIN_VISIBLE_PIXELS) throw new Error('lab_preview_empty');
-  const encoded = PNG.sync.write(image, { colorType: 6 }).toString('base64');
+  // Bound the stored preview even for a full-height noisy canvas. Leave ordinary diagrams at their original resolution.
+  let pixels: pngjs.PNG = image;
+  let encoded = PNG.sync.write(pixels, { colorType: 6 }).toString('base64');
+  while (encoded.length > 512_000) {
+    const smaller = new PNG({ width: Math.ceil(pixels.width / 2), height: Math.ceil(pixels.height / 2) });
+    for (let y = 0; y < smaller.height; y++) {
+      for (let x = 0; x < smaller.width; x++) {
+        smaller.data.writeUInt32BE(pixels.data.readUInt32BE((y * pixels.width + x) * 8), (y * smaller.width + x) * 4);
+      }
+    }
+    pixels = smaller;
+    encoded = PNG.sync.write(pixels, { colorType: 6 }).toString('base64');
+  }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img"><image width="${width}" height="${height}" href="data:image/png;base64,${encoded}"/></svg>`;
 }
 

@@ -23,7 +23,7 @@ export function StaticArtifactDisplay({ artifact, projectId }: { artifact: Stati
   }
   if (artifact.status === 'pending') return <p role="status">{artifact.note}</p>;
   if (artifact.status === 'fallback') return <p>{artifact.note}</p>;
-  if (artifact.status === 'retired' && !artifact.svg) return <p>{artifact.note}</p>;
+  if (artifact.status === 'retired' && (lab || !artifact.svg)) return <p>{artifact.note}</p>;
   if (artifact.status === 'broken' || artifact.status === 'reported' || (artifact.status === 'ready' && !drawing)) {
     return <figure><p role="status">{artifact.status === 'reported' || lab ? artifact.note : 'Il grafico non si è potuto mostrare.'}</p>
       <figcaption>{artifact.semanticSummary}</figcaption></figure>;

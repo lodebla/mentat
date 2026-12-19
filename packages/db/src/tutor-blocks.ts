@@ -86,13 +86,13 @@ async function recordDisplayOutcome(pool: Pool, input: InteractionScope & Outcom
   const value = kind === 'report' ? { reason: input.value.reason, ...(input.value.text?.trim() ? { text: input.value.text.trim() } : {}) } : {};
   return runCommand(pool, { accountId, projectId, commandId, commandType: 'record_artifact_interaction', payload: { artifactId, kind, version, value }, now }, async (scope) => {
     // Every published version is immutable: an outcome names the one the browser showed, even if a newer one followed.
-    const found = await scope.client.query<{ session_id: string; visual: boolean; content_version: number }>(
+    const found = await scope.client.query<{ session_id: string; visual: boolean; lab: boolean; content_version: number }>(
       `WITH active AS (
          SELECT id FROM learning_sessions WHERE project_id=$2 AND account_id=$3 AND status='active'
        ), uses AS (
          SELECT r.static_id, r.block_id FROM tutor_artifact_reuses r JOIN tutor_entries e ON e.id=r.entry_id JOIN active a ON a.id=e.session_id
        )
-       SELECT a.id AS session_id, true AS visual, s.content_version FROM static_artifacts s CROSS JOIN active a
+       SELECT a.id AS session_id, true AS visual, s.type IN ('interactive','animation') AS lab, s.content_version FROM static_artifacts s CROSS JOIN active a
        WHERE s.id=$1 AND s.project_id=$2 AND s.status='ready' AND s.retired_at IS NULL
          AND (s.session_id=a.id OR EXISTS (SELECT 1 FROM uses WHERE static_id=s.id OR block_id=s.block_id))
          AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id=s.block_id AND (
@@ -100,13 +100,14 @@ async function recordDisplayOutcome(pool: Pool, input: InteractionScope & Outcom
            OR b.type='steps' AND s.step_index IS DISTINCT FROM COALESCE((SELECT (x.value->>'step')::int-1
              FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='step_reached' AND x.presentation_session_id=a.id ORDER BY x.version DESC LIMIT 1), 0)))
        UNION ALL
-       SELECT a.id, false, ${ARTIFACT_CONTENT_VERSION} FROM tutor_blocks b CROSS JOIN active a
+       SELECT a.id, false, false, ${ARTIFACT_CONTENT_VERSION} FROM tutor_blocks b CROSS JOIN active a
        WHERE b.id=$1 AND b.project_id=$2 AND (b.session_id=a.id OR EXISTS (SELECT 1 FROM uses WHERE block_id=b.id))`,
       [artifactId, projectId, accountId]);
     const artifact = found.rows[0];
     if (artifact && version > artifact.content_version) return { kind: 'invalid_request', message: 'This artifact version was not published.' };
     if (!artifact) return { kind: 'not_found' };
     if (!artifact.visual && kind === 'browser_failure') return { kind: 'invalid_request', message: 'Only a graphic can fail to render.' };
+    if (artifact.lab && kind === 'browser_failure') return { kind: 'invalid_request', message: 'A local error does not retire a laboratory.' };
     const column = artifact.visual ? 'chart_id' : 'artifact_id';
     const prior = await scope.client.query<{ kind: string; version: number }>(
       `SELECT kind, version FROM artifact_events WHERE ${column}=$1 AND

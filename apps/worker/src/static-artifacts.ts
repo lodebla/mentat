@@ -12,7 +12,8 @@ import { createPiModelSession, invokePiAi, PiAiInvocationError } from '@mentat/l
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type AttemptClass, type CycleAttempt, type ProviderUnavailability } from '@mentat/engine';
 import { configurationUnavailability, failureMessage, observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
 import { ArtifactControlUnavailableError, validateStaticArtifactInChild, type ArtifactValidation } from './artifact-process';
-import { checkLab } from './lab-check';
+import { checkLab, requireLabChecker } from './lab-check';
+import { plainLabText } from '../../../packages/artifacts/src/lab-state';
 import { artifactControlCapability } from '../../../packages/instance/src/capabilities';
 import { isRecord } from '../../../packages/artifacts/src/type-guards';
 import { readChangedRepositoryExcerpts } from './repository-reference-update';
@@ -59,7 +60,7 @@ const CALL_RULES = ' Call submit_artifact exactly once with {type,source,semanti
 const DIAGRAM_RULES = ' Diagram source is Mermaid for Pele: flowchart, sequence, state, class or ER, max 5000 characters, 40 nodes, 60 edges, 80-character labels, 30 messages. Pele never wraps a label and draws parallel edges side by side: laid out for a 360 px column, the drawing must stay within 720 px wide or it is refused, so keep every edge and transition label to at most 25 characters and leave the details to semanticSummary. No config, links, click, HTML, images, icons, formulas or styles.';
 const CHART_RULES = ' Chart source is JSON Vega-Lite with inline values only, no URLs, config, usermeta, events or custom functions.';
 const SUMMARY_RULES = ' Explain its meaning in semanticSummary.';
-const LAB_RULES = ' Source is one self-contained HTML fragment under 1 MB, shown in a narrow sandbox. Use the learner’s language. Open with a prediction, label controls, show how changes affect the outcome, and explain the relationship and limits in semanticSummary. Use plain text, label, button, output, input type=range or checkbox, select with options, inline SVG shapes or canvas 2D. No forms, links, images, resources, imports, network, storage, inline event attributes, HTML injection, timers or popups. Use one plain inline script at the end. Limited JS: document.getElementById for declared elements, textContent, value, checked, addEventListener for input/change/click, SVG setAttribute and requestAnimationFrame. Read current controls before drawing; never reset them at startup. Up to 16 controls, simple ASCII ids starting with a letter, at most 48 characters each. Use the control ids to report meaningful user actions with parent.postMessage({type:"interaction",value:{name:"speed",value:2}},"*"). Values are numbers, booleans or short labels, not prose.';
+const LAB_RULES = ' Source is one self-contained HTML fragment under 1 MB, shown in a narrow sandbox. Use the learner’s language. Open with a prediction, label controls, show how changes affect the outcome, and explain the relationship and limits in semanticSummary. Use plain text, label, button, output, input type=range or checkbox, one-choice selects, inline SVG shapes or canvas 2D. No forms, links, images, resources, imports, network, storage, inline event attributes, HTML injection, timers or popups. Use one plain inline script at the end. No async functions, Promise, eval, Function or dynamic code. Plain-text summary only: no markup, source, images or data URLs. Limited JS: document.getElementById for declared elements, textContent, value, checked, addEventListener for input/change/click, SVG setAttribute and requestAnimationFrame. Read current controls before drawing; never reset them at startup. Up to 16 controls, simple ASCII ids starting with a letter, at most 48 characters each. Use the control ids to report meaningful user actions with parent.postMessage({type:"interaction",value:{name:"speed",value:2}},"*"). Values are numbers, booleans or short labels, not prose.';
 const INTERACTIVE_RULES = " An interactive_chart is the same JSON Vega-Lite with 1 to 3 top-level params, each with a name (at most 100 characters), an initial value and a bind: a slider {input:'range',min,max,step} (finite min < max, positive step, at most 1000 positions, initial value equal to min plus a whole multiple of step, so one of the slider's positions) or a menu {input:'select',options} (2 to 6 distinct numbers, strings of at most 200 characters or booleans). Use the param names in expressions. No checkbox, selection, zoom or scale binding. Every control must change the drawn data marks in the states Mentat tries (all positions up to 25, otherwise the extremes, the initial and five interior ones; every menu option; each control alone; all at minimum; all at maximum): fix the scale domain of every axis, because an axis that rescales itself hides the change. No non-finite value and no empty chart in any state. A fixed chart has no params.";
 const ARTIFACT_TOOLS: Readonly<Record<ArtifactType, Tool>> = {
   diagram: { name: 'submit_artifact', description: 'Submit the requested diagram.', parameters: OUTPUT_SCHEMAS.diagram },
@@ -109,6 +110,10 @@ export function artifactOutput(message: unknown, phase: ArtifactType): ArtifactO
   if (!Value.Check(schema, output)) {
     const errors = [...Value.Errors(schema, output)].slice(0, REPORTED_SCHEMA_ERRORS).map((error) => `${error.path || '/'} ${error.message}`);
     throw new Error(`invalid_output: ${errors.join('; ')}.`);
+  }
+  if (phase === 'interactive' || phase === 'animation') {
+    const summary = output.semanticSummary.trim();
+    if (!summary || !plainLabText(summary) || summary === output.source.trim()) throw new Error('invalid_output: give a separate text explanation, without source, markup or images.');
   }
   return output;
 }
@@ -193,6 +198,7 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
   const lab = work.type === 'interactive' || work.type === 'animation';
   let labUnavailable = false;
   try {
+    if (lab) await requireLabChecker();
     if (!lab && !capabilityChecked) {
       const capability = artifactControlCapability();
       disabledReason = capability.available ? null : capability.reason;
