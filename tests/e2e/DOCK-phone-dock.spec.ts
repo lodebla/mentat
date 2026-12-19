@@ -11,7 +11,7 @@ const item = {
   itemId: 'dock-open', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
   level: 3, type: 'open_short', prompt: `Progetta una query che conservi i clienti senza ordini: quale join useresti e perché?\n\n${statement}`,
   referenceAnswer: 'Una LEFT JOIN conserva tutti i clienti e usa NULL per gli ordini assenti.',
-  evaluation: { criteria: [{ id: 'c1', text: 'Conserva le righe di sinistra' }] },
+  evaluation: { criteria: [{ id: 'c1', text: 'Conserva le righe di sinistra' }, { id: 'c2', text: 'Descrive i NULL senza corrispondenza' }] },
   estimatedDurationSeconds: 90, version: 1, status: 'draft',
 };
 const question = 'Quale join usi di solito?';
@@ -34,7 +34,7 @@ test.beforeAll(async () => {
       const args = name === 'propose_roadmap' ? { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Applicare le join', requiredLevel: 3 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] }
         : name === 'ask' ? { conceptId: 'joins', intent: 'Ragionare', presentation: { message: question }, response: { kind: 'free_text' } }
         : name === 'explain' ? { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Prima ripassiamo le join.' } }
-        : name === 'submit_verdict' ? { criteria: [{ id: 'c1', met: true, quote: 'LEFT JOIN' }], misconceptions: [], flags: [] }
+        : name === 'submit_verdict' ? { criteria: [{ id: 'c1', met: true, quote: 'LEFT JOIN' }, { id: 'c2', met: true, quote: 'NULL' }], misconceptions: [], flags: [] }
         : name === 'submit_exercise_draft' ? { item }
         : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
         : { decision: 'keep', rationale: 'Scenario applicativo determinabile.', unresolvedSubstantialIssue: false, item };
