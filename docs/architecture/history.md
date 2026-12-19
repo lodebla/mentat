@@ -52,6 +52,7 @@ I link HTTPS pubblici passano per il controllo di uscita anche dopo un reindiriz
 Il limite è di 20 MiB per documento, due milioni di caratteri di testo e 20 MiB di indirizzi immagine incorporati; il lettore segnala quando l’importazione si ferma prima della fine.
 I PDF conservano il testo selezionabile e una copia visiva delle pagine con immagini o senza testo, fino a 2.000 pagine; non c’è riconoscimento ottico.
 **Appunti.md** nasce solo con **Crea Appunti** o con il primo ritaglio da una fonte o dal Tutor.
+I ritagli dal Tutor collegano il punto in Appunti al messaggio originale, anche per formule e grafici; la mappa li distingue dalle ricerche del Tutor.
 Lo studente ordina il Markdown a mano; i riferimenti brevi alle immagini nell’editor diventano immagini incorporate nel file scaricato.
 Gli Appunti possono contenere fino a otto milioni di caratteri di testo e 20 MiB di indirizzi immagine incorporati, con un limite di 32 MiB per richiesta.
 Una modifica manuale richiede la versione aperta, mentre un ritaglio si aggiunge alla versione corrente.
@@ -62,14 +63,17 @@ Un’immagine vale una posizione.
 Il server verifica la citazione nella copia del progetto prima di registrare il messaggio.
 Il testo citato non vale come risposta a una domanda, richiesta di cambio nodo o dichiarazione di padronanza.
 Se lo studente riorganizza gli Appunti, il collegamento segue il testo invariato o riconoscibile senza ambiguità; altrimenti resta visibile la citazione precedente.
+L’indirizzo della citazione rimane lo stesso quando il brano si sposta, anche se due immagini con la stessa didascalia vengono scambiate.
+Una bozza resta scaricabile anche se nel frattempo il documento viene eliminato da un’altra scheda o non si può ricaricare.
 L’evento `notebook_changed` contiene solo l’identificativo della fonte.
 
 In studio e in ripasso il Tutor può usare `search_notebook` nel solo progetto corrente.
 La ricerca testuale locale restituisce fino a sei passaggi, comprese note e Appunti, al provider configurato.
 Il collegamento mostra che il Tutor ha consultato il brano, non certifica la correttezza né attribuisce singole parole della risposta a una fonte.
-Diventa visibile con il messaggio consegnato, non per un turno interrotto o senza risposta.
+Il collegamento si vede solo col messaggio consegnato e copre solo il testo inviato al provider; le letture di un tentativo scartato non vengono attribuite alla risposta successiva.
 Le altre letture sono raccolte senza ripetizioni in un solo riepilogo espandibile nella chat.
 La rimozione di una fonte elimina indice, segni, note e collegamenti, non i messaggi o i ritagli già salvati altrove.
+La rimozione di una fonte, di un segno o di una nota fa scadere la precedente esportazione dell’account che potrebbe ancora contenerli.
 La cancellazione di una sessione toglie i suoi collegamenti ma non i documenti del progetto.
 L’esportazione dell’account include `notebook/<projectId>/` con le copie Markdown e la categoria `notebook` con i riferimenti.
 

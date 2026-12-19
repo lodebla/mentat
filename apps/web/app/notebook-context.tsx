@@ -69,27 +69,32 @@ export function ProjectNotebook({ snapshot, client, revision, children }: {
 }
 
 export function citationPath(link: NotebookLink) {
-  return `${link.sourceId}/${link.version}/${link.start}/${link.end}/${link.entryId}`;
+  return `r/${link.linkId}`;
 }
 
 export function NotebookCitations({ entryId }: { entryId: string }) {
   const notes = useContext(NotebookContext);
   const links = notes?.byEntry.get(entryId);
   if (!notes || !links?.length) return null;
-  const label = links[0]!.author === 'tutor' ? 'Consultato' : 'Dal brano';
-  const citations = links.map((link, index) => {
-    const title = notes.titles.get(link.sourceId);
-    const path = citationPath(link);
-    return <a key={path} className="notebook-citation" href={`${workspaceHash(notes.projectId, 'notebook')}/${path}`}
-      data-testid={`notebook-citation-${entryId}-${index}`} title={link.quote}>
-      <Icon name="link" /><span>{title}{link.markId && ' · nota'}{links.length > 1 && ` · ${link.quote.slice(0, 60)}${link.quote.length > 60 ? '…' : ''}`}</span>
-    </a>;
-  });
-  return links.length === 1 ? <div className="notebook-citations">{label} {citations}</div>
-    : <details className="notebook-citations"><summary data-testid={`notebook-citations-${entryId}`}>{links.length} passaggi consultati</summary>{citations}</details>;
+  const render = (items: NotebookLink[], label: string) => {
+    if (!items.length) return null;
+    const citations = items.map((link, index) => {
+      const title = notes.titles.get(link.sourceId);
+      const quote = link.quote.replaceAll('\uFFFC', '[immagine]');
+      return <a key={link.linkId} className="notebook-citation" href={`${workspaceHash(notes.projectId, 'notebook')}/${citationPath(link)}`}
+        data-testid={`notebook-citation-${entryId}-${link.clipped ? 'clip-' : ''}${index}`} title={quote}>
+        <Icon name="link" /><span>{title}{link.markId && ' · nota'}{items.length > 1 && ` · ${quote.slice(0, 60)}${quote.length > 60 ? '…' : ''}`}</span>
+      </a>;
+    });
+    return items.length === 1 ? <div className="notebook-citations">{label} {citations}</div>
+      : <details className="notebook-citations"><summary data-testid={`notebook-citations-${entryId}${items[0]!.clipped ? '-clips' : ''}`}>
+        {items.length} {items[0]!.clipped ? 'ritagli negli Appunti' : 'passaggi consultati'}</summary>{citations}</details>;
+  };
+  return <>{render(links.filter((link) => !link.clipped), links[0]!.author === 'tutor' ? 'Consultato' : 'Dal brano')}
+    {render(links.filter((link) => link.clipped), 'Salvato in')}</>;
 }
 
-function AppuntiAction({ read, testId, children }: { read: (button: HTMLButtonElement) => Promise<string>; testId: string; children: ReactNode }) {
+function AppuntiAction({ read, entryId, testId, children }: { read: (button: HTMLButtonElement) => Promise<string>; entryId?: string; testId: string; children: ReactNode }) {
   const notes = useContext(NotebookContext);
   const [status, setStatus] = useState<'pending' | 'done' | 'idle'>('idle');
   const [error, setError] = useState('');
@@ -100,8 +105,9 @@ function AppuntiAction({ read, testId, children }: { read: (button: HTMLButtonEl
       setStatus('pending');
       setError('');
       try {
+        const tutorEntryId = entryId ?? event.currentTarget.closest<HTMLElement>('.tutor-entry')?.dataset.entryId;
         const markdown = await read(event.currentTarget);
-        await notes.change({ action: 'append', markdown });
+        await notes.change({ action: 'append', markdown, ...(tutorEntryId ? { tutorEntryId } : {}) });
         setStatus('done');
       } catch (reason) {
         setError(reason instanceof MentatApiError ? reason.message : 'Non salvato. Riprova.');
@@ -112,7 +118,7 @@ function AppuntiAction({ read, testId, children }: { read: (button: HTMLButtonEl
 
 export function SaveTutorSelection() {
   const anchor = useRef<HTMLSpanElement>(null);
-  const [clip, setClip] = useState<{ text: string; left: number; top: number }>();
+  const [clip, setClip] = useState<{ text: string; entryId: string; left: number; top: number }>();
   useEffect(() => {
     const root = anchor.current!.parentElement!;
     const capture = () => {
@@ -120,19 +126,19 @@ export function SaveTutorSelection() {
       if (!selection?.rangeCount || selection.isCollapsed) { setClip(undefined); return; }
       const range = selection.getRangeAt(0);
       const node = range.commonAncestorContainer;
-      const entry = (node instanceof Element ? node : node.parentElement)?.closest('.tutor-entry[data-author="tutor"]');
-      if (!entry || !root.contains(entry)) { setClip(undefined); return; }
+      const entry = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('.tutor-entry[data-author="tutor"]');
+      if (!entry?.dataset.entryId || !root.contains(entry)) { setClip(undefined); return; }
       const text = selection.toString().trim();
       if (!text) { setClip(undefined); return; }
       const bounds = range.getBoundingClientRect();
-      setClip({ text, left: Math.max(8, Math.min(window.innerWidth - 214, bounds.left)), top: bounds.top > 56 ? bounds.top - 48 : Math.min(bounds.bottom + 5, window.innerHeight - 52) });
+      setClip({ text, entryId: entry.dataset.entryId, left: Math.max(8, Math.min(window.innerWidth - 214, bounds.left)), top: bounds.top > 56 ? bounds.top - 48 : Math.min(bounds.bottom + 5, window.innerHeight - 52) });
     };
     document.addEventListener('selectionchange', capture);
     document.addEventListener('scroll', capture, true);
     return () => { document.removeEventListener('selectionchange', capture); document.removeEventListener('scroll', capture, true); };
   }, []);
   return <span ref={anchor} className="notebook-clip" hidden={!clip} style={clip && { left: clip.left, top: clip.top }}>
-    {clip && <AppuntiAction key={clip.text} testId="tutor-clip" read={async () => quoteMarkdown(clip, new Map(), { start: 0, end: clip.text.length })}>Salva in Appunti</AppuntiAction>}
+    {clip && <AppuntiAction key={`${clip.entryId}:${clip.text}`} entryId={clip.entryId} testId="tutor-clip" read={async () => quoteMarkdown(clip, new Map(), { start: 0, end: clip.text.length })}>Salva in Appunti</AppuntiAction>}
   </span>;
 }
 

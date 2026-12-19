@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { NOTEBOOK_LIMITS, PERSONAL_MARKDOWN_LIMIT, notebookMarkdown, type Notebook, type NotebookDocument, type NotebookImport, type NotebookPassage, type UpdateNotebookRequest } from '@mentat/contract';
 import { appendProjectEvent, canonicalJson, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
+import { withdrawAccountDataExports } from './data-exports';
 import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
 import { READ_PASSAGE_CHARS, notebookChunks, personalPage, relocatedAnchors } from './notebook-text';
 import { indexTerms, matchingParagraphs, rankNotebook, searchTerms, type NotebookHit } from './notebook-rank';
@@ -23,6 +24,7 @@ export async function readNotebook(pool: Pool, owner: Owner): Promise<Notebook |
         'markId', m.id, 'kind', m.kind, 'note', m.note, 'quote', m.quote) ORDER BY s.created_at, m.from_offset, m.id)
       FROM notebook_sources s JOIN notebook_marks m ON m.source_id = s.id WHERE s.project_id = p.id), '[]'::jsonb) AS marks,
     COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('sourceId', s.id, 'version', l.version, 'start', l.from_offset,
+        'linkId', l.id, 'clipped', l.entry_id IS NOT NULL AND e.author = 'tutor',
         'end', l.to_offset, 'quote', l.quote, 'entryId', e.id, 'sessionId', e.session_id, 'seq', e.seq, 'author', e.author,
         'message', left(e.text, 220), 'markId', l.mark_id)) ORDER BY e.seq DESC, l.from_offset, l.id)
       FROM notebook_sources s JOIN notebook_links l ON l.source_id = s.id
@@ -57,6 +59,15 @@ export async function linkNotebookPassage(client: PoolClient, entryId: string, p
     VALUES ($1,$2,$3,$4,$5,$6,$7)`, [randomUUID(), passage.sourceId, passage.version, passage.start, passage.end, quote, entryId]);
 }
 
+export async function saveNotebookReads(client: PoolClient, projectId: string, turnId: string, hits: readonly NotebookHit[]) {
+  await client.query(`INSERT INTO notebook_links (id, turn_id, source_id, version, from_offset, to_offset, quote, mark_id)
+    SELECT gen_random_uuid(), $2, s.id, r.version, r.start, r."end", r.text, m.id
+    FROM jsonb_to_recordset($3::jsonb) r("sourceId" uuid, version integer, start integer, "end" integer, text text, "markId" uuid)
+    JOIN notebook_sources s ON s.id = r."sourceId" AND s.project_id = $1
+    LEFT JOIN notebook_marks m ON m.id = r."markId" AND m.source_id = s.id
+    ON CONFLICT DO NOTHING`, [projectId, turnId, JSON.stringify(hits)]);
+}
+
 async function persistDocument(client: PoolClient, scope: Write, sourceId: string, source: Source, previous?: NotebookDocument) {
   const { rows: [saved] } = await client.query<{ version: number }>(
     `INSERT INTO notebook_sources (id, project_id, title, format, url, body, images, created_at)
@@ -69,7 +80,7 @@ async function persistDocument(client: PoolClient, scope: Write, sourceId: strin
     const anchors = await client.query<{ id: string; start: number; quote: string }>(
       `SELECT id, from_offset AS start, quote FROM notebook_marks WHERE source_id = $1 AND version = $2
        UNION ALL SELECT id, from_offset, quote FROM notebook_links WHERE source_id = $1 AND version = $2`, [sourceId, previous.version]);
-    const moved = relocatedAnchors(previous.text, source.text, anchors.rows);
+    const moved = relocatedAnchors(previous, source, anchors.rows);
     if (moved.length) {
       const updates = JSON.stringify(moved);
       await client.query(`UPDATE notebook_marks m SET version = $1, from_offset = r.start, to_offset = r.start + (m.to_offset - m.from_offset)
@@ -83,6 +94,7 @@ async function persistDocument(client: PoolClient, scope: Write, sourceId: strin
   if (chunks.length) await client.query(`INSERT INTO notebook_chunks (source_id, from_offset, to_offset, body, terms)
     SELECT $1, c.start, c."end", c.body, to_tsvector('simple', c.words)
     FROM jsonb_to_recordset($2::jsonb) c(start integer, "end" integer, body text, words text)`, [sourceId, JSON.stringify(chunks)]);
+  return saved.version;
 }
 
 const missing = { kind: 'not_found' } as const;
@@ -108,6 +120,11 @@ async function applyChange(scope: CommandScope, input: Write, imported?: Source)
         `SELECT id AS "sourceId", title, format, version, body AS text, images FROM notebook_sources WHERE project_id = $1 AND format = 'appunti'`, [projectId]);
       if (change.action === 'save' && (page?.version ?? 0) !== change.expectedVersion) return changed(page?.sourceId ?? projectId);
       if (change.action === 'append' && !change.markdown.trim()) return { kind: 'invalid_request', message: 'Seleziona qualcosa da salvare.' };
+      const tutorEntryId = change.action === 'append' ? change.tutorEntryId : undefined;
+      if (tutorEntryId) {
+        const entry = await client.query(`SELECT 1 FROM tutor_entries WHERE id = $1 AND project_id = $2 AND author = 'tutor' AND delivery_status = 'delivered'`, [tutorEntryId, projectId]);
+        if (!entry.rowCount) return missing;
+      }
       const markdown = change.action === 'append' && page?.text ? `${notebookMarkdown(page)}\n\n${change.markdown}` : change.markdown;
       if (markdown.length > PERSONAL_MARKDOWN_LIMIT) return { kind: 'invalid_request', message: 'Appunti.md è troppo grande. Scaricalo e riduci il contenuto.' };
       const personal = personalPage(markdown);
@@ -116,7 +133,13 @@ async function applyChange(scope: CommandScope, input: Write, imported?: Source)
         return { kind: 'invalid_request', message: 'Le immagini in Appunti.md superano 20 MiB. Scaricalo e rimuovi qualche immagine.' };
       }
       sourceId = page?.sourceId ?? randomUUID();
-      await persistDocument(client, input, sourceId, { title: 'Appunti.md', format: 'appunti', ...personal }, page);
+      const version = await persistDocument(client, input, sourceId, { title: 'Appunti.md', format: 'appunti', ...personal }, page);
+      if (tutorEntryId) {
+        const start = page?.text ? page.text.length + 2 : 0;
+        const added = personal.text.slice(start);
+        const quote = added.replace(/\n\n— Tutor$/, '') || added;
+        await linkNotebookPassage(client, tutorEntryId, { sourceId, version, start, end: start + quote.length }, quote);
+      }
       break;
     }
     case 'remove': {
@@ -157,6 +180,7 @@ async function applyChange(scope: CommandScope, input: Write, imported?: Source)
       break;
     }
   }
+  if (change.action === 'remove' || change.action === 'unmark') await withdrawAccountDataExports(client, input.accountId, now);
   const refs: Record<string, string> = markId ? { sourceId, markId } : { sourceId };
   const event = await appendProjectEvent(client, { projectId, type: 'notebook_changed', now, causedBy: commandId, refs, data: { sourceId } });
   const receipt = completedReceipt(input, refs, event.seq);
@@ -218,10 +242,11 @@ export async function searchNotebook(pool: Pool, input: Owner & { turnId: string
       ORDER BY ts_rank_cd(m.note_terms, to_tsquery('simple', $2)) DESC, m.id LIMIT 20`, [projectId, words.join(' | ')]);
     const hits = rankNotebook(notes.rows.concat(chunks.rows.map((row) => matchingParagraphs(row, words))), query, 6);
     for (const hit of hits) {
-      await client.query(`INSERT INTO notebook_links (id, turn_id, source_id, version, from_offset, to_offset, quote, mark_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
-      [randomUUID(), turnId, hit.sourceId, hit.version, hit.start, hit.end, hit.text, hit.markId ?? null]);
-      if (hit.text.length > READ_PASSAGE_CHARS) hit.text = hit.text.slice(0, READ_PASSAGE_CHARS).toWellFormed();
+      if (hit.text.length > READ_PASSAGE_CHARS) {
+        const end = /[\uDC00-\uDFFF]/.test(hit.text[READ_PASSAGE_CHARS]!) ? READ_PASSAGE_CHARS - 1 : READ_PASSAGE_CHARS;
+        hit.text = hit.text.slice(0, end);
+        hit.end = hit.start + end;
+      }
       if (hit.note && hit.note.length > READ_NOTE_CHARS) {
         let start = 0;
         for (const match of hit.note.matchAll(/[\p{L}\p{N}]+/gu)) {

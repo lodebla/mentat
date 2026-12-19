@@ -57,19 +57,26 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const { data, projectId, change, error, refresh } = useContext(NotebookContext)!;
   const home = workspaceHash(projectId, 'notebook');
   const path = window.location.hash.slice(home.length + 1);
-  const [section, version, start, end, entryId] = path.split('/');
-  const selected = section === 'appunti' ? data?.sources.find((s) => s.format === 'appunti') : data?.sources.find((s) => s.sourceId === section);
+  const [section, key, from, to] = path.split('/');
+  const linked = section === 'r' ? data?.links.find((link) => link.linkId === key) : undefined;
+  const editing = section === 'appunti';
+  const selected = editing ? data?.sources.find((s) => s.format === 'appunti') : data?.sources.find((s) => s.sourceId === (linked?.sourceId ?? section));
   const sourceId = selected?.sourceId;
   const [jump, setJump] = useState(0);
-  const focus = useMemo(() => sourceId && version && start && end ? { sourceId, version: Number(version), start: Number(start), end: Number(end) } : null, [sourceId, version, start, end, entryId]);
-  const [view, setView] = useState<View>(entryId ? 'with-source' : 'reading');
+  const version = linked?.version ?? Number(key);
+  const start = linked?.start ?? Number(from);
+  const end = linked?.end ?? Number(to);
+  const focus = useMemo(() => sourceId && version && Number.isInteger(start) && end > start ? { sourceId, version, start, end } : null, [sourceId, version, start, end, key]);
+  const [view, setView] = useState<View>(section === 'r' ? 'with-source' : 'reading');
+  useEffect(() => {
+    if (linked) setView((current) => current === 'reading' ? 'with-source' : current);
+  }, [linked?.linkId]);
   const [share, setShare] = useState(62);
   const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState('');
   const [creating, setCreating] = useState(false);
   const [document, setDocument] = useState<NotebookDocument>();
   const [loadError, setLoadError] = useState(false);
-  const linked = entryId ? data?.links.find((link) => citationPath(link) === path) : undefined;
   const [question, setQuestion] = useState<{ passage: NotebookPassage; text: string }>();
   const [choosing, setChoosing] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -77,7 +84,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const panes = useRef<HTMLDivElement>(null);
   const chat = useRef<HTMLElement>(null);
   const page = document?.sourceId === sourceId ? document : undefined;
-  const editing = section === 'appunti';
+  const editorPage = editing && document?.format === 'appunti' ? document : undefined;
   const preparing = snapshot.roadmap?.status !== 'approved' && !snapshot.focus.sessions.length;
   const visibleChat = preparing ? snapshot.preparation : away?.conversation ?? snapshot.conversation;
   const history = linked && !visibleChat?.entries.some((entry) => entry.entryId === linked.entryId) ? linked : undefined;
@@ -101,13 +108,13 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   useEffect(() => {
     setMessage('');
     setLoadError(false);
-    if (!sourceId) { setDocument(undefined); return; }
+    if (!sourceId) { if (!editing) setDocument(undefined); return; }
     let current = true;
     void client.getNotebookDocument(projectId, sourceId).then((doc) => {
       if (current) setDocument(doc);
     }, () => { if (current) setLoadError(true); });
     return () => { current = false; };
-  }, [client, projectId, sourceId, selected?.version, retry]);
+  }, [client, projectId, sourceId, editing, selected?.version, retry]);
   useEffect(() => {
     const root = chat.current;
     if (!root || !linked || view === 'reading') return;
@@ -198,10 +205,10 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   return <dialog ref={dialog} className="notebook-page" data-testid="notebook-page" aria-label="Notebook personale" onCancel={(event) => { event.preventDefault(); if (selected) go(''); else leave(); }}>
     <header className="nb-head">
       <button type="button" className="ghost" data-testid="notebook-back" onClick={() => selected || section ? go('') : leave()}><Icon name="arrowLeft" />{selected || section ? 'Notebook' : 'Progetto'}</button>
-      <h2>{selected?.title ?? `Notebook · ${snapshot.topic}`}</h2>
+      <h2>{selected?.title ?? editorPage?.title ?? `Notebook · ${snapshot.topic}`}</h2>
       {selected?.url && <a className="nb-origin" data-testid="notebook-origin" href={selected.url} target="_blank" rel="noopener noreferrer">Originale <Icon name="link" /></a>}
       <div className="nb-tools">
-        {!selected && <button className="primary" type="button" data-testid="notebook-add" onClick={() => setImporting(true)}><Icon name="plus" />Aggiungi fonte</button>}
+        {!selected && !editorPage && <button className="primary" type="button" data-testid="notebook-add" onClick={() => setImporting(true)}><Icon name="plus" />Aggiungi fonte</button>}
         {!editing && <button className="ghost" type="button" data-testid="notebook-appunti" disabled={creating || !data} onClick={() => void editNotes()}><Icon name="book" />{appunti ? (appunti === selected ? 'Modifica' : 'Appunti') : 'Crea Appunti'}</button>}
         {view !== 'reading' && <button type="button" className="ghost" data-testid="notebook-swap" onClick={() => setView(view === 'with-tutor' ? 'with-source' : 'with-tutor')}><Icon name="repeat" />Scambia</button>}
         <button type="button" className="ghost" data-testid="notebook-tutor" aria-pressed={view !== 'reading'} onClick={() => view === 'reading' ? openChat() : setView('reading')}><Icon name={view === 'reading' ? 'chat' : 'book'} />{view === 'reading' ? 'Tutor' : 'Solo lettura'}</button>
@@ -212,10 +219,10 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
     {error && <p role="alert" className="nb-status">{error} <button type="button" data-testid="notebook-retry" onClick={() => void refresh()}>Riprova</button></p>}
     <div className="nb-panes" ref={panes} data-layout={view} style={{ '--nb-share': `${share}%` } as CSSProperties}>
       <section className="nb-paper" aria-label="Fonti e lettura">
-        {!data ? <p role="status">Apro il Notebook…</p> : selected ? <>
-          {loadError ? <p role="alert">Non posso aprire la fonte. <button data-testid="notebook-retry-source" type="button" onClick={() => setRetry(retry + 1)}>Riprova</button></p>
-            : !page ? <p role="status">Apro la fonte…</p>
-              : editing ? <PersonalNotes page={page} onSaved={() => go(page.sourceId)} />
+        {loadError && <p role="alert">Non posso aprire la fonte. <button data-testid="notebook-retry-source" type="button" onClick={() => setRetry(retry + 1)}>Riprova</button></p>}
+        {!data ? <p role="status">Apro il Notebook…</p> : editorPage ? <PersonalNotes page={editorPage} version={appunti?.version} onSaved={() => go(appunti?.sourceId ?? '')} />
+          : selected ? <>
+          {!page ? !loadError && <p role="status">Apro la fonte…</p>
                 : <>{obsolete && <div className="nb-status" role="status">Questo brano appartiene a una versione precedente.{original && <blockquote>{original.quote}</blockquote>}</div>}
                   <NotebookReader key={page.sourceId} document={page} marks={data.marks} links={data.links} focus={obsolete ? null : focus} focusRequest={jump} onAsk={ask} onChat={openChat} onChange={async (update) => { await change(update); }} /></>}
         </> : <div className="nb-index">

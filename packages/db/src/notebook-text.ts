@@ -36,8 +36,34 @@ export function notebookChunks(text: string, title: string) {
   return chunks;
 }
 
-export function relocatedAnchors<T extends { id: string; start: number; quote: string }>(before: string, after: string, anchors: T[]) {
+type PersonalCopy = Pick<NotebookDocument, 'text' | 'images'>;
+
+function imageAnchor(previous: PersonalCopy, next: PersonalCopy, start: number, quote: string): number | undefined {
+  const first = quote.indexOf('\uFFFC');
+  const image = previous.images.find((item) => item.offset === start + first);
+  if (!image) return;
+  const group = previous.images.filter((item) => item.offset >= start && item.offset < start + quote.length);
+  let match: number | undefined;
+  for (const [index, candidate] of next.images.entries()) {
+    if (candidate.dataUrl !== image.dataUrl) continue;
+    const offset = candidate.offset - first;
+    if (offset < 0 || !next.text.startsWith(quote, offset)) continue;
+    const same = group.every((item, position) => {
+      const current = next.images[index + position];
+      return current?.offset === offset + item.offset - start && current.dataUrl === item.dataUrl;
+    });
+    if (!same) continue;
+    if (offset === start) return start;
+    if (match !== undefined) return;
+    match = offset;
+  }
+  return match;
+}
+
+export function relocatedAnchors(previous: PersonalCopy, next: PersonalCopy, anchors: { id: string; start: number; quote: string }[]) {
   if (!anchors.length) return [];
+  const before = previous.text;
+  const after = next.text;
   const shortest = Math.min(before.length, after.length);
   let prefix = 0;
   let suffix = 0;
@@ -45,7 +71,10 @@ export function relocatedAnchors<T extends { id: string; start: number; quote: s
   while (suffix < shortest - prefix && before[before.length - suffix - 1] === after[after.length - suffix - 1]) suffix++;
   const moved: { id: string; start: number }[] = [];
   for (const { id, start, quote } of anchors) {
-    if (start + quote.length <= prefix) moved.push({ id, start });
+    if (quote.includes('\uFFFC')) {
+      const offset = imageAnchor(previous, next, start, quote);
+      if (offset !== undefined) moved.push({ id, start: offset });
+    } else if (start + quote.length <= prefix) moved.push({ id, start });
     else if (start >= before.length - suffix) moved.push({ id, start: start + after.length - before.length });
     else {
       const offset = after.indexOf(quote);

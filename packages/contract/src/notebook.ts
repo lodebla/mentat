@@ -42,7 +42,7 @@ const decoration = Type.Union([Type.Literal('highlight'), Type.Literal('underlin
 const mark = Type.Object({ ...passage, markId: id, kind: decoration, note: Type.String(), quote: Type.String() }, strict);
 export type NotebookMark = Static<typeof mark>;
 const link = Type.Object({
-  ...passage, entryId: id, sessionId: id, seq: Type.Integer({ minimum: 1 }),
+  ...passage, linkId: id, entryId: id, sessionId: id, seq: Type.Integer({ minimum: 1 }), clipped: Type.Boolean(),
   author: Type.Union([Type.Literal('learner'), Type.Literal('tutor')]),
   message: Type.String(), quote: Type.String(), markId: Type.Optional(id),
 }, strict);
@@ -66,6 +66,6 @@ export const NotebookChangeSchema = Type.Union([
   Type.Object({ action: Type.Literal('unmark'), markId: id }, strict),
   Type.Object({ action: Type.Literal('editNote'), markId: id, note: Type.String({ minLength: 1, maxLength: NOTEBOOK_LIMITS.passage, pattern: '\\S' }) }, strict),
   Type.Object({ action: Type.Literal('save'), expectedVersion: Type.Integer({ minimum: 0 }), markdown }, strict),
-  Type.Object({ action: Type.Literal('append'), markdown }, strict),
+  Type.Object({ action: Type.Literal('append'), markdown, tutorEntryId: Type.Optional(id) }, strict),
 ]);
 export type NotebookChange = Static<typeof NotebookChangeSchema>;

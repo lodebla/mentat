@@ -235,6 +235,22 @@ describe('I13 Content copies', () => {
     expect(records.filter((record) => record.text?.includes('Ho letto')).length).toBe(0);
   }, 180_000);
 
+  it('keeps notebook conversations private even after removing the last source', async () => {
+    collectorFails = false;
+    const chat = await study('Lettura privata');
+    const clip = await client.updateNotebook(chat.projectId, { commandId: newCommandId(), change: { action: 'append', markdown: 'Ritaglio privato_7af2' } });
+    const page = await client.getNotebookDocument(chat.projectId, clip.refs.sourceId!);
+    await say(chat, 'Citazione privata_8bf3');
+    await client.updateNotebook(chat.projectId, { commandId: newCommandId(), change: { action: 'remove', sourceId: page.sourceId, version: page.version } });
+    await say(chat, 'Rilettura privata_9cf4');
+    await say(await study('Barriera letture'), 'BarrieraNotebook_9af2');
+    await expect.poll(sent, { timeout: 90_000 }).toContain('BarrieraNotebook_9af2');
+    for (const marker of ['privato_7af2', 'privata_8bf3', 'privata_9cf4']) {
+      expect(await copyWith(marker)).toBeNull();
+      expect(sent()).not.toContain(marker);
+    }
+  }, 180_000);
+
   it('keeps an import accepted before I13, without its privacy fields, readable in the public history', async () => {
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Storico', goal: { expectedKnowledge: 'Dati', expectedCapabilities: 'Usarli' } });
     await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 90_000 }).toBe('ready');

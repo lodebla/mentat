@@ -11,7 +11,6 @@ type View = 'sources' | 'sessions';
 const MARK_LABEL: Record<NotebookMark['kind'], string> = { highlight: 'Dalla tua evidenziazione', underline: 'Dalla tua sottolineatura', note: 'Dalla tua nota' };
 
 const passageOf = ({ sourceId, version, start, end }: NotebookPassage): NotebookPassage => ({ sourceId, version, start, end });
-const linkKey = (link: NotebookLink) => `${link.entryId}:${link.sourceId}:${link.version}:${link.start}:${link.end}`;
 const byPosition = (a: NotebookLink, b: NotebookLink) => a.version - b.version || a.start - b.start || a.end - b.end || a.seq - b.seq;
 const bySeq = (a: NotebookLink, b: NotebookLink) => a.seq - b.seq || a.start - b.start;
 
@@ -34,7 +33,7 @@ function repeatedQuotes(links: readonly NotebookLink[]): Map<string, { index: nu
       if (!places.has(link.start)) places.set(link.start, places.size + 1);
     }
     if (places.size < 2) continue;
-    for (const link of group) result.set(linkKey(link), { index: places.get(link.start)!, of: places.size });
+    for (const link of group) result.set(link.linkId, { index: places.get(link.start)!, of: places.size });
   }
   return result;
 }
@@ -82,12 +81,12 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
     const source = sourceById.get(link.sourceId)!;
     const id = `${link.entryId}-${link.start}`;
     const buttonId = buttonIds.get(id)!.length === 1 ? id : `${id}-${link.sourceId}-${link.end}`;
-    const repeat = repeats.get(linkKey(link));
+    const repeat = repeats.get(link.linkId);
     const mark = link.markId ? markById.get(link.markId) : undefined;
-    const quoteId = `${base}-${linkKey(link)}-q`;
-    const messageId = `${base}-${linkKey(link)}-m`;
+    const quoteId = `${base}-${link.linkId}-q`;
+    const messageId = `${base}-${link.linkId}-m`;
     return (
-      <li key={linkKey(link)} className="notebook-link" data-author={link.author}>
+      <li key={link.linkId} className="notebook-link" data-author={link.author}>
         <div className="notebook-link-passage">
           <p className="notebook-link-meta">
             {side === 'message' && <span className="notebook-link-source">{source.title}</span>}
@@ -102,7 +101,7 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
         </div>
         <div className="notebook-link-message">
           <p className="notebook-link-meta">
-            <Badge tone={link.author === 'learner' ? 'accent' : 'neutral'}>{link.author === 'learner' ? 'Tua domanda' : 'Consultata dal Tutor'}</Badge>
+            <Badge tone={link.author === 'learner' ? 'accent' : 'neutral'}>{link.author === 'learner' ? 'Tua domanda' : link.clipped ? 'Ritaglio dal Tutor' : 'Consultata dal Tutor'}</Badge>
             <span>{sessionNames.get(link.sessionId)} · messaggio {link.seq}</span>
           </p>
           <p id={messageId} className="notebook-link-text">{link.author === 'learner' ? 'Spiegami questo passaggio' : link.message}</p>

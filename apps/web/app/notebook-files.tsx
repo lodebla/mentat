@@ -94,7 +94,7 @@ function download(markdown: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-export function PersonalNotes({ page, onSaved }: { page: NotebookDocument; onSaved: () => void }) {
+export function PersonalNotes({ page, version, onSaved }: { page: NotebookDocument; version: number | undefined; onSaved: () => void }) {
   const { change } = useContext(NotebookContext)!;
   const [original, setOriginal] = useState(page);
   const initial = useMemo(() => editable(original), [original]);
@@ -102,7 +102,7 @@ export function PersonalNotes({ page, onSaved }: { page: NotebookDocument; onSav
   const saved = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const stale = page.version !== original.version;
+  const stale = version !== original.version;
   const dirty = draft !== initial;
   useEffect(() => {
     if (!dirty) return;
@@ -147,8 +147,8 @@ export function PersonalNotes({ page, onSaved }: { page: NotebookDocument; onSav
       <button type="button" className="small ghost" data-testid="notebook-download" onClick={() => download(expanded())}><Icon name="download" />Scarica .md</button></div>
     <textarea id="nb-markdown" value={draft} disabled={saving} data-testid="notebook-editor" autoFocus placeholder="Scrivi e organizza qui i tuoi appunti in Markdown." onChange={(event) => setDraft(event.target.value)} />
     {original.images.length > 0 && <p className="field-hint">Sposta le immagini insieme ai loro richiami, per esempio ![grafico](immagine:1). Il file scaricato contiene le immagini.</p>}
-    {stale && !saving && <div role="alert">Ci sono nuovi ritagli o modifiche. Scarica la bozza prima di ricaricare il file.
-      <button className="small" data-testid="notebook-reload-notes" type="button" onClick={() => { setOriginal(page); setDraft(editable(page)); setError(''); }}>Ricarica e scarta la bozza</button></div>}
+    {stale && !saving && <div role="alert">{version === undefined ? 'Appunti.md è stato eliminato in un’altra scheda. Puoi scaricare la bozza.' : 'Ci sono nuovi ritagli o modifiche. Scarica la bozza prima di ricaricare il file.'}
+      {version === page.version && <button className="small" data-testid="notebook-reload-notes" type="button" onClick={() => { setOriginal(page); setDraft(editable(page)); setError(''); }}>Ricarica e scarta la bozza</button>}</div>}
     {error && <p role="alert" className="field-error">{error}</p>}
     <div className="nb-row"><button type="button" className="ghost" disabled={saving} data-testid="notebook-cancel-edit" onClick={onSaved}>Annulla</button>
       <button type="button" className="primary" disabled={saving || stale} data-testid="notebook-save" onClick={() => void save()}>{saving ? 'Salvo…' : 'Salva'}</button></div>

@@ -29,7 +29,6 @@ let environment: TestEnvironment | undefined;
 let pool: ReturnType<typeof createDatabase>['pool'] | undefined;
 let admin: MentatClient;
 
-// One stack for both tests: each uses its own accounts, and the clock never moves.
 beforeAll(async () => {
   environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true, clock: { now: () => NOW } });
   pool = createDatabase(environment.databaseUrl).pool;
@@ -164,6 +163,26 @@ describe('F22 export: the archive on the disk, telemetry copies left out, withdr
     expect(brunoText).toContain(PLAN_B);
     for (const absent of [ada.accountId, copyId, pseudonym, COPY_TEXT, SENT_MARKER]) expect(brunoText).not.toContain(absent);
   }, 600_000);
+
+  it('exports the personal Markdown and notes, then withdraws the archive when the source is removed', async () => {
+    const { jar } = await learner('f22notebook');
+    const student = new MentatClient({ baseUrl: environment!.baseUrl!, fetch: fetchWith(jar) });
+    const { projectId } = await student.createProject({ commandId: newCommandId(), topic: 'Figure', goal: { expectedKnowledge: 'Area', expectedCapabilities: 'Calcolare' } });
+    await expect.poll(async () => (await student.getProject(projectId)).status).toBe('ready');
+    const markdown = '# Area\n\n$A = bh$';
+    const { refs } = await student.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'append', markdown } });
+    const { sourceId, version } = await student.getNotebookDocument(projectId, refs.sourceId!);
+    await student.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'mark', passage: { sourceId, version, start: 2, end: 6 }, kind: 'note', note: 'Distinguere dal perimetro' } });
+    expect((await post(jar, '/api/commands/request_data_export', { commandId: newCommandId() })).status).toBe(202);
+    await expect.poll(async () => (await view(jar)).status, { timeout: 120_000 }).toBe('completed');
+    const { downloadUrl } = await view(jar);
+    const download = () => fetchWith(jar)(`${environment!.baseUrl}${downloadUrl}`);
+    const archive = zipEntries(Buffer.from(await (await download()).arrayBuffer()));
+    expect(archive.get(`notebook/${projectId}/Appunti.md`)).toBe(markdown);
+    expect([...archive.values()].join('\n')).toContain('Distinguere dal perimetro');
+    await student.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'remove', sourceId, version } });
+    expect((await download()).status).toBe(410);
+  }, 180_000);
 
   it('withdraws a ready export when the archived attachment it holds is erased at the end of its restore window, and erases the file', async () => {
     const ada = await learner('f22intcarla');

@@ -7,7 +7,7 @@ const markOf = (markId: string, kind: NotebookMark['kind'], start: number, end: 
   ({ sourceId, version: 1, markId, kind, start, end, note: '', quote: '' });
 const linkOf = (start: number, end: number): NotebookLink => ({
   sourceId, version: 1, start, end, entryId: '00000000-0000-4000-8000-0000000000e1', sessionId: '00000000-0000-4000-8000-0000000000a1',
-  seq: 1, author: 'tutor', message: 'Risposta', quote: '',
+  linkId: '00000000-0000-4000-8000-0000000000a2', clipped: false, seq: 1, author: 'tutor', message: 'Risposta', quote: '',
 });
 
 describe('the reader’s text model', () => {

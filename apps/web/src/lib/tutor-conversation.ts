@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool, PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { EXERCISE_REQUEST_MESSAGE, ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasNotebook, hasPlannedReview, latestUsableSummary, listSessions, moveChatByTutor, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readProjectSessionFocus, readReviewReport, readTargetExerciseStates, searchHistory, searchNotebook, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
+import { type NotebookHit, administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasNotebook, hasPlannedReview, latestUsableSummary, listSessions, moveChatByTutor, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readProjectSessionFocus, readReviewReport, readTargetExerciseStates, saveNotebookReads, searchHistory, searchNotebook, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, learnerClaimVerified, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationProjectFacts } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, OPEN_NODE_TUTOR_TOOL, PiAiInvocationError, PREPARATION_CONCEPT_ID, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type OpenNodeArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type SearchNotebookArgs, type TutorAgentAction } from '@mentat/llm';
@@ -405,9 +405,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         return tutorPretestRead({ questions, roadmap, inactive: await inactiveSourcePlaceholders(pool, turn.project_id, questions.map((question) => question.item)) });
       }, false),
     };
+    const notebookReads: NotebookHit[] = [];
     const notebookTools: Readonly<Record<string, (args: unknown) => Promise<unknown>>> = notebook ? {
-      search_notebook: (args: unknown) => recordRead(NOTEBOOK_READ_SOURCE, () => searchNotebook(pool, {
-        accountId: turn.account_id, projectId: turn.project_id, turnId, query: (args as SearchNotebookArgs).query }), false),
+      search_notebook: (args: unknown) => recordRead(NOTEBOOK_READ_SOURCE, async () => {
+        const hits = await searchNotebook(pool, { accountId: turn.account_id, projectId: turn.project_id, turnId, query: (args as SearchNotebookArgs).query });
+        notebookReads.push(...hits);
+        return hits;
+      }, false),
     } : {};
     const internalTools = hasSources ? {
       ...historyTools, ...notebookTools,
@@ -531,14 +535,17 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const attemptUpdate = "UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, stop_reason=$18, trace=$19::jsonb, raw_output=$20::jsonb WHERE id=$1 AND status='sending'";
       // raw_output stays the last value: a reply quoting a learner request replaces it below.
       const attemptValues = [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted && !failed, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs, stopReason, JSON.stringify(trace), output === null ? null : JSON.stringify(output)];
-      if (output && ('learnerRequest' in output.args || 'alreadyKnown' in output.args)) {
+      const withQuote = output && ('learnerRequest' in output.args || 'alreadyKnown' in output.args);
+      if (output && (withQuote || notebookReads.length)) {
         // The reply keeps the quote of the request only if it is still written: checked and saved under the lock of erase and of the turn's validity.
         const saving = await pool.connect();
         try {
           await saving.query('BEGIN');
           await saving.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
-          attemptValues[attemptValues.length - 1] = JSON.stringify(await storableTutorOutput(saving, turn.project_id, turnId, output as { action: string; args: Record<string, unknown> }));
-          await saving.query(attemptUpdate, attemptValues);
+          if (withQuote) attemptValues[attemptValues.length - 1] = JSON.stringify(await storableTutorOutput(saving, turn.project_id, turnId, output as { action: string; args: Record<string, unknown> }));
+          if ((await saving.query(attemptUpdate, attemptValues)).rowCount && notebookReads.length && output.action !== 'next') {
+            await saveNotebookReads(saving, turn.project_id, turnId, notebookReads);
+          }
           await saving.query('COMMIT');
         } catch (failure) { await saving.query('ROLLBACK').catch(() => undefined); throw failure; } finally { saving.release(); }
       } else await pool.query(attemptUpdate, attemptValues);
@@ -557,6 +564,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     for (;;) {
       try {
         promptPending = true;
+        notebookReads.length = 0;
         action = await invoke();
         break;
       } catch (error) {

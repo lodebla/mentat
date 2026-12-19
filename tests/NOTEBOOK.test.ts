@@ -65,6 +65,19 @@ describe('Notebook personale', () => {
     await expect(change(id, { action: 'save', expectedVersion: before.version, markdown: 'scheda precedente' })).rejects.toMatchObject({ status: 409 });
   });
 
+  it('sposta la nota insieme ai pixel quando due immagini con la stessa didascalia si scambiano di posto', async () => {
+    const id = await project('Figure');
+    const a = '![Figura](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==)';
+    const b = '![Figura](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUQAOw==)';
+    const { refs } = await change(id, { action: 'append', markdown: `${a}\n\n${b}` });
+    const page = await client.getNotebookDocument(id, refs.sourceId!);
+    await change(id, { action: 'mark', kind: 'note', note: 'Primo esempio', passage: { sourceId: page.sourceId, version: page.version, start: 0, end: 1 } });
+    await change(id, { action: 'save', expectedVersion: page.version, markdown: `${b}\n\n${a}` });
+    const moved = await client.getNotebookDocument(id, page.sourceId);
+    expect(moved.images[1]!.dataUrl).toEqual(page.images[0]!.dataUrl);
+    expect((await client.getNotebook(id)).marks).toMatchObject([{ version: moved.version, start: moved.images[1]!.offset, note: 'Primo esempio' }]);
+  });
+
   it('ancora note e segni alla seconda occorrenza UTF-16, li isola dal progetto vicino e li elimina con la fonte', async () => {
     const id = await project('Onde');
     const other = await project('Altra lezione');

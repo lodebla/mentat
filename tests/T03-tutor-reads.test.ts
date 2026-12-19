@@ -12,7 +12,7 @@ import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from
 type ScriptedCall = { name: string; args: object };
 const ask: ScriptedCall = { name: 'ask', args: { conceptId: 'node-a', intent: 'Check', presentation: { message: 'Che cosa proveresti per primo?' }, response: { kind: 'free_text' } } };
 const read: ScriptedCall = { name: 'read_node', args: { conceptId: 'node-a' } };
-const scripts: ScriptedCall[][] = [];
+const scripts: (ScriptedCall[] | 'rate-limited')[] = [];
 const requests: string[] = [];
 const provider = createServer((request, response) => {
   let body = '';
@@ -20,7 +20,13 @@ const provider = createServer((request, response) => {
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', () => {
     requests.push(body);
-    const calls = (scripts.shift() ?? [ask]).map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
+    const script = scripts.shift() ?? [ask];
+    if (script === 'rate-limited') {
+      response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1' });
+      response.end('{"error":{"message":"Rate limited"}}');
+      return;
+    }
+    const calls = script.map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
     const delta = calls.length ? { tool_calls: calls } : { content: 'Rispondo senza strumenti.' };
     const chunk = (payload: object) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', ...payload })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -196,6 +202,9 @@ describe('T03: read budget, technical timings, isolation', () => {
     const entries = (await client.getProject(projectId)).conversation!.entries;
     const learner = entries.find((entry) => entry.author === 'learner')!;
     const tutor = entries.find((entry) => entry.author === 'tutor')!;
+    const clip = { action: 'append', tutorEntryId: tutor.entryId, markdown: '> Una citazione\n\n— Tutor' } as const;
+    await expect(client.updateNotebook(otherId, { commandId: newCommandId(), change: clip })).rejects.toMatchObject({ status: 404 });
+    await expect(client.updateNotebook(projectId, { commandId: newCommandId(), change: { ...clip, tutorEntryId: learner.entryId } })).rejects.toMatchObject({ status: 404 });
     const { links } = await client.getNotebook(projectId);
     expect(links.filter((link) => link.author === 'learner')).toMatchObject([{ ...passage, quote, sessionId, entryId: learner.entryId }]);
     expect(links).toEqual(expect.arrayContaining([
@@ -207,6 +216,36 @@ describe('T03: read budget, technical timings, isolation', () => {
     expect((await client.getNotebook(projectId)).links.map((link) => link.sourceId)).toEqual([notes.sourceId]);
     await environment.runCli(['erase', '--session', sessionId]);
     expect(await client.getNotebook(projectId)).toMatchObject({ links: [], sources: [{ sourceId: notes.sourceId }] });
+  }, 120_000);
+
+  it('non attribuisce alla risposta le ricerche di un tentativo scartato', async () => {
+    const projectId = await createReadyProject('Tentativi del Tutor');
+    await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'append', markdown: 'Sferico: solo nel tentativo precedente.' } });
+    const sessionId = await activate(projectId);
+    const offset = requests.length;
+    scripts.push([{ name: 'search_notebook', args: { query: 'sferico' } }], 'rate-limited', [ask]);
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Da dove comincio?' });
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.at(-1)?.action, { timeout: 90_000 }).toBe('ask');
+    expect(requests[offset + 1]).toContain('solo nel tentativo precedente');
+    expect(requests.at(-1)).not.toContain('solo nel tentativo precedente');
+    expect((await client.getNotebook(projectId)).links).toEqual([]);
+  }, 120_000);
+
+  it('quando trova una nota lunga, cita solo il brano consegnato, senza spezzare un carattere UTF-16', async () => {
+    const projectId = await createReadyProject('Citazione da una nota');
+    const shown = 'riga '.repeat(219) + 'fine';
+    const text = `${shown}𝞴 e coda non inviata`;
+    const { refs } = await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'append', markdown: text } });
+    const doc = await client.getNotebookDocument(projectId, refs.sourceId!);
+    const passage = { sourceId: doc.sourceId, version: doc.version, start: 0, end: text.length };
+    await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'mark', kind: 'note', passage, note: 'Fionda elastica' } });
+    const sessionId = await activate(projectId);
+    scripts.push([{ name: 'search_notebook', args: { query: 'fionda' } }], [ask]);
+    const result = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Cerca nelle note.' });
+    await waitForEvent(projectId, result.seq, 'conversation_updated');
+    expect(requests.at(-1)).toContain('Fionda elastica');
+    expect(requests.at(-1)).not.toContain('coda non inviata');
+    expect((await client.getNotebook(projectId)).links).toMatchObject([{ ...passage, end: shown.length, quote: shown }]);
   }, 120_000);
 
   it('rejected turns leave no effects and another account cannot see or drive the conversation', async () => {
