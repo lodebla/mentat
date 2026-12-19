@@ -1,0 +1,21 @@
+/* ---------- Simulations and animations (§15.10) ---------- */
+.lab-display { container-type: inline-size; display: grid; gap: 0.6rem; min-inline-size: 0; max-inline-size: 100%; margin-inline: 0; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface); }
+.lab-display > p, .lab-display figcaption p { margin: 0; }
+.lab-display figcaption { display: grid; gap: 0.3rem; color: var(--fg); }
+.lab-display figcaption small { color: var(--muted); }
+.lab-stage { position: relative; min-inline-size: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-control); background: var(--surface-2); }
+.lab-frame { display: block; inline-size: 100%; border: 0; background: var(--surface); }
+.lab-frame:not([data-ready]) { visibility: hidden; }
+.lab-frame:focus { outline: 2px solid var(--focus); outline-offset: -2px; }
+.lab-stage > [role="status"] { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 1rem; color: var(--muted); text-align: center; }
+.lab-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; }
+.lab-toolbar small { color: var(--muted); }
+.lab-display button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.lab-fallback { display: grid; justify-items: start; gap: 0.5rem; margin: 0; padding: 0.6rem 0.75rem; border: 1px solid var(--warning); border-radius: var(--r-control); background: var(--warning-soft); color: var(--fg-strong); }
+.lab-fallback > p { margin: 0; }
+.lab-diagnostic { font-family: var(--mono); font-size: 0.8rem; overflow-wrap: anywhere; color: var(--fg); }
+.lab-warning { color: var(--warning); font-size: 0.86rem; }
+@media (prefers-reduced-motion: no-preference) { .lab-frame { transition: height 160ms var(--ease-out); } }
+@container (max-width: 26rem) { .lab-fallback { padding: 0.5rem; } }
+@media (max-width: 700px) { .lab-display { padding: 0.5rem; } }
+@media (pointer: coarse) { .lab-display button { min-height: 44px; } }
