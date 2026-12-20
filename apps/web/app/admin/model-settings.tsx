@@ -10,6 +10,7 @@ import type {
   ModelConfigurationRequest,
   ModelConfigurationSnapshot,
   ModelVerificationSnapshot,
+  PluginProviderChoice,
   ProviderApi,
   ProviderDisclosure,
   ProviderRole,
@@ -19,6 +20,8 @@ import { Icon } from '../icons';
 import { Badge, Callout, Card, Disclosure, Spinner, type Tone } from '../ui';
 import { PROVIDER_LABELS, ROLE_DATA_CATEGORIES, providerLabel } from '../provider-labels';
 import { Segmented } from './segmented';
+import { PluginProviderModel, PluginProviderPicker } from './plugin-provider-picker';
+import { applyPluginProvider, pluginProviderKey, selectedCredentialId } from './plugin-provider-state';
 
 type ModelProvider = ModelConfigurationRequest['provider'];
 type AccessMode = ModelConfigurationRequest['accessMode'];
@@ -89,6 +92,8 @@ interface Draft {
   readonly reasoningEffort: ReasoningEffort;
   readonly apiKeyCredentialId: string;
   readonly endpointCredentialId: string;
+  /** Key of the plugin provider preset in use, null for free entry: it never reaches the saved configuration. */
+  readonly pluginProvider: string | null;
 }
 
 /** Searchable model picker (ARIA 1.2 combobox with a listbox popup); any text is still accepted as a custom model id. */
@@ -230,6 +235,7 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
   const [configurations, setConfigurations] = useState<ModelConfigurationList | null>(null);
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
   const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [pluginProviders, setPluginProviders] = useState<readonly PluginProviderChoice[] | 'failed' | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ role: ProviderRole | null; text: string }>({ role: null, text: '' });
@@ -253,6 +259,9 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
     client.getModelCatalog()
       .then((value) => { if (active) { setCatalog(value); setCatalogState('ready'); } })
       .catch(() => { if (active) setCatalogState('failed'); });
+    client.getPluginProviders()
+      .then((list) => { if (active) setPluginProviders(list); })
+      .catch(() => { if (active) setPluginProviders('failed'); });
     client.getProviderDisclosures()
       .then((list) => { if (active) setDisclosures(list); })
       .catch(() => { if (active) setDisclosures(null); });
@@ -320,6 +329,7 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
       reasoningEffort: current?.parameters.reasoningEffort ?? defaults.defaultReasoningEffort,
       apiKeyCredentialId: '',
       endpointCredentialId: '',
+      pluginProvider: null,
     });
   }
 
@@ -337,13 +347,14 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
         model: modelFor(provider, accessMode, current.model, current.role),
         apiKeyCredentialId: '',
         endpointCredentialId: '',
+        pluginProvider: null,
       };
     });
   }
 
   function chooseAccessMode(accessMode: AccessMode) {
     setDraft((current) => current && {
-      ...current,
+      ...applyPluginProvider(current, null),
       accessMode,
       api: accessMode === 'subscription' ? 'openai-responses' : current.api,
       model: modelFor(current.provider, accessMode, current.model, current.role),
@@ -379,12 +390,10 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
 
   const availableApiKeys = draft ? credentials.filter((credential) => credential.kind === 'provider_api_key' && credential.provider === draft.provider) : [];
   const availableEndpoints = draft ? credentials.filter((credential) => credential.kind === 'provider_endpoint' && credential.provider === draft.provider) : [];
-  const selectedApiKeyCredentialId = availableApiKeys.find((credential) => credential.credentialId === draft?.apiKeyCredentialId)?.credentialId
-    ?? availableApiKeys[0]?.credentialId
-    ?? '';
-  const selectedEndpointCredentialId = availableEndpoints.find((credential) => credential.credentialId === draft?.endpointCredentialId)?.credentialId
-    ?? availableEndpoints[0]?.credentialId
-    ?? '';
+  // With a plugin preset nothing is picked by default: endpoint and key are the administrator's explicit choice.
+  const presetActive = Boolean(draft?.pluginProvider);
+  const selectedApiKeyCredentialId = selectedCredentialId(availableApiKeys, draft?.apiKeyCredentialId ?? '', presetActive);
+  const selectedEndpointCredentialId = selectedCredentialId(availableEndpoints, draft?.endpointCredentialId ?? '', presetActive);
 
   async function saveModelConfiguration(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -593,6 +602,7 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
                     models={catalogModels(draft.provider, draft.accessMode)}
                     catalogLoading={catalogState === 'loading' && draft.provider !== 'openai-compatible'}
                     catalogFailed={catalogState === 'failed'}
+                    pluginProviders={pluginProviders}
                     partner={partner}
                     availableApiKeys={availableApiKeys}
                     availableEndpoints={availableEndpoints}
@@ -644,7 +654,7 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
 }
 
 function RoleEditor({
-  draft, setDraft, purpose, defaultModel, busy, models, catalogLoading, catalogFailed, partner, availableApiKeys, availableEndpoints,
+  draft, setDraft, purpose, defaultModel, busy, models, catalogLoading, catalogFailed, pluginProviders, partner, availableApiKeys, availableEndpoints,
   selectedApiKeyCredentialId, selectedEndpointCredentialId, credentialsHref, onProvider, onAccessMode, onSubmit, onCancel,
 }: {
   draft: Draft;
@@ -655,6 +665,7 @@ function RoleEditor({
   models: readonly CatalogModel[] | null;
   catalogLoading: boolean;
   catalogFailed: boolean;
+  pluginProviders: readonly PluginProviderChoice[] | 'failed' | null;
   partner: { label: string; configuration: ModelConfigurationSnapshot | null } | null;
   availableApiKeys: readonly CredentialMetadata[];
   availableEndpoints: readonly CredentialMetadata[];
@@ -674,6 +685,10 @@ function RoleEditor({
       ? [{ value: 'api_key', label: accessLabels.api_key }]
       : [{ value: 'api_key', label: accessLabels.api_key }, { value: 'local', label: accessLabels.local }];
   const apiChoice = draft.provider !== 'anthropic' && draft.accessMode !== 'subscription';
+  const preset = Array.isArray(pluginProviders) && draft.pluginProvider
+    ? pluginProviders.find((choice) => pluginProviderKey(choice) === draft.pluginProvider) ?? null
+    : null;
+  const selectedEndpoint = availableEndpoints.find((credential) => credential.credentialId === selectedEndpointCredentialId);
   const selectedModel = models?.find((model) => model.id === draft.model.trim());
   const sameAsPartner = partner?.configuration
     && partner.configuration.provider === draft.provider
@@ -697,6 +712,12 @@ function RoleEditor({
           </p>
         </Callout>
       )}
+      <PluginProviderPicker
+        choices={pluginProviders}
+        value={draft.pluginProvider}
+        disabled={busy}
+        onChoose={(choice) => setDraft((current) => current && applyPluginProvider(current, choice))}
+      />
       <Segmented<ModelProvider>
         id="model-provider"
         label="Provider"
@@ -721,7 +742,7 @@ function RoleEditor({
             label="API"
             value={draft.api}
             options={[{ value: 'openai-responses', label: 'Responses' }, { value: 'openai-completions', label: 'Chat Completions' }]}
-            onChange={(api) => update({ api })}
+            onChange={(api) => setDraft((current) => current && { ...applyPluginProvider(current, null), api })}
             disabled={busy}
             hint={draft.provider === 'openai' ? 'Responses è consigliata; l’abbonamento ChatGPT funziona solo con Responses.' : 'Scegli l’API che l’endpoint espone.'}
           />
@@ -744,6 +765,7 @@ function RoleEditor({
               disabled={busy}
               required
             >
+              {draft.pluginProvider && !selectedEndpointCredentialId && <option value="">Scegli un endpoint…</option>}
               {availableEndpoints.map((credential) => (
                 <option key={credential.credentialId} value={credential.credentialId}>
                   {providerLabel(credential.provider)} — collegato il {credentialLinkedDateFormatter.format(new Date(credential.linkedAt))}
@@ -769,6 +791,7 @@ function RoleEditor({
               disabled={busy}
               required
             >
+              {draft.pluginProvider && !selectedApiKeyCredentialId && <option value="">Scegli una chiave…</option>}
               {availableApiKeys.map((credential) => (
                 <option key={credential.credentialId} value={credential.credentialId}>
                   {providerLabel(credential.provider)} — ultime cifre: {credential.lastFour ?? 'non disponibili'} — collegata il {credentialLinkedDateFormatter.format(new Date(credential.linkedAt))}
@@ -782,14 +805,26 @@ function RoleEditor({
           </Callout>
         )
       )}
-      <ModelPicker
-        value={draft.model}
-        onChange={(model) => update({ model })}
-        models={models}
-        loading={catalogLoading}
-        disabled={busy}
-        defaultModel={defaultModel}
-      />
+      {preset ? (
+        <PluginProviderModel
+          choice={preset}
+          model={draft.model}
+          apiLabel={apiLabels[draft.api]}
+          accessLabel={accessLabels[draft.accessMode]}
+          endpointLabel={selectedEndpoint ? `${providerLabel(selectedEndpoint.provider)} — collegato il ${credentialLinkedDateFormatter.format(new Date(selectedEndpoint.linkedAt))}` : null}
+          disabled={busy}
+          onModel={(model) => update({ model })}
+        />
+      ) : (
+        <ModelPicker
+          value={draft.model}
+          onChange={(model) => update({ model })}
+          models={models}
+          loading={catalogLoading}
+          disabled={busy}
+          defaultModel={defaultModel}
+        />
+      )}
       {catalogFailed && draft.provider !== 'openai-compatible' && <p className="field-hint">Elenco dei modelli non disponibile ora: scrivi l’id del modello.</p>}
       <Segmented<ReasoningEffort>
         id="model-reasoning-effort"
