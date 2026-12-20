@@ -11,6 +11,10 @@ const TYPES: Record<string, string> = {
 };
 const LANGUAGE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/;
 const typeLabel = (type: string) => TYPES[type] ?? 'Altro';
+function linkableHere(item: LibraryItem, target: LibraryTarget): boolean {
+  return target.level === item.level && !item.bindings.some((binding) => binding.targetId === target.id && binding.targetRevision === target.revision);
+}
+
 const day = (iso: string) => { const date = new Date(iso); return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium' }).format(date); };
 
 /** Sends a library change; a retry of the same change after a network failure reuses its commandId. */
@@ -93,7 +97,7 @@ function LibraryDialog({ projectId, client, close }: { projectId: string; client
     setBusy(false);
   }
   const compatible = (item: LibraryItem) => item.available && item.ownerProjectId !== projectId
-    && (view?.targets ?? []).some((target) => target.level === item.level && !item.bindings.some((binding) => binding.targetId === target.id));
+    && (view?.targets ?? []).some((target) => linkableHere(item, target));
   const needle = query.trim().toLocaleLowerCase('it');
   const shown = (view?.entries ?? []).filter((item) => (!type || item.type === type) && (!level || String(item.level) === level)
     && (filter !== 'available' || item.available) && (filter !== 'linked' || item.bindings.length > 0) && (filter !== 'compatible' || compatible(item))
@@ -128,7 +132,7 @@ function LibraryDialog({ projectId, client, close }: { projectId: string; client
 
 function LibraryEntry({ item, projectId, targets, busy, run }: { item: LibraryItem; projectId: string; targets: LibraryTarget[]; busy: boolean; run(change: LibraryChange, done: string): Promise<void> }) {
   const own = item.ownerProjectId === projectId;
-  const linkable = targets.filter((target) => target.level === item.level && !item.bindings.some((binding) => binding.targetId === target.id));
+  const linkable = targets.filter((target) => linkableHere(item, target));
   const [targetId, setTargetId] = useState('');
   const [confirming, setConfirming] = useState(false);
   const chosen = linkable.find((target) => target.id === targetId) ?? linkable[0];
@@ -141,6 +145,7 @@ function LibraryEntry({ item, projectId, targets, busy, run }: { item: LibraryIt
     </p>
     {item.summary && <p>{item.summary}</p>}
     {!item.available && <p className="artifact-library-warning">Non si può collegare: è superato da una versione più recente, incompleto o segnalato.</p>}
+    {item.available && item.labOffline && <p className="artifact-library-warning">Laboratorio disattivato. I collegamenti restano salvati, ma il Tutor non può usare il materiale finché il laboratorio non torna attivo.</p>}
     <details>
       <summary>Dettagli</summary>
       <dl>
@@ -165,8 +170,8 @@ function LibraryEntry({ item, projectId, targets, busy, run }: { item: LibraryIt
     </> : <>
       {item.bindings.map((binding) => {
         const target = targets.find((candidate) => candidate.id === binding.targetId);
-        return <p key={binding.targetId} className="artifact-library-binding">
-          <span>Collegato a «{target?.title ?? 'obiettivo non più presente'}»{target && target.revision !== binding.targetRevision ? ' · l’obiettivo è cambiato, il Tutor non lo usa' : ''}</span>
+        return <p key={JSON.stringify([binding.targetId,binding.targetRevision])} className="artifact-library-binding">
+          <span>Collegato a «{target?.title ?? 'obiettivo non più presente'}»{!target || target.revision !== binding.targetRevision || target.level !== item.level ? ' · l’obiettivo è cambiato, il Tutor non lo usa' : ''}</span>
           <button type="button" className="ghost small" disabled={busy} onClick={() => void run({ type: 'unlink', ...ref, ...binding }, 'Collegamento rimosso.')}>Scollega</button>
         </p>;
       })}
@@ -176,7 +181,7 @@ function LibraryEntry({ item, projectId, targets, busy, run }: { item: LibraryIt
               {linkable.map((target) => <option key={target.id} value={target.id}>{target.title} · {target.statement}</option>)}
             </select></label>
             <button type="button" className="small" disabled={busy}
-              onClick={() => void run({ type: 'link', ...ref, targetId: chosen.id, targetRevision: chosen.revision }, 'Collegato: il Tutor può usarlo per questo obiettivo.')}>Collega</button>
+              onClick={() => void run({ type: 'link', ...ref, targetId: chosen.id, targetRevision: chosen.revision }, item.labOffline ? 'Collegamento salvato. Il laboratorio è disattivato.' : 'Collegato: il Tutor può usarlo per questo obiettivo.')}>Collega</button>
           </div>
         : item.bindings.length === 0 && <p className="artifact-library-hint">Nessun obiettivo di livello {item.level} in questo progetto.</p>)}
       {item.bindings.length > 0 && <p className="artifact-library-feedback"><span>Ti è stato utile?</span>

@@ -400,8 +400,10 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const web = provider && version && terms && project.rows[0]?.web_provider === provider && turn.kind !== 'preparation' && roadmap
       ? { provider, version, terms, targets: roadmap.targets.filter((t) => t.conceptId === turn.node_id) } : null;
     const artifactScope = { accountId: turn.account_id, projectId: turn.project_id, conceptId: turn.node_id, labsEnabled };
-    const library = turn.kind === 'study' && !turn.exercise_id && !explainAgain ? await listLibraryArtifacts(pool, artifactScope) : [];
-    const context = { ...turnContext, ...(web?.targets.length ? { paroleWeb: web.terms } : {}), ...(library.length ? { libreria: library.slice(0, 5) } : {}) };
+    const mayUseLibrary = turn.kind === 'study' && !turn.exercise_id && !explainAgain;
+    let library: Awaited<ReturnType<typeof listLibraryArtifacts>> = [];
+    const context = () => ({ ...turnContext, ...(web?.targets.length ? { paroleWeb: web.terms } : {}),
+      ...(library.length ? { libreria: library.slice(0, 5) } : {}), ...(confirmedReads.length ? { confirmedReads } : {}) });
     // The history tools are the Tutor's alone: no generator registry carries them. A study chat's Tutor may also open another node (ONECHAT).
     const movable = turn.kind === 'study' && !explainAgain;
     const registry = createTutorToolRegistry().with([
@@ -432,7 +434,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
           if (!roadmap?.concepts.some(({ id }) => id === conceptId)) return [];
           const local = await listReusableTutorArtifacts(pool, { ...artifactScope, conceptId });
           if (conceptId !== turn.node_id || !library.length) return local;
-          return [...await listLibraryArtifacts(pool, artifactScope), ...local];
+          return [...library, ...local];
         }, false);
       },
       list_sessions: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'list_sessions', args as ListSessionsArgs), () => listSessions(pool, historyCaller, args as ListSessionsArgs), false),
@@ -477,7 +479,6 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }
       if ('artifact' in args && 'artifactId' in args.artifact) {
         const scope = { ...artifactScope, conceptId: args.conceptId };
-        if (args.presentation.artifacts?.length) return 'Con un riuso non allegare altri artefatti.';
         if (!await canReuseTutorArtifact(pool, scope, args.artifact)
           && (!library.length || args.conceptId !== turn.node_id || !await canReuseLibraryArtifact(pool, scope, args.artifact))) return ARTIFACT_NOT_REUSABLE;
       }
@@ -544,7 +545,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // place of the provider call of the invocation that takes it, which then follows the path of the real outcome.
     let promptPending = true;
     let simulated: ProviderSimulationOutcome | null = null;
-    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, ...(openNode ? { openNode } : {}), context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
+    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, ...(openNode ? { openNode } : {}), context: context(), conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
       hasWebRead: web ? () => Boolean(webRead.webResources || webRead.webSearchIssue) : undefined,
       labsEnabled,
       studyInstruction: guidance?.instruction,
@@ -556,6 +557,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if (!valid.rowCount) throw new Error('Tutor turn was superseded.');
       const currentDisclosure = await getCurrentProviderDisclosure(authorization, 'tutor');
       if (!currentDisclosure || currentDisclosure.modelConfigId !== record.modelConfigId) throw new Error('Tutor configuration changed.');
+      if (library.length) {
+        // The current agent loop already holds serialized messages. Never send them again with a withdrawn summary.
+        const allowed = await listLibraryArtifacts(pool, artifactScope);
+        if (library.some((pin) => !allowed.some((now) => pin.artifactId === now.artifactId && pin.version === now.version && pin.objective === now.objective))) {
+          throw new Error('Artifact library access changed.');
+        }
+      }
       attemptId = randomUUID();
       attemptNumber++;
       start = performance.now();
@@ -585,7 +593,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const stopReason = message.stopReason !== 'aborted' ? null : cancellation.signal.aborted ? 'cancelled' : 'silence';
       const trace = tutorTraceSteps({
         message, known: [secrets.apiKey, secrets.endpoint], ...(refusal ? { refusal } : {}),
-        ...(promptPending ? { prompt: describeTutorPrompt({ modelConfigId: record.modelConfigId, mode, internalReads, context: confirmedReads.length ? { ...context, confirmedReads } : context }) } : {}),
+        ...(promptPending ? { prompt: describeTutorPrompt({ modelConfigId: record.modelConfigId, mode, internalReads, context: context() }) } : {}),
       });
       promptPending = false;
       const attemptUpdate = "UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, stop_reason=$18, trace=$19::jsonb, raw_output=$20::jsonb WHERE id=$1 AND status='sending'";
@@ -621,6 +629,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       try {
         promptPending = true;
         notebookReads.length = 0;
+        if (mayUseLibrary) library = await listLibraryArtifacts(pool, artifactScope);
         action = await invoke();
         break;
       } catch (error) {
@@ -719,6 +728,12 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
     let preparationWorkId: string | null = null;
     try {
       await client.query('BEGIN');
+      if (action.action === 'artifact' && 'artifactId' in action.args.artifact) {
+        // Destination and possible origin use the same order as library changes and erasures. A busy origin is not a revoked pin.
+        await client.query(`SELECT id FROM projects WHERE account_id=$1 AND (id=$2 OR id=(
+          SELECT source_project_id FROM artifact_library WHERE id=$3 AND account_id=$1)) ORDER BY id FOR NO KEY UPDATE`,
+        [turn.account_id,turn.project_id,action.args.artifact.artifactId]);
+      }
       const focus = await client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
       const open = await client.query("SELECT 1 FROM tutor_turns WHERE id=$1 AND status='running'", [turnId]);
       if (!open.rowCount) { await client.query('COMMIT'); return 'superseded'; }

@@ -250,6 +250,8 @@ Apri **Libreria** in un altro progetto dello stesso account. Puoi filtrare per t
 
 **Scollega** interrompe il riuso nel progetto di destinazione; **Rimuovi dalla libreria** lo interrompe ovunque. Cambiare revisione dell'obiettivo, segnalare l'originale o archiviare il progetto di origine impedisce nuovi riusi finché la selezione non è di nuovo valida. Una copia già consegnata è una presentazione indipendente del progetto di destinazione. Non viene eliminata quando togli l'originale. Non può essere salvata di nuovo come origine. I giudizi e il numero di riusi sono personali; il salvataggio non pubblica nulla.
 
+Se segnali una copia, o il browser non riesce a mostrarla, il Tutor non ripropone quel materiale nel progetto interessato. Se elimini la sessione che contiene la segnalazione, elimini anche questa esclusione. Una previsione non torna disponibile se non ci sono più scelte registrate. Per riusare codice, simulazioni e animazioni serve il laboratorio attivo. I collegamenti restano salvati anche quando è spento.
+
 ## Conversazione in preparazione (TUTORPREP)
 
 Mentre il progetto è in preparazione (pronto, roadmap non ancora approvata) il learner può scrivere al Tutor.

@@ -29,7 +29,7 @@ export async function readArtifactLibrary(db: Db, scope: Scope): Promise<Artifac
   const current = await targets(db, scope);
   if (!current) return;
   const saved = await db.query<Row & { topic: string; available: boolean; bindings: LibraryItem['bindings']; uses: number; useful: number }>(
-    `SELECT l.*,p.topic,available.id IS NOT NULL AS available,
+    `SELECT l.*,p.topic,available.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM failed_library_copies f WHERE f.project_id=$2 AND f.fingerprint=l.fingerprint) AS available,
       (SELECT count(*)::int FROM artifact_library_uses u WHERE u.library_id=l.id) AS uses,
       (SELECT count(*)::int FROM artifact_library_feedback f WHERE f.library_id=l.id AND f.useful) AS useful,
       COALESCE((SELECT jsonb_agg(jsonb_build_object('targetId',b.target_id,'targetRevision',b.target_revision) ORDER BY b.target_id)
@@ -42,6 +42,7 @@ export async function readArtifactLibrary(db: Db, scope: Scope): Promise<Artifac
     level: row.level, target: row.source_statement, type: row.material_type, concept: row.source_concept,
     fingerprint: row.fingerprint, ownerProjectId: row.source_project_id, ownerProjectTitle: row.topic, savedByMe: true,
     createdAt: row.saved_at.toISOString(), uses: row.uses, useful: row.useful, available: row.available,
+    ...(!process.env.MENTAT_LAB_ORIGIN && ['animation','interactive','coding'].includes(row.material_type) ? { labOffline: true as const } : {}),
     bindings: row.bindings,
   })) };
 }
@@ -75,7 +76,8 @@ export async function changeArtifactLibrary(pool: Pool, input: ChangeArtifactLib
           target.title,target.statement,target.level,change.language.toLowerCase(),change.title.trim(),data.type,data.summary,change.artifactVersion,digest(data),now]);
       } else {
         const row = (await client.query<Row>(`SELECT * FROM available_library_material WHERE account_id=$1 AND id=$2
-          AND content_version=$3 AND level=$4`, [accountId,change.id,change.version,target.level])).rows[0];
+          AND content_version=$3 AND level=$4 AND NOT EXISTS (SELECT 1 FROM failed_library_copies f
+            WHERE f.project_id=$5 AND f.fingerprint=available_library_material.fingerprint)`, [accountId,change.id,change.version,target.level,projectId])).rows[0];
         if (!row || !await material(client, input, row)) return stale(change.id);
         await client.query(`INSERT INTO artifact_library_bindings(project_id,target_id,target_revision,library_id,linked_at)
            VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, [projectId,target.id,target.revision,change.id,now]);
@@ -114,6 +116,7 @@ const linked = `SELECT l.*,target->>'statement' AS destination FROM artifact_lib
   CROSS JOIN LATERAL jsonb_array_elements(r.proposal->'targets') target
   WHERE b.project_id=$2 AND target->>'id'=b.target_id AND target->>'revision'=b.target_revision
     AND target->>'conceptId'=$3 AND (target->>'requiredLevel')::int=l.level
+    AND NOT EXISTS (SELECT 1 FROM failed_library_copies f WHERE f.project_id=$2 AND f.fingerprint=l.fingerprint)
     AND ($4 OR l.material_type NOT IN ('animation','interactive','coding'))`;
 
 /** No origin ids, project names, source targets or learner events are sent to the model. */
@@ -133,12 +136,8 @@ export async function canReuseLibraryArtifact(db: Db, scope: Lookup, reference: 
   return Boolean(origin && await material(db, scope, origin));
 }
 
-/** The Tutor already holds the destination project lock. Never block in reverse project order. */
+/** Caller has locked both projects in id order. Look up the pin, authorization and current material again after the wait. */
 export async function copyFromLibrary(client: PoolClient, scope: Lookup & { entryId: string; sessionId: string; seq: number; now: Date }, reference: Reference) {
-  const pin = await findPin(client, scope, reference);
-  if (!pin) return false;
-  const source = await client.query(`SELECT 1 FROM projects WHERE account_id=$1 AND id=$2 FOR SHARE SKIP LOCKED`, [scope.accountId,pin.source_project_id]);
-  if (!source.rowCount) return false;
   const selected = await findPin(client, scope, reference);
   if (!selected) return false;
   const data = await material(client,scope,selected);

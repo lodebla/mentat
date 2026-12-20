@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import type { Conversation, LibraryChange, LibraryItem, TutorBlock } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { artifactAnswer, explainAnswer, type ProviderAnswer } from './e2e/support/fixtb-study';
@@ -132,7 +133,26 @@ describe('Libreria privata degli artefatti', () => {
     expect((await study.client.getProject(p2.projectId)).focus.activeSessionId).toBe(p2.sessionId);
 
     from = study.requests.length;
-    const reused = await p2.send('Riprendi la libreria.', listArtifacts('a'), reuse('Dalla tua libreria.', item));
+    // The destination may be ready while another command still owns the original. Wait without a second model call.
+    const db = createDatabase(study.environment.databaseUrl).pool;
+    const lock = await db.connect();
+    const held = Promise.withResolvers<void>();
+    const pending = p2.send('Riprendi la libreria.', listArtifacts('a'), { ...reuse('Dalla tua libreria.', item), hold: held.promise });
+    try {
+      await expect.poll(() => study.requests.length).toBe(from + 2);
+      await lock.query('BEGIN');
+      await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [p1.projectId]);
+      held.resolve();
+      await expect.poll(async () => (await lock.query(`SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+        WHERE datname=current_database() AND pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS waiting`)).rows[0].waiting).toBe(true);
+    } finally {
+      held.resolve();
+      await lock.query('ROLLBACK');
+      lock.release();
+      await db.end();
+    }
+    const reused = await pending;
+    expect(study.requests).toHaveLength(from + 2);
     expect(study.requests.slice(from + 1).join('')).toContain(item.id);
     // Ready in the same turn although no artifact generator is configured: the copy comes from the stored version.
     const copy = blockOf(reused);
@@ -162,6 +182,16 @@ describe('Libreria privata degli artefatti', () => {
     expect(blockOf(await p2.send('Ora sì.', reuse('Eccolo di nuovo.', item)))).toMatchObject({ type: 'steps', status: 'ready' });
     expect((await entry(p2.projectId, item.id))!.version).toBe(item.version);
 
+    await study.client.recordArtifactInteraction(p2.projectId, { commandId: newCommandId(), artifactId: copy.artifactId,
+      version: copy.artifactVersion!, kind: 'report', value: { reason: 'wrong' } });
+    expect(await entry(p2.projectId, item.id)).toMatchObject({ available: false });
+    expect(await entry(p1.projectId, item.id)).toMatchObject({ available: true });
+    await rejected(change(p2.projectId, link(item)), 409);
+    from = study.requests.length;
+    const afterReport = await p2.send('Ancora disponibile?', listArtifacts('a'), reuse('Non va riproposto.', item), explainAnswer('Non disponibile.'));
+    expect(afterReport.artifacts ?? []).toEqual([]);
+    expect(study.requests[from]).not.toContain(item.id);
+
     // Only the owner project removes it; the second project keeps its own copy, and a later save cannot reinstate old permissions.
     await rejected(change(p2.projectId, { type: 'remove', id: item.id, version: item.version }), 409);
     await change(p1.projectId, { type: 'remove', id: item.id, version: item.version });
@@ -169,14 +199,66 @@ describe('Libreria privata degli artefatti', () => {
     expect(await entry(p2.projectId, item.id)).toBeUndefined();
     const kept = await shown(p2.projectId, copy.artifactId);
     expect(kept).toMatchObject({ step: 1 });
-    expect(content(kept as TutorBlock)).toEqual(content(source));
+    expect(content(kept as TutorBlock)).toEqual({ ...content(source), status: 'reported' });
     await change(p1.projectId, save(source));
     const again = (await library(p2.projectId)).entries.find((row) => row.fingerprint === item.fingerprint)!;
     expect(again.id).not.toBe(item.id);
     expect(again.bindings).toEqual([]);
+    expect(again.available).toBe(false);
+    await rejected(change(p2.projectId, link(again)), 409);
     await rejected(change(p2.projectId, link(item)), 409);
     expect((await p2.send('E adesso?', reuse('Ancora.', item), explainAnswer('Non c’è più.'))).artifacts ?? []).toEqual([]);
     expect((await library(p1.projectId)).entries.some((candidate) => candidate.id === item.id)).toBe(false);
+  }, 120_000);
+
+  it('non reinvia un riassunto ritirato tra due richieste né ne conserva il testo nella traccia', async () => {
+    const marker = 'LIBRERIA-PRIMA-DEL-429';
+    const { item } = await savedBlock(stepsWith(marker), 'Prima del rifiuto');
+    await change(p2.projectId, link(item));
+    const first = study.requests.length;
+    const held = Promise.withResolvers<void>();
+    const pending = p2.send('Cosa ci rimane?', { ...explainAnswer('Non inviata.'), rateLimited: true, hold: held.promise }, explainAnswer('Riproviamo senza.'));
+    try {
+      await expect.poll(() => study.requests[first]).toContain(marker);
+      await change(p1.projectId, { type: 'remove', id: item.id, version: item.version });
+    } finally { held.resolve(); }
+    expect((await pending).text).toBe('Riproviamo senza.');
+    expect(study.requests[first + 1]).not.toContain(marker);
+    expect(study.requests[first + 1]).not.toContain(item.id);
+    const pool = createDatabase(study.environment.databaseUrl).pool;
+    try {
+      const trace = await pool.query(`SELECT a.trace FROM provider_attempts a JOIN tutor_turns t ON t.id=a.tutor_turn_id WHERE t.project_id=$1`, [p2.projectId]);
+      expect(trace.rows).toHaveLength(2);
+      expect(JSON.stringify(trace.rows)).not.toContain(marker);
+    } finally { await pool.end(); }
+  }, 120_000);
+
+  it('non offre una previsione se si cancella la chat con la sola scelta; le revisioni restano distinte', async () => {
+    const block = blockOf(await p1.send('Proviamo.', artifactAnswer('Prevedi la risposta.', {
+      type: 'predict', question: 'Quando risponde la replica?', options: ['Prima', 'Dopo'], reveal: { text: 'Dopo la scrittura.' },
+    })));
+    const focus = (await study.client.getProject(p1.projectId)).focus;
+    const session = (await study.client.activateSession(p1.projectId, { commandId: newCommandId(), expectedActivationVersion: focus.activationVersion, nodeId: 'a', newChat: true })).refs.sessionId!;
+    const local = blockOf(await p1.send('Ancora.', { name: 'artifact', args: { conceptId: 'a', intent: 'Riprova', presentation: { message: 'Ripeti.' },
+      artifact: { artifactId: block.artifactId, version: block.artifactVersion } } }));
+    expect(local.artifactId).toBe(block.artifactId);
+    await study.client.recordArtifactInteraction(p1.projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 2 });
+    await change(p1.projectId, save(block));
+    const item = (await library(p1.projectId)).entries[0]!;
+    await change(p2.projectId, link(item));
+    const pool = createDatabase(study.environment.databaseUrl).pool;
+    try {
+      await pool.query(`UPDATE project_roadmaps SET proposal=jsonb_set(proposal,'{targets,0,revision}','"2"'::jsonb) WHERE project_id=$1 AND status='approved'`, [p2.projectId]);
+    } finally { await pool.end(); }
+    await change(p2.projectId, link(item, 'link', { targetId: 'a1', targetRevision: '2' }));
+    await change(p2.projectId, link(item, 'unlink'));
+    expect((await entry(p2.projectId, item.id))!.bindings).toEqual([{ targetId: 'a1', targetRevision: '2' }]);
+    expect(await entry(p2.projectId, item.id)).toMatchObject({ available: true });
+    expect(await study.environment.runCli(['erase','--session', session])).toBe('Session erased.');
+    expect(await entry(p2.projectId, item.id)).toMatchObject({ available: false });
+    const from = study.requests.length;
+    await p2.send('Che cosa resta?', listArtifacts('a'), explainAnswer('Nessuna previsione.'));
+    expect(study.requests.slice(from).join('')).not.toContain(item.id);
   }, 120_000);
 
   it('non offre un contenuto segnalato né quello di una sessione cancellata', async () => {

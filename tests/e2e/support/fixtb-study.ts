@@ -33,8 +33,10 @@ export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadm
         : respond(kind, body) ?? (kind === 'tutor' ? explainAnswer('Va bene.') : undefined);
       if (!answer) { response.writeHead(500, { 'content-type': 'application/json' }); response.end('{}'); return; }
       if (answer.rateLimited) {
-        response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1' });
-        response.end('{"error":{"message":"Rate limited"}}');
+        void (answer.hold ?? Promise.resolve()).then(() => {
+          response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1' });
+          response.end('{"error":{"message":"Rate limited"}}');
+        });
         return;
       }
       const chunk = (delta: object, finish: string | null = null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'browser-model', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;

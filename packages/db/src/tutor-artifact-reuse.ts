@@ -25,6 +25,7 @@ async function reusableArtifacts(client: Pick<Pool, 'query'>, scope: ArtifactSco
        FROM static_artifacts a JOIN sources s ON s.id=a.session_id JOIN tutor_entries e ON e.id=a.entry_id
        WHERE a.status='ready' AND a.retired_at IS NULL AND ($4::uuid IS NULL OR a.id=$4) AND COALESCE(e.node_id, s.node_id)=$3
          AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.chart_id=a.id AND x.kind IN ('report','browser_failure'))
+         AND NOT EXISTS (SELECT 1 FROM failed_library_copies f WHERE f.project_id=a.project_id AND f.fingerprint=a.copied_from_hash)
          AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id=a.block_id AND b.type='predict'
            AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='prediction_chosen'))
          AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(a.citations) c
@@ -35,6 +36,7 @@ async function reusableArtifacts(client: Pick<Pool, 'query'>, scope: ArtifactSco
        FROM tutor_blocks b JOIN sources s ON s.id=b.session_id JOIN tutor_entries e ON e.id=b.entry_id
        WHERE ($4::uuid IS NULL OR b.id=$4) AND COALESCE(e.node_id, s.node_id)=$3
          AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind IN ('report','browser_failure'))
+         AND NOT EXISTS (SELECT 1 FROM failed_library_copies f WHERE f.project_id=b.project_id AND f.fingerprint=b.copied_from_hash)
          AND NOT EXISTS (SELECT 1 FROM jsonb_path_query(b.content, '$.steps[*].citations[*]') c
            WHERE c#>>'{source,attachmentId}' IS NOT NULL AND NOT EXISTS (
              SELECT 1 FROM project_attachments f WHERE f.id::text=c#>>'{source,attachmentId}' AND f.status='active'))

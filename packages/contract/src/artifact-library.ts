@@ -13,6 +13,7 @@ const Target = Type.Object({ id: label, revision: label, conceptId: label, title
 const Item = Type.Object({ id, version, fingerprint: Type.String({ pattern: '^[0-9a-f]{64}$' }), title: label, summary: label,
   type: label, language, level, target: label, concept: label, ownerProjectId: id, ownerProjectTitle: label,
   createdAt: Type.String({ format: 'date-time' }), uses: count, useful: count, available: Type.Boolean(),
+  labOffline: Type.Optional(Type.Literal(true)),
   bindings: Type.Array(Binding), savedByMe: Type.Literal(true),
 }, strict);
 export const ArtifactLibraryViewSchema = Type.Object({ targets: Type.Array(Target), entries: Type.Array(Item) }, strict);
