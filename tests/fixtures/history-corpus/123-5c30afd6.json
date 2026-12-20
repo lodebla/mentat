@@ -1,0 +1,11 @@
+{"commit":"f2a13f53dc42cd0d4261f587eb890ac41a096b17","subject":"ADAPTIVE: adatta lo studio all’evidenza e separa la pratica facoltativa dai voti","date":"2026-12-20","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
+ "data":{
+  "2430f1a2ad2982d0":{"version":1},
+  "2e51e3055409a6c2":{"practiceId":"0190f3a2-7b1c-7d4e-8f00-000000000009"},
+  "d16edc3bc16debe1":{"practiceId":"0190f3a2-7b1c-7d4e-8f00-000000000007"}
+ },
+ "events":[
+  {"type":"study_coach_changed","variant":"full","sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000003","causedBy":"0190f3a2-7b1c-7d4e-8f00-000000000006","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000008"},"supportDeleted":true,"data":"2430f1a2ad2982d0"},
+  {"type":"waiting_practice_changed","variant":"full","sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000003","causedBy":"0190f3a2-7b1c-7d4e-8f00-000000000006","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000008"},"supportDeleted":true,"data":"2e51e3055409a6c2"},
+  {"type":"waiting_practice_changed","variant":"lean","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000006"},"data":"d16edc3bc16debe1"}
+ ]}
