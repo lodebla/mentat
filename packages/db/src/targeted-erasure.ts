@@ -632,6 +632,9 @@ async function eraseProject(
   await client.query('DELETE FROM study_preferences WHERE project_id=$1', [projectId]);
   await client.query('DELETE FROM waiting_practices WHERE project_id=$1', [projectId]);
   await client.query('DELETE FROM study_target_links WHERE project_id=$1', [projectId]);
+  await client.query('DELETE FROM artifact_library_bindings WHERE project_id=$1', [projectId]);
+  await client.query('DELETE FROM artifact_library_feedback WHERE project_id=$1', [projectId]);
+  await client.query('DELETE FROM artifact_library WHERE source_project_id=$1', [projectId]);
   await client.query('DELETE FROM tutor_entries WHERE project_id=$1', [projectId]);
   await client.query(
     `UPDATE commands

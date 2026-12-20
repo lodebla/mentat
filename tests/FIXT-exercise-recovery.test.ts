@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { studySuggestion } from './fixtures/study';
 import type { ProjectSnapshot } from '../packages/contract/src/index';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
@@ -104,7 +105,7 @@ it('recovers a durable exercise action once without replaying the provider or ad
     await lock.query('BEGIN');
     await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
     release.resolve();
-    await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: 'exercise', args: exerciseArgs });
+    await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: 'exercise', args: exerciseArgs, studySuggestion });
     await environment.killWeb();
     await lock.query('COMMIT');
     await environment.restart();

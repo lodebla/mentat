@@ -439,6 +439,17 @@ const CATEGORIES: readonly DataExportCategory[] = [
        WHERE b.type='coding' AND b.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY b.project_id,b.id,w.session_id`),
   }),
   category({
+    id: 'artifact_library', producer: 'tutor/libreria',
+    description: 'Materiali scelti, versione, riferimenti ai progetti autorizzati, presentazioni e giudizi personali.',
+    fields: [['projectId', 'progetto'], ['kind', 'tipo di informazione'], ['data', 'dati della scelta o del riuso']],
+    records: jsonRecords(`SELECT jsonb_build_object('projectId',project_id,'kind',kind,'data',data) AS record FROM (
+        SELECT l.source_project_id AS project_id,'saved' AS kind,to_jsonb(l)-'account_id'-'source_project_id' AS data FROM artifact_library l
+        UNION ALL SELECT b.project_id,'binding',to_jsonb(b)-'project_id' FROM artifact_library_bindings b
+        UNION ALL SELECT u.project_id,'presentation',to_jsonb(u)-'project_id' FROM artifact_library_uses u
+        UNION ALL SELECT f.project_id,'feedback',to_jsonb(f)-'project_id' FROM artifact_library_feedback f
+      ) entries WHERE project_id IN (${ACCOUNT_PROJECTS}) ORDER BY project_id,kind,data`),
+  }),
+  category({
     id: 'study_coach', producer: 'studio/metodo di studio',
     description: 'Preferenze, riflessioni, strategie proposte, sicurezza dichiarata, allenamenti senza voto e collegamenti valutati. Gli allenamenti non conservano il testo delle tue risposte.',
     fields: [['projectId', 'progetto'], ['kind', 'tipo di informazione'], ['data', 'dati della scelta o della prova']],

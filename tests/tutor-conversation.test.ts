@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { studySuggestion } from './fixtures/study';
 import { createDatabase } from '../packages/db/src/index';
 import { CredentialVault } from '../packages/secrets/src/vault';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
@@ -213,7 +214,7 @@ describe('persistent tutor conversation', () => {
          JOIN model_configurations c ON c.model_config_id = a.model_config_id WHERE a.tutor_turn_id = $1`, [receipt.refs.turnId],
       );
       expect(attempts.rows).toEqual([expect.objectContaining({ model_config_id: expect.any(String), access_mode: 'local', token_usage: { input: 40, output: 9 }, cost_usd: null, cost_provenance: 'unavailable' })]);
-      expect(attempts.rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
+      expect(attempts.rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args, studySuggestion });
       const evidence = await database.pool.query('SELECT id FROM exercise_evidences WHERE project_id = $1', [creation.projectId]);
       expect(evidence.rows).toEqual([]);
     } finally { await database.pool.end(); }
@@ -301,7 +302,7 @@ describe('persistent tutor conversation', () => {
     await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
     const database = createDatabase(environment.databaseUrl);
     try {
-      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [receipt.refs.turnId])).rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
+      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [receipt.refs.turnId])).rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args, studySuggestion });
       expect((await client.getProject(creation.projectId)).conversation?.reads).toEqual([{ turnId: receipt.refs.turnId, sources: ['node-a'] }]);
       expect(await environment.runCli(['erase', '--project', creation.projectId])).toBe('Project erased.');
       expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows).toEqual([]);
@@ -327,7 +328,7 @@ describe('persistent tutor conversation', () => {
     await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated', ownerCookie);
     const database = createDatabase(environment.databaseUrl);
     try {
-      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [receipt.refs.turnId])).rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
+      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [receipt.refs.turnId])).rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args, studySuggestion });
       expect((await owner.getProject(creation.projectId)).conversation?.reads).toEqual([{ turnId: receipt.refs.turnId, sources: ['node-a'] }]);
       // Account closure has no public command yet; verify the storage deletion boundary itself.
       await database.pool.query('DELETE FROM accounts WHERE id=$1', [account.accountId]);
@@ -633,7 +634,7 @@ describe('persistent tutor conversation', () => {
       const retry = await client.retryTutor(creation.projectId, { commandId: newCommandId(), sessionId: command.sessionId, expectedActivationVersion: 1 });
       await waitForEvent(creation.projectId, retry.seq, 'conversation_updated');
       expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual([command.text, 'Che cosa proveresti per primo?']);
-      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [retry.workId])).rows).toEqual([{ raw_output: { action: 'ask', args: ask.args } }]);
+      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [retry.workId])).rows).toEqual([{ raw_output: { action: 'ask', args: ask.args, studySuggestion } }]);
       await environment.runCli(['erase', '--session', command.sessionId]);
       expect(JSON.stringify(await client.getProjectEventHistory(creation.projectId, undefined, 100))).not.toContain('node-a');
       expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=ANY($1::uuid[])', [[receipt.refs.turnId, retry.workId]])).rows).toEqual([]);

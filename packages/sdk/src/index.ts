@@ -8,6 +8,7 @@ import {
   SaveCodeWorkspaceRequestSchema,
   StudyCoachSchema, SetStudyCoachRequestSchema, WaitingPracticeRequestSchema, WaitingPracticeSchema,
   type StudyCoachView, type SetStudyCoachRequest, type WaitingPractice, type WaitingPracticeRequest,
+  ArtifactLibraryViewSchema, ChangeArtifactLibraryRequestSchema, type ArtifactLibraryView, type ChangeArtifactLibraryRequest,
   type Notebook,
   type NotebookDocument,
   type UpdateNotebookRequest,
@@ -957,6 +958,13 @@ export class MentatClient {
     if (!Value.Check(SaveCodeWorkspaceRequestSchema, input)) throw new TypeError('Controlla i file e la tappa dell’esercizio.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/save_code_workspace`,
       { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+  async getArtifactLibrary(projectId: string): Promise<ArtifactLibraryView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/artifact-library`, { method: 'GET' }, ArtifactLibraryViewSchema);
+  }
+  async changeArtifactLibrary(projectId: string, input: ChangeArtifactLibraryRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(ChangeArtifactLibraryRequestSchema, input)) throw new TypeError('Controlla i dati del materiale e la conferma di riuso.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/change_artifact_library`, { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
   }
   async getStudyCoach(projectId: string): Promise<StudyCoachView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/study-coach`, { method: 'GET' }, StudyCoachSchema);

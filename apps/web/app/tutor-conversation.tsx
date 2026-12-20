@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { draftKeys } from './draft-keys';
 import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RephraseChoice, type SendTutorMessageRequest, type StartTutorRequest, type StopTutorRequest } from '@mentat/contract';
 import { StudyCoachButton } from './study-coach';
+import { ArtifactLibraryButton } from './artifact-library';
 import { WaitingPracticePanel } from './waiting-practice';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
@@ -630,6 +631,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           </div>
           <div className="tutor-composer-meta">
             {!away && activeSession?.kind === 'study' && <StudyCoachButton client={client} projectId={snapshot.projectId} />}
+            {!away && activeSession?.kind === 'study' && <ArtifactLibraryButton key={snapshot.projectId} client={client} projectId={snapshot.projectId} />}
             {!away && !responding && waitingQuestion && activeSession?.kind === 'study' && <button className="ghost small" type="button" disabled={pending} onClick={() => void sendShortcut(HINT_REQUEST_MESSAGE)}>Un indizio</button>}
             {text.length > 0 && <span className="tutor-composer-count" aria-hidden="true">{text.length} {text.length === 1 ? 'carattere' : 'caratteri'}</span>}
             <p id={`${composerId}-hint`} className="tutor-composer-hint">Invio per inviare · Maiusc+Invio per andare a capo · Ctrl/⌘+Invio per inviare sempre · Alt+. per fermare il Tutor</p>

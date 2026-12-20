@@ -228,19 +228,27 @@ Il nodo mostra «● N esiti da vedere» (mappe, lista dei nodi, dettaglio, nome
 
 ## Presentazioni ed esiti degli artefatti
 
-`list_artifacts` offre al Tutor gli artefatti riutilizzabili del nodo nel progetto corrente.
+Nel progetto corrente `list_artifacts` offre gli artefatti riutilizzabili del nodo, compresi quelli che hai autorizzato dalla tua libreria.
 Un'azione `artifact` può presentare la coppia `artifactId`/`version` senza nuovo lavoro di generazione.
 Il server la ricontrolla al commit del turno e collega la voce all'artefatto originale; la versione del contenuto (`artifactVersion` nella vista) è distinta dal cursore delle interazioni.
 
 `record_artifact_interaction` registra la visualizzazione confermata, l'impossibilità di disegnare e la segnalazione.
 Un artefatto `broken` o `reported` non viene più offerto; il Tutor riceve gli esiti della sessione, mai come evidenza: segnalazioni e mancate visualizzazioni sempre, le altre interazioni (passi, controlli, scelte) solo le ultime 30.
 La nota della segnalazione è dato pedagogico; il contratto Qualità contiene soltanto conteggi.
-L'eliminazione mirata toglie anche le copie dell'artefatto nel log di un'altra sessione.
+L'eliminazione mirata toglie anche i riferimenti allo stesso artefatto nel log di un'altra sessione dello stesso progetto.
 
 Lo stato di un blocco (passo raggiunto, previsione scelta) appartiene alla sessione in cui è mostrato (`presentation_session_id`, obbligatorio; la migrazione `0045` assegna agli eventi precedenti a T20 la sessione del loro blocco o artefatto, e l'unicità della scelta vale per blocco e sessione): un blocco riusato in un'altra sessione riparte senza scelta e senza passi, la sua previsione si può fare di nuovo, e la scelta fatta altrove non compare né nella vista né nei riepiloghi della sessione originale.
 
 Segnalazioni e guasti seguono la sessione di presentazione: eliminare quella sessione elimina anche la segnalazione e il suo testo, e l'artefatto sorgente torna riutilizzabile.
 È voluto: dopo l'eliminazione mirata nessun fatto derivato da quella sessione resta, nemmeno come esclusione anonima.
+
+### Libreria privata e riuso tra progetti
+
+Dalla chat usa **Salva in libreria** accanto a una presentazione pronta. Scegli titolo, obiettivo e lingua. Conferma che il materiale è comprensibile da solo e non contiene informazioni private. Controlla anche il testo e il codice dell’esempio: Mentat esclude citazioni, dati scaricati e allegati, ma non può sapere se un nome scritto nel testo è riservato. Puoi salvare grafici e diagrammi, simulazioni e animazioni, confronti, passaggi, esercizi di codice e previsioni dopo la scelta.
+
+Apri **Libreria** in un altro progetto dello stesso account. Puoi filtrare per tipo o livello e collegare un elemento solo a un obiettivo compatibile. Scegli tu se i due obiettivi hanno lo stesso significato. Il Tutor vede il riassunto per il nodo collegato, non il progetto di origine o lo storico delle interazioni. Se l'artefatto è adatto, lo riusa senza rigenerarlo: i passaggi partono dall'inizio, le previsioni non hanno risposta e gli esercizi di codice non contengono le tue modifiche.
+
+**Scollega** interrompe il riuso nel progetto di destinazione; **Rimuovi dalla libreria** lo interrompe ovunque. Cambiare revisione dell'obiettivo, segnalare l'originale o archiviare il progetto di origine impedisce nuovi riusi finché la selezione non è di nuovo valida. Una copia già consegnata è una presentazione indipendente del progetto di destinazione. Non viene eliminata quando togli l'originale. Non può essere salvata di nuovo come origine. I giudizi e il numero di riusi sono personali; il salvataggio non pubblica nulla.
 
 ## Conversazione in preparazione (TUTORPREP)
 

@@ -4,6 +4,11 @@ import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment } from '../../packages/testing/src/index';
 import { startProvider, type ProviderAnswer } from '../e2e/support/fixtb-study';
 
+/** A guided turn is recoverable with its decision, but an ordinary study action is never an experiment. */
+export const studySuggestion = {
+  at: expect.any(String), version: expect.any(Number), technique: expect.any(String), hintLevel: expect.any(Number), experimentId: null,
+};
+
 /** A local provider and a real installation. Answer queues and cookies belong to this caller only. */
 export async function studyEnvironment(reviewer?: (request: string) => ProviderAnswer) {
   const answers: ProviderAnswer[] = [];

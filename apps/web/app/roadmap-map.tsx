@@ -783,6 +783,8 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
       onKeyDown={(event) => {
         // Escape goes one step back, as it did when this view was a modal: first out of what is open over the conversation.
         if (event.key !== 'Escape' || event.defaultPrevented) return;
+        // An open child dialog (also when portalled to the body) handles its own Escape.
+        if (event.target instanceof Element && event.target.closest('dialog[open]') !== event.currentTarget) return;
         event.preventDefault();
         if (view === 'study' && sectionsOpen) {
           setSectionsOpen(false);

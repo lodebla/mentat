@@ -14,6 +14,7 @@ import { readLimits } from '../../../../packages/instance/src/limits';
 import { learnerNow } from './account-clock';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readPretest, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
+import { canReuseLibraryArtifact, copyFromLibrary, listLibraryArtifacts } from '@mentat/db';
 import { accountNow, chatSectionIdle, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
@@ -398,7 +399,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const terms = project.rows[0]?.web_terms;
     const web = provider && version && terms && project.rows[0]?.web_provider === provider && turn.kind !== 'preparation' && roadmap
       ? { provider, version, terms, targets: roadmap.targets.filter((t) => t.conceptId === turn.node_id) } : null;
-    const context = web?.targets.length ? { ...turnContext, paroleWeb: web.terms } : turnContext;
+    const artifactScope = { accountId: turn.account_id, projectId: turn.project_id, conceptId: turn.node_id, labsEnabled };
+    const library = turn.kind === 'study' && !turn.exercise_id && !explainAgain ? await listLibraryArtifacts(pool, artifactScope) : [];
+    const context = { ...turnContext, ...(web?.targets.length ? { paroleWeb: web.terms } : {}), ...(library.length ? { libreria: library.slice(0, 5) } : {}) };
     // The history tools are the Tutor's alone: no generator registry carries them. A study chat's Tutor may also open another node (ONECHAT).
     const movable = turn.kind === 'study' && !explainAgain;
     const registry = createTutorToolRegistry().with([
@@ -406,7 +409,6 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       ...web?.targets.length ? [WEB_SEARCH_TUTOR_TOOL] : [], ...movable ? [OPEN_NODE_TUTOR_TOOL] : [],
     ]);
     const historyCaller = { accountId: turn.account_id, projectId: turn.project_id, limits: readLimits().history };
-    const artifactScope = { accountId: turn.account_id, projectId: turn.project_id, conceptId: turn.node_id };
     let webRead: WebRead = {};
     let sentWebQuery = false;
     const historyTools = {
@@ -426,8 +428,12 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }, false) } : {},
       list_artifacts: (args: unknown) => {
         const { conceptId } = args as { conceptId: string };
-        return recordRead(`artefatti:${conceptId}`, () => roadmap?.concepts.some(({ id }) => id === conceptId)
-          ? listReusableTutorArtifacts(pool, { ...artifactScope, conceptId }) : Promise.resolve([]), false);
+        return recordRead(`artefatti:${conceptId}`, async () => {
+          if (!roadmap?.concepts.some(({ id }) => id === conceptId)) return [];
+          const local = await listReusableTutorArtifacts(pool, { ...artifactScope, conceptId });
+          if (conceptId !== turn.node_id || !library.length) return local;
+          return [...await listLibraryArtifacts(pool, artifactScope), ...local];
+        }, false);
       },
       list_sessions: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'list_sessions', args as ListSessionsArgs), () => listSessions(pool, historyCaller, args as ListSessionsArgs), false),
       search_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'search_history', args as SearchHistoryArgs), () => searchHistory(pool, historyCaller, args as SearchHistoryArgs), false),
@@ -469,8 +475,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if (!labsEnabled && 'artifact' in args && 'type' in args.artifact && (args.artifact.type === 'interactive' || args.artifact.type === 'animation')) {
         return 'Le simulazioni non sono configurate. Usa un blocco del catalogo o spiega a parole.';
       }
-      if ('artifact' in args && 'artifactId' in args.artifact && !await canReuseTutorArtifact(pool, { ...artifactScope, conceptId: args.conceptId }, args.artifact)) {
-        return ARTIFACT_NOT_REUSABLE;
+      if ('artifact' in args && 'artifactId' in args.artifact) {
+        const scope = { ...artifactScope, conceptId: args.conceptId };
+        if (args.presentation.artifacts?.length) return 'Con un riuso non allegare altri artefatti.';
+        if (!await canReuseTutorArtifact(pool, scope, args.artifact)
+          && (!library.length || args.conceptId !== turn.node_id || !await canReuseLibraryArtifact(pool, scope, args.artifact))) return ARTIFACT_NOT_REUSABLE;
       }
       const referenceError = (await repository.resolveReferences(args)).error;
       if (referenceError) return referenceError;
@@ -792,7 +801,10 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         if (action.action === 'artifact') {
           const { artifact } = action.args;
           if ('artifactId' in artifact) {
-            await reuseTutorArtifact(client, { ...artifactEntry, conceptId: action.args.conceptId }, entryId, artifact);
+            const scope = { ...artifactEntry, conceptId: action.args.conceptId, labsEnabled: Boolean(process.env.MENTAT_LAB_ORIGIN) };
+            if (turn.kind !== 'study' || turn.exercise_id || scope.conceptId !== turn.node_id || !await copyFromLibrary(client, scope, artifact)) {
+              await reuseTutorArtifact(client, scope, entryId, artifact);
+            }
           } else if ('goal' in artifact) {
             await requestStaticArtifacts(client, { ...artifactEntry, requests: [artifact] });
           } else {

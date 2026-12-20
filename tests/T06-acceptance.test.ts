@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { readdir, readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { studySuggestion } from './fixtures/study';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createDatabase } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -314,7 +315,7 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
       await lock.query('BEGIN');
       await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
       release.resolve();
-      await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows[0]?.raw_output).toEqual({ action: action.name, args: action.args });
+      await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows[0]?.raw_output).toEqual({ action: action.name, args: action.args, studySuggestion });
       await environment.killWeb();
       await lock.query('COMMIT');
       await environment.restart();

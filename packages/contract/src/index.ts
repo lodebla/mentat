@@ -9,12 +9,14 @@ import { NotebookChangeSchema, NotebookPassageSchema } from './notebook';
 import { ProjectWebSearchSchema, WebResourceSchema, WebSearchIssueSchema } from './web-search';
 import { CodeExerciseSchema } from './coding';
 import { StudyChangeSchema } from './study-coach';
+import { LibraryChangeSchema } from './artifact-library';
 
 export * from './notebook';
 export * from './web-search';
 export * from './coding';
 export * from './study-coach';
 export * from './waiting-practice';
+export * from './artifact-library';
 
 const CapabilitySchema = Type.Union([
   Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),
@@ -34,6 +36,8 @@ export const UuidV7Schema = Type.String({ format: 'uuid', pattern: '^[0-9a-f]{8}
 export const IsoDateTimeSchema = Type.String({ format: 'date-time' });
 export const SetStudyCoachRequestSchema = Type.Object({ commandId: UuidV7Schema, change: StudyChangeSchema }, { additionalProperties: false });
 export type SetStudyCoachRequest = Static<typeof SetStudyCoachRequestSchema>;
+export const ChangeArtifactLibraryRequestSchema = Type.Object({ commandId: UuidV7Schema, change: LibraryChangeSchema }, { additionalProperties: false });
+export type ChangeArtifactLibraryRequest = Static<typeof ChangeArtifactLibraryRequestSchema>;
 export const UpdateNotebookRequestSchema = Type.Object({
   commandId: UuidV7Schema, change: NotebookChangeSchema,
 }, { additionalProperties: false });
@@ -1714,6 +1718,7 @@ export const ArtifactDataSourceSchema = Type.Object({
   label: Type.String(),
 }, { additionalProperties: false });
 export const StaticArtifactSchema = Type.Object({
+  libraryCopy: Type.Optional(Type.Literal(true)),
   artifactId: UuidSchema,
   type: GeneratedArtifactType,
   status: Type.Union([Type.Literal('pending'), Type.Literal('ready'), Type.Literal('fallback'), Type.Literal('retired'), Type.Literal('broken'), Type.Literal('reported')]),
@@ -1764,6 +1769,7 @@ export const TutorBlockSchema = Type.Union([
     artifactId: UuidSchema, sessionId: UuidSchema, type: Type.Literal('coding'),
     status: Type.Union([Type.Literal('ready'), Type.Literal('reported')]), artifactVersion: Type.Integer({ minimum: 1 }),
     objective: Type.String(), stageCount: Type.Integer({ minimum: 1, maximum: 8 }), semanticSummary: Type.String(),
+    libraryCopy: Type.Optional(Type.Literal(true)),
   }, { additionalProperties: false }),
   Type.Object({
     artifactId: UuidSchema,
@@ -1771,6 +1777,7 @@ export const TutorBlockSchema = Type.Union([
     status: Type.Union([Type.Literal('ready'), Type.Literal('reported')]),
     artifactVersion: Type.Optional(Type.Integer({ minimum: 1 })),
     semanticSummary: Type.String(),
+    libraryCopy: Type.Optional(Type.Literal(true)),
     steps: Type.Array(Type.Object({
       text: Type.String(),
       citations: Type.Optional(Type.Array(CodeCitationSchema)),
@@ -1785,6 +1792,7 @@ export const TutorBlockSchema = Type.Union([
     status: Type.Union([Type.Literal('ready'), Type.Literal('reported')]),
     artifactVersion: Type.Optional(Type.Integer({ minimum: 1 })),
     semanticSummary: Type.String(),
+    libraryCopy: Type.Optional(Type.Literal(true)),
     alternatives: Type.Array(Type.String(), { minItems: 2, maxItems: 4 }),
     criteria: Type.Array(Type.String(), { minItems: 2, maxItems: 6 }),
     /** cells[criterion][alternative] */
@@ -1797,6 +1805,7 @@ export const TutorBlockSchema = Type.Union([
     artifactVersion: Type.Optional(Type.Integer({ minimum: 1 })),
     /** Before the choice the description covers only question and options; the result is never in it. */
     semanticSummary: Type.String(),
+    libraryCopy: Type.Optional(Type.Literal(true)),
     question: Type.String(),
     options: Type.Array(Type.String(), { minItems: 2, maxItems: 5 }),
     /** The option chosen, counted from 1, and the version of the `ArtifactEvent` that holds it: present once the choice is stored. */
@@ -2040,6 +2049,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('code_workspace_changed', Type.Object({ version: Type.Integer({ minimum: 1 }) }, { additionalProperties: false })),
   confirmedProjectEventSchema('study_coach_changed', Type.Object({ version: Type.Integer({ minimum: 1 }) }, { additionalProperties: false })),
   confirmedProjectEventSchema('waiting_practice_changed', Type.Object({ practiceId: UuidSchema }, { additionalProperties: false })),
+  confirmedProjectEventSchema('artifact_library_changed', Type.Object({ action: Type.Union([Type.Literal('save'), Type.Literal('link'), Type.Literal('unlink'), Type.Literal('remove'), Type.Literal('feedback')]) }, { additionalProperties: false })),
   confirmedProjectEventSchema('exercise_item_retired', ExerciseItemRetiredSchema),
   confirmedProjectEventSchema('exercise_target_review_required', TargetReviewSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),
