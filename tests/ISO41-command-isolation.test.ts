@@ -15,7 +15,7 @@ import { administeredExerciseId, createBootstrapCode, createTestEnvironment, typ
 const COMMANDS_DIRECTORY = 'apps/web/app/api/projects/[projectId]/commands';
 const TITLE = 'ogni comando di progetto risponde 404 alla sessione di un altro account con un corpo valido, come per un progetto inesistente, e non cambia nulla del progetto';
 /** Commands whose body names an object that this setup does not build (an artifact, an attachment, a review, a Tutor turn): random IDs, so the owner's own call answers 404 too. */
-const OBJECT_NOT_BUILT = ['archive_attachment', 'continue_review', 'next_review', 'record_artifact_interaction', 'refresh_artifact_data', 'restore_attachment', 'save_code_workspace', 'stop_turn'];
+const OBJECT_NOT_BUILT = ['archive_attachment', 'continue_review', 'next_review', 'record_artifact_interaction', 'refresh_artifact_data', 'restore_attachment', 'save_code_workspace', 'stop_turn', 'waiting_practice'];
 /** Commands the owner sends last in the owner's pass, because they close the session or the whole project. */
 const OWNER_LAST = ['end_session', 'archive'];
 
@@ -216,6 +216,8 @@ describe('ISO41: isolamento dei comandi di progetto', () => {
       propose_performances: { diagnostic: [] },
       record_artifact_interaction: { artifactId: absent(), step: 1 },
       save_code_workspace: { artifactId: absent(), sessionId: absent(), expectedVersion: 0, draft: null },
+      set_study_coach: { change: { type: 'preferences', expectedVersion: 0, preferences: { minutes: 5, technique: null, waitingEnabled: false, experiment: false } } },
+      waiting_practice: { action: 'open', sessionId: absent(), turnId: absent() },
       refresh_artifact_data: { artifactId: absent() },
       rephrase_tutor_entry: { ...activation, entryId: absent(), choice: 'shorter' },
       request_roadmap_patch: { expectedRoadmapVersion: roadmapVersion, request: 'Aggiungi un nodo sulle sottoquery.' },

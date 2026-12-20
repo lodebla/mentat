@@ -21,6 +21,11 @@ export const ReviewerCalibrationResultSchema = Type.Object(
     promptVersion: Type.String(),
     modelConfigId: Type.String(),
     completedAt: Type.String({ format: 'date-time' }),
+    audit: Type.Optional(Type.Object({
+      inflated: Count, comparable: Count, changed: Count,
+      groups: Type.Array(Type.Object({ dimension: Type.Union([Type.Literal('domain'), Type.Literal('category')]), key: Type.String(),
+        cases: Count, inflated: Count, evaluation: ReviewerCalibrationEvaluationSchema }, { additionalProperties: false })),
+    }, { additionalProperties: false })),
     sample: Type.Object(
       {
         /** Cases of the set pinned at acceptance. */

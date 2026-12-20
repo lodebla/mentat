@@ -6,6 +6,8 @@ import {
   UpdateNotebookRequestSchema,
   CodeExerciseSchema,
   SaveCodeWorkspaceRequestSchema,
+  StudyCoachSchema, SetStudyCoachRequestSchema, WaitingPracticeRequestSchema, WaitingPracticeSchema,
+  type StudyCoachView, type SetStudyCoachRequest, type WaitingPractice, type WaitingPracticeRequest,
   type Notebook,
   type NotebookDocument,
   type UpdateNotebookRequest,
@@ -955,6 +957,22 @@ export class MentatClient {
     if (!Value.Check(SaveCodeWorkspaceRequestSchema, input)) throw new TypeError('Controlla i file e la tappa dell’esercizio.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/save_code_workspace`,
       { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+  async getStudyCoach(projectId: string): Promise<StudyCoachView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/study-coach`, { method: 'GET' }, StudyCoachSchema);
+  }
+  async setStudyCoach(projectId: string, input: SetStudyCoachRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(SetStudyCoachRequestSchema, input)) throw new TypeError('Controlla le preferenze di studio.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/set_study_coach`, { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+  async getWaitingPractice(projectId: string, scope: { sessionId: string; turnId?: string }): Promise<WaitingPractice> {
+    const query = new URLSearchParams({ sessionId: scope.sessionId });
+    if (scope.turnId) query.set('turnId', scope.turnId);
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/waiting-practice?${query}`, { method: 'GET' }, WaitingPracticeSchema);
+  }
+  async waitingPractice(projectId: string, input: WaitingPracticeRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(WaitingPracticeRequestSchema, input)) throw new TypeError('Controlla la domanda di allenamento.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/waiting_practice`, { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
   }
   async getNotebook(projectId: string): Promise<Notebook> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/notebook`, { method: 'GET' }, NotebookSchema);

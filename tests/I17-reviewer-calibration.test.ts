@@ -95,6 +95,7 @@ describe('I17: Reviewer calibration, access and stored history', () => {
       await referenceCase('MARCA-E', 'conceptual_error', 'partial'),
       await referenceCase('MARCA-F', 'pass_partial_boundary', 'partial'),
     ];
+    await database.pool.query(`UPDATE reference_cases SET domain='programming' WHERE id=ANY($1::uuid[])`, [cases.slice(0, 2).map((row) => row.caseId)]);
     const setId = randomUUID();
     await database.pool.query(`INSERT INTO reference_sets (id, version, composition, published_at) VALUES ($1, 1, '{}', now())`, [setId]);
     for (const { caseId, labelId } of cases) await database.pool.query('INSERT INTO reference_set_cases (set_id, case_id, label_id) VALUES ($1, $2, $3)', [setId, caseId, labelId]);
@@ -130,5 +131,13 @@ describe('I17: Reviewer calibration, access and stored history', () => {
     expect(view.results[1]!.evaluation).toEqual({ status: 'evaluable', qwk: expect.any(Number), meanLeniency: 0.25 });
     expect(view.results[0]).toMatchObject({ stale: false, staleReasons: [], sample: { caseCount: 6, evaluableCases: 0, technicalFailures: { notRun: 6 } }, evaluation: { status: 'not_evaluable', reason: 'too_few_cases' } });
     expect(JSON.stringify(view)).not.toMatch(/MARCA|Domanda|Risposta|Riferimento MARCA|Criterio/);
+    expect(view.results[1]!.audit).toMatchObject({ inflated: 1, comparable: 0, changed: 0 });
+    expect(view.results[1]!.audit!.groups).toContainEqual({ dimension: 'domain', key: 'programming', cases: 2, inflated: 1, evaluation: view.results[1]!.evaluation });
+    const same = await verification(setId, 6, 'reviewer-prompt-v1');
+    await database.pool.query(`INSERT INTO reviewer_reference_results (verification_id,case_id,category,human_outcome,reviewer_outcome,status,completed_at)
+      SELECT $1,case_id,category,human_outcome,human_outcome,'evaluated',now() FROM reviewer_reference_results WHERE verification_id=$2 AND status='evaluated'`, [same,older]);
+    const replay = await (await read(cookie)).json() as TesterReviewerCalibrationView;
+    expect(replay.results[0]!.audit).toMatchObject({ comparable: 2, changed: 1, inflated: 0 });
+    expect(replay.results[1]!.audit).toMatchObject({ comparable: 0, changed: 0 });
   });
 });

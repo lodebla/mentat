@@ -57,6 +57,11 @@ export const MEASURE_DEFINITIONS: readonly MeasureDefinition[] = Object.freeze([
     denominator: 'Richiami idonei con un ritardo fra 25 e 35 giorni nel periodo.',
   },
   {
+    id: 'retention_90d', version: 'retention-90d-v1', introducedAt: '2026-12-20T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
+    definition: 'Quota di richiami riusciti fra 80 e 100 giorni reali inclusi dopo la precedente osservazione valida sullo stesso obiettivo e revisione. Conta Good o Again salvato, non la previsione. Non contano chiarimenti, contestazioni e invalidazioni. Se non ci sono richiami idonei il ricordo non è misurato.',
+    denominator: 'Richiami idonei con un ritardo fra 80 e 100 giorni nel periodo.',
+  },
+  {
     id: 'level_progress', version: 'level-progress-v1', introducedAt: '2026-12-17T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
     definition: 'Obiettivi della roadmap in vigore alla fine del periodo il cui livello più alto superato (1 riconoscere, 2 ricordare e spiegare, 3 applicare) sale nel periodo, anche da nessuno a 1. Conta solo un superamento valido sulla revisione in vigore alla fine del periodo, senza chiarimento; vale anche il test-out, al suo livello. Le risposte del pretest sono indicazioni e non entrano nella lettura. Evidenze contestate, invalidate o tecniche non contano. Il dettaglio dà il livello più alto alla fine del periodo e gli obiettivi che nel periodo hanno raggiunto per la prima volta almeno il livello 2 o il livello 3.',
     denominator: 'Obiettivi della roadmap in vigore alla fine del periodo.',

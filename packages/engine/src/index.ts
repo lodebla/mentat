@@ -1,5 +1,9 @@
 export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
+export { studyCoach, STUDY_STRATEGIES } from './study-coach';
+export type { Technique as StudyTechnique, StudyTrial, StudyCoachInput } from './study-coach';
+export { fitPersonalMemory } from './personal-memory';
+export type { MemorySample, PersonalMemoryFit } from './personal-memory';
 export { decideExplainAgain } from './explain-again';
 export type { ExplainAgainDecision, ExplainAgainInput, TrialSource } from './explain-again';
 export { coveredTargetIds, learnerClaimVerified, probeVerifiedConceptIds, probeVerifiedTargetIds, targetExerciseStates } from './coverage';

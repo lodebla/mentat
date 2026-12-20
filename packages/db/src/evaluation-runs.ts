@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { applyEloUpdate, deriveRecallRating, feedsLearning, reconstructMemory, type EloPrediction, type ExerciseItem } from '@mentat/engine';
+import { applyEloUpdate, deriveRecallRating, feedsLearning, type EloPrediction, type ExerciseItem } from '@mentat/engine';
+import { bindStudyCredits } from './related-criteria';
+import { scheduleAnswer } from './study-memory';
 import { appendProjectEvent, buildExerciseView, evaluateExerciseWorkType } from './assessment';
 import { mapAttempt, type ProviderAttemptRecord, type ProviderAttemptRow } from './provider-verifications';
 import { startExerciseReturnTurn } from './tutor-conversation';
-import { calculateProjectLearning, orientationMetByCheck, persistProjectLearning, readMemoryObservations, readProjectEvidence, recordOrientationComparison } from './learning-progress';
+import { calculateProjectLearning, orientationMetByCheck, persistProjectLearning, readProjectEvidence, recordOrientationComparison } from './learning-progress';
 import { readCurrentEloState } from './elo-state';
 import { settleAssessmentRunAfterEvaluation } from './assessment-runs';
 import { distributeReentryResiduals, type ReviewPlanSettings } from './review-plan';
@@ -350,6 +352,7 @@ export async function commitEvaluation(
         job.perceivedDifficulty, job.answeredAt, result.reviewerVersion, result.closedScorerVersion, result.engineVersion,
         result.policyVersion, now, recall.recallOutcome, recall.rating, recall.ruleVersion, policy.schedulerPolicyVersion],
     );
+    await bindStudyCredits(client, { projectId: lease.projectId, evidenceId, item: target.item });
     if (met) await recordOrientationComparison(client, { projectId: lease.projectId, evidenceId, targetId: target.target_id, targetRevision: target.target_revision, level: target.item.level, verdict, now }, met);
     await client.query(
       `UPDATE exercise_administrations SET evaluation_status = 'evaluated', failure_reason = NULL, version = version + 1
@@ -376,8 +379,7 @@ export async function commitEvaluation(
         ...(state ? { ratingState: state } : {}) });
       await client.query('UPDATE exercise_administrations SET elo_update = $2::jsonb, elo_applied_seq = $3 WHERE id = $1', [lease.exerciseId, JSON.stringify(elo), seq]);
     }
-    const reconstructed = await reconstructMemory({ targetId: target.target_id, targetRevision: target.target_revision,
-      observations: await readMemoryObservations(client, lease.projectId) }, policy);
+    const reconstructed = await scheduleAnswer(client, { projectId: lease.projectId, targetId: target.target_id, revision: target.target_revision, eventId, seq }, policy);
     await client.query(
       `INSERT INTO target_memory_states (project_id, target_id, target_revision, last_event_seq, memory, policy)
        VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb) ON CONFLICT (project_id, target_id, target_revision)

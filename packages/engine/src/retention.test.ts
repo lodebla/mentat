@@ -43,10 +43,15 @@ describe('retention at about 7 and 30 days (I07)', () => {
     [25, 30],
     [35, 30],
     [35.01, undefined],
+    [79.99, undefined],
+    [80, 90],
+    [100, 90],
+    [100.01, undefined],
   ] as const)('places a recall after %s days in the window of %s days, bounds included', (delay, expected) => {
     const reading = retention([seen('t', 0, Rating.Good), seen('t', delay, Rating.Good)]);
     expect(windowOf(reading, 7).sampleSize).toBe(expected === 7 ? 1 : 0);
     expect(windowOf(reading, 30).sampleSize).toBe(expected === 30 ? 1 : 0);
+    expect(windowOf(reading, 90).sampleSize).toBe(expected === 90 ? 1 : 0);
     expect(reading.outsideWindows.observedDelaysDays).toEqual(expected ? [] : [(Date.parse(at(delay)) - start) / DAY]);
   });
 
@@ -63,6 +68,8 @@ describe('retention at about 7 and 30 days (I07)', () => {
     const reading = retention([seen('t', 0, Rating.Good), seen('t', 7, Rating.Good), seen('t', 37, Rating.Again)]);
     expect(windowOf(reading, 7).sampleSize).toBe(1);
     expect(windowOf(reading, 30)).toMatchObject({ status: 'assessable', successes: 0, failures: 1, rate: 0, observedDelaysDays: [30] });
+    const long = retention([seen('t', 0, Rating.Good), seen('t', 90, Rating.Again), seen('t', 180, Rating.Good)]);
+    expect(windowOf(long, 90)).toMatchObject({ status: 'assessable', successes: 1, failures: 1, sampleSize: 2, rate: 0.5 });
   });
 
   it('reports a window without observations as not assessable, never zero or passed, whatever the calendar says', () => {
@@ -72,6 +79,7 @@ describe('retention at about 7 and 30 days (I07)', () => {
       const reading = retention(once, { now: new Date(start + days * DAY), period: { from: at(0), to: at(days) } });
       expect(windowOf(reading, 7)).toMatchObject(empty);
       expect(windowOf(reading, 30)).toMatchObject(empty);
+      expect(windowOf(reading, 90)).toMatchObject(empty);
     }
     expect(windowOf(retention([]), 7)).toMatchObject(empty);
   });
@@ -133,6 +141,7 @@ describe('retention at about 7 and 30 days (I07)', () => {
     expect(reading.retention.windows.map(({ id, version, days }) => ({ id, version, days }))).toEqual([
       { id: 'retention_7d', version: 'retention-7d-v1', days: 7 },
       { id: 'retention_30d', version: 'retention-30d-v1', days: 30 },
+      { id: 'retention_90d', version: 'retention-90d-v1', days: 90 },
     ]);
     for (const window of reading.retention.windows) {
       expect(window).toMatchObject({ introducedAt: expect.any(String), definition: expect.any(String), period: { from: at(0), to: at(400), neverCollectedBefore: false } });

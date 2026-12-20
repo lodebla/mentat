@@ -14,6 +14,10 @@ const categoryText: Record<string, string> = {
 };
 const reasonText = { set: 'il set dei casi', model: 'il modello', prompt: 'il prompt' } as const;
 const notEvaluableText = { too_few_cases: 'troppo pochi casi valutati', no_outcome_variety: 'un solo esito umano fra i casi valutati' } as const;
+const domainText: Record<string, string> = {
+  mathematics: 'Matematica', science: 'Scienze', engineering: 'Ingegneria', programming: 'Programmazione', languages: 'Lingue',
+  humanities: 'Materie umanistiche', social_sciences: 'Scienze sociali', health: 'Salute', other: 'Altra', unclassified: 'Non indicata',
+};
 
 const decimal = (value: number) => value.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const changed = (reasons: readonly (keyof typeof reasonText)[]) => reasons.map((reason) => reasonText[reason]).join(', ');
@@ -43,6 +47,15 @@ function Result({ result }: { result: ReviewerCalibrationResult }) {
         : `Risultato non valutabile: ${notEvaluableText[evaluation.reason]}.`}
       {' '}{result.stale ? `Risultato da rieseguire: sono cambiati ${changed(result.staleReasons)}.` : 'Corrisponde a set, modello e prompt attuali.'}
     </p>
+    {result.audit && <details><summary>Voti più alti del riferimento: {result.audit.inflated} su {sample.evaluableCases}</summary>
+      <p>{result.audit.comparable ? `Voti cambiati rispetto alla verifica precedente sugli stessi casi: ${result.audit.changed} su ${result.audit.comparable}.`
+        : 'Servono due verifiche valide degli stessi casi con lo stesso modello, prompt e set per confrontare i voti.'}</p>
+      <ul>{result.audit.groups.map(({ dimension, key, cases, inflated, evaluation: metric }) => <li key={`${dimension}:${key}`}>
+        {dimension === 'domain' ? `Disciplina: ${domainText[key] ?? key}` : `Tipo: ${categoryText[key] ?? key}`}. Voti più alti: {inflated}/{cases}.
+        {metric.status === 'evaluable' ? ` QWK ${decimal(metric.qwk)}. Indulgenza ${decimal(metric.meanLeniency)}.${metric.qwk < 0.7 || metric.meanLeniency > 0.15 ? ' Controlla questi casi.' : ''}`
+          : ` ${notEvaluableText[metric.reason]}.`}
+      </li>)}</ul>
+    </details>}
   </li>;
 }
 

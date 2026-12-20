@@ -439,6 +439,21 @@ const CATEGORIES: readonly DataExportCategory[] = [
        WHERE b.type='coding' AND b.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY b.project_id,b.id,w.session_id`),
   }),
   category({
+    id: 'study_coach', producer: 'studio/metodo di studio',
+    description: 'Preferenze, riflessioni, strategie proposte, sicurezza dichiarata, allenamenti senza voto e collegamenti valutati. Gli allenamenti non conservano il testo delle tue risposte.',
+    fields: [['projectId', 'progetto'], ['kind', 'tipo di informazione'], ['data', 'dati della scelta o della prova']],
+    records: jsonRecords(`SELECT jsonb_build_object('projectId',project_id,'kind',kind,'data',data) AS record FROM (
+        SELECT p.project_id,'preferences' AS kind,to_jsonb(p)-'project_id' AS data FROM study_preferences p
+        UNION ALL SELECT s.project_id,'reflection',to_jsonb(s)-'project_id' FROM study_check_ins s
+        UNION ALL SELECT g.project_id,'guidance',to_jsonb(g)-'project_id' FROM study_guidance g
+        UNION ALL SELECT a.project_id,'confidence',jsonb_build_object('exerciseId',a.id,'confidence',a.confidence) FROM exercise_administrations a WHERE a.confidence IS NOT NULL
+        UNION ALL SELECT w.project_id,'waiting',to_jsonb(w)-'project_id'-'work_id' FROM waiting_practices w
+        UNION ALL SELECT l.project_id,'link',jsonb_build_object('targetId',l.target_id,'targetRevision',l.target_revision,'criterion',l.criterion_id,
+          'level',l.assessed_level,'probability',l.probability,'itemId',p.item_id,'evidenceId',c.evidence_id,'met',c.met) FROM study_target_links l
+          JOIN exercise_preparations p ON p.work_id=l.work_id LEFT JOIN study_credits c ON (c.work_id,c.target_id)=(l.work_id,l.target_id)
+      ) entries WHERE project_id IN (${ACCOUNT_PROJECTS}) ORDER BY project_id,kind,data`),
+  }),
+  category({
     id: 'artifact_versions', producer: 'tutor/grafici con dati (T22)',
     description: 'Le versioni precedenti dei grafici che hai aggiornato con «Aggiorna dati», come ti sono state mostrate: descrizione, disegno SVG e la sua sorgente, controlli e fonte dei dati. La versione attuale è nella conversazione (`data/conversations.json`). Di un grafico che hai segnalato o che non si è potuto mostrare, come nella conversazione, non ci sono versioni precedenti.',
     fields: [['artifactId', 'grafico'], ['projectId', 'progetto'], ['sessionId', 'sessione'], ['version', 'versione del contenuto'], ['semanticSummary', 'descrizione'], ['svg', 'disegno'], ['source', 'sorgente del disegno (Mermaid o specifica del grafico)'], ['controls', 'controlli'], ['sampledStates', 'stati provati dei controlli'], ['dataSource', 'fonte dei dati'], ['dataRetrievedAt', 'scaricati il'], ['replacedAt', 'sostituita il']],

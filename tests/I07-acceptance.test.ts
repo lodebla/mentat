@@ -167,9 +167,9 @@ describe('I07 acceptance: retention at about 7 and 30 days is read from observed
   }
   const windowOf = (reading: Reading, days: number) => reading.retention.windows.find((entry) => entry.days === days)!;
 
-  it('shows both windows with their fields, and without observed recalls they are not assessable, never zero, even after the calendar passes', async () => {
+  it('shows each retention window with its fields and never scores the passage of time alone', async () => {
     const { id, exerciseId } = await evaluatedPass('Ritenzione');
-    for (const days of [7, 30]) {
+    for (const days of [7, 30, 90]) {
       const window = windowOf(await readingOf(id), days);
       expect(window).toMatchObject({ status: 'not_assessable', sampleSize: 0 });
       expect(window.denominator).toBeDefined();
@@ -183,6 +183,8 @@ describe('I07 acceptance: retention at about 7 and 30 days is read from observed
     expect(windowOf(later, 7)).toMatchObject({ status: 'not_assessable', sampleSize: 0, observedDelaysDays: [] });
     await travel(25);
     expect(windowOf(await readingOf(id), 30)).toMatchObject({ status: 'not_assessable', sampleSize: 0, observedDelaysDays: [] });
+    await travel(57);
+    expect(windowOf(await readingOf(id), 90)).toMatchObject({ status: 'not_assessable', sampleSize: 0, observedDelaysDays: [] });
     // The days that passed evaluated nothing: the one answer is still the only evaluation.
     expect((await allEvents(id)).filter((event) => event.type === 'exercise_evaluation_completed')).toHaveLength(1);
     // A contested evidence is no observation either.
@@ -194,7 +196,7 @@ describe('I07 acceptance: retention at about 7 and 30 days is read from observed
     // The windows are declared from the start: a new project serves.
     const { projectId: id } = await client.createProject({ commandId: newCommandId(), topic: 'Ritenzione privata', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
     await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
-    expect((await readingOf(id)).retention.windows.map((entry) => entry.days).sort((a, b) => a - b)).toEqual([7, 30]);
+    expect((await readingOf(id)).retention.windows.map((entry) => entry.days).sort((a, b) => a - b)).toEqual([7, 30, 90]);
     const other = await client.createAccount({ email: 'i07-other@example.test', password: 'a-long-i07-other-password', birthYear: 1991 });
     const login = await fetch(`${environment.baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: other.email, password: 'a-long-i07-other-password' }) });
     const foreign = { cookie: login.headers.get('set-cookie')?.split(';', 1)[0] ?? '' };

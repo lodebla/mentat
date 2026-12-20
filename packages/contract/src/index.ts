@@ -8,10 +8,13 @@ import { StudyActivityRecordedDataSchema } from './study-activity';
 import { NotebookChangeSchema, NotebookPassageSchema } from './notebook';
 import { ProjectWebSearchSchema, WebResourceSchema, WebSearchIssueSchema } from './web-search';
 import { CodeExerciseSchema } from './coding';
+import { StudyChangeSchema } from './study-coach';
 
 export * from './notebook';
 export * from './web-search';
 export * from './coding';
+export * from './study-coach';
+export * from './waiting-practice';
 
 const CapabilitySchema = Type.Union([
   Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),
@@ -29,6 +32,8 @@ export const UuidSchema = Type.String({ format: 'uuid' });
 export const ObjectReferencesSchema = Type.Record(Type.String({ minLength: 1 }), UuidSchema, { minProperties: 1 });
 export const UuidV7Schema = Type.String({ format: 'uuid', pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', minLength: 36, maxLength: 36 });
 export const IsoDateTimeSchema = Type.String({ format: 'date-time' });
+export const SetStudyCoachRequestSchema = Type.Object({ commandId: UuidV7Schema, change: StudyChangeSchema }, { additionalProperties: false });
+export type SetStudyCoachRequest = Static<typeof SetStudyCoachRequestSchema>;
 export const UpdateNotebookRequestSchema = Type.Object({
   commandId: UuidV7Schema, change: NotebookChangeSchema,
 }, { additionalProperties: false });
@@ -2033,6 +2038,8 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('attachment_deleted', AttachmentDeletedSchema),
   confirmedProjectEventSchema('notebook_changed', Type.Object({ sourceId: UuidSchema }, { additionalProperties: false })),
   confirmedProjectEventSchema('code_workspace_changed', Type.Object({ version: Type.Integer({ minimum: 1 }) }, { additionalProperties: false })),
+  confirmedProjectEventSchema('study_coach_changed', Type.Object({ version: Type.Integer({ minimum: 1 }) }, { additionalProperties: false })),
+  confirmedProjectEventSchema('waiting_practice_changed', Type.Object({ practiceId: UuidSchema }, { additionalProperties: false })),
   confirmedProjectEventSchema('exercise_item_retired', ExerciseItemRetiredSchema),
   confirmedProjectEventSchema('exercise_target_review_required', TargetReviewSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),

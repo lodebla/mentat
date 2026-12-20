@@ -32,7 +32,7 @@ export const PerceivedDifficultyChoiceSchema = Type.Union([
 ]);
 
 export const SubmitExerciseAnswerRequestSchema = Type.Object(
-  { commandId: UuidV7, exerciseId: Uuid, answer: ExerciseAnswerSchema },
+  { commandId: UuidV7, exerciseId: Uuid, answer: ExerciseAnswerSchema, confidence: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })) },
   { additionalProperties: false },
 );
 

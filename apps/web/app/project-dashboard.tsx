@@ -13,6 +13,7 @@ import type { AwayView } from './tutor-conversation';
 import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
 import { WebSearchSettings } from './web-search';
+import { StudyCoachButton } from './study-coach';
 import { LearnMentat } from './learn-mentat';
 import { TesterElo, TesterEloCalibration } from './tester-elo';
 import { TesterSelections } from './tester-selections';
@@ -1379,11 +1380,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     {!setup && <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />}
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <WebSearchSettings key={snapshot.projectId} snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <StudyCoachButton key={`study:${snapshot.projectId}`} projectId={snapshot.projectId} client={client} />
                     <section className="path-facts" aria-label={`Informazioni sulla roadmap per ${snapshot.topic}`}>
                       <h3><Icon name="info" />Informazioni sulla roadmap</h3>
                       <p>Proposta di partenza: {snapshot.pretest?.proposal ? `${snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === snapshot.pretest!.proposal!.conceptId)?.title ?? snapshot.pretest.proposal.conceptId}. ${snapshot.pretest.proposal.reason}` : 'non ancora disponibile.'}</p>
                       {!snapshot.roadmapPatch && <p>Modifiche della roadmap in attesa: nessuna.</p>}
-                      <p>Memoria e piano di ripasso: non ancora disponibili.</p>
                     </section>
                     </div>
                     )}

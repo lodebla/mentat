@@ -5,6 +5,16 @@ import type { ReviewPlanCandidate, ReviewPlanItem } from './index.js';
 const now = new Date('2026-03-10T09:00:00.000Z');
 const DAY = 86_400_000;
 
+it('alternates a declared contrast only among recalls already covered by the same budget', () => {
+  const options = { now, timeZone: null, budgetSeconds: 180, reservedSeconds: 0,
+    candidates: [candidate('p','a1',{ conceptId: 'A', contrastWith: 'B' }), candidate('p','a2',{ conceptId: 'A', contrastWith: 'B' }),
+      candidate('p','b1',{ conceptId: 'B' }),candidate('p','b2',{ conceptId: 'B' })] };
+  const order = (plan: ReturnType<typeof composeReviewPlan>) => plan.items.map((item) => item.targetId);
+  expect(order(composeReviewPlan(options))).toEqual(['a1','b1','a2']);
+  expect(order(composeReviewPlan({ ...options, budgetSeconds: 120 }))).toEqual(['a1','a2']);
+  expect(order(composeReviewPlan({ ...options, priorityConcepts: new Set(['p\0A']) }))).toEqual(['a1','a2','b1']);
+});
+
 function candidate(projectId: string, targetId: string, overrides: Partial<ReviewPlanCandidate> = {}): ReviewPlanCandidate {
   return {
     projectId,

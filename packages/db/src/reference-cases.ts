@@ -288,6 +288,9 @@ export async function addPreparedReferenceCase(pool: Pool, input: { readonly cas
   if (new Set(criteria.map(({ id }) => id)).size !== criteria.length) throw new ReferenceCaseError('Gli identificativi dei criteri devono essere distinti.');
   const category = text(raw.category, 'category', 64);
   if (!(REFERENCE_CATEGORIES as readonly string[]).includes(category)) throw new ReferenceCaseError(`Categoria sconosciuta: usa ${REFERENCE_CATEGORIES.join(', ')}.`);
+  const domain = raw.domain == null ? null : text(raw.domain, 'domain', 32);
+  const domains = ['mathematics','science','engineering','programming','languages','humanities','social_sciences','health','other'];
+  if (domain && !domains.includes(domain)) throw new ReferenceCaseError(`Disciplina sconosciuta: usa ${domains.join(', ')}.`);
   const prepared: PreparedCase = {
     question: text(raw.question, 'question'),
     target: raw.target === undefined || raw.target === null ? null : text(raw.target, 'target', 2_000),
@@ -298,12 +301,16 @@ export async function addPreparedReferenceCase(pool: Pool, input: { readonly cas
   };
   return inTransaction(pool, async (client) => {
     const inserted = await client.query<{ id: string }>(
-      `INSERT INTO reference_cases (id, source, prepared, admitted_at) VALUES ($1, 'prepared', $2::jsonb, $3)
+      `INSERT INTO reference_cases (id, source, prepared, admitted_at, domain) VALUES ($1, 'prepared', $2::jsonb, $3, $4)
        ON CONFLICT (md5(prepared::text)) WHERE prepared IS NOT NULL DO NOTHING RETURNING id`,
-      [randomUUID(), JSON.stringify(prepared), input.now],
+      [randomUUID(), JSON.stringify(prepared), input.now, domain],
     );
     const caseId = inserted.rows[0]?.id
       ?? (await client.query<{ id: string }>(`SELECT id FROM reference_cases WHERE prepared IS NOT NULL AND md5(prepared::text) = md5($1::jsonb::text)`, [JSON.stringify(prepared)])).rows[0]!.id;
+    if (!inserted.rowCount && domain) {
+      const current = (await client.query<{ domain: string | null }>('SELECT domain FROM reference_cases WHERE id=$1', [caseId])).rows[0];
+      if (current?.domain !== domain) throw new ReferenceCaseError('Il caso esiste già con una classificazione diversa. Non duplicarlo.');
+    }
     const [row] = await readRows(client, 'rc.id = $1', [caseId]);
     return candidateOf(row!, { operatorAccountId: null, now: input.now, consenting: new Set() });
   });

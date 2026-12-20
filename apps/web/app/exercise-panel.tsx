@@ -9,6 +9,26 @@ import { Disclosure, Spinner } from './ui';
 import { Icon } from './icons';
 import { InlineMarkdown, TutorMarkdown, leadParagraph } from './tutor-markdown';
 
+export function ExerciseMaterial({ item }: { item: LearnerExerciseItem }) {
+  return <>
+      {item.instruction && <p className="exercise-instruction">{item.instruction}</p>}
+      {item.codeExcerpts && <section className="exercise-material" aria-label="Codice citato" data-testid="exercise-code-excerpts">
+        {item.codeExcerpts.map((excerpt) => <figure key={`${excerpt.path}:${excerpt.startLine}`} style={{ marginInline: 0, minWidth: 0 }}>
+          <figcaption>{excerpt.path}:{excerpt.startLine}–{excerpt.endLine}</figcaption>
+          <NumberedCode content={excerpt.content} startLine={excerpt.startLine} />
+        </figure>)}
+      </section>}
+      {item.artifacts && <section className="exercise-material" aria-label="Materiale dell'esercizio" data-testid="exercise-artifacts">
+        {item.artifacts.map((artifact, index) => artifact.svg && !/<(?:a|image|script|foreignObject)\b|\bon\w+\s*=/i.test(artifact.svg)
+          ? <figure key={index} className="static-artifact" style={{ marginInline: 0, maxWidth: '100%' }}>
+            <div role="img" aria-label={artifact.semanticSummary ?? artifact.goal} style={{ maxWidth: '100%', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: artifact.svg }} />
+            <figcaption>{artifact.semanticSummary ?? artifact.goal}</figcaption>
+          </figure>
+          : <p key={index}>{artifact.semanticSummary ?? artifact.goal}</p>)}
+      </section>}
+  </>;
+}
+
 function answerText(item: LearnerExerciseItem, response: Record<string, unknown>): string {
   if (response.type === 'open_short') return String(response.text ?? '');
   if (response.type === 'multiple_choice') return (response.selectedOptionIds as string[]).map((id) => item.options?.find((option) => option.id === id)?.text ?? id).join(', ');
@@ -103,7 +123,8 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const heading = useRef<HTMLHeadingElement>(null);
   const difficultyGroup = useRef<HTMLDivElement>(null);
   const headingId = useId();
-  const answerCommand = useRef<{ commandId: string; exerciseId: string; answer: ExerciseAnswer } | null>(null);
+  const [confidence, setConfidence] = useState('');
+  const answerCommand = useRef<{ commandId: string; exerciseId: string; answer: ExerciseAnswer; confidence?: number } | null>(null);
   const submittedHere = useRef(false);
   const contestCommand = useRef<ContestEvaluationRequest | null>(null);
   const [contesting, setContesting] = useState(false);
@@ -136,7 +157,8 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   async function submit(answer: ExerciseAnswer) {
     if (busy) return;
     setBusy(true); setWorking(answer.kind); setMessage('');
-    const command = answerCommand.current ?? { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer };
+    const command = answerCommand.current ?? { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer,
+      ...(answer.kind === 'answer' && confidence !== '' ? { confidence: Number(confidence) } : {}) };
     answerCommand.current = command;
     submittedHere.current = true;
     try { await client.submitExerciseAnswer(exercise.projectId, command); answerCommand.current = null; onAnswered?.(answer); }
@@ -219,21 +241,7 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
     <p role="status" className="visually-hidden" data-testid="exercise-announcement">{exercise.phase === 'evaluating' ? 'Valutazione in corso.' : exercise.phase === 'evaluated' ? 'Esito pronto.' : ''}</p>
     {exercise.phase === 'awaiting_answer' && <>
       <p className="exercise-meta"><span className="badge"><Icon name="clock" />Circa {item.estimatedDurationSeconds} secondi</span> <span>Durante la prova il Tutor non fornisce aiuti.</span></p>
-      {item.instruction && <p className="exercise-instruction">{item.instruction}</p>}
-      {item.codeExcerpts && <section className="exercise-material" aria-label="Codice citato" data-testid="exercise-code-excerpts">
-        {item.codeExcerpts.map((excerpt) => <figure key={`${excerpt.path}:${excerpt.startLine}`} style={{ marginInline: 0, minWidth: 0 }}>
-          <figcaption>{excerpt.path}:{excerpt.startLine}–{excerpt.endLine}</figcaption>
-          <NumberedCode content={excerpt.content} startLine={excerpt.startLine} />
-        </figure>)}
-      </section>}
-      {item.artifacts && <section className="exercise-material" aria-label="Materiale dell'esercizio" data-testid="exercise-artifacts">
-        {item.artifacts.map((artifact, index) => artifact.svg && !/<(?:a|image|script|foreignObject)\b|\bon\w+\s*=/i.test(artifact.svg)
-          ? <figure key={index} className="static-artifact" style={{ marginInline: 0, maxWidth: '100%' }}>
-            <div role="img" aria-label={artifact.semanticSummary ?? artifact.goal} style={{ maxWidth: '100%', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: artifact.svg }} />
-            <figcaption>{artifact.semanticSummary ?? artifact.goal}</figcaption>
-          </figure>
-          : <p key={index}>{artifact.semanticSummary ?? artifact.goal}</p>)}
-      </section>}
+      <ExerciseMaterial item={item} />
       {exercise.clarifications && <ol className="exercise-clarifications" aria-label="Chiarimenti sulla domanda" data-testid="exercise-clarifications">
         {exercise.clarifications.map((round) => <li key={round.clarificationId} data-testid={`exercise-clarification-${round.round}`}>
           <p className="exercise-clarification-question">La tua domanda: {round.question}</p>
@@ -253,6 +261,12 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
           {item.type === 'completion' && item.spaces?.map((space) => <label key={space.id} className="exercise-pair">Spazio {space.id}{space.options ? <select aria-label={`Spazio ${space.id}`} data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }}><option value="">Scegli una risposta</option>{space.options.map((option) => <option key={option.id} value={option.id}>{option.text}</option>)}</select> : <input data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }} />}</label>)}
           {item.type === 'open_short' && <label className="exercise-open">Risposta<textarea data-testid="exercise-open-answer" maxLength={10000} value={text} onChange={(event) => { setPrepared(false); setText(event.target.value); }} /></label>}
         </fieldset>
+        <label className="study-confidence">Quanto è probabile che sia corretta?
+          <select value={confidence} disabled={busy || clarifying} onChange={(event) => setConfidence(event.target.value)}>
+            <option value="">Facoltativo</option>
+            {[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((value) => <option key={value} value={value}>{value}%</option>)}
+          </select>
+        </label>
         <div className="exercise-submit-bar">
           <button className="large" data-testid="exercise-submit" type="submit" disabled={busy || clarifying || !hasAnswer} aria-busy={busy && working === 'answer'}>Invia</button>
           <button className="large" data-testid="exercise-dont-know" type="button" disabled={busy || clarifying} aria-busy={busy && working === 'dont_know'} onClick={() => void submit({ kind: 'dont_know' })}>Non lo so</button>

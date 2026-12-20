@@ -18,7 +18,7 @@ import { artifactTool } from '../../apps/worker/src/static-artifacts';
  */
 export const PROMPT_SOURCES = {
   tutor: ['packages/llm/src/tutor-agent.ts', 'packages/llm/src/tutor-tools.ts', 'packages/llm/src/tutor-questions.ts', 'packages/llm/src/clarification-agent.ts', 'apps/worker/src/performance-proposals.ts', 'apps/web/src/lib/tutor-context.ts',
-    'packages/engine/src/preparation-context.ts', 'packages/db/src/model-read-texts.ts', 'packages/engine/src/context-summary.ts'],
+    'packages/engine/src/study-coach.ts', 'packages/engine/src/preparation-context.ts', 'packages/db/src/model-read-texts.ts', 'packages/engine/src/context-summary.ts'],
   solver: ['packages/llm/src/solver-tool.ts'],
   exercise_generator: ['apps/worker/src/exercise-preparation.ts', 'packages/llm/src/tutor-tools.ts'],
   roadmap_generator: ['apps/worker/src/roadmap-generation.ts', 'apps/worker/src/repository-roadmap-refresh.ts', 'packages/llm/src/tutor-tools.ts'],

@@ -10,10 +10,11 @@ import { compareMemoryObservations, type MemoryObservation, type RecallOutcome }
 
 const DAY_MS = 86_400_000;
 
-/** Retention at about 7 and 30 days: bounds included, on the real elapsed time, never on `plannedFor`. */
+/** Observed retention at about 7, 30 and 90 days, inclusive, on actual elapsed time, never on `plannedFor`. */
 export const RETENTION_WINDOWS = Object.freeze([
   Object.freeze({ measureId: 'retention_7d', days: 7, minDays: 5, maxDays: 9 }),
   Object.freeze({ measureId: 'retention_30d', days: 30, minDays: 25, maxDays: 35 }),
+  Object.freeze({ measureId: 'retention_90d', days: 90, minDays: 80, maxDays: 100 }),
 ]);
 
 export type RetentionWindowBounds = (typeof RETENTION_WINDOWS)[number];

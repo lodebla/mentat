@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { REVIEWER_OPENING_REFERENCE, reviewerCalibration, reviewerVersionOf, type ExerciseScoringOutcome, type ReviewerCalibrationPair } from '@mentat/engine';
+import { REVIEWER_OPENING_REFERENCE, REVIEWER_OUTCOME_SCORE, reviewerCalibration, reviewerVersionOf, type ExerciseScoringOutcome, type ReviewerCalibrationPair } from '@mentat/engine';
 import type { ReviewerCalibrationResult, TesterReviewerCalibrationView } from '@mentat/contract';
 
 export type TesterReviewerCalibrationOutcome = { kind: 'ok'; view: TesterReviewerCalibrationView } | { kind: 'forbidden' };
@@ -15,7 +15,34 @@ type Outcome = ExerciseScoringOutcome;
 interface VerificationRow {
   id: string; reference_set_id: string; set_version: number; model_config_id: string; reviewer_prompt_version: string; reference_case_count: number | null; completed_at: Date;
 }
-interface CaseCountRow { verification_id: string; status: string; category: string; human_outcome: Outcome; reviewer_outcome: Outcome | null; n: number }
+interface CaseCountRow { verification_id: string; status: string; category: string; human_outcome: Outcome; reviewer_outcome: Outcome | null;
+  domain: string; comparable: number; changed: number; n: number }
+
+/** Use only the same blinded cases as the overall score. Agreement is not reported for too few or one-sided examples. */
+function audit(rows: CaseCountRow[], minimumCases: number): Required<ReviewerCalibrationResult>['audit'] {
+  const groups = new Map<string, { dimension: 'category' | 'domain'; key: string; pairs: ReviewerCalibrationPair[]; inflated: number }>();
+  let inflated = 0;
+  let comparable = 0;
+  let changed = 0;
+  for (const row of rows) {
+    if (row.status !== 'evaluated' || !row.reviewer_outcome) continue;
+    comparable += row.comparable;
+    changed += row.changed;
+    const higher = REVIEWER_OUTCOME_SCORE[row.reviewer_outcome] > REVIEWER_OUTCOME_SCORE[row.human_outcome] ? row.n : 0;
+    inflated += higher;
+    for (const dimension of ['domain', 'category'] as const) {
+      const key = row[dimension];
+      const id = `${dimension}:${key}`;
+      const group = groups.get(id) ?? { dimension, key, pairs: [] as ReviewerCalibrationPair[], inflated: 0 };
+      for (let i = 0; i < row.n; i++) group.pairs.push({ human: row.human_outcome, reviewer: row.reviewer_outcome });
+      group.inflated += higher;
+      groups.set(id, group);
+    }
+  }
+  return { inflated, comparable, changed, groups: [...groups.values()].map(({ dimension, key, pairs, inflated }) =>
+    ({ dimension, key, cases: pairs.length, inflated, evaluation: reviewerCalibration(pairs, { minimumCases }) }))
+    .sort((a, b) => a.dimension.localeCompare(b.dimension) || a.key.localeCompare(b.key)) };
+}
 
 /**
  * I17: agreement and leniency of the Reviewer on the reference set, per approved verification, with the versions each result is bound
@@ -46,11 +73,16 @@ export async function readTesterReviewerCalibration(
     const ids = verifications.map(({ id }) => id);
     // Recorded outcomes, then the cases of the pinned set without one: not run (the verification is concluded).
     const counts = ids.length === 0 ? [] : (await client.query<CaseCountRow>(
-      `SELECT verification_id, status, category, human_outcome, reviewer_outcome, count(*)::int AS n
-       FROM reviewer_reference_results WHERE verification_id = ANY($1::uuid[])
-       GROUP BY verification_id, status, category, human_outcome, reviewer_outcome
+      `WITH measured AS (
+         SELECT r.*, COALESCE(c.domain, 'unclassified') AS domain,
+           lag(r.reviewer_outcome) OVER (PARTITION BY v.reference_set_id,v.reviewer_prompt_version,v.model_config_id,r.case_id ORDER BY v.completion_seq) AS preceding
+         FROM reviewer_reference_results r JOIN model_verifications v ON v.id=r.verification_id
+         LEFT JOIN reference_cases c ON c.id=r.case_id WHERE r.verification_id=ANY($1::uuid[])
+       ) SELECT verification_id,status,category,human_outcome,reviewer_outcome,count(*)::int AS n,domain,
+           count(preceding)::int AS comparable,count(*) FILTER (WHERE reviewer_outcome <> preceding)::int AS changed
+       FROM measured GROUP BY verification_id,status,category,human_outcome,reviewer_outcome,domain
        UNION ALL
-       SELECT m.id, 'not_run', l.category, l.human_outcome, NULL, count(*)::int
+       SELECT m.id, 'not_run', l.category, l.human_outcome, NULL, count(*)::int, 'unclassified', 0, 0
        FROM model_verifications m JOIN reference_set_cases c ON c.set_id = m.reference_set_id JOIN reference_case_labels l ON l.id = c.label_id
        WHERE m.id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM reviewer_reference_results r WHERE r.verification_id = m.id AND r.case_id = c.case_id)
        GROUP BY m.id, l.category, l.human_outcome`,
@@ -93,6 +125,7 @@ export async function readTesterReviewerCalibration(
         completedAt: verification.completed_at.toISOString(),
         sample: { caseCount, evaluableCases: pairs.length, composition, humanOutcomes, reviewerOutcomes, technicalFailures, erasedCases: Math.max(0, caseCount - known) },
         evaluation: reviewerCalibration(pairs, { minimumCases: settings.minimumCases }),
+        audit: audit(own, settings.minimumCases),
         stale: staleReasons.length > 0,
         staleReasons,
       };

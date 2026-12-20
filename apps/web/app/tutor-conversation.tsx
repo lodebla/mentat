@@ -4,7 +4,9 @@ import { useComposer } from './use-composer';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { draftKeys } from './draft-keys';
-import { EXERCISE_REQUEST_MESSAGE, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RephraseChoice, type SendTutorMessageRequest, type StartTutorRequest, type StopTutorRequest } from '@mentat/contract';
+import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RephraseChoice, type SendTutorMessageRequest, type StartTutorRequest, type StopTutorRequest } from '@mentat/contract';
+import { StudyCoachButton } from './study-coach';
+import { WaitingPracticePanel } from './waiting-practice';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePanel } from './exercise-panel';
@@ -318,13 +320,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     }
     await deliver(command, value, selected.length > 0, optionFor === undefined);
   }
-  /** TAUGHT: the exercise request is a message of its own: the draft, its files and the question being answered stay as they are. */
-  async function askExercise() {
+  /** A shortcut is its own message, not an answer. Keep the written draft, files and quoted question. */
+  async function sendShortcut(value: typeof EXERCISE_REQUEST_MESSAGE | typeof HINT_REQUEST_MESSAGE) {
     if (exerciseBlocking || !sessionId) return;
     atEnd.current = true;
     setPending(true);
     setMessage('');
-    const value = EXERCISE_REQUEST_MESSAGE;
     await deliver({ commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value }, value, false, false);
   }
   /** DOCK: «Rispondi prima» leaves the exercise for later and turns to the question, cited above the composer when it is an open one. */
@@ -575,6 +576,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           : provisional.text ? <div key={provisional.turnId} className="tutor-provisional" aria-hidden="true"><strong>Tutor:</strong> <TutorMarkdown text={provisional.text} /></div> : null)}
         {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && latest.options && <div className="tutor-options" aria-label="Opzioni di risposta">{latest.options.map((option, index) => <button key={option} type="button" data-testid={`tutor-option-${latest.entryId}-${index}`} onClick={() => void send(option, latest.entryId)}><span><InlineMarkdown text={option} /></span></button>)}</div>}
         {responding && <p role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta rispondendo…</p>}
+        {!away && sessionId && activeSession?.kind === 'study' && <WaitingPracticePanel key={sessionId} projectId={snapshot.projectId} sessionId={sessionId}
+          turnId={shown?.turnId ?? undefined} waiting={shown?.status === 'responding'} client={client} />}
         {itemsAfter.length === 0 && exerciseBlock}
         {!away && !exerciseBlocking && shown?.turnId && snapshot.preparationStops?.some((stop) => stop.tutorTurnId === shown.turnId) &&
           <p role="status" className="tutor-note">Mentat non è riuscito a preparare l’esercizio. Puoi continuare la chat o scegliere «Prepara un nuovo esercizio» nel pannello degli esercizi.</p>}
@@ -601,7 +604,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
             <p id={`${composerId}-exercise-confirm-text`}>Il Tutor ti ha fatto una domanda a cui non hai ancora risposto. Vuoi comunque un esercizio?</p>
             <div className="tutor-exercise-confirm-actions">
               <button ref={confirmFirst} type="button" className="primary" data-testid="tutor-exercise-answer-first" onClick={answerFirst}>Rispondi prima</button>
-              <button type="button" data-testid="tutor-exercise-confirm-send" disabled={pending} onClick={() => void askExercise()}>Chiedi l’esercizio</button>
+              <button type="button" data-testid="tutor-exercise-confirm-send" disabled={pending} onClick={() => void sendShortcut(EXERCISE_REQUEST_MESSAGE)}>Chiedi l’esercizio</button>
             </div>
           </div>}
           <label htmlFor={composerId} className="visually-hidden">Messaggio al Tutor</label>
@@ -618,7 +621,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
               {/* While the Tutor comments an outcome the next exercise waits for it (TAUGHT): the button says so instead of asking. */}
               <button ref={askExerciseButton} type="button" className="tutor-exercise-button" data-testid="tutor-ask-exercise" title={shown?.commentingExercise ? 'Il Tutor sta commentando la tua risposta.' : 'Chiedi un esercizio'} disabled={pending || shown?.commentingExercise === true}
                 aria-expanded={waitingQuestion ? confirmingExercise : undefined} aria-controls={confirmingExercise ? `${composerId}-exercise-confirm` : undefined}
-                onClick={() => { if (waitingQuestion) setConfirmingExercise(true); else void askExercise(); }}><Icon name="target" /><span className="visually-hidden">{shown?.commentingExercise ? 'Chiedi un esercizio: il Tutor sta commentando la tua risposta' : 'Chiedi un esercizio'}</span></button>
+                onClick={() => { if (waitingQuestion) setConfirmingExercise(true); else void sendShortcut(EXERCISE_REQUEST_MESSAGE); }}><Icon name="target" /><span className="visually-hidden">{shown?.commentingExercise ? 'Chiedi un esercizio: il Tutor sta commentando la tua risposta' : 'Chiedi un esercizio'}</span></button>
               <div className="tutor-composer-actions">
                 {responding && !away && <button type="button" className="ghost" data-testid="tutor-stop" aria-keyshortcuts="Alt+." disabled={stopping} aria-busy={stopping} onClick={() => void stopTurn()}><Icon name="x" />Ferma</button>}
                 <button type="submit" className="tutor-send" data-testid="tutor-send" disabled={!text.trim()} aria-busy={pending && text === ''}><Icon name="arrowRight" />Invia</button>
@@ -626,6 +629,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
             </div>
           </div>
           <div className="tutor-composer-meta">
+            {!away && activeSession?.kind === 'study' && <StudyCoachButton client={client} projectId={snapshot.projectId} />}
+            {!away && !responding && waitingQuestion && activeSession?.kind === 'study' && <button className="ghost small" type="button" disabled={pending} onClick={() => void sendShortcut(HINT_REQUEST_MESSAGE)}>Un indizio</button>}
             {text.length > 0 && <span className="tutor-composer-count" aria-hidden="true">{text.length} {text.length === 1 ? 'carattere' : 'caratteri'}</span>}
             <p id={`${composerId}-hint`} className="tutor-composer-hint">Invio per inviare · Maiusc+Invio per andare a capo · Ctrl/⌘+Invio per inviare sempre · Alt+. per fermare il Tutor</p>
           </div>

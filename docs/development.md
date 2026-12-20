@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-20
 knowledge:
   - intent
   - observed
@@ -227,6 +227,15 @@ I test di integrazione usano endpoint locali controllati e un confine OAuth inie
 I confini amministrativi sono applicativi: l’amministratore non ha viste applicative sui progetti e sui contenuti degli altri learner. Chi controlla host o database può leggere tutti i dati di Postgres; l’isolamento non è una barriera contro l’operatore dell’istanza.
 
 Per sviluppare l’interfaccia fuori da Compose, installare le dipendenze con `pnpm install --frozen-lockfile`, avviare Postgres e impostare `DATABASE_URL`, applicare le migrazioni con `pnpm db:migrate`, quindi avviare `pnpm dev` e `pnpm --filter @mentat/worker start` in due terminali. Fuori da Compose si usano le stesse variabili di configurazione; il server rifiuta una configurazione managed senza SMTP.
+
+## Verifica dei legami e del Reviewer
+
+Su un’istanza personale, l’amministratore può esaminare le proprie prove L3 prima che vengano usate: `mentat target-links list ID-PROGETTO`. Confronta il testo e la soluzione con gli altri obiettivi del nodo e dei suoi prerequisiti. Non confermare una relazione solo perché esiste un arco nella roadmap. Con `mentat target-links confirm ID-PROGETTO JSON` passa i valori `workId`, `targetId`, `targetRevision` ricavati dalla lista, `verified: true` e uno di questi dati:
+
+- `criterionId` e `level`: 2 per un criterio di richiamo, 3 per un criterio di applicazione. Un criterio può verificare un solo obiettivo secondario.
+- `probability` tra 0,9 escluso e 1 incluso, solo se la soluzione richiede quel passaggio ma non lo misura direttamente. In caso di dubbio non confermare.
+
+`mentat reference-cases add-prepared --input-json` accetta anche `domain` (`mathematics`, `science`, `engineering`, `programming`, `languages`, `humanities`, `social_sciences`, `health`, `other`). La disciplina non arriva al Reviewer. Non duplicare lo stesso caso per assegnargli un’altra disciplina. Ripeti la verifica con lo stesso set di esempi etichettati da persone indipendenti, lo stesso modello e lo stesso prompt. La vista tester mostra i voti cambiati e quelli superiori al riferimento, anche per disciplina e categoria. Un campione troppo piccolo non equivale a una verifica riuscita.
 
 ## Comandi e seam di test
 

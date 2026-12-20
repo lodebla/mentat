@@ -1,0 +1,66 @@
+import { test, expect } from './support/audited-test';
+import { studyEvidence } from './support/study-evidence';
+import { openStudy, startProvider } from './support/fixtb-study';
+import { createDatabase } from '../../packages/db/src/index';
+import { admit, teach } from '../fixtures/adaptive';
+
+test('la scelta di studio resta personale e si può finire la domanda anche dopo la risposta del Tutor', async ({ page }, info) => {
+  test.setTimeout(155_000);
+  const shot = studyEvidence(page, info);
+  const gate = Promise.withResolvers<void>();
+  const provider = await startProvider((_kind, body) => body.includes('Quadrato di lato 5')
+    ? { ...teach('Il risultato è venticinque.'), hold: gate.promise } : teach('Moltiplica la misura del lato per se stessa.'));
+  const { pool } = createDatabase(process.env.DATABASE_URL!);
+  try {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    const chat = await openStudy(page, provider, { email: 'adaptive@example.test', topic: 'Area del quadrato' });
+    await expect(chat.getByText('Moltiplica la misura del lato per se stessa.')).toBeVisible();
+    const projectId = (await pool.query(`SELECT p.id FROM projects p JOIN accounts a ON p.account_id=a.id WHERE a.email='adaptive@example.test'`)).rows[0].id;
+    await admit(pool, projectId, 'a1');
+    const editor = chat.getByLabel('Messaggio al Tutor');
+    const open = chat.getByRole('button', { name: 'Metodo di studio' });
+    const dialog = page.getByRole('dialog', { name: 'Metodo di studio' });
+    await editor.fill('Quadrato di lato 5?');
+    await open.click();
+    await dialog.getByLabel('Difficoltà prevista').selectOption({ label: 'Alta' });
+    await dialog.getByLabel('A che punto sei?').selectOption({ label: 'Ho un dubbio' });
+    await dialog.getByRole('button', { name: 'Aggiorna proposta' }).click();
+    await expect(dialog.getByText('Proposta aggiornata.')).toBeVisible();
+    await dialog.getByLabel('Tempo per sessione').selectOption('5');
+    await dialog.getByLabel('Strategia preferita').selectOption({ label: 'Richiamo attivo' });
+    await dialog.getByRole('button', { name: 'Salva preferenze' }).click();
+    await expect(dialog.getByText('Preferenze salvate.')).toBeVisible();
+    await shot('metodo');
+    await page.keyboard.press('Escape');
+    await expect(editor).toHaveValue('Quadrato di lato 5?');
+    await editor.press('Enter');
+    const panel = chat.getByRole('region', { name: 'Allenamento facoltativo' });
+    await panel.getByRole('button', { name: 'Allenati mentre aspetti' }).click();
+    const choice = panel.getByLabel('Nove');
+    await choice.check();
+    await shot('allenamento');
+    gate.resolve();
+    await expect(chat.getByText('Il risultato è venticinque.')).toBeVisible();
+    await expect(panel.getByText('Il Tutor ha risposto. Puoi finire o saltare.')).toBeVisible();
+    await expect(choice).toBeChecked();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(choice).toBeChecked();
+    await shot('arrivo');
+    await panel.getByRole('button', { name: 'Controlla' }).click();
+    await expect(panel.getByText('Corretto.')).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Un’altra domanda' })).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Chiudi allenamento' }).click();
+    await open.click();
+    await expect(dialog.getByLabel('Tempo per sessione')).toHaveValue('5');
+    await dialog.getByLabel('Proponi allenamenti', { exact: false }).uncheck();
+    await dialog.getByRole('button', { name: 'Salva preferenze' }).click();
+    await expect(dialog.getByText('Preferenze salvate.')).toBeVisible();
+    await dialog.getByText('Risultati e sicurezza').click();
+    await expect(dialog.getByText('Indica la sicurezza', { exact: false })).toBeVisible();
+    expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    await shot('preferenze-telefono');
+    await dialog.getByRole('button', { name: 'Chiudi', exact: true }).click();
+    await expect(open).toBeFocused();
+    expect((await pool.query('SELECT 1 FROM exercise_evidences WHERE project_id=$1',[projectId])).rowCount).toBe(0);
+  } finally { gate.resolve(); await pool.end(); await provider.close(); }
+});

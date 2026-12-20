@@ -5,14 +5,14 @@ import { createBootstrapCode, createTestEnvironment } from '../../packages/testi
 import { startProvider, type ProviderAnswer } from '../e2e/support/fixtb-study';
 
 /** A local provider and a real installation. Answer queues and cookies belong to this caller only. */
-export async function studyEnvironment() {
+export async function studyEnvironment(reviewer?: (request: string) => ProviderAnswer) {
   const answers: ProviderAnswer[] = [];
   const requests: string[] = [];
   const provider = await startProvider((kind, body) => {
     if (kind !== 'tutor') return;
     requests.push(body);
     return answers.shift();
-  }, { secondNode: true });
+  }, { secondNode: true, reviewer });
   const environment = await createTestEnvironment({ startWeb: true, startWorker: true }).catch(async (error) => { await provider.close(); throw error; });
   const close = async () => { try { await environment.close(); } finally { await provider.close(); } };
   let cookie = '';
@@ -28,11 +28,14 @@ export async function studyEnvironment() {
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'studio@example.test', password: 'a-good-test-password', birthYear: 1990 });
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${provider.url}\n`);
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
-    for (const role of ['tutor', 'roadmap_generator'] as const) {
+    for (const role of ['tutor', 'roadmap_generator', ...reviewer ? ['reviewer' as const] : []] as const) {
       await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'browser-model', endpointCredentialId: credentials.find((c) => c.kind === 'provider_endpoint')!.credentialId, apiKeyCredentialId: null, parameters: {} });
     }
-    const disclosure = (await client.getProviderDisclosures()).find((d) => d.role === 'tutor')!;
-    await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    for (const disclosure of await client.getProviderDisclosures()) {
+      if (disclosure.role === 'tutor' || (reviewer && disclosure.role === 'reviewer')) {
+        await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+      }
+    }
   } catch (error) { await close(); throw error; }
   async function project(topic: string) {
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: topic, expectedCapabilities: 'Applicare' } });

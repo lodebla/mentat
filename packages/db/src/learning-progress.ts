@@ -146,7 +146,9 @@ export async function readPretestVerifiedTargets(client: Queryable, projectId: s
 /** The contestations of a project as validity events: validity is a projection of these, never a rewrite of the evidence. */
 export async function readEvidenceValidityEvents(client: Queryable, projectId: string): Promise<EvidenceValidityEvent[]> {
   const rows = await client.query<{ event_id: string; evidence_id: string; seq: number; contested_at: Date; reason: string | null }>(
-    'SELECT event_id, evidence_id, seq, contested_at, reason FROM evidence_contestations WHERE project_id = $1 ORDER BY seq', [projectId],
+    `SELECT event_id,evidence_id,seq,contested_at,reason FROM evidence_contestations WHERE project_id=$1
+     UNION ALL SELECT c.id,c.id,ct.seq,ct.contested_at,ct.reason FROM evidence_contestations ct
+      JOIN study_credits c ON c.evidence_id=ct.evidence_id WHERE ct.project_id=$1 AND c.met IS NOT NULL ORDER BY seq`, [projectId],
   );
   return rows.rows.map((row) => ({ eventId: row.event_id, evidenceId: row.evidence_id, sequence: Number(row.seq),
     occurredAt: row.contested_at.toISOString(), type: 'contested' as const, reason: row.reason ?? 'contested_by_learner' }));
@@ -162,7 +164,7 @@ export async function readEvidenceValidity(client: Queryable, projectId: string,
  * recall outcome persisted with it when it was born. An evidence is never read without the pair it was born with.
  */
 export async function readMemoryObservations(client: Queryable, projectId: string): Promise<(Evidence & MemoryObservation & { readonly recallOutcome: RecallOutcome | null })[]> {
-  const rows = await readEvidenceRows(client, projectId);
+  const rows = await readEvidenceRows(client, projectId, false);
   const validity = await readEvidenceValidity(client, projectId, rows.map(({ evidence }) => evidence));
   return rows.map(({ evidence, rating, recallOutcome, answerSequence }) => ({ ...evidence, validity: validity.get(evidence.id) ?? 'active', rating, recallOutcome, answerSequence }));
 }
@@ -175,7 +177,7 @@ export async function readProjectEvidence(client: Queryable, projectId: string):
  * Every evidence of the project in answer order, with the FSRS rating and the recall outcome of the same row. `answerSequence`: the seq of
  * the answer event (the order of the answers, for memory); a record whose answer event is gone falls back to the completion sequence.
  */
-async function readEvidenceRows(client: Queryable, projectId: string): Promise<{ evidence: Evidence; rating: MemoryObservation['rating']; recallOutcome: RecallOutcome | null; review: boolean; answerSequence: number }[]> {
+async function readEvidenceRows(client: Queryable, projectId: string, linked = true): Promise<{ evidence: Evidence; rating: MemoryObservation['rating']; recallOutcome: RecallOutcome | null; review: boolean; answerSequence: number }[]> {
   const rows = await client.query<{
     id: string; exercise_id: string; target_id: string; target_revision: string; snapshot_id: string | null;
     outcome: 'pass' | 'partial' | 'fail'; answered_at: Date; created_at: Date; reviewer_version: string | null;
@@ -190,9 +192,19 @@ async function readEvidenceRows(client: Queryable, projectId: string): Promise<{
      LEFT JOIN assessment_runs r ON r.id = a.assessment_run_id
      LEFT JOIN learning_sessions s ON s.id = a.session_id
      LEFT JOIN work_items w ON w.id = (SELECT work_id FROM exercise_evaluation_runs WHERE id = e.evaluation_run_id)
-     WHERE e.project_id = $1 ORDER BY e.answered_at, e.id`, [projectId],
+     WHERE e.project_id = $1 ORDER BY e.answered_at, answer_sequence, e.id`, [projectId],
   );
-  return rows.rows.map((row) => ({
+  const direct = linked && rows.rowCount ? await client.query<{ id: string; evidence_id: string; target_id: string; target_revision: string; assessed_level: 2 | 3; met: boolean }>(
+    `SELECT c.id,c.evidence_id,c.target_id,l.target_revision,l.assessed_level,c.met
+      FROM study_target_links l JOIN study_credits c ON c.work_id=l.work_id AND c.target_id=l.target_id
+      WHERE l.project_id=$1 AND c.met IS NOT NULL ORDER BY c.evidence_id,c.target_id`, [projectId]) : { rows: [] };
+  const bySource = new Map<string, (typeof direct.rows)[number][]>();
+  for (const criterion of direct.rows) {
+    const group = bySource.get(criterion.evidence_id);
+    if (group) group.push(criterion); else bySource.set(criterion.evidence_id, [criterion]);
+  }
+  return rows.rows.flatMap((row) => {
+    const primary = {
     evidence: {
       id: row.id, administrationId: row.exercise_id, poolItemId: row.item.itemId,
       poolItemVersion: String(row.item.version), targetId: row.target_id, targetRevision: String(row.target_revision),
@@ -205,7 +217,16 @@ async function readEvidenceRows(client: Queryable, projectId: string): Promise<{
       engineVersion: row.engine_version, policyVersion: row.policy_version,
     },
     rating: row.fsrs_rating, recallOutcome: row.recall_outcome, review: row.review, answerSequence: row.answer_sequence,
-  }));
+    } satisfies { evidence: Evidence; rating: MemoryObservation['rating']; recallOutcome: RecallOutcome | null; review: boolean; answerSequence: number };
+    const criteria = bySource.get(row.id);
+    if (!criteria) return [primary];
+    // Linked evidence has its own identity and validity, but never a second recall observation.
+    return [primary, ...criteria.map((criterion) => ({
+      ...primary, rating: null, recallOutcome: null, review: false,
+      evidence: { ...primary.evidence, id: criterion.id, targetId: criterion.target_id, targetRevision: criterion.target_revision,
+        level: criterion.assessed_level, perceivedDifficulty: null, verdict: criterion.met ? 'pass' as const : 'fail' as const },
+    }))];
+  });
 }
 
 export async function persistProjectLearning(client: Queryable, projectId: string, result: LearningResult): Promise<void> {

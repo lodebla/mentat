@@ -59,6 +59,10 @@ export async function projectCandidates(client: Queryable, projectId: string, no
   const targets = roadmap.rows[0]?.proposal.targets ?? [];
   if (targets.length === 0) return [];
   const learning = await calculateProjectLearning(client, projectId, now);
+  const confusions = (await client.query<{ concept_id: string; confused_with: string | null }>(
+    `SELECT DISTINCT ON (concept_id) concept_id,confused_with FROM study_check_ins
+      WHERE project_id=$1 AND updated_at BETWEEN $2::timestamptz-interval '30 days' AND $2 ORDER BY concept_id,updated_at DESC,session_id`, [projectId,now])).rows;
+  const neighbors = new Map(confusions.map((entry) => [entry.concept_id,entry.confused_with]));
   const memories = await client.query<{ target_id: string; target_revision: string; memory: ReconstructedMemoryState }>(
     'SELECT target_id, target_revision, memory FROM target_memory_states WHERE project_id = $1', [projectId],
   );
@@ -86,6 +90,7 @@ export async function projectCandidates(client: Queryable, projectId: string, no
   const ready = await client.query<{ final_item: ExerciseItem }>(
     `SELECT p.final_item FROM exercise_preparations p
      WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL AND p.purpose = 'study'
+       AND NOT EXISTS (SELECT 1 FROM waiting_practices w WHERE w.work_id=p.work_id AND w.status IN ('open','checked'))
        AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)`, [projectId],
   );
   // Exercises never administers the project's last exercise again right away: the plan cannot count on its item.
@@ -119,6 +124,7 @@ export async function projectCandidates(client: Queryable, projectId: string, no
       targetId: target.id,
       targetRevision: target.revision,
       conceptId: target.conceptId,
+      contrastWith: neighbors.get(target.conceptId) ?? null,
       level,
       recallOnly,
       estimatedDurationSeconds: durations.length > 0 ? Math.max(...durations) : null,

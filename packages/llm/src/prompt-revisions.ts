@@ -12,7 +12,7 @@ import { reviewerPromptVersion } from './reviewer-tool';
  *  - tutor: `packages/llm/src/tutor-agent.ts`, `tutor-tools.ts`, `tutor-questions.ts`, `clarification-agent.ts`, `apps/worker/src/performance-proposals.ts`,
  *    the whole of `apps/web/src/lib/tutor-context.ts`, the pure builder of its turn context (blocks, keys, fixed texts, which entries and in
  *    which order, the preparation turn and what `read_pretest` returns) and of the messages that answer a refused action, the whole of
- *    `packages/engine/src/preparation-context.ts` (the block `preparazione` of a turn in preparation, TUTORPREP), and the texts of
+ *    `packages/engine/src/study-coach.ts` (local technique and hint), `packages/engine/src/preparation-context.ts` (the block `preparazione` of a turn in preparation, TUTORPREP), and the texts of
  *    `packages/db/src/model-read-texts.ts` (the fixed texts the database readers and the repository and history tools put into what it
  *    reads) and of `packages/engine/src/context-summary.ts` (the placeholders of archived and deleted attachments, the citation lines of a summary);
  *  - solver: `packages/llm/src/solver-tool.ts` and its use in `apps/worker/src/exercise-preparation.ts`;
@@ -38,7 +38,7 @@ import { reviewerPromptVersion } from './reviewer-tool';
  * under `TUTOR_RULES_REVISION`.
  */
 export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer'>, string>> = {
-  tutor: 'tutor-prompt-v20',
+  tutor: 'tutor-prompt-v21',
   solver: 'solver-prompt-v2',
   exercise_generator: 'exercise-generator-prompt-v12',
   roadmap_generator: 'roadmap-generator-prompt-v6',

@@ -15,7 +15,7 @@ export const artifactAnswer = (message: string, artifact: object): ProviderAnswe
  * `respond` decides each Tutor or generator call, and may read the request the model received (`request`, the body as sent); the roadmap
  * is fixed (node «Alfa», with «Beta» too when `secondNode` is set). Returning `undefined` answers a Tutor call with a short explanation.
  */
-export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadmap'>, request: string) => ProviderAnswer | undefined, options: { secondNode?: boolean } = {}): Promise<StudyProvider> {
+export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadmap'>, request: string) => ProviderAnswer | undefined, options: { secondNode?: boolean; reviewer?(request: string): ProviderAnswer } = {}): Promise<StudyProvider> {
   const performanceId = { current: '' };
   const server: Server = createServer((request, response) => {
     let body = '';
@@ -25,7 +25,7 @@ export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadm
       const payload = JSON.parse(body) as { tools: { function: { name: string } }[] };
       const names = payload.tools.map((tool) => tool.function.name);
       const kind: ProviderKind = names.includes('submit_artifact') ? 'generator' : names.includes('explain') ? 'tutor' : 'roadmap';
-      const answer: ProviderAnswer | undefined = kind === 'roadmap'
+      const answer: ProviderAnswer | undefined = names.includes('submit_verdict') ? options.reviewer?.(body) : kind === 'roadmap'
         ? { name: 'propose_roadmap', args: { version: '1',
           concepts: [{ id: 'a', title: 'Alfa', estimatedMinutes: 30, prerequisiteIds: [] }, ...(options.secondNode ? [{ id: 'b', title: 'Beta', estimatedMinutes: 30, prerequisiteIds: [] }] : [])],
           targets: [...[1, 2, 3].map((n) => ({ id: `a${n}`, conceptId: 'a', revision: '1', statement: `Alfa ${n}`, requiredLevel: 2 })), ...(options.secondNode ? [{ id: 'b1', conceptId: 'b', revision: '1', statement: 'Beta 1', requiredLevel: 2 }] : [])],

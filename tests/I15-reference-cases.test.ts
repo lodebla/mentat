@@ -241,6 +241,10 @@ describe('I15 reference cases: authorization, independence, repeated commands an
     // The same prepared case is admitted once.
     const prepared = await addPrepared('Risposta ripetuta', 'paraphrase');
     expect((await addPrepared('Risposta ripetuta', 'paraphrase')).caseId).toBe(prepared.caseId);
+    const withDomain = (domain: string) => environment.runCli(['reference-cases', 'add-prepared', '--input-json',
+      JSON.stringify({ ...JSON.parse(preparedInput('Risposta ripetuta', 'paraphrase')), domain })]);
+    await expect(withDomain('inserisci testo arbitrario')).rejects.toThrow(/Disciplina sconosciuta/);
+    await expect(withDomain('programming')).rejects.toThrow(/classificazione diversa/);
     // As many criteria as a Reviewer verdict may have: two to four.
     for (const criteria of [[{ id: 'c1', text: 'Uno' }], ['c1', 'c2', 'c3', 'c4', 'c5'].map((id) => ({ id, text: id }))]) {
       await expect(environment.runCli(['reference-cases', 'add-prepared', '--input-json', preparedInput('Troppi o pochi criteri', 'paraphrase', criteria)])).rejects.toThrow(/da 2 a 4 criteri/);

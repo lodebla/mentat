@@ -16,6 +16,7 @@ export async function POST(
       commandId: input.commandId,
       exerciseId: input.exerciseId,
       answer: input.answer,
+      confidence: input.confidence,
       validateAnswer: (item) => validateAnswerForItem(item, input.answer),
       now,
     }), { clock: 'learner' });

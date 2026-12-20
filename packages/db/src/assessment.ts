@@ -206,6 +206,7 @@ interface AdministrationRow {
   evaluation_status: 'awaiting_answer' | 'pending' | 'evaluated' | 'error';
   failure_reason: string | null;
   answer: JsonObject | null;
+  confidence: number | null;
   answered_at: Date | null;
   answer_event_id: string | null;
   difficulty_status: 'pending' | 'recorded' | 'skipped';
@@ -401,7 +402,7 @@ async function eventSeq(client: Queryable, eventId: string): Promise<number> {
  */
 export async function recordExerciseAnswer(
   client: PoolClient,
-  input: { readonly exercise: AdministrationRow; readonly projectId: string; readonly accountId: string; readonly commandId: string; readonly answer: JsonObject; readonly now: Date },
+  input: { readonly exercise: AdministrationRow; readonly projectId: string; readonly accountId: string; readonly commandId: string; readonly answer: JsonObject; readonly now: Date; readonly confidence?: number },
 ): Promise<{ workId: string; runId: string; seq: number }> {
   const { exercise } = input;
   const dontKnow = input.answer.kind === 'dont_know';
@@ -427,10 +428,10 @@ export async function recordExerciseAnswer(
   await client.query(
     `UPDATE exercise_administrations SET answer = $2::jsonb, answered_at = $3, answer_event_id = $4,
        evaluation_status = 'pending', version = version + 1,
-       difficulty_status = $5, difficulty_skip_reason = $6, difficulty_reported_at = $7
+       difficulty_status = $5, difficulty_skip_reason = $6, difficulty_reported_at = $7, confidence = $8
      WHERE id = $1`,
     [exercise.id, JSON.stringify(input.answer), input.now, eventId,
-      dontKnow ? 'skipped' : 'pending', dontKnow ? 'dont_know' : null, dontKnow ? input.now : null],
+      dontKnow ? 'skipped' : 'pending', dontKnow ? 'dont_know' : null, dontKnow ? input.now : null, input.confidence ?? null],
   );
   const view = await buildExerciseView(client, exercise.id);
   if (!view) throw new Error('The exercise view could not be built.');
@@ -460,6 +461,7 @@ export async function submitExerciseAnswer(
     readonly commandId: string;
     readonly exerciseId: string;
     readonly answer: JsonObject;
+    readonly confidence?: number;
     /** Returns a message when the answer does not fit the administered item. */
     readonly validateAnswer: (item: unknown) => string | null;
     readonly now: Date;
@@ -472,16 +474,17 @@ export async function submitExerciseAnswer(
       projectId: input.projectId,
       commandId: input.commandId,
       commandType: 'submit_exercise_answer',
-      payload: { exerciseId: input.exerciseId, answer: input.answer },
+      payload: { exerciseId: input.exerciseId, answer: input.answer, ...(input.confidence !== undefined ? { confidence: input.confidence } : {}) },
       now: input.now,
     },
     async (scope) => {
       const { client } = scope;
       const exercise = await lockAdministration(client, input.exerciseId, input.projectId, input.accountId);
       if (!exercise) return { kind: 'not_found' };
+      if (input.confidence !== undefined && input.answer.kind !== 'answer') return { kind: 'invalid_request', message: 'Indica la sicurezza soltanto con una risposta.' };
 
       if (exercise.answer && exercise.answered_at && exercise.answer_event_id) {
-        if (canonicalJson(exercise.answer) !== canonicalJson(input.answer)) {
+        if (canonicalJson(exercise.answer) !== canonicalJson(input.answer) || (input.confidence !== undefined && exercise.confidence !== input.confidence)) {
           return {
             kind: 'conflict',
             conflictType: 'exercise_answer_already_submitted',
@@ -519,7 +522,7 @@ export async function submitExerciseAnswer(
       const invalid = input.validateAnswer(exercise.item);
       if (invalid) return { kind: 'invalid_answer', message: invalid };
 
-      const { workId, runId, seq } = await recordExerciseAnswer(client, { exercise, projectId: input.projectId, accountId: input.accountId, commandId: input.commandId, answer: input.answer, now: input.now });
+      const { workId, runId, seq } = await recordExerciseAnswer(client, { exercise, projectId: input.projectId, accountId: input.accountId, commandId: input.commandId, answer: input.answer, confidence: input.confidence, now: input.now });
       const dontKnow = input.answer.kind === 'dont_know';
       const receipt = {
         status: 'accepted',

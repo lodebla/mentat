@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {
-  buildMemoryPolicyDefinition, reconstructMemory, sameMemoryPolicyDefinition,
+  buildMemoryPolicyDefinition, sameMemoryPolicyDefinition,
   type MemoryPolicyDefinition, type MemoryPolicyOverride, type MemorySchedulerPolicy,
 } from '@mentat/engine';
 import { appendProjectEvent } from './assessment';
 import { calculateProjectLearning, readMemoryObservations } from './learning-progress';
+import { projectSchedule } from './study-memory';
 import { isProjectArchived } from './object-lifecycle';
 import { accountPlanDay, ensureReviewPlanInTransaction, publishReviewPlanFacts, readCurrentReviewPlan, type ReviewPlanSettings } from './review-plan';
 import { accountNow } from './test-qa';
@@ -184,8 +185,9 @@ export async function migrateProjectMemoryPolicy(pool: Pool, input: { readonly p
        ORDER BY 1, 2`, [input.projectId],
     );
     const observations = await readMemoryObservations(client, input.projectId);
+    const schedule = await projectSchedule(client, input.projectId, observations, active);
     for (const { target_id: targetId, target_revision: targetRevision } of revisions.rows) {
-      const result = await reconstructMemory({ targetId, targetRevision, observations }, active);
+      const result = await schedule.forTarget(targetId, targetRevision);
       // The current state is only written where observations wrote one: a revision without any stays without a row (unknown).
       await client.query(
         'UPDATE target_memory_states SET last_event_seq = $4, memory = $5::jsonb, policy = $6::jsonb WHERE project_id = $1 AND target_id = $2 AND target_revision = $3',

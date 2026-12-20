@@ -13,6 +13,7 @@ import './styles/notebook.css';
 import './styles/web-search.css';
 import './styles/lab-display.css';
 import './styles/code-editor.css';
+import './styles/study-coach.css';
 import { AccountNotices } from './account-notices';
 import { AppShell, type ShellAccount, type ShellProject } from './app-shell';
 import type { ThemeChoice } from './theme-switch';

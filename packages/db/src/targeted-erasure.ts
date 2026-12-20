@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { appendProjectEvent } from './assessment';
-import { normalizeCitation, reconstructMemory, type RoadmapStructure } from '@mentat/engine';
+import { normalizeCitation, type RoadmapStructure } from '@mentat/engine';
+import { projectSchedule } from './study-memory';
 import { calculateProjectLearning, persistProjectLearning, readMemoryObservations } from './learning-progress';
 import { readProjectMemoryPolicy } from './memory-policies';
 import { eraseContentCopies } from './content-telemetry';
@@ -238,9 +239,9 @@ async function rebuildErasedMemory(client: PoolClient, projectId: string, eventI
   if (!roadmap.rows[0]) return;
   const observations = await readMemoryObservations(client, projectId);
   const policy = await readProjectMemoryPolicy(client, projectId);
+  const schedule = await projectSchedule(client, projectId, observations, policy);
   for (const target of roadmap.rows[0].proposal.targets) {
-    const result = await reconstructMemory({ targetId: target.id, targetRevision: target.revision,
-      observations }, policy);
+    const result = await schedule.forTarget(target.id, target.revision);
     await client.query(`INSERT INTO target_memory_states (project_id, target_id, target_revision, last_event_seq, memory, policy)
       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)`, [projectId, target.id, target.revision, seq, JSON.stringify(result.memory), JSON.stringify(result.policy)]);
     await client.query(`INSERT INTO memory_snapshots (id, project_id, event_id, event_seq, target_id, target_revision, memory, policy)
@@ -627,6 +628,10 @@ async function eraseProject(
   await eraseHistoryCopies(client, projectId);
   await client.query('DELETE FROM context_summaries WHERE project_id=$1', [projectId]);
   await client.query('DELETE FROM context_summary_attempts WHERE project_id=$1', [projectId]);
+  await client.query('DELETE FROM study_check_ins WHERE project_id=$1', [projectId]);
+  await client.query('DELETE FROM study_preferences WHERE project_id=$1', [projectId]);
+  await client.query('DELETE FROM waiting_practices WHERE project_id=$1', [projectId]);
+  await client.query('DELETE FROM study_target_links WHERE project_id=$1', [projectId]);
   await client.query('DELETE FROM tutor_entries WHERE project_id=$1', [projectId]);
   await client.query(
     `UPDATE commands
@@ -954,7 +959,8 @@ async function eraseSession(
   const evaluationRunIds = idsForReference(affected, 'evaluationRunId');
   const affectedCommandIds = [...new Set(affected.flatMap((row) => row.caused_by ? [row.caused_by] : []))];
   const erasedEvidence = await client.query<{ id: string }>(
-    'SELECT id FROM exercise_evidences WHERE exercise_id = ANY($1::uuid[])',
+    `SELECT id FROM exercise_evidences WHERE exercise_id = ANY($1::uuid[])
+     UNION SELECT c.id FROM study_credits c JOIN exercise_evidences e ON e.id=c.evidence_id WHERE e.exercise_id=ANY($1::uuid[])`,
     [exerciseIds],
   );
   await redactLearningConcessions(client, projectIds, erasedEvidence.rows.map((row) => row.id));
@@ -1060,6 +1066,9 @@ async function eraseSession(
   await eraseReusedArtifactCopies(client, sessionId, projectIds);
   await client.query('DELETE FROM coding_workspaces WHERE session_id=$1', [sessionId]);
   await client.query("DELETE FROM commands WHERE project_id=ANY($1::uuid[]) AND command_type='save_code_workspace' AND payload->>'sessionId'=$2", [projectIds, sessionId]);
+  await client.query('DELETE FROM study_check_ins WHERE session_id=$1', [sessionId]);
+  await client.query('DELETE FROM waiting_practices WHERE session_id=$1', [sessionId]);
+  await client.query("DELETE FROM commands WHERE project_id=ANY($1::uuid[]) AND command_type IN ('waiting_practice','set_study_coach') AND payload->>'sessionId'=$2", [projectIds, sessionId]);
   await client.query('DELETE FROM tutor_entries WHERE session_id=$1', [sessionId]);
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);

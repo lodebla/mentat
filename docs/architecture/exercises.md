@@ -1,12 +1,22 @@
 ---
 title: Selezione degli esercizi
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-20
 knowledge:
   - intent
   - observed
 ---
 
 # Selezione degli esercizi
+
+## Metodo di studio e allenamento (ADAPTIVE)
+
+Apri **Metodo di studio** dalla chat o dalle impostazioni del progetto. Scegli il tempo, chiedi una strategia o lascia che il Tutor la adatti. Puoi indicare difficoltà prevista, dubbi e un concetto vicino che confondi con quello attuale. «Aggiorna proposta» vale per questo punto della sessione, «Salva preferenze» per il progetto. Una proposta è un’ipotesi: apri «Perché» per vedere su quali risposte si basa. Puoi chiedere aiuti progressivi sulle domande in chat, non sulle prove valutate.
+
+«Allenati mentre aspetti» appare se hai inviato un messaggio e c’è una domanda breve chiusa su contenuti già affrontati. Se il Tutor risponde puoi finire o saltare. La correzione è locale, senza chiamate a modelli. Non crea voti, progressi, memoria o difficoltà percepita. Una domanda di cui hai visto la correzione non viene riproposta come prova valutata. Puoi disattivare l’allenamento anche mentre è aperto.
+
+**Prima di consegnare** puoi stimare la probabilità di aver risposto bene. La stima non arriva al Reviewer e non cambia il voto. «Risultati e sicurezza» confronta stima e risultato medio e distingue le applicazioni al primo incontro da ripetizioni dello stesso testo. Il confronto include anche gli errori, ma non le prove dopo un chiarimento; una correzione contestata esce anche dai criteri secondari.
+
+Il confronto personale è facoltativo e parte dopo 20 risposte misurate. Assegna per argomento richiamo o spiegazione con parole proprie. Usa richiami reali a 12–16 e 25–35 giorni, abbina livello, tipo di prova e risultato iniziale e non mostra differenze con meno di cinque coppie. Una preferenza fissa lo sospende. Se lo disattivi e lo riattivi, inizia una nuova serie. Le associazioni tra strategia suggerita e risultato non dimostrano un effetto causale.
 
 ## Difficoltà produttiva (E03)
 

@@ -1,8 +1,14 @@
 ---
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-20
 ---
 
 # Review (V03)
+
+**Ripassi personali.** In «Metodo di studio» trovi la misura di memoria distinta per formato, nel singolo progetto. FSRS parte dalla configurazione standard. Cambia i pesi solo se il modello personale riduce l’errore sulle risposte successive di almeno il 2% e di almeno 0,005 in valore assoluto. Servono almeno 100 richiami per la stima e 25 per la verifica, almeno 10 obiettivi e sia successi sia errori. Se il vantaggio si perde, torna allo standard. Non basta aver risposto in fretta o aver scelto «Facile».
+
+Il ricordo a 90 giorni conta i richiami tra 80 e 100 giorni. Senza prova non si presume né successo né dimenticanza. Se hai segnalato di confondere due concetti negli ultimi 30 giorni, il piano può alternarli tra i ripassi già scelti; non aggiunge domande e non cambia le priorità del rientro.
+
+Solo una relazione verificata da una persona **prima** dell’esercizio avanzato può produrre credito. Un criterio diretto vale come prova distinta dello stesso esercizio, non come un secondo voto, richiamo o aggiornamento Elo. Un uso indiretto verificato con probabilità superiore al 90% può rinviare la prossima scadenza dopo due richiami riusciti: al massimo un ottavo dell’intervallo, mai più di 48 ore. Non si somma, non cambia la stabilità e non si applica a un ripasso già scaduto. Se il richiamo successivo fallisce, il legame non concede altri rinvii. Una contestazione rimuove l’effetto dell’esercizio sul calendario.
 
 **Piano.**
 Ogni learner ha un piano del giorno, unico per tutti i progetti (`review_plans`, `reviews`; `packages/db/src/review-plan.ts`).

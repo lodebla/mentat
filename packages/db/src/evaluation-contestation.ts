@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { feedsLearning, reconstructMemory, recalculateElo, type EloPrediction, type EloLevel, type ExerciseItem } from '@mentat/engine';
+import { feedsLearning, recalculateElo, type EloPrediction, type EloLevel, type ExerciseItem } from '@mentat/engine';
+import { scheduleAnswer } from './study-memory';
 import { appendProjectEvent, buildExerciseView, completedReceipt, lockAdministration, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { retireContestedItem } from './exercise-retirement';
-import { calculateProjectLearning, persistProjectLearning, readEvidenceValidity, readMemoryObservations, readProjectEvidence } from './learning-progress';
+import { calculateProjectLearning, persistProjectLearning, readEvidenceValidity, readProjectEvidence } from './learning-progress';
 import { readProjectMemoryPolicy } from './memory-policies';
 
 /**
@@ -80,7 +81,7 @@ export async function contestEvaluation(
         AND (a.elo_update IS NOT NULL OR NOT EXISTS (SELECT 1 FROM assessment_runs r WHERE r.id = a.assessment_run_id AND r.kind = 'pretest'))`, [exercise.id])).rowCount) {
       await recalculateEloFor(client, { projectId: input.projectId, targetId: exercise.target_id, targetRevision: exercise.target_revision, level: item.level, evidenceId: evidence.id, eventId, seq, now: input.now });
     }
-    const memory = await reconstructMemory({ targetId: exercise.target_id, targetRevision: exercise.target_revision, observations: await readMemoryObservations(client, input.projectId) },
+    const memory = await scheduleAnswer(client, { projectId: input.projectId, targetId: exercise.target_id, revision: exercise.target_revision, eventId, seq },
       await readProjectMemoryPolicy(client, input.projectId));
     await client.query(
       `INSERT INTO target_memory_states (project_id, target_id, target_revision, last_event_seq, memory, policy) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)

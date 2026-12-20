@@ -5,7 +5,7 @@ import { concludedRunTrial } from './abandoned-trial';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import { accountNow } from './test-qa';
-import { EXERCISE_REQUEST_MESSAGE, notebookQuestion, type CodeCitation, type NotebookPassage, type WebResource, type WebSearchIssue } from '@mentat/contract';
+import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, notebookQuestion, type CodeCitation, type NotebookPassage, type WebResource, type WebSearchIssue } from '@mentat/contract';
 import { DEFAULT_ATTACHMENT_LIMITS, isExplicitSessionChangeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 import { isArchivedNode } from './learning-progress';
@@ -475,7 +475,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     }
     if (replyToEntryId) {
       // Historical replies target an open question; a choice can also answer the current unanswered ask.
-      if (rephrase || explainAgain || text === EXERCISE_REQUEST_MESSAGE || text === undefined || retry) return { kind: 'invalid_request', message: 'Only a message can answer a question.' };
+      if (rephrase || explainAgain || text === EXERCISE_REQUEST_MESSAGE || text === HINT_REQUEST_MESSAGE || text === undefined || retry) return { kind: 'invalid_request', message: 'Only a message can answer a question.' };
       const question = await scope.client.query(
         `SELECT 1 FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id
          WHERE a.id=$1 AND a.session_id=$2 AND (
@@ -491,6 +491,9 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       if (!target.rowCount) return { kind: 'not_found' };
       // ↻ is no path of help during a trial, nor while the Tutor prepares one: it is refused, never held like a message.
       if (await exerciseInFlight(scope.client, projectId, sessionId)) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'The tutor cannot provide help during an exercise.' };
+    }
+    if (text === HINT_REQUEST_MESSAGE && (kind !== 'study' || await exerciseInFlight(scope.client, projectId, sessionId))) {
+      return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'I suggerimenti sono disponibili soltanto sulle domande della chat.' };
     }
     if (passage) {
       const quote = await notebookQuote(scope.client, projectId, passage);
@@ -581,7 +584,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
  */
 async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explicitlyMoving: boolean; passage: NotebookPassage | undefined; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; now: Date }): Promise<string> {
   const entryId = randomUUID();
-  const command = input.explicitlyMoving || input.rephrase !== undefined || input.explainAgain !== undefined || input.text === EXERCISE_REQUEST_MESSAGE || input.passage !== undefined;
+  const command = input.explicitlyMoving || input.rephrase !== undefined || input.explainAgain !== undefined || input.text === EXERCISE_REQUEST_MESSAGE || input.text === HINT_REQUEST_MESSAGE || input.passage !== undefined;
   await client.query(
     `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again, rephrase_of, rephrase_choice, rephrase_at, reply_confirmed, from_notebook)
      VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,

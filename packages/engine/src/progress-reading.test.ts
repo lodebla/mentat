@@ -282,9 +282,9 @@ describe('calculateProgressReading on the roadmap history (FIX2I03)', () => {
     expect(measure(reading, 'learned_targets')).toMatchObject({ value: 0, unmeasured: { count: 2 } });
     expect(measure(reading, 'learned_concepts')).toMatchObject({ value: 0, unmeasured: { count: 1 } });
     expect(measure(reading, 'observed_recall')).toMatchObject({ value: 0, sampleSize: 0 });
-    expect(reading.retention.windows.map(({ sampleSize, excluded }) => ({ sampleSize, excluded }))).toEqual([
-      { sampleSize: 0, excluded: { differentRevision: 0, ineligible: 0, notActive: 0 } }, { sampleSize: 0, excluded: { differentRevision: 0, ineligible: 0, notActive: 0 } },
-    ]);
+    for (const window of reading.retention.windows) {
+      expect(window).toMatchObject({ sampleSize: 0, excluded: { differentRevision: 0, ineligible: 0, notActive: 0 } });
+    }
     // A start after the end of the period is not an attempt of the period.
     const earlier = calculateProgressReading(base({ period: { from: january.from, to: '2026-01-05T00:00:00.000Z' }, ...facts }));
     expect(measure(earlier, 'learned_targets')).toMatchObject({ unmeasured: { count: 3 } });

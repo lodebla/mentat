@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool, PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
-import { EXERCISE_REQUEST_MESSAGE, ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
+import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
+import { teachingGuidance, saveStudyGuidance, type StudySuggestion } from '@mentat/db';
 import { type NotebookHit, administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasNotebook, hasPlannedReview, latestUsableSummary, listSessions, moveChatByTutor, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readProjectSessionFocus, readReviewReport, readTargetExerciseStates, saveNotebookReads, searchHistory, searchNotebook, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, learnerClaimVerified, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationProjectFacts } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
@@ -33,7 +34,7 @@ async function withoutInactiveSources<T>(pool: Pool, projectId: string, value: T
 }
 
 const NOTEBOOK_READ_SOURCE = 'quaderno:i documenti e gli appunti';
-type DeliveredAction = TutorAgentAction & WebRead;
+type DeliveredAction = TutorAgentAction & WebRead & { studySuggestion?: StudySuggestion };
 
 /** `node_id`: the session's node; for a `preparation` session, which has none, {@link PREPARATION_CONCEPT_ID}, the concept its actions name. */
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review' | 'preparation'; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
@@ -91,7 +92,7 @@ async function readTutorQuestions(db: Pool | PoolClient, turn: TutorTurn, taken:
     const latest = questions.find((question) => Number(question.seq) < reply.seq);
     return latest && !sectionStarts.some((seq) => seq > Number(latest.seq) && seq < reply.seq) ? latest : undefined;
   };
-  const reply = taken.filter((message) => message.rephrase_of === null && !message.explain_again && message.text !== EXERCISE_REQUEST_MESSAGE && !message.from_notebook).reverse()
+  const reply = taken.filter((message) => message.rephrase_of === null && !message.explain_again && message.text !== EXERCISE_REQUEST_MESSAGE && message.text !== HINT_REQUEST_MESSAGE && !message.from_notebook).reverse()
     .map((message) => ({ message, question: answeredBy(message) })).find(({ question }) => question !== undefined);
   const answered = reply?.question;
   const open = answered && answered.question_outcome !== 'correct' ? answered : questions[0]?.question_outcome !== 'correct' ? questions[0] : undefined;
@@ -498,6 +499,10 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     };
     // An answer to «Spiegami di nuovo questo» only explains; a review turn neither administers nor closes the review; a turn in preparation only explains.
     const mode = turn.kind === 'preparation' ? 'preparation' : explainAgain ? 'explain_again' : turn.kind === 'review' ? 'review' : 'study';
+    const guidance = mode === 'study' && !rephrase && !turn.exercise_id && taken.at(-1)?.text !== EXERCISE_REQUEST_MESSAGE
+      ? await teachingGuidance(pool, { projectId: turn.project_id, sessionId: turn.session_id, conceptId: turn.node_id,
+          hint: taken.at(-1)?.text === HINT_REQUEST_MESSAGE, now: learnerTime }) : null;
+    const suggestion = guidance ? { studySuggestion: guidance.suggestion } : {};
     let attemptNumber = 0;
     let start = 0;
     let firstTokenMs: number | null = null;
@@ -532,6 +537,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, ...(openNode ? { openNode } : {}), context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
       hasWebRead: web ? () => Boolean(webRead.webResources || webRead.webSearchIssue) : undefined,
       labsEnabled,
+      studyInstruction: guidance?.instruction,
       // A simulated timeout starts a question on the turn's concept, then falls silent: the interrupted reply of a real silence ceiling.
       fetch: (...args: Parameters<typeof fetch>) => (simulated ? simulatedProviderFetch(simulated, { name: 'ask', partialArguments: `{"conceptId":${JSON.stringify(turn.node_id)},"presentation":{"message":"Risposta interrotta (timeout simulato dalla vista tester)` }) : fetch)(...args), onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
@@ -564,7 +570,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
       const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
       const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'artifact' || part.name === 'exercise' || part.name === 'next' || part.name === 'open_node')) : undefined;
-      const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments, ...webRead } : null;
+      const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments, ...webRead, ...suggestion } : null;
       // A stop by Mentat keeps why as a code the technical retention never clears (I12): the silence ceiling or a cancellation.
       const stopReason = message.stopReason !== 'aborted' ? null : cancellation.signal.aborted ? 'cancelled' : 'silence';
       const trace = tutorTraceSteps({
@@ -624,7 +630,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }
     }
     await releaseDisclosure();
-    outcome = await completeTutorTurn(runtime, turnId, turn, { ...action, ...webRead });
+    outcome = await completeTutorTurn(runtime, turnId, turn, { ...action, ...webRead, ...suggestion });
   } catch (error) {
     console.error('Tutor turn failed.');
     if (attemptId) await pool.query("UPDATE provider_attempts SET status='failed', attempt_class='failed', completed_at=$2 WHERE id=$1 AND status='sending'", [attemptId, runtime.clock.now()]);
@@ -767,6 +773,9 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         [entryId, turn.session_id, turn.project_id, turnId, entrySeq, action.args.presentation.message, action.action,
           options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null,
           covered, question, question === null ? null : action.args.conceptId, action.webResources ? JSON.stringify(action.webResources) : null, action.webSearchIssue ?? null]);
+        if (action.studySuggestion && (action.action === 'explain' || action.action === 'ask' || action.action === 'artifact') && action.args.conceptId === turn.node_id) {
+          await saveStudyGuidance(client, { projectId: turn.project_id, sessionId: turn.session_id, entryId, conceptId: turn.node_id, suggestion: action.studySuggestion });
+        }
         const artifactEntry = { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: entrySeq, now };
         await requestStaticArtifacts(client, { ...artifactEntry, requests: action.args.presentation.artifacts ?? [] });
         if (action.action === 'artifact') {

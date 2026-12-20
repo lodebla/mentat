@@ -13,6 +13,8 @@ export interface ReviewPlanCandidate {
   readonly targetId: string;
   readonly targetRevision: string;
   readonly conceptId: string;
+  /** Voluntary distinction to practise, only after eligibility and budget have been decided. */
+  readonly contrastWith?: string | null;
   /** The level the review exercise is administered at: the required level for a reconfirmation, L2 for a due memory. */
   readonly level: 1 | 2 | 3;
   /** A due review at L2 considers only `recall` pool items. */
@@ -221,6 +223,26 @@ export function composeReviewPlan(input: ComposeReviewPlanInput): ComposedReview
       reason: reason(source),
       estimatedDurationSeconds: source.estimatedDurationSeconds!,
     }));
+  // Alternate only within a contiguous series of due recalls in the same project and priority group.
+  // Never move a re-entry sample, a reconfirmation, an unselected candidate, or one from a different project.
+  if (!reentry && !priority?.size) {
+    const pairs = new Map<string, string>();
+    for (const candidate of input.candidates) if (candidate.contrastWith) {
+      pairs.set(`${candidate.projectId}\0${candidate.conceptId}`, candidate.contrastWith);
+      pairs.set(`${candidate.projectId}\0${candidate.contrastWith}`, candidate.conceptId);
+    }
+    for (let i = 1; i < items.length && pairs.size; i++) {
+      const previous = items[i - 1]!;
+      if (previous.reason !== 'due' || previous.conceptId !== items[i]!.conceptId) continue;
+      const other = pairs.get(`${previous.projectId}\0${previous.conceptId}`);
+      if (!other) continue;
+      for (let j = i; j < items.length; j++) {
+        const next = items[j]!;
+        if (next.projectId !== previous.projectId || next.reason !== 'due') break;
+        if (next.conceptId === other) { items.splice(i, 0, items.splice(j, 1)[0]!); break; }
+      }
+    }
+  }
   return {
     rulesVersion: REVIEW_PLAN_RULES_VERSION,
     planDay,
