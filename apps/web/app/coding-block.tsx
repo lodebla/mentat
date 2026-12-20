@@ -52,10 +52,15 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
   const pending = useRef<SaveCodeWorkspaceRequest | undefined>(undefined);
   const { artifactId, sessionId } = block;
 
+  function replaceEditor() {
+    controller.current?.abort();
+    controller.current = new AbortController();
+    setReplacement((n) => n + 1);
+  }
+
   useEffect(() => {
     const dialog = panel.current!;
     dialog.showModal();
-    controller.current = new AbortController();
     return () => { controller.current?.abort(); dialog.close(); };
   }, []);
   useEffect(() => {
@@ -68,7 +73,7 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
       setWorkspace(copy.workspace);
       setDirty(false);
       pending.current = undefined;
-      setReplacement((n) => n + 1);
+      replaceEditor();
     }, () => { if (live) setProblem('Non posso caricare la copia salvata. Riprova o chiudi l’editor.'); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
@@ -81,7 +86,6 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
   }, [dirty]);
 
   function update(next: CodeWorkspace) {
-    pending.current = undefined;
     setWorkspace(next);
     setDirty(true);
     setProblem('');
@@ -89,20 +93,28 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
   async function save(reset = false): Promise<boolean> {
     if (!plan || !workspace || readOnly || loading || saving || copying) return false;
     const { version, ...files } = workspace;
-    if (!pending.current || reset !== (pending.current.draft === null)) {
-      pending.current = { artifactId, sessionId, commandId: newCommandId(), expectedVersion: version, draft: reset ? null : files };
-    }
     setSaving(true);
     setProblem('');
     try {
-      await client.saveCodeWorkspace(projectId, pending.current);
+      // Confirm a possibly committed command before sending newer edits. A real concurrent edit
+      // still loses the version comparison on the second command and stays available locally.
+      const previous = pending.current;
+      if (previous) await client.saveCodeWorkspace(projectId, previous);
+      let savedVersion = previous ? previous.expectedVersion + 1 : version;
+      if (!previous || (reset ? previous.draft !== null : !previous.draft || previous.draft.files !== files.files
+          || previous.draft.entry !== files.entry || previous.draft.stage !== files.stage)) {
+        pending.current = { artifactId, sessionId, commandId: newCommandId(), expectedVersion: savedVersion, draft: reset ? null : files };
+        await client.saveCodeWorkspace(projectId, pending.current);
+        savedVersion++;
+      }
       pending.current = undefined;
       const saved = reset ? { entry: plan.entry, files: plan.files, stage: 0 } : files;
-      setWorkspace({ ...saved, version: version + 1 });
-      if (reset) setReplacement((n) => n + 1);
+      setWorkspace({ ...saved, version: savedVersion });
+      if (reset) replaceEditor();
       setDirty(false);
       return true;
     } catch (error) {
+      if (error instanceof MentatApiError && error.status >= 400 && error.status < 500) pending.current = undefined;
       setProblem(error instanceof MentatApiError && error.status === 409 ? error.message : 'Non posso confermare il salvataggio. Riprova o scarica i file prima di uscire.');
       return false;
     } finally { setSaving(false); }
@@ -134,8 +146,14 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
   }
 
   return <dialog ref={panel} className="code-dialog" aria-labelledby={dialogTitle} onCancel={(event) => { event.preventDefault(); leave(); }}
+    onClose={(event) => {
+      // An uncancelable platform close must not leave the editor mounted and inaccessible.
+      const panel = event.currentTarget;
+      if (panel.isConnected && !panel.open) panel.showModal();
+    }}
     onKeyDown={(event) => {
       event.stopPropagation();
+      if (event.key === 'Escape') { event.preventDefault(); if (!event.repeat) leave(); return; }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); if (dirty && !confirm) void save(); }
     }}>
     <header className="code-toolbar">
@@ -158,9 +176,9 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
         <button type="button" className="danger solid" onClick={confirmed} data-testid="code-accept">{confirm === 'reset' ? 'Ripristina file iniziali' : 'Scarta modifiche'}</button></div>
     </div>}
     {draft !== undefined && <div className="code-preview">
-      <label>Bozza per il Tutor<textarea rows={10} value={draft} maxLength={10000} autoFocus onChange={(event) => setDraft(event.target.value)} /></label>
+      <label>Bozza per il Tutor<textarea rows={10} value={draft} maxLength={10000} autoFocus readOnly={saving} onChange={(event) => setDraft(event.target.value)} /></label>
       <p>Controlla che non contenga dati riservati. Il Tutor riceve il testo solo quando premi Invia nella chat.</p>
-      <div className="actions"><button type="button" className="secondary" onClick={() => setDraft(undefined)}>Torna al codice</button>
+      <div className="actions"><button type="button" className="secondary" disabled={saving} onClick={() => setDraft(undefined)}>Torna al codice</button>
         <button type="button" className="primary" disabled={!draft.trim() || saving || readOnly || loading} onClick={() => void transfer()} data-testid="code-transfer">{dirty ? 'Salva e prepara in chat' : 'Prepara in chat'}</button></div>
     </div>}
     {plan && workspace && <div className="code-area" hidden={draft !== undefined} inert={saving || loading || !!confirm}>

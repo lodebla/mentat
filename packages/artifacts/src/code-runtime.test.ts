@@ -78,6 +78,33 @@ describe('runCode', () => {
     ]);
   });
 
+  it('only counts assertions from the test, not from module initialization or the exported function', async () => {
+    for (const source of ['assert(true); module.exports = () => 0;', 'module.exports = () => assert(true);', 'module.exports = () => 5;']) {
+      const { results } = await run('main.js', [file('main.js', source)], [{ name: 'Senza verifica', source: 'entry();' }]);
+      expect(results[0]).toMatchObject({ passed: false, error: expect.stringMatching(/assert/) });
+    }
+  });
+
+  it('keeps script errors even before the last expression and allows a handled rejection', async () => {
+    const output = await run('main.js', [file('main.js', 'module.exports = async () => { throw Error("niente"); };')], [
+      { name: 'Risultato ignorato', source: 'assert(true); Promise.resolve().then(() => { throw Error("perso"); }); 0;' },
+      { name: 'Funzione asincrona', source: 'if (true) { void entry(); } assert(true);' },
+      { name: 'Gestito', source: 'const p = entry(); p.catch(e => assert(e.message === "niente")); 0;' },
+      { name: 'In sospeso', source: 'new Promise(() => {}); assert(true);' },
+    ]);
+    expect(output.results).toMatchObject([
+      { passed: false, error: expect.stringContaining('perso') }, { passed: false, error: expect.stringContaining('niente') },
+      { passed: true }, { passed: false, error: expect.stringContaining('in attesa') },
+    ]);
+  });
+
+  it('resolves inline ES syntax, without interpreting a template or comment as an export', async () => {
+    const files = [file('main.js', 'console.log("avvio"); import /* qui */ n from "./n.js"; export default () => n;'),
+      file('n.js', 'const uno=1; export/* modulo */default uno;')];
+    expect((await run('main.js', files, [{ name: 'Modulo', source: 'assert(entry() === 1)' }])).results[0]?.passed).toBe(true);
+    expect((await run('main.js', [file('main.js', '/*\nexport default 0;\n*/\nmodule.exports = `\nexport const x\n`; console.log(typeof module);')])).log).toContain('object');
+  });
+
   it('refuses packages, builtins, URLs, absolute paths, non-executable files and paths outside the exercise', async () => {
     const refusal = async (code: string) => (await run('main.js', [file('main.js', code), file('notes.txt', 'testo')])).error;
     expect(await refusal('require("fs")')).toMatch(/^Error: Pacchetto non disponibile: «fs»/);

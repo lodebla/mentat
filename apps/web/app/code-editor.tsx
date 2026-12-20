@@ -340,7 +340,8 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
       const text = useSelection ? active.content.slice(selected.start, selected.end) : active.content;
       const firstLine = useSelection ? active.content.slice(0, selected.start).split('\n').length : 1;
       const lastLine = firstLine + text.split('\n').length - 1;
-      parts.push(`Codice da ${active.path} (righe ${firstLine}–${lastLine}):\n--- inizio codice ---\n${cut(text, MAX_EXCERPT)}\n--- fine codice ---`);
+      const origin = !starter ? 'File aggiunto alla mia copia' : starter.content === active.content ? 'File iniziale non modificato' : 'File modificato rispetto al codice iniziale';
+      parts.push(`${origin}: ${active.path} (righe ${firstLine}–${lastLine})\n--- inizio codice ---\n${cut(text, MAX_EXCERPT)}\n--- fine codice ---`);
     }
     const latest = test ?? run;
     if (draft.output && latest) parts.push(`Ultimo risultato:\n${outputExcerpt(latest.output)}`);

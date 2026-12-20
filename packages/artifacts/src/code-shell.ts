@@ -17,15 +17,20 @@ window.addEventListener('message', (event) => {
     port.postMessage({ type: 'output', value: output });
     port.close();
   };
-  const failed = () => done({ log: '', error: 'Interprete non disponibile. Riprova.', results: [] });
-  const deadline = setTimeout(() => done({ log: '', error: 'Tempo esaurito. Esecuzione interrotta.', results: [] }), 4000);
+  const failed = (error: string) => {
+    const tests: unknown = event.data.value?.tests;
+    const results = Array.isArray(tests) ? tests.slice(0, 6).map((test) => ({ name: typeof test?.name === 'string' ? test.name.slice(0, 200) : '', passed: false, error })) : [];
+    done({ log: '', error, results });
+  };
+  const unavailable = () => failed('Interprete non disponibile. Riprova.');
+  const deadline = setTimeout(() => failed('Tempo esaurito. Esecuzione interrotta.'), 4000);
   try {
     worker = new Worker(url);
     worker.onmessage = ({ data }: MessageEvent<CodeOutput>) => done(data);
-    worker.onerror = failed;
+    worker.onerror = unavailable;
     worker.postMessage(event.data.value);
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'SecurityError') done({ log: '', error: 'Il browser impedisce di avviare l’interprete isolato.', results: [] });
-    else failed();
+    if (error instanceof DOMException && error.name === 'SecurityError') failed('Il browser impedisce di avviare l’interprete isolato.');
+    else unavailable();
   }
 });

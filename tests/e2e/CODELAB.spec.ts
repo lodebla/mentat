@@ -31,7 +31,17 @@ test('la copia resta privata fino all’invio, esegue file e test isolati e si r
     await expect(get('test-Positivo')).toHaveAttribute('data-state', 'failed');
     await expect(get('test-Positivo')).toContainText('3 deve dare 6');
     await shot('prima-prova');
+    await get('ask').click();
+    await get('ask-question').fill('Qual è il file iniziale?');
+    await get('ask-submit').click();
+    await expect(modal.getByLabel('Bozza per il Tutor')).toHaveValue(/File iniziale non modificato/);
+    await modal.getByRole('button', { name: 'Torna al codice' }).click();
     await source.fill(`console.log(typeof document, typeof fetch, typeof process, typeof localStorage); fetch('/private-data')`);
+    await page.keyboard.press('Escape');
+    await expect(modal.getByRole('alertdialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(modal.getByRole('alertdialog')).toHaveCount(0);
+    await expect(source).toHaveValue(/private-data/);
     await get('run').click();
     await expect(get('output')).toContainText('undefined undefined undefined undefined');
     await expect(get('output')).toContainText('fetch');
@@ -58,16 +68,26 @@ test('la copia resta privata fino all’invio, esegue file e test isolati e si r
     await get('advance').click();
     await get('test').click();
     await expect(get('complete')).toBeVisible();
+    const saving = '**/commands/save_code_workspace';
+    await page.route(saving, async (route) => {
+      const saved = await route.fetch();
+      expect(saved.ok()).toBe(true);
+      await route.abort(); // Commit succeeded, but its acknowledgement was lost.
+    }, { times: 1 });
+    await modal.getByTestId('code-save').click();
+    await expect(modal.getByRole('alert')).toContainText('confermare il salvataggio');
+    await source.fill(code + '\n// Verifica successiva');
     await modal.getByTestId('code-save').click();
     await expect(modal.getByTestId('code-status')).toHaveText('Salvato');
     await shot('test-superati');
     await page.reload();
     await open.click();
-    await expect(source).toHaveValue(code);
+    await expect(source).toHaveValue(code + '\n// Verifica successiva');
     await expect(get('progress')).toContainText('Tappa 2');
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(() => modal.evaluate((dialog) => dialog.scrollWidth - dialog.clientWidth)).toBeLessThanOrEqual(1);
     await shot('editor-telefono');
+    await source.fill(code);
     await source.focus();
     await source.press('Control+Home');
     await source.press('Shift+End');
@@ -76,10 +96,21 @@ test('la copia resta privata fino all’invio, esegue file e test isolati e si r
     await get('ask-submit').click();
     const message = modal.getByLabel('Bozza per il Tutor');
     await expect(message).toHaveValue(/require\('\.\/lib\/doppio'\)/);
+    await expect(message).toHaveValue(/File modificato rispetto al codice iniziale/);
     await expect(message).not.toHaveValue(/PRIVAT/);
     await shot('controllo-invio');
     await page.setViewportSize({ width: 1360, height: 900 });
+    const waiting = Promise.withResolvers<void>();
+    await page.route(saving, async (route) => {
+      const response = await route.fetch();
+      await waiting.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
     await modal.getByTestId('code-transfer').click();
+    try {
+      await expect(message).not.toBeEditable();
+      await expect(modal.getByRole('button', { name: 'Torna al codice' })).toBeDisabled();
+    } finally { waiting.resolve(); }
     await expect(field).toHaveValue(/^Nota precedente\.\n\nPerché il segno si conserva\?/);
     await expect(field).toBeFocused();
     expect(calls).toHaveLength(1);

@@ -1,5 +1,6 @@
 import type { QuickJSContext, QuickJSHandle, QuickJSRuntime, QuickJSWASMModule, VmCallResult } from 'quickjs-emscripten-core';
 import { boundedQuickJS } from './bounded-quickjs';
+import { isModule, testBody } from './code-syntax';
 import { codingFilesProblem, type CodeOutput, type CodeRun } from '../../contract/src/coding';
 
 const TOTAL_MS = 2400;
@@ -14,8 +15,6 @@ const TIMEOUT = 'Tempo esaurito: il programma non è terminato in tempo (ciclo i
 const PENDING = 'Lavoro asincrono non concluso: una promessa è rimasta in attesa e non si risolverà mai.';
 const NO_ASSERT = 'Il test non ha chiamato assert: nessuna verifica eseguita.';
 const EXECUTABLE = /\.(?:js|mjs|cjs|json)$/;
-// A `.js` file is an ES module when a line starts with a static import or an export (heuristic: no package.json "type").
-const ESM_SYNTAX = /^[ \t]*(?:import[ \t]*(?:[\w$*{]|["'])|export[ \t]+(?:default\b|const\b|let\b|var\b|function\b|async\b|class\b|\{|\*)|export[ \t]*[{*])/m;
 const MAIN = '<main>';
 const UNRESOLVED = '\u0001';
 
@@ -101,14 +100,30 @@ const PRELUDE = String.raw`(function (write, kind, resolve, compile, read, pass,
   fixed('__mentat_load', load);
   if (tested) {
     fixed('require', requireFrom(''));
-    fixed('assert', function assert(condition, message) {
+    function assert(condition, message) {
       if (condition) { pass(); return; }
       const text = message === undefined ? 'la condizione è falsa' : show(message, 0, []).slice(0, 300);
       fail(text);
       const error = new Error(text);
       error.name = 'AssertionError';
       throw error;
-    });
+    }
+    // This function stays on a handle held by the runner. The module cannot call assert
+    // during initialization, or supply assertions on behalf of a test that calls entry().
+    const all = Promise.all.bind(Promise);
+    const PromiseClass = Promise;
+    describe.test = async function (body) {
+      let discarded = [];
+      body(assert, value => {
+        if (value instanceof PromiseClass) discarded.push(value);
+        return value;
+      });
+      while (discarded.length) {
+        const batch = discarded;
+        discarded = [];
+        await all(batch);
+      }
+    };
   }
   return describe;
 })`;
@@ -127,6 +142,7 @@ const refuse = (message: string): never => { throw new Refusal(message); };
 /** Exercise files by path, with module resolution confined to the virtual root. */
 class Files {
   private readonly files: ReadonlyMap<string, string>;
+  private readonly modules = new Map<string, boolean>();
   constructor(files: CodeRun['files']) { this.files = new Map(files.map((file) => [file.path, file.content])); }
 
   read(path: string): string {
@@ -140,7 +156,9 @@ class Files {
     if (path.endsWith('.json')) return 'json';
     if (path.endsWith('.mjs')) return 'esm';
     if (path.endsWith('.cjs')) return 'cjs';
-    return ESM_SYNTAX.test(content) ? 'esm' : 'cjs';
+    let esm = this.modules.get(path);
+    if (esm === undefined) { esm = isModule(content); this.modules.set(path, esm); }
+    return esm ? 'esm' : 'cjs';
   }
 
   resolve(dir: string, specifier: string): string {
@@ -257,7 +275,13 @@ async function inVm(files: Files, budget: number, tested: boolean, write: (line:
     deadline = performance.now() + budget;
     for (const [index, step] of steps.entries()) {
       outcome.step = index;
-      outcome.failure = settle(step(vm));
+      const evaluated = step(vm);
+      if (index === 0 || evaluated.error) outcome.failure = settle(evaluated);
+      else {
+        const runTest = vm.getProp(describe, 'test');
+        try { outcome.failure = settle(vm.callFunction(runTest, vm.undefined, evaluated.value)); }
+        finally { runTest.dispose(); evaluated.value.dispose(); }
+      }
       if (outcome.failure !== undefined) break;
     }
   } catch (error) {
@@ -324,9 +348,16 @@ export async function runCode(input: CodeRun): Promise<CodeOutput> {
       if (error !== undefined && error !== TIMEOUT) { results.push({ name, passed: false, error }); continue; }
       if (performance.now() >= end) { error = TIMEOUT; results.push({ name, passed: false, error: TIMEOUT }); continue; }
       write(`▶ ${name}`);
+      let body: string;
+      try { body = testBody(test.source); }
+      catch (problem) {
+        if (!(problem instanceof SyntaxError)) throw problem;
+        results.push({ name, passed: false, error: clip(`Errore di sintassi nel test: ${problem.message}`, MAX_ERROR) });
+        continue;
+      }
       const outcome = await inVm(files, share(tests.length - index), true, write, [
         (context) => start(context, true),
-        (context) => context.evalCode(test.source, 'test', { type: 'global' }),
+        (context) => context.evalCode(body, 'test', { type: 'global' }),
       ]);
       let failure = outcome.failure;
       if (outcome.timedOut) { failure = TIMEOUT; error = TIMEOUT; }

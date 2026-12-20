@@ -2,7 +2,7 @@ import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { describe, expect, it } from 'vitest';
 import { NOTEBOOK_TUTOR_TOOL, WEB_SEARCH_TUTOR_TOOL } from './tutor-agent';
 import { CORE_TUTOR_TOOLS, HISTORY_TUTOR_TOOLS, REPOSITORY_TUTOR_TOOLS } from './tutor-tools';
-import { TRACE_FIELDS, tutorTraceSteps } from './tutor-trace';
+import { structuralArguments, TRACE_FIELDS, tutorTraceSteps } from './tutor-trace';
 
 /** The names of the string fields reachable in a JSON schema (through objects, arrays and unions). */
 function stringFields(schema: unknown, key: string | null, into: Set<string>): Set<string> {
@@ -25,6 +25,13 @@ describe('I21: the turn trace is structural', () => {
     const fields = new Set<string>();
     for (const tool of [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, WEB_SEARCH_TUTOR_TOOL]) stringFields(tool.parameters, null, fields);
     expect([...fields].filter((field) => !(field in TRACE_FIELDS))).toEqual([]);
+  });
+
+  it('does not log exercise files, learner hints, test names or JavaScript', () => {
+    const trace = JSON.stringify(structuralArguments({ type: 'coding', objective: 'private-goal', entry: 'private.js',
+      files: [{ path: 'example.js', content: 'private-body' }], stages: [{ task: 'private-task', hint: 'private-hint', tests: [{ name: 'private-title', source: 'private-test' }] }] }));
+    expect(trace).not.toContain('private');
+    expect(trace).toContain('coding');
   });
 
   it('keeps ids, paths and sizes, never the texts of answers, solutions, code or the learner', () => {
