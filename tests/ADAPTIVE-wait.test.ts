@@ -13,6 +13,8 @@ it('separa l’allenamento dalle prove reali, gestisce una risposta arrivata, du
   try {
     const { projectId, sessionId, send } = await project('Allenamento');
     await send('Partiamo dal quadrato.', teach('Calcola l’area contando i quadratini.'));
+    const spare1 = await admit(db, projectId, 'a1', 'reserve');
+    const spare2 = await admit(db, projectId, 'a2', 'reserve');
     await admit(db, projectId, 'a1');
     await admit(db, projectId, 'a2', 'binary');
     const read = (turnId?: string) => client.getWaitingPractice(projectId, { sessionId, turnId });
@@ -76,5 +78,30 @@ it('separa l’allenamento dalle prove reali, gestisce una risposta arrivata, du
     expect(await read()).toEqual({ state: 'idle', available: false });
     expect((await db.query('SELECT status FROM waiting_practices WHERE session_id=$1 ORDER BY ordinal',[sessionId])).rows.map((r) => r.status)).toEqual(['skipped','checked','checked','checked','discarded']);
     second.resolve(); await more;
+    // Even a different item on the same target must not reveal a correction during a grade.
+    const wait = Promise.withResolvers<void>();
+    const enabled = await client.getStudyCoach(projectId);
+    await client.setStudyCoach(projectId, { commandId: newCommandId(), change: { type: 'preferences', expectedVersion: enabled.version,
+      preferences: { ...enabled.preferences, waitingEnabled: true } } });
+    const sample = send('Ancora una prova.', { ...teach('La figura ha lati uguali.'), hold: wait.promise });
+    await expect.poll(() => read()).toMatchObject({ state: 'idle', available: true });
+    const issued = (await client.getProject(projectId)).conversation!.turnId!;
+    await open(issued);
+    const pending = await read(issued);
+    wait.resolve(); await sample;
+    if (pending.state !== 'question') throw new Error('Allenamento non aperto');
+    const target = (await db.query('SELECT target_id FROM exercise_preparations WHERE project_id=$1 AND item_id=$2', [projectId,pending.item.itemId])).rows[0].target_id;
+    const evaluation = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: target });
+    if (evaluation.status !== 'completed') throw new Error('Doveva essere disponibile una prova valutata');
+    const grade = await client.getExercise(projectId, evaluation.refs.exerciseId!);
+    expect(grade.item?.itemId).toBe(target === 'a1' ? spare1 : spare2);
+    expect(await read(issued)).toEqual({ state: 'idle', available: false });
+    await expect(client.waitingPractice(projectId, { action: 'answer', commandId: newCommandId(), sessionId, turnId: issued,
+      practiceId: pending.practiceId, answer: { kind: 'dont_know' } })).rejects.toMatchObject({ status: 409 });
+    await client.waitingPractice(projectId, { action: 'skip', commandId: newCommandId(), sessionId, turnId: issued, practiceId: pending.practiceId });
+    await db.query('DELETE FROM waiting_practices WHERE session_id=$1', [sessionId]);
+    const remains = await db.query('SELECT work_id FROM assessment_pool WHERE project_id=$1 ORDER BY work_id', [projectId]);
+    expect(remains.rows.map((row) => row.work_id)).not.toContain(next.item.itemId);
+    expect(remains.rows.map((row) => row.work_id)).toContain(spare2);
   } finally { release.resolve(); second.resolve(); await db.end(); await close(); }
-}, 95_000);
+}, 120_000);

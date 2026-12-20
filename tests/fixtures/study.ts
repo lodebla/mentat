@@ -47,15 +47,18 @@ export async function studyEnvironment(reviewer?: (request: string) => ProviderA
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'a' });
     const sessionId = activation.refs.sessionId!;
-    async function send(text: string, ...calls: ProviderAnswer[]) {
+    async function begin(text: string, ...calls: ProviderAnswer[]) {
       const current = (await client.getProject(projectId)).focus;
       answers.push(...calls);
-      const sent = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: current.activeSessionId!, expectedActivationVersion: current.activationVersion, text });
+      return client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: current.activeSessionId!, expectedActivationVersion: current.activationVersion, text });
+    }
+    async function send(text: string, ...calls: ProviderAnswer[]) {
+      const sent = await begin(text, ...calls);
       const read = async () => (await client.getProject(projectId)).conversation!.entries.find((entry) => entry.author === 'tutor' && entry.seq > sent.seq);
       await expect.poll(read, { timeout: 30_000 }).toBeDefined();
       return (await read())!;
     }
-    return { projectId, sessionId, send };
+    return { projectId, sessionId, begin, send };
   }
   return { client, environment, requests, project, close };
 }

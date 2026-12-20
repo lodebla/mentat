@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import { HINT_REQUEST_MESSAGE } from '../packages/contract/src/index';
 import { newCommandId } from '../packages/sdk/src/index';
 import { studyEnvironment } from './fixtures/study';
+import { recordStudyOutcome } from './fixtures/adaptive';
 import { explainAnswer } from './e2e/support/fixtb-study';
 
 it('separa le preferenze dei progetti, le rende revocabili e rifiuta una scheda con dati superati', async () => {
@@ -59,4 +60,33 @@ it('propone la tecnica richiesta al vero Tutor e sale di un solo indizio alla vo
     expect(choices.rows.map((row) => row.hint_level)).toEqual([0, 1, 2, 0]);
     expect(choices.rows[0].technique).toBe('analogy');
   } finally { await db.end(); await close(); }
+}, 95_000);
+
+it('non consegna la risposta sperimentale revocata mentre il modello sta rispondendo', async () => {
+  const { project, client, requests, environment, close } = await studyEnvironment();
+  const db = createDatabase(environment.databaseUrl).pool;
+  const gate = Promise.withResolvers<void>();
+  try {
+    const { projectId, sessionId, begin } = await project('Le superfici');
+    const row = (await db.query('SELECT account_id, created_at FROM projects WHERE id=$1', [projectId])).rows[0];
+    for (let n = 20; n > 0; n--) {
+      await recordStudyOutcome(db, projectId, row.account_id, 'a3', new Date(row.created_at.getTime() - n * 86_400_000), 'recall');
+    }
+    const { preferences, version } = await client.getStudyCoach(projectId);
+    await client.setStudyCoach(projectId, { commandId: newCommandId(), change: { type: 'preferences', expectedVersion: version,
+      preferences: { ...preferences, experiment: true } } });
+    expect((await client.getStudyCoach(projectId)).experiment.status).toBe('running');
+    const count = requests.length;
+    await begin('Come si misura un’area?', { ...explainAnswer('RISPOSTA DA NON CONSEGNARE'), hold: gate.promise });
+    await expect.poll(() => requests.length).toBeGreaterThan(count);
+    const turnId = (await client.getProject(projectId)).conversation!.turnId;
+    await client.setStudyCoach(projectId, { commandId: newCommandId(), change: { type: 'preferences', expectedVersion: version+1, preferences } });
+    gate.resolve();
+    await expect.poll(async () => (await db.query('SELECT status FROM tutor_turns WHERE id=$1', [turnId])).rows[0].status,
+      { timeout: 15_000 }).toBe('failed');
+    expect((await db.query(`SELECT raw_output->'studySuggestion'->>'experimentId' AS arm,partial_text FROM provider_attempts
+      WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL`, [turnId])).rows).toMatchObject([{ arm: expect.any(String), partial_text: null }]);
+    expect((await db.query('SELECT 1 FROM study_guidance WHERE session_id=$1 AND experiment_id IS NOT NULL', [sessionId])).rows).toEqual([]);
+    expect(JSON.stringify((await client.getProject(projectId)).conversation)).not.toContain('RISPOSTA DA NON CONSEGNARE');
+  } finally { gate.resolve(); await db.end(); await close(); }
 }, 95_000);

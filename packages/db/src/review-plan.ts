@@ -88,9 +88,8 @@ export async function projectCandidates(client: Queryable, projectId: string, no
   // The ready items: admitted, never retired, ordinary (a pretest probe is served by the pretest only). A review never waits for a
   // preparation, so only these can be planned.
   const ready = await client.query<{ final_item: ExerciseItem }>(
-    `SELECT p.final_item FROM exercise_preparations p
+    `SELECT p.final_item FROM assessment_pool p
      WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL AND p.purpose = 'study'
-       AND NOT EXISTS (SELECT 1 FROM waiting_practices w WHERE w.work_id=p.work_id AND w.status IN ('open','checked'))
        AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)`, [projectId],
   );
   // Exercises never administers the project's last exercise again right away: the plan cannot count on its item.

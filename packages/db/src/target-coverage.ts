@@ -54,9 +54,8 @@ export async function readTargetExerciseStates(client: Queryable, projectId: str
   const { targets, evidence, validityEvents, origins, covered, pretestVerifiedTargetIds } = await readCoverage(client, projectId, now);
   // The study pool only: a pretest probe is never served by a study exercise.
   const pool = await client.query<{ item_id: string; target_id: string; target_revision: string; level: number }>(
-    `SELECT p.item_id, p.target_id, p.target_revision, p.level FROM exercise_preparations p
+    `SELECT p.item_id, p.target_id, p.target_revision, p.level FROM assessment_pool p
      WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL AND p.purpose = 'study'
-       AND NOT EXISTS (SELECT 1 FROM waiting_practices w WHERE w.work_id=p.work_id AND w.status IN ('open','checked'))
        AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)`, [projectId]);
   return targetExerciseStates({ targets, covered, evidence, validityEvents, origins, now,
     pretestVerifiedTargetIds,

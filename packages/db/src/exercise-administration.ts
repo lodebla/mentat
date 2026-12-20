@@ -186,8 +186,7 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     // A retired item stays in the list as retired (its version may be referenced by evidence) and is never a candidate.
     const poolItems = await client.query<{ final_item: ExerciseItem; retired: boolean; probe: boolean }>(
       `SELECT p.final_item, EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id) AS retired, p.purpose = 'pretest_probe' AS probe
-       FROM exercise_preparations p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM waiting_practices w WHERE w.work_id=p.work_id AND w.status IN ('open','checked'))`, [input.projectId],
+       FROM assessment_pool p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL`, [input.projectId],
     );
     const lastExercise = await readLastExercise(client, input.projectId);
     // TAUGHT, one gate for every origin of a study exercise (side panel, the Tutor's action): its target is covered (explained by the

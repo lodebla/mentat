@@ -576,7 +576,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           : provisional.text ? <div key={provisional.turnId} className="tutor-provisional" aria-hidden="true"><strong>Tutor:</strong> <TutorMarkdown text={provisional.text} /></div> : null)}
         {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && latest.options && <div className="tutor-options" aria-label="Opzioni di risposta">{latest.options.map((option, index) => <button key={option} type="button" data-testid={`tutor-option-${latest.entryId}-${index}`} onClick={() => void send(option, latest.entryId)}><span><InlineMarkdown text={option} /></span></button>)}</div>}
         {responding && <p role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta rispondendo…</p>}
-        {!away && sessionId && activeSession?.kind === 'study' && <WaitingPracticePanel key={sessionId} projectId={snapshot.projectId} sessionId={sessionId}
+        {!away && !exerciseBlocking && sessionId && activeSession?.kind === 'study' && <WaitingPracticePanel key={sessionId} projectId={snapshot.projectId} sessionId={sessionId}
           turnId={shown?.turnId ?? undefined} waiting={shown?.status === 'responding'} client={client} />}
         {itemsAfter.length === 0 && exerciseBlock}
         {!away && !exerciseBlocking && shown?.turnId && snapshot.preparationStops?.some((stop) => stop.tutorTurnId === shown.turnId) &&

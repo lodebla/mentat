@@ -116,7 +116,6 @@ function StudyDialog({ projectId, client, close }: Props & { close(): void }) {
     setBusy(true); setProblem(''); setMessage('');
     try {
       await client.setStudyCoach(projectId, { commandId: newCommandId(), change });
-      if (change.type === 'preferences') window.dispatchEvent(new CustomEvent('mentat:study-preferences', { detail: projectId }));
       setData(await client.getStudyCoach(projectId));
       setMessage(change.type === 'preferences' ? 'Preferenze salvate.' : 'Proposta aggiornata.');
     } catch (error) {

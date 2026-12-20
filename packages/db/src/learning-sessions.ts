@@ -98,6 +98,7 @@ export async function suspendLearningSession(client: PoolClient, sessionId: stri
      WHERE id = $1 AND status = 'active'`,
     [sessionId, now],
   );
+  await client.query("UPDATE waiting_practices SET status='discarded',closed_at=$2 WHERE session_id=$1 AND status='open'", [sessionId,now]);
   await client.query(
     'INSERT INTO continuity_summary_requests (session_id, project_id, requested_at) VALUES ($1, $2, $3) ON CONFLICT (session_id) DO NOTHING',
     [sessionId, projectId, now],

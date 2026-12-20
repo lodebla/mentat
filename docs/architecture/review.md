@@ -4,7 +4,7 @@ lastUpdated: 2026-12-20
 
 # Review (V03)
 
-**Ripassi personali.** In «Metodo di studio» trovi la misura di memoria distinta per formato, nel singolo progetto. FSRS parte dalla configurazione standard. Cambia i pesi solo se il modello personale riduce l’errore sulle risposte successive di almeno il 2% e di almeno 0,005 in valore assoluto. Servono almeno 100 richiami per la stima e 25 per la verifica, almeno 10 obiettivi e sia successi sia errori. Se il vantaggio si perde, torna allo standard. Non basta aver risposto in fretta o aver scelto «Facile».
+**Ripassi personali.** In «Metodo di studio» trovi la misura di memoria distinta per formato, nel singolo progetto. FSRS parte dalla configurazione standard. Cambia i pesi solo se il modello personale riduce l’errore sulle risposte successive di almeno il 2% e di almeno 0,005 in valore assoluto. Servono almeno 100 richiami per la stima e 25 per la verifica, almeno 10 obiettivi e sia successi sia errori. Se il vantaggio si perde, torna allo standard. Non basta aver risposto in fretta o aver scelto «Facile». Un obiettivo con più formati di richiamo usa sempre lo standard e non contribuisce alla stima di un singolo formato. Se interrompi il confronto, il Tutor non consegna un turno sperimentale ancora in corso: puoi riprovare senza partecipare.
 
 Il ricordo a 90 giorni conta i richiami tra 80 e 100 giorni. Senza prova non si presume né successo né dimenticanza. Se hai segnalato di confondere due concetti negli ultimi 30 giorni, il piano può alternarli tra i ripassi già scelti; non aggiunge domande e non cambia le priorità del rientro.
 

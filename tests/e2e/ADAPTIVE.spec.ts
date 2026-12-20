@@ -16,6 +16,7 @@ test('la scelta di studio resta personale e si può finire la domanda anche dopo
     const chat = await openStudy(page, provider, { email: 'adaptive@example.test', topic: 'Area del quadrato' });
     await expect(chat.getByText('Moltiplica la misura del lato per se stessa.')).toBeVisible();
     const projectId = (await pool.query(`SELECT p.id FROM projects p JOIN accounts a ON p.account_id=a.id WHERE a.email='adaptive@example.test'`)).rows[0].id;
+    await admit(pool, projectId, 'a1', 'reserve');
     await admit(pool, projectId, 'a1');
     const editor = chat.getByLabel('Messaggio al Tutor');
     const open = chat.getByRole('button', { name: 'Metodo di studio' });

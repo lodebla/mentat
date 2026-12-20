@@ -17,7 +17,7 @@ it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione 
     const { projectId, send } = await project('Geometria');
     await send('Partiamo.', teach('Conta i quadratini.'));
     const accountId = (await db.query('SELECT account_id FROM projects WHERE id=$1', [projectId])).rows[0].account_id;
-    const ctx = { projectId, accountId, now: new Date() };
+    const ctx = { projectId, accountId, now: environment.clock.now() };
     await db.query(`UPDATE project_roadmaps SET proposal=jsonb_set(proposal,'{targets,0,requiredLevel}','3'::jsonb) WHERE project_id=$1 AND status='approved'`, [projectId]);
     const workId = await admit(db, projectId, 'a1', 'open');
     const target = { workId, targetId: 'a2', targetRevision: '1', verified: true as const };
@@ -56,6 +56,13 @@ it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione 
     expect(evidence.map((e) => [e.targetId,e.verdict,e.level])).toEqual([['a1','pass',3], ['a2','pass',2]]);
     expect((await readMemoryObservations(db, projectId)).filter((e) => e.administrationId === exerciseId)).toHaveLength(1);
     await tutorTurnDone(client, projectId, 15_000);
+    expect(JSON.parse(await environment.runCli(['target-links','confirmed',projectId]))).toEqual(expect.arrayContaining([
+      expect.objectContaining({ workId, targetId: 'a3' }), expect.objectContaining({ workId, targetId: 'a2' }),
+    ]));
+    expect(JSON.parse(await environment.runCli(['target-links','revoke',projectId,workId,'a3']))).toEqual({ revoked: true, workId, targetId: 'a3' });
+    expect((await client.getStudyCoach(projectId)).links.map((link) => link.targetId)).toEqual(['a2']);
+    expect(await select()).toEqual(evidence);
+    await expect(reviewTargetLinks(db, { ...ctx, revoke: { workId,targetId: 'a3' } })).rejects.toThrow(/non trovata/);
     await client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId, reason: 'Ricontrollare il criterio' });
     const validity = await readEvidenceValidity(db, projectId, await select());
     expect(evidence.map((e) => validity.get(e.id))).toEqual(['contested','contested']);

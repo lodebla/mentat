@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { ExerciseItem, RoadmapStructure } from '@mentat/engine';
 import { isProjectArchived } from './object-lifecycle';
+import { appendProjectEvent } from './assessment';
+import { withdrawAccountDataExports } from './data-exports';
+import { restoreScheduleAfterRevocation } from './study-memory';
 
 type Check = { workId: string; targetId: string; targetRevision: string; verified: true } & (
   | { criterionId: string; level: 2 | 3 } | { probability: number }
@@ -14,9 +17,15 @@ function scopeOf(roadmap: RoadmapStructure, root: string): Set<string> {
   return scope;
 }
 
+async function linkChanged(client: PoolClient, projectId: string, now: Date) {
+  const versions = await client.query<{ version: number }>(`SELECT COALESCE(max(seq),0)::int + 1 AS version FROM project_events
+    WHERE project_id=$1 AND event_type='study_coach_changed'`, [projectId]);
+  return appendProjectEvent(client, { projectId, type: 'study_coach_changed', now, refs: { projectId }, data: { version: versions.rows[0]!.version } });
+}
+
 /** An administrator reviewing their own content sees the rubric before confirmation, never a learner's response.
  * Nothing is inferred from prerequisites: they restrict which relationships a person may certify. */
-export async function reviewTargetLinks(pool: Pool, input: { accountId: string; projectId: string; check?: Check; now: Date }) {
+export async function reviewTargetLinks(pool: Pool, input: { accountId: string; projectId: string; check?: Check; confirmed?: boolean; revoke?: { workId: string; targetId: string }; now: Date }) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -24,6 +33,25 @@ export async function reviewTargetLinks(pool: Pool, input: { accountId: string; 
     const roadmap = (await client.query<{ proposal: RoadmapStructure }>(`SELECT r.proposal FROM projects p JOIN project_roadmaps r ON r.project_id=p.id
       WHERE p.id=$1 AND p.account_id=$2 AND r.status='approved' FOR UPDATE OF p`, [projectId,input.accountId])).rows[0]?.proposal;
     if (!roadmap || await isProjectArchived(client, projectId)) throw new Error('Progetto personale non disponibile.');
+    if (input.confirmed) {
+      const links = await client.query(`SELECT work_id AS "workId",target_id AS "targetId",target_revision AS "targetRevision",
+        criterion_id AS "criterionId",assessed_level AS level,probability FROM study_target_links WHERE project_id=$1 ORDER BY work_id,target_id`, [projectId]);
+      await client.query('COMMIT');
+      return links.rows;
+    }
+    if (input.revoke) {
+      const { workId, targetId } = input.revoke;
+      const removed = await client.query<{ target_revision: string; criterion_id: string | null }>(`DELETE FROM study_target_links
+        WHERE project_id=$1 AND work_id=$2 AND target_id=$3 RETURNING target_revision,criterion_id`, [projectId,workId,targetId]);
+      const link = removed.rows[0];
+      if (!link) throw new Error('Relazione non trovata in questo progetto.');
+      const event = await linkChanged(client, projectId, input.now);
+      // Direct support is derived from the remaining credits on every read. A deferral is also materialized.
+      if (link.criterion_id === null) await restoreScheduleAfterRevocation(client, projectId, targetId, link.target_revision, event);
+      await withdrawAccountDataExports(client, input.accountId, input.now);
+      await client.query('COMMIT');
+      return { revoked: true, workId, targetId };
+    }
     const prepared = await client.query<{ work_id: string; final_item: ExerciseItem }>(`SELECT p.work_id,p.final_item FROM exercise_preparations p
       WHERE p.project_id=$1 AND p.purpose='study' AND p.status='admitted' AND p.level=3 AND p.final_item IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id=p.project_id AND r.item_id=p.item_id)
@@ -52,11 +80,12 @@ export async function reviewTargetLinks(pool: Pool, input: { accountId: string; 
       } else if (typeof check.probability !== 'number' || !(check.probability > 0.9 && check.probability <= 1) || 'level' in check) {
         throw new Error('Serve una necessità verificata con probabilità superiore al 90%.');
       }
-      await client.query(`INSERT INTO study_target_links (work_id,project_id,target_id,target_revision,criterion_id,assessed_level,probability,confirmed_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (work_id,target_id) DO UPDATE SET criterion_id=EXCLUDED.criterion_id,
-        assessed_level=EXCLUDED.assessed_level,probability=EXCLUDED.probability,target_revision=EXCLUDED.target_revision,confirmed_at=EXCLUDED.confirmed_at`,
+      const { seq } = await linkChanged(client, projectId, input.now);
+      await client.query(`INSERT INTO study_target_links (work_id,project_id,target_id,target_revision,criterion_id,assessed_level,probability,confirmed_at,confirmed_seq)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (work_id,target_id) DO UPDATE SET criterion_id=EXCLUDED.criterion_id,
+        assessed_level=EXCLUDED.assessed_level,probability=EXCLUDED.probability,target_revision=EXCLUDED.target_revision,confirmed_at=EXCLUDED.confirmed_at,confirmed_seq=EXCLUDED.confirmed_seq`,
       [check.workId,projectId,check.targetId,check.targetRevision,'criterionId' in check ? check.criterionId : null,'level' in check ? check.level : null,
-        'probability' in check ? check.probability : null,input.now]);
+        'probability' in check ? check.probability : null,input.now,seq]);
     }
     await client.query('COMMIT');
     return check ? { confirmed: true, workId: check.workId, targetId: check.targetId } : review;
@@ -72,6 +101,8 @@ export async function bindStudyCredits(db: PoolClient, input: { projectId: strin
      JOIN exercise_administrations a ON a.id=e.exercise_id JOIN exercise_preparations p ON p.project_id=e.project_id AND p.item_id=a.item->>'itemId'
        AND p.target_id=e.target_id AND p.target_revision=e.target_revision AND p.final_item->>'version'=a.item->>'version'
      JOIN study_target_links l ON l.work_id=p.work_id AND l.project_id=e.project_id
+       AND EXISTS (SELECT 1 FROM project_events shown WHERE shown.project_id=e.project_id AND shown.event_type='exercise_administered'
+         AND shown.refs->>'exerciseId'=a.id::text AND shown.seq>l.confirmed_seq)
      JOIN project_roadmaps r ON r.project_id=e.project_id AND r.status='approved'
      LEFT JOIN LATERAL jsonb_array_elements(e.criteria) c(value) ON c.value->>'id'=l.criterion_id
      WHERE e.project_id=$1 AND e.id=$2 AND a.assessment_run_id IS NULL AND NOT a.test_out AND NOT e.after_clarification

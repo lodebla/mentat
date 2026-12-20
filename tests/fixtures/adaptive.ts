@@ -6,12 +6,13 @@ export const teach = (message: string): ProviderAnswer => ({ name: 'explain', ar
   conceptId: 'a', intent: 'Collegare lati e area', targetIds: ['a1', 'a2'], presentation: { message },
 } });
 
-export async function admit(db: DatabaseConnection['pool'], projectId: string, targetId: string, kind: 'choice' | 'open' | 'recall' | 'matching' | 'completion' | 'binary' = 'choice') {
+export async function admit(db: DatabaseConnection['pool'], projectId: string, targetId: string, kind: 'reserve' | 'choice' | 'open' | 'recall' | 'matching' | 'completion' | 'binary' = 'choice') {
   const workId = randomUUID();
   const level = kind === 'open' ? 3 : kind === 'recall' ? 2 : 1;
   const common = { itemId: workId, knowledgeTarget: targetId, targetRevision: '1', level, difficultyBand: 'intermediate', estimatedDurationSeconds: 30,
     version: 1, status: 'validated', memoryMeasurement: kind === 'recall' ? 'recall' : 'none' };
   const formats = {
+    reserve: { type: 'true_false', prompt: 'Un triangolo ha tre lati?', options: [{ id: 'yes', text: 'Vero', correct: true }, { id: 'no', text: 'Falso', correct: false }] },
     choice: { type: 'multiple_choice', prompt: 'Qual è l’area di un quadrato di lato 3?',
       options: [{ id: 'one', text: 'Nove', correct: true }, { id: 'two', text: 'Sei', correct: false }, { id: 'three', text: 'Dodici', correct: false }] },
     binary: { type: 'true_false', prompt: 'Un rombo ha quattro lati uguali?', options: [{ id: 'yes', text: 'Vero', correct: true }, { id: 'no', text: 'Falso', correct: false }] },
@@ -30,4 +31,33 @@ export async function admit(db: DatabaseConnection['pool'], projectId: string, t
   await db.query(`INSERT INTO exercise_preparations (work_id,project_id,target_id,target_revision,target_statement,level,roadmap_version,status,item_id,final_item,completed_at)
     VALUES ($1,$2,$3,'1','Area',$4,1,'admitted',$5,$6::jsonb,now())`, [workId,projectId,targetId,level,item.itemId,JSON.stringify(item)]);
   return workId;
+}
+
+export async function recordStudyOutcome(db: DatabaseConnection['pool'], projectId: string, accountId: string,
+  source: string, when: Date, kind: 'open' | 'recall', pass = true) {
+  const workId = await admit(db, projectId, source, kind);
+  const id = randomUUID();
+  const run = randomUUID();
+  const evaluation = randomUUID();
+  const answer = { kind: 'answer', response: kind === 'open' ? { type: 'open_short', text: 'Nove pezzi' }
+    : { type: 'completion', answers: [{ spaceId: 'formula', value: pass ? 'lato per lato' : 'lato più lato' }] } };
+  await db.query(`INSERT INTO exercise_administrations (id,account_id,project_id,item,target_id,target_revision,shown_at,target_statement,
+    evaluation_status,answer,answered_at,answer_event_id,difficulty_status,perceived_difficulty,difficulty_reported_at)
+    SELECT $1,$2,project_id,final_item,target_id,target_revision,$3,'Area','evaluated',$4,$3,$5,'recorded','easy',$3 FROM exercise_preparations WHERE work_id=$6`,
+  [id,accountId,when,answer,randomUUID(),workId]);
+  await db.query(`INSERT INTO work_items (id,account_id,command_id,project_id,work_type,status,accepted_seq,accepted_at,completed_at)
+    VALUES ($1,$2,$1,$3,'evaluate_exercise','completed',1,$4,$4)`, [evaluation,accountId,projectId,when]);
+  await db.query(`INSERT INTO exercise_evaluation_runs (id,exercise_id,work_id,cycle_number,status,created_at,closed_at)
+    VALUES ($1,$2,$3,1,'evaluated',$4,$4)`, [run,id,evaluation,when]);
+  const evidenceId = randomUUID();
+  await db.query(`INSERT INTO exercise_evidences (id,exercise_id,evaluation_run_id,account_id,project_id,target_id,target_revision,outcome,
+    criteria,detail,answered_at,engine_version,policy_version,created_at,recall_outcome,fsrs_rating,recall_rule_version,scheduler_policy_version)
+    SELECT $1,$2,$3,$4,p.id,$5,'1',$6,'[]','{}',$7,'seeded','seeded',$7,$8,$9,m.recall_rule_version,m.version
+    FROM projects p JOIN memory_policies m ON m.version=p.memory_policy_version WHERE p.id=$10`,
+  [evidenceId,id,run,accountId,source,pass ? 'pass' : 'fail',when,kind === 'open' ? 'not_measured' : pass ? 'success' : 'failure',
+    kind === 'open' ? null : pass ? 3 : 1,projectId]);
+  if (kind === 'open') {
+    await db.query(`INSERT INTO study_target_links (work_id,project_id,target_id,target_revision,probability,confirmed_at) VALUES ($1,$2,'a1','1',0.98,$3)`, [workId,projectId,new Date(when.getTime()-1)]);
+    await db.query(`INSERT INTO study_credits (id,evidence_id,work_id,target_id) VALUES ($1,$2,$3,'a1')`, [randomUUID(),evidenceId,workId]);
+  }
 }

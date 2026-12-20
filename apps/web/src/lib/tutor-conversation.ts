@@ -515,6 +515,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     let partialSave = Promise.resolve();
     let partialSaveError: unknown;
     const savePartialText = () => {
+      if (guidance?.suggestion.experimentId) return; // Hold the entire reply until consent is checked under the project lock.
       partialSave = partialSave.then(async () => {
         const text = partialText;
         if (!attemptId || !text || text === persistedText) return;
@@ -719,6 +720,16 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       await client.query('SELECT 1 FROM accounts WHERE id=$1 FOR SHARE', [turn.account_id]);
       const closing = await client.query('SELECT 1 FROM account_deletion_requests WHERE account_id=$1', [turn.account_id]);
       if (closing.rowCount) { await client.query('COMMIT'); return 'held'; }
+      if (action.studySuggestion?.experimentId) {
+        const consent = await client.query(`SELECT 1 FROM study_preferences
+          WHERE project_id=$1 AND experiment_id=$2 AND version=$3 AND technique IS NULL`,
+        [turn.project_id,action.studySuggestion.experimentId,action.studySuggestion.version]);
+        if (!consent.rowCount) {
+          await markTutorTurnFailed(client, runtime, turnId, turn, null);
+          await client.query('COMMIT');
+          return 'superseded';
+        }
+      }
       const stillActive = await client.query("SELECT 1 FROM learning_sessions WHERE id=$1 AND status='active'", [turn.session_id]);
       if (focus.rows[0]?.activation_version !== turn.activation_version || !stillActive.rowCount) {
         await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);

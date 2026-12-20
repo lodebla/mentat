@@ -45,7 +45,7 @@ export async function projectSchedule(db: Queryable, projectId: string, observat
     const group = groups.get(id);
     if (group) group.push(observation); else groups.set(id, [observation]);
   }
-  const modes = new Map<string, string>();
+  const modes = new Map<string, string | null>();
   const fits = new Map<string, PersonalMemoryFit>();
   // Avoid scheduling backtests on every keystroke or for a project that cannot meet the holdout minimum.
   if (report || observations.length >= 125) {
@@ -56,10 +56,14 @@ export async function projectSchedule(db: Queryable, projectId: string, observat
     for (const row of observations) {
       const mode = kind.get(row.id);
       if (!mode || uncountedMemoryObservation(row)) continue;
+      const id = key(row.targetId, row.targetRevision);
+      const prior = modes.get(id);
+      modes.set(id, prior === undefined || prior === mode ? mode : null);
       samples.push({ ...row, mode });
-      modes.set(key(row.targetId, row.targetRevision), mode);
     }
-    for (const mode of new Set(samples.map((sample) => sample.mode))) fits.set(mode, await fitPersonalMemory(samples, mode, baseline));
+    // A card has just one due date. Mixing exercise formats invalidates both the candidate's fit and its use for that card.
+    const homogeneous = samples.filter((row) => modes.get(key(row.targetId, row.targetRevision)) === row.mode);
+    for (const mode of new Set(samples.map((sample) => sample.mode))) fits.set(mode, await fitPersonalMemory(homogeneous, mode, baseline));
   }
   const links = (await db.query<Link>(`SELECT c.id,c.evidence_id,e.exercise_id,c.target_id,l.target_revision,e.target_id AS source_target,
       l.criterion_id AS criterion,c.met,e.answered_at,EXISTS(SELECT 1 FROM evidence_contestations ct WHERE ct.evidence_id=e.id) AS contested
@@ -91,6 +95,28 @@ export async function projectSchedule(db: Queryable, projectId: string, observat
   return { fits, links, indirect, policyFor, hours, forTarget };
 }
 
+/** Never recalculate Elo or the actual rating of a recall when a human retracts a prerequisite. */
+export async function restoreScheduleAfterRevocation(db: PoolClient, projectId: string, targetId: string, revision: string,
+  event: { seq: number; eventId: string }) {
+  const delayed = await db.query(`SELECT 1 FROM target_memory_states WHERE project_id=$1 AND target_id=$2
+    AND target_revision=$3 AND memory ? 'deferralEvidenceId'`, [projectId,targetId,revision]);
+  if (!delayed.rowCount) return;
+  const schedule = await projectSchedule(db, projectId, await readMemoryObservations(db, projectId), await readProjectMemoryPolicy(db, projectId));
+  const result = await schedule.forTarget(targetId, revision);
+  await updateCard(db, projectId, targetId, revision, event, result);
+}
+
+async function updateCard(db: PoolClient, projectId: string, targetId: string, revision: string,
+  { seq, eventId }: { seq: number; eventId: string }, result: Awaited<ReturnType<typeof reconstructMemory>>) {
+  await db.query(`WITH updated AS (
+    UPDATE target_memory_states SET last_event_seq=$4,memory=$5::jsonb,policy=$6::jsonb
+      WHERE project_id=$1 AND target_id=$2 AND target_revision=$3
+      RETURNING project_id,target_id,target_revision,last_event_seq,memory,policy
+    ) INSERT INTO memory_snapshots (project_id,target_id,target_revision,event_seq,memory,policy,id,event_id)
+    SELECT project_id,target_id,target_revision,last_event_seq,memory,policy,$7,$8 FROM updated`,
+  [projectId,targetId,revision,seq,JSON.stringify(result.memory),JSON.stringify(result.policy),randomUUID(),eventId]);
+}
+
 /** Refit dependent cards in the same commit, recording only real changes. The primary exercise alone owns the answer snapshot. */
 export async function scheduleAnswer(db: PoolClient, input: { projectId: string; targetId: string; revision: string; eventId: string; seq: number }, policy: MemorySchedulerPolicy) {
   const { projectId, targetId, revision, eventId, seq } = input;
@@ -107,13 +133,7 @@ export async function scheduleAnswer(db: PoolClient, input: { projectId: string;
     const result = await schedule.forTarget(old.target_id, old.target_revision);
     const source = 'deferralEvidenceId' in result.memory ? result.memory.deferralEvidenceId : null;
     if (result.memory.schedulerPolicyVersion === old.version && result.memory.dueAt === old.due && source === old.source) continue;
-    await db.query(`WITH updated AS (
-      UPDATE target_memory_states SET last_event_seq=$4,memory=$5::jsonb,policy=$6::jsonb
-        WHERE project_id=$1 AND target_id=$2 AND target_revision=$3
-        RETURNING project_id,target_id,target_revision,last_event_seq,memory,policy
-      ) INSERT INTO memory_snapshots (project_id,target_id,target_revision,event_seq,memory,policy,id,event_id)
-      SELECT project_id,target_id,target_revision,last_event_seq,memory,policy,$7,$8 FROM updated`,
-    [projectId,old.target_id,old.target_revision,seq,JSON.stringify(result.memory),JSON.stringify(result.policy),randomUUID(),eventId]);
+    await updateCard(db, projectId, old.target_id, old.target_revision, { seq, eventId }, result);
   }
   return schedule.forTarget(targetId, revision);
 }

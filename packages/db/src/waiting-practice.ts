@@ -100,14 +100,16 @@ async function selectQuestion(client: Queryable, projectId: string, sessionId: s
   const studied = new Map(targets.map((target, index) => [target.id, { target, index }] as const)
     .filter(([, { target }]) => covered.has(target.id)));
   if (studied.size === 0) return null;
-  const pool = await client.query<{ work_id: string; item_id: string; target_id: string; target_revision: string; final_item: ExerciseItem }>(
-    `SELECT p.work_id, p.item_id, p.target_id, p.target_revision, p.final_item FROM exercise_preparations p
+  const pool = await client.query<{ work_id: string; item_id: string; target_id: string; target_revision: string; practice_only: boolean; final_item: ExerciseItem }>(
+    `SELECT p.work_id, p.item_id, p.target_id, p.target_revision, p.final_item, x.work_id IS NOT NULL AS practice_only
+     FROM exercise_preparations p LEFT JOIN practice_only_items x ON x.work_id=p.work_id
      WHERE p.project_id = $1 AND p.status = 'admitted' AND p.purpose = 'study' AND p.level = 1 AND p.final_item IS NOT NULL AND p.item_id IS NOT NULL
        AND p.target_id = ANY($2::text[])
        AND p.final_item->>'status' = 'validated' AND p.final_item->>'memoryMeasurement' = 'none' AND p.final_item->>'type' = ANY($3::text[])
        AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)
        AND NOT EXISTS (SELECT 1 FROM target_reviews tr WHERE tr.project_id = p.project_id AND tr.target_id = p.target_id AND tr.target_revision = p.target_revision AND tr.level = p.level)
-       AND NOT EXISTS (SELECT 1 FROM exercise_administrations a WHERE a.project_id = p.project_id AND a.item->>'itemId' = p.item_id AND ${OPEN_TRIAL('a')})`,
+       AND NOT EXISTS (SELECT 1 FROM exercise_administrations a WHERE a.project_id = p.project_id AND a.item->>'itemId' = p.item_id AND ${OPEN_TRIAL('a')})
+     ORDER BY p.completed_at,p.work_id`,
     [projectId, [...studied.keys()], SUPPORTED_TYPES]);
   const lastExercise = await readLastExercise(client, projectId);
   const shown = await client.query<{ item_id: string; last: number; latest: boolean }>(
@@ -118,12 +120,18 @@ async function selectQuestion(client: Queryable, projectId: string, sessionId: s
   const memory = await client.query<{ target_id: string; target_revision: string; status: string | null; due_at: string | null }>(
     `SELECT target_id, target_revision, memory->>'status' AS status, memory->>'dueAt' AS due_at FROM target_memory_states WHERE project_id = $1`, [projectId]);
   const dueAt = new Map(memory.rows.filter((row) => row.status === 'scheduled' && row.due_at).map((row) => [`${row.target_id}\u0000${row.target_revision}`, Date.parse(row.due_at!)]));
+  // Keep the first assessable L1 for each target: the optional activity cannot empty a target's pool.
+  const reserved = new Set<string>();
   const candidates = pool.rows
     .filter((row) => {
       const entry = studied.get(row.target_id);
-      return entry && String(entry.target.revision) === row.target_revision && row.final_item.level === 1
-        && (row.final_item.type !== 'completion' || row.final_item.spaces.every((space) => space.options && space.options.length > 0))
-        && row.item_id !== previous && row.item_id !== lastExercise?.itemId;
+      if (!entry || String(entry.target.revision) !== row.target_revision || row.final_item.level !== 1 || row.item_id === lastExercise?.itemId) return false;
+      if (!row.practice_only && !reserved.has(row.target_id)) {
+        reserved.add(row.target_id);
+        return false;
+      }
+      return (row.final_item.type !== 'completion' || row.final_item.spaces.every((space) => space.options && space.options.length > 0))
+        && row.item_id !== previous;
     })
     .map((row) => ({ row, shown: lastShown.get(row.item_id) ?? 0, due: dueAt.get(`${row.target_id}\u0000${row.target_revision}`) ?? Number.POSITIVE_INFINITY, order: studied.get(row.target_id)!.index }));
   candidates.sort((a, b) => a.due - b.due || a.shown - b.shown || a.order - b.order
@@ -185,7 +193,7 @@ function feedback(item: ExerciseItem, outcome: Outcome, revealSolution: boolean)
 export async function readWaitingPractice(pool: Pool, input: { accountId: string; projectId: string; sessionId: string; turnId?: string }): Promise<WaitingPractice | undefined> {
   const context = await readSessionContext(pool, input);
   if (!context) return undefined;
-  if (!context.enabled || context.status !== 'active' || context.kind !== 'study' || await isProjectArchived(pool, input.projectId)) return { state: 'idle', available: false };
+  if (context.blocked || !context.enabled || context.status !== 'active' || context.kind !== 'study' || await isProjectArchived(pool, input.projectId)) return { state: 'idle', available: false };
   const current = await readCurrent(pool, input.projectId, input.sessionId);
   if (current?.status === 'open' && current.usable) return { state: 'question', practiceId: current.id, turnId: current.turnId, item: shownItem(current.item, current.id) };
   const available = await canOpen(pool, input.projectId, input.sessionId, context, input.turnId, await accountNow(pool, input.accountId, instanceClock().now()));
@@ -261,6 +269,7 @@ export async function changeWaitingPractice(pool: Pool, input: WaitingPracticeRe
       await client.query("UPDATE waiting_practices SET status = 'skipped', closed_at = $2 WHERE id = $1", [current.id, now]);
       return changed(scope, current.id, sessionId);
     }
+    if (context.blocked) return conflict('graded_trial_open', sessionId, 'Puoi finire l’allenamento dopo la prova valutata.');
     let outcome: Outcome = 'fail';
     if (input.answer.kind === 'answer') {
       const scored = scoreClosedAnswer(current.item, input.answer.response);
@@ -268,6 +277,8 @@ export async function changeWaitingPractice(pool: Pool, input: WaitingPracticeRe
       if (scored.status !== 'scored') return conflict('waiting_practice_unavailable', current.id, 'Questa domanda non è più disponibile.');
       outcome = scored.outcome;
     }
+    await client.query(`INSERT INTO practice_only_items(work_id) SELECT work_id FROM waiting_practices WHERE id=$1
+      ON CONFLICT DO NOTHING`, [current.id]);
     await client.query("UPDATE waiting_practices SET status = 'checked', outcome = $2, closed_at = $3 WHERE id = $1", [current.id, outcome, now]);
     return changed(scope, current.id, sessionId);
   });

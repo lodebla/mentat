@@ -235,6 +235,8 @@ Su un’istanza personale, l’amministratore può esaminare le proprie prove L3
 - `criterionId` e `level`: 2 per un criterio di richiamo, 3 per un criterio di applicazione. Un criterio può verificare un solo obiettivo secondario.
 - `probability` tra 0,9 escluso e 1 incluso, solo se la soluzione richiede quel passaggio ma non lo misura direttamente. In caso di dubbio non confermare.
 
+`mentat target-links confirmed ID-PROGETTO` elenca anche le relazioni già usate. Con `mentat target-links revoke ID-PROGETTO ID-LAVORO ID-OBIETTIVO` ritiri solo la relazione errata. L’operazione toglie il sostegno secondario e l’eventuale rinvio, non il voto primario, gli accessi già acquisiti o i richiami misurati.
+
 `mentat reference-cases add-prepared --input-json` accetta anche `domain` (`mathematics`, `science`, `engineering`, `programming`, `languages`, `humanities`, `social_sciences`, `health`, `other`). La disciplina non arriva al Reviewer. Non duplicare lo stesso caso per assegnargli un’altra disciplina. Ripeti la verifica con lo stesso set di esempi etichettati da persone indipendenti, lo stesso modello e lo stesso prompt. La vista tester mostra i voti cambiati e quelli superiori al riferimento, anche per disciplina e categoria. Un campione troppo piccolo non equivale a una verifica riuscita.
 
 ## Comandi e seam di test

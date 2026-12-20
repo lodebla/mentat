@@ -511,6 +511,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       }
       return;
     }
+    if (event.type === 'study_coach_changed' || event.type === 'waiting_practice_changed') {
+      window.dispatchEvent(new CustomEvent('mentat:study-preferences', { detail: event.projectId }));
+    }
     if (event.type === 'notebook_changed') {
       setNotebookRevisions((current) => new Map(current).set(event.projectId, event.seq));
       return;
