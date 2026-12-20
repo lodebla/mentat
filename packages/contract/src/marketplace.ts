@@ -1,5 +1,6 @@
 import { Type, type Static } from '@sinclair/typebox';
 
+export const PATH_TEXT_LIMIT = 80_000;
 const strict = { additionalProperties: false } as const;
 const id = Type.String({ format: 'uuid' });
 const commandId = Type.String({ format: 'uuid', pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', minLength: 36, maxLength: 36 });
@@ -45,7 +46,7 @@ export const PathTemplateSchema = Type.Object({ ...description, ...extras,
   roadmap: graph,
   // In the order of the roadmap's performances. IDs are assigned only on adoption.
   results: Type.Array(words, { minItems: 1 }),
-  sources: Type.Array(Type.Object({ title: text(256), format: text(64), text: text(80000) }, strict), { maxItems: 8 }),
+  sources: Type.Array(Type.Object({ title: text(256), format: text(64), text: text(PATH_TEXT_LIMIT) }, strict), { maxItems: 8 }),
   artifacts: Type.Array(Type.Object({ title: text(140), summary: words, block }, strict), { maxItems: 8 }),
 }, strict);
 export type PathTemplate = Static<typeof PathTemplateSchema>;

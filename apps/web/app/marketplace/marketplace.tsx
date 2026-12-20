@@ -5,6 +5,7 @@ import type { DecidePathRequest, Marketplace, PathCard, PathCopy, PathMaterials,
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { Badge, Callout, Spinner, type Tone } from '../ui';
 import { learnerError } from '../learner-error';
+import { pendingAdoptions } from './pending-adoptions';
 import { PathAssets, PathContent, PathEditor } from './path-editor';
 import styles from './marketplace.module.css';
 
@@ -26,6 +27,7 @@ const STATE: Record<PathCard['state'], { label: string; tone: Tone }> = {
 
 const ERRORS: Record<string, string> = {
   not_found: 'Questo percorso non è più disponibile: potrebbe essere stato ritirato o sostituito.',
+  path_unavailable: 'Questa edizione non è più disponibile. Controlla se ne è stata pubblicata un’altra.',
   forbidden: 'Non hai i permessi per questa operazione.',
   stale: 'Il percorso è cambiato nel frattempo. L’elenco è stato aggiornato: controlla e riprova.',
   conflict: 'Il percorso è cambiato nel frattempo. L’elenco è stato aggiornato: controlla e riprova.',
@@ -79,25 +81,38 @@ function StateBadge({ state }: { state: PathCard['state'] }) {
   return <Badge tone={STATE[state].tone}>{STATE[state].label}</Badge>;
 }
 
+/** Move focus with the controls replaced by a confirmation and back on cancellation. */
+function useConfirmation<T extends HTMLElement>() {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const target = useRef<T>(null);
+  function toggle(visible: boolean) {
+    setOpen(visible);
+    requestAnimationFrame(() => (visible ? target.current : trigger.current)?.focus());
+  }
+  return { open, toggle, trigger, target };
+}
+
 /** Two-step withdrawal: the first press explains what a withdrawal cannot undo. */
 function Withdraw({ label, busy, onConfirm }: { label: string; busy: boolean; onConfirm: () => void }) {
-  const [asking, setAsking] = useState(false);
+  const { open: asking, toggle, trigger, target } = useConfirmation<HTMLButtonElement>();
   const noteId = useId();
-  if (!asking) return <button type="button" className="danger" disabled={busy} onClick={() => setAsking(true)}>{label}</button>;
+  if (!asking) return <button ref={trigger} type="button" className="danger" disabled={busy} onClick={() => toggle(true)}>{label}</button>;
   return (
     <div className={styles.confirm} role="group" aria-label="Conferma il ritiro" aria-describedby={noteId}>
       <p id={noteId}>{WITHDRAW_NOTE}</p>
       <div className={styles.actions}>
-        <button type="button" className="danger" disabled={busy} aria-busy={busy} onClick={onConfirm}>Conferma il ritiro</button>
-        <button type="button" className="ghost" disabled={busy} onClick={() => setAsking(false)}>Annulla</button>
+        <button ref={target} type="button" className="danger" disabled={busy} aria-busy={busy} aria-describedby={noteId} onClick={onConfirm}>Conferma il ritiro</button>
+        <button type="button" className="ghost" disabled={busy} onClick={() => toggle(false)}>Annulla</button>
       </div>
     </div>
   );
 }
 
-export function MarketplaceBoard({ client, openProject, canPublish, selfHosted }: {
-  client: MentatClient; openProject: (id: string) => void; canPublish: boolean; selfHosted: boolean;
+export function MarketplaceBoard({ accountId, client, openProject, canPublish, selfHosted }: {
+  accountId: string; client: MentatClient; openProject: (id: string) => void; canPublish: boolean; selfHosted: boolean;
 }) {
+  const adoptions = useMemo(() => pendingAdoptions(accountId), [accountId]);
   const [board, setBoard] = useState<Marketplace | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [view, setView] = useState<View>({ kind: 'board' });
@@ -197,6 +212,7 @@ export function MarketplaceBoard({ client, openProject, canPublish, selfHosted }
       <div className={styles.board}>
         <PathEditor
           client={client}
+          copies={board?.copies ?? []}
           onCancel={back}
           onSubmitted={(card) => {
             back();
@@ -211,11 +227,12 @@ export function MarketplaceBoard({ client, openProject, canPublish, selfHosted }
   if (view.kind === 'release') {
     return (
       <div className={styles.board}>
-        <button type="button" className={`ghost ${styles.back}`} onClick={back}>Torna ai percorsi</button>
+        <button type="button" className={`ghost ${styles.back}`} disabled={busy !== null} onClick={back}>Torna ai percorsi</button>
         {notice && <Callout tone={notice.tone} role={notice.tone === 'danger' ? 'alert' : 'status'}>{notice.text}</Callout>}
         <ReleaseDetail
           key={view.releaseId}
           client={client}
+          adoptions={adoptions}
           releaseId={view.releaseId}
           fromProject={view.fromProject}
           canModerate={board?.canModerate ?? false} selfHosted={selfHosted}
@@ -251,7 +268,7 @@ export function MarketplaceBoard({ client, openProject, canPublish, selfHosted }
           <h1 ref={headingRef} tabIndex={-1}>Percorsi condivisi</h1>
           <p className={styles.lede}>Percorsi pubblicati da chi usa questa istanza. Adottarne uno crea un tuo progetto indipendente.</p>
         </div>
-        {canPublish && <button type="button" className="primary" onClick={() => go({ kind: 'editor' })}>Pubblica un percorso</button>}
+        {canPublish && <button type="button" className="primary" disabled={!board} onClick={() => go({ kind: 'editor' })}>Pubblica un percorso</button>}
       </header>
 
       {notice && <Callout tone={notice.tone} role={notice.tone === 'danger' ? 'alert' : 'status'}>{notice.text}</Callout>}
@@ -397,6 +414,7 @@ export function MarketplaceBoard({ client, openProject, canPublish, selfHosted }
 
 interface ReleaseDetailProps {
   readonly client: MentatClient;
+  readonly adoptions: ReturnType<typeof pendingAdoptions>;
   readonly releaseId: string;
   readonly fromProject: string | undefined;
   readonly canModerate: boolean;
@@ -409,14 +427,14 @@ interface ReleaseDetailProps {
   readonly onDecided: () => void;
 }
 
-function ReleaseDetail({ client, releaseId, fromProject, canModerate, selfHosted, busy, act, decide, onGone, onAdopted, onDecided }: ReleaseDetailProps) {
+function ReleaseDetail({ client, adoptions, releaseId, fromProject, canModerate, selfHosted, busy, act, decide, onGone, onAdopted, onDecided }: ReleaseDetailProps) {
   const [release, setRelease] = useState<PathRelease | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [topic, setTopic] = useState('');
-  const [following, setFollowing] = useState(false);
+  const [uncertain, setUncertain] = useState(() => adoptions.read(releaseId));
+  const [topic, setTopic] = useState(uncertain?.topic ?? '');
+  const [following, setFollowing] = useState(uncertain?.follow ?? false);
   const [reason, setReason] = useState('');
-  const [rejecting, setRejecting] = useState(false);
-  const command = useRef<{ key: string; id: string } | null>(null);
+  const rejection = useConfirmation<HTMLTextAreaElement>();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const ids = useId();
 
@@ -454,17 +472,22 @@ function ReleaseDetail({ client, releaseId, fromProject, canModerate, selfHosted
   const adopt = (event: FormEvent) => {
     event.preventDefault();
     if (!trimmed) return;
-    // The same request keeps the same id, so a retry after a lost reply cannot create a second project.
-    const key = JSON.stringify([card.releaseId, trimmed, following]);
-    if (command.current?.key !== key) command.current = { key, id: newCommandId() };
-    const commandId = command.current.id;
+    const request = uncertain ?? { commandId: newCommandId(), releaseId: card.releaseId, follow: following, topic: trimmed };
     void act(`adopt:${card.releaseId}`, async () => {
+      adoptions.start(request);
       try {
-        const receipt = await client.adoptPath({ commandId, releaseId: card.releaseId, follow: following, topic: trimmed });
-        command.current = null;
+        const receipt = await client.adoptPath(request);
+        adoptions.forget(releaseId);
         onAdopted(receipt.projectId);
       } catch (cause) {
-        if (answered(cause)) command.current = null;
+        if (cause instanceof MentatApiError && [400, 404, 409].includes(cause.status)) {
+          adoptions.forget(releaseId);
+          setUncertain(null);
+          if (cause.status !== 400) onDecided();
+        } else {
+          // Losing connectivity or the login while retrying does not prove that the first request failed.
+          setUncertain(request);
+        }
         throw cause;
       }
     });
@@ -497,15 +520,15 @@ function ReleaseDetail({ client, releaseId, fromProject, canModerate, selfHosted
           <p className={styles.note}>Se approvi, tutti gli utenti di questa istanza potranno adottare l’edizione che hai appena esaminato.</p>
           <div className={styles.actions}>
             <button type="button" className="primary" disabled={pending} aria-busy={busy === `decide:${card.releaseId}`} onClick={() => void decide({ releaseId: card.releaseId, action: 'approve' }, `«${card.title}» è ora nel catalogo.`, onDecided)}>Approva e pubblica</button>
-            {!rejecting && <button type="button" className="danger" disabled={pending} onClick={() => setRejecting(true)}>Rifiuta…</button>}
+            {!rejection.open && <button ref={rejection.trigger} type="button" className="danger" disabled={pending} onClick={() => rejection.toggle(true)}>Rifiuta…</button>}
           </div>
-          {rejecting && (
+          {rejection.open && (
             <form className={styles.form} onSubmit={reject}>
               <label htmlFor={`${ids}-reason`}>Motivazione per l’autore</label>
-              <textarea id={`${ids}-reason`} value={reason} maxLength={600} rows={3} required onChange={(event) => setReason(event.target.value)} />
+              <textarea ref={rejection.target} id={`${ids}-reason`} value={reason} maxLength={600} rows={3} required onChange={(event) => setReason(event.target.value)} />
               <div className={styles.actions}>
                 <button type="submit" className="danger" disabled={pending || !reason.trim()}>Rifiuta con motivazione</button>
-                <button type="button" className="ghost" disabled={pending} onClick={() => setRejecting(false)}>Annulla</button>
+                <button type="button" className="ghost" disabled={pending} onClick={() => rejection.toggle(false)}>Annulla</button>
               </div>
             </form>
           )}
@@ -521,13 +544,20 @@ function ReleaseDetail({ client, releaseId, fromProject, canModerate, selfHosted
           </p>
           <form className={styles.form} onSubmit={adopt}>
             <label htmlFor={`${ids}-topic`}>Nome del tuo progetto</label>
-            <input id={`${ids}-topic`} value={topic} maxLength={100} required onChange={(event) => setTopic(event.target.value)} />
+            <input id={`${ids}-topic`} value={topic} disabled={pending || !!uncertain} maxLength={100} required onChange={(event) => setTopic(event.target.value)} />
             <label className={styles.check}>
-              <input type="checkbox" checked={following} onChange={(event) => setFollowing(event.target.checked)} />
+              <input type="checkbox" checked={following} disabled={pending || !!uncertain} onChange={(event) => setFollowing(event.target.checked)} />
               Mostrami le nuove edizioni in Percorsi condivisi
             </label>
+            {uncertain && <p className={styles.note} role="status">Non è arrivata la conferma. Riprendi la richiesta per aprire il progetto se è già stato creato, senza duplicarlo.</p>}
             <div className={styles.actions}>
-              <button type="submit" disabled={pending || !trimmed} aria-busy={busy === `adopt:${card.releaseId}`}>Crea il mio progetto</button>
+              <button type="submit" disabled={pending || !trimmed} aria-busy={busy === `adopt:${card.releaseId}`}>
+                {uncertain ? 'Riprendi l’adozione' : 'Crea il mio progetto'}
+              </button>
+              {uncertain && <button type="button" className="ghost" disabled={pending} onClick={() => {
+                adoptions.forget(releaseId);
+                setUncertain(null);
+              }}>Prepara un’altra copia</button>}
             </div>
           </form>
         </section>

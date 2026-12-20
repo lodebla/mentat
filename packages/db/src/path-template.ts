@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { publicPathUrl, PATH_GUIDE_TITLE, type PathSelection, type PathTemplate } from '@mentat/contract';
+import { publicPathUrl, PATH_GUIDE_TITLE, PATH_TEXT_LIMIT, type PathSelection, type PathTemplate } from '@mentat/contract';
 import { canonicalJson } from './assessment';
 import { loadLibraryMaterial } from './library-material';
 import { isProjectArchived } from './object-lifecycle';
@@ -83,6 +83,9 @@ function freshGraph(proposal: unknown, approved: unknown): { roadmap: Graph; res
 
 type Artifact = Template['artifacts'][number];
 
+/** Only after ownership and version checks. Never include a private identifier or source text. */
+export class PathMaterialError extends Error {}
+
 /** A library item of the author's own project, still available, uncorrupted and of a shape the catalogue carries in full; null otherwise. */
 async function libraryArtifact(client: PoolClient, accountId: string, projectId: string, selected: { id: string; fingerprint: string }): Promise<Artifact | null> {
   const row = (await client.query<{ title: string; block_id: string | null; content_version: number }>(
@@ -91,36 +94,44 @@ async function libraryArtifact(client: PoolClient, accountId: string, projectId:
        AND NOT EXISTS (SELECT 1 FROM failed_library_copies f WHERE f.project_id = $3 AND f.fingerprint = l.fingerprint)`,
     [selected.id, accountId, projectId, selected.fingerprint])).rows[0];
   // A standalone visual is an embedded rendering: the catalogue does not republish it.
-  if (!row?.block_id || !fits(row.title, 140)) return null;
+  if (!row) return null;
+  if (!row.block_id || !fits(row.title, 140)) throw new PathMaterialError(`L’artefatto «${row.title}» non è una scheda testuale pubblicabile. Toglilo dalla selezione.`);
   const material = await loadLibraryMaterial(client, { projectId, accountId, artifactId: row.block_id, artifactVersion: row.content_version });
-  if (!material || createHash('sha256').update(canonicalJson(material)).digest('hex') !== selected.fingerprint || !fits(material.summary, 5000)) return null;
+  if (!material || createHash('sha256').update(canonicalJson(material)).digest('hex') !== selected.fingerprint) return null;
+  const incompatible = (reason: string): never => {
+    throw new PathMaterialError(`L’artefatto «${row.title}» ${reason}. Toglilo dalla selezione.`);
+  };
+  if (!fits(material.summary, 5000)) incompatible('non ha una sintesi valida entro 5.000 caratteri');
   const words = (values: readonly string[], min: number, max: number) => values.length >= min && values.length <= max && values.every((value) => fits(value, 5000));
   const base = { title: row.title, summary: material.summary };
   // Nested visuals would be lost in the copy: an item that has them is refused, never published without them.
   if (material.type === 'steps') {
     const steps = material.steps.map((step) => step.text);
-    return words(steps, 2, 8) && material.steps.every((step) => !step.visuals.length) ? { ...base, block: { type: 'steps', steps } } : null;
+    if (material.steps.some(step => step.visuals.length)) incompatible('include elementi visivi');
+    if (!words(steps, 2, 8)) incompatible('richiede da 2 a 8 passi testuali di massimo 5.000 caratteri ciascuno');
+    return { ...base, block: { type: 'steps', steps } };
   }
   if (material.type === 'compare') {
     const { alternatives, criteria, cells } = material;
     return words(alternatives, 2, 4) && words(criteria, 2, 6) && cells.length === criteria.length
       && cells.every((row) => row.length === alternatives.length && words(row, 1, alternatives.length))
-      ? { ...base, block: { type: 'compare', alternatives: [...alternatives], criteria: [...criteria], cells: cells.map((row) => [...row]) } } : null;
+      ? { ...base, block: { type: 'compare', alternatives: [...alternatives], criteria: [...criteria], cells: cells.map((row) => [...row]) } } : incompatible('non rispetta i limiti del confronto testuale');
   }
   if (material.type === 'predict') {
     const { question, options, reveal } = material;
-    return fits(question, 5000) && words(options, 2, 8) && fits(reveal.text, 5000) && !reveal.visuals.length
-      ? { ...base, block: { type: 'predict', question, options: [...options], reveal: reveal.text } } : null;
+    if (reveal.visuals.length) incompatible('include elementi visivi nella risposta');
+    if (!fits(question, 5000) || !words(options, 2, 8) || !fits(reveal.text, 5000)) incompatible('non rispetta i limiti della previsione testuale');
+    return { ...base, block: { type: 'predict', question, options: [...options], reveal: reveal.text } };
   }
-  return null;
+  return incompatible('non è una scheda testuale');
 }
 
 /**
  * The catalogue template of a learning path, built only from what the author selected in their own ready, active project with an approved,
  * non-repository roadmap: the description they wrote, the goal, a fresh graph, the approved performances as results, imported documents as
  * text, public links and curated exercises, and items of their library. Nothing personal is read: no notes, marks, chats, answers,
- * evidence or memory. Null when any selected element is stale, foreign, ambiguous, personal or of an unsupported shape: nothing is
- * dropped silently. Database errors are thrown. The caller holds the project lock and checks the request schema and total size.
+ * evidence or memory. A missing, private or stale selection returns null. A selected item is never silently removed.
+ * Non-portable owned materials raise PathMaterialError. The caller locks the project and checks schema and size.
  */
 export async function curatePath(client: PoolClient, accountId: string, selection: PathSelection): Promise<PathTemplate | null> {
   const { projectId } = selection;
@@ -175,12 +186,14 @@ export async function curatePath(client: PoolClient, accountId: string, selectio
     const document = documents.find((row) => row.id.toLowerCase() === source.sourceId.toLowerCase());
     if (!document || document.version !== source.version) return null;
     const text = document.body.replace(IMAGE_MARK, '');
-    if (!fits(document.title, 256) || !fits(document.format, 64) || !fits(text, 80000)) return null;
+    if (text.length > PATH_TEXT_LIMIT) throw new PathMaterialError(`La fonte «${document.title}» supera ${PATH_TEXT_LIMIT.toLocaleString('it-IT')} caratteri. Scegli un documento più breve o togli la spunta.`);
+    if (!fits(text, PATH_TEXT_LIMIT)) throw new PathMaterialError(`La fonte «${document.title}» non contiene testo da condividere. Togli la spunta.`);
+    if (!fits(document.title, 256) || !fits(document.format, 64)) return null;
     curatedSources.push({ title: document.title, format: document.format, text });
   }
   const names = [...curatedSources, ...curatedLinks].map(({ title }) => title.trim().toLocaleLowerCase('it'));
   if (selection.guide.trim()) names.push(PATH_GUIDE_TITLE.toLocaleLowerCase('it'));
-  if (!unique(names)) return null;
+  if (!unique(names)) throw new PathMaterialError('La guida e le fonti devono avere titoli diversi. Rinomina il duplicato o toglilo dalla selezione.');
   const curatedArtifacts: Template['artifacts'] = [];
   for (const selected of artifacts) {
     const artifact = await libraryArtifact(client, accountId, projectId, { id: selected.id.toLowerCase(), fingerprint: selected.fingerprint });

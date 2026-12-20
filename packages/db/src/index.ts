@@ -76,7 +76,7 @@ export { readCodeWorkspace, saveCodeWorkspace } from './coding';
 export { reviewTargetLinks } from './related-criteria';
 export { readStudyCoach, setStudyCoach, teachingGuidance, saveStudyGuidance, type StudySuggestion } from './study-mentoring';
 export { readArtifactLibrary, changeArtifactLibrary, listLibraryArtifacts, canReuseLibraryArtifact, copyFromLibrary } from './artifact-library';
-export { curatePath } from './path-template';
+export { curatePath, PathMaterialError } from './path-template';
 export { readWaitingPractice, changeWaitingPractice } from './waiting-practice';
 export * from './context-summaries';
 export * from './evaluation-runs';

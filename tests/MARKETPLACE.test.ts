@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PathSelection } from '../packages/contract/src/index';
+import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { studyEnvironment } from './fixtures/study';
 
@@ -74,7 +75,8 @@ describe('edizioni interne all’istanza', () => {
     for (const url of ['https://[::1]/', 'https://other.example.test/?api_key=xyz', 'https://other.example.test/#access_token=xyz']) {
       await no({ links: [{ title: 'Testo', url, reason: 'Una risorsa' }] });
     }
-    await no({ links: [{ title: ' DISPENSA ', url: 'https://other.example.test/', reason: 'Una risorsa' }] });
+    await expect(admin.previewPath({ ...pick, links: [{ title: ' DISPENSA ', url: 'https://other.example.test/', reason: 'Una risorsa' }] }))
+      .rejects.toMatchObject({ status: 422, code: 'path_material_refused' });
     const { digest, template } = await admin.previewPath(pick);
     expect(template.sources).toEqual([{ format: 'text', title: 'Dispensa', text: 'Quanto distano i valori dalla media?' }]);
     for (const hidden of [pick.projectId, privatePage.sourceId, pick.sources[0]!.sourceId, 'Riflessione riservata', 'studio@example.test']) {
@@ -155,5 +157,15 @@ describe('edizioni interne all’istanza', () => {
     const file = (await reader.getNotebook(projectId)).sources.find(item => item.format === 'appunti')!;
     expect((await reader.getNotebookDocument(projectId, file.sourceId)).text).toBe('La mia soluzione');
     expect((await other.getMarketplace()).copies).toEqual([]);
+    // Restoring is a lifecycle event, not an instruction to re-publish an edition already withdrawn.
+    const db = createDatabase(study.environment.databaseUrl);
+    try {
+      await db.pool.query(`INSERT INTO object_lifecycle_events (project_id,object_type,object_id,transition,command_id,occurred_at)
+        VALUES ($1,'project',$1::uuid::text,'restored',$2,now())`, [pick.projectId, newCommandId()]);
+      expect((await reader.getMarketplace()).catalog).toMatchObject([{ releaseId: archived.releaseId }]);
+      await admin.decidePath({ action: 'withdraw', releaseId: archived.releaseId });
+      expect((await reader.getMarketplace()).catalog).toEqual([]);
+      expect(await reader.getPathMaterials(projectId)).toEqual(materials);
+    } finally { await db.pool.end(); }
   });
 });

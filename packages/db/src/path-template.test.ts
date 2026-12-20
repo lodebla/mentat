@@ -190,7 +190,7 @@ it('refuses personal, stale, foreign or duplicated documents, unsafe links and e
   const good = await document(owner.projectId, 'markdown', '# Testo');
   const foreign = await document(other.projectId, 'markdown', '# Altro');
   const refused: Partial<PathSelection>[] = [
-    { sources: [notes] }, { sources: [bookmark] }, { sources: [picture] }, { sources: [foreign] },
+    { sources: [notes] }, { sources: [bookmark] }, { sources: [foreign] },
     { sources: [{ ...good, version: good.version + 1 }] }, { sources: [good, good] },
     ...['http://example.org/a', 'https://user:pw@example.org/a', 'https://example.org/a?access_token=x', 'https://example.org/a#sig=x',
       'https://localhost/a', 'https://10.0.0.1/a', 'https://example.org:8443/a', 'nota']
@@ -199,7 +199,17 @@ it('refuses personal, stale, foreign or duplicated documents, unsafe links and e
     { exercises: [{ conceptId: 'c1', prompt: 'Domanda', explanation: 'Commento' }] },
   ];
   for (const extra of refused) expect(await curate(owner.accountId, selection(owner.projectId, extra))).toBeNull();
+  await expect(curate(owner.accountId, selection(owner.projectId, { sources: [picture] }))).rejects.toThrow('non contiene testo');
   expect(await curate(owner.accountId, selection(owner.projectId, { sources: [good] }))).not.toBeNull();
+});
+
+it('accepts 80,000 characters after image removal and explains which document exceeds the limit', async () => {
+  const owner = await project();
+  const text = 'a'.repeat(80_000);
+  const limit = await document(owner.projectId, 'pdf', text + '\uFFFC');
+  const tooLong = await document(owner.projectId, 'docx', text + 'b');
+  expect((await curate(owner.accountId, selection(owner.projectId, { sources: [limit] })))?.sources[0]?.text).toBe(text);
+  await expect(curate(owner.accountId, selection(owner.projectId, { sources: [limit, tooLong] }))).rejects.toThrow('«Documento docx» supera 80.000');
 });
 
 it('refuses library items that are foreign, altered, duplicated or would lose their visuals', async () => {
@@ -209,9 +219,11 @@ it('refuses library items that are foreign, altered, duplicated or would lose th
   const single = await libraryItem(owner, { steps: [{ text: 'Solo' }] });
   const illustrated = await libraryItem(owner, { steps: [{ text: 'Primo' }, { text: 'Secondo' }] }, true);
   const foreign = await libraryItem(other, { steps: [{ text: 'Primo' }, { text: 'Secondo' }] });
-  for (const artifacts of [[{ ...item, fingerprint: 'b'.repeat(64) }], [item, item], [single], [illustrated], [foreign], [{ id: randomUUID(), fingerprint: item.fingerprint }]]) {
+  for (const artifacts of [[{ ...item, fingerprint: 'b'.repeat(64) }], [item, item], [foreign], [{ id: randomUUID(), fingerprint: item.fingerprint }]]) {
     expect(await curate(owner.accountId, selection(owner.projectId, { artifacts }))).toBeNull();
   }
+  await expect(curate(owner.accountId, selection(owner.projectId, { artifacts: [single] }))).rejects.toThrow('da 2 a 8 passi');
+  await expect(curate(owner.accountId, selection(owner.projectId, { artifacts: [illustrated] }))).rejects.toThrow('include elementi visivi');
   expect(await curate(other.accountId, selection(other.projectId, { artifacts: [item] }))).toBeNull();
   expect(await curate(owner.accountId, selection(owner.projectId, { artifacts: [item] }))).not.toBeNull();
 });

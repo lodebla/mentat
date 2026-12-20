@@ -11,13 +11,18 @@ import { card, cardColumns, pathCopies, type CardRow } from './path-reading';
 
 export class PathSizeError extends Error {}
 
+// The sole administrator cannot submit an edition nobody else would be able to review.
+export function canProposePath(session: Session, selfHosted: boolean) {
+  return !session.isMinor && (selfHosted || !session.isAdmin);
+}
+
 async function transaction<T>(pool: Pool, session: Session, work: (client: PoolClient, admin: boolean) => Promise<T | null>): Promise<T | null> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const { rows: [actor] } = await client.query<{ is_admin: boolean }>(
       'SELECT is_admin FROM accounts WHERE id = $1 AND deactivated_at IS NULL AND NOT password_change_required FOR SHARE', [session.accountId]);
-    const result = actor ? await work(client, session.isAdmin && actor.is_admin) : null;
+    const result = actor && actor.is_admin === session.isAdmin ? await work(client, actor.is_admin) : null;
     await client.query(result === null ? 'ROLLBACK' : 'COMMIT');
     return result;
   } catch (error) {

@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { publicPathUrl } from '@mentat/contract';
+import { PATH_TEXT_LIMIT, publicPathUrl } from '@mentat/contract';
 import type {
-  ArtifactLibraryView, Notebook, PathCard, PathMaterials, PathPreview, PathSelection, PathTemplate, ProjectSnapshot, ProjectSummary,
+  ArtifactLibraryView, Notebook, PathCard, PathCopy, PathMaterials, PathPreview, PathSelection, PathTemplate, ProjectSnapshot, ProjectSummary,
 } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import styles from './path-editor.module.css';
@@ -99,6 +99,7 @@ function failure(error: unknown, action: string): string {
     if (error.status === 404) return 'Il progetto o un materiale scelto non esiste più. Ho ricaricato i dati: controlla la selezione.';
     if (error.status === 409) return 'Il progetto, i materiali o un invio precedente sono cambiati. Ho ricaricato i dati: controlla la selezione e rigenera l’anteprima.';
     if (error.status === 413) return 'La selezione supera 1,5 MiB. Togli qualche materiale o accorcia la guida.';
+    if (error.code === 'path_material_refused') return error.message;
     if (error.status === 429) return 'Troppe richieste ravvicinate. Attendi qualche istante e riprova.';
     if (error.status < 500) return `Il server non accetta questa selezione per ${action}. Controlla i campi e riprova.`;
   }
@@ -116,8 +117,11 @@ function Field({ label, hint, value, max, children }: { label: string; hint?: st
   </label>;
 }
 
-export function PathEditor({ client, onSubmitted, onCancel }: { client: MentatClient; onSubmitted: (card: PathCard) => void; onCancel: () => void }) {
+export function PathEditor({ client, copies, onSubmitted, onCancel }: {
+  client: MentatClient; copies: readonly PathCopy[]; onSubmitted: (card: PathCard) => void; onCancel: () => void;
+}) {
   const [projects, setProjects] = useState<readonly ProjectSummary[]>();
+  const adopted = useMemo(() => new Set(copies.map(copy => copy.projectId)), [copies]);
   const [projectId, setProjectId] = useState('');
   const [loaded, setLoaded] = useState<Loaded>();
   const [blocked, setBlocked] = useState('');
@@ -305,10 +309,12 @@ export function PathEditor({ client, onSubmitted, onCancel }: { client: MentatCl
     <form className={styles.form} noValidate onSubmit={(event) => { event.preventDefault(); void requestPreview(); }}>
       <fieldset disabled={busy !== ''}>
         <legend>Progetto</legend>
-        <Field label="Progetto di partenza" hint="Solo progetti pronti con il percorso approvato.">
+        <Field label="Progetto di partenza" hint="Scegli un tuo progetto con la roadmap approvata. Non puoi ripubblicare una copia adottata.">
           <select value={projectId} onChange={(event) => chooseProject(event.target.value)} disabled={!projects}>
             <option value="">{projects ? (projects.length ? 'Scegli un progetto' : 'Nessun progetto pronto') : 'Caricamento…'}</option>
-            {projects?.map((project) => <option key={project.projectId} value={project.projectId}>{project.topic}</option>)}
+            {projects?.map(project => <option key={project.projectId} value={project.projectId} disabled={adopted.has(project.projectId)}>
+              {project.topic}{adopted.has(project.projectId) ? ' · copia adottata' : ''}
+            </option>)}
           </select>
         </Field>
         <p role="status" className={styles.hint}>{loading ? 'Lettura del progetto…' : ''}</p>
@@ -341,7 +347,7 @@ export function PathEditor({ client, onSubmitted, onCancel }: { client: MentatCl
 
         <fieldset disabled={busy !== ''}>
           <legend>Materiali del Notebook ({draft.sources.length}/{LIMITS.picks})</legend>
-          <p className={styles.hint}>Passa solo il testo estratto che vedi nel Notebook: i file originali, i PDF e le immagini non vengono ripubblicati. Gli Appunti non sono selezionabili.</p>
+          <p className={styles.hint}>Fino a {PATH_TEXT_LIMIT.toLocaleString('it-IT')} caratteri per fonte. Passa solo il testo estratto, senza file originale o immagini.</p>
           {sources.length === 0 ? <p className={styles.empty}>Nessun materiale selezionabile in questo progetto.</p>
             : <ul className={styles.choices}>{sources.map((source) => {
               const key = sourceKey(source);
@@ -354,7 +360,7 @@ export function PathEditor({ client, onSubmitted, onCancel }: { client: MentatCl
 
         <fieldset disabled={busy !== ''}>
           <legend>Artefatti della tua libreria ({draft.artifacts.length}/{LIMITS.picks})</legend>
-          <p className={styles.hint}>Solo passaggi, confronti e previsioni ancora disponibili. Passa solo il testo: eventuali elementi visivi incorporati non vengono copiati.</p>
+          <p className={styles.hint}>Solo passi, confronti e previsioni testuali. Se la scheda contiene elementi visivi non puoi condividerla in un percorso.</p>
           {artifacts.length === 0 ? <p className={styles.empty}>Nessun artefatto testuale disponibile nella libreria.</p>
             : <ul className={styles.choices}>{artifacts.map((entry) => {
               const key = artifactKey(entry);
@@ -444,7 +450,7 @@ function LinkList({ links }: { links: PathTemplate['links'] }) {
     const href = safeHref(link.url);
     return <li key={index}>
       {href ? <a href={href} target="_blank" rel="noreferrer">{link.title}</a> : <span>{link.title}</span>}
-      <small className={styles.meta}>{href ? new URL(href).host : 'Indirizzo non sicuro: non viene aperto'}</small>
+      <p className={`${styles.meta} ${styles.text}`} dir="ltr">{href ?? 'Indirizzo non sicuro: non viene aperto'}</p>
       <p className={styles.text}>{link.reason}</p>
     </li>;
   })}</ul>;
@@ -471,9 +477,9 @@ export function PathContent({ template, inspect = false }: { template: PathTempl
     </section>
     <section aria-label="Prestazioni attese">
       <h4>Prestazioni attese</h4>
-      <ol className={styles.list}>{template.roadmap.performances.map((performance, index) => <li key={performance.id}>
+      <ol className={styles.list}>{template.roadmap.performances.map((performance) => <li key={performance.id}>
         <p className={styles.text}>{performance.description}</p>
-        {template.results[index] && <p className={styles.text}><small className={styles.meta}>Risultato: </small>{template.results[index]}</p>}
+        <p className={styles.meta}>Concetti collegati: {performance.conceptIds.map(id => titles.get(id)).join(', ')}</p>
       </li>)}</ol>
     </section>
     {template.guide.trim() && <section aria-label="Guida di partenza"><h4>Guida di partenza</h4><p className={styles.text}>{template.guide}</p></section>}

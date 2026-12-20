@@ -1,6 +1,7 @@
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { authenticatedSession } from '../../src/lib/auth';
+import { canProposePath } from '../../src/lib/path-registry';
 import { getRuntime } from '../../src/lib/runtime';
 import { readTelemetryPreferences } from '../../src/lib/telemetry';
 import { MarketplaceClient } from './marketplace-client';
@@ -15,5 +16,6 @@ export default async function MarketplacePage() {
   if (account.passwordChangeRequired) redirect('/account');
   const preferences = await readTelemetryPreferences(runtime, account.accountId, account.isAdmin);
   if (!preferences || preferences.requiresChoice) redirect('/');
-  return <main><MarketplaceClient canPublish={!account.isMinor} selfHosted={runtime.auth.deploymentMode === 'self-hosted'} /></main>;
+  const selfHosted = runtime.auth.deploymentMode === 'self-hosted';
+  return <main><MarketplaceClient accountId={account.accountId} canPublish={canProposePath(account, selfHosted)} selfHosted={selfHosted} /></main>;
 }

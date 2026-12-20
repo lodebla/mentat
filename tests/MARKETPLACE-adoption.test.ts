@@ -6,6 +6,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AdoptPathRequest, PathRelease } from '../packages/contract/src/index';
 import { createDatabase, readNotebook, readNotebookDocument, type DatabaseConnection } from '../packages/db/src/index';
 import { adoptPath } from '../apps/web/src/lib/adopt-path';
+import { hashPassword } from '../apps/web/src/lib/auth';
+import { dataExportCategories } from '../packages/db/src/data-export-categories';
+import { createSmtpCapture } from './fixtures/smtp';
 import { readProjectSnapshot } from '../apps/web/src/lib/projects';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -15,7 +18,6 @@ const creatorEmail = 'autore-percorso@example.test';
 let environment: TestEnvironment;
 let database: DatabaseConnection;
 let creator: MentatClient;
-let cookie = '';
 let clock = T0.getTime();
 const tick = () => new Date(clock += 60_000);
 
@@ -24,15 +26,18 @@ let creatorSourceId = '';
 let creatorPerformanceId = '';
 let release: PathRelease;
 
-const withCookie: typeof fetch = async (input, init = {}) => {
-  const headers = new Headers(init.headers);
-  if (cookie) headers.set('cookie', cookie);
-  headers.set('origin', environment.baseUrl!);
-  const response = await fetch(input, { ...init, headers });
-  const setCookie = response.headers.get('set-cookie');
-  if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
-  return response;
-};
+function sessionClient(env: TestEnvironment): MentatClient {
+  let cookie = '';
+  return new MentatClient({ baseUrl: env.baseUrl!, fetch: async (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    if (cookie) headers.set('cookie', cookie);
+    headers.set('origin', env.baseUrl!);
+    const response = await fetch(input, { ...init, headers });
+    const setCookie = response.headers.get('set-cookie');
+    if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
+    return response;
+  } });
+}
 
 async function learner(): Promise<string> {
   const accountId = randomUUID();
@@ -45,9 +50,9 @@ async function count(sql: string, values: unknown[]): Promise<number> {
 }
 
 /** The creator's ready project: approved roadmap, one reviewed text with a private note on it, and the personal Appunti.md. */
-async function seedCreatorProject(accountId: string): Promise<void> {
-  creatorProjectId = randomUUID();
-  creatorPerformanceId = randomUUID();
+async function seedCreatorProject(database: DatabaseConnection, accountId: string) {
+  const creatorProjectId = randomUUID();
+  const creatorPerformanceId = randomUUID();
   const statement = 'Scrivere una query che unisce due tabelle e filtra il risultato.';
   await database.pool.query(`INSERT INTO projects (id, account_id, topic, goal, status, created_at, updated_at) VALUES ($1, $2, 'SQL dell’autore', $3::jsonb, 'ready', $4, $4)`,
     [creatorProjectId, accountId, JSON.stringify({ expectedKnowledge: 'Le basi di SQL.', expectedCapabilities: 'Interrogare un database.' }), T0]);
@@ -65,7 +70,7 @@ async function seedCreatorProject(accountId: string): Promise<void> {
   };
   await database.pool.query(`INSERT INTO project_roadmaps (project_id, version, status, proposal, performance_version, approved_at, approved_performances, approved_issues)
     VALUES ($1, 1, 'approved', $2::jsonb, 1, $3, $4::jsonb, '[]'::jsonb)`, [creatorProjectId, JSON.stringify(proposal), T0, JSON.stringify([{ id: creatorPerformanceId, statement }])]);
-  creatorSourceId = randomUUID();
+  const creatorSourceId = randomUUID();
   const body = 'SELECT sceglie le colonne.\nJOIN unisce le righe di due tabelle con una condizione.';
   const { rows: [source] } = await database.pool.query<{ version: number }>(`INSERT INTO notebook_sources (id, project_id, title, format, body, images, created_at)
     VALUES ($1, $2, 'Dispensa sui join', 'text', $3, '[]'::jsonb, $4) RETURNING version`, [creatorSourceId, creatorProjectId, body, T0]);
@@ -80,20 +85,23 @@ async function seedCreatorProject(accountId: string): Promise<void> {
     exercises: [{ conceptId: 'join', prompt: 'Che cosa fa una LEFT JOIN?', explanation: 'Tiene tutte le righe della tabella di sinistra.' }],
     projectId: creatorProjectId, roadmapVersion: 1, sources: [{ sourceId: creatorSourceId, version: source!.version }], artifacts: [],
   };
-  const preview = await creator.previewPath(selection);
-  const card = await creator.publishPath({ commandId: newCommandId(), selection, digest: preview.digest, rightsConfirmed: true, allowPersonalCopies: true });
-  await creator.decidePath({ releaseId: card.releaseId, action: 'approve' });
-  release = await creator.getPathRelease(card.releaseId);
+  return { creatorProjectId, creatorPerformanceId, creatorSourceId, selection };
 }
 
 describe('MARKETPLACE: adozione di un percorso', () => {
   beforeAll(async () => {
     environment = await createTestEnvironment({ startWeb: true, startWorker: false });
     database = createDatabase(environment.databaseUrl, 6);
-    creator = new MentatClient({ baseUrl: environment.baseUrl!, fetch: withCookie });
+    creator = sessionClient(environment);
     await creator.bootstrap({ code: await createBootstrapCode(environment), email: creatorEmail, password: 'a-path-creator-password', birthYear: 1985 });
     const creatorId = (await database.pool.query<{ id: string }>('SELECT id FROM accounts WHERE email = $1', [creatorEmail])).rows[0]!.id;
-    await seedCreatorProject(creatorId);
+    const seeded = await seedCreatorProject(database, creatorId);
+    ({ creatorProjectId, creatorPerformanceId, creatorSourceId } = seeded);
+    const { selection } = seeded;
+    const { digest } = await creator.previewPath(selection);
+    const card = await creator.publishPath({ commandId: newCommandId(), selection, digest, rightsConfirmed: true, allowPersonalCopies: true });
+    await creator.decidePath({ releaseId: card.releaseId, action: 'approve' });
+    release = await creator.getPathRelease(card.releaseId);
   }, 180_000);
 
   afterAll(async () => {
@@ -182,3 +190,80 @@ describe('MARKETPLACE: adozione di un percorso', () => {
     expect(copy).toMatchObject({ path_id: null, materials: { title: release.template.title } });
   });
 });
+
+it('separa autore e moderatore su istanza gestita, compresi ritiro e dati personali esportati', async () => {
+  const mail = await createSmtpCapture();
+  const managed = await createTestEnvironment({ startWeb: true, startWorker: false, deploymentMode: 'managed',
+    smtp: { url: mail.url, from: 'mentor@example.test', publicUrl: 'http://mentat.example.test' } }).catch(async error => { await mail.close(); throw error; });
+  const db = createDatabase(managed.databaseUrl, 4);
+  try {
+    const password = 'password-per-le-prove-gestite';
+    const hash = await hashPassword(password);
+    async function account(email: string, isAdmin: boolean) {
+      const id = randomUUID();
+      await db.pool.query(`INSERT INTO accounts (id, email, password_hash, created_at, email_verified_at, is_admin, birth_year)
+        VALUES ($1, $2, $3, $4, $4, $5, 1991)`, [id, email, hash, T0, isAdmin]);
+      const client = sessionClient(managed);
+      await client.login({ identifier: email, password });
+      return { id, client };
+    }
+    const author = await account('autrice@example.test', false);
+    const operator = await account('responsabile@example.test', true);
+    const student = await account('allieva@example.test', false);
+    const origin = await seedCreatorProject(db, operator.id);
+    await expect(operator.client.previewPath(origin.selection)).rejects.toMatchObject({ status: 403 });
+    const { selection } = await seedCreatorProject(db, author.id);
+    const { digest } = await author.client.previewPath(selection);
+    const propose = () => author.client.publishPath({ commandId: newCommandId(), selection, digest, rightsConfirmed: true, allowPersonalCopies: true });
+    const card = await propose();
+    // Mentat has exactly one administrator. If the role changes while a proposal is pending,
+    // the new holder cannot approve their own work and the former holder cannot moderate.
+    async function appoint(id: string) {
+      await db.pool.query('UPDATE accounts SET is_admin = false WHERE is_admin');
+      await db.pool.query('UPDATE accounts SET is_admin = true WHERE id = $1', [id]);
+    }
+    await appoint(author.id);
+    await expect(author.client.decidePath({ releaseId: card.releaseId, action: 'approve' })).rejects.toMatchObject({ status: 409 });
+    await expect(operator.client.decidePath({ releaseId: card.releaseId, action: 'approve' })).rejects.toMatchObject({ status: 403 });
+    await expect(propose()).rejects.toMatchObject({ status: 403 });
+    expect((await student.client.getMarketplace()).catalog).toEqual([]);
+    await appoint(operator.id);
+    expect((await operator.client.getMarketplace()).moderation).toMatchObject([{ releaseId: card.releaseId, mine: false }]);
+    await operator.client.decidePath({ releaseId: card.releaseId, action: 'approve' });
+    const copy = await student.client.adoptPath({ commandId: newCommandId(), releaseId: card.releaseId, topic: 'Progetto del lettore', follow: true });
+    await author.client.decidePath({ releaseId: card.releaseId, action: 'withdraw' });
+    expect((await operator.client.getMarketplace()).catalog).toEqual([]);
+    const category = dataExportCategories().find(item => item.id === 'learning_paths')!;
+    const exported = async (accountId: string) => {
+      const client = await db.pool.connect();
+      try {
+        await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+        const records = [];
+        for await (const row of category.records({ accountId, client })) records.push(row);
+        return records;
+      } finally {
+        try { await client.query('ROLLBACK'); } finally { client.release(); }
+      }
+    };
+    const sent = await exported(author.id);
+    expect(sent).toMatchObject([{ kind: 'release', data: { id: card.releaseId, status: 'withdrawn', rights_version: 1 } }]);
+    for (const hidden of [student.id, operator.id, copy.projectId, 'Progetto del lettore', 'decided_by']) expect(JSON.stringify(sent)).not.toContain(hidden);
+    const received = await exported(student.id);
+    expect(received).toMatchObject([{ kind: 'copy', projectId: copy.projectId, data: { following: true, materials: { byline: 'Prof. Rossi' } } }]);
+    for (const hidden of [author.id, 'Appunti privati', 'selection', 'Nota privata']) expect(JSON.stringify(received)).not.toContain(hidden);
+    const large = await db.pool.query<{ id: string; version: number }>(`INSERT INTO notebook_sources (id, project_id, title, format, body, images, created_at)
+      SELECT gen_random_uuid(), $1, 'Dispensa ' || n, 'text', repeat('界', 80000), '[]'::jsonb, $2
+      FROM generate_series(1,8) AS n RETURNING id, version`, [selection.projectId, T0]);
+    await expect(author.client.previewPath({ ...selection, sources: large.rows.map(({ id, version }) => ({ sourceId: id, version })) }))
+      .rejects.toMatchObject({ status: 413, code: 'path_too_large' });
+    const again = await propose();
+    await operator.client.decidePath({ releaseId: again.releaseId, action: 'approve' });
+    await operator.client.decidePath({ releaseId: again.releaseId, action: 'withdraw' });
+    expect((await student.client.getMarketplace()).catalog).toEqual([]);
+    expect((await student.client.getPathMaterials(copy.projectId)).title).toBe(selection.title);
+  } finally {
+    await db.pool.end();
+    await managed.close();
+    await mail.close();
+  }
+}, 120_000);

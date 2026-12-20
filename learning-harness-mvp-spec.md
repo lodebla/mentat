@@ -1941,22 +1941,24 @@ Il Tutor dovrebbe prima cercare un artefatto compatibile nel registry e generarl
 
 ## 15.3 Marketplace di percorsi di apprendimento
 
-Una fase più avanzata può introdurre un marketplace di **Learning Paths**.
+Nel catalogo **Percorsi condivisi** ogni istanza mette a disposizione dei suoi utenti autenticati le edizioni approvate. Non ci sono pagamenti né pubblicazione sul Web.
 
-Un creator può pubblicare un percorso contenente:
+Un autore adulto può proporre dalla propria roadmap approvata un percorso contenente:
 
 - roadmap;
 - struttura dei concetti;
 - prerequisiti;
 - risorse consigliate;
-- PDF o link autorizzati;
+- il testo estratto da documenti autorizzati, inclusi i PDF, o link HTTPS motivati;
 - notebook iniziale;
-- artefatti riutilizzabili;
+- artefatti testuali riutilizzabili (passi, confronti e previsioni);
 - esercizi curati;
 - prestazioni target suggerite;
 - obiettivi finali.
 
-L'utente può sottoscriversi a un percorso invece di generarne uno da zero.
+L’autore controlla l’anteprima, conferma i diritti e autorizza copie personali. Un amministratore verifica l’edizione. In modalità gestita l’unico amministratore può moderare, non proporre né approvare le proprie edizioni. La guida e le fonti scelte si copiano nel Notebook, senza gli appunti privati.
+
+L’utente può adottare un percorso invece di generarne uno da zero. Scegliendo di seguirlo vede le nuove edizioni nel catalogo e può adottarle in progetti distinti. Una modifica o il ritiro dell’offerta non toccano le copie già consegnate. [Uso e limiti](docs/development.md#percorsi-condivisi-nellistanza).
 
 ```mermaid
 flowchart LR

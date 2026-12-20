@@ -1,3 +1,4 @@
+import { newCommandId } from '../../packages/sdk/src/index';
 import { test, expect } from './support/audited-test';
 import { studyEvidence } from './support/study-evidence';
 import { explainAnswer, openStudy, startProvider } from './support/fixtb-study';
@@ -12,6 +13,13 @@ test('dalla verifica della fotografia all’adozione, con materiali indipendenti
     await page.setViewportSize({ width: 1360, height: 900 });
     const topic = 'Misurare la variabilità';
     await openStudy(page, provider, { email: 'catalog@example.test', topic });
+    const id = /#project-([\da-f-]{36})/i.exec(page.url())![1];
+    const inserted = await page.request.post(`/api/projects/${id}/commands/update_notebook`, {
+      data: { commandId: newCommandId(), change: { action: 'import', input: {
+        kind: 'text', title: 'Raccolta troppo lunga', text: 'a'.repeat(80_001),
+      } } },
+    });
+    expect(inserted.ok()).toBe(true);
     await page.getByRole('link', { name: 'Percorsi condivisi', exact: true }).click();
     await button('Pubblica un percorso').click();
     await page.getByRole('combobox', { name: /Progetto di partenza/ }).selectOption({ label: topic });
@@ -23,8 +31,21 @@ test('dalla verifica della fotografia all’adozione, con materiali indipendenti
     await page.getByLabel(/Concetto dell’esercitazione/).selectOption({ label: 'Alfa' });
     await page.getByLabel(/^Domanda/).fill('Quale serie è più dispersa?');
     await page.getByLabel(/^Soluzione e commento/).fill('La seconda: entrambi i valori distano due dalla media.');
+    const external = 'https://esempio.test/dispense/statistica?lingua=it#esempio-2';
+    await button('Aggiungi una risorsa').click();
+    await page.getByLabel(/^Titolo della risorsa/).fill('Esempi guidati');
+    await page.getByLabel(/^Indirizzo/).fill(external);
+    await page.getByLabel(/^Perché è utile/).fill('Confronto di due serie con la stessa media.');
+    const large = page.getByLabel(/Raccolta troppo lunga/);
+    await large.check();
+    await button('Prepara l’anteprima').click();
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('La fonte «Raccolta troppo lunga» supera 80.000');
+    await shot('limite');
+    await large.uncheck();
     await button('Prepara l’anteprima').click();
     await expect(page.getByRole('heading', { name: 'Controlla l’anteprima' })).toBeVisible();
+    await expect(page.getByText(external, { exact: true })).toBeVisible();
+    await expect(page.getByText('Concetti collegati: Alfa', { exact: true })).toBeVisible();
     const submit = button('Invia per l’approvazione');
     await expect(submit).toBeDisabled();
     await page.getByLabel(/Ho i diritti/).check();
@@ -36,6 +57,13 @@ test('dalla verifica della fotografia all’adozione, con materiali indipendenti
     await button('Esamina la proposta').click();
     await expect(page.getByText('Metti a confronto le serie 3, 3 e 1, 5.')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Leggere i dati', exact: true })).toHaveCount(1);
+    await expect(page.getByText(external, { exact: true })).toBeVisible();
+    await expect(page.getByText('Concetti collegati: Alfa', { exact: true })).toBeVisible();
+    const decline = button('Rifiuta…');
+    await decline.press('Enter');
+    await expect(page.getByLabel('Motivazione per l’autore')).toBeFocused();
+    await button('Annulla').press('Enter');
+    await expect(decline).toBeFocused();
     await button('Approva e pubblica').click();
     await expect(button('Leggere i dati')).toBeVisible();
     await page.getByRole('searchbox').fill('nessuna corrispondenza');
@@ -48,10 +76,33 @@ test('dalla verifica della fotografia all’adozione, con materiali indipendenti
     await button('Leggere i dati').click();
     await page.getByLabel('Nome del tuo progetto').fill('La mia statistica');
     await page.getByLabel('Mostrami le nuove edizioni in Percorsi condivisi').check();
+    const label = await page.getByRole('link', { name: 'Esempi guidati' }).boundingBox();
+    const address = await page.getByText(external, { exact: true }).boundingBox();
+    expect(address!.y).toBeGreaterThanOrEqual(label!.y + label!.height);
     await fits();
     await shot('adozione-mobile');
+    // Commit on the real server, then lose only the response to the browser. Closing and reloading
+    // must not turn a retry into the command for another personal project.
+    let committed = '';
+    let edition = '';
+    await page.route('**/api/marketplace/adopt', async route => {
+      edition = route.request().postDataJSON().releaseId;
+      const response = await route.fetch();
+      committed = (await response.json()).projectId;
+      await route.abort('failed');
+    }, { times: 1 });
     await button('Crea il mio progetto').click();
-    await expect(page).toHaveURL(/\/#.*[0-9a-f]{8}-/);
+    await expect(button('Riprendi l’adozione')).toBeVisible();
+    expect(committed).toBeTruthy();
+    await button('Torna ai percorsi').click();
+    await page.reload();
+    await button('Leggere i dati').click();
+    await expect(page.getByLabel('Nome del tuo progetto')).toHaveValue('La mia statistica');
+    await expect(page.getByLabel('Mostrami le nuove edizioni in Percorsi condivisi')).toBeChecked();
+    await button('Riprendi l’adozione').scrollIntoViewIfNeeded();
+    await shot('ripresa-mobile');
+    await button('Riprendi l’adozione').click();
+    await expect(page).toHaveURL(new RegExp(`#project-${committed}:studio`));
     await expect(page.getByText('La mia statistica', { exact: true }).filter({ visible: true })).toBeVisible();
     await expect(button('Salta, scelgo io')).toBeVisible();
     await expect(page.getByText('Da quale nodo vuoi partire?')).toBeVisible();
@@ -68,5 +119,27 @@ test('dalla verifica della fotografia all’adozione, con materiali indipendenti
     await expect(explanation).toBeVisible();
     await fits();
     await shot('materiali-mobile');
+    await button('Torna ai percorsi').click();
+    await button('Pubblica un percorso').click();
+    await expect(page.getByRole('option', { name: /La mia statistica · copia adottata/ })).toBeDisabled();
+    await button('Annulla').click();
+    await button('Leggere i dati').click();
+    const withdraw = button('Ritira dal catalogo');
+    await withdraw.press('Enter');
+    await expect(button('Conferma il ritiro')).toBeFocused();
+    await button('Annulla').press('Enter');
+    await expect(withdraw).toBeFocused();
+    // The operator withdraws in another view while the reader still sees the previous detail.
+    const removed = await page.request.post('/api/marketplace/decide', { data: { releaseId: edition, action: 'withdraw' } });
+    expect(removed.ok()).toBe(true);
+    await button('Crea il mio progetto').click();
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('Questa edizione non è più disponibile');
+    await expect(button('Crea il mio progetto')).toHaveCount(0);
+    await expect(button('Leggere i dati')).toHaveCount(0);
+    await expect(button('Materiali')).toHaveCount(1);
+    await page.getByRole('main').getByRole('alert').scrollIntoViewIfNeeded();
+    await shot('ritiro-mobile');
+    await button('Materiali').click();
+    await expect(page.getByText('Quale serie è più dispersa?')).toBeVisible();
   } finally { await provider.close(); }
 });
