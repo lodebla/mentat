@@ -20,7 +20,16 @@ export function pluginParameters(fields: readonly PluginField[]) {
   return Type.Object(Object.fromEntries(fields.map((field) => [field.id, fieldSchema(field)])), { additionalProperties: false });
 }
 
+/** A local execution fault is not an invalid answer by the provider. */
+export class PluginHostError extends Error {
+  constructor(code: string) { super(`Esecuzione locale del plugin non disponibile (${code}). Controlla l’installazione o riprova dopo il lavoro in corso.`); }
+}
+
 export async function invokePlugin(handler: PluginHandler, args: unknown): Promise<unknown> {
   if (!Value.Check(pluginParameters(handler.fields), args)) throw new Error('Argomenti del plugin non validi.');
-  return runPlugin(handler.run, args);
+  try { return await runPlugin(handler.run, args); }
+  catch (error) {
+    if (error instanceof Error && ['plugin_unavailable', 'plugin_process_failed', 'plugin_busy'].includes(error.message)) throw new PluginHostError(error.message);
+    throw error;
+  }
 }

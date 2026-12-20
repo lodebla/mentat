@@ -11,7 +11,7 @@ export const studySuggestion = {
 
 /** A local provider and a real installation. Answer queues and cookies belong to this caller only. */
 export async function studyEnvironment(reviewer?: (request: string) => ProviderAnswer, options: {
-  pluginDirectory?: string; exercise?(tools: string[], request: string): ProviderAnswer;
+  pluginDirectory?: string; exercise?(tools: string[], request: string): ProviderAnswer | Promise<ProviderAnswer>;
 } = {}) {
   const answers: ProviderAnswer[] = [];
   const requests: string[] = [];

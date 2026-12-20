@@ -17,7 +17,7 @@ afterEach(() => { for (const dir of roots.splice(0)) rmSync(dir, { recursive: tr
 
 const handler = { id: 'scale', description: 'Moltiplica per la scala.', fields: [{ id: 'value', type: 'number', description: 'Valore misurato' }], run: '({value}) => value * 10' };
 const plugin = { apiVersion: 1, id: 'units', name: 'Conversioni', version: '1.0.0', tools: [handler] };
-const other = { ...plugin, id: 'other', tools: undefined, exercises: [{ ...handler, level: 2 }] };
+const other = { ...plugin, id: 'other', tools: undefined, exercises: [{ ...handler, example: { value: 10 }, level: 2 }] };
 
 it('separa la validità dei ruoli e non riusa la verifica dopo il cambio del programma', () => {
   const base = rolePromptRevisions({ NODE_ENV: 'test' });

@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { applyModelVerificationPayloadPolicy } from './provider-policy';
+import { anthropicPluginLimit, applyModelVerificationPayloadPolicy } from './provider-policy';
 
 const verificationTool = { name: 'submit_summary', input_schema: { type: 'object' } };
 
 describe('provider verification payload policy', () => {
+  it('indicates an installation crossing Anthropic limits without claiming a pre-existing incompatibility is a plugin fault', () => {
+    const simple = { parameters: { type: 'object', properties: {} } };
+    const extension = { parameters: { properties: { input: { properties: { word: { anyOf: [{ type: 'string' }, { type: 'number' }] } }, required: ['word'] } } } };
+    expect(anthropicPluginLimit(Array(19).fill(simple), [simple])).toBeNull();
+    expect(anthropicPluginLimit(Array(20).fill(simple), [simple])).toContain('21 strumenti');
+    expect(anthropicPluginLimit(Array(21).fill(simple), [simple])).toBeNull();
+    expect(anthropicPluginLimit(Array(16).fill(extension), [extension])).toContain('17 parametri con unione');
+    const options = { parameters: { properties: { a: {}, b: {} } } };
+    expect(anthropicPluginLimit(Array(12).fill(options), [extension])).toContain('25 parametri facoltativi');
+  });
+
   it.each([
     ['without thinking', {}],
     ['with thinking disabled', { thinking: { type: 'disabled' } }],

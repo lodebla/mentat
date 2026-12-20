@@ -768,7 +768,7 @@ function RoleEditor({
               {draft.pluginProvider && !selectedEndpointCredentialId && <option value="">Scegli un endpoint…</option>}
               {availableEndpoints.map((credential) => (
                 <option key={credential.credentialId} value={credential.credentialId}>
-                  {providerLabel(credential.provider)} — collegato il {credentialLinkedDateFormatter.format(new Date(credential.linkedAt))}
+                  {providerLabel(credential.provider)} — collegato il {credentialLinkedDateFormatter.format(new Date(credential.linkedAt))} · {credential.credentialId.slice(-8)}
                 </option>
               ))}
             </select>
@@ -811,7 +811,7 @@ function RoleEditor({
           model={draft.model}
           apiLabel={apiLabels[draft.api]}
           accessLabel={accessLabels[draft.accessMode]}
-          endpointLabel={selectedEndpoint ? `${providerLabel(selectedEndpoint.provider)} — collegato il ${credentialLinkedDateFormatter.format(new Date(selectedEndpoint.linkedAt))}` : null}
+          endpointLabel={selectedEndpoint ? `${providerLabel(selectedEndpoint.provider)} — collegato il ${credentialLinkedDateFormatter.format(new Date(selectedEndpoint.linkedAt))} · ${selectedEndpoint.credentialId.slice(-8)}` : null}
           disabled={busy}
           onModel={(model) => update({ model })}
         />

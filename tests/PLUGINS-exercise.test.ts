@@ -6,11 +6,15 @@ import { studyEnvironment } from './fixtures/study';
 
 it('ammette il nuovo formato solo dopo la soluzione indipendente e conserva solo il contenuto canonico', async () => {
   const requests: { tools: string[]; body: string }[] = [];
+  const allowDraft = Promise.withResolvers<void>();
   const study = await studyEnvironment(undefined, {
     pluginDirectory: resolve('tests/fixtures/plugin-api'),
-    exercise(tools, body) {
+    async exercise(tools, body) {
       requests.push({ tools, body });
-      if (tools.includes('submit_exercise_draft')) return { name: 'exercise_school__area', args: { base: 7, altezza: 4 } };
+      if (tools.includes('submit_exercise_draft')) {
+        await allowDraft.promise;
+        return { name: 'exercise_school__area', args: { base: 7, altezza: 4 } };
+      }
       if (tools.includes('submit_solver_feedback')) return { name: 'submit_solver_feedback', args: {
         answer: '28 cm²', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false,
       } };
@@ -41,6 +45,9 @@ it('ammette il nuovo formato solo dopo la soluzione indipendente e conserva solo
         endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
     const { workId } = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 'a1', level: 1 });
+    // A resumed job can already contain the blind input of an older draft, including a different type.
+    await db.query(`UPDATE exercise_preparations SET solver_input='{"prompt":"CONSEGNA-PRECEDENTE"}' WHERE work_id=$1`, [workId]);
+    allowDraft.resolve();
     const preparation = async () => (await client.getProject(projectId)).exercisePreparations?.find((row) => row.workId === workId);
     await expect.poll(async () => (await preparation())?.status, { timeout: 45_000 }).toBe('admitted');
     expect(await preparation()).toMatchObject({ itemId: workId, targetRevision: '1' });
@@ -49,11 +56,12 @@ it('ammette il nuovo formato solo dopo la soluzione indipendente e conserva solo
     expect(requests[1]!.body).toContain('base 7 cm e altezza 4 cm');
     expect(requests[1]!.body).not.toContain('correct');
     expect(requests[1]!.body).not.toContain('distractorRationale');
+    expect(requests[1]!.body).not.toContain('CONSEGNA-PRECEDENTE');
     for (const request of requests.slice(1)) expect(request.tools).not.toContain('exercise_school__area');
     const prepared = (await db.query('SELECT initial_checks, final_item FROM exercise_preparations WHERE work_id=$1', [workId])).rows[0];
     expect(prepared.initial_checks.extension).toMatchObject({ plugin: { id: 'school', version: '1.0.0' }, tool: 'exercise_school__area' });
     expect(prepared.final_item).toMatchObject({ itemId: workId, type: 'multiple_choice', knowledgeTarget: 'a1', targetRevision: '1', level: 1,
       options: expect.arrayContaining([expect.objectContaining({ text: '28 cm²', correct: true })]) });
     expect(JSON.stringify(prepared.final_item)).not.toContain('input.base');
-  } finally { await db.end(); await study.close(); }
+  } finally { allowDraft.resolve(); await db.end(); await study.close(); }
 }, 125_000);

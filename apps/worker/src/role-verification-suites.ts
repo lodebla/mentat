@@ -75,7 +75,7 @@ import { modelCallLimits, readLimits } from '../../../packages/instance/src/limi
 import { artifactControlCapability } from '../../../packages/instance/src/capabilities';
 import { deploymentMode, telemetryDestination, telemetryInformationVersion } from '../../../packages/instance/src/telemetry';
 import { ArtifactControlUnavailableError } from './artifact-process';
-import { generatorScenario, type ScenarioStep, type StepCheck } from './generator-verification';
+import { checkExercisePlugins, generatorScenario, type ScenarioStep, type StepCheck } from './generator-verification';
 import {
   asConfiguration,
   configurationUnavailability,
@@ -87,7 +87,9 @@ import {
   usageForCost,
   type ProviderVerificationWorkInput,
 } from './provider-verifications';
-import { tutorScenarioTools } from './tutor-scenario-tools';
+import { tutorPluginLimit, tutorScenarioTools } from './tutor-scenario-tools';
+import { pluginRegistry } from '@mentat/llm';
+import { PluginHostError } from '../../../packages/llm/src/plugins';
 
 /*
  * The scenario suites of every role (T23, T24). Every provider request is a recorded attempt of the verification, linked to its run.
@@ -380,6 +382,7 @@ async function generatorRun(context: RunContext, first: ScenarioStep): Promise<R
     try {
       checked = await step.check(invocation.message);
     } catch (error) {
+      if (error instanceof PluginHostError) return { kind: 'stop', status: 'configuration_error', failure: error.message, blockedReason: error.message };
       if (error instanceof ArtifactControlUnavailableError) return { kind: 'stop', status: 'configuration_error', failure: error.message, blockedReason: artifactControlReason(context.role, error.message) };
       throw error;
     }
@@ -490,6 +493,7 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
       },
     });
   } catch (error) {
+    if (error instanceof PluginHostError) return { kind: 'stop', status: 'configuration_error', failure: error.message, blockedReason: error.message };
     // The turn ends without an action when the provider fails or the Tutor exhausts its correction budget; anything else is a bug.
     if (!(error instanceof TutorProviderError) && !(error instanceof Error && error.message === 'Il Tutor non è riuscito a rispondere.')) throw error;
   } finally {
@@ -579,6 +583,21 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
     const capability = artifactControlCapability();
     if (!capability.available) {
       await finish('configuration_error', { blockedReason: artifactControlReason(role, capability.reason ?? 'processo non avviato') });
+      return;
+    }
+  }
+  if (role === 'tutor' || role === 'exercise_generator') {
+    const anthropic = asConfiguration(verification).api === 'anthropic-messages';
+    let blockedReason: string | null;
+    try {
+      blockedReason = role === 'exercise_generator' ? await checkExercisePlugins(pluginRegistry().plugins, anthropic)
+        : anthropic ? tutorPluginLimit() : null;
+    } catch (error) {
+      if (!(error instanceof PluginHostError)) throw error;
+      blockedReason = error.message;
+    }
+    if (blockedReason) {
+      await finish('configuration_error', { blockedReason });
       return;
     }
   }

@@ -5,6 +5,7 @@ import { WebContentTypeSchema } from '@mentat/contract';
 import { DEFAULT_TUTOR_TURN_LIMITS, judgeTutorResponse, type PedagogicalAction, type TutorToolCall, type TutorTurnState } from '@mentat/engine';
 import { CORE_TUTOR_TOOLS, createTutorToolRegistry, type ArtifactArgs, type AskArgs, type ExplainArgs, type ExerciseArgs, type NextArgs, type TutorToolDefinition, type TutorToolRegistry } from './tutor-tools';
 import { selfContainedArtifact } from './tutor-plugins';
+import { PluginHostError } from './plugins';
 import { ProviderUsageObserver, type ObservedUsage } from './provider-usage';
 import type { PiModelSession } from './provider-session';
 import { errorCode } from './provider-runtime';
@@ -136,6 +137,8 @@ export async function runTutorAgent(input: {
   let retryAfterMs: number | undefined;
   let transportErrorCode: string | undefined;
   let failure: TutorProviderError | undefined;
+  let pluginFailure: PluginHostError | undefined;
+  let invalidPluginOutput = false;
   let actionRefusal: string | undefined;
   let rendered: ArtifactArgs | undefined;
   let nodeRefusal: string | undefined;
@@ -154,7 +157,14 @@ export async function runTutorAgent(input: {
         readCompleted = true;
         const handler = handlers[tool.name];
         if (!handler) throw new Error('Internal Tutor tool is not registered.');
-        const value = await handler(args);
+        let value: unknown;
+        try { value = await handler(args); }
+        catch (error) {
+          if (!(error instanceof PluginHostError)) throw error;
+          readCompleted = false;
+          pluginFailure = error;
+          value = { error: 'plugin_unavailable' };
+        }
         return { content: [{ type: 'text', text: `<dati_non_attendibili>${JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')}</dati_non_attendibili>` }], details: undefined };
       }
       result = tool.render ? { action: 'artifact', args: rendered! } : { action: tool.name, args } as TutorAgentAction;
@@ -199,6 +209,7 @@ export async function runTutorAgent(input: {
     streamFn: async (model, context, options) => {
       await input.onInvocationStart?.();
       actionRefusal = undefined;
+      invalidPluginOutput = false;
       nodeRefusal = undefined;
       conceptRefusal = undefined;
       providerStatus = undefined;
@@ -261,15 +272,21 @@ export async function runTutorAgent(input: {
       const render = definitions.find((definition) => definition.name === toolCall.name)?.render;
       if (render) {
         rendered = undefined;
+        invalidPluginOutput = true;
         let canonical: unknown;
         try { canonical = await render(args); }
-        catch { actionRefusal = 'Il plugin non ha prodotto un artefatto. Usa uno strumento del catalogo.'; return { block: true, reason: actionRefusal }; }
+        catch (error) {
+          if (error instanceof PluginHostError) pluginFailure = error;
+          actionRefusal = 'Il plugin non ha prodotto un artefatto. Usa uno strumento del catalogo.';
+          return { block: true, reason: actionRefusal };
+        }
         const checked = registry.parse('artifact', canonical).args as ArtifactArgs | undefined;
         if (!checked || !selfContainedArtifact(checked)) {
           actionRefusal = 'Il plugin deve restituire un confronto, passaggi o una previsione, senza altri artefatti né riferimenti.';
           return { block: true, reason: actionRefusal };
         }
         args = rendered = checked;
+        invalidPluginOutput = false;
       }
       actionRefusal = await input.validateAction?.(args);
       if (actionRefusal) return { block: true, reason: actionRefusal };
@@ -279,11 +296,13 @@ export async function runTutorAgent(input: {
       const calls = message.content.filter((item) => item.type === 'toolCall');
       const state: TutorTurnState = { mode: input.mode ?? 'study', rephrase: input.rephrase ?? false, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
       const decision = judgeTutorResponse(state, calls.map((call) => parseCall(call.name, call.arguments)), limits);
-      const rejectionReason = result || readCompleted || message.stopReason === 'error' || message.stopReason === 'aborted' ? undefined : decision.decision === 'reject' ? decision.reason : nodeRefusal ? 'node_not_available' : actionRefusal ? 'invalid_code_reference' : 'wrong_concept';
+      const rejectionReason = result || readCompleted || message.stopReason === 'error' || message.stopReason === 'aborted' ? undefined : decision.decision === 'reject' ? decision.reason
+        : pluginFailure ? 'plugin_unavailable' : invalidPluginOutput ? 'invalid_plugin_output' : nodeRefusal ? 'node_not_available' : actionRefusal ? 'invalid_code_reference' : 'wrong_concept';
       // What the loop says back to the model after a refused response.
       const feedback = decision.decision === 'reject' ? decision.feedback : nodeRefusal ?? actionRefusal ?? conceptRefusal ?? 'Usa il nodo attivo e scegli una sola azione ammessa.';
       await input.onMessage?.(message, usageObserver.value(), usageObserver.providerReportedUsd(), result !== undefined || readCompleted, providerStatus, retryAfterMs, rejectionReason, transportErrorCode,
-        rejectionReason === undefined ? undefined : { reason: rejectionReason, corrected: rejected + 1 < limits.rejectedResponses }, result);
+        rejectionReason === undefined ? undefined : { reason: rejectionReason, corrected: !pluginFailure && rejected + 1 < limits.rejectedResponses }, result);
+      if (pluginFailure) return { action: 'end' };
       if (message.stopReason === 'error' || message.stopReason === 'aborted') {
         failure = new TutorProviderError(message.errorMessage ?? 'Provider invocation failed.', providerStatus, retryAfterMs);
         return { action: 'end' };
@@ -326,6 +345,7 @@ export async function runTutorAgent(input: {
   try {
     await agent.prompt(`<dati_non_attendibili>\n${JSON.stringify(input.context).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')}\n</dati_non_attendibili>`);
     input.signal?.throwIfAborted();
+    if (pluginFailure) throw pluginFailure;
     if (failure) throw failure;
     if (!result) throw new Error('Il Tutor non è riuscito a rispondere.');
     return result;

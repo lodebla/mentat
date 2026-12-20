@@ -6,7 +6,7 @@ import { redactSecrets } from '@mentat/engine';
 export type TutorTraceRecord = Pick<TutorTraceStep, 'kind' | 'tool' | 'reason' | 'text'>;
 
 /** The refusals of the model's arguments: the call was malformed, named another node, cited code that is not there, or a node it cannot open. The others are blocks of the turn's rules. */
-const ARGUMENT_REFUSALS: Readonly<Record<string, true>> = { invalid_arguments: true, wrong_concept: true, invalid_code_reference: true, node_not_available: true };
+const ARGUMENT_REFUSALS: Readonly<Record<string, true>> = { invalid_arguments: true, invalid_plugin_output: true, wrong_concept: true, invalid_code_reference: true, node_not_available: true };
 
 /**
  * How the trace keeps each field of the tools' arguments (I21). The trace is a technical log, which never copies texts of answers or code
@@ -83,7 +83,13 @@ export function tutorTraceSteps(input: {
   const steps: TutorTraceRecord[] = [];
   if (input.prompt) steps.push({ kind: 'prompt', text: bounded(input.prompt) });
   const calls = input.message.content.filter((part) => part.type === 'toolCall');
-  for (const call of calls) steps.push({ kind: 'tool_call', tool: call.name, text: bounded(JSON.stringify(structuralArguments(call.arguments))) });
+  for (const call of calls) {
+    // Plugin authors choose the fields, including names such as `path` that have special meaning only for our own tools.
+    const args = /^(tool|artifact|exercise)_/.test(call.name)
+      ? { redacted: 'plugin', length: JSON.stringify(call.arguments)?.length ?? 0 }
+      : structuralArguments(call.arguments);
+    steps.push({ kind: 'tool_call', tool: call.name, text: bounded(JSON.stringify(args)) });
+  }
   if (input.refusal) {
     const tool = calls[0]?.name;
     steps.push({ kind: ARGUMENT_REFUSALS[input.refusal.reason] ? 'rejected_arguments' : 'code_block', ...(tool ? { tool } : {}), reason: input.refusal.reason });

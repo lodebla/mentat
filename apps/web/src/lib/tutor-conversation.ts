@@ -588,7 +588,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const classification = classifyProviderAttempt(!failed ? { kind: 'output_received' }
         : message.stopReason === 'aborted' ? { kind: 'stopped_by_mentat', reason: cancellation.signal.aborted ? 'cancelled' : 'silence' }
           : observationForError(new PiAiInvocationError('provider_error', message.errorMessage ?? '', status, retryAfterMs, transportErrorCode)));
-      const validation = failed ? undefined : accepted ? 'accepted' as const : 'refused' as const;
+      const validation = failed || rejectionReason === 'plugin_unavailable' ? undefined : accepted ? 'accepted' as const : 'refused' as const;
       history.push({ class: classification.class, ...(classification.cause ? { cause: classification.cause } : {}), ...(classification.unavailability ? { unavailability: classification.unavailability } : {}), ...(validation ? { validation } : {}) });
       const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
       const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });

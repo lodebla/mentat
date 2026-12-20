@@ -37,6 +37,7 @@
     {
       "id": "area",
       "level": 1,
+      "example": {"base": 7, "altezza": 4},
       "description": "Chiedi di riconoscere l’area di un rettangolo.",
       "fields": [
         {

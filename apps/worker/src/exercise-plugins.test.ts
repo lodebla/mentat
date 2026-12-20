@@ -3,6 +3,7 @@ import type { MentatPlugin } from '@mentat/contract';
 import { validateExerciseItem } from '@mentat/engine';
 import { compileExtensionDraft, exerciseExtensions, type ControlledDraft } from './exercise-plugins';
 import { argumentsOf, draftMatchesRequest, draftTool } from './exercise-preparation';
+import { checkExercisePlugins } from './generator-verification';
 
 const AREA = `(input) => {
   const area = input.base * input.altezza;
@@ -18,7 +19,7 @@ const AREA = `(input) => {
   };
 }`;
 const fields = [{ id: 'base', description: 'Base in cm', type: 'number' as const }, { id: 'altezza', description: 'Altezza in cm', type: 'number' as const }];
-const geom = (run: string, level: 1 | 2 | 3 = 1): MentatPlugin => ({ apiVersion: 1, id: 'geom', version: '1.0.0', name: 'Geometria', exercises: [{ id: 'area', description: 'Esercizio sull’area di un rettangolo.', fields, run, level }] });
+const geom = (run: string, level: 1 | 2 | 3 = 1): MentatPlugin => ({ apiVersion: 1, id: 'geom', version: '1.0.0', name: 'Geometria', exercises: [{ id: 'area', description: 'Esercizio sull’area di un rettangolo.', fields, run, level, example: { base: 7, altezza: 4 } }] });
 const request: ControlledDraft = { itemId: 'work-1', targetId: 'target-1', targetRevision: '2', level: 1, difficultyBand: 'easy', recallOnly: false };
 const matches = (item: unknown) => {
   const checked = validateExerciseItem(item);
@@ -61,6 +62,28 @@ describe('exercise types of installed plugins', () => {
     const [extension] = exerciseExtensions([geom(AREA, 2)], 2);
     const item = await compileExtensionDraft(extension!, { base: 3, altezza: 4 }, { ...request, level: 2 });
     expect(validateExerciseItem(item).valid).toBe(false);
+  });
+
+  it('checks examples of L1, L2 and L3 even when the provider would only send a native L2 draft', async () => {
+    expect(await checkExercisePlugins([geom(AREA)], false)).toBeNull();
+    for (const level of [1, 2, 3] as const) {
+      const issue = await checkExercisePlugins([geom('() => ({})', level)], false);
+      expect(issue).toContain(`exercise_geom__area`);
+      expect(issue).toContain(`livello ${level}`);
+    }
+  });
+
+  it('prefers recall only if the exercise measures it, never degrading a recall-only review', async () => {
+    const text = `() => ({type:'open_short',prompt:'Definisci area e perimetro',referenceAnswer:'Misura di superficie e misura di contorno.',
+      estimatedDurationSeconds:60,evaluation:{criteria:[{id:'a',text:'Superficie',measurement:'recall'},{id:'b',text:'Contorno',measurement:'recall'}]}})`;
+    const compile = (run: string, recallOnly: boolean) => compileExtensionDraft(exerciseExtensions([geom(run, 2)], 2)[0]!,
+      { base: 7, altezza: 4 }, { ...request, level: 2, recallOnly, preferRecall: true });
+    const hinted = `() => ({...(${text})(), hints:['Pensa al contorno.']})`;
+    const initial = await compile(hinted, false);
+    expect(initial).toMatchObject({ memoryMeasurement: 'none' });
+    expect(validateExerciseItem(initial).valid).toBe(true);
+    expect(validateExerciseItem(await compile(hinted, true)).valid).toBe(false);
+    expect(await compile(text, false)).toMatchObject({ memoryMeasurement: 'recall' });
   });
 
   it('reads no draft from a response that calls a type and submit_exercise_draft together', () => {

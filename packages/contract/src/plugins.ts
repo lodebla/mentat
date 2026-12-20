@@ -28,7 +28,8 @@ export const MentatPluginSchema = Type.Object({
   version: Type.String({ pattern: '^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$' }),
   tools: Type.Optional(Type.Array(Type.Object(handler, closed), members)),
   artifacts: Type.Optional(Type.Array(Type.Object(handler, closed), members)),
-  exercises: Type.Optional(Type.Array(Type.Object({ ...handler, level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]) }, closed), members)),
+  exercises: Type.Optional(Type.Array(Type.Object({ ...handler, example: Type.Record(id, Type.Union([Type.Boolean(), Type.Number(), Type.String(), Type.Array(Type.String())])),
+    level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]) }, closed), members)),
   providers: Type.Optional(Type.Array(provider, members)),
 }, closed);
 
@@ -40,6 +41,37 @@ export const PluginProviderListSchema = Type.Array(Type.Object({
   ...provider.properties, pluginId: id, pluginName: label, version: MentatPluginSchema.properties.version,
 }, closed));
 export type PluginProviderChoice = Static<typeof PluginProviderListSchema>[number];
+
+/** Only display data, never a request to read the project, generate an asset, load code or set a stored identity. */
+const text = Type.String({ minLength: 1 });
+export const PluginArtifactSchema = Type.Union([
+  Type.Object({ type: Type.Literal('steps'), steps: Type.Array(Type.Object({ text }, closed), { minItems: 2, maxItems: 8 }) }, closed),
+  Type.Object({ type: Type.Literal('compare'), alternatives: Type.Array(text, { minItems: 2, maxItems: 4 }),
+    criteria: Type.Array(text, { minItems: 2, maxItems: 6 }), cells: Type.Array(Type.Array(text)) }, closed),
+  Type.Object({ type: Type.Literal('predict'), question: text, options: Type.Array(text, { minItems: 2, maxItems: 5 }),
+    reveal: Type.Object({ text }, closed) }, closed),
+]);
+export type PluginArtifact = Static<typeof PluginArtifactSchema>;
+
+/** The contribution to a draft, before identity, target and study constraints. Admission still requires the engine and Solver. */
+const problem = { prompt: text, estimatedDurationSeconds: Type.Integer({ minimum: 1 }), hints: Type.Optional(Type.Array(text)) };
+const measurement = Type.Optional(Type.Union([Type.Literal('recall'), Type.Literal('application')]));
+const alternative = { id: text, text, distractorRationale: Type.Optional(text) };
+const option = Type.Object({ ...alternative, correct: Type.Boolean() }, closed);
+export const PluginExerciseSchema = Type.Union([
+  Type.Object({ ...problem, type: Type.Literal('multiple_choice'), options: Type.Array(option, { minItems: 2 }) }, closed),
+  Type.Object({ ...problem, type: Type.Literal('true_false'), options: Type.Array(option, { minItems: 2, maxItems: 2 }) }, closed),
+  Type.Object({ ...problem, type: Type.Literal('open_short'), referenceAnswer: text,
+    evaluation: Type.Object({ criteria: Type.Array(Type.Object({ id: text, text, measurement }, closed), { minItems: 2, maxItems: 4 }) }, closed) }, closed),
+  Type.Object({ ...problem, type: Type.Literal('matching'),
+    leftItems: Type.Array(Type.Object({ id: text, text, correctOptionId: text }, closed), { minItems: 3 }),
+    rightOptions: Type.Array(Type.Object(alternative, closed), { minItems: 4 }) }, closed),
+  Type.Object({ ...problem, type: Type.Literal('completion'), ordered: Type.Literal(true),
+    spaces: Type.Array(Type.Object({ id: text, acceptedAnswers: Type.Array(text, { minItems: 1 }), measurement,
+      options: Type.Optional(Type.Array(Type.Object(alternative, closed), { minItems: 1 })) }, closed), { minItems: 1 }) }, closed),
+]);
+export type PluginExercise = Static<typeof PluginExerciseSchema>;
+
 
 const distinct = (items: readonly { id: string }[]) => new Set(items.map((item) => item.id)).size === items.length;
 

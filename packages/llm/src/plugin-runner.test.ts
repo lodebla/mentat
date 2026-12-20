@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runPlugin } from './plugin-runner';
+import { invokePlugin, PluginHostError } from './plugins';
 
 const LOOP = 'function () { for (;;) {} }';
 
@@ -55,6 +56,8 @@ describe('plugin handlers in the isolated interpreter', () => {
   it('refuses a call at once while every process slot is busy and frees each slot when its process ends', async () => {
     const busy = Array.from({ length: 4 }, () => expect(runPlugin(LOOP, {})).rejects.toThrow('plugin_timeout'));
     await expect(runPlugin('() => 1', {})).rejects.toThrow('plugin_busy');
+    await expect(invokePlugin({ id: 'scale', description: 'Moltiplica', fields: [{ id: 'n', type: 'number', description: 'Numero' }], run: '({n}) => 2 * n' }, { n: 1 }))
+      .rejects.toBeInstanceOf(PluginHostError);
     await Promise.all(busy);
     await expect(runPlugin('() => 1', {})).resolves.toBe(1);
   });

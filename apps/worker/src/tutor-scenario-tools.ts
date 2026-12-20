@@ -3,6 +3,17 @@ import { learnerClaimVerified } from '@mentat/engine';
 import { createTutorToolRegistry, HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, OPEN_NODE_TUTOR_TOOL, REPOSITORY_TUTOR_TOOLS, TUTOR_SCENARIO_NODE, TUTOR_SCENARIO_NODES, TUTOR_SCENARIO_PRETEST_QUESTION, TUTOR_SCENARIO_ROADMAP, TUTOR_SCENARIO_VERIFIED_NODE, type OpenNodeArgs, type TutorScenario } from '@mentat/llm';
 import { NODE_UNAVAILABLE, openNodeRefusal, tutorPretestRead } from '../../web/src/lib/tutor-context';
 import { tutorPluginTools, WEB_SEARCH_TUTOR_TOOL } from '@mentat/llm';
+import { anthropicPluginLimit } from '../../../packages/llm/src/provider-policy';
+
+/** A role may have to work on a project with a repository, a notebook and web discovery all at once. */
+export function tutorPluginLimit(): string | null {
+  const extensions = tutorPluginTools().definitions;
+  if (!extensions.length) return null;
+  const core = createTutorToolRegistry().with([
+    ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, WEB_SEARCH_TUTOR_TOOL, OPEN_NODE_TUTOR_TOOL,
+  ]);
+  return anthropicPluginLimit(core.tools, extensions);
+}
 
 /**
  * The tools of a Tutor scenario of the model verification as the web turn offers them (`apps/web/src/lib/tutor-conversation.ts`): the

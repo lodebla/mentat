@@ -1,19 +1,13 @@
 import { Type } from '@sinclair/typebox';
-import type { PluginHandler } from '@mentat/contract';
+import { Value } from '@sinclair/typebox/value';
+import { PluginArtifactSchema, type PluginHandler } from '@mentat/contract';
 import { pluginRegistry } from './plugin-registry';
-import { invokePlugin, pluginName, pluginParameters } from './plugins';
+import { PluginHostError, invokePlugin, pluginName, pluginParameters } from './plugins';
 import { ExplainArgsSchema, type ArtifactArgs, type ExplainArgs, type TutorToolDefinition } from './tutor-tools';
 
 // A handler returns the display data, never an id, a second generation request, executable code or project references.
 export function selfContainedArtifact(args: ArtifactArgs): boolean {
-  const { artifact } = args;
-  if ('artifactId' in artifact) return false;
-  switch (artifact.type) {
-    case 'compare': return true;
-    case 'steps': return artifact.steps.every((step) => !step.codeRefs && !step.artifacts);
-    case 'predict': return !artifact.reveal.chart && !artifact.reveal.artifacts;
-    default: return false;
-  }
+  return Value.Check(PluginArtifactSchema, args.artifact);
 }
 
 function render(handler: PluginHandler) {
@@ -33,7 +27,10 @@ export function tutorPluginTools() {
       definitions.push({ name, kind: 'internal', description: tool.description, parameters: pluginParameters(tool.fields) });
       handlers[name] = async (args) => {
         try { return await invokePlugin(tool, args); }
-        catch { return { error: 'plugin_unavailable' }; }
+        catch (error) {
+          if (error instanceof PluginHostError) throw error;
+          return { error: 'plugin_invalid_output' };
+        }
       };
     }
     for (const artifact of plugin.artifacts ?? []) {

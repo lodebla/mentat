@@ -57,6 +57,18 @@ describe('I21: the turn trace is structural', () => {
     expect(JSON.parse(steps.at(-1)!.text!)).toEqual({ length: expect.any(Number) });
   });
 
+  it('redacts even malformed plugin arguments and fields named like the trusted host metadata', () => {
+    for (const name of ['tool_demo__explain', 'artifact_removed__ref', 'exercise_bad__nested']) {
+      const args = { path: 'estratto riservato', input: { conceptId: 'frase privata', type: 'valore personale', count: 7812 } };
+      const steps = tutorTraceSteps({ known: [], refusal: { reason: 'invalid_arguments', corrected: false },
+        message: message([{ type: 'toolCall', id: 'expired', name, arguments: args }]) });
+      const call = steps.find(({ kind }) => kind === 'tool_call')!;
+      expect(call.tool).toBe(name);
+      expect(JSON.parse(call.text!)).toEqual({ redacted: 'plugin', length: JSON.stringify(args).length });
+      expect(JSON.stringify(steps)).not.toMatch(/estratto riservato|frase privata|valore personale|7812/);
+    }
+  });
+
   it('treats arguments that are not an object at the root (encoded twice) as text', () => {
     const encodedTwice = JSON.stringify({ conceptId: 'joins', presentation: { message: 'La chiave esterna collega ordine e cliente' } });
     const steps = tutorTraceSteps({ known: [], refusal: { reason: 'invalid_arguments', corrected: false }, message: message([{ type: 'toolCall', id: 'c1', name: 'explain', arguments: encodedTwice as never }]) });

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ExerciseItemSchema, validateExerciseItem, type ExerciseItem } from '@mentat/engine';
+import type { MentatPlugin } from '@mentat/contract';
+import { anthropicPluginLimit } from '../../../packages/llm/src/provider-policy';
 import { pluginRegistry, solverInput, toolCallsOf, type GeneratorSuiteRole, type SolverFeedback } from '@mentat/llm';
 import { compileExtensionDraft, exerciseExtensions } from './exercise-plugins';
 import { ArtifactControlUnavailableError, validateStaticArtifactInChild } from './artifact-process';
@@ -64,6 +66,26 @@ function smallRoadmap(): ScenarioStep {
 // Exercises ----------------------------------------------------------------------------------------------------------
 
 const POOL_TARGET = { targetId: 't1', targetRevision: '1', statement: 'Spiegare quale join conserva le righe senza corrispondenza', level: 2, difficultyBand: 'intermediate' } as const;
+/** Exercise a real input of every installed format, including levels not chosen by the model on the SQL scenario. No provider calls. */
+export async function checkExercisePlugins(plugins: readonly MentatPlugin[], anthropic: boolean): Promise<string | null> {
+  for (const level of [1, 2, 3]) {
+    const extensions = exerciseExtensions(plugins, level);
+    if (anthropic && extensions.length) {
+      const limit = anthropicPluginLimit([draftTool], extensions.map(({ tool }) => tool));
+      if (limit) return limit;
+    }
+    for (const extension of extensions) {
+      const draft = await compileExtensionDraft(extension, extension.handler.example, {
+        itemId: randomUUID(), targetId: 'example', targetRevision: '1', level, difficultyBand: 'intermediate', recallOnly: false,
+      });
+      if (!validateExerciseItem(draft).valid) {
+        return `L’esempio di ${extension.tool.name} non produce un esercizio valido di livello ${level}. Correggi o rimuovi il plugin e riavvia i servizi.`;
+      }
+    }
+  }
+  return null;
+}
+
 /** The solver's feedback the decision receives: author-written, so the scenario judges the generator alone. */
 const AGREEING_FEEDBACK: SolverFeedback = { answer: 'Concordo con la soluzione prevista dalla bozza.', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
 
