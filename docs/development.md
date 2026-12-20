@@ -469,6 +469,18 @@ Quando un ticket introduce un nuovo comando, il suo route confronta tipo e paylo
 
 Le forme di envelope sono condivise da tutte le viste; provvisori e controlli arrivano sullo stesso flusso SSE dei fatti.
 
+## Percorsi condivisi nell’istanza
+
+Da **Percorsi condivisi** si può adottare un percorso senza generare una nuova roadmap. L’accesso richiede un account sulla stessa istanza: non è una pubblicazione sul Web. Non ci sono pagamenti.
+
+1. Un autore adulto sceglie un proprio progetto pronto, non importato da un repository né adottato, e con roadmap approvata. Prepara titolo, firma pubblica e descrizione. Una guida, risorse HTTPS con motivazione, testi del Notebook, esercitazioni per l’autoverifica e materiali della propria libreria sono facoltativi.
+2. Controlla l’anteprima **integrale**. Anche l’obiettivo, le competenze, i titoli dei concetti e i testi scelti possono contenere dati personali. Elimina i dati privati e i link con credenziali prima di condividere. `Appunti.md`, note, segni di lettura, conversazioni, immagini, risultati individuali e memoria non vengono trasferiti. Per un PDF viene condiviso il testo selezionato come fonte, non il file binario. Per le risorse esterne si condivide solo l’indirizzo con il suo contesto: Mentat non consulta la pagina.
+3. L’autore conferma i diritti e autorizza copie personali indipendenti. Un amministratore verifica la proposta e la approva o spiega il rifiuto all’autore. In un’installazione autonoma può esaminare anche le proprie proposte. Pubblicare una nuova edizione sostituisce la precedente nel catalogo. Il ritiro impedisce nuove adozioni, non cancella le copie consegnate.
+4. Chi adotta ottiene un progetto personale con il proprio Tutor, la propria memoria e un pre-test facoltativo. La guida e i testi sono nel Notebook. **Materiali** riapre le risorse, gli artefatti e le esercitazioni, che non assegnano voti o crediti. Chi segue un percorso vede le nuove edizioni e può adottarle in **un altro progetto**. L’autore non vede chi studia.
+
+L’SDK espone `getMarketplace`, `getPathRelease`, `previewPath`, `publishPath`, `decidePath`, `adoptPath`, `getPathMaterials` e `followPath`. Per riprovare un invio o un’adozione senza risposta, riusa lo stesso `commandId` e lo stesso contenuto. Se la selezione cambia, richiedi una nuova anteprima. Limiti per edizione: 1,5 MiB, guida di 40.000 caratteri, 8 documenti di 80.000 caratteri ciascuno, 12 link, 12 esercitazioni e 8 artefatti testuali (passi, confronto o previsione senza visuali incorporate).
+
+
 ## Plugin locali · API 1
 
 Un amministratore può estendere la propria installazione. Non occorre il servizio gestito. Il plugin è un file JSON con il contratto `MentatPlugin` di `@mentat/contract`. Per controllarlo prima di installarlo usa `isMentatPlugin(JSON.parse(text))` dello stesso pacchetto. Il file di esempio eseguibile `tests/fixtures/plugin-api/school.json` contiene una previsione, un esercizio e due configurazioni per i modelli.

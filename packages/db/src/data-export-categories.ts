@@ -450,6 +450,16 @@ const CATEGORIES: readonly DataExportCategory[] = [
       ) entries WHERE project_id IN (${ACCOUNT_PROJECTS}) ORDER BY project_id,kind,data`),
   }),
   category({
+    id: 'learning_paths', producer: 'percorsi condivisi',
+    description: 'Edizioni inviate con materiali, autorizzazioni ed esito della revisione. Copie adottate e scelta di seguire il percorso.',
+    fields: [['projectId', 'progetto'], ['kind', 'tipo di informazione'], ['data', 'edizione o materiali della copia']],
+    records: jsonRecords(`SELECT jsonb_build_object('projectId',project_id,'kind',kind,'data',data) AS record FROM (
+        SELECT l.source_project_id AS project_id,'release' AS kind,to_jsonb(r)-'decided_by' AS data
+          FROM path_releases r JOIN learning_paths l ON l.id=r.path_id
+        UNION ALL SELECT c.project_id,'copy',to_jsonb(c)-'project_id' FROM path_copies c
+      ) entries WHERE project_id IN (${ACCOUNT_PROJECTS}) ORDER BY project_id,kind,data`),
+  }),
+  category({
     id: 'study_coach', producer: 'studio/metodo di studio',
     description: 'Preferenze, riflessioni, strategie proposte, sicurezza dichiarata, allenamenti senza voto e collegamenti valutati. Gli allenamenti non conservano il testo delle tue risposte.',
     fields: [['projectId', 'progetto'], ['kind', 'tipo di informazione'], ['data', 'dati della scelta o della prova']],

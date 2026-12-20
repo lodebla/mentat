@@ -18,6 +18,7 @@ export * from './study-coach';
 export * from './plugins';
 export * from './waiting-practice';
 export * from './artifact-library';
+export * from './marketplace';
 
 const CapabilitySchema = Type.Union([
   Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),

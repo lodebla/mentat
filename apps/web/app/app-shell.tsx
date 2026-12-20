@@ -149,6 +149,7 @@ export function AppShell({ account, projects: initialProjects, theme, children }
         {/* Plain links, no list items: the page's own lists (projects, sessions, accounts) stay the only list items on screen. */}
         <div className="nav-list">
           <a href="/#today" className="nav-row" data-testid="nav-today" aria-current={pathname === '/' && currentProjectId === null ? 'page' : undefined}><Icon name="today" />Oggi</a>
+          <a href="/marketplace" className="nav-row" aria-current={pathname === '/marketplace' ? 'page' : undefined}><Icon name="map" />Percorsi condivisi</a>
         </div>
         <p className="nav-heading">Progetti <span className="nav-count">{projects.length}</span></p>
         {projects.length === 0

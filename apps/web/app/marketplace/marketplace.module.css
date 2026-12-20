@@ -1,0 +1,222 @@
+.board {
+  display: grid;
+  gap: 1.5rem;
+  max-width: 72rem;
+  margin-inline: auto;
+  padding: 1.5rem 1rem 3rem;
+  min-width: 0;
+}
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.top h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  color: var(--fg-strong);
+}
+
+.top h1:focus { outline: none; }
+.top h1:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-control); }
+
+.lede, .note, .empty, .count, .meta, .byline {
+  margin: 0;
+  color: var(--muted);
+}
+
+.lede { margin-block-start: 0.25rem; max-width: 60ch; }
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  color: var(--muted);
+}
+
+.section {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.section h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 1.125rem;
+  color: var(--fg-strong);
+}
+
+.list, .grid, .facts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list { display: grid; gap: 0.5rem; }
+
+.grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+}
+
+.item {
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+  min-width: 0;
+  padding: 0.875rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+}
+
+.itemHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.itemHead h2, .itemHead h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--fg-strong);
+  overflow-wrap: anywhere;
+}
+
+.itemHead h2 { font-size: 1.25rem; }
+.itemHead h2:focus { outline: none; }
+.itemHead h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-control); }
+
+.cardTitle { margin: 0; font-size: 1rem; }
+
+.titleButton {
+  all: unset;
+  cursor: pointer;
+  color: var(--accent-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  border-radius: var(--r-control);
+}
+
+.titleButton:hover { text-decoration: underline; }
+.titleButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.summary {
+  margin: 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
+}
+
+.filter {
+  display: grid;
+  gap: 0.25rem;
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.filter:last-child:not(:first-child) { flex: 0 1 12rem; }
+
+.filter input, .filter select { width: 100%; }
+
+.update, .reason, .confirm {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--r-inner);
+  overflow-wrap: anywhere;
+}
+
+.update { background: var(--accent-soft); color: var(--accent-text); }
+.reason { background: var(--surface-2); color: var(--fg); }
+
+.confirm {
+  display: grid;
+  gap: 0.5rem;
+  flex-basis: 100%;
+  background: var(--danger-soft);
+  color: var(--fg);
+}
+
+.confirm p { margin: 0; }
+
+.back { justify-self: start; }
+
+.detail {
+  display: grid;
+  gap: 1.25rem;
+  min-width: 0;
+}
+
+.detailHead { display: grid; gap: 0.5rem; }
+
+.panel {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+}
+
+.panel h3 { margin: 0; font-size: 1rem; color: var(--fg-strong); }
+
+.form {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 36rem;
+}
+
+.form input:not([type="checkbox"]), .form textarea { width: 100%; }
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+@media (max-width: 700px) {
+  .board { padding-inline: 0.75rem; gap: 1.25rem; }
+  .top > button { width: 100%; }
+  .actions > button { flex: 1 1 auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .titleButton { transition: none; }
+}

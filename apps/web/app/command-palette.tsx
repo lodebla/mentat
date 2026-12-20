@@ -75,6 +75,7 @@ export function CommandPalette({ isAdmin, projects, currentProjectId, nodes, onC
     return [
       { id: 'oggi', section: 'Vai a', label: 'Oggi', icon: 'today', run: () => go('/#today') },
       { id: 'nuovo-progetto', section: 'Vai a', label: 'Nuovo progetto', icon: 'plus', run: () => go('/#new-project') },
+      { id: 'percorsi-condivisi', section: 'Vai a', label: 'Percorsi condivisi', icon: 'map', run: () => go('/marketplace') },
       ...(current ? TABS.map(({ tab, label, icon }) => ({
         id: `scheda-${tab}`, section: current.topic, label, hint: 'Scheda', icon, run: () => openWorkspace(current.projectId, tab),
       })) : []),
