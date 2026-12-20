@@ -1,0 +1,197 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Conversation, LibraryChange, LibraryItem, TutorBlock } from '../packages/contract/src/index';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { artifactAnswer, explainAnswer, type ProviderAnswer } from './e2e/support/fixtb-study';
+import { studyEnvironment } from './fixtures/study';
+
+type Study = Awaited<ReturnType<typeof studyEnvironment>>;
+type Project = Awaited<ReturnType<Study['project']>>;
+
+const stepsWith = (marker: string) => ({ type: 'steps', steps: [{ text: `${marker}: il primario riceve la scrittura.` }, { text: 'La replica applica il log.' }] });
+const compareWith = (marker: string) => ({ type: 'compare', alternatives: [`${marker} sincrona`, 'Asincrona'], criteria: ['Latenza', 'Perdita possibile'], cells: [['Alta', 'Bassa'], ['Nessuna', 'Sì']] });
+const listArtifacts = (conceptId: string): ProviderAnswer => ({ name: 'list_artifacts', args: { conceptId } });
+const reuse = (message: string, item: LibraryItem, conceptId = 'a'): ProviderAnswer =>
+  ({ name: 'artifact', args: { conceptId, intent: 'Riusare', presentation: { message }, artifact: { artifactId: item.id, version: item.version } } });
+const blockOf = (entry: Conversation['entries'][number]): TutorBlock => entry.artifacts![0]! as TutorBlock;
+/** What a reused copy must keep exactly: everything but its identity and the state of the session that shows it. */
+const content = (block: TutorBlock) => { const copy: Record<string, unknown> = { ...block }; for (const key of ['artifactId', 'artifactVersion', 'step', 'version']) delete copy[key]; return copy; };
+const save = (block: TutorBlock, overrides: Partial<Record<string, unknown>> = {}) =>
+  ({ type: 'save', artifactId: block.artifactId, artifactVersion: block.artifactVersion!, title: 'La replica a passi', language: 'it', confirmed: true, targetId: 'a1', targetRevision: '1', ...overrides }) as LibraryChange;
+const link = (item: LibraryItem, type: 'link' | 'unlink' = 'link', target = { targetId: 'a1', targetRevision: '1' }): LibraryChange => ({ type, id: item.id, version: item.version, ...target });
+
+describe('Libreria privata degli artefatti', () => {
+  let study: Study;
+  let p1: Project;
+  let p2: Project;
+  beforeAll(async () => { study = await studyEnvironment(); }, 120_000);
+  beforeAll(async () => { p1 = await study.project('Replica'); p2 = await study.project('Basi di dati distribuite'); }, 120_000);
+  afterAll(async () => { await study?.close(); }, 60_000);
+
+  const change = (projectId: string, value: LibraryChange) => study.client.changeArtifactLibrary(projectId, { commandId: newCommandId(), change: value });
+  const library = (projectId: string) => study.client.getArtifactLibrary(projectId);
+  const entry = async (projectId: string, id: string) => (await library(projectId)).entries.find((item) => item.id === id);
+  const rejected = (promise: Promise<unknown>, status: number) => expect(promise).rejects.toMatchObject({ status });
+  const malformed = (promise: Promise<unknown>) => expect(promise).rejects.toSatisfy((error: unknown) => error instanceof TypeError || (error as { status?: number }).status === 400);
+  /** Shows a block in the first project and saves it under a title of its own. */
+  const savedBlock = async (artifact: object, title: string) => {
+    const block = blockOf(await p1.send('Mostramelo.', artifactAnswer('Eccolo.', artifact)));
+    expect(block).toMatchObject({ status: 'ready' });
+    await change(p1.projectId, save(block, { title }));
+    const item = (await library(p1.projectId)).entries.find((candidate) => candidate.title === title);
+    expect(item).toMatchObject({ type: block.type, ownerProjectId: p1.projectId, available: true, bindings: [] });
+    return { block, item: item! };
+  };
+
+  it('salva solo un blocco confermato sul target e sulla revisione correnti, una volta sola per origine', async () => {
+    const block = blockOf(await p1.send('Spiegami a passi.', artifactAnswer('Seguiamo i passi.', stepsWith('LIBRERIA-SAVE'))));
+    const empty = await library(p1.projectId);
+    expect(empty.entries.filter((item) => item.ownerProjectId === p1.projectId && item.type === 'steps')).toEqual([]);
+    expect(empty.targets).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'a1', revision: '1', conceptId: 'a', level: 2 }), expect.objectContaining({ id: 'a2', revision: '1', conceptId: 'a', level: 2 }),
+    ]));
+
+    await malformed(change(p1.projectId, save(block, { confirmed: false })));
+    await malformed(change(p1.projectId, { type: 'save', artifactId: block.artifactId } as unknown as LibraryChange));
+    await malformed(study.client.changeArtifactLibrary(p1.projectId, { commandId: newCommandId(), change: { type: 'publish' } } as never));
+    await rejected(change(p1.projectId, save(block, { targetId: 'inesistente' })), 409);
+    await rejected(change(p1.projectId, save(block, { targetRevision: '2' })), 409);
+    await rejected(change(p1.projectId, save(block, { artifactVersion: block.artifactVersion! + 1 })), 409);
+    await rejected(change(randomUUID(), save(block)), 404);
+    await rejected(study.client.getArtifactLibrary(randomUUID()), 404);
+    const before = await library(p1.projectId);
+    expect(before.entries.some((item) => item.title === 'La replica a passi')).toBe(false);
+
+    const first = { commandId: newCommandId(), change: save(block) };
+    expect(await study.client.changeArtifactLibrary(p1.projectId, first)).toEqual(await study.client.changeArtifactLibrary(p1.projectId, first));
+    await change(p1.projectId, save(block));
+    const saved = (await library(p1.projectId)).entries.filter((item) => item.title === 'La replica a passi');
+    expect(saved).toHaveLength(1);
+    const item = saved[0]!;
+    expect(item).toMatchObject({ type: 'steps', language: 'it', level: 2, ownerProjectId: p1.projectId, available: true, bindings: [], savedByMe: true, useful: 0 });
+    expect(item.id).not.toBe(block.artifactId);
+    // The private library is the same from every project of the owner; bindings are per project.
+    expect(await entry(p2.projectId, item.id)).toEqual(item);
+
+    // Another account sees neither the library nor the projects.
+    const other = await study.client.createAccount({ email: 'library-other@example.test', password: 'a-long-library-other-password', birthYear: 1993 });
+    const login = await fetch(`${study.environment.baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: other.email, password: 'a-long-library-other-password' }) });
+    expect(login.status).toBe(200);
+    const cookie = login.headers.get('set-cookie')!.split(';', 1)[0]!;
+    const stranger = new MentatClient({ baseUrl: study.environment.baseUrl!, fetch: (input, init = {}) => { const headers = new Headers(init.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
+    await rejected(stranger.getArtifactLibrary(p1.projectId), 404);
+    await rejected(stranger.getArtifactLibrary(p2.projectId), 404);
+    await rejected(stranger.changeArtifactLibrary(p2.projectId, { commandId: newCommandId(), change: link(item) }), 404);
+    await rejected(stranger.changeArtifactLibrary(p1.projectId, { commandId: newCommandId(), change: { type: 'remove', id: item.id, version: item.version } }), 404);
+    expect(await entry(p2.projectId, item.id)).toEqual(item);
+    await change(p1.projectId, { type: 'remove', id: item.id, version: item.version });
+  }, 120_000);
+
+  it('rende il contenuto disponibile al Tutor di un altro progetto solo dopo il collegamento esplicito, e solo per quel concetto, come copia locale indipendente', async () => {
+    const marker = 'LIBRERIA-REUSE';
+    const { block: source, item } = await savedBlock(stepsWith(marker), 'Passi da riusare');
+    await study.client.recordArtifactInteraction(p1.projectId, { commandId: newCommandId(), artifactId: source.artifactId, step: 2 });
+
+    // Not linked: the second project's Tutor neither lists nor reuses it.
+    let from = study.requests.length;
+    expect((await p2.send('Che cosa abbiamo già?', listArtifacts('a'), explainAnswer('Niente di pronto.'))).text).toBe('Niente di pronto.');
+    const unlinked = await p2.send('Riusa quello.', reuse('Dalla libreria.', item), explainAnswer('Non lo posso usare.'));
+    expect(unlinked.text).toBe('Non lo posso usare.');
+    expect(unlinked.artifacts ?? []).toEqual([]);
+    expect(study.requests.slice(from).join('')).not.toContain(marker);
+    expect(study.requests.slice(from, from + 2).join('')).not.toContain(item.id);
+
+    await rejected(change(p1.projectId, link(item)), 409);
+    await rejected(change(p2.projectId, { ...link(item), version: item.version + 1 } as LibraryChange), 409);
+    await rejected(change(p2.projectId, link(item, 'link', { targetId: 'a1', targetRevision: '2' })), 409);
+    await rejected(change(p2.projectId, link(item, 'link', { targetId: 'inesistente', targetRevision: '1' })), 409);
+    await rejected(change(p2.projectId, { ...link(item), id: randomUUID() } as LibraryChange), 409);
+    await rejected(change(randomUUID(), link(item)), 404);
+    await malformed(change(p2.projectId, { type: 'link', id: item.id } as unknown as LibraryChange));
+    expect((await entry(p2.projectId, item.id))!.bindings).toEqual([]);
+
+    await change(p2.projectId, link(item));
+    const linked = (await entry(p2.projectId, item.id))!;
+    expect(linked.bindings).toEqual([{ targetId: 'a1', targetRevision: '1' }]);
+    expect(linked).toMatchObject({ version: item.version, fingerprint: item.fingerprint, available: true });
+    expect((await entry(p1.projectId, item.id))!.bindings).toEqual([]);
+
+    // Another concept of the same project does not see it.
+    const onA = (await study.client.getProject(p2.projectId)).focus;
+    await study.client.activateSession(p2.projectId, { commandId: newCommandId(), expectedActivationVersion: onA.activationVersion, nodeId: 'b' });
+    from = study.requests.length;
+    expect((await p2.send('Che cosa c’è per Beta?', listArtifacts('b'), explainAnswer('Niente per Beta.'))).text).toBe('Niente per Beta.');
+    expect(study.requests.slice(from, from + 2).join('')).not.toContain(item.id);
+    expect((await p2.send('Usalo qui.', reuse('Su Beta.', item, 'b'), explainAnswer('Non vale per Beta.'))).artifacts ?? []).toEqual([]);
+    const onB = (await study.client.getProject(p2.projectId)).focus;
+    await study.client.activateSession(p2.projectId, { commandId: newCommandId(), expectedActivationVersion: onB.activationVersion, nodeId: 'a', sessionId: p2.sessionId });
+
+    from = study.requests.length;
+    const reused = await p2.send('Riprendi la libreria.', listArtifacts('a'), reuse('Dalla tua libreria.', item));
+    expect(study.requests.slice(from + 1).join('')).toContain(item.id);
+    // Ready in the same turn although no artifact generator is configured: the copy comes from the stored version.
+    const copy = blockOf(reused);
+    expect(copy).toMatchObject({ type: 'steps', status: 'ready' });
+    expect([source.artifactId, item.id]).not.toContain(copy.artifactId);
+    expect(content(copy)).toEqual(content(source));
+    expect(copy).not.toHaveProperty('step');
+    expect((await entry(p1.projectId, item.id))!.version).toBe(item.version);
+
+    // Interaction state belongs to each presentation.
+    await study.client.recordArtifactInteraction(p2.projectId, { commandId: newCommandId(), artifactId: copy.artifactId, step: 1 });
+    const shown = async (projectId: string, artifactId: string) => (await study.client.getProject(projectId)).conversation!.entries.flatMap((e) => e.artifacts ?? []).find((b) => b.artifactId === artifactId);
+    expect(await shown(p1.projectId, source.artifactId)).toMatchObject({ step: 2 });
+    expect(await shown(p2.projectId, copy.artifactId)).toMatchObject({ step: 1 });
+    expect(await shown(p1.projectId, copy.artifactId)).toBeUndefined();
+
+    await change(p2.projectId, { type: 'feedback', id: item.id, version: item.version, useful: true });
+    expect(await entry(p1.projectId, item.id)).toMatchObject({ useful: 1, version: item.version, fingerprint: item.fingerprint });
+
+    // Revoked, the Tutor can no longer use it; linked again, it can.
+    await change(p2.projectId, link(item, 'unlink'));
+    expect((await entry(p2.projectId, item.id))!.bindings).toEqual([]);
+    expect((await p2.send('Ancora quello.', reuse('Di nuovo.', item), explainAnswer('Non è più collegato.'))).artifacts ?? []).toEqual([]);
+    await change(p2.projectId, link(item));
+    expect(blockOf(await p2.send('Ora sì.', reuse('Eccolo di nuovo.', item)))).toMatchObject({ type: 'steps', status: 'ready' });
+    expect((await entry(p2.projectId, item.id))!.version).toBe(item.version);
+
+    // Only the owner project removes it; the second project keeps its own copy, and the origin is never eligible again.
+    await rejected(change(p2.projectId, { type: 'remove', id: item.id, version: item.version }), 409);
+    await change(p1.projectId, { type: 'remove', id: item.id, version: item.version });
+    expect(await entry(p1.projectId, item.id)).toBeUndefined();
+    expect(await entry(p2.projectId, item.id)).toBeUndefined();
+    const kept = await shown(p2.projectId, copy.artifactId);
+    expect(kept).toMatchObject({ step: 1 });
+    expect(content(kept as TutorBlock)).toEqual(content(source));
+    await rejected(change(p1.projectId, save(source)), 409);
+    await rejected(change(p2.projectId, link(item)), 409);
+    expect((await p2.send('E adesso?', reuse('Ancora.', item), explainAnswer('Non c’è più.'))).artifacts ?? []).toEqual([]);
+    expect((await library(p1.projectId)).entries.some((candidate) => candidate.id === item.id)).toBe(false);
+  }, 120_000);
+
+  it('non offre un contenuto segnalato né quello di una sessione cancellata', async () => {
+    const { block: reported, item } = await savedBlock(compareWith('LIBRERIA-REPORT'), 'Confronto segnalato');
+    await study.client.recordArtifactInteraction(p1.projectId, { commandId: newCommandId(), artifactId: reported.artifactId, version: reported.artifactVersion!, kind: 'report', value: { reason: 'wrong' } });
+    expect(await entry(p1.projectId, item.id)).toMatchObject({ available: false });
+    await rejected(change(p2.projectId, link(item)), 409);
+    expect((await p2.send('Usa il confronto.', reuse('Confronto.', item), explainAnswer('Non disponibile.'))).artifacts ?? []).toEqual([]);
+    await change(p1.projectId, { type: 'remove', id: item.id, version: item.version });
+
+    const flagged = blockOf(await p1.send('Un altro.', artifactAnswer('Altri passi.', stepsWith('LIBRERIA-FLAGGED'))));
+    await study.client.recordArtifactInteraction(p1.projectId, { commandId: newCommandId(), artifactId: flagged.artifactId, version: flagged.artifactVersion!, kind: 'report', value: { reason: 'wrong' } });
+    await rejected(change(p1.projectId, save(flagged)), 409);
+
+    // Erasing the session that holds the origin takes the content out of the library and out of every Tutor that had it linked.
+    const marker = 'LIBRERIA-ERASED';
+    const focus = (await study.client.getProject(p1.projectId)).focus;
+    const session = (await study.client.activateSession(p1.projectId, { commandId: newCommandId(), expectedActivationVersion: focus.activationVersion, nodeId: 'a', newChat: true })).refs.sessionId!;
+    const { item: erasable } = await savedBlock(stepsWith(marker), 'Passi cancellati');
+    await change(p2.projectId, link(erasable));
+    expect(await study.environment.runCli(['erase', '--session', session])).toBe('Session erased.');
+    expect((await entry(p1.projectId, erasable.id))?.available ?? false).toBe(false);
+    expect(JSON.stringify(await library(p2.projectId))).not.toContain(marker);
+    const from = study.requests.length;
+    expect((await p2.send('Usa i passi.', listArtifacts('a'), reuse('Cancellati.', erasable), explainAnswer('Non ci sono più.'))).artifacts ?? []).toEqual([]);
+    expect(study.requests.slice(from).join('')).not.toContain(marker);
+  }, 120_000);
+});
