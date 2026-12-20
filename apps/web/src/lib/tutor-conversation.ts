@@ -15,6 +15,7 @@ import { learnerNow } from './account-clock';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readPretest, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
 import { canReuseLibraryArtifact, copyFromLibrary, listLibraryArtifacts } from '@mentat/db';
+import { tutorPluginTools } from '@mentat/llm';
 import { accountNow, chatSectionIdle, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
@@ -406,14 +407,18 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       ...(library.length ? { libreria: library.slice(0, 5) } : {}), ...(confirmedReads.length ? { confirmedReads } : {}) });
     // The history tools are the Tutor's alone: no generator registry carries them. A study chat's Tutor may also open another node (ONECHAT).
     const movable = turn.kind === 'study' && !explainAgain;
+    const plugins = movable && !turn.exercise_id && !rephrase ? tutorPluginTools() : null;
     const registry = createTutorToolRegistry().with([
       ...hasSources ? REPOSITORY_TUTOR_TOOLS : [], ...HISTORY_TUTOR_TOOLS, ...notebook ? [NOTEBOOK_TUTOR_TOOL] : [],
       ...web?.targets.length ? [WEB_SEARCH_TUTOR_TOOL] : [], ...movable ? [OPEN_NODE_TUTOR_TOOL] : [],
+      ...plugins?.definitions ?? [],
     ]);
     const historyCaller = { accountId: turn.account_id, projectId: turn.project_id, limits: readLimits().history };
     let webRead: WebRead = {};
     let sentWebQuery = false;
     const historyTools = {
+      ...Object.fromEntries(Object.entries(plugins?.handlers ?? {}).map(([name, handler]) =>
+        [name, (args: unknown) => recordRead(`plugin:${name}`, () => handler(args), false)])),
       ...web ? { web_search: (input: unknown) => recordRead('web:risorse didattiche', async () => {
         if (sentWebQuery) return { error: 'search_limit' };
         const args = input as WebSearchArgs;
@@ -575,7 +580,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       partialSaveTimer = setInterval(() => void savePartialText(), limits.tutorPartialSaveMs);
     }, onFirstToken: async () => { firstTokenMs = Math.round(performance.now() - start); turnFirstTokenMs ??= Math.round(performance.now() - turnStart); }, onProvisional: async (text) => {
       partialText = text;
-    }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs, rejectionReason, transportErrorCode, refusal) => {
+    }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs, rejectionReason, transportErrorCode, refusal, confirmed) => {
       clearInterval(partialSaveTimer);
       await savePartialText();
       if (partialSaveError) throw partialSaveError;
@@ -587,8 +592,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       history.push({ class: classification.class, ...(classification.cause ? { cause: classification.cause } : {}), ...(classification.unavailability ? { unavailability: classification.unavailability } : {}), ...(validation ? { validation } : {}) });
       const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
       const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
-      const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'artifact' || part.name === 'exercise' || part.name === 'next' || part.name === 'open_node')) : undefined;
-      const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments, ...webRead, ...suggestion } : null;
+      // Recover the checked canonical action, not the plugin call or the arguments used to render it.
+      const output = accepted && !failed && confirmed ? { ...confirmed, ...webRead, ...suggestion } : null;
       // A stop by Mentat keeps why as a code the technical retention never clears (I12): the silence ceiling or a cancellation.
       const stopReason = message.stopReason !== 'aborted' ? null : cancellation.signal.aborted ? 'cancelled' : 'silence';
       const trace = tutorTraceSteps({

@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ExerciseItemSchema, validateExerciseItem, type ExerciseItem } from '@mentat/engine';
-import { solverInput, toolCallsOf, type GeneratorSuiteRole, type SolverFeedback } from '@mentat/llm';
+import { pluginRegistry, solverInput, toolCallsOf, type GeneratorSuiteRole, type SolverFeedback } from '@mentat/llm';
+import { compileExtensionDraft, exerciseExtensions } from './exercise-plugins';
 import { ArtifactControlUnavailableError, validateStaticArtifactInChild } from './artifact-process';
 import { argumentsOf, summarySchema, summarySystemPrompt, summaryTool } from './context-summaries';
 import { ARTIFACTS_PROMPT, decisionSchema, decisionTool, draftMatchesRequest, draftTool, DRAFT_PROMPT, DECISION_PROMPT, finalMatchesDraft, renderFixedArtifacts } from './exercise-preparation';
@@ -18,6 +19,7 @@ import { artifactOutput, artifactRequestInput, artifactSystemPrompt, artifactToo
 
 export interface ScenarioRequest {
   readonly tool: Tool;
+  readonly alternatives?: Tool[];
   readonly systemPrompt: string;
   readonly input: string;
 }
@@ -68,11 +70,15 @@ const AGREEING_FEEDBACK: SolverFeedback = { answer: 'Concordo con la soluzione p
 /** One exercise of the target's pool: draft, then the decision on the solver's feedback, each checked as in the preparation. */
 function targetPool(): ScenarioStep {
   const itemId = randomUUID();
+  const extensions = exerciseExtensions(pluginRegistry().plugins, POOL_TARGET.level);
   return {
-    request: { tool: draftTool, systemPrompt: DRAFT_PROMPT + ARTIFACTS_PROMPT, input: JSON.stringify({ ...POOL_TARGET, itemId }) },
+    request: { tool: draftTool, alternatives: extensions.map(({ tool }) => tool), systemPrompt: DRAFT_PROMPT + ARTIFACTS_PROMPT, input: JSON.stringify({ ...POOL_TARGET, itemId }) },
     check: async (message) => {
       const args = callArguments(message, draftTool);
-      const draft = args && typeof args === 'object' && 'item' in args ? args.item : null;
+      const extension = args === undefined && extensions.find(({ tool }) => callArguments(message, tool) !== undefined);
+      const draft = extension
+        ? await compileExtensionDraft(extension, callArguments(message, extension.tool), { ...POOL_TARGET, itemId, recallOnly: false })
+        : args && typeof args === 'object' && 'item' in args ? args.item : null;
       if (!Value.Check(ExerciseItemSchema, draft)) return { failure: 'La bozza non è un esercizio valido.' };
       // As in the preparation: a snapshot or excerpts supplied by the model are discarded, the drawings are made by the code.
       const bare: ExerciseItem = { ...draft };

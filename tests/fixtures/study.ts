@@ -10,15 +10,17 @@ export const studySuggestion = {
 };
 
 /** A local provider and a real installation. Answer queues and cookies belong to this caller only. */
-export async function studyEnvironment(reviewer?: (request: string) => ProviderAnswer) {
+export async function studyEnvironment(reviewer?: (request: string) => ProviderAnswer, options: {
+  pluginDirectory?: string; exercise?(tools: string[], request: string): ProviderAnswer;
+} = {}) {
   const answers: ProviderAnswer[] = [];
   const requests: string[] = [];
   const provider = await startProvider((kind, body) => {
     if (kind !== 'tutor') return;
     requests.push(body);
     return answers.shift();
-  }, { secondNode: true, reviewer });
-  const environment = await createTestEnvironment({ startWeb: true, startWorker: true }).catch(async (error) => { await provider.close(); throw error; });
+  }, { secondNode: true, reviewer, exercise: options.exercise });
+  const environment = await createTestEnvironment({ startWeb: true, startWorker: true, pluginDirectory: options.pluginDirectory }).catch(async (error) => { await provider.close(); throw error; });
   const close = async () => { try { await environment.close(); } finally { await provider.close(); } };
   let cookie = '';
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (url, options) => {

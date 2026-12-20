@@ -301,7 +301,7 @@ type Invocation = { readonly kind: 'received'; readonly message: unknown } | { r
  * One request of a run, never repeated within the run: the response is checked against the eliminatory requirements, a provider
  * failure ends the run. Every HTTP request the SDK sends is counted: more than one for one invocation is an SDK retry.
  */
-async function invokeOnce(context: RunContext, tool: Tool, systemPrompt: string, userMessage: string): Promise<Invocation> {
+async function invokeOnce(context: RunContext, tools: Tool[], systemPrompt: string, userMessage: string): Promise<Invocation> {
   const attemptId = await startAttempt(context);
   const streamed = partialText(context, attemptId);
   let text = '';
@@ -311,7 +311,7 @@ async function invokeOnce(context: RunContext, tool: Tool, systemPrompt: string,
     const result = await invokePiAi({
       ...context.session,
       systemPrompt,
-      tools: [tool],
+      tools,
       input: userMessage,
       ...modelCallLimits(),
       fetch: (...args) => {
@@ -333,7 +333,7 @@ async function invokeOnce(context: RunContext, tool: Tool, systemPrompt: string,
     });
     await streamed.stop();
     const eliminatory = invocationEliminatoryFailure({
-      role: context.role, capabilities, firstTokenMs: result.firstTokenMs, httpRequests, message: result.message, tools: [tool],
+      role: context.role, capabilities, firstTokenMs: result.firstTokenMs, httpRequests, message: result.message, tools,
     });
     await recordReceived(context, attemptId, {
       message: result.message, usage: result.observedUsage, reportedUsd: result.providerReportedUsd,
@@ -361,7 +361,7 @@ async function invokeOnce(context: RunContext, tool: Tool, systemPrompt: string,
 
 /** The single request of a Reviewer or solver run. */
 async function singleInvocationRun(context: RunContext, tool: Tool, systemPrompt: string, userMessage: string, evaluate: (message: unknown) => string | null): Promise<RunResult> {
-  const invocation = await invokeOnce(context, tool, systemPrompt, userMessage);
+  const invocation = await invokeOnce(context, [tool], systemPrompt, userMessage);
   if (invocation.kind === 'ended') return invocation.result;
   const failure = evaluate(invocation.message);
   return { kind: 'evaluated', passed: failure === null, eliminatory: null, failure };
@@ -374,7 +374,7 @@ async function singleInvocationRun(context: RunContext, tool: Tool, systemPrompt
  */
 async function generatorRun(context: RunContext, first: ScenarioStep): Promise<RunResult> {
   for (let step: ScenarioStep | null = first; step;) {
-    const invocation = await invokeOnce(context, step.request.tool, step.request.systemPrompt, step.request.input);
+    const invocation = await invokeOnce(context, [step.request.tool, ...step.request.alternatives ?? []], step.request.systemPrompt, step.request.input);
     if (invocation.kind === 'ended') return invocation.result;
     let checked: StepCheck;
     try {

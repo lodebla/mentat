@@ -4,6 +4,7 @@ import { Type, type Static } from '@sinclair/typebox';
 import { WebContentTypeSchema } from '@mentat/contract';
 import { DEFAULT_TUTOR_TURN_LIMITS, judgeTutorResponse, type PedagogicalAction, type TutorToolCall, type TutorTurnState } from '@mentat/engine';
 import { CORE_TUTOR_TOOLS, createTutorToolRegistry, type ArtifactArgs, type AskArgs, type ExplainArgs, type ExerciseArgs, type NextArgs, type TutorToolDefinition, type TutorToolRegistry } from './tutor-tools';
+import { selfContainedArtifact } from './tutor-plugins';
 import { ProviderUsageObserver, type ObservedUsage } from './provider-usage';
 import type { PiModelSession } from './provider-session';
 import { errorCode } from './provider-runtime';
@@ -110,7 +111,7 @@ export async function runTutorAgent(input: {
   readonly fetch?: typeof fetch;
   /** `refusal`: on a refused response, its reason and whether a correction follows (the limit not reached). */
   readonly onMessage?: (message: AssistantMessage, usage: ObservedUsage | undefined, reportedUsd: number | undefined, accepted: boolean, status: number | undefined, retryAfterMs: number | undefined, rejectionReason: string | undefined, transportErrorCode?: string,
-    refusal?: { readonly reason: string; readonly corrected: boolean }) => Promise<void>;
+    refusal?: { readonly reason: string; readonly corrected: boolean }, confirmed?: TutorAgentAction) => Promise<void>;
 }): Promise<TutorAgentAction> {
   const preparation = input.mode === 'preparation';
   const registry = preparation ? preparationRegistry : input.registry ?? createTutorToolRegistry();
@@ -136,6 +137,7 @@ export async function runTutorAgent(input: {
   let transportErrorCode: string | undefined;
   let failure: TutorProviderError | undefined;
   let actionRefusal: string | undefined;
+  let rendered: ArtifactArgs | undefined;
   let nodeRefusal: string | undefined;
   let conceptRefusal: string | undefined;
   let usageObserver = new ProviderUsageObserver();
@@ -155,7 +157,7 @@ export async function runTutorAgent(input: {
         const value = await handler(args);
         return { content: [{ type: 'text', text: `<dati_non_attendibili>${JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')}</dati_non_attendibili>` }], details: undefined };
       }
-      result = { action: tool.name, args } as TutorAgentAction;
+      result = tool.render ? { action: 'artifact', args: rendered! } : { action: tool.name, args } as TutorAgentAction;
       return { content: [{ type: 'text', text: 'Azione confermata.' }], details: undefined, terminate: true };
     },
   }));
@@ -250,11 +252,24 @@ export async function runTutorAgent(input: {
         nodeRefusal = target === undefined ? 'open_node non è disponibile.' : await input.openNode?.(target) ?? (input.openNode ? undefined : 'open_node non è disponibile in questo turno.');
         return nodeRefusal ? { block: true, reason: nodeRefusal } : undefined;
       }
-      const args = registry.parse(toolCall.name, toolCall.arguments).args as Exclude<TutorAgentAction, { action: 'next' | 'open_node' }>['args'] | undefined;
+      let args = registry.parse(toolCall.name, toolCall.arguments).args as Exclude<TutorAgentAction, { action: 'next' | 'open_node' }>['args'] | undefined;
       if (!args || !inScope(args.conceptId)) {
         // A target's id given as the node's: the refusal names both ids, or the model repeats the same one.
         conceptRefusal = `Il conceptId «${String(args?.conceptId)}» non è ammesso: usa l’id del nodo attivo, «${input.conceptId}», mai l’id di un target.`;
         return { block: true, reason: conceptRefusal };
+      }
+      const render = definitions.find((definition) => definition.name === toolCall.name)?.render;
+      if (render) {
+        rendered = undefined;
+        let canonical: unknown;
+        try { canonical = await render(args); }
+        catch { actionRefusal = 'Il plugin non ha prodotto un artefatto. Usa uno strumento del catalogo.'; return { block: true, reason: actionRefusal }; }
+        const checked = registry.parse('artifact', canonical).args as ArtifactArgs | undefined;
+        if (!checked || !selfContainedArtifact(checked)) {
+          actionRefusal = 'Il plugin deve restituire un confronto, passaggi o una previsione, senza altri artefatti né riferimenti.';
+          return { block: true, reason: actionRefusal };
+        }
+        args = rendered = checked;
       }
       actionRefusal = await input.validateAction?.(args);
       if (actionRefusal) return { block: true, reason: actionRefusal };
@@ -268,7 +283,7 @@ export async function runTutorAgent(input: {
       // What the loop says back to the model after a refused response.
       const feedback = decision.decision === 'reject' ? decision.feedback : nodeRefusal ?? actionRefusal ?? conceptRefusal ?? 'Usa il nodo attivo e scegli una sola azione ammessa.';
       await input.onMessage?.(message, usageObserver.value(), usageObserver.providerReportedUsd(), result !== undefined || readCompleted, providerStatus, retryAfterMs, rejectionReason, transportErrorCode,
-        rejectionReason === undefined ? undefined : { reason: rejectionReason, corrected: rejected + 1 < limits.rejectedResponses });
+        rejectionReason === undefined ? undefined : { reason: rejectionReason, corrected: rejected + 1 < limits.rejectedResponses }, result);
       if (message.stopReason === 'error' || message.stopReason === 'aborted') {
         failure = new TutorProviderError(message.errorMessage ?? 'Provider invocation failed.', providerStatus, retryAfterMs);
         return { action: 'end' };

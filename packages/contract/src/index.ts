@@ -15,6 +15,7 @@ export * from './notebook';
 export * from './web-search';
 export * from './coding';
 export * from './study-coach';
+export * from './plugins';
 export * from './waiting-practice';
 export * from './artifact-library';
 

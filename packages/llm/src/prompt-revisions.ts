@@ -1,6 +1,7 @@
 import type { ProviderRole } from '@mentat/contract';
 import { readTestMode } from '../../instance/src/test-mode';
 import { reviewerPromptVersion } from './reviewer-tool';
+import { pluginRegistry } from './plugin-registry';
 
 /**
  * The revision of the prompts and tool contracts of each role (T25). Bump the role's value with every change to what its model reads or
@@ -38,10 +39,10 @@ import { reviewerPromptVersion } from './reviewer-tool';
  * under `TUTOR_RULES_REVISION`.
  */
 export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer'>, string>> = {
-  tutor: 'tutor-prompt-v22',
+  tutor: 'tutor-prompt-v23',
   solver: 'solver-prompt-v2',
-  exercise_generator: 'exercise-generator-prompt-v12',
-  roadmap_generator: 'roadmap-generator-prompt-v6',
+  exercise_generator: 'exercise-generator-prompt-v13',
+  roadmap_generator: 'roadmap-generator-prompt-v7',
   artifact_generator: 'artifact-generator-prompt-v6',
   continuity_summary: 'continuity-summary-prompt-v1',
 };
@@ -77,10 +78,12 @@ const ROLES: readonly ProviderRole[] = ['tutor', 'reviewer', 'solver', 'exercise
 export function rolePromptRevisions(environment: NodeJS.ProcessEnv = process.env): Readonly<Record<ProviderRole, string>> {
   const { promptRevisions: promptRevisionsJson, ruleRevision } = readTestMode(environment);
   const promptRevisions = promptRevisionsJson ? JSON.parse(promptRevisionsJson) as Partial<Record<ProviderRole, string>> : {};
+  const plugins = pluginRegistry(environment);
   return Object.fromEntries(ROLES.map((role) => {
     if (role === 'reviewer') return [role, reviewerPromptVersion(environment)];
     const prompt = promptRevisions[role] || ROLE_PROMPT_REVISIONS[role];
-    return [role, role === 'tutor' ? `${prompt}+${ruleRevision ?? TUTOR_RULES_REVISION}` : prompt];
+    if (role === 'tutor') return [role, `${prompt}+${ruleRevision ?? TUTOR_RULES_REVISION}${plugins.tutor}`];
+    return [role, role === 'exercise_generator' ? prompt + plugins.exercise_generator : prompt];
   })) as Record<ProviderRole, string>;
 }
 

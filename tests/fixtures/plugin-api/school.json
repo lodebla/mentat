@@ -1,0 +1,75 @@
+{
+  "apiVersion": 1,
+  "id": "school",
+  "version": "1.0.0",
+  "name": "Scuola di prova",
+  "providers": [
+    {
+      "id": "campus",
+      "label": "Modelli del campus",
+      "api": "openai-completions",
+      "accessMode": "local",
+      "models": [
+        {
+          "id": "lab-1",
+          "name": "Sintesi"
+        },
+        {
+          "id": "lab-2",
+          "name": "Spiegazioni"
+        }
+      ]
+    },
+    {
+      "id": "external",
+      "label": "Servizio con chiave",
+      "api": "openai-responses",
+      "accessMode": "api_key",
+      "models": [
+        {
+          "id": "lab-3",
+          "name": "Revisione"
+        }
+      ]
+    }
+  ],
+  "exercises": [
+    {
+      "id": "area",
+      "level": 1,
+      "description": "Chiedi di riconoscere l’area di un rettangolo.",
+      "fields": [
+        {
+          "id": "base",
+          "description": "Base in centimetri",
+          "type": "number"
+        },
+        {
+          "id": "altezza",
+          "description": "Altezza in centimetri",
+          "type": "number"
+        }
+      ],
+      "run": "(input) => {\n  const area = input.base * input.altezza;\n  return {\n    type: 'multiple_choice',\n    prompt: 'Un rettangolo ha base ' + input.base + ' cm e altezza ' + input.altezza + ' cm. Quanto misura la sua area?',\n    options: [\n      { id: 'a', text: area + ' cm²', correct: true },\n      { id: 'b', text: 2 * (input.base + input.altezza) + ' cm²', correct: false, distractorRationale: 'Confonde area e perimetro.' },\n      { id: 'c', text: (input.base + input.altezza) + ' cm²', correct: false, distractorRationale: 'Somma i lati invece di moltiplicarli.' },\n    ],\n    estimatedDurationSeconds: 60,\n  };\n}"
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "predict",
+      "description": "Confronta l’area prima e dopo il raddoppio di un lato.",
+      "fields": [
+        {
+          "id": "base",
+          "description": "Base in centimetri",
+          "type": "number"
+        },
+        {
+          "id": "altezza",
+          "description": "Altezza in centimetri",
+          "type": "number"
+        }
+      ],
+      "run": "({base, altezza}) => ({type:'predict', question:'Se raddoppi solo la base, che cosa succede all’area?',options:['Resta uguale', 'Raddoppia', 'Quadruplica'],reveal:{text:'L’area passa da ' + (base*altezza) + ' a ' + (2*base*altezza) + ' cm².'}})"
+    }
+  ]
+}

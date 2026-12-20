@@ -84,6 +84,7 @@ export async function createTestWebBuild(): Promise<{ readonly distDirectory: st
 
 export interface TestEnvironmentOptions {
   readonly clock?: Clock;
+  readonly pluginDirectory?: string;
   readonly startWeb?: boolean;
   readonly startWorker?: boolean;
   readonly deploymentMode?: 'self-hosted' | 'managed';
@@ -197,6 +198,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   const children: ManagedProcess[] = [];
   const childEnvironment = { ...process.env };
   delete childEnvironment.MENTAT_TEST_DATABASE_URL;
+  if (options.pluginDirectory) childEnvironment.MENTAT_PLUGINS_DIR = options.pluginDirectory;
+  else delete childEnvironment.MENTAT_PLUGINS_DIR;
   childEnvironment.DATABASE_URL = databaseUrl;
   childEnvironment.MENTAT_MASTER_KEY_FILE = masterKeyFile;
   childEnvironment.MENTAT_EXPORT_DIR = join(keyringDirectory, 'exports');

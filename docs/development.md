@@ -469,6 +469,36 @@ Quando un ticket introduce un nuovo comando, il suo route confronta tipo e paylo
 
 Le forme di envelope sono condivise da tutte le viste; provvisori e controlli arrivano sullo stesso flusso SSE dei fatti.
 
+## Plugin locali · API 1
+
+Un amministratore può estendere la propria installazione. Non occorre il servizio gestito. Il plugin è un file JSON con il contratto `MentatPlugin` di `@mentat/contract`. Per controllarlo prima di installarlo usa `isMentatPlugin(JSON.parse(text))` dello stesso pacchetto. Il file di esempio eseguibile `tests/fixtures/plugin-api/school.json` contiene una previsione, un esercizio e due configurazioni per i modelli.
+
+1. Scegli una cartella riservata al gestore, fuori dal repository e dalle cartelle degli studenti. Copia solo manifesti della cui provenienza ti fidi. Niente segreti. La descrizione di ciascuno strumento fa parte delle istruzioni che riceve il modello.
+2. Imposta `MENTAT_PLUGINS_DIR` con il percorso assoluto della cartella per server, worker e CLI. In Docker monta la stessa cartella in sola lettura nei due servizi `app` e `worker` (per esempio `/srv/mentat/plugins:/opt/mentat/plugins:ro`) e imposta la variabile sul percorso interno `/opt/mentat/plugins` in entrambi. Senza la variabile non si caricano plugin.
+3. Riavvia insieme i servizi e verifica di nuovo i ruoli coinvolti. Per aggiornare o rimuovere un plugin ferma entrambi i servizi, sostituisci o togli il file e ripeti il passaggio. Le presentazioni e gli esercizi già consegnati restano leggibili senza il plugin.
+
+Esempio completo per uno strumento del Tutor, file `scala.json`:
+
+```json
+{
+  "apiVersion": 1, "id": "unita", "version": "1.0.0", "name": "Misure",
+  "tools": [{
+    "id": "metri", "description": "Converti una misura da centimetri a metri.",
+    "fields": [{"id": "cm", "type": "number", "description": "Lunghezza in centimetri"}],
+    "run": "({cm}) => ({metri: cm / 100})"
+  }]
+}
+```
+
+Il modello vede `tool_unita__metri`, la descrizione e i campi, non il codice. Ogni ID inizia con una lettera minuscola ASCII e contiene al massimo 20 lettere minuscole e cifre. La versione ha tre numeri. Ogni gestore dichiara da 1 a 12 campi obbligatori: `number` finito, `boolean`, `text` (1–4096 caratteri) o `list` (1–12 stringhe da 1–1024 caratteri). `run` è un’espressione JavaScript sincrona: prende solo l’oggetto con quei campi e restituisce dati JSON. Il codice non può richiedere file, database, chiavi o rete. Non riceve implicitamente la conversazione. Le descrizioni e i risultati possono essere inviati al provider configurato. Non inserire dati personali nel manifesto.
+
+- `tools`: il Tutor usa il risultato come dato non attendibile, senza cambiare voti o stato del progetto.
+- `artifacts`: il modello indica il messaggio e i campi in `input`. Il gestore produce una presentazione `steps`, `compare` o `predict`. Mentat verifica i limiti, assegna l’identità e gestisce scelte e passi. Un plugin non può richiamare una fonte, un programma o una generazione aggiuntiva tramite la presentazione.
+- `exercises`: indica `level` (1, 2 o 3). La funzione restituisce il problema, le opzioni o gli spazi e i criteri del formato scelto. Mentat stabilisce livello, identità, obiettivo, revisione e memoria. Il Solver riceve solo il problema. I normali controlli e la decisione del generatore rimangono obbligatori. Non si installano valutatori alternativi.
+- `providers`: scegli il plugin in **Amministrazione → Modelli → Configura**. Il manifesto dichiara modelli, protocollo (`openai-completions` o `openai-responses`) e accesso (`local` o `api_key`). Seleziona separatamente l’endpoint e l’eventuale chiave. Il plugin non decide dove inviare i dati, non riceve la chiave e non modifica il consenso al provider.
+
+Limiti: 16 file JSON regolari da 256 KiB, 8 voci per categoria in ogni file, 24 gestori totali. Ogni esecuzione usa un interprete separato: massimo 32 KiB di sorgente, 128 KiB in ingresso, 64 KiB in uscita, memoria WebAssembly 32 MiB, interruzione dopo 1 secondo e arresto esterno a 3 secondi dall’avvio del programma. Per i test usa `pnpm exec vitest run --project unit packages/llm/src/plugin-registry.test.ts packages/llm/src/plugin-runner.test.ts`.
+
 ## Estendere il contratto pubblico
 
 1. Aggiungere tipi e schemi TypeBox in `packages/contract/src`; includere campi, stati ed eventi nel contratto tipizzato e rifiutare proprietà inattese.
