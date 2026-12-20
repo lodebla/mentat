@@ -4,21 +4,27 @@ import { useContext, useId, useMemo, useRef, useState, type KeyboardEvent } from
 import type { StaticArtifact, TutorBlock } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { StaticArtifactDisplay } from './static-artifact';
+import { CodingExercise } from './coding-block';
 import { useArtifactState } from './artifact-state';
 import { CodeCitations } from './code-citations';
 import { ArtifactsReadOnly } from './artifact-read-only';
 import { ArtifactReport, useArtifactDisplayOutcome } from './artifact-outcome';
 import { TutorMarkdown } from './tutor-markdown';
 
-const BLOCK_LABELS = { steps: 'Spiegazione a passi', compare: 'Confronto', predict: 'Previsione' } as const;
+const BLOCK_LABELS = { steps: 'Spiegazione a passi', compare: 'Confronto', predict: 'Previsione', coding: 'Esercizio JavaScript' } as const;
 
 /** Mentat components filled with Tutor contents: navigable steps, a complete comparison table, a locked prediction. */
 export function TutorBlockDisplay({ block, projectId }: { block: TutorBlock; projectId: string }) {
   useArtifactDisplayOutcome(projectId, block.artifactId, block.artifactVersion, block.status === 'ready' ? 'displayed' : undefined);
   if (block.status === 'reported') return <figure><p role="status">Grazie, non lo userò più</p><figcaption>{block.semanticSummary}</figcaption></figure>;
   return <figure className="tutor-block" style={{ marginInline: 0, maxWidth: '100%' }} aria-label={BLOCK_LABELS[block.type]}>
-    {block.type === 'steps' ? <StepsBlock block={block} projectId={projectId} /> : block.type === 'compare' ? <CompareBlock block={block} /> : <PredictBlock block={block} projectId={projectId} />}
-    <figcaption><small>Controllato che funzioni, non che sia corretto</small><details><summary data-testid={`tutor-block-description-${block.artifactId}`}>Descrizione testuale</summary><p>{block.semanticSummary}</p></details></figcaption>
+    {block.type === 'coding' && <CodingExercise block={block} projectId={projectId} />}
+    {block.type === 'steps' && <StepsBlock block={block} projectId={projectId} />}
+    {block.type === 'compare' && <CompareBlock block={block} />}
+    {block.type === 'predict' && <PredictBlock block={block} projectId={projectId} />}
+    <figcaption>{block.type === 'coding'
+      ? <small>Modifichi una copia privata. I test aiutano a fare pratica, non danno un voto.</small>
+      : <><small>Controllato che funzioni, non che sia corretto</small><details><summary data-testid={`tutor-block-description-${block.artifactId}`}>Descrizione testuale</summary><p>{block.semanticSummary}</p></details></>}</figcaption>
     <ArtifactReport projectId={projectId} artifactId={block.artifactId} version={block.artifactVersion} />
   </figure>;
 }
@@ -34,7 +40,7 @@ function VisualWithCitations({ artifact, projectId }: { artifact: StaticArtifact
 
 /** What a Tutor entry shows besides its text, wherever the entry is displayed: blocks and visuals with their citations. */
 export function EntryArtifacts({ artifacts, projectId }: { artifacts: readonly (TutorBlock | StaticArtifact)[]; projectId: string }) {
-  return artifacts.map((artifact) => artifact.type === 'steps' || artifact.type === 'compare' || artifact.type === 'predict'
+  return artifacts.map((artifact) => artifact.type === 'steps' || artifact.type === 'compare' || artifact.type === 'predict' || artifact.type === 'coding'
     ? <TutorBlockDisplay key={artifact.artifactId} block={artifact} projectId={projectId} />
     : <VisualWithCitations key={artifact.artifactId} artifact={artifact} projectId={projectId} />);
 }

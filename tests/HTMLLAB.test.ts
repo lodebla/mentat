@@ -4,7 +4,7 @@ import { checkLab } from '../apps/worker/src/lab-check';
 import { artifactOutput } from '../apps/worker/src/static-artifacts';
 import { startLabServer } from '../apps/web/src/lab-server';
 import { validLabState } from '../packages/artifacts/src/lab-state';
-import { acceleration, oscillation } from './fixtures/lab';
+import { acceleration, oscillation, replacementCounter } from './fixtures/lab';
 
 let server: Server | undefined;
 afterEach(() => { server?.close(); server?.closeAllConnections(); });
@@ -55,11 +55,9 @@ describe('Simulazioni in una pagina separata', () => {
     expect(validLabState({ value: source })).toBe(false);
   });
 
-  it('il costo delle sostituzioni non è cumulativo tra le chiamate di un’animazione', async () => {
-    const batch = `<script>for (let i=0; i<1100; i++) {
-      const next = document.createElement('span'); out.replaceChildren(next); next.append(String(i));
-    }</script>`;
-    const checked = await checkLab(`<h3>Contatore</h3><div id="out"></div><script>const out = document.getElementById('out')</script>${batch.repeat(10)}`);
+  it('prepara il contatore a più script prima delle sostituzioni in chat', async () => {
+    // The 11,000 updates run in HTMLLAB.spec.ts, across 110 real interactions, not in the one-second startup budget.
+    const checked = await checkLab(oscillation + replacementCounter);
     expect(checked.svg).toContain('data:image/png');
   });
 
@@ -73,6 +71,7 @@ describe('Simulazioni in una pagina separata', () => {
     ['scelta multipla non ripristinabile', '<select multiple><option>A</option><option>B</option></select>', /lab_failure/],
     ['errore dopo l’avvio', '<p>Prova</p><script>requestAnimationFrame(() => { throw Error("animazione") })</script>', /lab_failure/],
     ['blocco del programma', '<p>Prova</p><script>while (true) {}</script>', /lab_failure: .*Tempo/],
+    ['limite di memoria anche sui buffer', '<p>Prova</p><script>const blocks=[];for(let i=0;i<60;i++) blocks.push(new ArrayBuffer(1024*1024))</script>', /lab_failure/],
     ['richiesta esterna', '<p>Prova</p><script>fetch("https://example.org")</script>', /lab_failure/],
     ['risorsa esterna', '<p>Prova</p><img src="https://example.org/1.png">', /lab_failure|lab_request_blocked/],
     ['navigazione', '<p>Prova</p><script>location.href="https://example.org"</script>', /lab_failure/],

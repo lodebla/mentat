@@ -9,6 +9,7 @@ import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePanel } from './exercise-panel';
 import { EntryArtifacts } from './tutor-block';
+import { PrepareCodeQuestion } from './coding-block';
 import { ArtifactsReadOnly } from './artifact-read-only';
 import { CodeCitations } from './code-citations';
 import { RephraseControl, RephrasedFrom } from './rephrase-control';
@@ -471,6 +472,14 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // Resume the original question, not a second Tutor turn. Its confirmed reply closes both views, also after a reload.
   const resume = exercise?.phase === 'evaluated' && !responding && !shown?.commentingExercise
     && shown?.pausedQuestion?.exerciseId === exercise.exerciseId ? shown.pausedQuestion : undefined;
+  function prepareCodeQuestion(question: string) {
+    if (textKey.current !== draftKey || !composer.current) return 'Torna alla conversazione di questo esercizio.';
+    const combined = [text, question].filter(Boolean).join('\n\n');
+    if (combined.length > 10_000) return 'La domanda e il testo già in chat superano 10.000 caratteri. Riduci la bozza.';
+    setText(combined);
+    requestAnimationFrame(() => { composer.current?.focus(); composer.current?.scrollIntoView({ block: 'nearest' }); });
+    return undefined;
+  }
   const logOf = (shownItems: typeof items) => <ArtifactsReadOnly.Provider value={away !== null}><div className="tutor-log" aria-live="polite" aria-relevant="additions text">
     {shownItems.map(({ seq, entry, resumption, section }) => section ? <h3 key={`section:${seq}`} id={`tutor-section-${sessionId ?? ''}-${seq}`} tabIndex={-1} className="tutor-section-heading" data-testid="tutor-section-heading">{nodeTitle(section.nodeId)}</h3> : resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" data-entry-id={entry.entryId} tabIndex={-1} data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
       {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}
@@ -481,7 +490,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.interrupted && <p className="tutor-note" data-tone="danger">risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}
       {entry.delivery === 'queued' && <p className="tutor-note">{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}
       {entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}
-      {entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}
+      {entry.artifacts && <PrepareCodeQuestion.Provider value={away || exerciseBlocking || !sessionId ? null : prepareCodeQuestion}>
+        <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />
+      </PrepareCodeQuestion.Provider>}
       <WebSuggestions entry={entry} />
       <NotebookCitations entryId={entry.entryId} />
       {entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" className="small" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}

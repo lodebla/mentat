@@ -118,6 +118,7 @@ function shownArtifacts(artifacts: readonly ShownArtifact[] | undefined): ShownA
 const ARTIFACT_LABELS: Record<string, string> = {
   steps: 'Spiegazione a passi', compare: 'Confronto', predict: 'Previsione', diagram: 'Diagramma', chart: 'Grafico', interactive_chart: 'Grafico interattivo',
   interactive: 'Simulazione', animation: 'Animazione',
+  coding: 'Esercizio di codice',
 };
 
 /** An artifact in Markdown: its description, its content in words, and a link to its drawing beside the session file. */
@@ -427,6 +428,15 @@ const CATEGORIES: readonly DataExportCategory[] = [
     records: jsonRecords(`SELECT jsonb_build_object('projectId', a.project_id, 'artifactId', COALESCE(a.artifact_id, a.chart_id), 'version', a.version, 'kind', a.kind, 'value', a.value,
         'contentVersion', a.content_version, 'sessionId', a.presentation_session_id, 'displayState', a.display_state, 'createdAt', ${iso('a.created_at')}) AS record
       FROM artifact_events a WHERE a.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY a.created_at, a.id`),
+  }),
+  category({
+    id: 'coding_workspaces', producer: 'tutor/esercizi di codice',
+    description: 'Gli esercizi di programmazione con i file iniziali e i test. Per ogni sessione trovi anche la tua ultima copia salvata, se presente.',
+    fields: [['projectId', 'progetto'], ['sessionId', 'sessione'], ['artifactId', 'esercizio'], ['plan', 'istruzioni, file iniziali e test'], ['draft', 'file e tappa salvati'], ['version', 'versione della copia'], ['updatedAt', 'ultimo salvataggio']],
+    records: jsonRecords(`SELECT jsonb_build_object('projectId',b.project_id,'sessionId',COALESCE(w.session_id,b.session_id),'artifactId',b.id,
+       'plan',b.content,'draft',w.draft,'version',COALESCE(w.version,0),'updatedAt',${iso('w.updated_at')}) AS record
+       FROM tutor_blocks b LEFT JOIN coding_workspaces w ON w.block_id=b.id
+       WHERE b.type='coding' AND b.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY b.project_id,b.id,w.session_id`),
   }),
   category({
     id: 'artifact_versions', producer: 'tutor/grafici con dati (T22)',

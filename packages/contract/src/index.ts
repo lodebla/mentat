@@ -7,9 +7,11 @@ import { NextStepSchema, ProjectSessionFocusSchema, SessionClosureSchema } from 
 import { StudyActivityRecordedDataSchema } from './study-activity';
 import { NotebookChangeSchema, NotebookPassageSchema } from './notebook';
 import { ProjectWebSearchSchema, WebResourceSchema, WebSearchIssueSchema } from './web-search';
+import { CodeExerciseSchema } from './coding';
 
 export * from './notebook';
 export * from './web-search';
+export * from './coding';
 
 const CapabilitySchema = Type.Union([
   Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),
@@ -888,6 +890,11 @@ export const SetWebSearchRequestSchema = Type.Object({
   publicTerms: Type.Optional(PublicTermsSchema),
 }, { additionalProperties: false });
 export type SetWebSearchRequest = Static<typeof SetWebSearchRequestSchema>;
+export const SaveCodeWorkspaceRequestSchema = Type.Object({
+  commandId: UuidV7Schema, sessionId: UuidSchema, artifactId: UuidSchema,
+  expectedVersion: CodeExerciseSchema.properties.version, draft: CodeExerciseSchema.properties.draft,
+}, { additionalProperties: false });
+export type SaveCodeWorkspaceRequest = Static<typeof SaveCodeWorkspaceRequestSchema>;
 export const ApplyRepositoryExclusionsRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   excludedPaths: RepositoryExcludedPathsSchema,
@@ -1747,6 +1754,12 @@ export const ArtifactVersionSchema = Type.Object({
 export type ArtifactVersion = Static<typeof ArtifactVersionSchema>;
 /** A Mentat component whose contents the Tutor wrote; the description is composed by code. */
 export const TutorBlockSchema = Type.Union([
+  // Starter files, tests and learner changes are fetched on demand. A conversation fact carries only the invitation.
+  Type.Object({
+    artifactId: UuidSchema, sessionId: UuidSchema, type: Type.Literal('coding'),
+    status: Type.Union([Type.Literal('ready'), Type.Literal('reported')]), artifactVersion: Type.Integer({ minimum: 1 }),
+    objective: Type.String(), stageCount: Type.Integer({ minimum: 1, maximum: 8 }), semanticSummary: Type.String(),
+  }, { additionalProperties: false }),
   Type.Object({
     artifactId: UuidSchema,
     type: Type.Literal('steps'),
@@ -2019,6 +2032,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('attachment_restored', AttachmentRestoredSchema),
   confirmedProjectEventSchema('attachment_deleted', AttachmentDeletedSchema),
   confirmedProjectEventSchema('notebook_changed', Type.Object({ sourceId: UuidSchema }, { additionalProperties: false })),
+  confirmedProjectEventSchema('code_workspace_changed', Type.Object({ version: Type.Integer({ minimum: 1 }) }, { additionalProperties: false })),
   confirmedProjectEventSchema('exercise_item_retired', ExerciseItemRetiredSchema),
   confirmedProjectEventSchema('exercise_target_review_required', TargetReviewSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),

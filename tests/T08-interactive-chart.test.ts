@@ -138,7 +138,7 @@ describe('T08: interactive chart controls, sample, fallbacks and saved values', 
   });
   const fixed = { type: 'chart', source: JSON.stringify({ data: { values: [{ x: 1, y: 2 }, { x: 2, y: 4 }] }, mark: 'line', encoding: { x: { field: 'x', type: 'quantitative' }, y: { field: 'y', type: 'quantitative' } } }), semanticSummary: 'Versione fissa del ritardo.' };
   const measurements = () => environment.logs.split('\n').filter((line) => line.startsWith('{') && line.includes('"event":"artifact_checked"')).map((line) => JSON.parse(line) as Record<string, unknown>);
-  const chartOf = async (projectId: string) => (await client.getProject(projectId)).conversation?.entries.flatMap((entry) => entry.artifacts ?? []).find((entry) => entry.type !== 'steps' && entry.type !== 'compare' && entry.type !== 'predict');
+  const chartOf = async (projectId: string) => (await client.getProject(projectId)).conversation?.entries.flatMap((entry) => entry.artifacts ?? []).find((entry) => 'note' in entry);
 
   it('samples a slider and a menu, saves the learner values as ArtifactEvents, hands them to the Tutor as context and erases them with the session', async () => {
     const { projectId, sessionId } = await startStudy('Chart with two controls');

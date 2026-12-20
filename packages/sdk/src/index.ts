@@ -4,9 +4,14 @@ import {
   NotebookSchema,
   NotebookDocumentSchema,
   UpdateNotebookRequestSchema,
+  CodeExerciseSchema,
+  SaveCodeWorkspaceRequestSchema,
   type Notebook,
   type NotebookDocument,
   type UpdateNotebookRequest,
+  type CodingPlan,
+  type CodeWorkspace,
+  type SaveCodeWorkspaceRequest,
   InstanceCapabilitiesSchema,
   AccountDeletionCancelledSchema,
   AccountDeletionReceiptSchema,
@@ -940,6 +945,16 @@ export class MentatClient {
       { method: 'POST', body: JSON.stringify(input) },
       CompletedReceiptSchema,
     );
+  }
+  async getCodeWorkspace(projectId: string, scope: { sessionId: string; artifactId: string }): Promise<{ plan: CodingPlan; workspace: CodeWorkspace }> {
+    const query = new URLSearchParams({ sessionId: scope.sessionId, artifactId: scope.artifactId });
+    const { plan, draft, version } = await this.request(`/api/projects/${encodeURIComponent(projectId)}/coding?${query}`, { method: 'GET' }, CodeExerciseSchema);
+    return { plan, workspace: { ...(draft ?? { entry: plan.entry, files: plan.files, stage: 0 }), version } };
+  }
+  async saveCodeWorkspace(projectId: string, input: SaveCodeWorkspaceRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(SaveCodeWorkspaceRequestSchema, input)) throw new TypeError('Controlla i file e la tappa dell’esercizio.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/save_code_workspace`,
+      { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
   }
   async getNotebook(projectId: string): Promise<Notebook> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/notebook`, { method: 'GET' }, NotebookSchema);

@@ -106,6 +106,7 @@ export async function confirmSummary(client: Queryable, summary: StoredSummary |
 
 /** What the Tutor wrote in a block, as the learner can read it: a prediction's result only once a choice was made. */
 function blockText(block: { type: string; content: Record<string, unknown>; semantic_summary: string; value: { choice?: number } | null }): string {
+  if (block.type === 'coding') return `[esercizio di codice: ${block.semantic_summary}]`;
   const { content } = block;
   const list = (items: unknown): string => (Array.isArray(items) ? items.map(String).join('; ') : '');
   const details = block.type === 'steps'

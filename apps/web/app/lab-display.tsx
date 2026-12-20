@@ -10,12 +10,12 @@ import { ArtifactReport, useArtifactDisplayOutcome } from './artifact-outcome';
 import { SaveLabPreview } from './notebook-context';
 import { MAX_LAB_VALUES as MAX_VALUES, validLabState, validName, validValue, type LabValue as Value } from '../../../packages/artifacts/src/lab-state';
 import { isRecord } from '../../../packages/artifacts/src/type-guards';
+import { labOrigin } from './lab-origin';
 
 type Values = Record<string, Value>;
 type FrameMessage = { type: 'ready' } | { type: 'failure' } | { type: 'height'; value: number } | { type: 'interaction'; name: string; value: Value };
 type Phase = 'loading' | 'ready' | 'failed' | 'timeout';
 
-const LOOPBACK = new Set(['localhost', '127.0.0.1']);
 const SAVE_DELAY_MS = 300;
 const START_TIMEOUT_MS = 15_000;
 const DEFAULT_HEIGHT = 360;
@@ -29,16 +29,6 @@ const DENIED = ['camera', 'microphone', 'geolocation', 'fullscreen', 'payment', 
 const hasExactly = (value: Record<string, unknown>, keys: string[]) => Object.getPrototypeOf(value) === Object.prototype
   && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 const sameValues = (left: Values, right: Values) => Object.keys(left).length === Object.keys(right).length && Object.entries(left).every(([name, value]) => right[name] === value);
-
-/** The runner's origin, only if it is exactly an origin on another host: https, or http between the two loopback names. */
-function labOrigin(raw: string | undefined, here: string): string | null {
-  if (!raw) return null;
-  let url: URL;
-  try { url = new URL(raw); } catch { return null; }
-  if (url.origin !== raw || url.hostname === here) return null;
-  if (url.protocol === 'https:') return raw;
-  return url.protocol === 'http:' && LOOPBACK.has(url.hostname) && LOOPBACK.has(here) ? raw : null;
-}
 
 /** Only the four answers of the shared protocol, as plain objects with exactly their two fields; anything else is dropped. */
 function parseMessage(data: unknown): FrameMessage | null {
@@ -104,7 +94,7 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
   const source = program?.source;
   const [download, setDownload] = useState(0);
 
-  useEffect(() => { setOrigin(labOrigin(document.body.dataset.labOrigin, window.location.hostname)); }, []);
+  useEffect(() => { setOrigin(labOrigin()); }, []);
   useEffect(() => {
     if (!visible || !origin || !projectId || !artifact.artifactVersion) return;
     let current = true;

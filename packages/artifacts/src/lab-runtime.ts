@@ -1,5 +1,5 @@
-import { newQuickJSWASMModuleFromVariant, type QuickJSContext, type QuickJSHandle, type QuickJSWASMModule, type VmCallResult } from 'quickjs-emscripten-core';
-import variant from '@jitl/quickjs-singlefile-cjs-release-sync';
+import type { QuickJSContext, QuickJSHandle, QuickJSWASMModule, VmCallResult } from 'quickjs-emscripten-core';
+import { boundedQuickJS } from './bounded-quickjs';
 import { checkAttribute, checkCss, createAllowed, parseLab, restoreControls, SVG_NS } from './lab-dom';
 import { GUEST_PRELUDE } from './lab-guest';
 
@@ -146,7 +146,7 @@ export async function mountLab(
   fail: (diagnostic: string) => void,
   initial: Readonly<Record<string, string | number | boolean>>,
 ): Promise<() => void> {
-  const module = await (quickjs ??= newQuickJSWASMModuleFromVariant(variant));
+  const module = await (quickjs ??= boundedQuickJS(HEAP_BYTES));
   const document = root.ownerDocument;
   const parsed = parseLab(source, document);
   const container = document.createElement('div');

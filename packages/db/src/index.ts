@@ -72,6 +72,7 @@ export * from './tutor-artifact-reuse';
 export * from './artifact-data';
 export * from './model-read-texts';
 export * from './tutor-blocks';
+export { readCodeWorkspace, saveCodeWorkspace } from './coding';
 export * from './context-summaries';
 export * from './evaluation-runs';
 export * from './provider-status';

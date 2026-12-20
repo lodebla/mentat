@@ -462,6 +462,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const validateAction = async (args: Exclude<TutorAgentAction, { action: 'next' | 'open_node' }>['args']) => {
       // The words of the preparation mode are the Tutor's only: no diagram or chart is drawn before the roadmap is approved.
       if (turn.kind === 'preparation' && args.presentation.artifacts?.length) return PREPARATION_ARTIFACT_REFUSAL;
+      if (!labsEnabled && 'artifact' in args && 'type' in args.artifact && args.artifact.type === 'coding') {
+        return 'L’ambiente di codice non è configurato. Proponi un esercizio in chat.';
+      }
       if (!labsEnabled && 'artifact' in args && 'type' in args.artifact && (args.artifact.type === 'interactive' || args.artifact.type === 'animation')) {
         return 'Le simulazioni non sono configurate. Usa un blocco del catalogo o spiega a parole.';
       }

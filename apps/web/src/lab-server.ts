@@ -13,12 +13,12 @@ export async function startLabServer(env: NodeJS.ProcessEnv, test: boolean) {
     throw new Error('MENTAT_LAB_ORIGIN requires a distinct HTTPS hostname from MENTAT_PUBLIC_URL and no path or credentials.');
   }
   const server = createServer(async (req, res) => {
-    if (req.method !== 'GET' || req.url !== '/mentat-lab' || req.headers.host !== runner.host) {
+    if (req.method !== 'GET' || (req.url !== '/mentat-lab' && req.url !== '/mentat-code') || req.headers.host !== runner.host) {
       res.writeHead(404).end();
       return;
     }
     try {
-      const page = await labPage();
+      const page = await labPage(req.url === '/mentat-code' ? 'code' : 'lab');
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': `${page.policy}; frame-ancestors ${app.origin}; sandbox allow-scripts`,

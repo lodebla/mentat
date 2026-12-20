@@ -1,0 +1,58 @@
+import { randomUUID } from 'node:crypto';
+import { expect } from 'vitest';
+import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment } from '../../packages/testing/src/index';
+import { startProvider, type ProviderAnswer } from '../e2e/support/fixtb-study';
+
+/** A local provider and a real installation. Answer queues and cookies belong to this caller only. */
+export async function studyEnvironment() {
+  const answers: ProviderAnswer[] = [];
+  const requests: string[] = [];
+  const provider = await startProvider((kind, body) => {
+    if (kind !== 'tutor') return;
+    requests.push(body);
+    return answers.shift();
+  }, { secondNode: true });
+  const environment = await createTestEnvironment({ startWeb: true, startWorker: true }).catch(async (error) => { await provider.close(); throw error; });
+  const close = async () => { try { await environment.close(); } finally { await provider.close(); } };
+  let cookie = '';
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (url, options) => {
+    const headers = new Headers(options?.headers);
+    if (cookie) headers.set('cookie', cookie);
+    const response = await fetch(url, { ...options, headers });
+    const updated = response.headers.get('set-cookie');
+    if (updated) cookie = updated.split(';', 1)[0]!;
+    return response;
+  } });
+  try {
+    await client.bootstrap({ code: await createBootstrapCode(environment), email: 'studio@example.test', password: 'a-good-test-password', birthYear: 1990 });
+    await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${provider.url}\n`);
+    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+    for (const role of ['tutor', 'roadmap_generator'] as const) {
+      await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'browser-model', endpointCredentialId: credentials.find((c) => c.kind === 'provider_endpoint')!.credentialId, apiKeyCredentialId: null, parameters: {} });
+    }
+    const disclosure = (await client.getProviderDisclosures()).find((d) => d.role === 'tutor')!;
+    await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+  } catch (error) { await close(); throw error; }
+  async function project(topic: string) {
+    const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: topic, expectedCapabilities: 'Applicare' } });
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
+    provider.performanceId.current = randomUUID();
+    await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: provider.performanceId.current, statement: 'Risultato' }] });
+    await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
+    await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
+    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'a' });
+    const sessionId = activation.refs.sessionId!;
+    async function send(text: string, ...calls: ProviderAnswer[]) {
+      const current = (await client.getProject(projectId)).focus;
+      answers.push(...calls);
+      const sent = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: current.activeSessionId!, expectedActivationVersion: current.activationVersion, text });
+      const read = async () => (await client.getProject(projectId)).conversation!.entries.find((entry) => entry.author === 'tutor' && entry.seq > sent.seq);
+      await expect.poll(read, { timeout: 30_000 }).toBeDefined();
+      return (await read())!;
+    }
+    return { projectId, sessionId, send };
+  }
+  return { client, environment, requests, project, close };
+}

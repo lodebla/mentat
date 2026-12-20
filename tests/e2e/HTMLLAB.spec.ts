@@ -1,6 +1,6 @@
 import type { ProjectSnapshot, StaticArtifact } from '../../packages/contract/src/index';
 import { newCommandId } from '../../packages/sdk/src/index';
-import { acceleration, oscillation } from '../fixtures/lab';
+import { acceleration, oscillation, replacementCounter } from '../fixtures/lab';
 import { test, expect } from './support/audited-test';
 import { studyEvidence } from './support/study-evidence';
 import { artifactAnswer, openStudy, startProvider } from './support/fixtb-study';
@@ -13,7 +13,7 @@ test('la simulazione resta isolata, ricorda la scelta, la spiega al Tutor e salv
   let tutorInput = '';
   const provider = await startProvider((kind, body) => {
     if (kind === 'generator') return { name: 'submit_artifact', args: animation
-      ? { type: 'animation', source: oscillation + `<script>document.addEventListener('keydown', e => { if (e.key === 'z') throw Error('guasto') })</script>`, semanticSummary: 'Il verso si inverte agli estremi.' }
+      ? { type: 'animation', source: oscillation + replacementCounter + `<script>document.addEventListener('keydown', e => { if (e.key === 'z') throw Error('guasto') })</script>`, semanticSummary: 'Il verso si inverte agli estremi.' }
       : { type: 'interactive', source: acceleration, semanticSummary: 'La forza cresce con la massa.' } };
     if (first) {
       first = false;
@@ -71,6 +71,9 @@ test('la simulazione resta isolata, ricorda la scelta, la spiega al Tutor e salv
     expect(tutorInput).toContain('massa\\":3');
     expect(tutorInput).not.toMatch(/getElementById|data:image\/png|spoof/);
     await shot('animazione-in-pausa');
+    await movie.getByRole('button', { name: 'Continua' }).focus();
+    for (let batch = 0; batch < 110; batch++) await page.keyboard.press('u');
+    await expect(movie.locator('#total')).toHaveText('11000');
     await movie.getByRole('button', { name: 'Continua' }).press('z');
     await chat.getByRole('button', { name: 'Riprova', exact: true }).click();
     await expect(movie.getByRole('button', { name: 'Pausa' })).toBeVisible();

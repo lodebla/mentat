@@ -32,3 +32,15 @@ function oscillate() {
 button.addEventListener('click', () => { moving = !moving; button.textContent = moving ? 'Pausa' : 'Continua'; });
 oscillate();
 </script>`;
+
+/** Each keypress is a separate call to the guest. The current row is the only one that should stay live. */
+export const replacementCounter = `<output id="total"></output><script>
+const out = document.getElementById('total');
+let count = 0;
+document.addEventListener('keydown', e => {
+  if (e.key !== 'u') return;
+  for (let i=0; i<100; i++) {
+    const next = document.createElement('span'); out.replaceChildren(next); next.append(String(++count));
+  }
+});
+</script>`;

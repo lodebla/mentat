@@ -1,7 +1,7 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import type { PedagogicalAction, TutorToolCall } from '@mentat/engine';
-import { CodeRefSchema, NextReasonSchema, UuidSchema } from '@mentat/contract';
+import { CodeRefSchema, CodingPlanSchema, codingPlanProblem, NextReasonSchema, UuidSchema } from '@mentat/contract';
 import { TUTOR_QUESTION_ARGUMENTS, TUTOR_VERDICT_ARGUMENT } from './tutor-questions';
 
 /**
@@ -50,6 +50,7 @@ const RevealSchema = Type.Object(
 );
 
 export const ArtifactSpecSchema = Type.Union([
+  CodingPlanSchema,
   Type.Object({ type: Type.Literal('steps'), steps: Type.Array(StepSchema, { minItems: 2, maxItems: 8 }) }, { additionalProperties: false }),
   Type.Object(
     {
@@ -185,6 +186,7 @@ function refineArtifact(args: ArtifactArgs): string | undefined {
   if ('artifactId' in artifact) {
     return args.presentation.artifacts?.length ? 'Per riusare un artefatto non richiedere nuovi artefatti nello stesso messaggio.' : undefined;
   }
+  if (artifact.type === 'coding') return codingPlanProblem(artifact);
   if (artifact.type === 'steps') {
     const blank = artifact.steps.findIndex((step) => step.text.trim() === '');
     return blank === -1 ? undefined : `/artifact/steps/${blank}/text non può essere vuoto`;
@@ -271,6 +273,8 @@ export function createTutorToolRegistry(tools: readonly TutorToolDefinition[] = 
  */
 export function summarizeArtifactSpec(artifact: ArtifactSpec): string {
   switch (artifact.type) {
+    case 'coding':
+      return `Esercizio JavaScript in ${artifact.stages.length} tappe: ${artifact.objective}`;
     case 'steps':
       return `Percorso in ${artifact.steps.length} passi. ${artifact.steps.map((step, index) => `Passo ${index + 1}: ${step.text}`).join(' ')}`;
     case 'compare':

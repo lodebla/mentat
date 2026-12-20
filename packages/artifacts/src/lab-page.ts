@@ -2,24 +2,30 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
-let page: Promise<{ html: string; policy: string }> | undefined;
+type Shell = 'lab' | 'code';
+const pages: Partial<Record<Shell, Promise<{ html: string; policy: string }>>> = {};
 
 /** A single shell for the student's frame and the headless check. No generated/user data in the bundle or in a URL. */
-export function labPage() {
-  return page ??= bundle();
+export function labPage(kind: Shell = 'lab') {
+  return pages[kind] ??= bundle(kind);
 }
 
-async function bundle() {
+async function scriptFor(entry: string, worker?: string) {
   const result = await build({
-    entryPoints: [fileURLToPath(new URL('./lab-shell.ts', import.meta.url))],
+    entryPoints: [fileURLToPath(new URL(entry, import.meta.url))],
+    ...(worker ? { define: { __CODE_WORKER__: JSON.stringify(worker) } } : {}),
     bundle: true, platform: 'browser', format: 'iife', target: 'es2022', write: false, minify: true,
     // The single-file QuickJS variant also supports Node. Its Node-only require('fs') must never resolve in the browser.
     external: ['fs'],
     legalComments: 'inline', logLevel: 'silent',
   });
-  const script = result.outputFiles[0]!.text;
+  return result.outputFiles[0]!.text;
+}
+
+async function bundle(kind: Shell) {
+  const script = kind === 'lab' ? await scriptFor('./lab-shell.ts') : await scriptFor('./code-shell.ts', await scriptFor('./code-worker.ts'));
   const hash = createHash('sha256').update(script).digest('base64');
-  const policy = `default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'`;
+  const policy = `default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src ${kind === 'code' ? 'blob:' : "'none'"}`;
   const html = `<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Laboratorio Mentat</title><style>
 :root { color-scheme:light dark; font:16px/1.5 system-ui,sans-serif; }

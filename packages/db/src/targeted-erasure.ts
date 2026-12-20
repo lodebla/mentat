@@ -62,7 +62,7 @@ async function eraseReusedArtifactCopies(client: PoolClient, sessionId: string, 
     `UPDATE project_events SET refs=refs-'artifactId' WHERE project_id=ANY($1::uuid[])
        AND session_id IS DISTINCT FROM $2 AND refs->>'artifactId'=ANY($3::text[])`, [projectIds, sessionId, [...ids]]);
   await client.query(
-    `DELETE FROM commands WHERE project_id=ANY($1::uuid[]) AND command_type='record_artifact_interaction'
+    `DELETE FROM commands WHERE project_id=ANY($1::uuid[]) AND command_type IN ('record_artifact_interaction','save_code_workspace')
        AND payload->>'artifactId'=ANY($2::text[])`, [projectIds, [...ids]]);
 }
 
@@ -1058,6 +1058,8 @@ async function eraseSession(
   );
   await eraseSelectionCopies(client, projectIds, new Set(deletedEvidenceIds), erasedMessages.rows.map((row) => row.text));
   await eraseReusedArtifactCopies(client, sessionId, projectIds);
+  await client.query('DELETE FROM coding_workspaces WHERE session_id=$1', [sessionId]);
+  await client.query("DELETE FROM commands WHERE project_id=ANY($1::uuid[]) AND command_type='save_code_workspace' AND payload->>'sessionId'=$2", [projectIds, sessionId]);
   await client.query('DELETE FROM tutor_entries WHERE session_id=$1', [sessionId]);
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);

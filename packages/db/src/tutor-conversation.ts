@@ -191,7 +191,9 @@ export async function readConversation(client: Queryable, projectId: string, req
   };
   // A block's state is its latest ArtifactEvent in this session: a block reused elsewhere starts untouched.
   const blocks = sessionId ? await client.query<{ id: string; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | { choice: number } | null; version: number | null; reported: boolean }>(
-    `SELECT b.id, b.entry_id, b.type, b.content, b.semantic_summary, e.value, e.version,
+    `SELECT b.id, b.entry_id, b.type,
+            CASE WHEN b.type='coding' THEN jsonb_build_object('objective', b.content->>'objective', 'stageCount', jsonb_array_length(b.content->'stages'))
+              ELSE b.content END AS content, b.semantic_summary, e.value, e.version,
             EXISTS (SELECT 1 FROM artifact_events WHERE artifact_id=b.id AND kind='report') AS reported
      FROM tutor_blocks b
      LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE artifact_id=b.id AND kind IN ('step_reached','prediction_chosen')
@@ -200,6 +202,7 @@ export async function readConversation(client: Queryable, projectId: string, req
   ) : { rows: [] };
   const blockView = (block: (typeof blocks.rows)[number]) => {
     const base = { artifactId: block.id, type: block.type, status: block.reported ? 'reported' : 'ready', semanticSummary: block.semantic_summary, artifactVersion: ARTIFACT_CONTENT_VERSION };
+    if (block.type === 'coding') return { ...base, ...block.content, sessionId };
     const belonging = artifacts.rows.filter((artifact) => artifact.block_id === block.id);
     if (block.type === 'steps') {
       return { ...base,

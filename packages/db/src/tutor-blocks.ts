@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import type { RecordArtifactInteractionRequest } from '@mentat/contract';
+import type { CodingPlan, RecordArtifactInteractionRequest } from '@mentat/contract';
 import type { CodeRef } from '@mentat/engine';
 import { isSliderPosition } from '../../artifacts/src/slider-grid';
 import { validLabState } from '../../artifacts/src/lab-state';
@@ -15,6 +15,7 @@ import { ARTIFACT_CONTENT_VERSION } from './tutor-artifact-reuse';
 type DiagramRequest = { type: 'diagram' | 'chart' | 'interactive_chart'; goal: string; codeRefs?: readonly CodeRef[] };
 /** The contents of a Mentat block as the Tutor wrote them, already checked against the catalogue limits. */
 export type TutorBlockContent =
+  | CodingPlan
   | { readonly type: 'steps'; readonly steps: readonly { readonly text: string; readonly artifacts?: readonly DiagramRequest[]; readonly codeRefs?: readonly CodeRef[] }[] }
   | { readonly type: 'compare'; readonly alternatives: readonly string[]; readonly criteria: readonly string[]; readonly cells: readonly (readonly string[])[] }
   | { readonly type: 'predict'; readonly question: string; readonly options: readonly string[]; readonly reveal: { readonly text: string; readonly artifacts?: readonly DiagramRequest[]; readonly chart?: DiagramRequest } };
@@ -28,7 +29,7 @@ export async function publishTutorBlock(client: PoolClient, input: { entryId: st
   const id = randomUUID();
   const { block } = input;
   const reader = createRepositoryReader(client, input.accountId, input.projectId);
-  const content = block.type === 'compare'
+  const content = block.type === 'coding' ? block : block.type === 'compare'
     ? { alternatives: block.alternatives, criteria: block.criteria, cells: block.cells }
     : block.type === 'predict'
       ? { question: block.question, options: block.options, reveal: { text: block.reveal.text } }
