@@ -175,12 +175,14 @@ describe('G22: matrice di sicurezza', () => {
       await environment?.close();
     }, 60_000);
 
-    /** Query strings a route requires before it looks at the project (otherwise it answers 400 to everybody). */
+    /** Supply required query parameters so a missing value cannot mask the project access check. */
     const QUERIES: Record<string, string> = {
+      '/api/projects/[projectId]/coding': `?sessionId=${PLACEHOLDER_ID}&artifactId=${PLACEHOLDER_ID}`,
       '/api/projects/[projectId]/memory': '?atSeq=0',
       '/api/projects/[projectId]/repository/files': '?path=README.md',
       '/api/projects/[projectId]/tester/trace': `?sessionId=${PLACEHOLDER_ID}`,
       '/api/projects/[projectId]/tester/trace/download': `?sessionId=${PLACEHOLDER_ID}`,
+      '/api/projects/[projectId]/waiting-practice': `?sessionId=${PLACEHOLDER_ID}`,
     };
 
     /** The route called with the given project in `[projectId]`, a placeholder in any other parameter, and the given JSON body. */
