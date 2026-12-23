@@ -36,15 +36,15 @@ pnpm -s test:e2e <nome del file spec>
 - **Tempo:** il lint vieta `Date.now()` e `new Date()` senza argomenti.
 - **Testo del prodotto:** solo italiano.
 - **Prompt con impronta:** `tests/T25-prompt-revision-hashes.test.ts` lega ogni revisione dei prompt all'impronta di ciò che il modello legge. L'impronta di una revisione rilasciata non cambia mai: chi tocca quei file aggiunge una revisione nuova in `packages/llm/src/prompt-revisions.ts` e la sua riga nel test. Vedi `docs/development.md`, «Revisioni di prompt e regole».
-- **Migrazioni:** file `NNNN_<ID>_<slug>.sql` con il numero successivo all'ultimo di `integration/next`. Mai modificare una migrazione già in `integration/next`. Un backfill dichiara quali righe esistenti cambia.
+- **Migrazioni:** file `NNNN_<ID>_<slug>.sql` con il numero successivo all'ultimo di `main`. Mai modificare una migrazione già in `main`. Un backfill dichiara quali righe esistenti cambia.
 - **Corpus storico dei fatti:** chi cambia `packages/contract/src` (forma di un fatto di progetto) riesegue `pnpm exec tsx packages/contract/scripts/history-corpus.ts <ramo>` e fa commit del nuovo `tests/fixtures/history-corpus/NNN-<chiave8>.json`. Le epoche esistenti non cambiano; se rigeneri nello stesso lavoro, cancella l'epoca intermedia. Un fatto salvato che il contratto nuovo non legge si corregge con una normalizzazione in lettura (`apps/web/src/lib/project-events.ts`), mai con un 503.
 - **Cancellazione mirata:** chi introduce una tabella, una proiezione o un evento che conserva evidenze, messaggi o contenuti del learner estende nello stesso lavoro `targeted-erasure.ts` e lo copre con un test.
-- **Dopo un merge di `integration/next`:** cerca import doppi e marcatori di conflitto. In `packages/testing/src/index.ts` deve esserci una sola firma `restart(options?: {...})`: git fonde le dichiarazioni sovrapposte senza conflitto e lascia il file rotto. Riesegui il typecheck.
+- **Dopo un merge di `main`:** cerca import doppi e marcatori di conflitto. In `packages/testing/src/index.ts` deve esserci una sola firma `restart(options?: {...})`: git fonde le dichiarazioni sovrapposte senza conflitto e lascia il file rotto. Riesegui il typecheck.
 - **Documentazione:** un lavoro che cambia un comportamento aggiorna la pagina di `docs/architecture/` dell'area e la specifica che lo descrive. In un file `issues/` non si riscrive la decisione: si aggiunge sotto una nota `> Aggiornamento AAAA-MM-GG: …`. Un punto aperto nuovo va in `docs/open-points.md`.
 
 ## Rami e commit
 
-- Un lavoro sta sul ramo `node/<ID>`, nato da `integration/next`. Commit piccoli, messaggio `<ID>: …`.
-- Consegna: `integration/next` unita nel ramo, controlli verdi su quell'HEAD, albero pulito, e un rapporto con i comandi eseguiti e il loro codice di uscita.
-- Mai `git stash`. Mai push su `integration/next` o `main`.
-- Il repository non ha una licenza: tutti i diritti sono riservati. Non aggiungere file di licenza, intestazioni di licenza nei sorgenti o regole per i contributi senza una decisione dell'autore.
+- Un lavoro sta sul ramo `node/<ID>`, nato da `main`. Commit piccoli, messaggio `<ID>: …`.
+- Consegna: includi l'ultimo `main`, lascia l'albero pulito e riporta i comandi e i codici di uscita. Prima del fast-forward servono revisione, gate e CI completa verdi sul commit da integrare.
+- Mai `git stash`. Gli agenti pubblicano solo il ramo assegnato, mai `main`. L'orchestratore pubblica `main` e avvia il rilascio automatico dopo il merge.
+- Il repository è pubblico senza licenza esplicita: tutti i diritti sono riservati. Niente DCO. Per ora si accettano solo segnalazioni, non contributi di codice esterni.
