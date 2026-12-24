@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     services:
       postgres: *postgres
     steps:
@@ -70,7 +70,16 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Some integration tests (G22, I16–I24, F23, F25, V11) drive Chromium.
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test --project integration --shard=${{ matrix.shard }}/3
+      - run: pnpm test --project integration --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        env:
+          MENTAT_WEIGHTED_SHARDS: '1'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: integration-results.json
+          retention-days: 7
+          if-no-files-found: error
 
   # Playwright specs, one isolated instance per file.
   e2e:
