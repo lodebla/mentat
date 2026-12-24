@@ -98,6 +98,8 @@ test('the tester pool announces a replacement only when the retirement queued on
       // «effortful» keeps the band: the selection asks no band refill the provider (always intermediate) could not make.
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
+      // The outcome starts a Tutor comment that blocks the next exercise until the turn finishes.
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.status).toBe('idle');
       return { exerciseId, itemId };
     };
     const contested = await answered();
