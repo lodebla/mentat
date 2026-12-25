@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createServer, type ServerResponse } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
+import { STUDY_STRATEGIES } from '../packages/engine/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { unassignedSuggestion } from './fixtures/study';
@@ -363,44 +364,53 @@ describe('T05 provider recovery through the public API', () => {
     } finally { release.resolve(); }
   }, 120_000);
 
-  it('commits a received durable response after a crash without a provider call or interrupted entry, and never repeats a committed action', async () => {
-    const focus = await study('Received output');
-    const technique = (await client.getStudyCoach(focus.projectId)).active!.guidance.technique;
+  it.each(['message', 'activity'])('commits a received durable response after a crash without a provider call or interrupted entry, and never repeats a committed action (%s)', async (mode) => {
+    const focus = await study(`Received output ${mode}`);
+    const start = { sessionId: focus.sessionId, expectedActivationVersion: focus.expectedActivationVersion };
+    if (mode === 'activity') await client.startTutor(focus.projectId, { ...start, commandId: newCommandId() });
+    const before = mode === 'activity' ? await settled(focus.projectId) : undefined;
+    const coach = await client.getStudyCoach(focus.projectId);
+    const technique = before ? 'self_explanation' : coach.active!.guidance.technique;
+    const command = { ...start, commandId: newCommandId() };
+    const execute = before
+      ? () => client.startTutor(focus.projectId, { ...command, activity: { afterTurnId: before.turnId!, conceptId: 'node-a', technique } })
+      : () => client.sendTutorMessage(focus.projectId, { ...command, text: 'Un output ricevuto' });
     const first = requests.length;
     const release = Promise.withResolvers<void>();
     const database = createDatabase(environment.databaseUrl);
     const lock = await database.pool.connect();
     replies.push({ gate: release.promise });
     try {
-      const command = { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Un output ricevuto' };
-      const receipt = await client.sendTutorMessage(focus.projectId, command);
-      await expect.poll(async () => requests.at(-1), { timeout: 60_000 }).toContain('Un output ricevuto');
+      const receipt = await execute();
+      await expect.poll(() => requests[first], { timeout: 60_000 }).toContain(before ? STUDY_STRATEGIES.self_explanation.instruction : 'Un output ricevuto');
       // The database lock controls the crash boundary; all outcomes are observed through the API.
       await lock.query('BEGIN');
       await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [focus.projectId]);
       release.resolve();
       await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows[0]?.raw_output)
-        .toEqual({ action: 'ask', args: ask.args, studySuggestion: { ...unassignedSuggestion, technique } });
+        .toEqual({ action: 'ask', args: ask.args, studySuggestion: { ...unassignedSuggestion, technique, version: coach.version } });
       await environment.killWeb();
       await lock.query('COMMIT');
       await environment.restart();
       client = authenticatedClient();
-      expect(await client.sendTutorMessage(focus.projectId, command)).toEqual(receipt);
+      expect(await execute()).toEqual(receipt);
       const recovered = await settled(focus.projectId);
       expect(recovered.status).toBe('idle');
-      expect(recovered.entries.filter((entry) => entry.author === 'tutor')).toEqual([
+      const delivered = recovered.entries.slice(before?.entries.length ?? 0);
+      if (before) expect(delivered).toEqual([expect.objectContaining({ author: 'tutor', activityLabel: 'Spiegazione con parole proprie' })]);
+      expect(delivered.filter((entry) => entry.author === 'tutor')).toEqual([
         expect.objectContaining({ action: 'ask', text: 'Quale replica leggeresti?' }),
       ]);
       expect(recovered.entries.some((entry) => entry.interrupted)).toBe(false);
       expect(requests.slice(first)).toHaveLength(1);
       await environment.restart();
       client = authenticatedClient();
-      expect(await client.sendTutorMessage(focus.projectId, command)).toEqual(receipt);
+      expect(await execute()).toEqual(receipt);
       expect((await client.getProject(focus.projectId)).conversation).toEqual(recovered);
-      expect((await database.pool.query('SELECT entry_id, technique, experiment_id FROM study_guidance WHERE session_id=$1', [focus.sessionId])).rows)
-        .toEqual([{ entry_id: recovered.entries.find((entry) => entry.author === 'tutor')!.entryId, technique, experiment_id: null }]);
+      expect((await database.pool.query('SELECT entry_id, technique, experiment_id FROM study_guidance WHERE session_id=$1 AND entry_id IS DISTINCT FROM $2', [focus.sessionId, before?.entries.at(-1)?.entryId ?? null])).rows)
+        .toEqual([{ entry_id: delivered.at(-1)!.entryId, technique, experiment_id: null }]);
       const history = await client.getProjectEventHistory(focus.projectId, undefined, 100);
-      const confirmations = history.events.filter((event) => event.type === 'conversation_updated' && event.data.status === 'idle');
+      const confirmations = history.events.filter((event) => event.seq > receipt.seq && event.type === 'conversation_updated' && event.data.status === 'idle');
       expect(confirmations).toHaveLength(1);
       expect(requests.slice(first)).toHaveLength(1);
     } finally {

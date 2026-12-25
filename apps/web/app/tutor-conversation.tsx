@@ -226,7 +226,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // The Tutor opens a chat, and each section the chat moves to (ONECHAT): it starts when the current section has no entry yet.
   const sectionStart = sections.at(-1)?.seq ?? 0;
   const parsed = parseDraft(text);
-  const newQuestion = latestTutorEntry?.activityLabel && (latestTutorEntry.action === 'ask' || latestTutorEntry.hasQuestion) ? latestTutorEntry : undefined;
+  const draftTarget = latest?.hasQuestion && !latest.interrupted ? latest : waitingQuestion;
+  const newQuestion = draftTarget?.activityLabel ? draftTarget : undefined;
   const previousQuestion = newQuestion && draftQuestion && !replyTo && text.trim() && parsed.kind === 'text'
     ? everyEntry.find((entry) => entry.entryId === draftQuestion && entry.open && entry.seq > sectionStart && entry.seq < newQuestion.seq)
     : undefined;
@@ -707,10 +708,14 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           </div>}
           {replyTo && <p className="tutor-reply-to" aria-label="Domanda a cui rispondi"><Icon name="chat" /><span className="tutor-reply-text">Rispondi a: «{replyTo.text}»</span> <button type="button" className="ghost small" data-testid="tutor-reply-cancel" onClick={() => setReplyTo(null)}>Annulla</button></p>}
           {previousQuestion && newQuestion && <div className="tutor-exercise-confirm" role="group" aria-label="Destinazione della bozza">
-            <p>Prima dell’attività stavi scrivendo sotto «{previousQuestion.text}». A quale domanda rispondi?</p>
+            <p>La bozza era per «{previousQuestion.text}». La nuova domanda è «{newQuestion.text}». A quale rispondi?</p>
             <div className="tutor-exercise-confirm-actions">
               <button ref={previousQuestionButton} type="button" onClick={() => { setReplyTo({ entryId: previousQuestion.entryId, text: previousQuestion.text }); composer.current?.focus(); }}>Alla precedente</button>
-              <button type="button" onClick={() => { setDraftQuestion(newQuestion.entryId); composer.current?.focus(); }}>Alla nuova</button>
+              <button type="button" onClick={() => {
+                if (newQuestion.open) setReplyTo({ entryId: newQuestion.entryId, text: newQuestion.text });
+                else setDraftQuestion(newQuestion.entryId);
+                composer.current?.focus();
+              }}>Alla nuova</button>
             </div>
           </div>}
           {confirmingExercise && <div role="alertdialog" id={`${composerId}-exercise-confirm`} className="tutor-exercise-confirm" data-testid="tutor-exercise-confirm" aria-labelledby={`${composerId}-exercise-confirm-text`}
@@ -737,7 +742,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
             <div className="tutor-composer-row">
               <textarea ref={composer} id={composerId} data-testid="tutor-message" rows={1} placeholder={away ? undefined : activeSession?.kind === 'study' ? 'Scrivi al Tutor o digita /' : 'Scrivi al Tutor…'}
                 aria-describedby={parsed.kind === 'text' || away ? `${composerId}-hint` : `${composerId}-command-status`} value={text} onChange={(event) => {
-                  if (!text.trim()) setDraftQuestion(replyTo?.entryId ?? (latest?.action === 'ask' || latest?.hasQuestion ? latest.entryId : null));
+                  if (!text.trim()) setDraftQuestion(replyTo?.entryId ?? (draftTarget && draftTarget.seq > sectionStart ? draftTarget.entryId : null));
                   setText(event.target.value); setActiveOption(null);
                 }} onKeyDown={keyDown}
                 aria-autocomplete="list" aria-controls={parsed.kind === 'menu' && target?.kind === 'ready' ? `${composerId}-command-list` : undefined} aria-activedescendant={active ? commandOptionId(`${composerId}-command`, active) : undefined} />
