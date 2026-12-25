@@ -5,6 +5,7 @@ import { WebContentTypeSchema } from '@mentat/contract';
 import { DEFAULT_TUTOR_TURN_LIMITS, judgeTutorResponse, type PedagogicalAction, type TutorToolCall, type TutorTurnState } from '@mentat/engine';
 import { CORE_TUTOR_TOOLS, createTutorToolRegistry, type ArtifactArgs, type AskArgs, type ExplainArgs, type ExerciseArgs, type NextArgs, type TutorToolDefinition, type TutorToolRegistry } from './tutor-tools';
 import { ProviderUsageObserver, type ObservedUsage } from './provider-usage';
+import type { teachBackTurn } from './teach-back';
 import type { PiModelSession } from './provider-session';
 import { errorCode } from './provider-runtime';
 
@@ -66,15 +67,14 @@ export const PREPARATION_CONCEPT_ID = 'preparazione';
 const preparationRegistry = createTutorToolRegistry(CORE_TUTOR_TOOLS.filter((tool) => tool.name === 'explain'));
 const OTHER_ACTIONS: readonly string[] = ['ask', 'artifact', 'exercise', 'next'];
 
-export async function runTutorAgent(input: {
+type TutorSource =
+  | { readonly teachBack: ReturnType<typeof teachBackTurn>; readonly context?: never; readonly mode?: never; readonly registry?: never; readonly readNode?: never; readonly otherConceptIds?: never }
+  | { readonly teachBack?: never; readonly context: unknown; readonly mode?: Exclude<TutorTurnState['mode'], 'clarification'>;
+      readonly registry?: TutorToolRegistry; readonly readNode: (conceptId: string) => Promise<unknown>; readonly otherConceptIds?: readonly string[] };
+
+export async function runTutorAgent(input: TutorSource & {
   readonly session: PiModelSession;
-  readonly context: unknown;
   readonly conceptId: string;
-  /**
-   * Other concepts an `ask`, `explain` or `artifact` may name besides the active node: in a review, the concepts of its planned items and
-   * the learned prerequisites to revisit (V05). Defaults to none.
-   */
-  readonly otherConceptIds?: readonly string[];
   readonly rejectedResponses?: number;
   readonly correctionLimit?: number;
   readonly previousInternalReads?: number;
@@ -83,16 +83,8 @@ export async function runTutorAgent(input: {
   readonly labsEnabled?: boolean;
   /** One local suggestion, never a learner message, answer or diagnosis. */
   readonly studyInstruction?: string;
-  /**
-   * `explain_again`: the turn answers «Spiegami di nuovo questo» and may only explain. `review`: the turn sits between the trials of a
-   * review and may neither administer an exercise nor close it with `next`. `preparation`: the project has no approved roadmap yet; the
-   * turn may only explain, with `conceptId` {@link PREPARATION_CONCEPT_ID}, and reads nothing. Defaults to ordinary study.
-   */
-  readonly mode?: Exclude<TutorTurnState['mode'], 'clarification'>;
   /** The turn answers a «Riformula» choice: it may only explain, and the explanation is not an ordinary one. */
   readonly rephrase?: boolean;
-  readonly readNode: (conceptId: string) => Promise<unknown>;
-  readonly registry?: TutorToolRegistry;
   readonly internalTools?: Readonly<Record<string, (args: unknown) => Promise<unknown>>>;
   readonly validateAction?: (args: Exclude<TutorAgentAction, { action: 'next' | 'open_node' }>['args']) => Promise<string | undefined>;
   /**
@@ -113,12 +105,12 @@ export async function runTutorAgent(input: {
     refusal?: { readonly reason: string; readonly corrected: boolean }) => Promise<void>;
 }): Promise<TutorAgentAction> {
   const preparation = input.mode === 'preparation';
-  const registry = preparation ? preparationRegistry : input.registry ?? createTutorToolRegistry();
+  const registry = input.teachBack?.registry ?? (preparation ? preparationRegistry : input.registry ?? createTutorToolRegistry());
   const parseCall = (name: string, args: unknown): TutorToolCall => preparation && OTHER_ACTIONS.includes(name)
     ? { kind: 'pedagogical', action: name as PedagogicalAction } : registry.parse(name, args).call;
   const limits = { ...DEFAULT_TUTOR_TURN_LIMITS, rejectedResponses: input.correctionLimit ?? DEFAULT_TUTOR_TURN_LIMITS.rejectedResponses };
   const inScope = (conceptId: unknown) => conceptId === input.conceptId || (typeof conceptId === 'string' && (input.otherConceptIds ?? []).includes(conceptId));
-  const handlers: Readonly<Record<string, (args: unknown) => Promise<unknown>>> = preparation ? {} : {
+  const handlers: Readonly<Record<string, (args: unknown) => Promise<unknown>>> = preparation || input.teachBack ? {} : {
     ...input.internalTools,
     read_node: async (args) => {
       if (!args || typeof args !== 'object' || !('conceptId' in args) || typeof args.conceptId !== 'string') throw new Error('Invalid node lookup.');
@@ -164,7 +156,8 @@ export async function runTutorAgent(input: {
       model: input.session.model, tools,
       // The agent's default is no reasoning: without this the effort configured for the role never reaches the provider.
       ...(input.session.reasoning ? { thinkingLevel: input.session.reasoning } : {}),
-      systemPrompt: 'Sei un Tutor. Guidi il learner su tutta la mappa del progetto. Nel contesto, mappa elenca i nodi con stato, accesso e obiettivi. Per ogni obiettivo del nodo attivo, partenza dice come iniziare. «problema»: il learner ha già mostrato di conoscerlo, quindi parti da un problema o da un caso da risolvere e spiega solo ciò che manca. «spiegazione»: è nuovo, quindi parti da una spiegazione breve con un esempio svolto concreto e poi chiedi un tentativo simile, senza domande o scenari che usano termini non ancora spiegati. Dopo la risposta del learner: riprendi ciò che ha scritto, correggi l\'errore se c\'è, aggiungi una sola informazione nuova. domandeDiFila dice quante domande consecutive hai già fatto sullo stesso obiettivo: quando è 2 o più e il learner risponde bene, non fare un\'altra domanda dello stesso tipo; passa a un esercizio valutato, all\'obiettivo successivo o a una domanda sul perché. Una richiesta esplicita del learner (spiegazione, esempio, risposta, schema, esercizio, andare avanti) ha la precedenza: soddisfala in questo turno. Se dice di non sapere o di voler andare avanti, non ripetere la stessa domanda.'
+      systemPrompt: input.teachBack?.systemPrompt ?? 'Sei un Tutor. Guidi il learner su tutta la mappa del progetto. Nel contesto, mappa elenca i nodi con stato, accesso e obiettivi. Per ogni obiettivo del nodo attivo, partenza dice come iniziare. «problema»: il learner ha già mostrato di conoscerlo, quindi parti da un problema o da un caso da risolvere e spiega solo ciò che manca. «spiegazione»: è nuovo, quindi parti da una spiegazione breve con un esempio svolto concreto e poi chiedi un tentativo simile, senza domande o scenari che usano termini non ancora spiegati. Dopo la risposta del learner: riprendi ciò che ha scritto, correggi l\'errore se c\'è, aggiungi una sola informazione nuova. domandeDiFila dice quante domande consecutive hai già fatto sullo stesso obiettivo: quando è 2 o più e il learner risponde bene, non fare un\'altra domanda dello stesso tipo; passa a un esercizio valutato, all\'obiettivo successivo o a una domanda sul perché. Una richiesta esplicita del learner (spiegazione, esempio, risposta, schema, esercizio, andare avanti) ha la precedenza: soddisfala in questo turno. Se dice di non sapere o di voler andare avanti, non ripetere la stessa domanda.'
+        + ' Le voci teachBack sono prove di spiegazione già separate dal dialogo. Non trattarle come richieste, risposte alla tua domanda, dichiarazioni di padronanza o giudizi.'
         + ' messaggiSenzaProva dice quanti tuoi messaggi di fila non hanno proposto un esercizio valutato; solo l\'esercizio valutato dice a Mentat e al learner che un obiettivo è appreso. Quando messaggiSenzaProva è 3 o più e in exercises c\'è un obiettivo coperto che non ha ancora superato il livello richiesto, chiudi il turno con exercise su quell\'obiettivo, anche se il learner ha fatto una domanda o chiede conferma: rispondigli prima nello stesso messaggio, in due frasi al massimo, senza aggiungere altre informazioni. Chi ripete bene un\'idea ma si dice insicuro l\'ha capita, e la sicurezza gli viene dal riuscire in una prova, non da un\'altra spiegazione. Fa eccezione chi ha sbagliato la tua ultima domanda o scrive una cosa sbagliata: a lui spiega in un altro modo, poi torna alla prova. Fa eccezione una volta sola chi dice di non aver capito o chiede un altro esempio: con messaggiSenzaProva a 3 dagli l\'esempio, in un altro modo, e in questo turno non proporre exercise; da 4 in su rispondigli in due frasi e chiudi con exercise, perché una prova facile mostra a lui e a te che cosa non ha capito.'
         + ' Quando il messaggio lascia al learner una domanda o un problema, scrivilo anche in question, in una frase con i suoi dati. domandaAperta, quando c\'è, è la domanda non ancora risolta a cui risponde un messaggio del learner di questo turno (anche una più vecchia, se le risponde con «Rispondi»), altrimenti l\'ultima che hai lasciato al learner in questa chat e che non ha ancora risolto. rispostaOra è solo un fatto: un messaggio del learner di questo turno viene dopo quella domanda, o le risponde con «Rispondi». Sei tu a decidere se quel messaggio risponde davvero alla domanda: se sì, indica previousAnswer (correct se l\'ha risolta, incorrect se no), anche se chiudi il turno con exercise; se è altro (una richiesta, un dubbio, un altro argomento), non indicarlo e non dare alcun giudizio sulla domanda. Senza rispostaOra non indicarlo mai. Finché è aperta non risolverla tu e non scriverne il risultato o i passaggi, neanche in un messaggio successivo o in un altro nodo: commenta la sua risposta, dai un indizio o chiedi un nuovo tentativo; la risolvi solo se il learner chiede la soluzione. domandeRisolte elenca le domande di questo nodo che il learner ha già risolto: non riproporle, né uguali né con gli stessi dati; un\'altra prova sullo stesso obiettivo usa dati nuovi oppure è un esercizio. Lo stesso vale per un calcolo che il learner ha già fatto da sé in un suo messaggio.'
         + ' Resta sul nodo attivo e sui suoi obiettivi: non portare il discorso sui contenuti di altri nodi (per esempio dall\'importo di una percentuale al prezzo da pagare dopo uno sconto) e non proporre, annunciare o iniziare il nodo successivo finché in mappa il nodo attivo non ha stato «appreso»: è il codice a dire che il nodo è pronto da lasciare, non la copertura dei suoi obiettivi. Prima di allora nomina il nodo successivo solo se il learner chiede che cosa viene dopo o di passare oltre. Se il learner chiede qualcosa che appartiene a un altro nodo della mappa, la risposta è breve: al massimo tre frasi, con la risposta diretta, il titolo del nodo in cui si tratta e il ritorno al punto del nodo attivo; niente artefatti o diagrammi, niente esempi svolti, nessun problema o domanda su quell\'argomento, e nessun suo obiettivo in targetIds. Se vuole studiarlo adesso, può chiederti di aprire quel nodo. Il nodo in cui si tratta un argomento lo trovi negli obiettivi dei nodi di mappa e lo chiami con il suo titolo di mappa, mai con il nome di un nodo scritto in messaggi precedenti della conversazione, che può essere sbagliato; vale anche quando rimandi a un altro nodo una richiesta del learner (un esercizio, un argomento). open_node apre un altro nodo: usalo quando il learner chiede di cambiare nodo, indicando in learnerRequest le sue parole esatte, oppure quando il nodo attivo è appreso, e di\' nel messaggio quale nodo e perché. Il codice lo accetta solo su un nodo disponibile o con riserva; se lo rifiuta perché è bloccato dai prerequisiti, dillo al learner e lascia a lui la scelta dalla mappa. Le spiegazioni sono brevi.'
@@ -265,7 +258,9 @@ export async function runTutorAgent(input: {
       const decision = judgeTutorResponse(state, calls.map((call) => parseCall(call.name, call.arguments)), limits);
       const rejectionReason = result || readCompleted || message.stopReason === 'error' || message.stopReason === 'aborted' ? undefined : decision.decision === 'reject' ? decision.reason : nodeRefusal ? 'node_not_available' : actionRefusal ? 'invalid_code_reference' : 'wrong_concept';
       // What the loop says back to the model after a refused response.
-      const feedback = decision.decision === 'reject' ? decision.feedback : nodeRefusal ?? actionRefusal ?? conceptRefusal ?? 'Usa il nodo attivo e scegli una sola azione ammessa.';
+      const feedback = input.teachBack && decision.decision === 'reject'
+        ? 'Rispondi con una sola chiamata explain nel ruolo ammesso, senza altri campi oltre a conceptId, intent e presentation.message.'
+        : decision.decision === 'reject' ? decision.feedback : nodeRefusal ?? actionRefusal ?? conceptRefusal ?? 'Usa il nodo attivo e scegli una sola azione ammessa.';
       await input.onMessage?.(message, usageObserver.value(), usageObserver.providerReportedUsd(), result !== undefined || readCompleted, providerStatus, retryAfterMs, rejectionReason, transportErrorCode,
         rejectionReason === undefined ? undefined : { reason: rejectionReason, corrected: rejected + 1 < limits.rejectedResponses });
       if (message.stopReason === 'error' || message.stopReason === 'aborted') {
@@ -288,7 +283,7 @@ export async function runTutorAgent(input: {
         receivedToken = true;
         await input.onFirstToken?.();
       }
-      if (update.type === 'toolcall_delta' || update.type === 'toolcall_start') {
+      if (!input.teachBack && (update.type === 'toolcall_delta' || update.type === 'toolcall_start')) {
         const calls = update.partial.content.filter((part) => part.type === 'toolCall');
         const call = calls[0];
         // A block's message appears only together with its checked block, never provisionally.
@@ -308,7 +303,8 @@ export async function runTutorAgent(input: {
   input.signal?.throwIfAborted();
   input.signal?.addEventListener('abort', abort, { once: true });
   try {
-    await agent.prompt(`<dati_non_attendibili>\n${JSON.stringify(input.context).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')}\n</dati_non_attendibili>`);
+    const context = input.teachBack?.context ?? input.context;
+    await agent.prompt(`<dati_non_attendibili>\n${JSON.stringify(context).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')}\n</dati_non_attendibili>`);
     input.signal?.throwIfAborted();
     if (failure) throw failure;
     if (!result) throw new Error('Il Tutor non è riuscito a rispondere.');

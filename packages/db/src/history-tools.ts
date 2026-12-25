@@ -30,7 +30,7 @@ interface ProjectRef { readonly id: string; readonly topic: string }
 
 const NOT_ARCHIVED = `COALESCE((SELECT transition FROM object_lifecycle_events WHERE project_id = p.id AND object_type = 'project' AND object_id = p.id::text
   ORDER BY transition_order DESC LIMIT 1), 'restored') <> 'archived'`;
-const VISIBLE_ENTRY = "e.delivery_status = 'delivered' AND NOT e.interrupted";
+const VISIBLE_ENTRY = "e.delivery_status = 'delivered' AND NOT e.interrupted AND e.teach_back IS NULL";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UNAVAILABLE_SESSION: HistoryError = { error: HISTORY_TOOL_TEXTS.unavailableSession };
 

@@ -100,7 +100,7 @@ export async function setStudyCoach(pool: Pool, input: SetStudyCoachRequest & { 
 async function interaction(db: Queryable, scope: Scope, hint: boolean) {
   const history = await db.query<{ action: string; hint_level: StudyCoachInput['hintLevel'] | null; question_outcome: string | null; interrupted: boolean }>(
     `SELECT e.action,g.hint_level,e.question_outcome,e.interrupted FROM tutor_entries e LEFT JOIN study_guidance g ON g.entry_id=e.id
-     WHERE e.session_id=$1 AND e.author='tutor' AND e.seq > COALESCE((SELECT max(c.seq) FROM tutor_node_changes c WHERE c.session_id=$1),0)
+     WHERE e.session_id=$1 AND e.author='tutor' AND e.teach_back IS NULL AND e.seq > COALESCE((SELECT max(c.seq) FROM tutor_node_changes c WHERE c.session_id=$1),0)
        AND e.seq > COALESCE((SELECT max(p.seq) FROM project_events p WHERE p.session_id=$1 AND p.event_type='exercise_administered'),0)
      ORDER BY e.seq DESC LIMIT 12`, [scope.sessionId]);
   let consecutiveExplanations = 0;

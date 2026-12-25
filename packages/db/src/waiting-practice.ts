@@ -41,7 +41,7 @@ async function readSessionContext(client: Queryable, input: { accountId: string;
     `SELECT s.status, s.kind,
        COALESCE((SELECT sp.waiting_enabled FROM study_preferences sp WHERE sp.project_id = p.id), true) AS enabled,
        (SELECT t.id FROM tutor_turns t WHERE t.session_id = s.id AND t.status IN ('accepted', 'running') AND t.activation_version = p.activation_version
-          AND EXISTS (SELECT 1 FROM tutor_entries e WHERE e.turn_id=t.id AND e.author='learner' AND e.delivery_status='delivered') LIMIT 1) AS waiting_turn_id,
+          AND t.teach_back_entry_id IS NULL AND EXISTS (SELECT 1 FROM tutor_entries e WHERE e.turn_id=t.id AND e.author='learner' AND e.delivery_status='delivered') LIMIT 1) AS waiting_turn_id,
        (EXISTS (SELECT 1 FROM exercise_administrations a WHERE a.project_id = p.id
           AND (${OPEN_TRIAL('a')} OR (a.evaluation_status = 'evaluated' AND a.difficulty_status = 'pending')) AND NOT ${exerciseLeftBehind('a')})
         OR EXISTS (SELECT 1 FROM assessment_runs r WHERE r.project_id = p.id AND r.status = 'running')) AS blocked

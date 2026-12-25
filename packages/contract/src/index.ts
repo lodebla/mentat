@@ -1565,11 +1565,35 @@ export const AttachmentUploadSchema = Type.Object({
  * it never turns a question into coverage.
  */
 export const EXERCISE_REQUEST_MESSAGE = 'Vorrei fare un esercizio.';
+
+const TutorTopicSchema = Type.String({
+  minLength: 1, maxLength: 200,
+  pattern: String.raw`^(?!\s)(?!.*\s$)(?:[^\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]|[\ud800-\udbff][\udc00-\udfff])+$`,
+});
+export const TeachBackStrategySchema = Type.Union([Type.Literal('spiega'), Type.Literal('critico'), Type.Literal('allievo')]);
+export type TeachBackStrategy = Static<typeof TeachBackStrategySchema>;
+const TeachBackChoiceSchema = Type.Object({
+  topic: Type.Optional(TutorTopicSchema),
+  strategy: Type.Optional(TeachBackStrategySchema),
+}, { additionalProperties: false });
+export type TeachBackChoice = Static<typeof TeachBackChoiceSchema>;
+const TeachBackRequestSchema = Type.Object({
+  ...TeachBackChoiceSchema.properties,
+  conceptId: Type.String({ minLength: 1 }),
+  afterTurnId: UuidSchema,
+}, { additionalProperties: false });
+export type TeachBackRequest = Static<typeof TeachBackRequestSchema>;
+const TeachBackEntrySchema = Type.Union([
+  TeachBackChoiceSchema,
+  Type.Object({ entryId: UuidSchema, role: TeachBackStrategySchema }, { additionalProperties: false }),
+]);
+
 export const SendTutorMessageRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   sessionId: UuidSchema,
   expectedActivationVersion: Type.Integer({ minimum: 1 }),
   text: Type.String({ minLength: 1, maxLength: 10000, pattern: '\\S' }),
+  teachBack: Type.Optional(TeachBackRequestSchema),
   attachments: Type.Optional(Type.Array(AttachmentUploadSchema)),
   passage: Type.Optional(NotebookPassageSchema),
   /** The offer chosen with «Spiegami di nuovo questo»: the Tutor answers this message with an explanation only. */
@@ -1644,10 +1668,7 @@ export const RephraseTutorEntryRequestSchema = Type.Object({
   ...StartTutorRequestSchema.properties,
   entryId: UuidSchema,
   choice: RephraseChoiceSchema,
-  topic: Type.Optional(Type.String({
-    minLength: 1, maxLength: 200,
-    pattern: String.raw`^(?!\s)(?!.*\s$)(?:[^\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]|[\ud800-\udbff][\udc00-\udfff])+$`,
-  })),
+  topic: Type.Optional(TutorTopicSchema),
 }, { additionalProperties: false });
 export type RephraseTutorEntryRequest = Static<typeof RephraseTutorEntryRequestSchema>;
 /** Control values of an interactive chart: the learner's slider positions and menu choices. */
@@ -1842,6 +1863,7 @@ export const ConversationEntrySchema = Type.Object({
   open: Type.Optional(Type.Literal(true)),
   hasQuestion: Type.Optional(Type.Literal(true)),
   activityLabel: Type.Optional(Type.String({ minLength: 1 })),
+  teachBack: Type.Optional(TeachBackEntrySchema),
   /** The entry a «Riformula» choice (learner) or its new explanation (Tutor) refers to; the original itself is never changed. */
   rephraseOf: Type.Optional(UuidSchema),
   /** The learner choice this explanation answers, even when other choices on the same entry were queued. */

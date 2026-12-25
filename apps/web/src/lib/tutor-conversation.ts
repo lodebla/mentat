@@ -19,7 +19,8 @@ import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
 import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EVALUATION_COVERAGE_REFUSAL, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, PREVIOUS_ANSWER_REFUSAL, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow, type TutorQuestionFact } from './tutor-context';
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
-import type { ProviderSimulationOutcome } from '@mentat/contract';
+import type { ProviderSimulationOutcome, TeachBackChoice } from '@mentat/contract';
+import { teachBackTurn } from '@mentat/llm';
 import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
 import { WEB_SEARCH_TUTOR_TOOL, type WebSearchArgs } from '@mentat/llm';
 import { searchForTurn, webSearchOrigin, type WebRead } from './web-search-permission';
@@ -37,7 +38,7 @@ const NOTEBOOK_READ_SOURCE = 'quaderno:i documenti e gli appunti';
 type DeliveredAction = TutorAgentAction & WebRead & { studySuggestion?: StudySuggestion };
 
 /** `node_id`: the session's node; for a `preparation` session, which has none, {@link PREPARATION_CONCEPT_ID}, the concept its actions name. */
-type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review' | 'preparation'; exercise_id: string | null; trigger_key: string | null; activity_technique: StudyTechnique | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
+type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review' | 'preparation'; exercise_id: string | null; trigger_key: string | null; activity_technique: StudyTechnique | null; teach_back_entry_id: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
 
 /**
  * A learner message a turn takes (`readTakenMessages`). `reply_to_entry_id`: the entry it replies to (the «Rispondi» of the chat, or the
@@ -55,7 +56,7 @@ type TakenMessage = { id: string; seq: number; text: string; reply_to_entry_id: 
 async function readTakenMessages(db: Pool | PoolClient, sessionId: string, turnId: string): Promise<TakenMessage[]> {
   const taken = await db.query<TakenMessage>(
     `SELECT e.id, e.seq, e.text, e.reply_to_entry_id, e.rephrase_of, e.explain_again IS NOT NULL AS explain_again, e.from_notebook FROM tutor_entries e JOIN tutor_turns t ON t.id = e.turn_id
-     WHERE e.session_id = $1 AND e.author = 'learner' AND e.delivery_status = 'delivered'
+     WHERE e.session_id = $1 AND e.author = 'learner' AND e.delivery_status = 'delivered' AND e.teach_back IS NULL
        AND (t.id = $2 OR (t.status = 'failed'
          AND NOT EXISTS (SELECT 1 FROM tutor_turns c WHERE c.session_id = $1 AND c.status = 'completed' AND c.ordinal > t.ordinal)
          AND NOT EXISTS (SELECT 1 FROM tutor_node_changes n WHERE n.session_id = $1
@@ -197,69 +198,11 @@ async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<boolea
   }
 }
 
-async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
+async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: TutorTurn, cancellation: AbortController) {
   const pool = runtime.database.pool;
-  const claim = await pool.query<TutorTurn>(
-    `UPDATE tutor_turns t SET status = 'running' FROM learning_sessions s
-     WHERE t.id = $1 AND t.status = 'accepted' AND s.id = t.session_id
-     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, COALESCE(t.node_id, s.node_id, $2) AS node_id, s.kind, t.exercise_id, t.trigger_key, t.activity_technique, t.confirmed_reads`, [turnId, PREPARATION_CONCEPT_ID],
-  );
-  const turn = claim.rows[0];
-  if (!turn) return;
-  let attemptId: string | undefined;
-  const turnStart = performance.now();
-  let turnFirstTokenMs: number | null = null;
-  let modelConfigId: string | null = null;
-  let outcome: 'completed' | 'superseded' | 'held' | 'failed' = 'failed';
-  const technical = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, knownCost: false, errors: 0, discards: 0 };
-  let partialSaveTimer: NodeJS.Timeout | undefined;
-  let configurationPending = true;
-  const cancellation = new AbortController();
-  let checkingCancellation = false;
-  const checkCancellation = async () => {
-    if (checkingCancellation || cancellation.signal.aborted) return;
-    checkingCancellation = true;
-    try {
-      const current = await pool.query("SELECT 1 FROM tutor_turns WHERE id=$1 AND status='running'", [turnId]);
-      if (!current.rowCount) cancellation.abort();
-    } catch (error) { cancellation.abort(error); }
-    finally { checkingCancellation = false; }
-  };
-  const cancellationTimer = setInterval(() => void checkCancellation(), 100);
-  let disclosureLock: PoolClient | undefined;
-  const releaseDisclosure = async () => {
-    const held = disclosureLock;
-    disclosureLock = undefined;
-    if (!held) return;
-    await held.query('ROLLBACK').catch(() => undefined);
-    held.release();
-  };
-  try {
-    const messages = await pool.query<{ text: string; reply_to_entry_id: string | null; explain_again: unknown; from_notebook: boolean }>(
-      `SELECT text, reply_to_entry_id, explain_again, from_notebook FROM tutor_entries
-       WHERE turn_id=$1 AND author='learner' AND delivery_status='delivered' ORDER BY seq DESC LIMIT 1`, [turnId]);
-    const latestMessage = messages.rows[0];
-    if (latestMessage && turn.kind !== 'preparation' && !latestMessage.from_notebook && latestMessage.reply_to_entry_id === null && latestMessage.explain_again === null && isExplicitSessionChangeRequest(latestMessage.text, turn.kind)) {
-      outcome = await completeTutorTurn(runtime, turnId, turn, { action: 'next', args: { reason: 'learner_request' } });
-      return;
-    }
-    // The current configuration of the Tutor, with a shared lock that keeps it and its endpoint unchanged until the model has answered:
-    // an administrator cannot redirect or replace the Tutor meanwhile.
-    const authorization = await pool.connect();
-    disclosureLock = authorization;
-    await authorization.query('BEGIN');
-    const disclosure = await getCurrentProviderDisclosure(authorization, 'tutor', true);
-    if (!disclosure) throw new Error('Tutor model is not configured.');
-    if (disclosure.verificationStatus === 'unsuitable') throw new Error('Tutor model is not available.');
-    const record = await getModelConfiguration(pool, 'tutor', disclosure.modelConfigId);
-    modelConfigId = disclosure.modelConfigId;
-    if (!record) throw new Error('Tutor configuration not found.');
-    const configuration = { role: record.role, provider: record.provider, api: record.api, accessMode: record.accessMode, model: record.model, endpointCredentialId: record.endpointCredentialId, apiKeyCredentialId: record.apiKeyCredentialId, parameters: record.parameters };
-    if (!Value.Check(ModelConfigurationRequestSchema, configuration)) throw new Error('Invalid tutor model configuration.');
-    const modelConfiguration = configuration as ModelConfigurationRequest;
-    const secrets = await readProviderSecrets(runtime.vault, modelConfiguration, turn.account_id, () => runtime.clock.now());
-    const session = createPiModelSession({ configuration: modelConfiguration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
-    configurationPending = false;
+  const notebookReads: NotebookHit[] = [];
+  let webRead: WebRead = {};
+  if (!turn.teach_back_entry_id) {
     // Outside any transaction: a failure leaves the log and the pending activity as they are and the context uncompacted.
     const compaction = await ensureSummary({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, kind: 'compaction', accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
     const continuity = await settleContinuity({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
@@ -349,7 +292,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         // every change of node: `messaggiSenzaProva` counts back to the latest of them.
         tutorActions: (await pool.query<{ action: string | null; covered_target_ids: string[] }>(
           `SELECT action, covered_target_ids FROM (
-             SELECT seq, action, covered_target_ids FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted
+             SELECT seq, action, covered_target_ids FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted AND teach_back IS NULL
              UNION ALL
              SELECT seq, 'next', '{}'::text[] FROM project_events WHERE project_id = $2 AND session_id = $1 AND event_type = 'next_step_proposed'
              UNION ALL
@@ -408,7 +351,6 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     ]);
     const historyCaller = { accountId: turn.account_id, projectId: turn.project_id, limits: readLimits().history };
     const artifactScope = { accountId: turn.account_id, projectId: turn.project_id, conceptId: turn.node_id };
-    let webRead: WebRead = {};
     let sentWebQuery = false;
     const historyTools = {
       ...web ? { web_search: (input: unknown) => recordRead('web:risorse didattiche', async () => {
@@ -439,7 +381,6 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         return tutorPretestRead({ questions, roadmap, inactive: await inactiveSourcePlaceholders(pool, turn.project_id, questions.map((question) => question.item)) });
       }, false),
     };
-    const notebookReads: NotebookHit[] = [];
     const notebookTools: Readonly<Record<string, (args: unknown) => Promise<unknown>>> = notebook ? {
       search_notebook: (args: unknown) => recordRead(NOTEBOOK_READ_SOURCE, async () => {
         const hits = await searchNotebook(pool, { accountId: turn.account_id, projectId: turn.project_id, turnId, query: (args as SearchNotebookArgs).query });
@@ -504,6 +445,95 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       ? await teachingGuidance(pool, { projectId: turn.project_id, sessionId: turn.session_id, conceptId: turn.node_id,
           hint: taken.at(-1)?.text === HINT_REQUEST_MESSAGE, now: learnerTime, activity: activity ?? undefined }) : null;
     if (activity && !guidance) throw new Error('The requested study activity is no longer available.');
+    return {
+      mode, guidance, notebookReads, get webRead() { return webRead; },
+      agent: {
+        registry, internalTools, validateAction, openNode, otherConceptIds, mode: activity ? { activity } : mode,
+        rephrase: rephrase !== null, readNode: readNodeForTurn, hasRepository, labsEnabled,
+        hasWebRead: web ? () => Boolean(webRead.webResources || webRead.webSearchIssue) : undefined,
+        studyInstruction: guidance?.instruction,
+        get previousInternalReads() { return internalReads; },
+        get context() { return confirmedReads.length ? { ...context, confirmedReads } : context; },
+      },
+    } as const;
+  }
+  const { rows } = await pool.query<{ text: string; title: string; teach_back: TeachBackChoice }>(
+    `SELECT e.text, e.teach_back, COALESCE(concept->>'title', $3) AS title
+     FROM tutor_entries e LEFT JOIN project_roadmaps r ON r.project_id=e.project_id AND r.status='approved'
+     LEFT JOIN LATERAL jsonb_array_elements(r.proposal->'concepts') concept ON concept->>'id'=$3
+     WHERE e.id=$1 AND e.session_id=$2 AND e.author='learner'`,
+    [turn.teach_back_entry_id, turn.session_id, turn.node_id]);
+  const entry = rows[0];
+  if (!entry) throw new Error('Teach Back is no longer available.');
+  const teachBack = teachBackTurn({ conceptId: turn.node_id, title: entry.title, text: entry.text, ...entry.teach_back });
+  return { mode: 'teach_back', guidance: null, notebookReads, webRead, agent: { teachBack, previousInternalReads: 0 } } as const;
+}
+
+async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
+  const pool = runtime.database.pool;
+  const claim = await pool.query<TutorTurn>(
+    `UPDATE tutor_turns t SET status = 'running' FROM learning_sessions s
+     WHERE t.id = $1 AND t.status = 'accepted' AND s.id = t.session_id
+     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, COALESCE(t.node_id, s.node_id, $2) AS node_id, s.kind, t.exercise_id, t.trigger_key, t.activity_technique, t.teach_back_entry_id, t.confirmed_reads`, [turnId, PREPARATION_CONCEPT_ID],
+  );
+  const turn = claim.rows[0];
+  if (!turn) return;
+  let attemptId: string | undefined;
+  const turnStart = performance.now();
+  let turnFirstTokenMs: number | null = null;
+  let modelConfigId: string | null = null;
+  let outcome: 'completed' | 'superseded' | 'held' | 'failed' = 'failed';
+  const technical = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, knownCost: false, errors: 0, discards: 0 };
+  let partialSaveTimer: NodeJS.Timeout | undefined;
+  let configurationPending = true;
+  const cancellation = new AbortController();
+  let checkingCancellation = false;
+  const checkCancellation = async () => {
+    if (checkingCancellation || cancellation.signal.aborted) return;
+    checkingCancellation = true;
+    try {
+      const current = await pool.query("SELECT 1 FROM tutor_turns WHERE id=$1 AND status='running'", [turnId]);
+      if (!current.rowCount) cancellation.abort();
+    } catch (error) { cancellation.abort(error); }
+    finally { checkingCancellation = false; }
+  };
+  const cancellationTimer = setInterval(() => void checkCancellation(), 100);
+  let disclosureLock: PoolClient | undefined;
+  const releaseDisclosure = async () => {
+    const held = disclosureLock;
+    disclosureLock = undefined;
+    if (!held) return;
+    await held.query('ROLLBACK').catch(() => undefined);
+    held.release();
+  };
+  try {
+    const messages = await pool.query<{ text: string; reply_to_entry_id: string | null; explain_again: unknown; from_notebook: boolean }>(
+      `SELECT text, reply_to_entry_id, explain_again, from_notebook FROM tutor_entries
+       WHERE turn_id=$1 AND author='learner' AND delivery_status='delivered' AND teach_back IS NULL ORDER BY seq DESC LIMIT 1`, [turnId]);
+    const latestMessage = messages.rows[0];
+    if (latestMessage && turn.kind !== 'preparation' && !latestMessage.from_notebook && latestMessage.reply_to_entry_id === null && latestMessage.explain_again === null && isExplicitSessionChangeRequest(latestMessage.text, turn.kind)) {
+      outcome = await completeTutorTurn(runtime, turnId, turn, { action: 'next', args: { reason: 'learner_request' } });
+      return;
+    }
+    // The current configuration of the Tutor, with a shared lock that keeps it and its endpoint unchanged until the model has answered:
+    // an administrator cannot redirect or replace the Tutor meanwhile.
+    const authorization = await pool.connect();
+    disclosureLock = authorization;
+    await authorization.query('BEGIN');
+    const disclosure = await getCurrentProviderDisclosure(authorization, 'tutor', true);
+    if (!disclosure) throw new Error('Tutor model is not configured.');
+    if (disclosure.verificationStatus === 'unsuitable') throw new Error('Tutor model is not available.');
+    const record = await getModelConfiguration(pool, 'tutor', disclosure.modelConfigId);
+    modelConfigId = disclosure.modelConfigId;
+    if (!record) throw new Error('Tutor configuration not found.');
+    const configuration = { role: record.role, provider: record.provider, api: record.api, accessMode: record.accessMode, model: record.model, endpointCredentialId: record.endpointCredentialId, apiKeyCredentialId: record.apiKeyCredentialId, parameters: record.parameters };
+    if (!Value.Check(ModelConfigurationRequestSchema, configuration)) throw new Error('Invalid tutor model configuration.');
+    const modelConfiguration = configuration as ModelConfigurationRequest;
+    const secrets = await readProviderSecrets(runtime.vault, modelConfiguration, turn.account_id, () => runtime.clock.now());
+    const session = createPiModelSession({ configuration: modelConfiguration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
+    configurationPending = false;
+    const prepared = await prepareTutorInput(runtime, turnId, turn, cancellation);
+    const { guidance, notebookReads, agent, mode } = prepared;
     const suggestion = guidance ? { studySuggestion: guidance.suggestion } : {};
     let attemptNumber = 0;
     let start = 0;
@@ -537,10 +567,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // place of the provider call of the invocation that takes it, which then follows the path of the real outcome.
     let promptPending = true;
     let simulated: ProviderSimulationOutcome | null = null;
-    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, ...(openNode ? { openNode } : {}), context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode: activity ? { activity } : mode, rephrase: rephrase !== null, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
-      hasWebRead: web ? () => Boolean(webRead.webResources || webRead.webSearchIssue) : undefined,
-      labsEnabled,
-      studyInstruction: guidance?.instruction,
+    const invoke = () => runTutorAgent({ ...agent, signal: cancellation.signal, session, conceptId: turn.node_id,
+      rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length,
+      correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
       // A simulated timeout starts a question on the turn's concept, then falls silent: the interrupted reply of a real silence ceiling.
       fetch: (...args: Parameters<typeof fetch>) => (simulated ? simulatedProviderFetch(simulated, { name: 'ask', partialArguments: `{"conceptId":${JSON.stringify(turn.node_id)},"presentation":{"message":"Risposta interrotta (timeout simulato dalla vista tester)` }) : fetch)(...args), onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
@@ -557,7 +586,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       simulated = await takeProviderSimulation(pool, { projectId: turn.project_id, role: 'tutor', providerAttemptId: attemptId, now: runtime.clock.now() });
       partialText = '';
       persistedText = '';
-      partialSaveTimer = setInterval(() => void savePartialText(), limits.tutorPartialSaveMs);
+      if (!turn.teach_back_entry_id) partialSaveTimer = setInterval(() => void savePartialText(), limits.tutorPartialSaveMs);
     }, onFirstToken: async () => { firstTokenMs = Math.round(performance.now() - start); turnFirstTokenMs ??= Math.round(performance.now() - turnStart); }, onProvisional: async (text) => {
       partialText = text;
     }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs, rejectionReason, transportErrorCode, refusal) => {
@@ -573,12 +602,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
       const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
       const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'artifact' || part.name === 'exercise' || part.name === 'next' || part.name === 'open_node')) : undefined;
-      const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments, ...webRead, ...suggestion } : null;
+      const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments, ...prepared.webRead, ...suggestion } : null;
       // A stop by Mentat keeps why as a code the technical retention never clears (I12): the silence ceiling or a cancellation.
       const stopReason = message.stopReason !== 'aborted' ? null : cancellation.signal.aborted ? 'cancelled' : 'silence';
       const trace = tutorTraceSteps({
         message, known: [secrets.apiKey, secrets.endpoint], ...(refusal ? { refusal } : {}),
-        ...(promptPending ? { prompt: describeTutorPrompt({ modelConfigId: record.modelConfigId, mode, internalReads, context: confirmedReads.length ? { ...context, confirmedReads } : context }) } : {}),
+        ...(promptPending ? { prompt: describeTutorPrompt({ modelConfigId: record.modelConfigId, mode, internalReads: agent.previousInternalReads,
+          context: agent.teachBack?.context ?? agent.context }) } : {}),
       });
       promptPending = false;
       const attemptUpdate = "UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, stop_reason=$18, trace=$19::jsonb, raw_output=$20::jsonb WHERE id=$1 AND status='sending'";
@@ -633,7 +663,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }
     }
     await releaseDisclosure();
-    outcome = await completeTutorTurn(runtime, turnId, turn, { ...action, ...webRead, ...suggestion });
+    outcome = await completeTutorTurn(runtime, turnId, turn, { ...action, ...prepared.webRead, ...suggestion });
   } catch (error) {
     console.error('Tutor turn failed.');
     if (attemptId) await pool.query("UPDATE provider_attempts SET status='failed', attempt_class='failed', completed_at=$2 WHERE id=$1 AND status='sending'", [attemptId, runtime.clock.now()]);
@@ -765,7 +795,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const resolved = await createRepositoryReader(client, turn.account_id, turn.project_id).resolveReferences(action.action === 'artifact' ? action.args.presentation : action.args);
         if (resolved.error) throw new Error(resolved.error);
         // A rephrasing is linked to the entry it redoes; a message queued during the turn is not the one this turn answers.
-        const rephrase = action.action === 'explain' && !turn.activity_technique ? await readRephraseIntent(client, turn.session_id) : null;
+        const rephrase = action.action === 'explain' && !turn.activity_technique && !turn.teach_back_entry_id ? await readRephraseIntent(client, turn.session_id) : null;
         // TAUGHT: the targets the entry covers, as the Tutor declared them (validated against its node before the action was accepted).
         const covered = 'targetIds' in action.args && action.args.targetIds ? [...new Set(action.args.targetIds)] : [];
         // TUTOR12: the verdict goes on the question a message this turn takes answers, still not solved: the same reading that admitted
@@ -781,11 +811,12 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         // TUTOR12: the question is on the node its action names (a recall of a resumption: another node than the section's, D14).
         const question = 'question' in action.args && action.args.question ? action.args.question : null;
         await client.query(`INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations,
-            rephrase_of, covered_target_ids, question, question_node_id, web_resources, web_search_issue)
-          VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13,$14::jsonb,$15)`,
+            rephrase_of, covered_target_ids, question, question_node_id, web_resources, web_search_issue, teach_back)
+          VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13,$14::jsonb,$15,$16::jsonb)`,
         [entryId, turn.session_id, turn.project_id, turnId, entrySeq, action.args.presentation.message, action.action,
           options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null,
-          covered, question, question === null ? null : action.args.conceptId, action.webResources ? JSON.stringify(action.webResources) : null, action.webSearchIssue ?? null]);
+          covered, question, question === null ? null : action.args.conceptId, action.webResources ? JSON.stringify(action.webResources) : null, action.webSearchIssue ?? null,
+          turn.teach_back_entry_id ? JSON.stringify({ entryId: turn.teach_back_entry_id, role: action.args.intent }) : null]);
         if (action.studySuggestion && (action.action === 'explain' || action.action === 'ask' || action.action === 'artifact') && action.args.conceptId === turn.node_id) {
           await saveStudyGuidance(client, { projectId: turn.project_id, sessionId: turn.session_id, entryId, conceptId: turn.node_id, suggestion: action.studySuggestion });
         }

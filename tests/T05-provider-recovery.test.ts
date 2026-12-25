@@ -8,6 +8,7 @@ import { createDatabase } from '../packages/db/src/index';
 import { STUDY_STRATEGIES } from '../packages/engine/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { tutorRequestContext } from '../packages/testing/src/tutor-requests';
 import { unassignedSuggestion } from './fixtures/study';
 
 type Call = { name: string; args: object };
@@ -364,31 +365,36 @@ describe('T05 provider recovery through the public API', () => {
     } finally { release.resolve(); }
   }, 120_000);
 
-  it.each(['message', 'activity'])('commits a received durable response after a crash without a provider call or interrupted entry, and never repeats a committed action (%s)', async (mode) => {
+  it.each(['message', 'activity', 'teachBack'])('commits a received durable response after a crash without a provider call or interrupted entry, and never repeats a committed action (%s)', async (mode) => {
     const focus = await study(`Received output ${mode}`);
     const start = { sessionId: focus.sessionId, expectedActivationVersion: focus.expectedActivationVersion };
-    if (mode === 'activity') await client.startTutor(focus.projectId, { ...start, commandId: newCommandId() });
-    const before = mode === 'activity' ? await settled(focus.projectId) : undefined;
+    if (mode !== 'message') await client.startTutor(focus.projectId, { ...start, commandId: newCommandId() });
+    const before = mode !== 'message' ? await settled(focus.projectId) : undefined;
+    const teachBack = mode === 'teachBack' ? { afterTurnId: before!.turnId!, conceptId: 'node-a', strategy: 'critico' as const } : undefined;
+    const counter = { name: 'explain', args: { conceptId: 'node-a', intent: 'critico', presentation: { message: 'Quando scarteresti la replica locale?' } } };
     const coach = await client.getStudyCoach(focus.projectId);
     const technique = before ? 'self_explanation' : coach.active!.guidance.technique;
     const command = { ...start, commandId: newCommandId() };
-    const execute = before
+    const execute = teachBack
+      ? () => client.sendTutorMessage(focus.projectId, { ...command, text: 'Leggo sempre la copia locale.', teachBack })
+      : before
       ? () => client.startTutor(focus.projectId, { ...command, activity: { afterTurnId: before.turnId!, conceptId: 'node-a', technique } })
       : () => client.sendTutorMessage(focus.projectId, { ...command, text: 'Un output ricevuto' });
     const first = requests.length;
     const release = Promise.withResolvers<void>();
     const database = createDatabase(environment.databaseUrl);
     const lock = await database.pool.connect();
-    replies.push({ gate: release.promise });
+    replies.push({ gate: release.promise, calls: teachBack ? [counter] : [ask] });
     try {
       const receipt = await execute();
-      await expect.poll(() => requests[first], { timeout: 60_000 }).toContain(before ? STUDY_STRATEGIES.self_explanation.instruction : 'Un output ricevuto');
+      await expect.poll(() => requests[first], { timeout: 60_000 }).toContain(teachBack ? 'Leggo sempre la copia locale.' : before ? STUDY_STRATEGIES.self_explanation.instruction : 'Un output ricevuto');
+      if (teachBack) expect(tutorRequestContext(requests[first]!)).toEqual({ conceptId: 'node-a', title: 'node-a', text: 'Leggo sempre la copia locale.' });
       // The database lock controls the crash boundary; all outcomes are observed through the API.
       await lock.query('BEGIN');
       await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [focus.projectId]);
       release.resolve();
       await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows[0]?.raw_output)
-        .toEqual({ action: 'ask', args: ask.args, studySuggestion: { ...unassignedSuggestion, technique, version: coach.version } });
+        .toEqual(teachBack ? { action: 'explain', args: counter.args } : { action: 'ask', args: ask.args, studySuggestion: { ...unassignedSuggestion, technique, version: coach.version } });
       await environment.killWeb();
       await lock.query('COMMIT');
       await environment.restart();
@@ -397,10 +403,17 @@ describe('T05 provider recovery through the public API', () => {
       const recovered = await settled(focus.projectId);
       expect(recovered.status).toBe('idle');
       const delivered = recovered.entries.slice(before?.entries.length ?? 0);
-      if (before) expect(delivered).toEqual([expect.objectContaining({ author: 'tutor', activityLabel: 'Spiegazione con parole proprie' })]);
-      expect(delivered.filter((entry) => entry.author === 'tutor')).toEqual([
-        expect.objectContaining({ action: 'ask', text: 'Quale replica leggeresti?' }),
-      ]);
+      if (teachBack) {
+        expect(delivered).toMatchObject([
+          { author: 'learner', teachBack: { strategy: 'critico' }, text: 'Leggo sempre la copia locale.' },
+          { author: 'tutor', teachBack: { role: 'critico', entryId: receipt.refs.entryId }, text: counter.args.presentation.message },
+        ]);
+      } else {
+        if (before) expect(delivered).toEqual([expect.objectContaining({ author: 'tutor', activityLabel: 'Spiegazione con parole proprie' })]);
+        expect(delivered.filter((entry) => entry.author === 'tutor')).toEqual([
+          expect.objectContaining({ action: 'ask', text: 'Quale replica leggeresti?' }),
+        ]);
+      }
       expect(recovered.entries.some((entry) => entry.interrupted)).toBe(false);
       expect(requests.slice(first)).toHaveLength(1);
       await environment.restart();
@@ -408,7 +421,7 @@ describe('T05 provider recovery through the public API', () => {
       expect(await execute()).toEqual(receipt);
       expect((await client.getProject(focus.projectId)).conversation).toEqual(recovered);
       expect((await database.pool.query('SELECT entry_id, technique, experiment_id FROM study_guidance WHERE session_id=$1 AND entry_id IS DISTINCT FROM $2', [focus.sessionId, before?.entries.at(-1)?.entryId ?? null])).rows)
-        .toEqual([{ entry_id: delivered.at(-1)!.entryId, technique, experiment_id: null }]);
+        .toEqual(teachBack ? [] : [{ entry_id: delivered.at(-1)!.entryId, technique, experiment_id: null }]);
       const history = await client.getProjectEventHistory(focus.projectId, undefined, 100);
       const confirmations = history.events.filter((event) => event.seq > receipt.seq && event.type === 'conversation_updated' && event.data.status === 'idle');
       expect(confirmations).toHaveLength(1);

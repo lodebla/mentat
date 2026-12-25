@@ -6,6 +6,7 @@ import { createImmutableModelConfiguration } from './model-configurations';
 import { createPiModelSession } from './provider-session';
 import { NOTEBOOK_TUTOR_TOOL, runTutorAgent } from './tutor-agent';
 import { createTutorToolRegistry } from './tutor-tools';
+import { teachBackTurn } from './teach-back';
 
 // The Tutor's actions name their node by `conceptId` and an exercise its target by `knowledgeTarget`: ids, never a target's id as the
 // node or a target's statement as the target. In the verification of 2026-12-09 the model gave the target id `joins-left` as
@@ -115,4 +116,19 @@ describe('Tutor agent: notebook search', () => {
     await run();
     expect(offered(requests[2]!)).not.toContain('search_notebook');
   });
+});
+
+it('keeps a rejected Teach Back response out of the stream and accepts only the requested role on the active node', async () => {
+  const reply = (intent: string, message: string, conceptId = 'joins') => ({ name: 'explain', args: { conceptId, intent, presentation: { message } } });
+  const accepted = reply('critico', 'Quando perderesti una riga importante?');
+  script.push(reply('allievo', 'Ruolo errato'), reply('critico', 'Nodo errato', 'other'), accepted);
+  const partial: string[] = [];
+  const result = await runTutorAgent({
+    session: createPiModelSession({ configuration: configure(), endpoint }),
+    teachBack: teachBackTurn({ conceptId: 'joins', title: 'Join', text: 'Uso una inner join.', strategy: 'critico' }),
+    conceptId: 'joins', silenceTimeoutMs: 5_000,
+    onProvisional: async (text) => { partial.push(text); },
+  });
+  expect(result).toEqual({ action: 'explain', args: accepted.args });
+  expect(partial).toEqual([]);
 });

@@ -115,7 +115,7 @@ async function readHelpSinceEvidence(client: Pool | PoolClient, projectId: strin
     `SELECT e.seq, e.action, ev.occurred_at AS at FROM tutor_entries e
      JOIN learning_sessions s ON s.id = e.session_id
      LEFT JOIN project_events ev ON ev.project_id = e.project_id AND ev.seq = e.seq
-     WHERE e.project_id = $1 AND COALESCE(e.node_id, s.node_id) = $2 AND e.author = 'tutor' AND e.action IN ('explain', 'artifact') AND e.delivery_status = 'delivered' AND NOT e.interrupted
+     WHERE e.project_id = $1 AND COALESCE(e.node_id, s.node_id) = $2 AND e.author = 'tutor' AND e.action IN ('explain', 'artifact') AND e.delivery_status = 'delivered' AND NOT e.interrupted AND e.teach_back IS NULL
      ORDER BY e.seq`, [projectId, target.conceptId],
   );
   const help: SelectionHelp[] = [];
@@ -127,9 +127,8 @@ async function readHelpSinceEvidence(client: Pool | PoolClient, projectId: strin
   return help;
 }
 
-/** Words in the topic of a rephrasing are not a claim of prior knowledge or a request to change difficulty. */
 async function learnerMessagesSince(client: Pool | PoolClient, projectId: string, lastExercise: { sequence: number } | null) {
-  const rows = await client.query<{ seq: number; text: string }>("SELECT seq, text FROM tutor_entries WHERE project_id = $1 AND author = 'learner' AND NOT from_notebook AND delivery_status = 'delivered' AND rephrase_of IS NULL AND seq > $2 ORDER BY seq", [projectId, lastExercise?.sequence ?? 0]);
+  const rows = await client.query<{ seq: number; text: string }>("SELECT seq, text FROM tutor_entries WHERE project_id = $1 AND author = 'learner' AND NOT from_notebook AND delivery_status = 'delivered' AND rephrase_of IS NULL AND teach_back IS NULL AND seq > $2 ORDER BY seq", [projectId, lastExercise?.sequence ?? 0]);
   return rows.rows.map((row) => ({ role: 'learner' as const, content: row.text, sequence: Number(row.seq) }));
 }
 
