@@ -24,6 +24,21 @@ it('prepares, switches role or exits without a command. Only an explicit send us
   } });
 });
 
+it('keeps the previous feedback only while rewriting the same explanation and never sends it as evidence', () => {
+  const feedback = 'Manca un passaggio.\n\nQuale costo sottrai?';
+  const opened = transition(idle, { type: 'open', anchor, seed: { text: 'Tolgo il costo.', strategy: 'spiega' }, feedback });
+  const revised = transition(opened, { type: 'edit', patch: { text: 'Tolgo il costo variabile.' } });
+  expect(revised).toMatchObject({ phase: 'editing', feedback });
+  for (const patch of [{ topic: 'Altro' }, { strategy: undefined }, { strategy: 'allievo' as const }]) {
+    const changed = transition(revised, { type: 'edit', patch });
+    expect(changed.phase === 'editing' && changed.feedback).toBeUndefined();
+  }
+  expect(transition(revised, { type: 'send', anchor, commandId })).toStrictEqual({ phase: 'sending', request: {
+    commandId, expectedActivationVersion: 1, sessionId, text: 'Tolgo il costo variabile.',
+    teachBack: { afterTurnId, conceptId: 'nodo:a', strategy: 'spiega' },
+  } });
+});
+
 it('does not retarget an explanation or release it when submission is blocked', () => {
   for (const target of [null, { ...anchor, afterTurnId: commandId }, { ...anchor, sessionId: commandId }, { ...anchor, conceptId: 'b' }, { ...anchor, expectedActivationVersion: 3 }]) {
     expect(transition(written, { type: 'send', anchor: target, commandId })).toEqual(written);

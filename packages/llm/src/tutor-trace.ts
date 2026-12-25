@@ -1,6 +1,7 @@
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import type { TutorTraceStep } from '@mentat/contract';
 import { redactSecrets } from '@mentat/engine';
+import { isSpiegaMove } from './teach-back';
 
 /** A step of the turn trace as the Tutor loop saves it on the invocation (I21). */
 export type TutorTraceRecord = Pick<TutorTraceStep, 'kind' | 'tool' | 'reason' | 'text'>;
@@ -38,7 +39,12 @@ export function structuralArguments(value: unknown, key: string | null = null): 
   if (field === 'verdict' && (value === 'correct' || value === 'incorrect')) return value;
   if (field === 'learner' || field === 'solution' || field === 'criterion' || field === 'verdict') return { redacted: field === 'verdict' ? 'learner' : field, length: JSON.stringify(value ?? null).length };
   if (Array.isArray(value)) return value.map((entry) => structuralArguments(entry, key));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, structuralArguments(entry, name)]));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, entry]) => {
+    if (key === 'presentation' && name === 'kind' && !isSpiegaMove(entry)) {
+      return [name, { redacted: 'learner', length: JSON.stringify(entry ?? null).length }];
+    }
+    return [name, structuralArguments(entry, name)];
+  }));
   if (typeof value === 'string') return field === 'keep' ? redactSecrets(value) : { redacted: 'text', length: value.length };
   return value;
 }

@@ -14,7 +14,7 @@ test('dopo Ferma la domanda conserva le opzioni anche alla riapertura, senza rip
     switch (++calls) {
       case 1: return { name: 'ask', args: { conceptId: 'a', intent: 'Ragionare', presentation: { message: question }, question,
         response: { kind: 'choice', options: ['Divido per cento.', 'Moltiplico per cento.'] } } };
-      case 2: return { name: 'explain', args: { conceptId: 'a', intent: 'spiega', presentation: { message: feedback } }, hold: release.promise };
+      case 2: return { name: 'explain', args: { conceptId: 'a', intent: 'spiega', presentation: { kind: 'solido', quote: 'cento parti uguali', message: feedback } }, hold: release.promise };
       default: return explainAnswer('Cento centimetri corrispondono a un metro.');
     }
   });
@@ -45,7 +45,7 @@ test('dopo Ferma la domanda conserva le opzioni anche alla riapertura, senza rip
     await expect(original.getByRole('button', { name: 'Moltiplico per cento.' })).toBeEnabled();
     await option.click();
     await expect(chat.getByText('Cento centimetri corrispondono a un metro.', { exact: true })).toHaveCount(1);
-    await expect(chat.getByText(feedback, { exact: true })).toHaveCount(0);
+    await expect(chat.getByText(feedback)).toHaveCount(0);
     await expect(option).toHaveCount(0);
     await expect(resume).toHaveCount(0);
     expect(sent).toHaveLength(2);

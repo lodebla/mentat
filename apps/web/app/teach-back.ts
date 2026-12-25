@@ -8,10 +8,10 @@ export type Anchor = Section & { afterTurnId: string };
 export type Explanation = TeachBackChoice & { text: string };
 export type TeachBackState =
   | { phase: 'closed' }
-  | { phase: 'editing'; anchor: Anchor; draft: Explanation }
+  | { phase: 'editing'; anchor: Anchor; draft: Explanation; feedback?: string }
   | { phase: 'sending' | 'uncertain' | 'refused'; request: Submission; hidden?: true };
 type Event =
-  | { type: 'open'; anchor: Anchor; seed?: Partial<Explanation> }
+  | { type: 'open'; anchor: Anchor; seed?: Partial<Explanation>; feedback?: string }
   | { type: 'edit'; patch: Partial<Explanation> }
   | { type: 'send'; anchor: Anchor | null; commandId: string }
   | { type: 'uncertain' | 'refused' | 'accepted'; commandId: string }
@@ -53,8 +53,11 @@ export function canSubmit(state: TeachBackState, anchor: Anchor | null) {
 export function transition(state: TeachBackState, event: Event): TeachBackState {
   switch (event.type) {
     case 'reset': return closed;
-    case 'open': return state.phase === 'closed' ? { phase: 'editing', anchor: event.anchor, draft: { text: '', ...event.seed } } : state;
-    case 'edit': return state.phase === 'editing' ? { ...state, draft: { ...state.draft, ...event.patch } } : state;
+    case 'open': return state.phase === 'closed' ? { phase: 'editing', anchor: event.anchor, draft: { text: '', ...event.seed }, feedback: event.feedback } : state;
+    case 'edit': return state.phase === 'editing' ? {
+      ...state, draft: { ...state.draft, ...event.patch },
+      feedback: 'topic' in event.patch || 'strategy' in event.patch ? undefined : state.feedback,
+    } : state;
     case 'close': return state.phase === 'uncertain' || state.phase === 'sending' ? { ...state, hidden: true } : closed;
     case 'discard': return state.phase === 'uncertain' ? closed : state;
     case 'show': return state.phase === 'uncertain' || state.phase === 'refused' ? { phase: state.phase, request: state.request } : state;

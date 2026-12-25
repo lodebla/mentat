@@ -76,6 +76,20 @@ describe('I21: the turn trace is structural', () => {
     expect(kept!.previousAnswer).toBe('correct');
   });
 
+  it('keeps only a known Spiega move, even when a rejected value looks like a structural field', () => {
+    const text = 'Ho usato le ore di lavoro come pesi.';
+    const calls = ['solido', 'vago', 'mancante', 'falso', text, { path: text }, [text], 'constructor'];
+    const steps = tutorTraceSteps({ known: [], refusal: { reason: 'invalid_arguments', corrected: true },
+      message: message(calls.map((kind, i) => ({
+        type: 'toolCall', id: String(i), name: 'explain', arguments: { presentation: { kind, quote: text, message: text } },
+      }))),
+    });
+    expect(JSON.stringify(steps)).not.toContain(text);
+    const saved = steps.filter((step) => step.kind === 'tool_call').map((step) => JSON.parse(step.text!).presentation.kind);
+    expect(saved).toEqual(['solido', 'vago', 'mancante', 'falso',
+      ...calls.slice(4).map((value) => ({ redacted: 'learner', length: JSON.stringify(value).length }))]);
+  });
+
   it('redacts the provider error and keeps no prose of the model', () => {
     const steps = tutorTraceSteps({ known: ['sk-known-secret-value'], message: { ...message([{ type: 'text', text: 'prosa del modello' }], 'error'), errorMessage: 'bad key sk-known-secret-value' } });
     const saved = JSON.stringify(steps);

@@ -132,3 +132,36 @@ it('keeps a rejected Teach Back response out of the stream and accepts only the 
   expect(result).toEqual({ action: 'explain', args: accepted.args });
   expect(partial).toEqual([]);
 });
+
+it('corrects a Spiega move against the current text and delivers the same written reply live and to the stored call', async () => {
+  requests.length = 0;
+  const move = (presentation: object) => ({ name: 'explain', args: { conceptId: 'sconti', intent: 'spiega', presentation } });
+  const invented = move({ kind: 'falso', quote: 'hai usato la media', message: 'Il secondo sconto non si somma al primo.' });
+  const missingQuestion = move({ kind: 'vago', quote: '70', message: 'Chiarisci la base.' });
+  const confirmation = move({ kind: 'solido', quote: '100*0,8*0,9=72', message: ' Il secondo sconto agisce sul residuo. ' });
+  script.push(invented, missingQuestion, confirmation);
+  const stored: unknown[] = [];
+  const partial: string[] = [];
+  const result = await runTutorAgent({
+    session: createPiModelSession({ configuration: configure(), endpoint }),
+    teachBack: teachBackTurn({ conceptId: 'sconti', title: 'Sconti in sequenza', text: 'Credo 70. Mi correggo: 100*0,8*0,9=72.', strategy: 'spiega' }),
+    conceptId: 'sconti', silenceTimeoutMs: 5_000,
+    onProvisional: async (text) => { partial.push(text); },
+    onMessage: async (message, _usage, _usd, accepted) => {
+      stored.push({ accepted, source: message.content.find((part) => part.type === 'toolCall')?.arguments });
+    },
+  });
+  const delivered = { conceptId: 'sconti', intent: 'spiega', presentation: { message: 'Il passaggio torna: «100*0,8*0,9=72».\n\nIl secondo sconto agisce sul residuo.' } };
+  expect(result).toStrictEqual({ action: 'explain', args: delivered });
+  expect(stored).toEqual([
+    { accepted: false, source: invented.args },
+    { accepted: false, source: missingQuestion.args },
+    { accepted: result, source: confirmation.args },
+  ]);
+  expect(partial).toEqual([]);
+  const correction = (attempt: number) => JSON.stringify((requests[attempt]!.messages as { role: string }[]).filter(({ role }) => role === 'user').at(-1));
+  expect(correction(1)).toContain('/presentation/quote');
+  expect(correction(1)).not.toContain('hai usato la media');
+  expect(correction(2)).toContain('/presentation/message');
+  expect(correction(2)).not.toContain('Chiarisci la base');
+});

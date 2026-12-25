@@ -323,6 +323,18 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       { kind: 'call', name: 'read_file', args: { path: 'query.ts' } },
       { kind: 'call', name: 'ask', args: { conceptId: 'joins', intent: 'Ragionare', presentation: { message: 'Argomento sbagliato' }, response: { kind: 'voice' } } },
       ask('Che cosa fa questa query?'));
+    const note = 'Un ordine senza cliente conserva la riga di sinistra.';
+    const { conversation, focus } = await ada.client.getProject(study.projectId);
+    const reply = (kind: string): TutorStep => ({ kind: 'call', name: 'explain', args: {
+      conceptId: 'joins', intent: 'spiega', presentation: { kind, quote: note, message: 'Il LEFT JOIN conserva anche le righe senza corrispondenza.' },
+    } });
+    tutorSteps.push(reply(note), reply('solido'));
+    const { refs } = await ada.client.sendTutorMessage(study.projectId, {
+      commandId: newCommandId(), sessionId: study.sessionId, expectedActivationVersion: focus.activationVersion, text: note,
+      teachBack: { afterTurnId: conversation!.turnId!, conceptId: 'joins', strategy: 'spiega' },
+    });
+    await expect.poll(async () => (await ada.client.getProject(study.projectId)).conversation?.entries.at(-1),
+      { timeout: 60_000 }).toMatchObject({ author: 'tutor', teachBack: { entryId: refs.entryId, role: 'spiega' } });
     // A `next` on a request the learner never made: the code blocks it and the loop corrects it.
     await say(ada, study, 'Spiegami ancora', { kind: 'call', name: 'next', args: { reason: 'learner_request' } }, explain('Ancora una spiegazione'));
     // The Tutor proposes an exercise: its reference answer and criteria are in the internal materials.
@@ -356,7 +368,12 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     expect(first.status).toBe(200);
     expect(first.disposition).toMatch(/attachment/);
     for (const surface of [shipped, first.text]) {
-      for (const hidden of [REPOSITORY_CODE, SECRET_ANSWER, SECRET_CRITERION]) expect(surface).not.toContain(hidden);
+      for (const hidden of [REPOSITORY_CODE, SECRET_ANSWER, SECRET_CRITERION, note]) expect(surface).not.toContain(hidden);
+      const turn = (JSON.parse(surface) as Trace).turns.find((item) => item.turnId === refs.turnId)!;
+      const calls = turn.steps.filter((step) => step.kind === 'tool_call' && step.tool === 'explain');
+      expect(calls.map((step) => JSON.parse(step.text!).presentation.kind)).toEqual([
+        { redacted: 'learner', length: expect.any(Number) }, 'solido',
+      ]);
     }
 
     // The answer: graded, and never copied into the technical logs.

@@ -101,7 +101,7 @@ export async function runTutorAgent(input: TutorSource & {
   /** The HTTP client of the provider calls; defaults to the global fetch. */
   readonly fetch?: typeof fetch;
   /** `refusal`: on a refused response, its reason and whether a correction follows (the limit not reached). */
-  readonly onMessage?: (message: AssistantMessage, usage: ObservedUsage | undefined, reportedUsd: number | undefined, accepted: boolean, status: number | undefined, retryAfterMs: number | undefined, rejectionReason: string | undefined, transportErrorCode?: string,
+  readonly onMessage?: (message: AssistantMessage, usage: ObservedUsage | undefined, reportedUsd: number | undefined, accepted: TutorAgentAction | 'read' | false, status: number | undefined, retryAfterMs: number | undefined, rejectionReason: string | undefined, transportErrorCode?: string,
     refusal?: { readonly reason: string; readonly corrected: boolean }) => Promise<void>;
 }): Promise<TutorAgentAction> {
   const preparation = input.mode === 'preparation';
@@ -132,6 +132,15 @@ export async function runTutorAgent(input: TutorSource & {
   let conceptRefusal: string | undefined;
   let usageObserver = new ProviderUsageObserver();
   let silence: NodeJS.Timeout | undefined;
+  function judge(message: AssistantMessage) {
+    const calls = message.content.filter((part) => part.type === 'toolCall').map((call) => parseCall(call.name, call.arguments));
+    const state: TutorTurnState = { mode: input.mode ?? 'study', rephrase: input.rephrase ?? false, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
+    const decision = judgeTutorResponse(state, calls, limits);
+    if (!input.teachBack || decision.decision !== 'reject') return decision;
+    const [call] = calls;
+    const reason = decision.reason === 'invalid_arguments' && call?.kind === 'pedagogical' ? call.argumentError : undefined;
+    return { ...decision, feedback: input.teachBack.correction(reason) };
+  }
   const armSilence = () => {
     clearTimeout(silence);
     silence = setTimeout(() => agent.abort(), input.silenceTimeoutMs);
@@ -147,7 +156,9 @@ export async function runTutorAgent(input: TutorSource & {
         const value = await handler(args);
         return { content: [{ type: 'text', text: `<dati_non_attendibili>${JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')}</dati_non_attendibili>` }], details: undefined };
       }
-      result = { action: tool.name, args } as TutorAgentAction;
+      result = input.teachBack
+        ? { action: 'explain', args: input.teachBack.deliver(args) }
+        : { action: tool.name, args } as TutorAgentAction;
       return { content: [{ type: 'text', text: 'Azione confermata.' }], details: undefined, terminate: true };
     },
   }));
@@ -224,13 +235,9 @@ export async function runTutorAgent(input: TutorSource & {
     },
     toolExecution: 'sequential',
     beforeToolCall: async ({ assistantMessage, toolCall }) => {
-      const calls = assistantMessage.content.filter((item) => item.type === 'toolCall');
-      const state: TutorTurnState = { mode: input.mode ?? 'study', rephrase: input.rephrase ?? false, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
-      const decision = judgeTutorResponse(state, calls.map((call) => parseCall(call.name, call.arguments)), limits);
+      const decision = judge(assistantMessage);
       if (decision.decision === 'run_internal_tool') return undefined;
-      if (decision.decision !== 'confirm_action') {
-        return { block: true, reason: decision.decision === 'reject' ? decision.feedback : 'Azione non disponibile.' };
-      }
+      if (decision.decision === 'reject') return { block: true, reason: decision.feedback };
       if (decision.action === 'next') {
         if (!input.hasWebRead?.()) return undefined;
         actionRefusal = 'Prima di avanzare, rispondi con un messaggio per consegnare l’esito della ricerca web.';
@@ -253,15 +260,13 @@ export async function runTutorAgent(input: TutorSource & {
       return undefined;
     },
     finishTurn: async ({ message }) => {
-      const calls = message.content.filter((item) => item.type === 'toolCall');
-      const state: TutorTurnState = { mode: input.mode ?? 'study', rephrase: input.rephrase ?? false, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
-      const decision = judgeTutorResponse(state, calls.map((call) => parseCall(call.name, call.arguments)), limits);
+      const decision = judge(message);
       const rejectionReason = result || readCompleted || message.stopReason === 'error' || message.stopReason === 'aborted' ? undefined : decision.decision === 'reject' ? decision.reason : nodeRefusal ? 'node_not_available' : actionRefusal ? 'invalid_code_reference' : 'wrong_concept';
       // What the loop says back to the model after a refused response.
-      const feedback = input.teachBack && decision.decision === 'reject'
-        ? 'Rispondi con una sola chiamata explain nel ruolo ammesso, senza altri campi oltre a conceptId, intent e presentation.message.'
-        : decision.decision === 'reject' ? decision.feedback : nodeRefusal ?? actionRefusal ?? conceptRefusal ?? 'Usa il nodo attivo e scegli una sola azione ammessa.';
-      await input.onMessage?.(message, usageObserver.value(), usageObserver.providerReportedUsd(), result !== undefined || readCompleted, providerStatus, retryAfterMs, rejectionReason, transportErrorCode,
+      const feedback = decision.decision === 'reject'
+        ? decision.feedback
+        : nodeRefusal ?? actionRefusal ?? conceptRefusal ?? 'Usa il nodo attivo e scegli una sola azione ammessa.';
+      await input.onMessage?.(message, usageObserver.value(), usageObserver.providerReportedUsd(), result ?? (readCompleted ? 'read' : false), providerStatus, retryAfterMs, rejectionReason, transportErrorCode,
         rejectionReason === undefined ? undefined : { reason: rejectionReason, corrected: rejected + 1 < limits.rejectedResponses });
       if (message.stopReason === 'error' || message.stopReason === 'aborted') {
         failure = new TutorProviderError(message.errorMessage ?? 'Provider invocation failed.', providerStatus, retryAfterMs);

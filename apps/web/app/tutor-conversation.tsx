@@ -603,6 +603,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   function answerOptions(entry: Conversation['entries'][number]) {
     return entry.options && <div className="tutor-options" aria-label="Opzioni di risposta">{entry.options.map((option, index) => <button key={option} type="button" data-testid={`tutor-option-${entry.entryId}-${index}`} onClick={() => void send(option, entry.entryId)}><span><InlineMarkdown text={option} /></span></button>)}</div>;
   }
+  function isSpiega(entry: Conversation['entries'][number]) {
+    return entry.teachBack && 'role' in entry.teachBack && entry.teachBack.role === 'spiega';
+  }
   function teachBackNote(tag: NonNullable<Conversation['entries'][number]['teachBack']>) {
     if (!('role' in tag)) return <p className="tutor-note">Teach Back{tag.topic && <> · {tag.topic}</>}</p>;
     const choice = explanations.get(tag.entryId)?.teachBack;
@@ -614,7 +617,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.teachBack && teachBackNote(entry.teachBack)}
       {entry.activityLabel && <p className="tutor-note">Tecnica scelta · {entry.activityLabel}</p>}
       {entry.author === 'tutor'
-        ? <div className="tutor-text"><strong>Tutor:</strong> <TutorMarkdown text={entry.text} /></div>
+        ? <div className="tutor-text"><strong>Tutor:</strong> {isSpiega(entry)
+          ? <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span>
+          : <TutorMarkdown text={entry.text} />}</div>
         : <p className="tutor-text"><strong>Tu:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.replyToEntryId && everyEntry.find((question) => question.entryId === entry.replyToEntryId)?.options?.includes(entry.text)
           ? <InlineMarkdown text={entry.text} /> : entry.text}</span></p>}
       {entry.interrupted && <p className="tutor-note" data-tone="danger">risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}
@@ -626,7 +631,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       <WebSuggestions entry={entry} />
       <NotebookCitations entryId={entry.entryId} />
       {entry === latest && returnPoint && (original || returnPoint.question) && <div className="teach-actions">
-        {original?.teachBack && !('role' in original.teachBack) && <button className="small" type="button" onClick={() => teachBack.open({ ...original.teachBack, text: original.text })}>Rivedi la spiegazione</button>}
+        {original?.teachBack && !('role' in original.teachBack) && <button className="small" type="button"
+          onClick={() => teachBack.open({ ...original.teachBack, text: original.text }, isSpiega(entry) ? entry.text : undefined)}>Rivedi la spiegazione</button>}
         {returnPoint.question && <button className="small ghost" type="button" disabled={loadingOlder} onClick={() => void showLocation({ kind: 'question', seq: returnPoint.seq })}>Riprendi la domanda</button>}
       </div>}
       {entry.open && returnPoint?.seq === seq && answerOptions(entry)}

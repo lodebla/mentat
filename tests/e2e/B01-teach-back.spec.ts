@@ -21,7 +21,7 @@ test('aprire Teach Back non invia la bozza, cambiare ruolo e rivedere la spiegaz
     requests.push(body);
     switch (requests.length) {
       case 1: return { name: 'ask', args: { conceptId: 'a', intent: 'Ragionare', presentation: { message: question }, question, response: { kind: 'choice', options: ['Tre metri.', 'Nove metri.'] } } };
-      case 2: return { ...response('spiega', feedback), hold: release.promise };
+      case 2: return { name: 'explain', args: { conceptId: 'a', intent: 'spiega', presentation: { kind: 'mancante', message: feedback } }, hold: release.promise };
       case 3: return response('allievo', result);
       case 4: return teach('Tre per tre fa nove.');
       case 5: return { name: 'ask', args: { conceptId: 'a', intent: 'Distinguere', presentation: { message: pendingQuestion }, question: pendingQuestion, response: { kind: 'free_text' } } };
@@ -86,7 +86,7 @@ test('aprire Teach Back non invia la bozza, cambiare ruolo e rivedere la spiegaz
       expect(posts[0]?.attachments).toBeUndefined();
       expect(posts[0]?.replyToEntryId).toBeUndefined();
       release.resolve();
-      await expect(chat.getByText(feedback, { exact: true })).toBeVisible();
+      await expect(chat.getByText(`Manca un passaggio.\n\n${feedback}`, { exact: true })).toBeVisible();
       await expect(chat.getByText('Spiega · scelto dal Tutor', { exact: true })).toBeVisible();
       await expect(editor).toHaveValue('Tre metri.');
       await expect(chat.getByLabel('File da inviare')).toContainText('appunti.txt');
@@ -94,7 +94,9 @@ test('aprire Teach Back non invia la bozza, cambiare ruolo e rivedere la spiegaz
     await test.step('La revisione è una nuova produzione e il rientro non è una risposta', async () => {
       await chat.getByRole('button', { name: 'Rivedi la spiegazione' }).click();
       await expect(explanation).toHaveValue(text);
+      await expect(dialog.getByText(feedback)).toBeVisible();
       await topic.fill('Caselle per fila');
+      await expect(dialog.getByText(feedback)).toHaveCount(0);
       await dialog.getByRole('radio', { name: 'Allievo' }).check();
       await explanation.fill(revision);
       await submit.click();

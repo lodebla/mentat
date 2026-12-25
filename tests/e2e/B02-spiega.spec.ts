@@ -1,0 +1,106 @@
+import { expect, test } from './support/audited-test';
+import type { SendTutorMessageRequest } from '../../packages/contract/src/index';
+import { reloadConversation } from '../../packages/testing/src/browser';
+import { explainAnswer, openStudy, startProvider } from './support/fixtb-study';
+
+const question = 'Quanto costava la merce prima degli sconti?';
+const formula = '100*0,8*0,9=72';
+const vague = 'Considero anche il primo sconto.';
+const mistaken = `${formula}, quindi basta sommare le percentuali.`;
+const final = `Avevo scritto 70. Mi correggo, forse ${formula}`;
+const clarification = 'Che importo usi per calcolare il secondo sconto?';
+const correction = 'Il secondo sconto si applica al prezzo ridotto, non a quello iniziale.';
+const confirmation = `Il passaggio torna: «${formula}».\n\nIl secondo fattore agisce sugli 80 euro rimasti.`;
+const reply = (presentation: object) => ({ name: 'explain', args: { conceptId: 'a', intent: 'spiega', presentation } });
+
+test.use({ hasTouch: true });
+test('Spiega conserva le parole e i simboli tra revisioni, non il suggerimento del Tutor', async ({ page }) => {
+  test.setTimeout(140_000);
+  const requests: string[] = [];
+  const retry = Promise.withResolvers<void>();
+  const provider = await startProvider((kind, body) => {
+    if (kind !== 'tutor') return;
+    requests.push(body);
+    switch (requests.length) {
+      case 1: return { name: 'ask', args: { conceptId: 'a', question, intent: 'Partire dal prezzo', presentation: { message: question },
+        response: { kind: 'choice', options: ['100 euro.', '80 euro.'] } } };
+      case 2: return reply({ kind: 'mancante', message: 'Come applichi il secondo sconto?' });
+      case 3: return reply({ kind: 'vago', quote: 'Considero anche il primo sconto', message: clarification });
+      case 4: return reply({ kind: 'falso', quote: 'il prezzo raddoppia', message: 'Frammento inventato.' });
+      case 5: return { ...reply({ kind: 'falso', quote: 'basta sommare le percentuali', message: correction }), hold: retry.promise };
+      case 6: return reply({ kind: 'solido', quote: formula, message: 'Il secondo fattore agisce sugli 80 euro rimasti.' });
+      default: return explainAnswer('Ripartiamo dal prezzo iniziale.');
+    }
+  });
+  try {
+    const chat = await openStudy(page, provider, { email: 'b02@example.test', topic: 'Due sconti su una fattura' });
+    const source = chat.locator('[data-entry-id]').filter({ has: page.getByText(question, { exact: true }) });
+    await expect(source).toBeVisible();
+    const sourceId = await source.getAttribute('data-entry-id');
+    const sent: SendTutorMessageRequest[] = [];
+    page.on('request', (request) => { if (request.url().endsWith('/commands/send_tutor_message')) sent.push(request.postDataJSON()); });
+    const open = chat.getByRole('button', { name: 'Teach Back', exact: true });
+    const review = chat.getByRole('button', { name: 'Rivedi la spiegazione' });
+    const dialog = page.getByRole('dialog', { name: 'Teach Back', exact: true });
+    const draft = dialog.getByLabel('La tua spiegazione');
+    const submit = dialog.getByRole('button', { name: 'Invia spiegazione' });
+    const feedback = chat.locator('[data-author="tutor"] .tutor-text').last();
+    await open.press('Enter');
+    await expect(draft).toBeFocused();
+    await dialog.getByLabel('Concetto', { exact: true }).fill('Sconti del 20% e del 10%, in sequenza');
+    await draft.fill('Pago 72 euro.');
+    await dialog.getByRole('radio', { name: 'Sceglie il Tutor' }).press('ArrowRight');
+    await expect(dialog.getByRole('radio', { name: 'Spiega' })).toBeChecked();
+    await submit.press('Enter');
+    await expect(feedback).toContainText('Manca un passaggio. Come applichi il secondo sconto?');
+    await review.press('Enter');
+    await expect(draft).toHaveAccessibleDescription(/Come applichi il secondo sconto/);
+    await expect(submit).toBeInViewport({ ratio: 1 });
+    await draft.fill(vague);
+    await submit.click();
+    await expect(feedback).toContainText(`Da chiarire: «Considero anche il primo sconto». ${clarification}`);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await review.tap();
+    await expect(draft).toHaveValue(vague);
+    await expect(dialog.getByText(clarification)).toBeInViewport();
+    await expect(submit).toBeInViewport({ ratio: 1 });
+    await dialog.getByRole('radio', { name: 'Critico' }).tap();
+    await expect(dialog.getByText(clarification)).toHaveCount(0);
+    await expect(dialog.getByRole('status')).toContainText('cambiare scelta');
+    await page.keyboard.press('Escape');
+    await review.tap();
+    await draft.fill(mistaken);
+    await expect(dialog.getByText(clarification)).toBeVisible();
+    await submit.tap();
+    await expect.poll(() => requests.length).toBe(5);
+    await expect(chat.getByText('Frammento inventato.')).toHaveCount(0);
+    await expect(chat.getByRole('button', { name: 'Ferma', exact: true })).toBeVisible();
+    retry.resolve();
+    await expect(feedback).toContainText(`Da correggere: «basta sommare le percentuali». ${correction}`);
+    await reloadConversation(page);
+    await review.tap();
+    await expect(draft).toHaveValue(mistaken);
+    await expect(dialog.getByText(correction)).toBeVisible();
+    await draft.fill(final);
+    await submit.tap();
+    await expect(feedback).toContainText(confirmation);
+    expect(await feedback.textContent()).toContain(confirmation);
+    expect(requests[5]).not.toContain(correction);
+    expect(requests[5]).not.toContain('basta sommare');
+    expect(sent.map((post) => post.text)).toEqual(['Pago 72 euro.', vague, mistaken, final]);
+    expect(sent.every((post) => post.teachBack?.strategy === 'spiega' && !post.replyToEntryId)).toBe(true);
+    await reloadConversation(page);
+    await expect(feedback).toContainText(confirmation);
+    await expect(chat.getByText('Frammento inventato.')).toHaveCount(0);
+    await open.tap();
+    await expect(draft).toHaveValue('');
+    await expect(dialog.getByText('Sulla versione precedente')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await chat.getByRole('button', { name: 'Riprendi la domanda' }).tap();
+    await expect(source).toBeFocused();
+    await source.getByRole('button', { name: '100 euro.' }).tap();
+    await expect(chat.getByText('Ripartiamo dal prezzo iniziale.', { exact: true })).toBeVisible();
+    expect(sent.at(-1)).toMatchObject({ text: '100 euro.', replyToEntryId: sourceId });
+    expect(requests).toHaveLength(7);
+  } finally { retry.resolve(); await provider.close(); }
+});

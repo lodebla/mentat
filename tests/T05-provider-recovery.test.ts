@@ -365,13 +365,17 @@ describe('T05 provider recovery through the public API', () => {
     } finally { release.resolve(); }
   }, 120_000);
 
-  it.each(['message', 'activity', 'teachBack'])('commits a received durable response after a crash without a provider call or interrupted entry, and never repeats a committed action (%s)', async (mode) => {
+  it.each(['message', 'activity', 'critico', 'spiega'] as const)('commits a received durable response after a crash without a provider call or interrupted entry, and never repeats a committed action (%s)', async (mode) => {
     const focus = await study(`Received output ${mode}`);
     const start = { sessionId: focus.sessionId, expectedActivationVersion: focus.expectedActivationVersion };
     if (mode !== 'message') await client.startTutor(focus.projectId, { ...start, commandId: newCommandId() });
     const before = mode !== 'message' ? await settled(focus.projectId) : undefined;
-    const teachBack = mode === 'teachBack' ? { afterTurnId: before!.turnId!, conceptId: 'node-a', strategy: 'critico' as const } : undefined;
-    const counter = { name: 'explain', args: { conceptId: 'node-a', intent: 'critico', presentation: { message: 'Quando scarteresti la replica locale?' } } };
+    const teachBack = mode === 'critico' || mode === 'spiega' ? { afterTurnId: before!.turnId!, conceptId: 'node-a', strategy: mode } : undefined;
+    const explanation = mode === 'spiega'
+      ? { kind: 'falso', quote: 'sempre', message: 'La replica può essere in ritardo.' }
+      : { message: 'Quando scarteresti la replica locale?' };
+    const counter = { name: 'explain', args: { conceptId: 'node-a', intent: mode, presentation: explanation } };
+    const feedback = mode === 'spiega' ? 'Da correggere: «sempre».\n\nLa replica può essere in ritardo.' : explanation.message;
     const coach = await client.getStudyCoach(focus.projectId);
     const technique = before ? 'self_explanation' : coach.active!.guidance.technique;
     const command = { ...start, commandId: newCommandId() };
@@ -394,7 +398,14 @@ describe('T05 provider recovery through the public API', () => {
       await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [focus.projectId]);
       release.resolve();
       await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows[0]?.raw_output)
-        .toEqual(teachBack ? { action: 'explain', args: counter.args } : { action: 'ask', args: ask.args, studySuggestion: { ...unassignedSuggestion, technique, version: coach.version } });
+        .toEqual(teachBack ? { action: 'explain', args: { conceptId: 'node-a', intent: mode, presentation: { message: feedback } } }
+          : { action: 'ask', args: ask.args, studySuggestion: { ...unassignedSuggestion, technique, version: coach.version } });
+      if (mode === 'spiega') {
+        const { rows } = await database.pool.query('SELECT trace FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId]);
+        const trace: { kind: string; text: string }[] = rows[0].trace;
+        expect(JSON.parse(trace.find((step) => step.kind === 'raw_output')!.text).length).toBe(JSON.stringify(counter.args).length);
+        expect(JSON.stringify(trace)).not.toContain(explanation.message);
+      }
       await environment.killWeb();
       await lock.query('COMMIT');
       await environment.restart();
@@ -405,8 +416,8 @@ describe('T05 provider recovery through the public API', () => {
       const delivered = recovered.entries.slice(before?.entries.length ?? 0);
       if (teachBack) {
         expect(delivered).toMatchObject([
-          { author: 'learner', teachBack: { strategy: 'critico' }, text: 'Leggo sempre la copia locale.' },
-          { author: 'tutor', teachBack: { role: 'critico', entryId: receipt.refs.entryId }, text: counter.args.presentation.message },
+          { author: 'learner', teachBack: { strategy: mode }, text: 'Leggo sempre la copia locale.' },
+          { author: 'tutor', teachBack: { role: mode, entryId: receipt.refs.entryId }, text: feedback },
         ]);
       } else {
         if (before) expect(delivered).toEqual([expect.objectContaining({ author: 'tutor', activityLabel: 'Spiegazione con parole proprie' })]);

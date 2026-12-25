@@ -8,6 +8,7 @@ import { admit, teach } from './fixtures/adaptive';
 import { studyEnvironment } from './fixtures/study';
 
 const answer = (intent: TeachBackStrategy, message: string) => ({ name: 'explain', args: { conceptId: 'a', intent, presentation: { message } } });
+const explain = (presentation: object) => ({ name: 'explain', args: { conceptId: 'a', intent: 'spiega', presentation } });
 const question = 'Quanto vale il braccio della leva?';
 const ask = { name: 'ask', args: { conceptId: 'a', intent: 'Ragionare', presentation: { message: question }, question, response: { kind: 'free_text' } } };
 const exercise = { name: 'exercise', args: { conceptId: 'a', knowledgeTarget: 'a1', intent: 'Verificare', presentation: { message: 'Una prova.' } } };
@@ -70,7 +71,7 @@ it('fa scegliere il ruolo sul solo testo inviato, senza voto, risposta implicita
     expect(await start()).toEqual(receipt);
     await expect(client.sendTutorMessage(projectId, { ...command, commandId: newCommandId() })).rejects.toMatchObject({ status: 409 });
     const trial = answer('allievo', 'Con il braccio doppio ottengo metà forza.');
-    enqueue(answer('spiega', 'Ruolo non richiesto'), { name: 'explain', args: { ...trial.args, conceptId: 'b' } }, trial);
+    enqueue(explain({ kind: 'mancante', message: 'Quale regola manca?' }), { name: 'explain', args: { ...trial.args, conceptId: 'b' } }, trial);
     const revision = await client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), text: 'Cambiamo nodo',
       teachBack: { afterTurnId: after.turnId!, conceptId: 'a', strategy: 'allievo' } });
     await expect.poll(async () => (await chat()).status, { timeout: 20_000 }).toBe('idle');
@@ -89,9 +90,9 @@ it('fa scegliere il ruolo sul solo testo inviato, senza voto, risposta implicita
     await client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), text: 'Passiamo al prossimo nodo?' });
     await expect.poll(async () => (await chat()).nextStep?.proposal.kind).toBe('choose_node');
     const proposal = await chat();
-    enqueue(answer('spiega', 'Il momento resta lo stesso.'));
+    enqueue(explain({ kind: 'solido', quote: 'Allungo il braccio', message: 'A parità di momento serve meno forza.' }));
     await client.sendTutorMessage(projectId, { ...command, commandId: newCommandId(), teachBack: { ...teachBack, afterTurnId: proposal.turnId! } });
-    await expect.poll(async () => (await chat()).entries.at(-1)?.text).toBe('Il momento resta lo stesso.');
+    await expect.poll(async () => (await chat()).entries.at(-1)?.text).toBe('Il passaggio torna: «Allungo il braccio».\n\nA parità di momento serve meno forza.');
     expect((await chat()).nextStep).toEqual(proposal.nextStep);
   } finally { gate.resolve(); await db.end(); await close(); }
 }, 95_000);
@@ -144,7 +145,7 @@ it('ritenta il testo originale solo sul guasto indicato, non consuma la coda e n
     await expect(client.retryTutor(projectId, { ...base, commandId: newCommandId() })).rejects.toMatchObject({ status: 409 });
     await expect(client.retryTutor(projectId, { ...base, commandId: newCommandId(), failedTurnId: choice.afterTurnId })).rejects.toMatchObject({ status: 409 });
     const index = requests.length;
-    enqueue(answer('spiega', 'Quale passaggio vuoi spiegare?'), teach('È il rapporto fra circonferenza e diametro.'));
+    enqueue(explain({ kind: 'mancante', message: 'Quale passaggio vuoi spiegare?' }), teach('È il rapporto fra circonferenza e diametro.'));
     const retry = { ...base, failedTurnId: failed.refs.turnId!, commandId: newCommandId() };
     const receipt = await client.retryTutor(projectId, retry);
     expect(await client.retryTutor(projectId, retry)).toEqual(receipt);
@@ -157,7 +158,7 @@ it('ritenta il testo originale solo sul guasto indicato, non consuma la coda e n
     const pending = await send('Riprendo la leva.', ask);
     const afterQuestion = (await chat()).turnId!;
     const count = requests.length;
-    enqueue({ ...answer('spiega', 'Non deve arrivare.'), hold: gate.promise });
+    enqueue({ ...explain({ kind: 'mancante', message: 'Da quale passaggio vuoi partire?' }), hold: gate.promise });
     const stopped = await client.sendTutorMessage(projectId, { ...command, commandId: newCommandId(), teachBack: { ...choice, afterTurnId: afterQuestion } });
     await expect.poll(() => requests.length, { timeout: 15_000 }).toBe(count + 1);
     await client.stopTutor(projectId, { ...base, commandId: newCommandId(), turnId: stopped.refs.turnId! });
@@ -176,7 +177,7 @@ it('ritenta il testo originale solo sul guasto indicato, non consuma la coda e n
     }
     const current = (await client.getProject(projectId)).focus;
     await expect(client.sendTutorMessage(projectId, { ...command, commandId: newCommandId(), expectedActivationVersion: current.activationVersion, teachBack: { ...choice, afterTurnId: last } })).rejects.toMatchObject({ status: 409 });
-    expect((await chat()).entries.some((entry) => entry.text === 'Non deve arrivare.')).toBe(false);
+    expect((await chat()).entries.some((entry) => entry.text.includes('Da quale passaggio vuoi partire?'))).toBe(false);
   } finally { gate.resolve(); failing.resolve(); await close(); }
 }, 95_000);
 

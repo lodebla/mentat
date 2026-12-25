@@ -7,7 +7,7 @@ import { MentatApiError, type MentatClient, newCommandId } from '@mentat/sdk';
 import { canSubmit, currentDraft, explanationLimit, recoverTeachBack, topicLimit, transition, validTopic, type Anchor, type Explanation, type Section, type Submission, type TeachBackState } from './teach-back';
 
 const roles = {
-  spiega: { label: 'Spiega', hint: 'Il Tutor cerca il passaggio che collega due idee. Anche una formula può bastare.' },
+  spiega: { label: 'Spiega', hint: 'Il Tutor ti indica il passaggio che funziona o quello da rivedere. Anche una formula può bastare.' },
   critico: { label: 'Critico', hint: 'Il Tutor ti chiede quale dato ti farebbe cambiare scelta.' },
   allievo: { label: 'Allievo', hint: 'Il Tutor prova la tua regola con dati diversi. Controlla se il risultato torna.' },
 } satisfies Record<TeachBackStrategy, { label: string; hint: string }>;
@@ -31,6 +31,7 @@ function Dialog({ state, anchor, title, edit, close, send, discard }: {
   const draft = state.phase === 'editing' ? state.draft : { text: state.request.text, ...state.request.teachBack };
   const stale = state.phase === 'editing' && !currentDraft(state.anchor, anchor);
   const locked = state.phase !== 'editing' || stale;
+  const feedback = state.phase === 'editing' && !stale ? state.feedback : undefined;
   const issue = state.phase === 'uncertain' ? 'Conferma non ricevuta. Riprova lo stesso invio senza duplicarlo.'
     : state.phase === 'refused' ? 'Spiegazione non inviata. Copia il testo e riapri Teach Back nella chat attuale.'
     : stale ? 'La chat è cambiata. Copia il testo e riapri Teach Back.'
@@ -39,19 +40,22 @@ function Dialog({ state, anchor, title, edit, close, send, discard }: {
   return <dialog ref={ref} aria-label="Teach Back" className="study-coach teach-back" onCancel={close}
     onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}>
     <header><h2>Teach Back</h2><button className="ghost small" type="button" onClick={close}>Riprendi lo studio</button></header>
-    <p>Spiega un’idea al Tutor con parole tue. Non ricevi un voto. Se hai una domanda aperta, resta in sospeso.</p>
+    {feedback
+      ? <p id={`${id}-feedback`}><strong>Sulla versione precedente</strong><br /><span style={{ whiteSpace: 'pre-wrap' }}>{feedback}</span></p>
+      : <p>Spiega un’idea al Tutor con parole tue. Non ricevi un voto. Se hai una domanda aperta, resta in sospeso.</p>}
     <label htmlFor={`${id}-topic`}>Concetto</label>
     <input id={`${id}-topic`} type="text" placeholder={openedTitle} value={draft.topic ?? ''} readOnly={locked} onChange={(e) => edit({ topic: e.target.value })} />
     <label htmlFor={`${id}-text`}>La tua spiegazione</label>
     <textarea id={`${id}-text`} ref={input} rows={4} readOnly={locked} value={draft.text} onChange={(e) => edit({ text: e.target.value })}
+      aria-describedby={feedback ? `${id}-feedback` : undefined}
       placeholder="Descrivi un passaggio, una scelta o una regola." />
-    <fieldset disabled={locked} aria-describedby={`${id}-hint`}>
+    <fieldset disabled={locked} aria-describedby={feedback ? undefined : `${id}-hint`}>
       <legend>Chi ti risponde?</legend>
       <div className="teach-roles">{choices.map((strategy) => <label key={strategy ?? 'tutor'}>
         <input type="radio" name={id} checked={draft.strategy === strategy} onChange={() => edit({ strategy })} />
         {strategy ? roleLabel(strategy) : 'Sceglie il Tutor'}
       </label>)}</div>
-      <p role="status" id={`${id}-hint`}>{draft.strategy ? roles[draft.strategy].hint : 'Il Tutor legge la tua spiegazione e sceglie come risponderti.'}</p>
+      {!feedback && <p role="status" id={`${id}-hint`}>{draft.strategy ? roles[draft.strategy].hint : 'Il Tutor legge la tua spiegazione e sceglie come risponderti.'}</p>}
     </fieldset>
     {issue && <p role="alert">{issue}</p>}
     <div className="teach-actions">
@@ -72,7 +76,7 @@ export function useTeachBack({ client, projectId, section, anchor, ready, title,
   });
   const target = ready || state.phase === 'uncertain' ? anchor : null;
   if ('request' in state && state.request.expectedActivationVersion !== section.expectedActivationVersion) dispatch({ type: 'reset' });
-  const open = (seed?: Partial<Explanation>) => { if (ready && anchor) dispatch({ type: 'open', anchor, seed }); };
+  const open = (seed?: Partial<Explanation>, feedback?: string) => { if (ready && anchor) dispatch({ type: 'open', anchor, seed, feedback }); };
   const close = () => dispatch({ type: 'close' });
   function persist(request: Submission, operation: 'save' | 'forget') {
     try {
