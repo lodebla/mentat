@@ -76,12 +76,13 @@ export function CommandPanel({ id, parsed, target, active, replying, withFiles, 
   </div>;
 }
 
-export function FailedCommand({ label, topic, original, uncertain, disabled, onRetry, onDiscard }: {
-  label: string; topic: string | undefined; original: string | undefined; uncertain: boolean; disabled: boolean; onRetry: () => void; onDiscard: () => void;
+export function FailedCommand({ label, topic, original, status, disabled, onRetry, onDiscard }: {
+  label: string; topic: string | undefined; original: string | undefined; status: 'uncertain' | 'refused' | 'retrying'; disabled: boolean; onRetry: () => void; onDiscard: () => void;
 }) {
-  return <p className="tutor-command-failed" data-testid="tutor-command-failed">
-    <span role="alert">↻ {label}{topic !== undefined && <> · su «{topic}»</>} di {original === undefined ? 'un messaggio precedente' : <>«<InlineMarkdown text={excerptOf(original)} />»</>}. {uncertain ? 'Conferma non ricevuta. Puoi riprovare senza duplicare la richiesta.' : 'Richiesta rifiutata.'}</span>
+  const retrying = status === 'retrying';
+  return <p className="tutor-command-failed" data-testid="tutor-command-failed" aria-busy={retrying}>
+    <span role={retrying ? 'status' : 'alert'}>↻ {label}{topic !== undefined && <> · su «{topic}»</>} di {original === undefined ? 'un messaggio precedente' : <>«<InlineMarkdown text={excerptOf(original)} />»</>}. {retrying ? 'Attendo la conferma.' : status === 'uncertain' ? 'Conferma non ricevuta. Puoi riprovare senza duplicare la richiesta.' : 'Richiesta rifiutata.'}</span>
     <button type="button" className="small" data-testid="tutor-command-retry" aria-label={`Riprova la riformulazione ${label}`} disabled={disabled} onClick={onRetry}>Riprova</button>
-    <button type="button" className="ghost small" data-testid="tutor-command-discard" aria-label={`Annulla la riformulazione ${label}`} onClick={onDiscard}>Annulla</button>
+    <button type="button" className="ghost small" data-testid="tutor-command-discard" aria-label={`Annulla la riformulazione ${label}`} disabled={retrying} onClick={onDiscard}>Annulla</button>
   </p>;
 }

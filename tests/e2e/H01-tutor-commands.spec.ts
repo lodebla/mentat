@@ -12,6 +12,7 @@ const commandURL = '**/commands/rephrase_tutor_entry';
 test('an optional request for help never sends a reply, even after interruptions or a lost receipt', async ({ page, browser }) => {
   const releasePost = Promise.withResolvers<void>();
   const releaseTutor = Promise.withResolvers<void>();
+  const confirmRetry = Promise.withResolvers<void>();
   const abandon = Promise.withResolvers<void>();
   let turns = 0;
   const provider = await startProvider((kind) => {
@@ -124,7 +125,12 @@ test('an optional request for help never sends a reply, even after interruptions
       await expect(chat.getByTestId('tutor-command-failed')).toContainText(example);
       await expect(composer).toHaveValue('una bozza nuova');
       expect(commands).toHaveLength(2);
+      await page.route(commandURL, async (route) => { await confirmRetry.promise; await route.continue(); }, { times: 1 });
       await chat.getByRole('button', { name: /Riprova la riformulazione/ }).click();
+      await expect(chat.getByTestId('tutor-command-failed')).toContainText('Attendo la conferma');
+      await expect(chat.getByRole('button', { name: /Riprova la riformulazione/ })).toBeDisabled();
+      await expect(chat.getByRole('button', { name: /Annulla la riformulazione/ })).toBeDisabled();
+      confirmRetry.resolve();
       await expect(chat.getByTestId('tutor-command-failed')).toHaveCount(0);
       await expect.poll(() => commands[2]).toEqual(commands[1]);
       await expect(composer).toHaveValue('una bozza nuova');
@@ -165,6 +171,17 @@ test('an optional request for help never sends a reply, even after interruptions
         await tab.getByTestId('tutor-send').tap();
         await expect(tab.getByText('↻ più dettagliata: ordine delle scritture', { exact: true })).toBeVisible();
         await expect(tab.locator('.tutor-entry[data-author="tutor"] .tutor-text').last()).toContainText(detail);
+        const back = tab.getByRole('button', { name: 'Torna alla domanda' });
+        await expect(back).toBeInViewport({ ratio: 1 });
+        await back.tap();
+        await expect(tab.locator('.tutor-entry').first()).toBeFocused();
+        await tab.setViewportSize({ width: 320, height: 568 });
+        const revisit = tab.getByRole('button', { name: 'Rivedi il chiarimento' });
+        await expect(revisit).toBeInViewport({ ratio: 1 });
+        await expect(tab.getByRole('group', { name: 'Chiarimento in pausa su Alfa' })).toBeVisible();
+        await revisit.tap();
+        await expect(tab.locator('.tutor-entry').last()).toBeFocused();
+        await tab.getByRole('button', { name: 'Chiudi il chiarimento' }).tap();
         expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       } finally { await phone.close(); }
     });
@@ -244,6 +261,7 @@ test('an optional request for help never sends a reply, even after interruptions
     });
   } finally {
     releasePost.resolve();
+    confirmRetry.resolve();
     releaseTutor.resolve();
     abandon.resolve();
     await provider.close();

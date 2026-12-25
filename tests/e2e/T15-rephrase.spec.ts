@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { Locator, Page, Route } from '@playwright/test';
 import { expect, test } from './support/audited-test';
-import { openOnlyProject } from '../../packages/testing/src/browser';
+import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const performanceId = crypto.randomUUID();
@@ -11,7 +11,7 @@ const FIRST = 'Prima spiegazione.';
 const SECOND = 'Seconda spiegazione.';
 const SUMMARY = 'Il primario invia le scritture alla replica.';
 
-interface Call { name: string; args: object }
+interface Call { name: string; args: object; hold?: Promise<void> }
 const explain = (message: string, artifacts?: object[]): Call => ({ name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message, ...(artifacts ? { artifacts } : {}) } } });
 
 let provider: Server;
@@ -46,6 +46,7 @@ test.beforeAll(async ({ baseURL }) => {
         const next = tutorScript.shift() ?? explain('Spiegazione di riserva.');
         name = next.name;
         output = next.args;
+        if (next.hold) wait = next.hold;
       } else if (name === 'submit_summary') output = { summary: 'La conversazione ha spiegato la replica.', attachments: [] };
       else if (name === 'propose_roadmap') output = { version: '1', concepts: [
         { id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] },
@@ -114,6 +115,11 @@ async function openChat(page: Page, baseURL: string) {
   await openOnlyProject(page);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   await expect(page.getByLabel('Messaggio al Tutor')).toBeVisible();
+}
+
+async function rephraseLatest(page: Page, label: string) {
+  await page.getByRole('button', { name: 'Riformula', exact: true }).last().click();
+  await page.getByRole('group', { name: 'Forma della riformulazione' }).getByRole('button', { name: label }).click();
 }
 
 /** The ↻ control is shown by the opacity of its holder (never display:none), so the keyboard can always reach it. */
@@ -239,6 +245,11 @@ test('during an exercise ↻ is hidden and refused, and it comes back with the r
   const buttons = page.getByRole('button', { name: 'Riformula', exact: true });
   await expect(buttons.first()).toBeAttached();
   const composer = page.getByLabel('Messaggio al Tutor');
+  const back = page.getByRole('button', { name: 'Torna al messaggio' });
+  tutorScript.push(explain('La replica segue il primario.'));
+  await buttons.last().click();
+  await page.getByRole('group', { name: 'Forma della riformulazione' }).getByRole('button', { name: 'più breve' }).click();
+  await expect(back).toBeVisible();
   await composer.fill('/shorter');
   await expect(page.getByTestId('tutor-command')).toBeVisible();
   await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
@@ -246,6 +257,10 @@ test('during an exercise ↻ is hidden and refused, and it comes back with the r
   await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
   const panel = page.getByTestId('exercise-panel');
   await expect(panel).toBeVisible();
+  await expect(back).toHaveCount(0);
+  await reloadConversation(page);
+  await expect(panel).toBeVisible();
+  await expect(back).toHaveCount(0);
   await expect(buttons).toHaveCount(0);
   await expect(composer).toHaveCount(0);
   await expect(page.getByTestId('tutor-command')).toHaveCount(0);
@@ -260,6 +275,7 @@ test('during an exercise ↻ is hidden and refused, and it comes back with the r
   await expect(buttons.first()).toBeAttached();
   await expect(composer).toHaveValue('/shorter');
   await composer.press('Escape');
+  await expect(back).toBeVisible();
 });
 
 test('two overlapping choices keep a command each: the retry of the one whose answer was lost repeats its own commandId', async ({ page, baseURL }) => {
@@ -292,14 +308,77 @@ test('two overlapping choices keep a command each: the retry of the one whose an
   // B reaches the server but its answer is lost on the way back.
   await b.route.fetch();
   await b.route.abort('failed');
-  await expect(page.getByText('Conferma della riformulazione non ricevuta. Riprova.')).toBeVisible();
+  const failure = page.getByTestId('tutor-command-failed');
+  await expect(failure).toContainText('Conferma non ricevuta');
   const choicesOfB = async () => (await entries()).filter((entry) => entry.choice === 'example' && entry.rephraseOf === second.entryId);
   await expect.poll(async () => (await choicesOfB()).length, { timeout: 30_000 }).toBe(1);
   // The retry of the same choice repeats the command: the server answers with the stored receipt and records nothing more.
   await page.unroute('**/commands/rephrase_tutor_entry');
+  await reloadConversation(page);
+  await expect(failure).toContainText('con un esempio');
+  expect(sent).toHaveLength(2);
   const retried = page.waitForRequest((request) => request.url().includes('/commands/rephrase_tutor_entry'));
   await choose(second, 'con un esempio');
   expect((JSON.parse((await retried).postData()!) as { commandId: string }).commandId).toBe(b.commandId);
+  await expect(failure).toHaveCount(0);
   await expect.poll(async () => (await entries()).filter((entry) => entry.author === 'tutor').length, { timeout: 30_000 }).toBeGreaterThanOrEqual(tutorEntries.length + 2);
   expect(await choicesOfB()).toHaveLength(1);
+});
+
+test('retrying the first of two pending choices keeps that choice in view until its receipt arrives', async ({ page, baseURL }) => {
+  await openChat(page, baseURL!);
+  const routeUrl = '**/commands/rephrase_tutor_entry';
+  const failure = page.getByTestId('tutor-command-failed');
+  await page.route(routeUrl, (route) => route.abort('failed'), { times: 2 });
+  for (const label of ['più breve', 'con un esempio']) {
+    const lost = page.waitForEvent('requestfailed', (request) => request.url().endsWith('/commands/rephrase_tutor_entry'));
+    await rephraseLatest(page, label);
+    await lost;
+  }
+  await reloadConversation(page);
+  await expect(failure).toContainText('più breve');
+  const release = Promise.withResolvers<void>();
+  await page.route(routeUrl, async (route) => { await release.promise; await route.continue(); }, { times: 1 });
+  try {
+    tutorScript.push(explain('La replica segue il registro.'));
+    await failure.getByRole('button', { name: /Riprova/ }).click();
+    await expect(failure).toContainText('Attendo la conferma');
+    await expect(failure).toContainText('più breve');
+    await expect(failure.getByRole('button', { name: /Annulla/ })).toBeDisabled();
+  } finally { release.resolve(); }
+  await expect(failure).toContainText('con un esempio');
+  await failure.getByRole('button', { name: /Annulla/ }).click();
+  await expect(page.getByText('La replica segue il registro.', { exact: true })).toBeVisible();
+  await reloadConversation(page);
+  await expect(failure).toHaveCount(0);
+});
+
+test('stopping a queued clarification cannot attach the preceding answer on the same original', async ({ page, baseURL }) => {
+  await openChat(page, baseURL!);
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  tutorScript.push({ ...explain('Primo chiarimento completo.'), hold: first.promise }, { ...explain('Secondo chiarimento fermato.'), hold: second.promise });
+  try {
+    await rephraseLatest(page, 'più breve');
+    await expect.poll(() => tutorScript.length).toBe(1);
+    await rephraseLatest(page, 'con un esempio');
+    await expect(page.getByText('in coda', { exact: true })).toBeVisible();
+    first.resolve();
+    await expect.poll(() => tutorScript.length).toBe(0);
+    await expect(page.getByText('Primo chiarimento completo.', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Ferma', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Ferma', exact: true })).toHaveCount(0);
+    second.resolve();
+    await reloadConversation(page);
+    await expect(page.getByText('Primo chiarimento completo.', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('tutor-return')).toHaveCount(0);
+    const log = await entries();
+    const choices = log.filter((entry) => entry.choice).slice(-2);
+    expect(choices[1]?.rephraseOf).toBe(choices[0]?.rephraseOf);
+    expect(log.find((entry) => entry.text === 'Primo chiarimento completo.')?.rephraseRequestSeq).toBe(choices[0]!.seq);
+    expect(log.some((entry) => entry.text === 'Secondo chiarimento fermato.')).toBe(false);
+  } finally {
+    first.resolve();
+    second.resolve();
+  }
 });
