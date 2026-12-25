@@ -1,22 +1,15 @@
 'use client';
 
 import { useRef, useState, type KeyboardEvent } from 'react';
-import type { RephraseChoice } from '@mentat/contract';
 import { InlineMarkdown } from './tutor-markdown';
-
-const CHOICES: readonly { choice: RephraseChoice; label: string }[] = [
-  { choice: 'shorter', label: 'più breve' },
-  { choice: 'example', label: 'con un esempio' },
-  { choice: 'diagram', label: 'con un diagramma' },
-  { choice: 'detailed', label: 'più dettagliata' },
-];
+import { TOPIC_MAX_LENGTH, TUTOR_COMMANDS, type CommandTarget, type ParsedDraft, type TutorCommand } from './tutor-commands';
 
 /**
  * ↻ under a Tutor message: the only control, named «Riformula», opens the four forms. It is always shown under the latest Tutor
  * message and appears on the earlier ones with the mouse or the keyboard focus (styles.css); the parent does not render it
  * during an exercise. The choice is sent as a command; the explanation arrives at the end of the conversation.
  */
-export function RephraseControl({ entryId, latest, onChoose }: { entryId: string; latest: boolean; onChoose: (choice: RephraseChoice) => void }) {
+export function RephraseControl({ entryId, latest, onChoose }: { entryId: string; latest: boolean; onChoose: (command: TutorCommand) => void }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -30,7 +23,7 @@ export function RephraseControl({ entryId, latest, onChoose }: { entryId: string
   return <div className={latest ? 'tutor-rephrase tutor-rephrase-latest' : 'tutor-rephrase'} onKeyDown={keyDown}>
     <button ref={toggle} type="button" data-testid={`tutor-rephrase-${entryId}`} aria-label="Riformula" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((value) => !value)}><span aria-hidden="true">↻</span></button>
     {open && <div role="group" aria-label="Forma della riformulazione">
-      {CHOICES.map(({ choice, label }) => <button key={choice} type="button" data-testid={`tutor-rephrase-${entryId}-${choice}`} onClick={() => { setOpen(false); toggle.current?.focus(); onChoose(choice); }}>{label}</button>)}
+      {TUTOR_COMMANDS.map((command) => <button key={command.choice} type="button" data-testid={`tutor-rephrase-${entryId}-${command.choice}`} onClick={() => { setOpen(false); toggle.current?.focus(); onChoose(command); }}>{command.label}</button>)}
     </div>}
   </div>;
 }
@@ -38,6 +31,58 @@ export function RephraseControl({ entryId, latest, onChoose }: { entryId: string
 /** «Riformulazione di: …» above the new explanation, with the start of the original text it points to. */
 export function RephrasedFrom({ original }: { original: string | undefined }) {
   if (original === undefined) return <p><small>Riformulazione di un messaggio precedente</small></p>;
-  const excerpt = original.length > 80 ? `${original.slice(0, 80).trimEnd()}…` : original;
-  return <p><small>Riformulazione di: «<InlineMarkdown text={excerpt} />»</small></p>;
+  return <p><small>Riformulazione di: «<InlineMarkdown text={excerptOf(original)} />»</small></p>;
+}
+
+function excerptOf(text: string): string {
+  return text.length > 80 ? `${text.slice(0, 80).trimEnd()}…` : text;
+}
+
+export function commandOptionId(panelId: string, command: TutorCommand): string {
+  return `${panelId}-${command.token}`;
+}
+
+function commandHint(parsed: Exclude<ParsedDraft, { kind: 'text' }>, target: CommandTarget): string {
+  if (parsed.kind === 'unknown') return 'Comando sconosciuto. Per inviarlo come testo, mettilo tra virgolette.';
+  if (parsed.kind === 'invalid_topic') return parsed.length > TOPIC_MAX_LENGTH
+    ? `Accorcia l’argomento (${parsed.length}/${TOPIC_MAX_LENGTH}). Alcuni simboli contano doppio.`
+    : 'Scrivi l’argomento su una riga, senza caratteri di controllo.';
+  if (target.kind === 'unavailable') return target.reason;
+  if (parsed.kind === 'menu') return 'Tocca una forma o usa le frecce e Invio.';
+  return parsed.topic ? 'Invia per chiedere la riformulazione.' : 'Puoi aggiungere il punto da chiarire prima di inviare.';
+}
+
+export function CommandPanel({ id, parsed, target, active, replying, withFiles, onComplete, onCancel }: {
+  id: string; parsed: Exclude<ParsedDraft, { kind: 'text' }>; target: CommandTarget; active: TutorCommand | undefined; replying: boolean; withFiles: boolean;
+  onComplete: (command: TutorCommand) => void; onCancel: () => void;
+}) {
+  const note = [replying && 'non vale come risposta alla domanda', withFiles && 'non invia i file, che restano per il prossimo messaggio'].filter(Boolean).join(' e ');
+  return <div id={id} className="tutor-command" data-testid="tutor-command" role="group" aria-label="Comando di Riformula"
+    onKeyDown={(event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onCancel();
+    }}>
+    {parsed.kind === 'menu' && target.kind === 'ready' && <ul id={`${id}-list`} role="listbox" aria-label="Forme della riformulazione">
+      {parsed.commands.map((command) => <li key={command.token} id={commandOptionId(id, command)} role="option" aria-selected={command === active} data-testid={`tutor-command-${command.token}`}
+        onMouseDown={(event) => event.preventDefault()} onClick={() => onComplete(command)}><code>/{command.token}</code> {command.label}</li>)}
+    </ul>}
+    {parsed.kind === 'command' && target.kind === 'ready' && <p className="tutor-command-summary"><strong>Versione {parsed.command.label}</strong> di «<InlineMarkdown text={excerptOf(target.entry.text)} />»{note && <small> · {note}</small>}</p>}
+    <div className="tutor-command-foot">
+      <span role="status" id={`${id}-status`} className="tutor-command-status">{commandHint(parsed, target)}</span>
+      <button type="button" className="ghost small" data-testid="tutor-command-cancel" onClick={onCancel}>Annulla</button>
+    </div>
+  </div>;
+}
+
+export function FailedCommand({ label, topic, original, status, disabled, onRetry, onDiscard }: {
+  label: string; topic: string | undefined; original: string | undefined; status: 'uncertain' | 'refused' | 'retrying'; disabled: boolean; onRetry: () => void; onDiscard: () => void;
+}) {
+  const retrying = status === 'retrying';
+  return <p className="tutor-command-failed" data-testid="tutor-command-failed" aria-busy={retrying}>
+    <span role={retrying ? 'status' : 'alert'}>↻ {label}{topic !== undefined && <> · su «{topic}»</>} di {original === undefined ? 'un messaggio precedente' : <>«<InlineMarkdown text={excerptOf(original)} />»</>}. {retrying ? 'Attendo la conferma.' : status === 'uncertain' ? 'Conferma non ricevuta. Puoi riprovare senza duplicare la richiesta.' : 'Richiesta rifiutata.'}</span>
+    <button type="button" className="small" data-testid="tutor-command-retry" aria-label={`Riprova la riformulazione ${label}`} disabled={disabled} onClick={onRetry}>Riprova</button>
+    <button type="button" className="ghost small" data-testid="tutor-command-discard" aria-label={`Annulla la riformulazione ${label}`} disabled={retrying} onClick={onDiscard}>Annulla</button>
+  </p>;
 }

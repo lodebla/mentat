@@ -2,7 +2,7 @@
 // the project facts that contract allowed, built from the contract source of that merge, plus the current HEAD when its contract
 // differs from the last of them (the epoch a ticket adds before its merge). Run from the repository root:
 //
-//   pnpm exec tsx packages/contract/scripts/history-corpus.ts [<integration branch, default integration/mvp>]
+//   pnpm exec tsx packages/contract/scripts/history-corpus.ts [<integration branch, default main>]
 //
 // Each fact type gets, per merge, the shapes its schema then admitted that the corpus does not hold yet: every optional field
 // present ("full"), only the required ones ("lean"), and one shape per union branch ("branch-N"). Types sharing the same data schema
@@ -27,7 +27,7 @@ function git(...args: string[]): string {
 
 async function main(): Promise<void> {
   const root = git('rev-parse', '--show-toplevel').trim();
-  const branch = process.argv[2] ?? 'integration/mvp';
+  const branch = process.argv[2] ?? 'main';
   const output = join(root, 'tests/fixtures/history-corpus');
   const scratch = join(root, 'packages/contract/node_modules/.history-corpus');
   const dataMigrations = new Set(readdirSync(join(root, 'packages/db/migrations'))

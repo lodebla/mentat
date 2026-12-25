@@ -4,7 +4,8 @@ import type { Cookie } from '@playwright/test';
 import { expect, test } from './support/audited-test';
 import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
-import { openStudy, startProvider, type ProviderAnswer, type StudyProvider } from './support/fixtb-study';
+import { tutorRequestContext } from '../../packages/testing/src/tutor-requests';
+import { explainAnswer, openStudy, startProvider, type ProviderAnswer, type StudyProvider } from './support/fixtb-study';
 
 // LEARNQA: a typed message answers a question only once the Tutor's turn that takes it gives a verdict on it. The Tutor here does as
 // the prompt asks: it writes its question in `question`, and gives the verdict when its context says a message of the turn answers the
@@ -24,7 +25,11 @@ let tutorCalls = 0;
 test.beforeAll(async () => {
   // The first call opens the conversation; the n-th call after it gets «Risposta n», which confirms the learner's message as the
   // answer when the turn takes one.
-  provider = await startProvider((kind, request) => (kind === 'tutor' ? (tutorCalls++ === 0 ? ask(FIRST_QUESTION) : ask(`Risposta ${tutorCalls - 1}`, answersNow(request) ? 'correct' : undefined)) : undefined), { secondNode: true });
+  provider = await startProvider((kind, request) => {
+    if (kind !== 'tutor') return;
+    if (tutorRequestContext(request).richiesta_riformulazione) return explainAnswer('Una replica contiene una copia dei dati.');
+    return tutorCalls++ === 0 ? ask(FIRST_QUESTION) : ask(`Risposta ${tutorCalls - 1}`, answersNow(request) ? 'correct' : undefined);
+  }, { secondNode: true });
 });
 test.afterAll(async () => { await provider.close(); });
 
@@ -170,11 +175,25 @@ test('an open question loaded from an older page closes when it is answered else
     await reply.click();
     const citation = chat.getByLabel('Domanda a cui rispondi');
     await expect(citation).toContainText(`Rispondi a: «${forgotten.text}»`);
+    const input = chat.getByLabel('Messaggio al Tutor');
+    await input.fill('/shorter');
+    await input.press('Enter');
+    await expect(entries.last()).toContainText('Una replica contiene una copia dei dati.');
+    await reloadConversation(page);
+    await expect(reply).toHaveCount(0);
+    await chat.getByRole('button', { name: 'Torna alla domanda' }).click();
+    const focused = chat.locator('.tutor-entry:focus');
+    await expect(focused).toContainText(forgotten.text);
+    await expect(focused).toBeInViewport();
+    await expect(citation).toHaveCount(0);
+    await reply.click();
+    await expect(citation).toContainText(forgotten.text);
 
     // Another tab answers it: this one, with no reload, no longer offers it.
     await api.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: snapshot.sessionId!, expectedActivationVersion: focus.activationVersion, text: 'Rispondo da un altro schermo', replyToEntryId: forgotten.entryId });
     await expect.poll(async () => (await api.getProject(projectId)).conversation!.entries.find((entry) => entry.text === 'Rispondo da un altro schermo')?.replyToEntryId).toBe(forgotten.entryId);
     await expect(reply).toHaveCount(0);
+    await expect(chat.getByRole('button', { name: 'Rivedi il chiarimento' })).toHaveCount(0);
     await expect(citation).toHaveCount(0);
 
     // More than a page of conversation goes by: the answer leaves the latest page, and the question it closed stays closed.

@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import type { Conversation } from '@mentat/contract';
+import { cancelledDraft, commandDraft, commandTarget, parseDraft, TUTOR_COMMANDS } from './tutor-commands';
+
+type Entry = Conversation['entries'][number];
+const entry = (seq: number, author: Entry['author'], extra: Partial<Entry> = {}): Entry => ({
+  entryId: `0190a9a4-0000-7000-8000-${String(seq).padStart(12, '0')}`, sessionId: '0190a9a4-0000-7000-8000-000000000999', seq, author, text: `voce ${seq}`, ...extra,
+});
+const tokens = (draft: string) => {
+  const parsed = parseDraft(draft);
+  return parsed.kind === 'menu' ? parsed.commands.map((command) => command.token) : parsed.kind;
+};
+
+describe('TUTOR_COMMANDS', () => {
+  it('offers the four forms of «Riformula», each once, with the labels of the ↻ menu', () => {
+    expect(TUTOR_COMMANDS.map(({ token, choice, label }) => [token, choice, label])).toEqual([
+      ['shorter', 'shorter', 'più breve'],
+      ['example', 'example', 'con un esempio'],
+      ['diagram', 'diagram', 'con un diagramma'],
+      ['detail', 'detailed', 'più dettagliata'],
+    ]);
+  });
+});
+
+describe('parseDraft', () => {
+  it('opens the whole menu on a lone slash and filters it by prefix', () => {
+    expect(tokens('/')).toEqual(['shorter', 'example', 'diagram', 'detail']);
+    expect(tokens('/d')).toEqual(['diagram', 'detail']);
+    expect(tokens('/sh')).toEqual(['shorter']);
+  });
+
+  it('prepares an exact command, with the trimmed topic when there is one', () => {
+    expect(parseDraft('/detail')).toMatchObject({ kind: 'command', command: { choice: 'detailed' } });
+    expect(parseDraft('/detail')).not.toHaveProperty('topic');
+    expect(parseDraft('/example ')).not.toHaveProperty('topic');
+    expect(parseDraft('/example   la ricorsione in coda  ')).toMatchObject({ kind: 'command', command: { choice: 'example' }, topic: 'la ricorsione in coda' });
+  });
+
+  it('marks an unknown token, a prefix with an argument and an alias as unknown, never as text to send', () => {
+    for (const draft of ['/ignoto', '/exa ricorsione', '/detailed', '/Example']) {
+      expect(parseDraft(draft).kind, draft).toBe('unknown');
+    }
+  });
+
+  it('accepts a topic up to 200 UTF-16 units and refuses a longer one as a local diagnostic', () => {
+    expect(parseDraft(`/shorter ${'a'.repeat(200)}`)).toMatchObject({ kind: 'command', topic: 'a'.repeat(200) });
+    for (const topic of ['a'.repeat(201), '𝛼'.repeat(101), 'tra\u0007due', 'metà\uD800']) {
+      expect(parseDraft(`/shorter ${topic}`).kind).toBe('invalid_topic');
+    }
+  });
+
+  it('keeps paths, divisions, quotes, later lines and prose as text', () => {
+    for (const draft of ['', 'ciao', '/usr/bin/env', '/2', '1/2', '/ ciao', '//commento', '/foo.txt', '/éx', ' /example', '"/example"', '`/ignoto`', '/example\naltro', '/example\tqui', '/example \u2028latenza', '/detail due\u2029righe', 'vedi /example'])
+      expect(parseDraft(draft), draft).toEqual({ kind: 'text' });
+  });
+});
+
+describe('commandDraft and cancelledDraft', () => {
+  it('completes a menu choice into a prepared command without a topic', () => {
+    const example = TUTOR_COMMANDS.find((command) => command.choice === 'example')!;
+    expect(parseDraft(commandDraft(example))).toMatchObject({ kind: 'command', command: { choice: 'example' } });
+    expect(parseDraft(commandDraft(example))).not.toHaveProperty('topic');
+  });
+
+  it('leaves the argument as the draft on cancel, and text unchanged', () => {
+    expect(cancelledDraft('/example  la ricorsione ')).toBe('la ricorsione');
+    expect(cancelledDraft('/ignoto qualcosa')).toBe('qualcosa');
+    expect(cancelledDraft('/ex')).toBe('');
+    expect(cancelledDraft('/')).toBe('');
+    expect(cancelledDraft('/usr/bin')).toBe('/usr/bin');
+    const literal = cancelledDraft('/example /shorter');
+    expect(literal.trim()).toBe('/shorter');
+    expect(parseDraft(literal).kind).toBe('text');
+  });
+});
+
+describe('commandTarget', () => {
+  const ready = { sectionStart: 0, study: true, responding: false, exerciseInFlight: false };
+
+  it('targets the latest Tutor entry of the section that was not interrupted', () => {
+    const entries = [entry(1, 'tutor'), entry(2, 'learner'), entry(3, 'tutor'), entry(4, 'tutor', { interrupted: true }), entry(5, 'learner')];
+    expect(commandTarget({ ...ready, entries })).toEqual({ kind: 'ready', entry: entries[2] });
+  });
+
+  it('explains why nothing can be rephrased: another node, a turn in progress, a session that is not study', () => {
+    const entries = [entry(1, 'tutor'), entry(2, 'learner')];
+    expect(commandTarget({ ...ready, entries, sectionStart: 1 })).toMatchObject({ kind: 'unavailable' });
+    expect(commandTarget({ ...ready, entries: [entry(1, 'tutor', { interrupted: true })] })).toMatchObject({ kind: 'unavailable' });
+    expect(commandTarget({ ...ready, entries, responding: true })).toMatchObject({ kind: 'unavailable' });
+    expect(commandTarget({ ...ready, entries, exerciseInFlight: true })).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining('esercizio') });
+    expect(commandTarget({ ...ready, entries, study: false })).toMatchObject({ kind: 'unavailable' });
+  });
+});

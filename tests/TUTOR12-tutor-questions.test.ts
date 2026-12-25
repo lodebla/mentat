@@ -261,9 +261,11 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     await openSection(id, sessionId);
     const earlier = async () => (await client.getProject(id)).conversation!.entries.find((entry) => entry.text === text)!;
     const entry = await earlier();
-    expect(entry.open).toBe(true);
+    expect(entry).toMatchObject({ open: true, hasQuestion: true });
     const [reply] = await say(id, sessionId, 'WHERE prezzo > 0', [explain('subquery', 'Esatto.', { previousAnswer: 'correct' })], { replyToEntryId: entry.entryId });
     expect(reply!.context.domandaAperta).toEqual({ seq: entry.seq, domanda: question, nodeId: 'basi', rispostaOra: true });
+    expect(reply!.context.conversation).toMatchObject({ entries: expect.arrayContaining([expect.objectContaining({ seq: entry.seq, text })]) });
+    expect(reply!.body).not.toContain('hasQuestion');
     expect((await earlier()).open).toBeFalsy();
   }, 180_000);
 
@@ -310,11 +312,16 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     const version = (await client.getProject(id)).focus.activationVersion;
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: 'Prima domanda' });
     await expect.poll(() => tutorCalls.slice(before).some((call) => call.message === 'Prima domanda'), { timeout: 120_000 }).toBe(true);
+    const original = (await client.getProject(id)).conversation!.entries.findLast((entry) => entry.author === 'tutor')!;
+    await client.rephraseTutorEntry(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, entryId: original.entryId, choice: 'example', topic: 'perché passare alle subquery' });
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: 'Possiamo fare le subquery?' });
+    tutorScript.push({ ...openNode('subquery', 'Cambio per la riformulazione.', { learnerRequest: { quote: 'passare alle subquery' } }), when: '' });
     tutorScript.push({ ...openNode('subquery', 'Passiamo alle subquery.', { learnerRequest: { quote: 'Possiamo fare le subquery?' } }), when: '' });
     held.resolve();
     await expect.poll(() => chatNode(id, sessionId), { timeout: 120_000 }).toBe('subquery');
     await tutorTurnDone(client, id);
+    expect(await tutorTexts(id)).not.toContain('Cambio per la riformulazione.');
+    expect(await tutorTexts(id)).toContain('Passiamo alle subquery.');
   }, 900_000);
 
   it('takes again, on «Riprova», a queued request whose turn failed, though the turn it waited for completed after it was written', async () => {

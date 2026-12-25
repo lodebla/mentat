@@ -45,6 +45,7 @@ const generatorBodies: string[] = [];
 const tutorScript: Call[] = [];
 /** While set, the Tutor provider holds its answer: the turn stays active and the learner can queue a choice behind it. */
 let tutorGate: Promise<void> | null = null;
+let failNextTutorCall = false;
 const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
@@ -52,6 +53,12 @@ const provider = createServer((request, response) => {
   request.on('end', async () => {
     const input = JSON.parse(body) as ProviderInput;
     let call: Call;
+    if (input.model === 'tutor' && failNextTutorCall) {
+      failNextTutorCall = false;
+      response.writeHead(401, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: 'Invalid credentials' } }));
+      return;
+    }
     if (input.model === 'tutor') { tutorBodies.push(body); call = tutorScript.shift() ?? explain('Spiegazione di riserva.'); await tutorGate; }
     else if (input.model === 'generator') { generatorBodies.push(body); call = { name: 'submit_artifact', args: validDiagram }; }
     else call = exercisePipeline(input);
@@ -183,6 +190,54 @@ describe('T15 «Riformula»', () => {
     expect((await conversation(projectId)).entries).toHaveLength(entries.length);
   }, 120_000);
 
+  it('keeps the requested focus with the original question across retries, without answering it', async () => {
+    const { projectId, sessionId } = await studying('Riformulazione mirata');
+    const question = 'Che cosa succede se la replica è in ritardo?';
+    await say(projectId, sessionId, 'Vediamo un caso.', {
+      name: 'ask', args: { conceptId: 'node-a', intent: 'Ragionare', presentation: { message: question }, question, response: { kind: 'free_text' } },
+    });
+    const original = (await conversation(projectId)).entries.at(-1)!;
+    const topic = 'lettura dopo una scrittura';
+    const command = { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: original.entryId, choice: 'example', topic } as const;
+    tutorScript.push(explain('Leggi dalla replica subito dopo aver cambiato il nome.'));
+    const receipt = await client.rephraseTutorEntry(projectId, command);
+    expect(await client.rephraseTutorEntry(projectId, command)).toEqual(receipt);
+    await expect(client.rephraseTutorEntry(projectId, { ...command, topic: 'latenza' })).rejects.toMatchObject({ status: 409, code: 'command_id_reused' });
+    await expect.poll(async () => (await conversation(projectId)).entries.at(-1), { timeout: 120_000 })
+      .toMatchObject({ author: 'tutor', rephraseOf: original.entryId });
+    const entries = (await conversation(projectId)).entries;
+    const text = '↻ con un esempio: lettura dopo una scrittura';
+    expect(entries.filter((entry) => entry.rephraseOf === original.entryId)).toMatchObject([
+      { author: 'learner', text, choice: 'example' }, { author: 'tutor', action: 'explain' },
+    ]);
+    expect(entries.at(-2)).not.toHaveProperty('replyToEntryId');
+    expect(entries.find((entry) => entry.entryId === original.entryId)).toMatchObject({ open: true, text: question });
+    const context = contextOf(tutorBodies.at(-1)!);
+    expect(context.domandaAperta).toEqual({ seq: original.seq, domanda: question });
+    expect(context).toMatchObject({
+      richiesta_riformulazione: { scelta: 'con un esempio', messaggioOriginale: question },
+      conversation: { entries: expect.arrayContaining([expect.objectContaining({ author: 'learner', text })]) },
+    });
+  }, 180_000);
+
+  it('accepts a single bounded topic and refuses invalid requests before they reach the Tutor', async () => {
+    const { projectId, sessionId } = await studying('Limiti del tema');
+    await say(projectId, sessionId, 'Spiegami', explain(ORIGINAL));
+    const before = (await conversation(projectId)).entries;
+    const command = { sessionId, expectedActivationVersion: 1, entryId: before.at(-1)!.entryId, choice: 'detailed' } as const;
+    for (const topic of ['', ' ', ' inizio', 'fine ', 'due\nrighe', 'due\u2028righe', 'x\u0000y', '\ud800', 'a'.repeat(201), 42]) {
+      const response = await fetch(`${environment.baseUrl}/api/projects/${projectId}/commands/rephrase_tutor_entry`, {
+        method: 'POST', headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ ...command, commandId: newCommandId(), topic }),
+      });
+      expect(response.status, JSON.stringify(topic)).toBe(400);
+    }
+    expect((await conversation(projectId)).entries).toEqual(before);
+    const topic = '𝛼'.repeat(100);
+    await client.rephraseTutorEntry(projectId, { ...command, commandId: newCommandId(), topic });
+    await expect.poll(async () => (await conversation(projectId)).entries.at(-2)?.text, { timeout: 120_000 }).toBe(`↻ più dettagliata: ${topic}`);
+  }, 180_000);
+
   it('keeps the intent and the link of a choice queued during an active turn once that turn has answered', async () => {
     const { projectId, sessionId } = await studying('Coda');
     await say(projectId, sessionId, 'Uno', explain(ORIGINAL));
@@ -204,10 +259,58 @@ describe('T15 «Riformula»', () => {
     // The turn that took the choice over was asked to redo the original in the chosen form, and its answer is the linked rephrasing.
     expect(contextOf(tutorBodies.at(-1)!)).toMatchObject({ richiesta_riformulazione: { scelta: 'più breve', messaggioOriginale: ORIGINAL } });
     const entries = (await conversation(projectId)).entries;
-    expect(entries.at(-1)).toMatchObject({ author: 'tutor', text: 'Riformulata più breve.', rephraseOf: original.entryId });
+    expect(entries.at(-1)).toMatchObject({ author: 'tutor', text: 'Riformulata più breve.', rephraseOf: original.entryId, rephraseRequestSeq: entries.findLast((entry) => entry.choice === 'shorter')!.seq });
     expect(entries.find((entry) => entry.text === 'Terza spiegazione ordinaria.')).not.toHaveProperty('rephraseOf');
     expect((await conversation(projectId)).status).not.toBe('failed');
   }, 180_000);
+
+  it('does not revive a choice the learner stopped, on its retry too, when the chat resumes; a choice taken after a stop stays one', async () => {
+    const { projectId, sessionId } = await studying('Ferma e riprendi');
+    await say(projectId, sessionId, 'Spiegami', explain(ORIGINAL));
+    const original = (await conversation(projectId)).entries.find((entry) => entry.text === ORIGINAL)!;
+    const stop = (turnId: string) => client.stopTutor(projectId, { commandId: newCommandId(), sessionId, turnId, expectedActivationVersion: 1 });
+    const settled = () => expect.poll(async () => (await conversation(projectId)).status, { timeout: 120_000 }).not.toBe('responding');
+
+    const stopped = Promise.withResolvers<void>();
+    tutorGate = stopped.promise;
+    const heldBefore = tutorBodies.length;
+    tutorScript.push(explain('Risposta fermata.'), explain('Breve dopo lo stop.'));
+    const running = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Tre' });
+    await expect.poll(() => tutorBodies.length, { timeout: 120_000 }).toBe(heldBefore + 1);
+    await client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: original.entryId, choice: 'shorter' });
+    tutorGate = null;
+    await stop(running.refs.turnId!);
+    stopped.resolve();
+    await expect.poll(async () => (await conversation(projectId)).entries.at(-1), { timeout: 120_000 })
+      .toMatchObject({ author: 'tutor', text: 'Breve dopo lo stop.', rephraseOf: original.entryId });
+    expect(contextOf(tutorBodies.at(-1)!)).toMatchObject({ richiesta_riformulazione: { scelta: 'più breve', messaggioOriginale: ORIGINAL } });
+    await settled();
+
+    failNextTutorCall = true;
+    await client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: original.entryId, choice: 'example' });
+    await expect.poll(async () => (await conversation(projectId)).status, { timeout: 120_000 }).toBe('failed');
+    const retried = Promise.withResolvers<void>();
+    tutorGate = retried.promise;
+    const retryBefore = tutorBodies.length;
+    tutorScript.push(explain('Esempio fermato.'));
+    const retry = await client.retryTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
+    await expect.poll(() => tutorBodies.length, { timeout: 120_000 }).toBe(retryBefore + 1);
+    expect(contextOf(tutorBodies.at(-1)!)).toMatchObject({ richiesta_riformulazione: { scelta: 'con un esempio', messaggioOriginale: ORIGINAL } });
+    tutorGate = null;
+    await stop(retry.refs.turnId!);
+    retried.resolve();
+    await settled();
+
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'node-a', newChat: true });
+    const resumedBefore = tutorBodies.length;
+    tutorScript.push(explain('Riprendiamo da dove eravamo.'));
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'node-a', sessionId });
+    await expect.poll(async () => (await conversation(projectId)).entries.at(-1), { timeout: 120_000 }).toMatchObject({ author: 'tutor', text: 'Riprendiamo da dove eravamo.' });
+    expect(tutorBodies).toHaveLength(resumedBefore + 1);
+    expect(contextOf(tutorBodies.at(-1)!)).not.toHaveProperty('richiesta_riformulazione');
+    expect((await conversation(projectId)).entries.at(-1)).not.toHaveProperty('rephraseOf');
+    expect(JSON.stringify(await conversation(projectId))).not.toContain('Esempio fermato.');
+  }, 240_000);
 
   it('«con un diagramma» goes through the real path of the artifacts and the Tutor is told the choice', async () => {
     const { projectId, sessionId } = await studying('Diagramma');
@@ -245,6 +348,7 @@ describe('T15 «Riformula»', () => {
     const count = (await conversation(projectId)).entries.length;
     const tutorBefore = tutorBodies.length;
     await expect(client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: original.entryId, choice: 'example' })).rejects.toMatchObject({ status: 409 });
+    await expect(client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: original.entryId, choice: 'example', topic: 'righe senza corrispondenza' })).rejects.toMatchObject({ status: 409 });
     expect((await conversation(projectId)).entries).toHaveLength(count);
     expect(tutorBodies.length).toBe(tutorBefore);
   }, 240_000);

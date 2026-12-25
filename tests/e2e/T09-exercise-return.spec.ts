@@ -18,6 +18,7 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
   const performanceId = crypto.randomUUID();
   const tutorBodies: string[] = [];
   const gate = Promise.withResolvers<void>();
+  const preparation = Promise.withResolvers<void>();
   const provider = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
@@ -54,7 +55,10 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
         const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
         if (name === 'submit_exercise_draft') {
           const draft = JSON.parse(text) as { itemId: string; targetId: string };
-          if (draft.targetId === 't2') { response.writeHead(500); response.end('unavailable'); return; }
+          if (draft.targetId === 't2') {
+            if (tutorBodies.length >= 5) await preparation.promise;
+            response.writeHead(500); response.end('unavailable'); return;
+          }
           args = { item: itemFor(draft.itemId) };
         }
         else if (name === 'submit_solver_feedback') args = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
@@ -165,15 +169,32 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
     const entries = (await client.getProject(projectId)).conversation!.entries;
     expect(entries.find((entry) => entry.text === 'Restano, con valori NULL.')?.replyToEntryId).toBe(questionId);
     await askExercise.click();
+    await expect(chat.getByText('Proviamo la INNER JOIN.')).toBeVisible();
+    await composer.fill('/example INNER JOIN');
+    await expect(chat.getByTestId('tutor-command')).toContainText('preparando un esercizio');
+    await expect(chat.getByRole('button', { name: 'Riformula', exact: true })).toHaveCount(0);
+    await composer.press('Enter');
+    await expect(composer).toHaveValue('/example INNER JOIN');
+    await expect(chat.getByTestId('tutor-send')).toBeDisabled();
+    const pending = await client.getProject(projectId);
+    await expect(client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId: pending.focus.activeSessionId!, expectedActivationVersion: pending.focus.activationVersion, entryId: questionId, choice: 'example', topic: 'INNER JOIN' })).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_answer_required' } });
+    await composer.fill('Una domanda per dopo');
+    await expect(chat.getByTestId('tutor-send')).toBeEnabled();
+    await composer.fill('/example INNER JOIN');
+    preparation.resolve();
     await expect.poll(async () => {
       const state = await client.getProject(projectId);
       return state.preparationStops?.some((stop) => stop.targetId === 't2' && stop.tutorTurnId === state.conversation?.turnId);
     }, { timeout: 60_000 }).toBe(true);
     await expect(chat.getByRole('status').filter({ hasText: 'Mentat non è riuscito a preparare l’esercizio' })).toBeVisible();
     await expect(composer).toBeEditable();
+    await expect(composer).toHaveValue('/example INNER JOIN');
+    await expect(chat.getByTestId('tutor-send')).toBeEnabled();
+    await expect(chat.getByRole('button', { name: 'Riformula', exact: true }).last()).toBeVisible();
     expect(tutorBodies).toHaveLength(5);
   } finally {
     gate.resolve();
+    preparation.resolve();
     provider.closeAllConnections();
     const closed = once(provider, 'close'); provider.close(); await closed;
   }
