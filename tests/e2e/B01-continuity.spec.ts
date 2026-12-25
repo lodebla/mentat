@@ -60,8 +60,11 @@ test('la scelta resta utilizzabile dopo un guasto e la bozza resta copiabile se 
     await expect(explanation).toHaveValue(draft);
     await expect(explanation).not.toBeEditable();
     await expect(concept).toHaveAttribute('placeholder', 'Alfa');
+    await page.bringToFront();
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
     await explanation.selectText();
-    expect(await explanation.evaluate((field: HTMLTextAreaElement) => field.value.slice(field.selectionStart, field.selectionEnd))).toBe(draft);
+    await page.keyboard.press('Control+c');
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(draft);
     await dialog.getByRole('button', { name: 'Riprendi lo studio' }).click();
     await open.click();
     await expect(concept).toHaveAttribute('placeholder', 'Beta');

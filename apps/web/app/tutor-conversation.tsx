@@ -597,7 +597,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     if (entry.author === 'learner' && entry.teachBack) explanations.set(entry.entryId, entry);
   }
   const original = teachBack.available && latest?.teachBack && 'role' in latest.teachBack ? explanations.get(latest.teachBack.entryId) : undefined;
-  const returnPoint = latest?.teachBack && latest.seq > sectionStart && study && !exerciseInFlight && !responding
+  const lastMessage = latest?.interrupted ? everyEntry.findLast((entry) => !entry.interrupted) : latest;
+  const returnPoint = lastMessage?.teachBack && lastMessage.seq > sectionStart && study && !exerciseInFlight && !responding
     ? studyPoint(everyEntry, sectionStart, replyTo?.entryId ?? draftQuestion ?? undefined) : null;
   function answerOptions(entry: Conversation['entries'][number]) {
     return entry.options && <div className="tutor-options" aria-label="Opzioni di risposta">{entry.options.map((option, index) => <button key={option} type="button" data-testid={`tutor-option-${entry.entryId}-${index}`} onClick={() => void send(option, entry.entryId)}><span><InlineMarkdown text={option} /></span></button>)}</div>;
