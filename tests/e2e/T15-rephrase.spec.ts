@@ -238,12 +238,17 @@ test('during an exercise ↻ is hidden and refused, and it comes back with the r
   await openChat(page, baseURL!);
   const buttons = page.getByRole('button', { name: 'Riformula', exact: true });
   await expect(buttons.first()).toBeAttached();
+  const composer = page.getByLabel('Messaggio al Tutor');
+  await composer.fill('/shorter');
+  await expect(page.getByTestId('tutor-command')).toBeVisible();
   await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
   await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).map((preparation) => preparation.status), { timeout: 30_000 }).toContain('admitted');
   await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
   const panel = page.getByTestId('exercise-panel');
   await expect(panel).toBeVisible();
   await expect(buttons).toHaveCount(0);
+  await expect(composer).toHaveCount(0);
+  await expect(page.getByTestId('tutor-command')).toHaveCount(0);
   const before = await entries();
   const focus = (await client.getProject(projectId)).focus;
   await expect(client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: focus.activationVersion, entryId: before.findLast((entry) => entry.author === 'tutor')!.entryId, choice: 'shorter' })).rejects.toMatchObject({ status: 409 });
@@ -253,6 +258,8 @@ test('during an exercise ↻ is hidden and refused, and it comes back with the r
   await panel.getByTestId('exercise-difficulty-easy').click();
   await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length, { timeout: 30_000 }).toBe(1);
   await expect(buttons.first()).toBeAttached();
+  await expect(composer).toHaveValue('/shorter');
+  await composer.press('Escape');
 });
 
 test('two overlapping choices keep a command each: the retry of the one whose answer was lost repeats its own commandId', async ({ page, baseURL }) => {
@@ -285,7 +292,7 @@ test('two overlapping choices keep a command each: the retry of the one whose an
   // B reaches the server but its answer is lost on the way back.
   await b.route.fetch();
   await b.route.abort('failed');
-  await expect(page.getByText('La riformulazione non è stata inviata. Riprova.')).toBeVisible();
+  await expect(page.getByText('Conferma della riformulazione non ricevuta. Riprova.')).toBeVisible();
   const choicesOfB = async () => (await entries()).filter((entry) => entry.choice === 'example' && entry.rephraseOf === second.entryId);
   await expect.poll(async () => (await choicesOfB()).length, { timeout: 30_000 }).toBe(1);
   // The retry of the same choice repeats the command: the server answers with the stored receipt and records nothing more.
