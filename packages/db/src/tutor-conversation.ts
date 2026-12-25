@@ -5,7 +5,7 @@ import { concludedRunTrial } from './abandoned-trial';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import { accountNow } from './test-qa';
-import { EXERCISE_REQUEST_MESSAGE, type CodeCitation } from '@mentat/contract';
+import { EXERCISE_REQUEST_MESSAGE, type CodeCitation, type RephraseTutorEntryRequest } from '@mentat/contract';
 import { DEFAULT_ATTACHMENT_LIMITS, isExplicitSessionChangeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 import { isArchivedNode } from './learning-progress';
@@ -19,8 +19,7 @@ type Queryable = Pool | PoolClient;
 /** Identity of the target a learner asked to hear again; persisted with the learner message, never content. */
 export interface ExplainAgainIntent { readonly targetId: string; readonly targetRevision: string; readonly level: 1 | 2 | 3 }
 
-/** A «Riformula» choice: the Tutor entry to redo and the form asked for. */
-export interface RephraseRequest { readonly entryId: string; readonly choice: RephraseChoice }
+export type RephraseRequest = Readonly<Pick<RephraseTutorEntryRequest, 'entryId' | 'choice' | 'topic'>>;
 
 interface LearnerMessageIntents { explain_again: ExplainAgainIntent | null; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; original: string | null }
 
@@ -244,6 +243,7 @@ export async function readConversation(client: Queryable, projectId: string, req
   )).rows[0]?.data : undefined;
   return { sessionId, ...(latest.rows[0] ? { turnId: latest.rows[0].id } : {}),
     status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle',
+    ...(behindExercise ? { exerciseInFlight: true as const } : {}),
     // TAUGHT: the Tutor comments an exercise's outcome before the next exercise; the side panel and the composer say so meanwhile.
     ...((status === 'accepted' || status === 'running') && latest.rows[0]?.comments_exercise ? { commentingExercise: true as const } : {}),
     ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}),
@@ -410,8 +410,7 @@ export async function closePreparationSession(client: PoolClient, projectId: str
  */
 export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId?: string; preparation?: boolean; expectedActivationVersion: number; text?: string; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; attachments?: readonly AttachmentFile[]; attachmentLimits?: AttachmentLimits; retry?: boolean; now: Date }): Promise<CommandOutcome> {
   const { accountId, projectId, commandId, preparation = false, expectedActivationVersion, explainAgain, rephrase, replyToEntryId, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, now } = input;
-  // A «Riformula» choice is a learner message in the words of the button.
-  const text = rephrase ? `↻ ${REPHRASE_LABELS[rephrase.choice]}` : input.text;
+  const text = rephrase ? `↻ ${REPHRASE_LABELS[rephrase.choice]}${rephrase.topic ? `: ${rephrase.topic}` : ''}` : input.text;
   // The command identity covers the files through their digests, not their contents.
   const payload = { ...(preparation ? {} : { sessionId: input.sessionId }), expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}),
     ...(attachments.length ? { attachments: attachments.map((file) => ({ name: file.name, byteSize: file.bytes.byteLength, sha256: createHash('sha256').update(file.bytes).digest('hex') })) } : {}) };

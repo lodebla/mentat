@@ -412,7 +412,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // TUTOR12: while the active node is not learned, the Tutor moves the chat only on the learner's request, quoted from a message this
     // turn takes (`readTakenMessages`): a request an earlier turn took, served or followed by the learner's choice to stay, is no request.
     const activeLearned = learning?.projections.concepts.find((concept) => concept.conceptId === turn.node_id)?.progress === 'learned';
-    const takenMessages = taken.map((message) => ({ role: 'learner' as const, content: message.text, sequence: message.seq }));
+    const takenMessages = taken.filter((message) => message.rephrase_of === null).map((message) => ({ role: 'learner' as const, content: message.text, sequence: message.seq }));
     const openNode = movable ? async ({ conceptId, learnerRequest }: OpenNodeArgs) => openNodeRefusal({ conceptId, activeNodeId: turn.node_id, known: roadmap?.concepts.some((concept) => concept.id === conceptId) ?? false,
       locked: learning?.projections.availability.find((node) => node.conceptId === conceptId)?.availability === 'locked' && !learning.concessions.accessGranted.some((grant) => grant.conceptId === conceptId), idleSection,
       activeLearned, learnerAsked: learnerRequest !== undefined && learnerClaimVerified(learnerRequest.quote, takenMessages, null) }) : undefined;

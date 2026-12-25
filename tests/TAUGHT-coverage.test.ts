@@ -245,6 +245,23 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     expect(settled.coveredTargets).toEqual([]);
   }, 240_000);
 
+  it('does not take the topic of a rephrasing as a claim of prior knowledge', async () => {
+    const { id, sessionId, activationVersion } = await study('Un esempio, non una dichiarazione');
+    const entryId = (await client.getProject(id)).conversation!.entries.at(-1)!.entryId;
+    const quote = 'la INNER JOIN la so già';
+    const chat = { sessionId, expectedActivationVersion: activationVersion };
+    tutorScript.push(explainAction('Un esempio di autovalutazione.'));
+    await client.rephraseTutorEntry(id, { ...chat, commandId: newCommandId(), entryId, choice: 'example', topic: `come verificare se ${quote}` });
+    const start = await eventually(() => client.getProject(id), (view) => view.conversation?.entries.at(-1)?.text === 'Un esempio di autovalutazione.', 'Missing rephrasing.');
+    expect(start.coveredTargets).toEqual([]);
+    tutorScript.push(exerciseAction('t2', { alreadyKnown: { quote } }), explainAction('Vediamo prima la INNER JOIN.'));
+    await client.sendTutorMessage(id, { ...chat, commandId: newCommandId(), text: 'Da dove comincio?' });
+    const settled = await eventually(() => client.getProject(id), (view) => view.conversation?.status === 'idle' && view.conversation.entries.at(-1)?.author === 'tutor', 'No follow-up turn.');
+    expect(settled.exercises ?? []).toHaveLength(0);
+    expect(settled.conversation!.entries.at(-1)?.text).toBe('Vediamo prima la INNER JOIN.');
+    expect(settled.coveredTargets).toEqual([]);
+  }, 240_000);
+
   it('lets the learner’s claim open the gate: the side panel’s «Lo so già», or the learner’s own words the Tutor quotes, never invented ones', async () => {
     const { id, sessionId, activationVersion } = await study('Lo so già');
     const before = tutorRequests.length;

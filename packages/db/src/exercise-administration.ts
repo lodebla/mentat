@@ -127,9 +127,9 @@ async function readHelpSinceEvidence(client: Pool | PoolClient, projectId: strin
   return help;
 }
 
-/** Only what the learner wrote after the last exercise can carry a request or a claim the Tutor quotes; the engine checks the quote against these. */
+/** Words in the topic of a rephrasing are not a claim of prior knowledge or a request to change difficulty. */
 async function learnerMessagesSince(client: Pool | PoolClient, projectId: string, lastExercise: { sequence: number } | null) {
-  const rows = await client.query<{ seq: number; text: string }>("SELECT seq, text FROM tutor_entries WHERE project_id = $1 AND author = 'learner' AND delivery_status = 'delivered' AND seq > $2 ORDER BY seq", [projectId, lastExercise?.sequence ?? 0]);
+  const rows = await client.query<{ seq: number; text: string }>("SELECT seq, text FROM tutor_entries WHERE project_id = $1 AND author = 'learner' AND delivery_status = 'delivered' AND rephrase_of IS NULL AND seq > $2 ORDER BY seq", [projectId, lastExercise?.sequence ?? 0]);
   return rows.rows.map((row) => ({ role: 'learner' as const, content: row.text, sequence: Number(row.seq) }));
 }
 

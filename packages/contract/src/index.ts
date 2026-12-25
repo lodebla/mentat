@@ -1601,6 +1601,10 @@ export const RephraseTutorEntryRequestSchema = Type.Object({
   ...StartTutorRequestSchema.properties,
   entryId: UuidSchema,
   choice: RephraseChoiceSchema,
+  topic: Type.Optional(Type.String({
+    minLength: 1, maxLength: 200,
+    pattern: String.raw`^(?!\s)(?!.*\s$)(?:[^\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]|[\ud800-\udbff][\udc00-\udfff])+$`,
+  })),
 }, { additionalProperties: false });
 export type RephraseTutorEntryRequest = Static<typeof RephraseTutorEntryRequestSchema>;
 /** Control values of an interactive chart: the learner's slider positions and menu choices. */
@@ -1799,6 +1803,7 @@ export const ConversationSchema = Type.Object({
   }, { additionalProperties: false })),
   /** TAUGHT: the active turn comments the outcome of an exercise; no new exercise starts until it ends. */
   commentingExercise: Type.Optional(Type.Literal(true)),
+  exerciseInFlight: Type.Optional(Type.Literal(true)),
   unavailability: Type.Optional(Type.Union([Type.Literal('provider_busy'), Type.Literal('quota_exhausted'), Type.Literal('reconnect_required')])),
   message: Type.Optional(Type.String()),
   nextStep: Type.Optional(NextStepSchema),
