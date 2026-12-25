@@ -6,69 +6,69 @@
 
 export type Technique = 'retrieval' | 'spacing' | 'self_explanation' | 'contrast' | 'prediction' | 'example' | 'analogy' | 'diagram' | 'application' | 'interleaving';
 
-type Strategy = { label: string; strength: 'strong' | 'conditional'; condition: string; source: string; instruction: string };
+type Strategy = { label: string; strength: 'strong' | 'conditional'; condition: string; source: string; instruction: string; demonstration?: true };
 
 /** §15.8.14 registry. `instruction` is the Italian system instruction the Tutor receives; sources are the established references, not Mentat data. */
 export const STUDY_STRATEGIES: Record<Technique, Strategy> = {
   retrieval: {
     label: 'Richiamo attivo', strength: 'strong',
-    condition: 'Ritenzione a distanza: recuperare dalla memoria consolida più della rilettura.',
+    condition: 'Chiudi gli appunti e prova a ricordare. Poi controlla quale passaggio ti è sfuggito.',
     source: 'Roediger & Karpicke 2006; Dunlosky et al. 2013',
     instruction: 'Chiedi di richiamare il punto a memoria, senza materiale davanti, poi dai un riscontro breve.',
   },
   spacing: {
     label: 'Ripasso distanziato', strength: 'strong',
-    condition: "Ritenzione a lungo termine; l'intervallo utile dipende da quanto a lungo serve ricordare.",
+    condition: 'Se ora la risposta ti viene subito, riprova dopo una pausa per vedere cosa ricordi a distanza.',
     source: 'Cepeda et al. 2006',
     instruction: 'Chiudi il punto con un richiamo breve e proponi di riprenderlo in una sessione successiva invece di ripeterlo ora.',
   },
   self_explanation: {
     label: 'Spiegazione con parole proprie', strength: 'strong',
-    condition: 'Collegare il nuovo concetto a ciò che si conosce; efficace in molti domini.',
+    condition: 'Spiega il passaggio a parole tue. Dove ti fermi, cerca il collegamento che manca.',
     source: 'Chi et al. 1994; Bisra et al. 2018',
     instruction: 'Chiedi di spiegare con parole proprie perché funziona e come si collega a un concetto già noto.',
   },
   contrast: {
     label: 'Confronto', strength: 'conditional',
-    condition: 'Concetti simili che si confondono: il confronto aiuta a cogliere la differenza decisiva.',
+    condition: 'Se due casi ti sembrano uguali, cerca il dettaglio che cambia la risposta.',
     source: 'Alfieri, Nokes-Malach & Schunn 2013',
-    instruction: 'Metti a confronto i due concetti su un caso concreto e chiedi qual è la differenza decisiva.',
+    instruction: 'Presenta due casi concreti e chiedi qual è la differenza decisiva.',
   },
   prediction: {
     label: 'Previsione prima della spiegazione', strength: 'conditional',
-    condition: 'Le domande prima dello studio aiutano soprattutto sul materiale chiesto: vanno mirate al target.',
+    condition: 'Fai una previsione. Quando leggi la spiegazione, cerca il passaggio che la conferma o la smentisce.',
     source: 'Richland, Kornell & Kao 2009; spec §15.8.4',
-    instruction: 'Prima di spiegare, chiedi una previsione o un tentativo su una domanda mirata al target: un errore è previsto e utile.',
+    instruction: 'Prima di spiegare, chiedi una previsione o un tentativo su una domanda mirata al target: un errore qui è previsto e non conta come esito, la spiegazione parte da lì.',
   },
   example: {
-    label: 'Esempio svolto', strength: 'conditional',
-    condition: 'Utile a chi inizia; il beneficio cala con la competenza, quando conviene ridurre il supporto.',
+    label: 'Esempio svolto', strength: 'conditional', demonstration: true,
+    condition: 'Se non sai come iniziare, segui un esempio passo per passo. Poi prova un caso simile senza aiuto.',
     source: 'Sweller & Cooper 1985; Kalyuga et al. 2003',
     instruction: 'Mostra un esempio svolto breve, passo per passo, poi chiedi di completare un caso simile.',
   },
   analogy: {
-    label: 'Analogia', strength: 'conditional',
-    condition: "Aiuta se il caso di partenza è familiare e se si dichiara dove l'analogia non regge.",
+    label: 'Analogia', strength: 'conditional', demonstration: true,
+    condition: 'Parti da un caso familiare. Per non farti ingannare dalla somiglianza, cerca dove il confronto non regge.',
     source: 'Gentner 1983; Richland & Simms 2015',
     instruction: "Proponi un'analogia familiare, indica dove non regge e chiedi di applicarla al caso.",
   },
   diagram: {
-    label: 'Diagramma', strength: 'conditional',
-    condition: 'Utile per relazioni e processi; non come stile di apprendimento dichiarato.',
+    label: 'Diagramma', strength: 'conditional', demonstration: true,
+    condition: 'Se perdi il filo tra i passaggi, segui i collegamenti nello schema e prova a spiegarne uno.',
     source: 'Mayer 2009; Pashler et al. 2008',
     instruction: 'Disegna un diagramma minimo delle relazioni e chiedi di completare o spiegare un collegamento.',
   },
   application: {
     label: 'Applicazione a un problema nuovo', strength: 'conditional',
-    condition: 'Dopo una base solida: misura e allena il trasferimento su problemi non visti.',
+    condition: 'Un caso diverso ti aiuta a capire se riconosci quando usare la regola, non solo se ricordi i passaggi.',
     source: 'Barnett & Ceci 2002',
     instruction: 'Proponi un problema nuovo in un contesto diverso, mai un esercizio già visto, e chiedi come lo affronterebbe.',
   },
   interleaving: {
-    label: 'Alternanza fra concetti', strength: 'conditional',
-    condition: "Categorie simili da distinguere, dopo un primo apprendimento; non utile ovunque.",
+    label: 'Alternanza fra casi', strength: 'conditional',
+    condition: 'Quando conosci già le regole, alterna casi simili e scegli ogni volta quale regola applicare.',
     source: 'Rohrer & Taylor 2007; Brunmair & Richter 2019',
-    instruction: 'Alterna domande su questo concetto e su quello con cui si confonde, chiedendo prima quale dei due si applica.',
+    instruction: 'Alterna tipi di problemi simili. Presenta un caso e chiedi quale regola applicare prima di risolverlo.',
   },
 };
 
@@ -84,6 +84,7 @@ export type StudyCoachInput = {
   consecutiveExplanations: number; interruptions: number; requestedHelp: number; priorAttempts: number; hintLevel: 0 | 1 | 2 | 3 | 4 | 5;
   technique: Technique | null; experiment: Technique | null; predictedDifficulty: 1 | 2 | 3 | null; reflection: 'clear' | 'uncertain' | 'stuck' | null;
   confusedWith: string | null;
+  activity?: Technique;
 };
 
 type Bottleneck = 'retrieval' | 'connection' | 'regulation' | 'struggle' | 'return' | 'calibration' | 'unmeasured';
@@ -103,7 +104,6 @@ const CALIBRATION_MIN = 4;
 const CALIBRATION_GAP = 20;
 const LIKE_MIN = 2;
 const LIKE_MARGIN = 25;
-const PASSIVE = new Set<Technique>(['example', 'analogy', 'diagram']);
 const INTAKE: Record<5 | 15 | 30, number> = { 5: 1, 15: 2, 30: 3 };
 const ORDER: Bottleneck[] = ['struggle', 'retrieval', 'connection', 'regulation', 'calibration', 'return'];
 
@@ -153,8 +153,18 @@ function betterThan(trials: readonly StudyTrial[], current: Technique, allowed: 
   return best;
 }
 
-export function studyCoach(input: StudyCoachInput): {
-  bottleneck: Bottleneck; certainty: Certainty; reasons: string[]; technique: Technique; support: 'worked' | 'partial' | 'guided' | 'independent';
+type TechniqueChoice = { technique: Technique; techniqueSource: 'activity' | 'preference' | 'experiment' | 'recommendation' };
+
+function chooseTechnique(input: StudyCoachInput, recommendation: Technique, allowExperiment: boolean): TechniqueChoice {
+  if (input.activity) return { technique: input.activity, techniqueSource: 'activity' };
+  if (input.technique) return { technique: input.technique, techniqueSource: 'preference' };
+  if (input.experiment && allowExperiment) return { technique: input.experiment, techniqueSource: 'experiment' };
+  return { technique: recommendation, techniqueSource: 'recommendation' };
+}
+
+export function studyCoach(input: StudyCoachInput): TechniqueChoice & {
+  bottleneck: Bottleneck; certainty: Certainty; reasons: string[]; recommendation: { technique: Technique; reason: string };
+  support: 'worked' | 'partial' | 'guided' | 'independent';
   hintLevel: HintLevel; intakeRemaining: number; tutorInstruction: string; learnerSuggestion: string;
   calibration: { count: number; expected: number | null; observed: number | null; signedGap: number | null };
   transfer: { count: number; successes: number; rate: number | null };
@@ -173,10 +183,10 @@ export function studyCoach(input: StudyCoachInput): {
   const cap: Certainty = fallback ? 'low' : 'high';
   const recent = measured.slice(0, MASTERY_WINDOW);
   const recentRate = rate(passes(recent), recent.length);
-  const reasons: string[] = [];
-  reasons.push(measured.length === 0
-    ? 'Nessuna risposta misurata su questo concetto: nessun dato non vale come errore né come successo.'
-    : `${share(recent)} fra le risposte recenti${fallback ? ', usando anche i concetti collegati indicati perché su questo concetto sono meno di ' + MIN_SAMPLE : ''}.`);
+  const scopeReason = measured.length === 0
+    ? 'Su questo concetto non ci sono ancora risposte misurate. Un primo tentativo serve a capire da dove partire.'
+    : `${share(recent)} fra le risposte recenti.`;
+  const reasons: string[] = [scopeReason];
   if (unmeasured > 0) reasons.push(`${unmeasured} risposte vuote o fuori tema non sono contate.`);
 
   const signals: Signal[] = [];
@@ -186,7 +196,7 @@ export function studyCoach(input: StudyCoachInput): {
   const dontKnow = lastFive.filter((trial) => trial.verdict === 'dont_know').length;
   const veryHardFails = lastFive.filter((trial) => trial.difficulty === 'very_hard' && trial.verdict !== 'pass').length;
   const avoidance = (input.requestedHelp >= 2 && input.priorAttempts === 0) || dontKnow >= 2;
-  if (persistent) signals.push({ bottleneck: 'struggle', certainty: 'medium', reasons: [`${input.priorAttempts} tentativi sullo stesso punto: il budget di fatica (${STRUGGLE_BUDGET}) è raggiunto.`] });
+  if (persistent) signals.push({ bottleneck: 'struggle', certainty: 'medium', reasons: [`Dopo ${input.priorAttempts} tentativi sullo stesso punto, puoi vedere i passaggi prima di riprovare.`] });
   else if (input.reflection === 'stuck' || avoidance || veryHardFails >= 2) {
     const why: string[] = [];
     if (input.reflection === 'stuck') why.push('Blocco dichiarato nella riflessione.');
@@ -245,7 +255,7 @@ export function studyCoach(input: StudyCoachInput): {
   signals.sort((a, b) => ORDER.indexOf(a.bottleneck) - ORDER.indexOf(b.bottleneck));
   const primary = signals[0] ?? null;
   for (const signal of signals) reasons.push(...signal.reasons);
-  if (!primary) reasons.push(measured.length < MIN_SAMPLE ? `Meno di ${MIN_SAMPLE} risposte misurate: nessuna diagnosi.` : 'Nessun segnale netto: nessuna diagnosi.');
+  if (!primary) reasons.push(measured.length < MIN_SAMPLE ? `Meno di ${MIN_SAMPLE} risposte misurate. Il consiglio è un punto di partenza.` : 'Le risposte non indicano una difficoltà precisa.');
   const bottleneck: Bottleneck = primary?.bottleneck ?? 'unmeasured';
   const certainty: Certainty = primary?.certainty ?? 'none';
   const struggling = bottleneck === 'struggle';
@@ -270,13 +280,13 @@ export function studyCoach(input: StudyCoachInput): {
   if (fallback && support === 'independent') support = 'guided';
 
   // Hint ladder (§15.8.5): one rung per request, in order; past the struggle budget, the explained solution.
-  const hintLevel: HintLevel = persistent ? 5 : input.requestedHelp > 0 ? (Math.min(5, input.hintLevel + 1) as HintLevel) : input.hintLevel;
+  const hintLevel: HintLevel = input.activity ? 0 : persistent ? 5 : input.requestedHelp > 0 ? (Math.min(5, input.hintLevel + 1) as HintLevel) : input.hintLevel;
   // Information intake budget (§15.8.11).
   const budget = Math.max(1, INTAKE[input.minutes] - (input.interruptions >= 2 || struggling ? 1 : 0));
   const intakeRemaining = Math.max(0, budget - Math.max(0, input.consecutiveExplanations));
-  if (intakeRemaining === 0) reasons.push(`${input.consecutiveExplanations} spiegazioni di fila su un budget di ${budget}: prima un'azione.`);
+  const intakeReason = `Dopo ${input.consecutiveExplanations} spiegazioni di fila, prova a ricostruire il passaggio senza guardare.`;
+  if (intakeRemaining === 0) reasons.push(intakeReason);
 
-  // Technique: the learner's choice first, then the evidence, then a personal experiment only where the evidence is weak.
   const interleavable = confusion !== null && recentRate !== null && recentRate >= 50
     && input.trials.some((trial) => trial.conceptId === confusion && MEASURED.has(trial.verdict));
   const allowed: Record<Bottleneck, Technique[]> = {
@@ -295,45 +305,74 @@ export function studyCoach(input: StudyCoachInput): {
   else if (ownMeasured === 0 && !fallback) evidenceTechnique = 'prediction';
   else if (recent.length < MIN_SAMPLE || recentRate === null) evidenceTechnique = 'retrieval';
   else evidenceTechnique = recentRate >= 80 ? 'application' : recentRate >= 50 ? 'retrieval' : 'example';
+  let reason = primary ? primary.reasons.join(' ') : scopeReason;
   if (!struggling) {
     const better = betterThan(measured, evidenceTechnique, allowed[bottleneck]);
     if (better) {
-      reasons.push(`A parità di livello e formato, ${label(better.technique)} supera ${label(evidenceTechnique)} di ${better.gap} punti su ${better.n} risposte.`);
+      reason = `A parità di livello e formato, hai ottenuto ${better.gap} punti percentuali in più con ${label(better.technique)} rispetto a ${label(evidenceTechnique)} su ${better.n} risposte. Il confronto non dimostra quale metodo funzioni meglio.`;
+      reasons.push(reason);
       evidenceTechnique = better.technique;
     }
-    if (intakeRemaining === 0 && PASSIVE.has(evidenceTechnique)) evidenceTechnique = measured.length > 0 ? 'retrieval' : 'prediction';
+    if (intakeRemaining === 0 && STUDY_STRATEGIES[evidenceTechnique].demonstration) {
+      evidenceTechnique = measured.length > 0 ? 'retrieval' : 'prediction';
+      reason = intakeReason;
+    }
   }
+  if (fallback) {
+    const limit = 'Ci sono pochi dati su questo punto. Il confronto include anche argomenti collegati.';
+    reason += ` ${limit}`;
+    reasons.push(limit);
+  } else if (measured.length > 0 && measured.length < MIN_SAMPLE && !primary) {
+    reason += ' Sono poche per scegliere un metodo con sicurezza.';
+  }
+  const recommendation = { technique: evidenceTechnique, reason };
 
-  let technique = evidenceTechnique;
+  const { technique, techniqueSource } = chooseTechnique(input, evidenceTechnique,
+    !struggling && RANK[certainty] <= RANK.low && (input.experiment !== 'interleaving' || related.size > 0));
   let alternative: Technique | null = null;
-  if (input.technique !== null) {
-    technique = input.technique;
-    reasons.push(`Tecnica scelta dal learner: ${label(technique)}, applicata subito.`);
+  if (techniqueSource === 'activity') {
+    reasons.push(`Tecnica scelta per questa attività: ${label(technique)}.`);
+  } else if (techniqueSource === 'preference') {
+    reasons.push(`Strategia preferita per il progetto: ${label(technique)}.`);
     if (evidenceTechnique !== technique && (RANK[certainty] >= RANK.medium || (repeated === technique && bottleneck === 'regulation'))) alternative = evidenceTechnique;
-  } else if (input.experiment !== null && !struggling && RANK[certainty] <= RANK.low && (input.experiment !== 'interleaving' || related.size > 0)) {
-    technique = input.experiment;
+  } else if (techniqueSource === 'experiment') {
     reasons.push(`Esperimento personale con ${label(technique)}: nessuna evidenza più forte lo sostituisce.`);
   } else if (input.experiment !== null) {
     reasons.push(`Esperimento personale con ${label(input.experiment)} sospeso: le evidenze attuali indicano ${label(technique)}.`);
   }
 
   // Tutor instruction: one bounded action, built from the registry and the counters only.
-  const supportText = {
-    worked: 'Dai un esempio svolto completo prima di chiedere un tentativo.',
-    partial: 'Dai un esempio con alcuni passaggi da completare.',
-    guided: "Proponi un problema con una domanda guida, senza svolgerlo.",
-    independent: 'Proponi un problema da risolvere in autonomia, senza aiuti iniziali.',
-  }[support];
-  const lines = input.requestedHelp > 0 ? [] : [STUDY_STRATEGIES[technique].instruction, supportText];
-  if (!input.requestedHelp && !persistent) {
-    if (intakeRemaining === 0) lines.push('Non aggiungere spiegazioni: chiedi subito una previsione, un richiamo o un\'applicazione.');
-    else lines.push(`Al massimo ${intakeRemaining} ${intakeRemaining === 1 ? 'breve spiegazione' : 'brevi spiegazioni'} prima di chiedere un'azione.`);
-    if (technique === 'interleaving' && confusion && /^[a-zA-Z0-9_.-]{1,64}$/.test(confusion)) lines.push(`Concetto da alternare: ${confusion}.`);
+  const strategy = STUDY_STRATEGIES[technique];
+  const relatedId = confusion && /^[a-zA-Z0-9_.-]{1,64}$/.test(confusion) ? confusion : null;
+  const lines: string[] = [];
+  if (!input.requestedHelp || input.activity) {
+    if (input.activity) lines.push(`Per questa sola attività la richiesta esplicita è ${label(technique)}. Prevale su partenza, grado di guida e messaggiSenzaProva.`);
+    lines.push(strategy.instruction);
+    if (technique === 'contrast' || technique === 'interleaving') {
+      lines.push(relatedId ? `Distingui il caso attivo da quello del concetto ${relatedId}.` : 'Usa due casi di questo stesso concetto, senza introdurre un altro nodo.');
+    }
   }
-  if (persistent) lines.push('Il budget di fatica è esaurito: smetti di aumentare lo sforzo e passa alla soluzione spiegata.');
-  else if (input.requestedHelp > 0) lines.push(`Dai solo l'aiuto di livello ${hintLevel} su 5 (${['nessuno', 'richiamo al concetto', 'domanda guida', 'suggerimento esplicito', 'passo intermedio', 'soluzione spiegata'][hintLevel]}).`);
-  if (measured[0] && measured[0].verdict !== 'pass') lines.push("Tratta l'ultimo errore come informazione: chiedi in una riga se è mancato il concetto, un passaggio o l'attenzione, senza giudizi.");
-  if (bottleneck === 'calibration') lines.push('Chiedi la sicurezza da 0 a 100 prima del riscontro.');
+  if (input.activity) {
+    lines.push(strategy.demonstration
+      ? 'Usa explain o artifact. Scegli dati diversi da quelli della domanda aperta, senza risolverla.'
+      : 'Usa ask e attendi il tentativo. Non anticipare la risposta o la soluzione.');
+    lines.push('Non valutare messaggi precedenti. Resta sul nodo attivo, senza esercizi valutati.');
+  } else {
+    if (!input.requestedHelp && !persistent) {
+      if (technique !== 'retrieval' && technique !== 'prediction' && intakeRemaining > 0) lines.push({
+        worked: 'Dai un esempio svolto completo prima di chiedere un tentativo.',
+        partial: 'Dai un esempio con alcuni passaggi da completare.',
+        guided: 'Proponi un problema con una domanda guida, senza svolgerlo.',
+        independent: 'Proponi un problema da risolvere in autonomia, senza aiuti iniziali.',
+      }[support]);
+      if (intakeRemaining === 0) lines.push('Non aggiungere spiegazioni: chiedi subito una previsione, un richiamo o un\'applicazione.');
+      else lines.push(`Al massimo ${intakeRemaining} ${intakeRemaining === 1 ? 'breve spiegazione' : 'brevi spiegazioni'} prima di chiedere un'azione.`);
+    }
+    if (persistent) lines.push('Il budget di fatica è esaurito: smetti di aumentare lo sforzo e passa alla soluzione spiegata.');
+    else if (input.requestedHelp > 0) lines.push(`Dai solo l'aiuto di livello ${hintLevel} su 5 (${['nessuno', 'richiamo al concetto', 'domanda guida', 'suggerimento esplicito', 'passo intermedio', 'soluzione spiegata'][hintLevel]}).`);
+    if (measured[0] && measured[0].verdict !== 'pass') lines.push("Tratta l'ultimo errore come informazione: chiedi in una riga se è mancato il concetto, un passaggio o l'attenzione, senza giudizi.");
+    if (bottleneck === 'calibration') lines.push('Chiedi la sicurezza da 0 a 100 prima del riscontro.');
+  }
   lines.push('Una sola azione alla volta. Gli aiuti valgono solo per le domande della chat: negli esercizi valutati non dare indizi né la soluzione.');
 
   // Learner suggestion: a concrete next step, a practical return objective and a one-line reflection.
@@ -341,27 +380,27 @@ export function studyCoach(input: StudyCoachInput): {
     retrieval: 'Prova a ricostruire il punto a memoria, senza guardare gli appunti.',
     spacing: 'Fermati qui con un richiamo breve e riprendi il punto in una prossima sessione.',
     self_explanation: 'Spiega con parole tue perché funziona e a cosa si collega.',
-    contrast: 'Confronta i due concetti su un caso concreto: qual è la differenza decisiva?',
-    prediction: 'Prima della spiegazione, prova a prevedere la risposta: anche un tentativo sbagliato aiuta.',
+    contrast: relatedId ? 'Confronta i due concetti su un caso concreto. Qual è la differenza decisiva?' : 'Confronta due casi dello stesso concetto. Qual è la differenza decisiva?',
+    prediction: 'Prima della spiegazione, prova a prevedere la risposta: un tentativo sbagliato qui non conta come esito e mostra da dove partire.',
     example: 'Segui un esempio svolto, poi completa da solo un caso simile.',
     analogy: "Usa un'analogia familiare e cerca dove smette di funzionare.",
     diagram: 'Disegna le relazioni principali in uno schema minimo.',
     application: 'Prova il concetto su un problema nuovo, in un contesto diverso.',
-    interleaving: 'Alterna domande sui due concetti e decidi ogni volta quale si applica.',
+    interleaving: 'Alterna tipi di problemi simili. Prima di risolverli, scegli quale regola applicare.',
   };
   const suggestion = [action[technique]];
   if (alternative) suggestion.push(`In base ai tuoi risultati potresti provare anche: ${STUDY_STRATEGIES[alternative].label.toLowerCase()}.`);
   if (bottleneck === 'calibration' && signedGap !== null && Math.abs(signedGap) >= CALIBRATION_GAP) {
-    suggestion.push(signedGap > 0 ? 'Prima dell\'esito indica quanto sei sicuro: finora la sicurezza ha superato i risultati.' : 'Finora i risultati hanno superato la sicurezza: puoi fidarti di più delle tue risposte.');
+    suggestion.push(signedGap > 0 ? 'Prima dell\'esito indica quanto sei sicuro: finora la sicurezza ha superato i risultati.' : 'Finora i risultati hanno superato la sicurezza indicata: continua a indicarla prima dell\'esito per vedere se la distanza resta.');
   }
-  if (struggling && !persistent) suggestion.push("Prova prima tu: un errore dice dove intervenire, non conta come fallimento.");
+  if (struggling && !persistent && !strategy.demonstration) suggestion.push('Prova prima tu. È una domanda della chat, non una prova valutata.');
   if (input.interruptions >= 2 || bottleneck === 'retrieval') suggestion.push('Obiettivo di ritorno: domani 5 minuti per un richiamo su questo punto.');
   else suggestion.push(`Obiettivo per questa sessione: ${input.minutes === 5 ? 'una domanda' : input.minutes === 15 ? 'due o tre domande' : 'un problema completo'} su questo punto.`);
   if (input.reflection === 'uncertain') suggestion.push('Scrivi quale passaggio non è chiaro: si riparte da lì.');
   else if (input.reflection === null) suggestion.push('Alla fine, in una riga: cosa è chiaro e cosa no?');
 
   return {
-    bottleneck, certainty, reasons, technique, support, hintLevel, intakeRemaining,
+    bottleneck, certainty, reasons, recommendation, technique, techniqueSource, support, hintLevel, intakeRemaining,
     tutorInstruction: lines.join(' '), learnerSuggestion: suggestion.join(' '),
     calibration: { count: rated.length, expected, observed, signedGap }, transfer, outcomes,
   };

@@ -38,7 +38,7 @@ import { reviewerPromptVersion } from './reviewer-tool';
  * under `TUTOR_RULES_REVISION`.
  */
 export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer'>, string>> = {
-  tutor: 'tutor-prompt-v21',
+  tutor: 'tutor-prompt-v25',
   solver: 'solver-prompt-v2',
   exercise_generator: 'exercise-generator-prompt-v12',
   roadmap_generator: 'roadmap-generator-prompt-v6',
@@ -47,7 +47,7 @@ export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'revie
 };
 
 /** The revision of the Tutor loop rules applied by the code (§10: `packages/engine/src/tutor-turn.ts` and the turn of the worker). */
-export const TUTOR_RULES_REVISION = 'tutor-rules-v4';
+export const TUTOR_RULES_REVISION = 'tutor-rules-v5';
 
 /**
  * The prompt version in the identity of every configuration saved before T25, and still in the Reviewer's: its prompt version is recorded

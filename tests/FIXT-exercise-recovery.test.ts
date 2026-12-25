@@ -6,6 +6,7 @@ import type { ProjectSnapshot } from '../packages/contract/src/index';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { unassignedSuggestion } from './fixtures/study';
 
 let environment: TestEnvironment;
 let client: MentatClient;
@@ -104,7 +105,8 @@ it('recovers a durable exercise action once without replaying the provider or ad
     await lock.query('BEGIN');
     await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
     release.resolve();
-    await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: 'exercise', args: exerciseArgs });
+    await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows[0]?.raw_output)
+      .toEqual({ action: 'exercise', args: exerciseArgs, studySuggestion: unassignedSuggestion });
     await environment.killWeb();
     await lock.query('COMMIT');
     await environment.restart();
@@ -119,6 +121,7 @@ it('recovers a durable exercise action once without replaying the provider or ad
     connect();
     expect(await client.startTutor(projectId, command)).toEqual(receipt);
     expect((await client.getProject(projectId)).exercises?.map((entry) => entry.exerciseId)).toEqual([exerciseId]);
+    expect((await database.pool.query('SELECT entry_id FROM study_guidance WHERE session_id=$1', [command.sessionId])).rows).toEqual([]);
     expect(tutorCalls).toBe(1);
     // The public SDK validates every history event against EventHistoryPageSchema, including UUIDv7 causation.
     const history = await client.getProjectEventHistory(projectId, undefined, 100);

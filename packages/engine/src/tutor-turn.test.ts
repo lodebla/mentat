@@ -20,6 +20,21 @@ describe('judgeTutorResponse', () => {
     expect(judgeTutorResponse(study, [{ kind: 'pedagogical', action: 'next', reason: 'objective_met' }])).toMatchObject({ decision: 'confirm_action', action: 'next' });
   });
 
+  it('keeps a requested activity on the node, without grading or replacing a recall with a solution', () => {
+    const recall = { ...study, mode: { activity: 'retrieval' as const } };
+    const example = { ...study, mode: { activity: 'example' as const } };
+    for (const turn of [recall, example]) {
+      for (const name of ['exercise', 'open_node', 'next'] as const) {
+        expect(judgeTutorResponse(turn, [action(name)])).toMatchObject({ decision: 'reject', reason: 'blocked_in_activity' });
+      }
+      expect(judgeTutorResponse(turn, [read])).toMatchObject({ decision: 'run_internal_tool' });
+    }
+    expect(judgeTutorResponse(recall, [action('explain')])).toMatchObject({ decision: 'reject' });
+    expect(judgeTutorResponse(recall, [action('ask')])).toMatchObject({ decision: 'confirm_action', action: 'ask' });
+    expect(judgeTutorResponse(example, [action('ask')])).toMatchObject({ decision: 'reject' });
+    expect(judgeTutorResponse(example, [action('explain')])).toMatchObject({ decision: 'confirm_action', action: 'explain' });
+  });
+
   it('refuses a response without a call, with several calls, with an unknown tool or with invalid arguments', () => {
     expect(judgeTutorResponse(study, [])).toMatchObject({ decision: 'reject', reason: 'no_action', rejectedResponses: 1, turnFailed: false });
     expect(judgeTutorResponse(study, [action('explain'), action('ask')])).toMatchObject({ decision: 'reject', reason: 'multiple_calls' });

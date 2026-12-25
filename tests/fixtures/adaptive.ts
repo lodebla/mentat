@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseConnection } from '../../packages/db/src/index';
 import type { ProviderAnswer } from '../e2e/support/fixtb-study';
 
+type StudyDatabase = Pick<DatabaseConnection['pool'], 'query'>;
+
 export const teach = (message: string): ProviderAnswer => ({ name: 'explain', args: {
   conceptId: 'a', intent: 'Collegare lati e area', targetIds: ['a1', 'a2'], presentation: { message },
 } });
 
-export async function admit(db: DatabaseConnection['pool'], projectId: string, targetId: string, kind: 'reserve' | 'choice' | 'open' | 'recall' | 'matching' | 'completion' | 'binary' = 'choice') {
+export async function admit(db: StudyDatabase, projectId: string, targetId: string, kind: 'reserve' | 'choice' | 'open' | 'recall' | 'matching' | 'completion' | 'binary' = 'choice') {
   const workId = randomUUID();
   const level = kind === 'open' ? 3 : kind === 'recall' ? 2 : 1;
   const common = { itemId: workId, knowledgeTarget: targetId, targetRevision: '1', level, difficultyBand: 'intermediate', estimatedDurationSeconds: 30,
@@ -33,7 +35,7 @@ export async function admit(db: DatabaseConnection['pool'], projectId: string, t
   return workId;
 }
 
-export async function recordStudyOutcome(db: DatabaseConnection['pool'], projectId: string, accountId: string,
+export async function recordStudyOutcome(db: StudyDatabase, projectId: string, accountId: string,
   source: string, when: Date, kind: 'open' | 'recall', pass = true) {
   const workId = await admit(db, projectId, source, kind);
   const id = randomUUID();

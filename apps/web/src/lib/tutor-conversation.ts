@@ -6,7 +6,7 @@ import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, ModelConfigurationReque
 import { teachingGuidance, saveStudyGuidance, type StudySuggestion } from '@mentat/db';
 import { type NotebookHit, administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasNotebook, hasPlannedReview, latestUsableSummary, listSessions, moveChatByTutor, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readProjectSessionFocus, readReviewReport, readTargetExerciseStates, saveNotebookReads, searchHistory, searchNotebook, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, learnerClaimVerified, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationProjectFacts } from '@mentat/engine';
-import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
+import type { DiagnosticMeasurement, RoadmapProposal, StudyTechnique } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, OPEN_NODE_TUTOR_TOOL, PiAiInvocationError, PREPARATION_CONCEPT_ID, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type OpenNodeArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type SearchNotebookArgs, type TutorAgentAction } from '@mentat/llm';
 import { newCommandId } from '@mentat/sdk';
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
@@ -37,7 +37,7 @@ const NOTEBOOK_READ_SOURCE = 'quaderno:i documenti e gli appunti';
 type DeliveredAction = TutorAgentAction & WebRead & { studySuggestion?: StudySuggestion };
 
 /** `node_id`: the session's node; for a `preparation` session, which has none, {@link PREPARATION_CONCEPT_ID}, the concept its actions name. */
-type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review' | 'preparation'; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
+type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review' | 'preparation'; exercise_id: string | null; trigger_key: string | null; activity_technique: StudyTechnique | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
 
 /**
  * A learner message a turn takes (`readTakenMessages`). `reply_to_entry_id`: the entry it replies to (the «Rispondi» of the chat, or the
@@ -202,7 +202,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   const claim = await pool.query<TutorTurn>(
     `UPDATE tutor_turns t SET status = 'running' FROM learning_sessions s
      WHERE t.id = $1 AND t.status = 'accepted' AND s.id = t.session_id
-     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, COALESCE(t.node_id, s.node_id, $2) AS node_id, s.kind, t.exercise_id, t.trigger_key, t.confirmed_reads`, [turnId, PREPARATION_CONCEPT_ID],
+     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, COALESCE(t.node_id, s.node_id, $2) AS node_id, s.kind, t.exercise_id, t.trigger_key, t.activity_technique, t.confirmed_reads`, [turnId, PREPARATION_CONCEPT_ID],
   );
   const turn = claim.rows[0];
   if (!turn) return;
@@ -299,11 +299,12 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const hasRepository = project.rows[0]?.has_repository ?? false;
     const labsEnabled = Boolean(process.env.MENTAT_LAB_ORIGIN);
     const attachments = await repository.activeAttachments();
-    const rephrase = await readRephraseIntent(pool, turn.session_id);
+    const activity = turn.activity_technique;
+    const rephrase = activity ? null : await readRephraseIntent(pool, turn.session_id);
     const rephraseDays = readLimits().rephraseWindowDays;
     const rephraseCounts = await readRephraseCounts(pool, turn.account_id, runtime.clock.now(), rephraseDays);
     const artifactOutcomes = await readTutorArtifactOutcomes(pool, turn.project_id, turn.session_id);
-    const explainAgain = await readExplainAgainIntent(pool, turn.session_id);
+    const explainAgain = activity ? null : await readExplainAgainIntent(pool, turn.session_id);
     // V05: between the trials of a review the Tutor knows the review and the learned prerequisites to revisit, and may address them; the
     // trials stay the plan's. In a review the concept of a «Spiegami di nuovo questo» target is in scope too: the offer stands before a
     // planned item. A study turn keeps its node only, whatever intent the message names (FIXV05), except when it resumes: then the nodes of
@@ -322,11 +323,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       `SELECT 1 FROM project_events e JOIN tutor_turns t ON t.id::text = e.refs->>'turnId'
        WHERE e.project_id=$1 AND e.session_id=$2 AND e.event_type='conversation_updated' AND e.seq >= $3 AND t.status='completed' LIMIT 1`,
       [turn.project_id, turn.session_id, resumption.seq])).rowCount;
-    const toRecall = roadmap && recallPending ? reviewsAtResumption(roadmap, await readProjectReviewNeed(pool, turn.account_id, turn.project_id, learnerTime)) : [];
+    const toRecall = !activity && roadmap && recallPending ? reviewsAtResumption(roadmap, await readProjectReviewNeed(pool, turn.account_id, turn.project_id, learnerTime)) : [];
     const otherConceptIds = review ? [...reviewScope?.conceptIds ?? [], ...roadmap?.targets.filter((target) => target.id === explainAgain?.targetId).map((target) => target.conceptId) ?? []]
       : toRecall.map((node) => node.id).filter((conceptId) => conceptId !== turn.node_id);
     const entries = tutorContextEntries(conversation, compaction.summary);
-    const taken = await readTakenMessages(pool, turn.session_id, turnId);
+    const taken = activity ? [] : await readTakenMessages(pool, turn.session_id, turnId);
     const questions = await readTutorQuestions(pool, turn, taken);
     const conversationContext = tutorConversationContext({
       conversation, entries, compaction: compaction.summary, continuity, ...(turn.kind === 'preparation' ? {} : { nodeId: turn.node_id }),
@@ -400,7 +401,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       ? { provider, version, terms, targets: roadmap.targets.filter((t) => t.conceptId === turn.node_id) } : null;
     const context = web?.targets.length ? { ...turnContext, paroleWeb: web.terms } : turnContext;
     // The history tools are the Tutor's alone: no generator registry carries them. A study chat's Tutor may also open another node (ONECHAT).
-    const movable = turn.kind === 'study' && !explainAgain;
+    const movable = turn.kind === 'study' && !explainAgain && !activity;
     const registry = createTutorToolRegistry().with([
       ...hasSources ? REPOSITORY_TUTOR_TOOLS : [], ...HISTORY_TUTOR_TOOLS, ...notebook ? [NOTEBOOK_TUTOR_TOOL] : [],
       ...web?.targets.length ? [WEB_SEARCH_TUTOR_TOOL] : [], ...movable ? [OPEN_NODE_TUTOR_TOOL] : [],
@@ -501,7 +502,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const mode = turn.kind === 'preparation' ? 'preparation' : explainAgain ? 'explain_again' : turn.kind === 'review' ? 'review' : 'study';
     const guidance = mode === 'study' && !rephrase && !turn.exercise_id && taken.at(-1)?.text !== EXERCISE_REQUEST_MESSAGE
       ? await teachingGuidance(pool, { projectId: turn.project_id, sessionId: turn.session_id, conceptId: turn.node_id,
-          hint: taken.at(-1)?.text === HINT_REQUEST_MESSAGE, now: learnerTime }) : null;
+          hint: taken.at(-1)?.text === HINT_REQUEST_MESSAGE, now: learnerTime, activity: activity ?? undefined }) : null;
+    if (activity && !guidance) throw new Error('The requested study activity is no longer available.');
     const suggestion = guidance ? { studySuggestion: guidance.suggestion } : {};
     let attemptNumber = 0;
     let start = 0;
@@ -535,7 +537,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // place of the provider call of the invocation that takes it, which then follows the path of the real outcome.
     let promptPending = true;
     let simulated: ProviderSimulationOutcome | null = null;
-    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, ...(openNode ? { openNode } : {}), context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
+    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, ...(openNode ? { openNode } : {}), context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode: activity ? { activity } : mode, rephrase: rephrase !== null, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
       hasWebRead: web ? () => Boolean(webRead.webResources || webRead.webSearchIssue) : undefined,
       labsEnabled,
       studyInstruction: guidance?.instruction,
@@ -763,7 +765,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const resolved = await createRepositoryReader(client, turn.account_id, turn.project_id).resolveReferences(action.action === 'artifact' ? action.args.presentation : action.args);
         if (resolved.error) throw new Error(resolved.error);
         // A rephrasing is linked to the entry it redoes; a message queued during the turn is not the one this turn answers.
-        const rephrase = action.action === 'explain' ? await readRephraseIntent(client, turn.session_id) : null;
+        const rephrase = action.action === 'explain' && !turn.activity_technique ? await readRephraseIntent(client, turn.session_id) : null;
         // TAUGHT: the targets the entry covers, as the Tutor declared them (validated against its node before the action was accepted).
         const covered = 'targetIds' in action.args && action.args.targetIds ? [...new Set(action.args.targetIds)] : [];
         // TUTOR12: the verdict goes on the question a message this turn takes answers, still not solved: the same reading that admitted

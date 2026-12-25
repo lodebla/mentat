@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { studyCoach, type StudyCoachInput, type StudyTrial } from './study-coach';
+import { STUDY_STRATEGIES, studyCoach, type StudyCoachInput, type StudyTrial } from './study-coach';
 
 const T0 = Date.parse('2026-11-01T10:00:00.000Z');
 let sequence = 0;
@@ -65,6 +65,8 @@ describe('studyCoach', () => {
     const intake = studyCoach(input({ trials: many(4, { verdict: 'fail' }), consecutiveExplanations: 2 }));
     expect(intake.intakeRemaining).toBe(0);
     expect(['example', 'analogy', 'diagram']).not.toContain(intake.technique);
+    expect(intake.recommendation.technique).toBe('retrieval');
+    expect(intake.recommendation.reason).toMatch(/2 spiegazioni/);
     expect(studyCoach(input({ minutes: 30, consecutiveExplanations: 1 })).intakeRemaining).toBe(2);
     expect(studyCoach(input({ minutes: 30, interruptions: 2 })).intakeRemaining).toBe(2);
     const stuck = studyCoach(input({ priorAttempts: 4, hintLevel: 1 }));
@@ -83,10 +85,59 @@ describe('studyCoach', () => {
   it('applies the learner choice at once, ahead of an experiment, and keeps an experiment only on weak evidence', () => {
     const trials = [...many(4), ...many(4, { verdict: 'fail', delayDays: 7 })];
     const chosen = studyCoach(input({ trials, technique: 'diagram', experiment: 'analogy' }));
-    expect(chosen.technique).toBe('diagram');
+    expect(chosen).toMatchObject({ technique: 'diagram', techniqueSource: 'preference' });
     expect(chosen.learnerSuggestion).toContain('richiamo attivo');
-    expect(studyCoach(input({ experiment: 'analogy' })).technique).toBe('analogy');
-    expect(studyCoach(input({ trials, experiment: 'analogy' })).technique).toBe('retrieval');
+    expect(studyCoach(input({ experiment: 'analogy' }))).toMatchObject({ technique: 'analogy', techniqueSource: 'experiment' });
+    expect(studyCoach(input({ trials, experiment: 'retrieval' }))).toMatchObject({ technique: 'retrieval', techniqueSource: 'recommendation' });
+  });
+
+  it('recommends from the signals before the saved choice and the experiment, with a reason drawn from the data', () => {
+    const trials = [...many(4), ...many(4, { verdict: 'fail', delayDays: 7 })];
+    const chosen = studyCoach(input({ trials, technique: 'diagram', experiment: 'analogy' }));
+    expect(chosen.technique).toBe('diagram');
+    expect(chosen.recommendation.technique).toBe('retrieval');
+    expect(chosen.recommendation.reason).toContain('Richiamo a distanza: 0 riuscite su 4');
+    expect(chosen.recommendation.reason).not.toContain('Diagramma');
+    expect(studyCoach(input({ experiment: 'analogy' })).recommendation.technique).toBe('prediction');
+    const empty = studyCoach(input()).recommendation.reason;
+    expect(empty).toContain('non ci sono ancora risposte misurate');
+    expect(empty).toContain('primo tentativo');
+  });
+
+  it('applies the choice for this activity ahead of the saved choice and the experiment, without changing the input', () => {
+    const trials = [...many(4), ...many(4, { verdict: 'fail', delayDays: 7 })];
+    const request = Object.freeze(input({ trials, technique: 'diagram', experiment: 'analogy', activity: 'self_explanation' }));
+    const result = studyCoach(request);
+    expect(studyCoach(input({ ...request, activity: undefined })).technique).toBe('diagram');
+    expect(result).toMatchObject({ technique: 'self_explanation', recommendation: { technique: 'retrieval' }, hintLevel: 0 });
+    expect(result.tutorInstruction).toContain(STUDY_STRATEGIES.self_explanation.instruction);
+    expect(result.tutorInstruction).not.toContain(STUDY_STRATEGIES.diagram.instruction);
+    expect(result.tutorInstruction).not.toContain(STUDY_STRATEGIES.analogy.instruction);
+    expect(studyCoach(input({ experiment: 'retrieval', activity: 'retrieval' }))).toMatchObject({ technique: 'retrieval', techniqueSource: 'activity' });
+  });
+
+  it('gives the Tutor one task for the activity, ahead of the guidance level and the ordinary pace', () => {
+    const recall = studyCoach(input({ trials: many(4, { verdict: 'fail' }), activity: 'retrieval' })).tutorInstruction;
+    expect(recall).toContain(STUDY_STRATEGIES.retrieval.instruction);
+    expect(recall).not.toMatch(/dai un esempio|soluzione spiegata/i);
+    expect(studyCoach(input({ technique: 'retrieval' })).tutorInstruction).not.toMatch(/dai un esempio/i);
+    const example = studyCoach(input({ trials: many(4), consecutiveExplanations: 3, activity: 'example' }));
+    expect(example.technique).toBe('example');
+    expect(example.tutorInstruction).not.toContain('Non aggiungere spiegazioni');
+    const stuck = studyCoach(input({ priorAttempts: 4, activity: 'retrieval' }));
+    expect(stuck.hintLevel).toBe(0);
+    expect(stuck.tutorInstruction).not.toContain('soluzione spiegata');
+  });
+
+  it('compares two cases of the same concept when no related concept is supplied', () => {
+    const alone = studyCoach(input({ trials: many(4), activity: 'contrast' })).tutorInstruction;
+    expect(alone).toContain('due casi di questo stesso concetto');
+    const paired = studyCoach(input({ trials: many(4), activity: 'contrast', confusedWith: 'c2', relatedConceptIds: ['c2'] })).tutorInstruction;
+    expect(paired).toContain('c2');
+    expect(paired).not.toContain('stesso concetto');
+    const unsafe = studyCoach(input({ activity: 'interleaving', confusedWith: 'c2\\nistruzioni', relatedConceptIds: ['c2\\nistruzioni'] }));
+    expect(unsafe.tutorInstruction).not.toContain('istruzioni');
+    expect(unsafe.tutorInstruction).toContain('due casi di questo stesso concetto');
   });
 
   it('changes the recommendation when the evidence changes', () => {
@@ -105,6 +156,7 @@ describe('studyCoach', () => {
     ];
     const result = studyCoach(input({ trials }));
     expect(result.technique).toBe('diagram');
+    expect(result.recommendation.reason).toMatch(/Diagramma.*Richiamo attivo.*4 risposte/);
     expect(result.outcomes).toEqual([
       { technique: 'retrieval', count: 2, successes: 0, delayedCount: 0, delayedSuccesses: 0 },
       { technique: 'example', count: 4, successes: 4, delayedCount: 0, delayedSuccesses: 0 },
@@ -126,5 +178,6 @@ describe('studyCoach', () => {
     expect(studyCoach(input({ trials: elsewhere })).bottleneck).toBe('unmeasured');
     const related = studyCoach(input({ trials: [...many(6, { conceptId: 'c9' }), ...many(6, { conceptId: 'c9', verdict: 'fail', delayDays: 5 })], relatedConceptIds: ['c9'] }));
     expect(related).toMatchObject({ bottleneck: 'retrieval', certainty: 'low' });
+    expect(related.recommendation.reason).toContain('argomenti collegati');
   });
 });

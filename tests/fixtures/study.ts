@@ -4,6 +4,10 @@ import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment } from '../../packages/testing/src/index';
 import { startProvider, type ProviderAnswer } from '../e2e/support/fixtb-study';
 
+export const unassignedSuggestion = {
+  technique: expect.any(String), experimentId: null, hintLevel: 0, version: expect.any(Number), at: expect.any(String),
+};
+
 /** A local provider and a real installation. Answer queues and cookies belong to this caller only. */
 export async function studyEnvironment(reviewer?: (request: string) => ProviderAnswer) {
   const answers: ProviderAnswer[] = [];
@@ -60,5 +64,5 @@ export async function studyEnvironment(reviewer?: (request: string) => ProviderA
     }
     return { projectId, sessionId, begin, send };
   }
-  return { client, environment, requests, project, close };
+  return { client, environment, requests, project, close, enqueue: (...calls: ProviderAnswer[]) => answers.push(...calls) };
 }

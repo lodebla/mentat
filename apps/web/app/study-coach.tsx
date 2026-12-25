@@ -2,15 +2,17 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { StudyChange, StudyCoachView } from '@mentat/contract';
+import type { OpenTutorRequest, StudyActivity, StudyChange, StudyCoachView } from '@mentat/contract';
 import { MentatApiError, type MentatClient, newCommandId } from '@mentat/sdk';
 
-type Props = { projectId: string; client: MentatClient };
+type Props = { projectId: string; client: MentatClient; chat?: {
+  sessionId: string; activationVersion: number; conceptId?: string | null; turnId?: string | null; ready: boolean;
+} };
 type Active = NonNullable<StudyCoachView['active']>;
 type Preferences = StudyCoachView['preferences'];
 const difficulties = ['Non so ancora', 'Bassa', 'Media', 'Alta'];
 const reflection = [['', 'Non ancora'], ['clear', 'So spiegarlo'], ['uncertain', 'Ho un dubbio'], ['stuck', 'Mi sono bloccato']] as const;
-const certainty = { none: 'dati insufficienti', low: 'pochi indizi', medium: 'diversi indizi', high: 'indizi concordi' };
+const certainty = { low: 'pochi indizi', medium: 'diversi indizi', high: 'indizi concordi' };
 const label = (data: StudyCoachView, id: string) => data.strategies.find((one) => one.id === id)?.label;
 const percent = (value: number | null) => value === null ? '—' : `${Math.round(value)}%`;
 
@@ -53,18 +55,51 @@ function Signals({ data }: { data: StudyCoachView }) {
   </>;
 }
 
-function StudyForm({ data, save, busy }: { data: StudyCoachView; save(change: StudyChange): void; busy: boolean }) {
+function ActivityChoice({ data, active, start, disabled }: {
+  data: StudyCoachView; active: Active; start(technique: StudyActivity['technique']): void; disabled: boolean;
+}) {
+  const { recommendation } = active.guidance;
+  const [selected, setSelected] = useState<StudyActivity['technique']>();
+  const technique = selected ?? recommendation.technique;
+  const choice = data.strategies.find((one) => one.id === technique)!;
+  const saved = data.preferences.technique;
+  return <fieldset className="activity-choice" disabled={disabled}>
+    <legend>Solo per questa attività</legend>
+    <label>Tecnica da usare<select value={technique} onChange={(e) => setSelected(e.target.value as StudyActivity['technique'])}>
+      {data.strategies.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+    </select></label>
+    <div aria-live="polite">
+      <p>{choice.condition}</p>
+      {!active.checkIn.confusedWith && (technique === 'contrast' || technique === 'interleaving') &&
+        <p>Il Tutor userà due casi dello stesso argomento.</p>}
+      <small>Il Tutor userà questa tecnica nella prossima risposta, senza voto. Poi {saved
+        ? <>tornerà a <strong>{label(data, saved)}</strong></> : data.experiment.status === 'running'
+          ? 'riprenderà il confronto personale' : 'riprenderà a scegliere in base ai tuoi risultati'}.</small>
+    </div>
+    <button type="button" className="primary" onClick={() => start(technique)}>Avvia attività</button>
+  </fieldset>;
+}
+
+function StudyForm({ data, save, busy, start, changed }: {
+  data: StudyCoachView; save(change: StudyChange): void; busy: boolean;
+  start?: (technique: StudyActivity['technique']) => void; changed: boolean;
+}) {
   const active = data.active;
   const [prefs, setPrefs] = useState(data.preferences);
   const [checkIn, setCheckIn] = useState(active?.checkIn);
   const chosen = data.strategies.find((one) => one.id === prefs.technique);
   return <>
     {active && checkIn && <>
-      <section className="study-advice"><h3>{label(data, active.guidance.technique)}</h3><p>{active.guidance.learnerSuggestion}</p>
-        <details><summary>Perché questa proposta? · {certainty[active.guidance.certainty]}</summary>
-          <ul>{active.guidance.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
+      <section className="study-advice"><h3>Proposta del Tutor · {label(data, active.guidance.recommendation.technique)}</h3>
+        <p>{active.guidance.recommendation.reason}</p>
+        <details><summary>Come nasce il consiglio{active.guidance.certainty !== 'none' && ` · ${certainty[active.guidance.certainty]}`}</summary>
+          <ul>{active.guidance.reasons.map((reason) => reason !== active.guidance.recommendation.reason && <li key={reason}>{reason}</li>)}</ul>
+          <p>Preferenza del progetto · {data.preferences.technique ? label(data, data.preferences.technique) : 'Adatta ai miei risultati'}.</p>
+          <p><strong>{active.guidance.techniqueSource === 'experiment' ? 'Assegnazione del confronto' : 'Metodo in uso'} · {label(data, active.guidance.technique)}.</strong> {active.guidance.learnerSuggestion}</p>
         </details>
       </section>
+      {start && <ActivityChoice data={data} active={active} start={start} disabled={busy} />}
+      {changed && !busy && <p role="status">La chat è cambiata. Riapri il metodo di studio per scegliere una tecnica.</p>}
       <fieldset disabled={busy}><legend>Su questo argomento</legend>
         <label>Difficoltà prevista<select value={checkIn.predictedDifficulty ?? 0} onChange={(e) => setCheckIn({ ...checkIn, predictedDifficulty: Number(e.target.value) as 1 | 2 | 3 || null })}>
           {difficulties.map((name, value) => <option value={value} key={value}>{name}</option>)}</select></label>
@@ -86,17 +121,20 @@ function StudyForm({ data, save, busy }: { data: StudyCoachView; save(change: St
         <span>Proponi allenamenti mentre aspetto il Tutor<small>Facoltativi. Non cambiano voti, progressi o memoria.</small></span></label>
       <label className="study-toggle"><input type="checkbox" checked={prefs.experiment} onChange={(e) => setPrefs({ ...prefs, experiment: e.target.checked })} />
         <span>Confronta due strategie sui miei risultati<small>Con la strategia automatica il Tutor alterna richiamo e spiegazione personale. Confronta i risultati a 14 e 30 giorni. Puoi interrompere quando vuoi.</small></span></label>
-      <button type="button" className="primary small" disabled={JSON.stringify(prefs) === JSON.stringify(data.preferences)}
+      <button type="button" className={start ? 'secondary small' : 'primary small'} disabled={JSON.stringify(prefs) === JSON.stringify(data.preferences)}
         onClick={() => save({ type: 'preferences', preferences: prefs, expectedVersion: data.version })}>Salva preferenze</button>
     </fieldset>
     <Signals data={data} />
   </>;
 }
 
-function StudyDialog({ projectId, client, close }: Props & { close(): void }) {
+function StudyDialog({ projectId, client, chat, close }: Props & { close(): void }) {
+  const [origin] = useState(chat);
+  const settled = origin && !origin.ready && chat?.turnId === origin.turnId && chat?.ready;
+  const [unconfirmed, setUnconfirmed] = useState<OpenTutorRequest>();
   const ref = useRef<HTMLDialogElement>(null);
   const [data, setData] = useState<StudyCoachView>();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   const [problem, setProblem] = useState('');
   const [message, setMessage] = useState('');
   const [reload, setReload] = useState(0);
@@ -108,26 +146,54 @@ function StudyDialog({ projectId, client, close }: Props & { close(): void }) {
   useEffect(() => {
     let mounted = true;
     client.getStudyCoach(projectId).then((view) => {
-      if (mounted) { setProblem(''); setData(view); }
+      if (mounted) setData(view);
     }, () => { if (mounted) setProblem('Non riesco a leggere il metodo di studio.'); });
     return () => { mounted = false; };
-  }, [client, projectId, reload]);
+  }, [client, projectId, reload, settled]);
+  useEffect(() => {
+    if (problem) ref.current?.scrollTo({ top: 0 });
+  }, [problem]);
+  const active = data?.active;
+  const afterTurnId = origin?.turnId;
+  const current = origin && afterTurnId && chat?.turnId === afterTurnId && active && active.sessionId === origin.sessionId
+    && chat.sessionId === origin.sessionId && active.conceptId === origin.conceptId && chat.conceptId === origin.conceptId
+    && active.activationVersion === origin.activationVersion && chat.activationVersion === origin.activationVersion;
+  async function submitActivity(command: OpenTutorRequest) {
+    setBusy('Avvio dell’attività…'); setProblem(''); setMessage('');
+    try {
+      await client.startTutor(projectId, command);
+      close();
+    } catch (error) {
+      const conflict = error instanceof MentatApiError && error.status === 409;
+      setUnconfirmed(conflict ? undefined : command);
+      setProblem(conflict ? 'La chat è cambiata. L’attività non è partita.'
+        : 'Conferma non ricevuta. Puoi controllare la chat o riprovare la stessa richiesta.');
+    } finally { setBusy(''); }
+  }
+  const start = current && chat.ready ? (technique: StudyActivity['technique']) => submitActivity({
+    commandId: newCommandId(), sessionId: active.sessionId, expectedActivationVersion: active.activationVersion,
+    activity: { conceptId: active.conceptId, afterTurnId, technique },
+  }) : undefined;
   async function save(change: StudyChange) {
-    setBusy(true); setProblem(''); setMessage('');
+    setBusy('Salvataggio…'); setProblem(''); setMessage('');
     try {
       await client.setStudyCoach(projectId, { commandId: newCommandId(), change });
       setData(await client.getStudyCoach(projectId));
       setMessage(change.type === 'preferences' ? 'Preferenze salvate.' : 'Proposta aggiornata.');
     } catch (error) {
       setProblem(error instanceof MentatApiError && error.status === 409 ? 'Il progetto è cambiato in un’altra scheda. Ricarica prima di modificare.' : 'Non posso confermare il salvataggio. Ricarica per verificare.');
-    } finally { setBusy(false); }
+    } finally { setBusy(''); }
   }
-  return <dialog ref={ref} className="study-coach" aria-label="Metodo di studio" onCancel={close}>
+  return <dialog ref={ref} className="study-coach" aria-label="Metodo di studio" onCancel={close}
+    onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}>
     <header><h2>Metodo di studio</h2><button className="ghost small" type="button" onClick={close}>Chiudi</button>
-      <div role="status">{busy ? 'Salvataggio…' : !data && !problem ? 'Caricamento…' : message}</div>
+      <div role="status">{busy || (!data && !problem ? 'Caricamento…' : message)}</div>
     </header>
-    {problem && <p role="alert">{problem} <button type="button" onClick={() => { setData(undefined); setReload(reload + 1); setProblem(''); setMessage(''); }}>Ricarica</button></p>}
-    {data && <StudyForm data={data} key={`${data.active?.sessionId}:${data.active?.conceptId}:${data.active?.activationVersion}`} busy={busy || !!problem} save={save} />}
+    {problem && <p role="alert">{problem} {unconfirmed
+      ? <button type="button" onClick={() => void submitActivity(unconfirmed)}>Riprova l’avvio</button>
+      : <button type="button" onClick={() => { setData(undefined); setReload(reload + 1); setProblem(''); setMessage(''); }}>Ricarica</button>}</p>}
+    {data && <StudyForm data={data} key={`${data.active?.sessionId}:${data.active?.conceptId}:${data.active?.activationVersion}`} busy={!!busy || !!problem}
+      start={start} changed={!!afterTurnId && !current} save={save} />}
   </dialog>;
 }
 

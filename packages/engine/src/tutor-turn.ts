@@ -1,3 +1,5 @@
+import { STUDY_STRATEGIES, type Technique } from './study-coach';
+
 /**
  * Rules the code applies to a Tutor turn before any effect (Tutor spec, «Regole applicate
  * dal codice» and «Correzioni e guasti del turno»). The model proposes; these functions
@@ -13,7 +15,7 @@ export type PedagogicalAction = 'ask' | 'explain' | 'artifact' | 'exercise' | 'n
  * `explain_again`: the answer to «Spiegami di nuovo questo» of a pretest or test-out, explanatory only.
  * `preparation`: a message written while the project is being prepared (competenze, roadmap): no node, explanatory only.
  */
-export type TutorTurnMode = 'study' | 'clarification' | 'review' | 'explain_again' | 'preparation';
+export type TutorTurnMode = 'study' | 'clarification' | 'review' | 'explain_again' | 'preparation' | { readonly activity: Technique };
 
 export const INTERNAL_READ_LIMIT = 5;
 export const INTERNAL_READ_LIMIT_WITH_REPOSITORY = 15;
@@ -62,6 +64,7 @@ export type TutorRejectionReason =
   | 'unknown_tool'
   | 'invalid_arguments'
   | 'blocked_in_clarification'
+  | 'blocked_in_activity'
   | 'blocked_in_review'
   | 'blocked_in_explain_again'
   | 'blocked_in_preparation'
@@ -89,6 +92,13 @@ export type RephraseChoice = 'shorter' | 'example' | 'diagram' | 'detailed';
 export const REPHRASE_LABELS: Readonly<Record<RephraseChoice, string>> = { shorter: 'più breve', example: 'con un esempio', diagram: 'con un diagramma', detailed: 'più dettagliata' };
 
 function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kind: 'pedagogical' }>): { reason: TutorRejectionReason; feedback: string } | undefined {
+  if (typeof state.mode === 'object') {
+    const { demonstration } = STUDY_STRATEGIES[state.mode.activity];
+    const allowed = demonstration ? call.action === 'explain' || call.action === 'artifact' : call.action === 'ask';
+    return allowed ? undefined : { reason: 'blocked_in_activity', feedback: demonstration
+      ? 'Mostra la tecnica scelta sul nodo attivo con `explain` o `artifact`, senza prova valutata.'
+      : 'Usa `ask` sul nodo attivo. Aspetta il tentativo prima di spiegare, senza prova valutata.' };
+  }
   if (state.mode === 'clarification') {
     // The only admitted action of a clarification round.
     return call.action === 'explain'

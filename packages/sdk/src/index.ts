@@ -119,7 +119,8 @@ import {
   SendPreparationMessageRequestSchema,
   SendTutorMessageRequestSchema,
   RephraseTutorEntryRequestSchema,
-  StartTutorRequestSchema,
+  OpenTutorRequestSchema,
+  RetryTutorRequestSchema,
   StopTutorRequestSchema,
   StopTutorReceiptSchema,
   RecordArtifactInteractionRequestSchema,
@@ -208,7 +209,8 @@ import {
   type EndSessionRequest,
   type SendPreparationMessageRequest,
   type SendTutorMessageRequest,
-  type StartTutorRequest,
+  type OpenTutorRequest,
+  type RetryTutorRequest,
   type RephraseTutorEntryRequest,
   type LoginRequest,
   type ProjectEvent,
@@ -1055,16 +1057,16 @@ export class MentatClient {
       ArtifactVersionSchema,
     );
   }
-  async startTutor(projectId: string, input: StartTutorRequest): Promise<AcceptedReceipt> {
-    if (!Value.Check(StartTutorRequestSchema, input)) throw new TypeError('Invalid tutor start command.');
+  async startTutor(projectId: string, input: OpenTutorRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(OpenTutorRequestSchema, input)) throw new TypeError('Invalid tutor start command.');
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/commands/start_tutor`,
       { method: 'POST', body: JSON.stringify(input) },
       AcceptedReceiptSchema,
     );
   }
-  async retryTutor(projectId: string, input: StartTutorRequest): Promise<AcceptedReceipt> {
-    if (!Value.Check(StartTutorRequestSchema, input)) throw new TypeError('Invalid tutor retry command.');
+  async retryTutor(projectId: string, input: RetryTutorRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(RetryTutorRequestSchema, input)) throw new TypeError('Invalid tutor retry command.');
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/commands/retry_tutor`,
       { method: 'POST', body: JSON.stringify(input) },

@@ -88,7 +88,7 @@ export async function runTutorAgent(input: {
    * review and may neither administer an exercise nor close it with `next`. `preparation`: the project has no approved roadmap yet; the
    * turn may only explain, with `conceptId` {@link PREPARATION_CONCEPT_ID}, and reads nothing. Defaults to ordinary study.
    */
-  readonly mode?: 'study' | 'explain_again' | 'review' | 'preparation';
+  readonly mode?: Exclude<TutorTurnState['mode'], 'clarification'>;
   /** The turn answers a «Riformula» choice: it may only explain, and the explanation is not an ordinary one. */
   readonly rephrase?: boolean;
   readonly readNode: (conceptId: string) => Promise<unknown>;

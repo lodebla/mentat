@@ -10,6 +10,8 @@ const Technique = Type.Union([
   Type.Literal('retrieval'), Type.Literal('spacing'), Type.Literal('self_explanation'), Type.Literal('contrast'), Type.Literal('prediction'),
   Type.Literal('example'), Type.Literal('analogy'), Type.Literal('diagram'), Type.Literal('application'), Type.Literal('interleaving'),
 ]);
+export const StudyActivitySchema = Type.Object({ afterTurnId: uuid, conceptId: text, technique: Technique }, strict);
+export type StudyActivity = Static<typeof StudyActivitySchema>;
 export const HINT_REQUEST_MESSAGE = 'Dammi un aiuto per questa domanda, un passo alla volta.';
 const Preferences = Type.Object({
   minutes: Type.Union([Type.Literal(5), Type.Literal(15), Type.Literal(30)]),
@@ -33,6 +35,8 @@ const Active = Type.Object({
       Type.Literal('return'), Type.Literal('calibration'), Type.Literal('unmeasured')]),
     certainty: Type.Union([Type.Literal('none'), Type.Literal('low'), Type.Literal('medium'), Type.Literal('high')]),
     reasons: Type.Array(text), technique: Technique, learnerSuggestion: text,
+    techniqueSource: Type.Union([Type.Literal('activity'), Type.Literal('preference'), Type.Literal('experiment'), Type.Literal('recommendation')]),
+    recommendation: Type.Object({ technique: Technique, reason: text }, strict),
     support: Type.Union([Type.Literal('worked'), Type.Literal('partial'), Type.Literal('guided'), Type.Literal('independent')]),
     hintLevel: Type.Integer({ minimum: 0, maximum: 5 }), intakeRemaining: count,
     calibration: Type.Object({ count, expected: rate, observed: rate, signedGap: Type.Union([Type.Number(), Type.Null()]) }, strict),

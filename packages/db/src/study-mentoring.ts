@@ -116,7 +116,7 @@ async function interaction(db: Queryable, scope: Scope, hint: boolean) {
   return { consecutiveExplanations, interruptions, priorAttempts, hintLevel, requestedHelp: hint ? hintLevel + 1 : 0 };
 }
 
-async function advise(db: Queryable, projectId: string, ctx: Context, now: Date, forTurn: boolean, hint: boolean) {
+async function advise(db: Queryable, projectId: string, ctx: Context, now: Date, forTurn: boolean, hint: boolean, activity?: StudyTechnique) {
   const trials = ctx.roadmap ? await studyTrials(db, projectId, ctx.roadmap, now) : [];
   const experiment = studyExperiment(trials, ctx.experimentId, !!ctx.preferences.technique, forTurn);
   const { scope } = ctx;
@@ -125,14 +125,13 @@ async function advise(db: Queryable, projectId: string, ctx: Context, now: Date,
   const neighbors = related(ctx, scope.conceptId);
   if (checkIn.confusedWith && !neighbors.some((node) => node.id === checkIn.confusedWith)) checkIn.confusedWith = null;
   const state = await interaction(db, scope, hint);
-  const allocation = ctx.experimentId && !hint && experiment.status === 'running' ? assignTechnique(ctx.experimentId, scope.conceptId) : null;
-  const choice = studyCoach({ conceptId: scope.conceptId, trials, ...checkIn, ...state, hintLevel: forTurn && !hint ? 0 : state.hintLevel,
+  const allocation = ctx.experimentId && !hint && !activity && experiment.status === 'running' ? assignTechnique(ctx.experimentId, scope.conceptId) : null;
+  const choice = studyCoach({ conceptId: scope.conceptId, trials, ...checkIn, ...state, activity, hintLevel: forTurn && !hint ? 0 : state.hintLevel,
     minutes: ctx.preferences.minutes, relatedConceptIds: neighbors.map((node) => node.id), technique: ctx.preferences.technique, experiment: allocation });
   const { tutorInstruction, ...guidance } = choice;
   const active: Active = { sessionId: scope.sessionId, conceptId: scope.conceptId, activationVersion: ctx.activationVersion,
     version, checkIn, related: neighbors, guidance };
-  const assigned = allocation && choice.technique === allocation && choice.bottleneck !== 'struggle' && (choice.certainty === 'none' || choice.certainty === 'low');
-  const suggestion: StudySuggestion = { technique: choice.technique, hintLevel: hint ? choice.hintLevel : 0, experimentId: assigned ? ctx.experimentId : null,
+  const suggestion: StudySuggestion = { technique: choice.technique, hintLevel: hint ? choice.hintLevel : 0, experimentId: choice.techniqueSource === 'experiment' ? ctx.experimentId : null,
     version: ctx.version, at: now.toISOString() };
   return { experiment, active, delivery: { instruction: tutorInstruction, suggestion } };
 }
@@ -145,16 +144,16 @@ export async function readStudyCoach(db: Queryable, input: { accountId: string; 
   return { preferences: ctx.preferences, version: ctx.version, strategies, experiment, active, memory, links };
 }
 
-export async function teachingGuidance(db: Queryable, input: Scope & { now: Date; hint: boolean }) {
+export async function teachingGuidance(db: Queryable, input: Scope & { now: Date; hint: boolean; activity?: StudyTechnique }) {
   const ctx = await context(db, input.projectId);
   if (!ctx?.scope || ctx.scope.sessionId !== input.sessionId || ctx.scope.conceptId !== input.conceptId) return null;
-  return (await advise(db, input.projectId, ctx, input.now, true, input.hint)).delivery;
+  return (await advise(db, input.projectId, ctx, input.now, true, input.hint, input.activity)).delivery;
 }
 
 /** Same transaction as delivery. Do not retain an assignment whose consent changed while the model was running. */
 export async function saveStudyGuidance(db: PoolClient, input: Scope & { entryId: string; suggestion: StudySuggestion }) {
   const { suggestion: s } = input;
   await db.query(`INSERT INTO study_guidance(entry_id,project_id,session_id,concept_id,technique,hint_level,experiment_id,suggested_at)
-    SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE COALESCE((SELECT version FROM study_preferences WHERE project_id=$2),0)=$9`,
+    SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE $7::uuid IS NULL OR COALESCE((SELECT version FROM study_preferences WHERE project_id=$2),0)=$9`,
   [input.entryId,input.projectId,input.sessionId,input.conceptId,s.technique,s.hintLevel,s.experimentId,s.at,s.version]);
 }

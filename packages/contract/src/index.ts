@@ -8,7 +8,7 @@ import { StudyActivityRecordedDataSchema } from './study-activity';
 import { NotebookChangeSchema, NotebookPassageSchema } from './notebook';
 import { ProjectWebSearchSchema, WebResourceSchema, WebSearchIssueSchema } from './web-search';
 import { CodeExerciseSchema } from './coding';
-import { StudyChangeSchema } from './study-coach';
+import { StudyActivitySchema, StudyChangeSchema } from './study-coach';
 
 export * from './notebook';
 export * from './web-search';
@@ -1616,6 +1616,16 @@ export const StartTutorRequestSchema = Type.Object({
   expectedActivationVersion: Type.Integer({ minimum: 0 }),
 }, { additionalProperties: false });
 export type StartTutorRequest = Static<typeof StartTutorRequestSchema>;
+export const OpenTutorRequestSchema = Type.Object({
+  ...StartTutorRequestSchema.properties,
+  activity: Type.Optional(StudyActivitySchema),
+}, { additionalProperties: false });
+export type OpenTutorRequest = Static<typeof OpenTutorRequestSchema>;
+export const RetryTutorRequestSchema = Type.Object({
+  ...StartTutorRequestSchema.properties,
+  failedTurnId: Type.Optional(UuidSchema),
+}, { additionalProperties: false });
+export type RetryTutorRequest = Static<typeof RetryTutorRequestSchema>;
 export const StopTutorRequestSchema = Type.Object({
   ...StartTutorRequestSchema.properties,
   turnId: UuidSchema,
@@ -1831,6 +1841,7 @@ export const ConversationEntrySchema = Type.Object({
   /** A Tutor question nobody answered, which the conversation went past: «Rispondi» answers it. Shown plainly, never counted or repeated. */
   open: Type.Optional(Type.Literal(true)),
   hasQuestion: Type.Optional(Type.Literal(true)),
+  activityLabel: Type.Optional(Type.String({ minLength: 1 })),
   /** The entry a «Riformula» choice (learner) or its new explanation (Tutor) refers to; the original itself is never changed. */
   rephraseOf: Type.Optional(UuidSchema),
   /** The learner choice this explanation answers, even when other choices on the same entry were queued. */
