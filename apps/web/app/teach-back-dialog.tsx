@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useLayoutEffect, useReducer, useRef } from 'react';
+import { useId, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { TeachBackStrategy } from '@mentat/contract';
 import { MentatApiError, type MentatClient, newCommandId } from '@mentat/sdk';
@@ -21,6 +21,7 @@ function Dialog({ state, anchor, title, edit, close, send, discard }: {
   const ref = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const id = useId();
+  const [openedTitle] = useState(title);
   useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
@@ -40,7 +41,7 @@ function Dialog({ state, anchor, title, edit, close, send, discard }: {
     <header><h2>Teach Back</h2><button className="ghost small" type="button" onClick={close}>Riprendi lo studio</button></header>
     <p>Spiega un’idea al Tutor con parole tue. Non ricevi un voto. Se hai una domanda aperta, resta in sospeso.</p>
     <label htmlFor={`${id}-topic`}>Concetto</label>
-    <input id={`${id}-topic`} type="text" placeholder={title} value={draft.topic ?? ''} readOnly={locked} onChange={(e) => edit({ topic: e.target.value })} />
+    <input id={`${id}-topic`} type="text" placeholder={openedTitle} value={draft.topic ?? ''} readOnly={locked} onChange={(e) => edit({ topic: e.target.value })} />
     <label htmlFor={`${id}-text`}>La tua spiegazione</label>
     <textarea id={`${id}-text`} ref={input} rows={4} readOnly={locked} value={draft.text} onChange={(e) => edit({ text: e.target.value })}
       placeholder="Descrivi un passaggio, una scelta o una regola." />
@@ -70,8 +71,7 @@ export function useTeachBack({ client, projectId, section, anchor, ready, title,
     try { return recoverTeachBack(sessionStorage.getItem(key), initial); } catch { return recoverTeachBack(null, initial); }
   });
   const target = ready || state.phase === 'uncertain' ? anchor : null;
-  const origin = state.phase === 'editing' ? state.anchor : state.phase !== 'closed' ? state.request : null;
-  if (origin && origin.expectedActivationVersion !== section.expectedActivationVersion) dispatch({ type: 'reset' });
+  if ('request' in state && state.request.expectedActivationVersion !== section.expectedActivationVersion) dispatch({ type: 'reset' });
   const open = (seed?: Partial<Explanation>) => { if (ready && anchor) dispatch({ type: 'open', anchor, seed }); };
   const close = () => dispatch({ type: 'close' });
   function persist(request: Submission, operation: 'save' | 'forget') {

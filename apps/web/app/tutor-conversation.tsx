@@ -596,8 +596,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   for (const entry of everyEntry) {
     if (entry.author === 'learner' && entry.teachBack) explanations.set(entry.entryId, entry);
   }
-  const original = latest?.teachBack && 'role' in latest.teachBack ? explanations.get(latest.teachBack.entryId) : undefined;
-  const returnPoint = latest?.teachBack && 'role' in latest.teachBack && latest.seq > sectionStart && teachBack.available
+  const original = teachBack.available && latest?.teachBack && 'role' in latest.teachBack ? explanations.get(latest.teachBack.entryId) : undefined;
+  const returnPoint = latest?.teachBack && latest.seq > sectionStart && study && !exerciseInFlight && !responding
     ? studyPoint(everyEntry, sectionStart, replyTo?.entryId ?? draftQuestion ?? undefined) : null;
   function answerOptions(entry: Conversation['entries'][number]) {
     return entry.options && <div className="tutor-options" aria-label="Opzioni di risposta">{entry.options.map((option, index) => <button key={option} type="button" data-testid={`tutor-option-${entry.entryId}-${index}`} onClick={() => void send(option, entry.entryId)}><span><InlineMarkdown text={option} /></span></button>)}</div>;
@@ -624,7 +624,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       </PrepareCodeQuestion.Provider>}
       <WebSuggestions entry={entry} />
       <NotebookCitations entryId={entry.entryId} />
-      {entry === latest && returnPoint && <div className="teach-actions">
+      {entry === latest && returnPoint && (original || returnPoint.question) && <div className="teach-actions">
         {original?.teachBack && !('role' in original.teachBack) && <button className="small" type="button" onClick={() => teachBack.open({ ...original.teachBack, text: original.text })}>Rivedi la spiegazione</button>}
         {returnPoint.question && <button className="small ghost" type="button" disabled={loadingOlder} onClick={() => void showLocation({ kind: 'question', seq: returnPoint.seq })}>Riprendi la domanda</button>}
       </div>}

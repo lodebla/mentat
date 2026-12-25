@@ -76,16 +76,16 @@ export async function readRephraseCounts(client: Queryable, accountId: string, n
 export const CONVERSATION_PAGE_ENTRIES = 50;
 
 /**
- * An open question, for `a` (the entry) in `s` (its session): an unanswered Tutor question the conversation went past, because
- * a later Tutor entry superseded it, the session was resumed after it, the chat moved to another node after it (ONECHAT), or the session
- * is no longer the active one. The question the learner is simply expected to answer next is not open: it is the current turn.
+ * A question stays current until a later Tutor message, a Teach Back submission, a resumption, a node change or
+ * deactivation of the session. A confirmed answer closes it even if the conversation moves on again.
  */
 const OPEN_QUESTION = `a.author = 'tutor' AND (a.action = 'ask' OR a.question IS NOT NULL) AND NOT a.interrupted
   AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id = a.id AND r.reply_confirmed)
   AND (s.status <> 'active'
     OR EXISTS (SELECT 1 FROM tutor_resumptions u WHERE u.session_id = a.session_id AND u.seq > a.seq)
     OR EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id = a.session_id AND c.seq > a.seq)
-    OR EXISTS (SELECT 1 FROM tutor_entries t WHERE t.session_id = a.session_id AND t.author = 'tutor' AND NOT t.interrupted AND t.seq > a.seq)
+    OR EXISTS (SELECT 1 FROM tutor_entries t WHERE t.session_id = a.session_id AND t.seq > a.seq AND NOT t.interrupted
+      AND (t.author = 'tutor' OR t.teach_back IS NOT NULL))
     OR EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=a.project_id AND e.session_id=a.session_id
       AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq > a.seq))`;
 
