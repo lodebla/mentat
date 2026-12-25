@@ -423,6 +423,64 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     expect(await queued()).toMatchObject({ delivery: 'delivered', nodeId: 'basi' });
   }, 900_000);
 
+  it('leaves a «Riformula» choice to the section it was written in: no rephrasing of a later section, back on the same node too', async () => {
+    const id = await approvedProject('Riformula tra sezioni');
+    const sessionId = (await choose(id, 'basi')).sessionId;
+    await openSection(id, sessionId);
+    await say(id, sessionId, 'Spiegami WHERE.', [explain('basi', 'WHERE filtra le righe.')]);
+    const original = (await client.getProject(id)).conversation!.entries.at(-1)!;
+    expect(original).toMatchObject({ author: 'tutor', text: 'WHERE filtra le righe.' });
+    const rephrase = async (choice: 'shorter' | 'example' | 'detailed') => client.rephraseTutorEntry(id, {
+      commandId: newCommandId(), sessionId, expectedActivationVersion: (await client.getProject(id)).focus.activationVersion, entryId: original.entryId, choice });
+    const lastTutorEntry = async () => (await client.getProject(id)).conversation!.entries.findLast((entry) => entry.author === 'tutor')!;
+    const callFor = async (message: string, from: number) => {
+      await expect.poll(() => tutorCalls.slice(from).some((call) => call.message === message), { timeout: 120_000 }).toBe(true);
+      return tutorCalls.slice(from).find((call) => call.message === message)!;
+    };
+
+    const cut = Promise.withResolvers<void>();
+    tutorScript.push({ ...explain('basi', 'Riformulata lenta.'), when: '↻ più breve', hold: cut.promise });
+    let before = tutorCalls.length;
+    await rephrase('shorter');
+    expect((await callFor('↻ più breve', before)).context).toMatchObject({ richiesta_riformulazione: { scelta: 'più breve', messaggioOriginale: 'WHERE filtra le righe.' } });
+    await choose(id, 'subquery');
+    await choose(id, 'basi');
+    cut.resolve();
+    await tutorTurnDone(client, id);
+    expect(await openSection(id, sessionId)).not.toHaveProperty('richiesta_riformulazione');
+    let snapshot = (await client.getProject(id)).conversation!;
+    expect(snapshot.sections!.map(({ nodeId }) => nodeId)).toEqual(['basi', 'subquery', 'basi']);
+    expect(JSON.stringify(snapshot)).not.toContain('Riformulata lenta.');
+    expect(await lastTutorEntry()).not.toHaveProperty('rephraseOf');
+
+    const held = Promise.withResolvers<void>();
+    tutorScript.push({ ...explain('basi', 'Risposta lenta.'), when: 'Prima domanda', hold: held.promise });
+    before = tutorCalls.length;
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: (await client.getProject(id)).focus.activationVersion, text: 'Prima domanda' });
+    await callFor('Prima domanda', before);
+    await rephrase('example');
+    const choice = async () => (await client.getProject(id)).conversation!.entries.find((entry) => entry.text === '↻ con un esempio')!;
+    expect(await choice()).toMatchObject({ author: 'learner', delivery: 'queued', nodeId: 'basi', choice: 'example', rephraseOf: original.entryId });
+    await choose(id, 'subquery');
+    held.resolve();
+    await tutorTurnDone(client, id);
+    const taking = await openSection(id, sessionId);
+    expect(taking).not.toHaveProperty('richiesta_riformulazione');
+    expect(entriesOf(taking).find((entry) => entry.text === '↻ con un esempio')).toMatchObject({ author: 'learner', nodeId: 'basi' });
+    snapshot = (await client.getProject(id)).conversation!;
+    const taken = await choice();
+    expect(taken).toMatchObject({ delivery: 'delivered', nodeId: 'basi', choice: 'example', rephraseOf: original.entryId });
+    expect(taken.seq).toBeLessThan(snapshot.sections!.at(-1)!.seq);
+    expect(await lastTutorEntry()).not.toHaveProperty('rephraseOf');
+
+    before = tutorCalls.length;
+    await rephrase('detailed');
+    const redo = await callFor('↻ più dettagliata', before);
+    await tutorTurnDone(client, id);
+    expect(redo.context).toMatchObject({ richiesta_riformulazione: { scelta: 'più dettagliata', messaggioOriginale: 'WHERE filtra le righe.' } });
+    expect(await lastTutorEntry()).toMatchObject({ rephraseOf: original.entryId });
+  }, 900_000);
+
   it('tells a study chat how the review ended since the Tutor last wrote, and the history tools reach its results', async () => {
     const id = await approvedProject('Ripasso e chat');
     const sessionId = (await choose(id, 'basi')).sessionId;

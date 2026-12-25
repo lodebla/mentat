@@ -21,7 +21,7 @@ export interface ExplainAgainIntent { readonly targetId: string; readonly target
 
 export type RephraseRequest = Readonly<Pick<RephraseTutorEntryRequest, 'entryId' | 'choice' | 'topic'>>;
 
-interface LearnerMessageIntents { explain_again: ExplainAgainIntent | null; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; original: string | null }
+interface LearnerMessageIntents { explain_again: ExplainAgainIntent | null; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; original: string | null; rephrase_withdrawn: boolean }
 
 /**
  * The latest message the Tutor has taken in hand, when no Tutor answer has followed it yet. A message queued behind an active turn is
@@ -32,12 +32,17 @@ async function readUnansweredLearnerMessage(client: Queryable, sessionId: string
   const latest = await client.query<LearnerMessageIntents & { answered: boolean }>(
     `SELECT message.explain_again, message.rephrase_of, message.rephrase_choice, message.original, EXISTS (
        SELECT 1 FROM tutor_entries t JOIN tutor_turns answering ON answering.id=t.turn_id JOIN tutor_turns taking ON taking.id=message.turn_id
-       WHERE t.session_id=$1 AND t.author='tutor' AND NOT t.interrupted AND answering.ordinal >= taking.ordinal) AS answered
-     FROM (SELECT e.explain_again, e.rephrase_of, e.rephrase_choice, e.turn_id, o.text AS original FROM tutor_entries e LEFT JOIN tutor_entries o ON o.id=e.rephrase_of
+       WHERE t.session_id=$1 AND t.author='tutor' AND NOT t.interrupted AND answering.ordinal >= taking.ordinal) AS answered,
+     CASE WHEN message.rephrase_of IS NOT NULL THEN
+       EXISTS (SELECT 1 FROM tutor_turns stopped JOIN tutor_turns taking ON taking.id=message.turn_id
+         WHERE stopped.session_id=$1 AND stopped.stopped_by_learner AND stopped.ordinal >= taking.ordinal)
+       OR EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=$1 AND c.seq > message.seq)
+     ELSE false END AS rephrase_withdrawn
+     FROM (SELECT e.seq, e.explain_again, e.rephrase_of, e.rephrase_choice, e.turn_id, o.text AS original FROM tutor_entries e LEFT JOIN tutor_entries o ON o.id=e.rephrase_of
        WHERE e.session_id=$1 AND e.author='learner' AND e.delivery_status='delivered' ORDER BY e.seq DESC LIMIT 1) message`, [sessionId]);
   const row = latest.rows[0];
   if (!row || row.answered) return null;
-  return { explain_again: row.explain_again, rephrase_of: row.rephrase_of, rephrase_choice: row.rephrase_choice, original: row.original };
+  return row;
 }
 
 /** The turn answering the latest learner message is explanation-only when that message chose «Spiegami di nuovo questo». */
@@ -45,10 +50,13 @@ export async function readExplainAgainIntent(client: Queryable, sessionId: strin
   return (await readUnansweredLearnerMessage(client, sessionId))?.explain_again ?? null;
 }
 
-/** The turn answering the latest learner message is a rephrasing when that message is a «Riformula» choice; a retry is still one. */
+/**
+ * The turn answering the latest learner message is a rephrasing when that message is a «Riformula» choice; a retry is still one. A
+ * withdrawn choice (stopped by the learner, or written in an earlier section) is not, and no older choice takes its place.
+ */
 export async function readRephraseIntent(client: Queryable, sessionId: string): Promise<(RephraseRequest & { originalText: string }) | null> {
   const message = await readUnansweredLearnerMessage(client, sessionId);
-  return message?.rephrase_of && message.rephrase_choice ? { entryId: message.rephrase_of, choice: message.rephrase_choice, originalText: message.original ?? '' } : null;
+  return message?.rephrase_of && message.rephrase_choice && !message.rephrase_withdrawn ? { entryId: message.rephrase_of, choice: message.rephrase_choice, originalText: message.original ?? '' } : null;
 }
 
 /**
@@ -96,9 +104,15 @@ export async function readConversation(client: Queryable, projectId: string, req
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
   const pageSize = window === 'all' ? null : window.limit ?? CONVERSATION_PAGE_ENTRIES;
   const before = window === 'all' ? null : window.before ?? null;
-  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; node_id: string | null }>(
-    `SELECT * FROM (
-       SELECT id, session_id, seq, author, text, action, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id
+  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; has_question: boolean; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; rephrase_request_seq: number | null; node_id: string | null }>(
+    `SELECT latest.*, CASE WHEN $3::int IS NOT NULL AND latest.author='tutor' AND latest.rephrase_of IS NOT NULL THEN (
+       SELECT request.seq FROM tutor_entries request
+       JOIN tutor_turns taking ON taking.id=request.turn_id JOIN tutor_turns answering ON answering.id=latest.turn_id
+       WHERE request.session_id=$1 AND request.author='learner' AND request.delivery_status='delivered'
+         AND request.rephrase_of=latest.rephrase_of AND request.seq < latest.seq AND taking.ordinal <= answering.ordinal
+       ORDER BY request.seq DESC LIMIT 1
+     ) END AS rephrase_request_seq FROM (
+       SELECT id, session_id, turn_id, seq, author, text, action, ($3::int IS NOT NULL AND question IS NOT NULL) AS has_question, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id
        FROM tutor_entries WHERE session_id = $1 AND ($2::int IS NULL OR seq < $2) ORDER BY seq DESC LIMIT $3
      ) latest ORDER BY seq`, [sessionId, before, pageSize === null ? null : pageSize + 1],
   ) : { rows: [] };
@@ -261,6 +275,8 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
       ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.author === 'learner' && entry.delivery_status === 'queued' && behindExercise ? { deliveryNote: 'arriverà dopo l’esercizio' } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),
       ...(entry.rephrase_of ? { rephraseOf: entry.rephrase_of } : {}), ...(entry.rephrase_choice ? { choice: entry.rephrase_choice } : {}),
+      ...(entry.rephrase_request_seq !== null ? { rephraseRequestSeq: Number(entry.rephrase_request_seq) } : {}),
+      ...(entry.has_question && entry.action !== 'ask' ? { hasQuestion: true } : {}),
       ...(entry.action ? { action: entry.action } : {}), ...(openQuestions.has(entry.id) ? { open: true } : {}), ...(entry.options ? { options: entry.options } : {}),
       ...(attachmentIds.has(entry.id) ? { attachmentIds: attachmentIds.get(entry.id) } : {}),
       ...(entry.citations.length ? { citations: entry.citations } : {}),

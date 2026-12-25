@@ -1785,8 +1785,11 @@ export const ConversationEntrySchema = Type.Object({
   replyToEntryId: Type.Optional(UuidSchema),
   /** A Tutor question nobody answered, which the conversation went past: «Rispondi» answers it. Shown plainly, never counted or repeated. */
   open: Type.Optional(Type.Literal(true)),
+  hasQuestion: Type.Optional(Type.Literal(true)),
   /** The entry a «Riformula» choice (learner) or its new explanation (Tutor) refers to; the original itself is never changed. */
   rephraseOf: Type.Optional(UuidSchema),
+  /** The learner choice this explanation answers, even when other choices on the same entry were queued. */
+  rephraseRequestSeq: Type.Optional(Type.Integer({ minimum: 1 })),
   /** On the learner entry of a «Riformula» choice. */
   choice: Type.Optional(RephraseChoiceSchema),
   options: Type.Optional(Type.Array(Type.String())),

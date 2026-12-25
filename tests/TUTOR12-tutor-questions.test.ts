@@ -261,9 +261,11 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     await openSection(id, sessionId);
     const earlier = async () => (await client.getProject(id)).conversation!.entries.find((entry) => entry.text === text)!;
     const entry = await earlier();
-    expect(entry.open).toBe(true);
+    expect(entry).toMatchObject({ open: true, hasQuestion: true });
     const [reply] = await say(id, sessionId, 'WHERE prezzo > 0', [explain('subquery', 'Esatto.', { previousAnswer: 'correct' })], { replyToEntryId: entry.entryId });
     expect(reply!.context.domandaAperta).toEqual({ seq: entry.seq, domanda: question, nodeId: 'basi', rispostaOra: true });
+    expect(reply!.context.conversation).toMatchObject({ entries: expect.arrayContaining([expect.objectContaining({ seq: entry.seq, text })]) });
+    expect(reply!.body).not.toContain('hasQuestion');
     expect((await earlier()).open).toBeFalsy();
   }, 180_000);
 
