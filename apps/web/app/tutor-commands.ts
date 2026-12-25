@@ -1,16 +1,18 @@
 import { Value } from '@sinclair/typebox/value';
 import { RephraseTutorEntryRequestSchema, type Conversation, type RephraseChoice } from '@mentat/contract';
 
-export interface TutorCommand { readonly token: string; readonly choice: RephraseChoice; readonly label: string }
+export interface RephraseCommand { readonly token: string; readonly choice: RephraseChoice; readonly label: string }
+export type TutorCommand = RephraseCommand | { readonly token: 'teachback'; readonly choice: 'teachback'; readonly label: string };
 
 const BY_CHOICE = {
   shorter: { token: 'shorter', label: 'più breve' },
   example: { token: 'example', label: 'con un esempio' },
   diagram: { token: 'diagram', label: 'con un diagramma' },
   detailed: { token: 'detail', label: 'più dettagliata' },
-} as const satisfies Record<RephraseChoice, Omit<TutorCommand, 'choice'>>;
+} as const satisfies Record<RephraseChoice, Omit<RephraseCommand, 'choice'>>;
 
-export const TUTOR_COMMANDS: readonly TutorCommand[] = (Object.keys(BY_CHOICE) as RephraseChoice[]).map((choice) => ({ choice, ...BY_CHOICE[choice] }));
+export const REPHRASE_COMMANDS: readonly RephraseCommand[] = (Object.keys(BY_CHOICE) as RephraseChoice[]).map((choice) => ({ choice, ...BY_CHOICE[choice] }));
+const TUTOR_COMMANDS: readonly TutorCommand[] = [...REPHRASE_COMMANDS, { token: 'teachback', choice: 'teachback', label: 'spiega tu' }];
 
 const TOPIC = RephraseTutorEntryRequestSchema.properties.topic;
 export const TOPIC_MAX_LENGTH = TOPIC.maxLength!;
@@ -58,7 +60,7 @@ export function literalTopic(topic: string): string {
 }
 
 type Entry = Pick<Conversation['entries'][number], 'entryId' | 'seq' | 'author' | 'interrupted' | 'text'>;
-export type CommandTarget = { readonly kind: 'ready'; readonly entry: Entry } | { readonly kind: 'unavailable'; readonly reason: string };
+export type CommandTarget = { readonly kind: 'ready'; readonly entry: Entry } | { readonly kind: 'teachback' } | { readonly kind: 'unavailable'; readonly reason: string };
 
 export function commandTarget({ entries, sectionStart, study, responding, exerciseInFlight }: { entries: readonly Entry[]; sectionStart: number; study: boolean; responding: boolean; exerciseInFlight: boolean }): CommandTarget {
   if (!study) return { kind: 'unavailable', reason: 'Riformula si usa solo nello studio di un nodo.' };

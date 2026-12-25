@@ -40,3 +40,20 @@
   .tutor-composer-meta:has(.study-open) { gap: .2rem; flex-wrap: wrap; }
   .tutor-composer-meta .study-open { padding-inline: .3rem; }
 }
+.teach-back > label { margin-block: .9rem .3rem; color: var(--fg-strong); font-weight: 600; }
+.teach-back > :is(input, textarea) { width: 100%; box-sizing: border-box; padding: .65rem; border: 1px solid var(--border-strong); border-radius: var(--r-inner); font: inherit; font-size: 1rem; color: var(--fg-strong); background: var(--input); scroll-margin-block: 6rem 1rem; }
+.teach-back textarea { resize: vertical; display: block; min-height: 5rem; }
+.teach-back fieldset { gap: .3rem; grid-template-columns: minmax(0, 1fr); margin-block: 1rem .7rem; }
+.teach-back fieldset p { color: var(--muted); margin: .25rem 0; }
+.teach-roles { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem; }
+.teach-roles label { min-height: 44px; justify-content: flex-start; flex-wrap: nowrap; padding: .3rem .6rem; border: 1px solid var(--border); border-radius: var(--r-inner); cursor: pointer; }
+.teach-roles label:has(:checked) { border-color: var(--accent-line); color: var(--accent-text); background: var(--surface-2); }
+.teach-roles label:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
+.teach-roles input { margin: 0; flex: none; accent-color: var(--accent); }
+.teach-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.teach-back .teach-actions { justify-content: end; }
+.teach-actions button, .teach-back header button { min-height: 44px; }
+@media (max-width: 380px) {
+  .teach-back header { grid-template-columns: 1fr; gap: .2rem; }
+  .teach-back header button { justify-self: start; padding-inline: 0; }
+}

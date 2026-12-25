@@ -330,8 +330,6 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 .tutor-older { display: flex; justify-content: center; }
 /* An empty thread is not a box: a quiet line where the first message will be. */
 .tutor-scroll > .empty-state { border: 0; padding-block: 1.5rem 0.5rem; }
-/* The end of the log, for scrolling to it: no height and no row gap of its own. */
-.tutor-end { height: 0; margin-top: -0.75rem; }
 .tutor-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
 /* The Tutor's words are the page itself: text with no box. The learner's are a quiet bubble on the right. */
 .tutor-entry { min-width: 0; max-width: min(72ch, 100%); padding-block: 0.5rem; scroll-margin-top: 1.5rem; overflow-wrap: anywhere; }

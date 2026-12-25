@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Conversation } from '@mentat/contract';
-import { cancelledDraft, commandDraft, commandTarget, parseDraft, TUTOR_COMMANDS } from './tutor-commands';
+import { cancelledDraft, commandDraft, commandTarget, parseDraft, REPHRASE_COMMANDS } from './tutor-commands';
 
 type Entry = Conversation['entries'][number];
 const entry = (seq: number, author: Entry['author'], extra: Partial<Entry> = {}): Entry => ({
@@ -13,7 +13,7 @@ const tokens = (draft: string) => {
 
 describe('TUTOR_COMMANDS', () => {
   it('offers the four forms of «Riformula», each once, with the labels of the ↻ menu', () => {
-    expect(TUTOR_COMMANDS.map(({ token, choice, label }) => [token, choice, label])).toEqual([
+    expect(REPHRASE_COMMANDS.map(({ token, choice, label }) => [token, choice, label])).toEqual([
       ['shorter', 'shorter', 'più breve'],
       ['example', 'example', 'con un esempio'],
       ['diagram', 'diagram', 'con un diagramma'],
@@ -24,9 +24,19 @@ describe('TUTOR_COMMANDS', () => {
 
 describe('parseDraft', () => {
   it('opens the whole menu on a lone slash and filters it by prefix', () => {
-    expect(tokens('/')).toEqual(['shorter', 'example', 'diagram', 'detail']);
+    expect(tokens('/')).toEqual(['shorter', 'example', 'diagram', 'detail', 'teachback']);
+    expect(tokens('/te')).toEqual(['teachback']);
     expect(tokens('/d')).toEqual(['diagram', 'detail']);
     expect(tokens('/sh')).toEqual(['shorter']);
+  });
+
+  it('keeps the Teach Back topic optional, separate from a quoted command or a choice of role', () => {
+    expect(parseDraft('/teachback')).toMatchObject({ kind: 'command', command: { choice: 'teachback' } });
+    expect(parseDraft('/teachback')).not.toHaveProperty('topic');
+    expect(parseDraft('/teachback  critico ')).toMatchObject({ kind: 'command', topic: 'critico' });
+    expect(parseDraft(`/teachback ${'a'.repeat(201)}`).kind).toBe('invalid_topic');
+    expect(parseDraft('«/teachback»')).toEqual({ kind: 'text' });
+    expect(cancelledDraft('/teachback /example')).toBe(' /example');
   });
 
   it('prepares an exact command, with the trimmed topic when there is one', () => {
@@ -57,7 +67,7 @@ describe('parseDraft', () => {
 
 describe('commandDraft and cancelledDraft', () => {
   it('completes a menu choice into a prepared command without a topic', () => {
-    const example = TUTOR_COMMANDS.find((command) => command.choice === 'example')!;
+    const example = REPHRASE_COMMANDS.find((command) => command.choice === 'example')!;
     expect(parseDraft(commandDraft(example))).toMatchObject({ kind: 'command', command: { choice: 'example' } });
     expect(parseDraft(commandDraft(example))).not.toHaveProperty('topic');
   });

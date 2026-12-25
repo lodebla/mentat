@@ -1,0 +1,63 @@
+import { expect, it } from 'vitest';
+import { canSubmit, recoverTeachBack, transition, type TeachBackState } from './teach-back';
+
+const sessionId = '0190a9a4-0000-7000-8000-000000000001';
+const afterTurnId = '0190a9a4-0000-7000-8000-000000000002';
+const commandId = '0190a9a4-0000-7000-8000-000000000003';
+const anchor = { sessionId, afterTurnId, expectedActivationVersion: 1, conceptId: 'nodo:a' };
+const idle: TeachBackState = { phase: 'closed' };
+const draft = transition(idle, { type: 'open', anchor, seed: { topic: 'Margine' } });
+const written = transition(draft, { type: 'edit', patch: { text: 'Ricavo meno costo.', strategy: 'spiega' } });
+const sending = transition(written, { type: 'send', anchor, commandId });
+
+it('prepares, switches role or exits without a command. Only an explicit send uses the edited text and the last choice', () => {
+  expect(canSubmit(draft, anchor)).toBe(false);
+  expect(transition(written, { type: 'close' })).toEqual(idle);
+  const changed = transition(written, { type: 'edit', patch: { strategy: 'critico' } });
+  expect(transition(changed, { type: 'send', anchor, commandId })).toEqual({ phase: 'sending', request: {
+    sessionId, commandId, text: 'Ricavo meno costo.', expectedActivationVersion: 1,
+    teachBack: { afterTurnId, conceptId: 'nodo:a', topic: 'Margine', strategy: 'critico' },
+  } });
+  const auto = transition(changed, { type: 'edit', patch: { strategy: undefined, topic: '  ' } });
+  expect(transition(auto, { type: 'send', anchor, commandId })).toStrictEqual({ phase: 'sending', request: {
+    sessionId, commandId, text: 'Ricavo meno costo.', expectedActivationVersion: 1, teachBack: { afterTurnId, conceptId: 'nodo:a' },
+  } });
+});
+
+it('does not retarget an explanation or release it when submission is blocked', () => {
+  for (const target of [null, { ...anchor, afterTurnId: commandId }, { ...anchor, sessionId: commandId }, { ...anchor, conceptId: 'b' }, { ...anchor, expectedActivationVersion: 3 }]) {
+    expect(transition(written, { type: 'send', anchor: target, commandId })).toEqual(written);
+  }
+  for (const patch of [{ text: '  \n' }, { text: 'a'.repeat(10_001) }, { topic: 'a'.repeat(201) }, { topic: 'due\nrighe' }]) {
+    const invalid = transition(written, { type: 'edit', patch });
+    expect(canSubmit(invalid, anchor)).toBe(false);
+    expect(transition(invalid, { type: 'send', anchor, commandId })).toEqual(invalid);
+  }
+  const limit = transition(written, { type: 'edit', patch: { text: 'a'.repeat(10_000), topic: 'a'.repeat(200) } });
+  expect(canSubmit(limit, anchor)).toBe(true);
+});
+
+it('only replays an uncertain command verbatim, even when the response has advanced the conversation', () => {
+  if (sending.phase !== 'sending') throw new Error('Missing send');
+  const lost = transition(sending, { type: 'uncertain', commandId });
+  expect(transition(sending, { type: 'send', anchor, commandId: sessionId })).toBe(sending);
+  expect(transition(lost, { type: 'edit', patch: { text: 'Altro' } })).toBe(lost);
+  expect(transition(lost, { type: 'send', commandId: afterTurnId, anchor: { ...anchor, afterTurnId: commandId } })).toEqual(sending);
+  expect(transition(lost, { type: 'send', commandId, anchor: null })).toBe(lost);
+  expect(transition(sending, { type: 'accepted', commandId: afterTurnId })).toBe(sending);
+  expect(transition(sending, { type: 'accepted', commandId })).toEqual(idle);
+  const refused = transition(sending, { type: 'refused', commandId });
+  expect(canSubmit(refused, anchor)).toBe(false);
+  const saved = JSON.stringify(sending.request);
+  const restored = recoverTeachBack(saved, anchor);
+  expect(restored).toMatchObject({ phase: 'uncertain', hidden: true, request: sending.request });
+  expect(canSubmit(restored, anchor)).toBe(false);
+  expect(transition(transition(restored, { type: 'show' }), { type: 'send', anchor, commandId: afterTurnId })).toEqual(sending);
+  for (const other of [{ ...anchor, conceptId: 'altro' }, { ...anchor, sessionId: commandId }, { ...anchor, expectedActivationVersion: 2 }]) {
+    expect(recoverTeachBack(saved, other)).toEqual(idle);
+    expect(canSubmit(lost, other)).toBe(false);
+  }
+  for (const bad of [null, '{', '{}', JSON.stringify({ ...sending.request, replyToEntryId: commandId }), JSON.stringify({ ...sending.request, teachBack: undefined })]) {
+    expect(recoverTeachBack(bad, anchor)).toEqual(idle);
+  }
+});

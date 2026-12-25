@@ -27,7 +27,7 @@ test('an optional request for help never sends a reply, even after interruptions
   try {
     const chat = await openStudy(page, provider, { email: 'h01@example.test', topic: 'Replica dei dati' });
     const composer = chat.getByLabel('Messaggio al Tutor');
-    const panel = chat.getByRole('group', { name: 'Comando di Riformula' });
+    const panel = chat.getByRole('group', { name: 'Comando del Tutor' });
     const menu = panel.getByRole('listbox');
     const send = chat.getByTestId('tutor-send');
     const tutor = chat.locator('.tutor-entry[data-author="tutor"] .tutor-text');
@@ -41,12 +41,12 @@ test('an optional request for help never sends a reply, even after interruptions
     });
     await test.step('Discover, complete and cancel without closing the study view', async () => {
       await composer.fill('/');
-      await expect(menu.getByRole('option')).toHaveText([/\/shorter/, /\/example/, /\/diagram/, /\/detail/]);
+      await expect(menu.getByRole('option')).toHaveText([/\/shorter/, /\/example/, /\/diagram/, /\/detail/, /\/teachback/]);
       await expect(send).toBeDisabled();
       await composer.press('Enter');
       await expect(composer).toHaveValue('/');
       await composer.press('ArrowUp');
-      await expect(menu.getByRole('option', { selected: true })).toContainText('/detail');
+      await expect(menu.getByRole('option', { selected: true })).toContainText('/teachback');
       await composer.fill('/d');
       await expect(menu.getByRole('option')).toHaveCount(2);
       await composer.press('ArrowDown');
@@ -150,8 +150,8 @@ test('an optional request for help never sends a reply, even after interruptions
         const input = tab.getByLabel('Messaggio al Tutor');
         await expect(input).toHaveValue('');
         await input.fill('/');
-        const options = tab.getByRole('listbox', { name: 'Forme della riformulazione' });
-        await expect(options.getByRole('option')).toHaveCount(4);
+        const options = tab.getByRole('listbox', { name: 'Comandi del Tutor' });
+        await expect(options.getByRole('option')).toHaveCount(5);
         await tab.setViewportSize({ width: 320, height: 568 });
         await input.fill('/' + 'x'.repeat(220));
         const warning = tab.getByTestId('tutor-command').getByRole('status');
