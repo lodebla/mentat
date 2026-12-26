@@ -417,7 +417,7 @@ Scegli **Riconoscerlo**, **Ricordarlo** o **Usarlo in un caso**. L’ultimo eser
 - **Termina e rivedi** chiude la prova e tiene insieme domanda e risposta. Puoi controllare il tuo ragionamento e, per un nodo, confrontarlo con gli obiettivi della mappa. Non è una correzione automatica. Una risposta dopo opzioni o tracce non dimostra che sapresti darla senza aiuto.
 - **Passa alla pratica** termina la prova anche se hai già scritto qualcosa. Puoi usare gli appunti. Le risposte restano separate dal testo della pratica.
 
-Per controllare i due tentativi, scegli **Termina e rivedi** e confrontali con una fonte affidabile. Verifica la regola e il dato che cambia la scelta. Indica se hai risposto senza aiuti e se il caso era nuovo. Se non puoi controllare, scegli **Non so**. Tre sì danno una **conferma personale** su queste due risposte. Basta cambiare un sì per ritirarla. Mentat non corregge i testi e non salva il giudizio.
+Per controllare i due tentativi, scegli **Termina e rivedi** e confrontali con una fonte affidabile. Controlla un punto della regola alla volta. Dove lo hai ricordato? Come lo hai usato nel caso? Quale dato cambia la scelta? Indica se hai risposto senza aiuti e se il caso era nuovo. Se non puoi controllare, scegli **Non so**. Tre sì danno una **conferma personale** su queste due risposte. Basta cambiare un sì per ritirarla. Mentat non corregge i testi e non salva il giudizio.
 
 Due testi uguali non valgono come due prove. Lo stesso vale se incolli un testo o lo trascini da fuori del campo. Puoi riordinare le tue parole nello stesso campo. Se incolli un’immagine senza testo, conservi quello che hai scritto e la possibilità di continuare.
 

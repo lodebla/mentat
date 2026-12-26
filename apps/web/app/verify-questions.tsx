@@ -116,7 +116,7 @@ function Review({ marks, confirmed, id, send }: {
   }, [id, marks.alone]);
   return <>
     <h3>Controlla tu i due tentativi</h3>
-    <p>Mentat non corregge i testi. Confrontali ora con una fonte affidabile, per esempio un manuale tecnico. Se non puoi verificarli, scegli «Non so».</p>
+    <p>Mentat non corregge i testi. Cerca la regola in una fonte affidabile. Per ogni punto essenziale, verifica se lo hai ricordato e usato nel caso. Nel dubbio scegli «Non so».</p>
     {criteria.map(([criterion, legend]) => <fieldset key={criterion}>
       <legend>{legend}</legend>
       <div className="teach-roles">{choices.map(([value, label]) => <label key={value}>
