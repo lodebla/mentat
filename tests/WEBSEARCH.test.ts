@@ -147,7 +147,7 @@ describe('Risorse esterne del Tutor', () => {
     expect(search.requests.slice(before).map((r) => r.fields.q)).toEqual(Array(4).fill('particelle alfa'));
   }, 150_000);
 
-  it('una revoca dopo l’offerta dello strumento ma prima della ricerca impedisce l’uscita', async () => {
+  it.each([false, true])('una revoca dopo l’offerta dello strumento impedisce l’uscita anche se il consenso viene poi rinnovato: %s', async (renew) => {
     const { id, send } = await project('Revoca');
     await client.setWebSearch(id, preference(true, 0));
     const before = search.requests.length;
@@ -158,6 +158,7 @@ describe('Risorse esterne del Tutor', () => {
       await expect.poll(() => requests.length, { timeout: 30_000 }).toBeGreaterThan(offset);
       expect(offered(offset)).toContain('web_search');
       await client.setWebSearch(id, preference(false, 1));
+      if (renew) await client.setWebSearch(id, preference(true, 2));
     } finally { gate.resolve(); }
     expect((await pending).entry.webResources).toBeUndefined();
     expect(search.requests.length).toBe(before);
