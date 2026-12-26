@@ -61,11 +61,19 @@ async function readCard(client: PoolClient, accountId: string, releaseId: string
   return card(updated.rows[0]!);
 }
 
+// Match both the learner command lock and the project command lock. A command without a project
+// (e.g. set_review_duration) reserves the same ID as a project command or an edition submission.
+export async function lockPathCommand(client: PoolClient, accountId: string, commandId: string) {
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`assessment-command:${accountId}:${commandId}`]);
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([accountId, commandId])]);
+  return (await client.query('SELECT 1 FROM learner_commands WHERE account_id=$1 AND command_id=$2', [accountId, commandId])).rowCount === 0;
+}
+
 export function publishPath(pool: Pool, session: Session, input: PublishPathRequest, now: Date) {
   return transaction(pool, session, async client => {
     const { accountId } = session;
     const { commandId, selection } = input;
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([accountId, commandId])]);
+    if (!await lockPathCommand(client, accountId, commandId)) return null;
     const { rows: [prior] } = await client.query<{ id: string; selection: PathSelection; submission_digest: string }>(
       `SELECT r.id, r.selection, r.submission_digest FROM path_releases r JOIN learning_paths l ON l.id=r.path_id
        WHERE l.creator_id=$1 AND r.request_id=$2`, [accountId, commandId]);
@@ -91,7 +99,14 @@ export function publishPath(pool: Pool, session: Session, input: PublishPathRequ
       HAVING count(*)=cardinality($9::uuid[])`,
     [releaseId, path.id, path.last_edition, commandId, chosen.digest, JSON.stringify(selection), JSON.stringify(chosen.template), now,
       origins, selection.projectId]);
-    return written.rowCount === 1 ? readCard(client, accountId, releaseId) : null;
+    if (!written.rowCount) return null;
+    // Reserve the identity in the shared command ledger without duplicating any erasable text.
+    const stored = await client.query(`INSERT INTO commands
+      (account_id,command_id,command_type,payload,project_id,work_id,seq,receipt,accepted_at)
+      SELECT $1,$2,'publish_path','{}'::jsonb,$3,NULL,COALESCE(max(seq),0),jsonb_build_object('releaseId',$4::uuid),$5
+      FROM project_events WHERE project_id=$3 ON CONFLICT (account_id,command_id) DO NOTHING`,
+    [accountId, commandId, selection.projectId, releaseId, now]);
+    return stored.rowCount === 1 ? readCard(client, accountId, releaseId) : null;
   });
 }
 

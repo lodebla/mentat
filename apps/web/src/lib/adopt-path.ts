@@ -4,7 +4,7 @@ import { PATH_GUIDE_TITLE, publicPathUrl, type AdoptPathRequest, type CompletedR
 import { appendProjectEvent, canonicalJson, offerPretestInTransaction } from '@mentat/db';
 import { validateRoadmap } from '@mentat/engine';
 import { notebookChunks } from '../../../../packages/db/src/notebook-text';
-import { lockPublishedPath } from './path-registry';
+import { lockPathCommand, lockPublishedPath } from './path-registry';
 import { readProjectSnapshot } from './projects';
 
 const commandType = 'adopt_path';
@@ -87,7 +87,7 @@ export async function adoptPath(pool: Pool, accountId: string, input: AdoptPathR
     await client.query('BEGIN');
     const actor = await client.query('SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL AND NOT password_change_required FOR SHARE', [accountId]);
     if (!actor.rowCount) { await client.query('ROLLBACK'); return null; }
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([accountId, input.commandId])]);
+    if (!await lockPathCommand(client, accountId, input.commandId)) { await client.query('ROLLBACK'); return null; }
     const prior = (await client.query<{ command_type: string; payload: unknown; receipt: CompletedReceipt }>(
       'SELECT command_type, payload, receipt FROM commands WHERE account_id = $1 AND command_id = $2', [accountId, input.commandId])).rows[0];
     if (prior) {
