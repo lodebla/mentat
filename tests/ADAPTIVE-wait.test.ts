@@ -100,8 +100,10 @@ it('separa l’allenamento dalle prove reali, gestisce una risposta arrivata, du
       practiceId: pending.practiceId, answer: { kind: 'dont_know' } })).rejects.toMatchObject({ status: 409 });
     await client.waitingPractice(projectId, { action: 'skip', commandId: newCommandId(), sessionId, turnId: issued, practiceId: pending.practiceId });
     await db.query('DELETE FROM waiting_practices WHERE session_id=$1', [sessionId]);
+    const duplicate = await admit(db, projectId, 'a2', 'binary');
     const remains = await db.query('SELECT work_id FROM assessment_pool WHERE project_id=$1 ORDER BY work_id', [projectId]);
     expect(remains.rows.map((row) => row.work_id)).not.toContain(next.item.itemId);
     expect(remains.rows.map((row) => row.work_id)).toContain(spare2);
+    expect(remains.rows.map((row) => row.work_id)).not.toContain(duplicate);
   } finally { release.resolve(); second.resolve(); await db.end(); await close(); }
 }, 120_000);
