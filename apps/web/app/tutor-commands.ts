@@ -1,8 +1,7 @@
-import { Value } from '@sinclair/typebox/value';
-import { RephraseTutorEntryRequestSchema, type Conversation, type RephraseChoice } from '@mentat/contract';
+import { isTutorTopic, RephraseTutorEntryRequestSchema, type Conversation, type RephraseChoice } from '@mentat/contract';
 
 export interface RephraseCommand { readonly token: string; readonly choice: RephraseChoice; readonly label: string }
-export type TutorCommand = RephraseCommand | { readonly token: 'teachback'; readonly choice: 'teachback'; readonly label: string };
+export type TutorCommand = RephraseCommand | { readonly token: 'teachback' | 'feynman'; readonly choice: 'teachback'; readonly label: string };
 
 const BY_CHOICE = {
   shorter: { token: 'shorter', label: 'più breve' },
@@ -12,7 +11,11 @@ const BY_CHOICE = {
 } as const satisfies Record<RephraseChoice, Omit<RephraseCommand, 'choice'>>;
 
 export const REPHRASE_COMMANDS: readonly RephraseCommand[] = (Object.keys(BY_CHOICE) as RephraseChoice[]).map((choice) => ({ choice, ...BY_CHOICE[choice] }));
-const TUTOR_COMMANDS: readonly TutorCommand[] = [...REPHRASE_COMMANDS, { token: 'teachback', choice: 'teachback', label: 'spiega tu' }];
+const TUTOR_COMMANDS: readonly TutorCommand[] = [
+  ...REPHRASE_COMMANDS,
+  { token: 'teachback', choice: 'teachback', label: 'spiega tu' },
+  { token: 'feynman', choice: 'teachback', label: 'difendi una scelta' },
+];
 
 const TOPIC = RephraseTutorEntryRequestSchema.properties.topic;
 export const TOPIC_MAX_LENGTH = TOPIC.maxLength!;
@@ -22,6 +25,7 @@ export type ParsedDraft =
   | { readonly kind: 'menu'; readonly commands: readonly TutorCommand[] }
   | { readonly kind: 'unknown' }
   | { readonly kind: 'invalid_topic'; readonly length: number }
+  | { readonly kind: 'invalid_choice'; readonly length: number }
   | { readonly kind: 'command'; readonly command: TutorCommand; readonly topic?: string };
 
 const SHAPE = /^\/([A-Za-z]*)(?: (.*))?$/;
@@ -29,7 +33,10 @@ const SHAPE = /^\/([A-Za-z]*)(?: (.*))?$/;
 export function parseDraft(draft: string): ParsedDraft {
   if (!draft.startsWith('/')) return { kind: 'text' };
   const match = SHAPE.exec(draft);
-  if (!match) return { kind: 'text' };
+  if (!match) {
+    const choice = /^\/feynman\s(.*)$/su.exec(draft);
+    return choice ? { kind: 'invalid_choice', length: choice[1]!.length } : { kind: 'text' };
+  }
   const [, token = '', rest] = match;
   const command = TUTOR_COMMANDS.find((candidate) => candidate.token === token);
   if (rest === undefined) {
@@ -41,8 +48,8 @@ export function parseDraft(draft: string): ParsedDraft {
   if (!command) return { kind: 'unknown' };
   const topic = rest.trim();
   if (topic === '') return { kind: 'command', command };
-  const length = topic.length;
-  return Value.Check(TOPIC, topic) ? { kind: 'command', command, topic } : { kind: 'invalid_topic', length };
+  if (isTutorTopic(topic)) return { kind: 'command', command, topic };
+  return { kind: command.token === 'feynman' ? 'invalid_choice' : 'invalid_topic', length: topic.length };
 }
 
 export function commandDraft(command: TutorCommand): string {
@@ -51,7 +58,7 @@ export function commandDraft(command: TutorCommand): string {
 
 export function cancelledDraft(draft: string): string {
   if (parseDraft(draft).kind === 'text') return draft;
-  const space = draft.indexOf(' ');
+  const space = draft.search(/\s/u);
   return space < 0 ? '' : literalTopic(draft.slice(space + 1).trim());
 }
 

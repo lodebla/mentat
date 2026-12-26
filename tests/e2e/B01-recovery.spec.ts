@@ -4,9 +4,10 @@ import { explainAnswer, openStudy, startProvider } from './support/fixtb-study';
 import { reloadConversation } from '../../packages/testing/src/browser';
 import type { SendTutorMessageRequest } from '../../packages/contract/src/index';
 
-const text = 'Scelgo la copia locale perché è più vicina.';
-const first = 'Quanto ritardo sei disposto ad accettare?';
-const second = 'Con quale ritardo torneresti al primario?';
+const text = 'Scelgo la copia locale.';
+const first = 'Qual è la ragione decisiva della tua scelta?';
+const second = 'Che cosa cambierebbe se scegliessi l’alternativa che hai indicato?';
+const critic = (kind: string) => ({ name: 'explain', args: { conceptId: 'decision', intent: 'critico', presentation: { kind } } });
 const url = '**/commands/send_tutor_message';
 
 async function expectReachable(target: Locator) {
@@ -26,9 +27,9 @@ test('la spiegazione appartiene alla sezione che la apre e una conferma persa no
     if (requests.length === 1) return explainAnswer('Partiamo dalla replica locale.');
     if (requests.length === 2) return explainAnswer('Il primario ha scritto il dato.');
     if (requests.length >= 5 && requests.length <= 7) return explainAnswer('Ruolo fuori contratto.');
-    if (requests.length === 8) return { name: 'explain', args: { conceptId: 'a', intent: 'critico', presentation: { message: 'Quando rinunceresti alla copia?' } } };
+    if (requests.length === 8) return critic('riformula');
     if (requests.length === 9) return explainAnswer('Il primario risponde dopo la scrittura.');
-    return { name: 'explain', args: { conceptId: 'a', intent: 'critico', presentation: { message: requests.length === 3 ? first : second } } };
+    return critic(requests.length === 3 ? 'criterio' : 'confronto');
   });
   try {
     const chat = await openStudy(page, provider, { email: 'b01-mobile@example.test', topic: 'Replica dei dati' });
@@ -42,15 +43,17 @@ test('la spiegazione appartiene alla sezione che la apre e una conferma persa no
       const editor = mobile.getByLabel('Messaggio al Tutor');
       const dialog = tab.getByRole('dialog', { name: 'Teach Back', exact: true });
       const close = dialog.getByRole('button', { name: 'Riprendi lo studio' });
-      const explanation = dialog.getByLabel('La tua spiegazione');
-      const submit = dialog.getByRole('button', { name: 'Invia spiegazione' });
+      const decision = dialog.getByLabel('La tua scelta');
+      const submit = dialog.getByRole('button', { name: 'Invia scelta' });
       const sent: SendTutorMessageRequest[] = [];
       tab.on('request', (request) => { if (request.url().endsWith('/commands/send_tutor_message')) sent.push(request.postDataJSON()); });
       await editor.fill('/teachback Replica locale');
       await mobile.getByTestId('tutor-send').tap();
       await expect(dialog.getByLabel('Concetto', { exact: true })).toHaveValue('Replica locale');
-      await explanation.fill(text);
+      await dialog.getByLabel('La tua spiegazione').fill('Perché è più vicina.');
       await dialog.getByRole('radio', { name: 'Critico' }).tap();
+      await expect(decision).toHaveValue('');
+      await decision.fill(text);
       await expect(submit).toBeEnabled();
       await tab.setViewportSize({ width: 320, height: 568 });
       await submit.scrollIntoViewIfNeeded();
@@ -62,14 +65,16 @@ test('la spiegazione appartiene alla sezione che la apre e una conferma persa no
       await expect(chat.getByText('Il primario ha scritto il dato.', { exact: true })).toBeVisible();
       await expect(dialog.getByRole('alert')).toContainText('La chat è cambiata');
       await expect(submit).toBeDisabled();
-      await expect(explanation).toHaveValue(text);
+      await expect(submit).toBeInViewport({ ratio: 1 });
+      await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 });
+      await expect(decision).toHaveValue(text);
       await close.tap();
       expect(sent).toEqual([]);
       await tab.setViewportSize({ width: 390, height: 844 });
       await editor.fill('La mia bozza di studio');
       await open.tap();
-      await explanation.fill(text);
       await dialog.getByRole('radio', { name: 'Critico' }).tap();
+      await decision.fill(text);
       await tab.route(url, async (route) => {
         expect((await route.fetch()).ok()).toBe(true);
         await route.abort('failed');
@@ -81,7 +86,7 @@ test('la spiegazione appartiene alla sezione che la apre e una conferma persa no
       await reloadConversation(tab);
       const verify = mobile.getByRole('button', { name: 'Verifica invio Teach Back' });
       await verify.tap();
-      await expect(explanation).toHaveValue(text);
+      await expect(decision).toHaveValue(text);
       await expect(dialog.getByRole('radio', { name: 'Critico' })).toBeDisabled();
       expect(sent).toHaveLength(1);
       const retry = dialog.getByRole('button', { name: 'Riprova invio' });
@@ -92,8 +97,8 @@ test('la spiegazione appartiene alla sezione che la apre e una conferma persa no
       await expect(editor).toHaveValue('La mia bozza di studio');
       expect(requests).toHaveLength(3);
       await open.tap();
-      await explanation.fill('Riparto dai requisiti di lettura.');
       await dialog.getByRole('radio', { name: 'Critico' }).tap();
+      await decision.fill('Leggo dalla replica e non dal primario.');
       await tab.route(url, (route) => route.abort('failed'), { times: 1 });
       await submit.tap();
       await expect(retry).toBeVisible();
@@ -103,9 +108,9 @@ test('la spiegazione appartiene alla sezione che la apre e una conferma persa no
       expect(sent[3]?.commandId).not.toEqual(sent[0]?.commandId);
       expect(requests).toHaveLength(4);
       await open.tap();
-      await explanation.fill('Una nuova spiegazione.');
+      await dialog.getByLabel('La tua spiegazione').fill('Una nuova spiegazione.');
       await tab.route(url, (route) => route.fulfill({ status: 409, json: { code: 'conflict', message: 'Chat superata' } }), { times: 1 });
-      await submit.tap();
+      await dialog.getByRole('button', { name: 'Invia spiegazione' }).tap();
       await expect(dialog.getByRole('alert')).toContainText('Spiegazione non inviata');
       await expect(retry).toHaveCount(0);
       await close.tap();
@@ -113,8 +118,8 @@ test('la spiegazione appartiene alla sezione che la apre e una conferma persa no
       await expect(verify).toHaveCount(0);
       expect(requests).toHaveLength(4);
       await open.tap();
-      await explanation.fill('Uso la copia se posso aspettare.');
       await dialog.getByRole('radio', { name: 'Critico' }).tap();
+      await decision.fill('Uso la copia se posso aspettare.');
       await tab.route(url, async (route) => {
         expect((await route.fetch()).ok()).toBe(true);
         await route.abort('failed');
@@ -138,7 +143,7 @@ test('la spiegazione appartiene alla sezione che la apre e una conferma persa no
       await editor.fill(extended);
       await expectReachable(retryTutor);
       await retryTutor.tap();
-      await expectReachable(mobile.getByText('Quando rinunceresti alla copia?', { exact: true }));
+      await expectReachable(mobile.getByRole('button', { name: 'Indica la scelta' }));
       expect(requests).toHaveLength(8);
       await expect(editor).toHaveValue(extended);
 

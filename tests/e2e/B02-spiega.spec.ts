@@ -66,7 +66,8 @@ test('Spiega conserva le parole e i simboli tra revisioni, non il suggerimento d
     await expect(submit).toBeInViewport({ ratio: 1 });
     await dialog.getByRole('radio', { name: 'Critico' }).tap();
     await expect(dialog.getByText(clarification)).toHaveCount(0);
-    await expect(dialog.getByRole('status')).toContainText('cambiare scelta');
+    await expect(dialog.getByLabel('La tua scelta')).toHaveValue('');
+    await expect(dialog.getByRole('button', { name: 'Invia scelta' })).toBeDisabled();
     await page.keyboard.press('Escape');
     await review.tap();
     await draft.fill(mistaken);

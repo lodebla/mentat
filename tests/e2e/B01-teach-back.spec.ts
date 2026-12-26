@@ -25,7 +25,7 @@ test('aprire Teach Back non invia la bozza, cambiare ruolo e rivedere la spiegaz
       case 3: return response('allievo', result);
       case 4: return teach('Tre per tre fa nove.');
       case 5: return { name: 'ask', args: { conceptId: 'a', intent: 'Distinguere', presentation: { message: pendingQuestion }, question: pendingQuestion, response: { kind: 'free_text' } } };
-      case 6: return response('critico', 'Quando cambieresti unità?');
+      case 6: return { name: 'explain', args: { conceptId: 'decision', intent: 'critico', presentation: { kind: 'criterio' } } };
       case 7: return { name: 'exercise', args: { conceptId: 'a', knowledgeTarget: 'a1', intent: 'Verificare', presentation: { message: 'Prova sul quadrato.' } } };
       default: return explainAnswer('Ripartiamo dal quadrato.');
     }
@@ -124,10 +124,10 @@ test('aprire Teach Back non invia la bozza, cambiare ruolo e rivedere la spiegaz
     await editor.press('Enter');
     await expect(chat.getByText(pendingQuestion, { exact: true })).toBeVisible();
     await open.click();
-    await explanation.fill('Scelgo i metri per le lunghezze.');
     await dialog.getByRole('radio', { name: 'Critico' }).check();
-    await submit.click();
-    await expect(chat.getByText('Quando cambieresti unità?', { exact: true })).toBeVisible();
+    await dialog.getByLabel('La tua scelta').fill('Scelgo i metri per le lunghezze.');
+    await dialog.getByRole('button', { name: 'Invia scelta' }).click();
+    await expect(chat.getByRole('button', { name: 'Rispondi al Critico' })).toBeVisible();
     await chat.getByTestId('tutor-ask-exercise').click();
     await chat.getByTestId('tutor-exercise-confirm-send').click();
     await expect(page.getByTestId('exercise-panel')).toBeVisible();

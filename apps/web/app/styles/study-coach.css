@@ -57,3 +57,10 @@
   .teach-back header { grid-template-columns: 1fr; gap: .2rem; }
   .teach-back header button { justify-self: start; padding-inline: 0; }
 }
+@media (max-height: 640px) {
+  .teach-back[data-critic] { max-height: calc(100dvh - 1rem); padding: 0 .85rem .85rem; }
+  .teach-back[data-critic] header { grid-template-columns: 1fr auto; align-items: center; padding-block: .35rem; }
+  .teach-back[data-critic] > :is(p, label, fieldset) { margin-block: .4rem; }
+  .teach-back[data-critic] textarea { min-height: 4rem; }
+  .teach-back[data-critic] .teach-roles label { padding: .2rem .35rem; }
+}

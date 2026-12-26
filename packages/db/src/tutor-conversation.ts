@@ -5,7 +5,7 @@ import { concludedRunTrial } from './abandoned-trial';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import { accountNow } from './test-qa';
-import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, notebookQuestion, type CodeCitation, type Conversation, type NotebookPassage, type RephraseTutorEntryRequest, type StudyActivity, type TeachBackChoice, type TeachBackRequest, type WebResource, type WebSearchIssue } from '@mentat/contract';
+import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, isCriticFocus, isTutorTopic, notebookQuestion, type CodeCitation, type Conversation, type CriticFocus, type NotebookPassage, type RephraseTutorEntryRequest, type StudyActivity, type TeachBackChoice, type TeachBackRequest, type WebResource, type WebSearchIssue } from '@mentat/contract';
 import { DEFAULT_ATTACHMENT_LIMITS, isExplicitSessionChangeRequest, REPHRASE_LABELS, STUDY_STRATEGIES, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 import { isArchivedNode } from './learning-progress';
@@ -115,7 +115,10 @@ export async function readConversation(client: Queryable, projectId: string, req
          AND request.rephrase_of=latest.rephrase_of AND request.seq < latest.seq AND taking.ordinal <= answering.ordinal
        ORDER BY request.seq DESC LIMIT 1
      ) END AS rephrase_request_seq FROM (
-       SELECT id, session_id, turn_id, seq, author, text, action, ($3::int IS NOT NULL AND question IS NOT NULL) AS has_question, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id, web_resources, web_search_issue, teach_back
+       SELECT id, session_id, turn_id, seq, author, text, action, ($3::int IS NOT NULL AND question IS NOT NULL) AS has_question, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id, web_resources, web_search_issue,
+         CASE WHEN critic_choice_id IS NOT NULL THEN teach_back || jsonb_build_object('choiceEntryId', critic_choice_id)
+              WHEN author='tutor' AND critic_move IS NOT NULL THEN teach_back || jsonb_build_object('move', critic_move, 'turnId', turn_id)
+              ELSE teach_back END AS teach_back
        FROM tutor_entries WHERE session_id = $1 AND ($2::int IS NULL OR seq < $2) ORDER BY seq DESC LIMIT $3
      ) latest ORDER BY seq`, [sessionId, before, pageSize === null ? null : pageSize + 1],
   ) : { rows: [] };
@@ -458,6 +461,9 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (teachBack && (text === undefined || activity || retry || preparation || explainAgain || rephrase || replyToEntryId || passage || attachments.length)) {
       return { kind: 'invalid_request', message: 'Invia la tua spiegazione senza altre azioni o allegati.' };
     }
+    if (teachBack?.strategy === 'critico' && teachBack.critic === 'choice' && !isTutorTopic(text!)) {
+      return { kind: 'invalid_request', message: 'Scrivi la sola scelta su una riga di massimo 200 caratteri.' };
+    }
     if (activity && (text !== undefined || retry || preparation || explainAgain || replyToEntryId || passage || attachments.length)) {
       return { kind: 'invalid_request', message: 'Avvia l’attività senza messaggi, risposte o allegati.' };
     }
@@ -567,6 +573,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     let technique = activity?.technique;
     const target = activity ?? teachBack;
     let teachBackEntryId: string | null = teachBack ? randomUUID() : null;
+    let defense: { focus: CriticFocus; choiceId: string } | undefined;
     if (retry) {
       const latest = await scope.client.query<{ id: string; status: string; confirmed_reads: unknown[]; exercise_id: string | null; trigger_key: string | null;
         activity_technique: StudyActivity['technique'] | null; teach_back_entry_id: string | null; stopped_by_learner: boolean; activation_version: number; node_id: string | null }>(
@@ -601,6 +608,20 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
           || (last.status !== 'completed' && !last.stopped_by_learner)) {
         return { kind: 'conflict', conflictType: 'activity_changed', factId: sessionId, message: 'La chat è cambiata. Riapri l’attività.' };
       }
+      if (teachBack?.strategy === 'critico' && teachBack.critic === 'answer') {
+        const { rows } = await scope.client.query<{ focus: string; choice_id: string }>(
+          `SELECT question.critic_move AS focus, COALESCE(reply.critic_choice_id, reply.id) AS choice_id
+           FROM tutor_entries question
+           JOIN tutor_entries reply ON reply.session_id=question.session_id AND reply.id=(question.teach_back->>'entryId')::uuid
+           WHERE question.session_id=$1 AND question.turn_id=$2 AND question.author='tutor' AND NOT question.interrupted
+             AND question.critic_move IS NOT NULL AND reply.author='learner' AND reply.critic_move IS NOT NULL`,
+          [sessionId, last.id]);
+        const source = rows[0];
+        if (last.stopped_by_learner || !source || !isCriticFocus(source.focus)) {
+          return { kind: 'conflict', conflictType: 'activity_changed', factId: sessionId, message: 'Non c’è una domanda del Critico a cui rispondere.' };
+        }
+        defense = { focus: source.focus, choiceId: source.choice_id };
+      }
     } else if (text === undefined) {
       // A chat is opened once per section (ONECHAT): no turn of it was published since its latest change of node, the Tutor's turn that
       // moved it aside (its completion is published after the move).
@@ -622,7 +643,8 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (!technique && !teachBackEntryId) await scope.client.query("UPDATE tutor_entries SET turn_id=$2, delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
     if (text !== undefined) {
       entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered', now, explicitlyMoving, passage,
-        ...(teachBack ? { teachBack: { entryId: teachBackEntryId!, choice: { strategy: teachBack.strategy, topic: teachBack.topic } } } : {}),
+        ...(teachBack ? { teachBack: { entryId: teachBackEntryId!, defense,
+          choice: teachBack.strategy === 'critico' ? { strategy: teachBack.strategy } : { strategy: teachBack.strategy, topic: teachBack.topic } } } : {}),
         ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
       await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
     }
@@ -645,11 +667,11 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
  * composer's exercise request. LEARNQA: a reply sent with an answer control («Rispondi», an option) is the answer at once
  * (`reply_confirmed`); a free message is only a candidate until the Tutor's turn that takes it gives a verdict on the question.
  */
-async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explicitlyMoving: boolean; passage: NotebookPassage | undefined; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; teachBack?: { entryId: string; choice: TeachBackChoice }; replyToEntryId?: string; now: Date }): Promise<string> {
+async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explicitlyMoving: boolean; passage: NotebookPassage | undefined; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; teachBack?: { entryId: string; choice: TeachBackChoice; defense?: { focus: CriticFocus; choiceId: string } }; replyToEntryId?: string; now: Date }): Promise<string> {
   const entryId = input.teachBack?.entryId ?? randomUUID();
   const command = input.explicitlyMoving || input.teachBack !== undefined || input.rephrase !== undefined || input.explainAgain !== undefined || input.text === EXERCISE_REQUEST_MESSAGE || input.text === HINT_REQUEST_MESSAGE || input.passage !== undefined;
   await client.query(
-    `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again, rephrase_of, rephrase_choice, rephrase_at, reply_confirmed, from_notebook, teach_back)
+    `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again, rephrase_of, rephrase_choice, rephrase_at, reply_confirmed, from_notebook, teach_back, critic_move, critic_choice_id)
      VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,
        COALESCE($11::uuid, (SELECT a.id FROM (SELECT q.id, q.seq FROM tutor_entries q WHERE q.session_id=$2 AND q.author='tutor' AND NOT q.interrupted
           AND (q.action='ask' OR q.question IS NOT NULL) ORDER BY q.seq DESC LIMIT 1) a
@@ -657,10 +679,12 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
         AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id = a.id AND r.reply_confirmed)
         AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=$2 AND c.seq>a.seq)
         AND NOT EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=$3 AND e.session_id=$2
-          AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq))),$7::jsonb,$8,$9,$10,$11::uuid IS NOT NULL,$13,$14::jsonb)`,
+          AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq))),$7::jsonb,$8,$9,$10,$11::uuid IS NOT NULL,$13,$14::jsonb,$15,$16)`,
     [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null,
       input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, command, !!input.passage,
-      input.teachBack ? JSON.stringify(input.teachBack.choice) : null]);
+      input.teachBack ? JSON.stringify(input.teachBack.choice) : null,
+      input.teachBack?.choice.strategy === 'critico' ? input.teachBack.defense?.focus ?? 'choice' : null,
+      input.teachBack?.defense?.choiceId ?? null]);
   if (input.passage) await linkNotebookPassage(client, entryId, input.passage, input.text.slice(notebookQuestion('').length));
   return entryId;
 }

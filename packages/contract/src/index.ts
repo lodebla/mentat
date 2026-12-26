@@ -1,5 +1,6 @@
 import './formats';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
+import { Value } from '@sinclair/typebox/value';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
 import { CostTotalsSchema } from './project-costs';
 import { ExplainAgainOfferSchema, MemoryPolicyMigratedDataSchema, ReviewPlanVersionedDataSchema, ReviewReentryDistributedDataSchema, ReviewReentryRecordedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
@@ -1570,6 +1571,21 @@ const TutorTopicSchema = Type.String({
   minLength: 1, maxLength: 200,
   pattern: String.raw`^(?!\s)(?!.*\s$)(?:[^\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]|[\ud800-\udbff][\udc00-\udfff])+$`,
 });
+export function isTutorTopic(value: string) {
+  return Value.Check(TutorTopicSchema, value);
+}
+export const CriticFocusSchema = Type.Union([
+  Type.Literal('criterio'), Type.Literal('confronto'), Type.Literal('dato'),
+  Type.Literal('nesso'), Type.Literal('termine'), Type.Literal('limite'),
+]);
+export type CriticFocus = Static<typeof CriticFocusSchema>;
+export function isCriticFocus(value: unknown): value is CriticFocus {
+  return Value.Check(CriticFocusSchema, value);
+}
+const CriticMoveSchema = Type.Union([
+  ...CriticFocusSchema.anyOf, Type.Literal('invito'), Type.Literal('riformula'), Type.Literal('motivata'), Type.Literal('aperta'),
+]);
+export type CriticMove = Static<typeof CriticMoveSchema>;
 export const TeachBackStrategySchema = Type.Union([Type.Literal('spiega'), Type.Literal('critico'), Type.Literal('allievo')]);
 export type TeachBackStrategy = Static<typeof TeachBackStrategySchema>;
 const TeachBackChoiceSchema = Type.Object({
@@ -1577,15 +1593,21 @@ const TeachBackChoiceSchema = Type.Object({
   strategy: Type.Optional(TeachBackStrategySchema),
 }, { additionalProperties: false });
 export type TeachBackChoice = Static<typeof TeachBackChoiceSchema>;
-const TeachBackRequestSchema = Type.Object({
-  ...TeachBackChoiceSchema.properties,
-  conceptId: Type.String({ minLength: 1 }),
-  afterTurnId: UuidSchema,
-}, { additionalProperties: false });
+const teachBackAnchor = { conceptId: Type.String({ minLength: 1 }), afterTurnId: UuidSchema };
+const TeachBackRequestSchema = Type.Union([
+  Type.Object({
+    ...teachBackAnchor, topic: Type.Optional(TutorTopicSchema),
+    strategy: Type.Optional(Type.Union([Type.Literal('spiega'), Type.Literal('allievo')])),
+  }, { additionalProperties: false }),
+  Type.Object({
+    ...teachBackAnchor, strategy: Type.Literal('critico'), critic: Type.Union([Type.Literal('choice'), Type.Literal('answer')]),
+  }, { additionalProperties: false }),
+]);
 export type TeachBackRequest = Static<typeof TeachBackRequestSchema>;
 const TeachBackEntrySchema = Type.Union([
-  TeachBackChoiceSchema,
+  Type.Object({ ...TeachBackChoiceSchema.properties, choiceEntryId: Type.Optional(UuidSchema) }, { additionalProperties: false }),
   Type.Object({ entryId: UuidSchema, role: TeachBackStrategySchema }, { additionalProperties: false }),
+  Type.Object({ entryId: UuidSchema, role: Type.Literal('critico'), move: CriticMoveSchema, turnId: UuidSchema }, { additionalProperties: false }),
 ]);
 
 export const SendTutorMessageRequestSchema = Type.Object({

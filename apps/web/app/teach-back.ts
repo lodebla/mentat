@@ -1,27 +1,27 @@
 import { Value } from '@sinclair/typebox/value';
-import { SendTutorMessageRequestSchema, type SendTutorMessageRequest, type TeachBackChoice, type TeachBackRequest } from '@mentat/contract';
+import { isTutorTopic, SendTutorMessageRequestSchema, type SendTutorMessageRequest, type TeachBackChoice, type TeachBackRequest } from '@mentat/contract';
 
 const fields = SendTutorMessageRequestSchema.properties;
 export type Submission = Pick<SendTutorMessageRequest, 'commandId' | 'sessionId' | 'expectedActivationVersion' | 'text'> & { teachBack: TeachBackRequest };
 export type Section = Pick<Submission, 'sessionId' | 'expectedActivationVersion'> & { conceptId: string };
 export type Anchor = Section & { afterTurnId: string };
-export type Explanation = TeachBackChoice & { text: string };
+export type Explanation = TeachBackChoice & { text: string; choice?: string };
+type Defense = { choice: string; question: string };
 export type TeachBackState =
   | { phase: 'closed' }
-  | { phase: 'editing'; anchor: Anchor; draft: Explanation; feedback?: string }
+  | { phase: 'editing'; anchor: Anchor; draft: Explanation; feedback?: string; defense?: Defense }
   | { phase: 'sending' | 'uncertain' | 'refused'; request: Submission; hidden?: true };
 type Event =
-  | { type: 'open'; anchor: Anchor; seed?: Partial<Explanation>; feedback?: string }
+  | { type: 'open'; anchor: Anchor; seed?: Partial<Explanation>; feedback?: string; defense?: Defense }
   | { type: 'edit'; patch: Partial<Explanation> }
   | { type: 'send'; anchor: Anchor | null; commandId: string }
   | { type: 'uncertain' | 'refused' | 'accepted'; commandId: string }
   | { type: 'close' | 'discard' | 'show' | 'reset' };
 
 export const explanationLimit = fields.text.maxLength!;
-const topicField = fields.teachBack.properties.topic;
-export const topicLimit = topicField.maxLength!;
+export const topicLimit = fields.teachBack.anyOf[0].properties.topic.maxLength!;
 export function validTopic(topic = '') {
-  return !topic.trim() || Value.Check(topicField, topic.trim());
+  return !topic.trim() || isTutorTopic(topic.trim());
 }
 
 const closed: TeachBackState = { phase: 'closed' };
@@ -47,13 +47,17 @@ export function currentDraft(original: Anchor, current: Anchor | null) {
 export function canSubmit(state: TeachBackState, anchor: Anchor | null) {
   if (!anchor) return false;
   if (state.phase !== 'editing') return state.phase === 'uncertain' && !state.hidden && sameSection(state.request, anchor);
-  return currentDraft(state.anchor, anchor) && Value.Check(fields.text, state.draft.text) && validTopic(state.draft.topic);
+  if (!currentDraft(state.anchor, anchor)) return false;
+  if (state.defense) return Value.Check(fields.text, state.draft.text);
+  if (state.draft.strategy === 'critico') return isTutorTopic(state.draft.choice?.trim() ?? '');
+  return Value.Check(fields.text, state.draft.text) && validTopic(state.draft.topic);
 }
 
 export function transition(state: TeachBackState, event: Event): TeachBackState {
   switch (event.type) {
     case 'reset': return closed;
-    case 'open': return state.phase === 'closed' ? { phase: 'editing', anchor: event.anchor, draft: { text: '', ...event.seed }, feedback: event.feedback } : state;
+    case 'open': return state.phase === 'closed' ? { phase: 'editing', anchor: event.anchor,
+      draft: event.defense ? { text: '', strategy: 'critico' } : { text: '', ...event.seed }, feedback: event.feedback, defense: event.defense } : state;
     case 'edit': return state.phase === 'editing' ? {
       ...state, draft: { ...state.draft, ...event.patch },
       feedback: 'topic' in event.patch || 'strategy' in event.patch ? undefined : state.feedback,
@@ -67,8 +71,13 @@ export function transition(state: TeachBackState, event: Event): TeachBackState 
       if (state.phase !== 'editing') return state;
       const { sessionId, expectedActivationVersion, conceptId, afterTurnId } = state.anchor;
       const { text, strategy } = state.draft;
+      const request = { commandId: event.commandId, sessionId, expectedActivationVersion };
+      if (state.defense || strategy === 'critico') {
+        return { phase: 'sending', request: { ...request, text: state.defense ? text : state.draft.choice!.trim(),
+          teachBack: { conceptId, afterTurnId, strategy: 'critico', critic: state.defense ? 'answer' : 'choice' } } };
+      }
       const topic = state.draft.topic?.trim();
-      return { phase: 'sending', request: { commandId: event.commandId, sessionId, expectedActivationVersion, text,
+      return { phase: 'sending', request: { ...request, text,
         teachBack: { conceptId, afterTurnId, ...(topic ? { topic } : {}), ...(strategy ? { strategy } : {}) } } };
     }
     default:

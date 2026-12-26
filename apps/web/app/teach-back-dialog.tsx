@@ -8,7 +8,7 @@ import { canSubmit, currentDraft, explanationLimit, recoverTeachBack, topicLimit
 
 const roles = {
   spiega: { label: 'Spiega', hint: 'Il Tutor ti indica il passaggio che funziona o quello da rivedere. Anche una formula può bastare.' },
-  critico: { label: 'Critico', hint: 'Il Tutor ti chiede quale dato ti farebbe cambiare scelta.' },
+  critico: { label: 'Critico', hint: 'Il Critico vede solo la scelta che invii. Puoi cambiare idea o fermarti.' },
   allievo: { label: 'Allievo', hint: 'Il Tutor prova la tua regola con dati diversi. Controlla se il risultato torna.' },
 } satisfies Record<TeachBackStrategy, { label: string; hint: string }>;
 const choices = [undefined, ...Object.keys(roles) as TeachBackStrategy[]];
@@ -28,40 +28,54 @@ function Dialog({ state, anchor, title, edit, close, send, discard }: {
     input.current?.focus();
     return () => dialog.close();
   }, []);
-  const draft = state.phase === 'editing' ? state.draft : { text: state.request.text, ...state.request.teachBack };
+  const draft: Explanation = state.phase === 'editing' ? state.draft : { text: state.request.text, ...state.request.teachBack };
+  const defense = state.phase === 'editing' ? state.defense : undefined;
+  const answering = state.phase === 'editing' ? !!defense : state.request.teachBack.strategy === 'critico' && state.request.teachBack.critic === 'answer';
+  const choosing = draft.strategy === 'critico' && !answering;
+  const value = choosing && state.phase === 'editing' ? draft.choice ?? '' : draft.text;
   const stale = state.phase === 'editing' && !currentDraft(state.anchor, anchor);
   const locked = state.phase !== 'editing' || stale;
   const feedback = state.phase === 'editing' && !stale ? state.feedback : undefined;
+  const showHint = !stale && (choosing || !feedback);
   const issue = state.phase === 'uncertain' ? 'Conferma non ricevuta. Riprova lo stesso invio senza duplicarlo.'
-    : state.phase === 'refused' ? 'Spiegazione non inviata. Copia il testo e riapri Teach Back nella chat attuale.'
+    : state.phase === 'refused' ? `${choosing ? 'Scelta' : answering ? 'Risposta' : 'Spiegazione'} non inviata. Copia il testo e riapri Teach Back nella chat attuale.`
     : stale ? 'La chat è cambiata. Copia il testo e riapri Teach Back.'
-    : !validTopic(draft.topic) ? `Scrivi il concetto su una riga di massimo ${topicLimit} caratteri.`
-    : draft.text.length > explanationLimit ? `Riduci la spiegazione a ${explanationLimit} caratteri.` : null;
-  return <dialog ref={ref} aria-label="Teach Back" className="study-coach teach-back" onCancel={close}
+    : choosing ? !validTopic(value) ? `Scrivi la scelta su una riga di massimo ${topicLimit} caratteri.` : null
+    : !answering && !validTopic(draft.topic) ? `Scrivi il concetto su una riga di massimo ${topicLimit} caratteri.`
+    : value.length > explanationLimit ? `Riduci il testo a ${explanationLimit} caratteri.` : null;
+  return <dialog ref={ref} aria-label="Teach Back" className="study-coach teach-back" data-critic={draft.strategy === 'critico' || undefined} onCancel={close}
     onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}>
     <header><h2>Teach Back</h2><button className="ghost small" type="button" onClick={close}>Riprendi lo studio</button></header>
-    {feedback
-      ? <p id={`${id}-feedback`}><strong>Sulla versione precedente</strong><br /><span style={{ whiteSpace: 'pre-wrap' }}>{feedback}</span></p>
-      : <p>Spiega un’idea al Tutor con parole tue. Non ricevi un voto. Se hai una domanda aperta, resta in sospeso.</p>}
-    <label htmlFor={`${id}-topic`}>Concetto</label>
-    <input id={`${id}-topic`} type="text" placeholder={openedTitle} value={draft.topic ?? ''} readOnly={locked} onChange={(e) => edit({ topic: e.target.value })} />
-    <label htmlFor={`${id}-text`}>La tua spiegazione</label>
-    <textarea id={`${id}-text`} ref={input} rows={4} readOnly={locked} value={draft.text} onChange={(e) => edit({ text: e.target.value })}
-      aria-describedby={feedback ? `${id}-feedback` : undefined}
-      placeholder="Descrivi un passaggio, una scelta o una regola." />
-    <fieldset disabled={locked} aria-describedby={feedback ? undefined : `${id}-hint`}>
+    {answering ? defense && <div className="study-advice" id={`${id}-question`}>
+      <strong>La tua scelta</strong> · {defense.choice}<p>{defense.question}</p>
+    </div> : choosing ? <p id={`${id}-choice`}>Scrivi la scelta senza i motivi. Una riga, massimo {topicLimit} caratteri.</p>
+      : <>
+        {feedback
+          ? <p id={`${id}-feedback`}><strong>Sulla versione precedente</strong><br /><span style={{ whiteSpace: 'pre-wrap' }}>{feedback}</span></p>
+          : <p>Spiega un’idea al Tutor con parole tue. Non ricevi un voto. Se hai una domanda aperta, resta in sospeso.</p>}
+        <label htmlFor={`${id}-topic`}>Concetto</label>
+        <input id={`${id}-topic`} type="text" placeholder={openedTitle} value={draft.topic ?? ''} readOnly={locked} onChange={(e) => edit({ topic: e.target.value })} />
+      </>}
+    <label htmlFor={`${id}-text`}>{choosing ? 'La tua scelta' : answering ? 'La tua risposta' : 'La tua spiegazione'}</label>
+    <textarea id={`${id}-text`} ref={input} rows={choosing ? 2 : 4} readOnly={locked} value={value}
+      onChange={(e) => edit(choosing ? { choice: e.target.value } : { text: e.target.value })}
+      aria-describedby={defense ? `${id}-question` : choosing ? `${id}-choice` : feedback ? `${id}-feedback` : undefined}
+      placeholder={choosing ? 'Scelgo…' : answering ? undefined : 'Descrivi un passaggio, una scelta o una regola.'} />
+    {answering ? <p>Il Critico legge solo la scelta e questa risposta. Puoi anche dire che non sai.</p>
+      : <fieldset disabled={locked} aria-describedby={showHint ? `${id}-hint` : undefined}>
       <legend>Chi ti risponde?</legend>
       <div className="teach-roles">{choices.map((strategy) => <label key={strategy ?? 'tutor'}>
         <input type="radio" name={id} checked={draft.strategy === strategy} onChange={() => edit({ strategy })} />
         {strategy ? roleLabel(strategy) : 'Sceglie il Tutor'}
       </label>)}</div>
-      {!feedback && <p role="status" id={`${id}-hint`}>{draft.strategy ? roles[draft.strategy].hint : 'Il Tutor legge la tua spiegazione e sceglie come risponderti.'}</p>}
-    </fieldset>
+      {showHint && <p role="status" id={`${id}-hint`}>{draft.strategy ? roles[draft.strategy].hint : 'Il Tutor legge la tua spiegazione e sceglie come risponderti.'}</p>}
+    </fieldset>}
     {issue && <p role="alert">{issue}</p>}
     <div className="teach-actions">
       {state.phase === 'uncertain' && <button className="ghost" type="button" onClick={discard}>Non riprovare</button>}
       {state.phase !== 'refused' && <button type="button" className="primary" disabled={!canSubmit(state, anchor)} onClick={send} aria-busy={state.phase === 'sending'}>
-        {state.phase === 'uncertain' ? 'Riprova invio' : state.phase === 'sending' ? 'Invio in corso…' : 'Invia spiegazione'}
+        {state.phase === 'uncertain' ? 'Riprova invio' : state.phase === 'sending' ? 'Invio in corso…'
+          : choosing ? 'Invia scelta' : answering ? 'Invia risposta' : 'Invia spiegazione'}
       </button>}
     </div>
   </dialog>;
@@ -77,6 +91,7 @@ export function useTeachBack({ client, projectId, section, anchor, ready, title,
   const target = ready || state.phase === 'uncertain' ? anchor : null;
   if ('request' in state && state.request.expectedActivationVersion !== section.expectedActivationVersion) dispatch({ type: 'reset' });
   const open = (seed?: Partial<Explanation>, feedback?: string) => { if (ready && anchor) dispatch({ type: 'open', anchor, seed, feedback }); };
+  const answer = (choice: string, question: string) => { if (ready && anchor) dispatch({ type: 'open', anchor, defense: { choice, question } }); };
   const close = () => dispatch({ type: 'close' });
   function persist(request: Submission, operation: 'save' | 'forget') {
     try {
@@ -112,5 +127,5 @@ export function useTeachBack({ client, projectId, section, anchor, ready, title,
     <Dialog state={state} anchor={target} title={title} close={close} edit={(patch) => dispatch({ type: 'edit', patch })} send={() => void send()}
       discard={() => { if (state.phase === 'uncertain') { persist(state.request, 'forget'); dispatch({ type: 'discard' }); } }} />,
     document.body);
-  return { available, open, trigger, dialog };
+  return { available, open, answer, trigger, dialog };
 }

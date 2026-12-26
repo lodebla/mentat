@@ -365,22 +365,33 @@ describe('T05 provider recovery through the public API', () => {
     } finally { release.resolve(); }
   }, 120_000);
 
-  it.each(['message', 'activity', 'critico', 'spiega'] as const)('commits a received durable response after a crash without a provider call or interrupted entry, and never repeats a committed action (%s)', async (mode) => {
+  it.each(['message', 'activity', 'critico', 'difesa', 'spiega'] as const)('commits a received durable response after a crash without a provider call or interrupted entry, and never repeats a committed action (%s)', async (mode) => {
     const focus = await study(`Received output ${mode}`);
     const start = { sessionId: focus.sessionId, expectedActivationVersion: focus.expectedActivationVersion };
     if (mode !== 'message') await client.startTutor(focus.projectId, { ...start, commandId: newCommandId() });
-    const before = mode !== 'message' ? await settled(focus.projectId) : undefined;
-    const teachBack = mode === 'critico' || mode === 'spiega' ? { afterTurnId: before!.turnId!, conceptId: 'node-a', strategy: mode } : undefined;
+    const initial = mode !== 'message' ? await settled(focus.projectId) : undefined;
+    const role = mode === 'difesa' ? 'critico' : mode;
+    const choice = 'Leggo sempre la copia locale.';
+    const text = mode === 'difesa' ? 'È meglio.' : choice;
+    if (mode === 'difesa') {
+      replies.push({ calls: [{ name: 'explain', args: { conceptId: 'decision', intent: 'critico', presentation: { kind: 'criterio' } } }] });
+      await client.sendTutorMessage(focus.projectId, { ...start, commandId: newCommandId(), text: choice,
+        teachBack: { afterTurnId: initial!.turnId!, conceptId: 'node-a', strategy: 'critico', critic: 'choice' } });
+    }
+    const before = mode === 'difesa' ? await settled(focus.projectId) : initial;
+    const teachBack = role === 'critico' || role === 'spiega' ? { afterTurnId: before!.turnId!, conceptId: 'node-a',
+      ...(role === 'critico' ? { strategy: role, critic: mode === 'difesa' ? 'answer' : 'choice' } as const : { strategy: role } as const) } : undefined;
     const explanation = mode === 'spiega'
       ? { kind: 'falso', quote: 'sempre', message: 'La replica può essere in ritardo.' }
-      : { message: 'Quando scarteresti la replica locale?' };
-    const counter = { name: 'explain', args: { conceptId: 'node-a', intent: mode, presentation: explanation } };
-    const feedback = mode === 'spiega' ? 'Da correggere: «sempre».\n\nLa replica può essere in ritardo.' : explanation.message;
+      : mode === 'difesa' ? { kind: 'termine', quote: 'meglio' } : { kind: 'criterio' };
+    const counter = { name: 'explain', args: { conceptId: role === 'critico' ? 'decision' : 'node-a', intent: role, presentation: explanation } };
+    const feedback = mode === 'spiega' ? 'Da correggere: «sempre».\n\nLa replica può essere in ritardo.'
+      : mode === 'difesa' ? 'Che cosa intendi in concreto con «meglio»?' : 'Qual è la ragione decisiva della tua scelta?';
     const coach = await client.getStudyCoach(focus.projectId);
     const technique = before ? 'self_explanation' : coach.active!.guidance.technique;
     const command = { ...start, commandId: newCommandId() };
     const execute = teachBack
-      ? () => client.sendTutorMessage(focus.projectId, { ...command, text: 'Leggo sempre la copia locale.', teachBack })
+      ? () => client.sendTutorMessage(focus.projectId, { ...command, text, teachBack })
       : before
       ? () => client.startTutor(focus.projectId, { ...command, activity: { afterTurnId: before.turnId!, conceptId: 'node-a', technique } })
       : () => client.sendTutorMessage(focus.projectId, { ...command, text: 'Un output ricevuto' });
@@ -391,14 +402,15 @@ describe('T05 provider recovery through the public API', () => {
     replies.push({ gate: release.promise, calls: teachBack ? [counter] : [ask] });
     try {
       const receipt = await execute();
-      await expect.poll(() => requests[first], { timeout: 60_000 }).toContain(teachBack ? 'Leggo sempre la copia locale.' : before ? STUDY_STRATEGIES.self_explanation.instruction : 'Un output ricevuto');
-      if (teachBack) expect(tutorRequestContext(requests[first]!)).toEqual({ conceptId: 'node-a', title: 'node-a', text: 'Leggo sempre la copia locale.' });
+      await expect.poll(() => requests[first], { timeout: 60_000 }).toContain(teachBack ? text : before ? STUDY_STRATEGIES.self_explanation.instruction : 'Un output ricevuto');
+      if (teachBack) expect(tutorRequestContext(requests[first]!)).toEqual(role === 'critico'
+        ? { conceptId: 'decision', choice, ...(mode === 'difesa' ? { focus: 'criterio', answer: text } : {}) } : { conceptId: 'node-a', title: 'node-a', text });
       // The database lock controls the crash boundary; all outcomes are observed through the API.
       await lock.query('BEGIN');
       await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [focus.projectId]);
       release.resolve();
       await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows[0]?.raw_output)
-        .toEqual(teachBack ? { action: 'explain', args: { conceptId: 'node-a', intent: mode, presentation: { message: feedback } } }
+        .toEqual(teachBack ? { action: 'explain', args: { conceptId: 'node-a', intent: role, presentation: { message: feedback }, ...(role === 'critico' ? { criticMove: explanation.kind } : {}) } }
           : { action: 'ask', args: ask.args, studySuggestion: { ...unassignedSuggestion, technique, version: coach.version } });
       if (mode === 'spiega') {
         const { rows } = await database.pool.query('SELECT trace FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId]);
@@ -416,8 +428,8 @@ describe('T05 provider recovery through the public API', () => {
       const delivered = recovered.entries.slice(before?.entries.length ?? 0);
       if (teachBack) {
         expect(delivered).toMatchObject([
-          { author: 'learner', teachBack: { strategy: mode }, text: 'Leggo sempre la copia locale.' },
-          { author: 'tutor', teachBack: { role: mode, entryId: receipt.refs.entryId }, text: feedback },
+          { author: 'learner', teachBack: { strategy: role, ...(mode === 'difesa' ? { choiceEntryId: before!.entries.at(-2)!.entryId } : {}) }, text },
+          { author: 'tutor', teachBack: { role, entryId: receipt.refs.entryId, ...(role === 'critico' ? { move: explanation.kind, turnId: receipt.refs.turnId } : {}) }, text: feedback },
         ]);
       } else {
         if (before) expect(delivered).toEqual([expect.objectContaining({ author: 'tutor', activityLabel: 'Spiegazione con parole proprie' })]);
@@ -431,7 +443,7 @@ describe('T05 provider recovery through the public API', () => {
       client = authenticatedClient();
       expect(await execute()).toEqual(receipt);
       expect((await client.getProject(focus.projectId)).conversation).toEqual(recovered);
-      expect((await database.pool.query('SELECT entry_id, technique, experiment_id FROM study_guidance WHERE session_id=$1 AND entry_id IS DISTINCT FROM $2', [focus.sessionId, before?.entries.at(-1)?.entryId ?? null])).rows)
+      expect((await database.pool.query('SELECT entry_id, technique, experiment_id FROM study_guidance WHERE session_id=$1 AND entry_id IS DISTINCT FROM $2', [focus.sessionId, initial?.entries.at(-1)?.entryId ?? null])).rows)
         .toEqual(teachBack ? [] : [{ entry_id: delivered.at(-1)!.entryId, technique, experiment_id: null }]);
       const history = await client.getProjectEventHistory(focus.projectId, undefined, 100);
       const confirmations = history.events.filter((event) => event.seq > receipt.seq && event.type === 'conversation_updated' && event.data.status === 'idle');

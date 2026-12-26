@@ -19,7 +19,7 @@ import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
 import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EVALUATION_COVERAGE_REFUSAL, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, PREVIOUS_ANSWER_REFUSAL, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow, type TutorQuestionFact } from './tutor-context';
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
-import type { ProviderSimulationOutcome, TeachBackChoice } from '@mentat/contract';
+import type { CriticFocus, ProviderSimulationOutcome, TeachBackChoice } from '@mentat/contract';
 import { teachBackTurn } from '@mentat/llm';
 import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
 import { WEB_SEARCH_TUTOR_TOOL, type WebSearchArgs } from '@mentat/llm';
@@ -457,15 +457,22 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
       },
     } as const;
   }
-  const { rows } = await pool.query<{ text: string; title: string; teach_back: TeachBackChoice }>(
-    `SELECT e.text, e.teach_back, COALESCE(concept->>'title', $3) AS title
-     FROM tutor_entries e LEFT JOIN project_roadmaps r ON r.project_id=e.project_id AND r.status='approved'
+  const { rows } = await pool.query<{ text: string; title: string; teach_back: TeachBackChoice; critic_move: 'choice' | CriticFocus | null; decision: string | null }>(
+    `SELECT e.text, e.teach_back, e.critic_move, choice.text AS decision, COALESCE(concept->>'title', $3) AS title
+     FROM tutor_entries e
+     LEFT JOIN tutor_entries choice ON choice.id=e.critic_choice_id AND choice.session_id=e.session_id AND choice.author='learner' AND choice.critic_move='choice'
+     LEFT JOIN project_roadmaps r ON r.project_id=e.project_id AND r.status='approved'
      LEFT JOIN LATERAL jsonb_array_elements(r.proposal->'concepts') concept ON concept->>'id'=$3
      WHERE e.id=$1 AND e.session_id=$2 AND e.author='learner'`,
     [turn.teach_back_entry_id, turn.session_id, turn.node_id]);
   const entry = rows[0];
-  if (!entry) throw new Error('Teach Back is no longer available.');
-  const teachBack = teachBackTurn({ conceptId: turn.node_id, title: entry.title, text: entry.text, ...entry.teach_back });
+  if (!entry || (entry.teach_back.strategy === 'critico' && !entry.critic_move)) throw new Error('Teach Back is no longer available.');
+  let defense: { choice: string; focus: CriticFocus } | undefined;
+  if (entry.critic_move && entry.critic_move !== 'choice') {
+    if (!entry.decision) throw new Error('The original choice is no longer available.');
+    defense = { choice: entry.decision, focus: entry.critic_move };
+  }
+  const teachBack = teachBackTurn({ conceptId: turn.node_id, title: entry.title, text: entry.text, ...entry.teach_back, defense });
   return { mode: 'teach_back', guidance: null, notebookReads, webRead, agent: { teachBack, previousInternalReads: 0 } } as const;
 }
 
@@ -810,12 +817,13 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         // TUTOR12: the question is on the node its action names (a recall of a resumption: another node than the section's, D14).
         const question = 'question' in action.args && action.args.question ? action.args.question : null;
         await client.query(`INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations,
-            rephrase_of, covered_target_ids, question, question_node_id, web_resources, web_search_issue, teach_back)
-          VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13,$14::jsonb,$15,$16::jsonb)`,
+            rephrase_of, covered_target_ids, question, question_node_id, web_resources, web_search_issue, teach_back, critic_move)
+          VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13,$14::jsonb,$15,$16::jsonb,$17)`,
         [entryId, turn.session_id, turn.project_id, turnId, entrySeq, action.args.presentation.message, action.action,
           options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null,
           covered, question, question === null ? null : action.args.conceptId, action.webResources ? JSON.stringify(action.webResources) : null, action.webSearchIssue ?? null,
-          turn.teach_back_entry_id ? JSON.stringify({ entryId: turn.teach_back_entry_id, role: action.args.intent }) : null]);
+          turn.teach_back_entry_id ? JSON.stringify({ entryId: turn.teach_back_entry_id, role: action.args.intent }) : null,
+          action.action === 'explain' ? action.args.criticMove ?? null : null]);
         if (action.studySuggestion && (action.action === 'explain' || action.action === 'ask' || action.action === 'artifact') && action.args.conceptId === turn.node_id) {
           await saveStudyGuidance(client, { projectId: turn.project_id, sessionId: turn.session_id, entryId, conceptId: turn.node_id, suggestion: action.studySuggestion });
         }

@@ -332,11 +332,11 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(await exerciseCount(id)).toBe(2);
     const context = await client.getProject(id);
     const before = tutorRequests;
-    tutorScript.push({ name: 'explain', args: { conceptId: 'joins', intent: 'critico', presentation: { message: 'Quando cambieresti ordinamento?' } } });
+    tutorScript.push({ name: 'explain', args: { conceptId: 'decision', intent: 'critico', presentation: { kind: 'criterio' } } });
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId: context.focus.activeSessionId!, expectedActivationVersion: context.focus.activationVersion,
-      text: 'Ordino le righe per data.', teachBack: { conceptId: 'joins', afterTurnId: context.conversation!.turnId!, topic: 'Ordinamento', strategy: 'critico' } });
+      text: 'Ordino le righe per data.', teachBack: { conceptId: 'joins', afterTurnId: context.conversation!.turnId!, critic: 'choice', strategy: 'critico' } });
     await turnDone(id, before);
-    expect((await client.getProject(id)).conversation!.entries.at(-1)?.teachBack).toMatchObject({ role: 'critico' });
+    expect((await client.getProject(id)).conversation!.entries.at(-1)?.teachBack).toMatchObject({ role: 'critico', move: 'criterio' });
     expect(await propose(id, 'Riprovo la join.')).toBeNull();
     expect(await exerciseCount(id)).toBe(2);
     // Leaving the node and coming back is not help: a new session, the same facts.

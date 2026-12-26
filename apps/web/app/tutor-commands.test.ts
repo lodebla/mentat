@@ -24,10 +24,24 @@ describe('TUTOR_COMMANDS', () => {
 
 describe('parseDraft', () => {
   it('opens the whole menu on a lone slash and filters it by prefix', () => {
-    expect(tokens('/')).toEqual(['shorter', 'example', 'diagram', 'detail', 'teachback']);
+    expect(tokens('/')).toEqual(['shorter', 'example', 'diagram', 'detail', 'teachback', 'feynman']);
+    expect(tokens('/fe')).toEqual(['feynman']);
     expect(tokens('/te')).toEqual(['teachback']);
     expect(tokens('/d')).toEqual(['diagram', 'detail']);
     expect(tokens('/sh')).toEqual(['shorter']);
+  });
+
+  it('prepares the explicit decision as a draft without turning an ordinary quote into a command', () => {
+    expect(parseDraft('/feynman')).toMatchObject({ kind: 'command', command: { token: 'feynman', choice: 'teachback' } });
+    expect(parseDraft('/feynman   Scelgo il titolo «Spiega perché»  ')).toMatchObject({ kind: 'command', topic: 'Scelgo il titolo «Spiega perché»' });
+    expect(parseDraft('«/feynman»')).toEqual({ kind: 'text' });
+    for (const draft of ['/feynman più\nrighe', '/feynman\nScelgo il bus', '/feynman\tuna scelta', '/feynman x\u2028y']) {
+      expect(parseDraft(draft).kind, draft).toBe('invalid_choice');
+    }
+    expect(cancelledDraft('/feynman\nScelgo il bus')).toBe('Scelgo il bus');
+    expect(parseDraft('/feynman/appunti')).toEqual({ kind: 'text' });
+    expect(parseDraft(`/feynman ${'x'.repeat(201)}`)).toEqual({ kind: 'invalid_choice', length: 201 });
+    expect(cancelledDraft('/feynman /example')).toBe(' /example');
   });
 
   it('keeps the Teach Back topic optional, separate from a quoted command or a choice of role', () => {

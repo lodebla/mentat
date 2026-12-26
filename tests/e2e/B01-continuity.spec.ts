@@ -32,7 +32,9 @@ test('la scelta resta utilizzabile dopo un guasto e la bozza resta copiabile se 
     await open.click();
     await explanation.fill('Scelgo la copia più vicina.');
     await dialog.getByRole('radio', { name: 'Critico' }).check();
-    await submit.click();
+    await expect(dialog.getByLabel('La tua scelta')).toHaveValue('');
+    await dialog.getByLabel('La tua scelta').fill('Scelgo la copia più vicina.');
+    await dialog.getByRole('button', { name: 'Invia scelta' }).click();
     await expect(chat.getByTestId('tutor-retry-turn')).toBeVisible();
     await chat.getByRole('button', { name: 'Riprendi la domanda' }).click();
     await expect(original).toBeFocused();

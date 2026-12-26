@@ -1,7 +1,7 @@
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { Type, type Static } from '@sinclair/typebox';
-import { WebContentTypeSchema } from '@mentat/contract';
+import { WebContentTypeSchema, type CriticMove } from '@mentat/contract';
 import { DEFAULT_TUTOR_TURN_LIMITS, judgeTutorResponse, type PedagogicalAction, type TutorToolCall, type TutorTurnState } from '@mentat/engine';
 import { CORE_TUTOR_TOOLS, createTutorToolRegistry, type ArtifactArgs, type AskArgs, type ExplainArgs, type ExerciseArgs, type NextArgs, type TutorToolDefinition, type TutorToolRegistry } from './tutor-tools';
 import { ProviderUsageObserver, type ObservedUsage } from './provider-usage';
@@ -48,7 +48,7 @@ export const WEB_SEARCH_TUTOR_TOOL: TutorToolDefinition = {
 
 export type TutorAgentAction =
   | { readonly action: 'ask'; readonly args: AskArgs }
-  | { readonly action: 'explain'; readonly args: ExplainArgs }
+  | { readonly action: 'explain'; readonly args: ExplainArgs & { readonly criticMove?: CriticMove } }
   | { readonly action: 'artifact'; readonly args: ArtifactArgs }
   | { readonly action: 'exercise'; readonly args: ExerciseArgs }
   | { readonly action: 'next'; readonly args: NextArgs }
@@ -109,7 +109,8 @@ export async function runTutorAgent(input: TutorSource & {
   const parseCall = (name: string, args: unknown): TutorToolCall => preparation && OTHER_ACTIONS.includes(name)
     ? { kind: 'pedagogical', action: name as PedagogicalAction } : registry.parse(name, args).call;
   const limits = { ...DEFAULT_TUTOR_TURN_LIMITS, rejectedResponses: input.correctionLimit ?? DEFAULT_TUTOR_TURN_LIMITS.rejectedResponses };
-  const inScope = (conceptId: unknown) => conceptId === input.conceptId || (typeof conceptId === 'string' && (input.otherConceptIds ?? []).includes(conceptId));
+  const inScope = (conceptId: unknown) => input.teachBack ? conceptId === input.teachBack.context.conceptId
+    : conceptId === input.conceptId || (typeof conceptId === 'string' && (input.otherConceptIds ?? []).includes(conceptId));
   const handlers: Readonly<Record<string, (args: unknown) => Promise<unknown>>> = preparation || input.teachBack ? {} : {
     ...input.internalTools,
     read_node: async (args) => {
@@ -252,7 +253,7 @@ export async function runTutorAgent(input: TutorSource & {
       const args = registry.parse(toolCall.name, toolCall.arguments).args as Exclude<TutorAgentAction, { action: 'next' | 'open_node' }>['args'] | undefined;
       if (!args || !inScope(args.conceptId)) {
         // A target's id given as the node's: the refusal names both ids, or the model repeats the same one.
-        conceptRefusal = `Il conceptId «${String(args?.conceptId)}» non è ammesso: usa l’id del nodo attivo, «${input.conceptId}», mai l’id di un target.`;
+        conceptRefusal = input.teachBack?.correction() ?? `Il conceptId «${String(args?.conceptId)}» non è ammesso: usa l’id del nodo attivo, «${input.conceptId}», mai l’id di un target.`;
         return { block: true, reason: conceptRefusal };
       }
       actionRefusal = await input.validateAction?.(args);

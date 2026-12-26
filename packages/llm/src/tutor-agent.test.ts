@@ -119,17 +119,19 @@ describe('Tutor agent: notebook search', () => {
 });
 
 it('keeps a rejected Teach Back response out of the stream and accepts only the requested role on the active node', async () => {
-  const reply = (intent: string, message: string, conceptId = 'joins') => ({ name: 'explain', args: { conceptId, intent, presentation: { message } } });
-  const accepted = reply('critico', 'Quando perderesti una riga importante?');
-  script.push(reply('allievo', 'Ruolo errato'), reply('critico', 'Nodo errato', 'other'), accepted);
+  requests.length = 0;
+  const reply = (intent: string, conceptId = 'decision') => ({ name: 'explain', args: { conceptId, intent, presentation: { kind: 'criterio' } } });
+  script.push(reply('allievo'), reply('critico', 'other'), reply('critico'));
   const partial: string[] = [];
   const result = await runTutorAgent({
     session: createPiModelSession({ configuration: configure(), endpoint }),
-    teachBack: teachBackTurn({ conceptId: 'joins', title: 'Join', text: 'Uso una inner join.', strategy: 'critico' }),
-    conceptId: 'joins', silenceTimeoutMs: 5_000,
+    teachBack: teachBackTurn({ conceptId: 'private-node', title: 'Private title', text: 'Uso una inner join.', strategy: 'critico' }),
+    conceptId: 'private-node', silenceTimeoutMs: 5_000,
     onProvisional: async (text) => { partial.push(text); },
   });
-  expect(result).toEqual({ action: 'explain', args: accepted.args });
+  expect(result).toEqual({ action: 'explain', args: { conceptId: 'private-node', intent: 'critico', criticMove: 'criterio', presentation: { message: expect.stringMatching(/^[^?]+\?$/) } } });
+  expect(requests).toHaveLength(3);
+  expect(JSON.stringify(requests)).not.toMatch(/private-node|Private title/);
   expect(partial).toEqual([]);
 });
 

@@ -44,11 +44,15 @@ export function commandOptionId(panelId: string, command: TutorCommand): string 
 
 function commandHint(parsed: Exclude<ParsedDraft, { kind: 'text' }>, target: CommandTarget): string {
   if (parsed.kind === 'unknown') return 'Comando sconosciuto. Per inviarlo come testo, mettilo tra virgolette.';
+  if (parsed.kind === 'invalid_choice') return parsed.length > TOPIC_MAX_LENGTH
+    ? `Accorcia la scelta (${parsed.length}/${TOPIC_MAX_LENGTH}). Alcuni simboli contano doppio.`
+    : 'Scrivi solo la scelta su una riga, dopo /feynman e uno spazio.';
   if (parsed.kind === 'invalid_topic') return parsed.length > TOPIC_MAX_LENGTH
     ? `Accorcia l’argomento (${parsed.length}/${TOPIC_MAX_LENGTH}). Alcuni simboli contano doppio.`
     : 'Scrivi l’argomento su una riga, senza caratteri di controllo.';
   if (target.kind === 'unavailable') return target.reason;
   if (parsed.kind === 'menu') return 'Tocca un comando o usa le frecce e Invio.';
+  if (parsed.command.token === 'feynman') return 'Apri il Critico e controlla la scelta prima di inviarla.';
   if (target.kind === 'teachback') return 'Apri Teach Back per scrivere la tua spiegazione. Non invii ancora nulla.';
   return parsed.topic ? 'Invia per chiedere la riformulazione.' : 'Puoi aggiungere il punto da chiarire prima di inviare.';
 }
@@ -70,7 +74,9 @@ export function CommandPanel({ id, parsed, target, active, replying, withFiles, 
         onMouseDown={(event) => event.preventDefault()} onClick={() => onComplete(command)}><code>/{command.token}</code> {command.label}</li>)}
     </ul>}
     {parsed.kind === 'command' && target.kind === 'ready' && <p className="tutor-command-summary"><strong>Versione {parsed.command.label}</strong> di «<InlineMarkdown text={excerptOf(target.entry.text)} />»{note && <small> · {note}</small>}</p>}
-    {parsed.kind === 'command' && target.kind === 'teachback' && <p className="tutor-command-summary"><strong>Teach Back</strong> · {parsed.topic ?? 'Concetto attuale'}{note && <small> · {note}</small>}</p>}
+    {parsed.kind === 'command' && target.kind === 'teachback' && <p className="tutor-command-summary">
+      {parsed.command.token === 'feynman' ? <><strong>Critico</strong>{parsed.topic && <> · {parsed.topic}</>}</>
+        : <><strong>Teach Back</strong> · {parsed.topic ?? 'Concetto attuale'}</>}{note && <small> · {note}</small>}</p>}
     <div className="tutor-command-foot">
       <span role="status" id={`${id}-status`} className="tutor-command-status">{commandHint(parsed, target)}</span>
       <button type="button" className="ghost small" data-testid="tutor-command-cancel" onClick={onCancel}>Annulla</button>

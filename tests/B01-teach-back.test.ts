@@ -30,9 +30,10 @@ it('fa scegliere il ruolo sul solo testo inviato, senza voto, risposta implicita
     const count = requests.length;
     await expect(client.sendTutorMessage(projectId, { ...command, replyToEntryId: first.entryId, commandId: newCommandId() })).rejects.toMatchObject({ status: 400 });
     await expect(client.sendTutorMessage(projectId, { ...command, teachBack: { ...teachBack, conceptId: 'b' }, commandId: newCommandId() })).rejects.toMatchObject({ status: 409 });
-    const message = 'Quale vincolo di spazio ti farebbe scegliere il braccio corto?';
+    const message = 'Vuoi confrontarti con il Critico? Indica solo la scelta. Il Critico non leggerà questa spiegazione.';
     const verdict = { ...answer('critico', 'La risposta è corretta.').args, previousAnswer: 'correct' };
-    enqueue({ name: 'explain', args: verdict, hold: gate.promise }, exercise, answer('critico', message));
+    enqueue({ name: 'explain', args: verdict, hold: gate.promise }, exercise,
+      { name: 'explain', args: { conceptId: 'a', intent: 'critico', presentation: { kind: 'invito' } } });
     const [receipt, duplicate] = await Promise.all([start(), start()]);
     expect(duplicate).toEqual(receipt);
     await expect.poll(() => requests.length, { timeout: 15_000 }).toBe(count + 1);
@@ -48,7 +49,7 @@ it('fa scegliere il ruolo sul solo testo inviato, senza voto, risposta implicita
     await expect.poll(async () => (await chat()).status, { timeout: 20_000 }).toBe('idle');
     const after = await chat();
     expect(after.entries.slice(before.entries.length).map(({ author, text, teachBack, replyToEntryId }) => [author, text, teachBack, replyToEntryId])).toEqual([
-      ['learner', command.text, { topic: teachBack.topic }, undefined], ['tutor', message, { entryId: receipt.refs.entryId, role: 'critico' }, undefined],
+      ['learner', command.text, { topic: teachBack.topic }, undefined], ['tutor', message, { entryId: receipt.refs.entryId, role: 'critico', move: 'invito', turnId: receipt.refs.turnId }, undefined],
     ]);
     expect(after.entries.find((entry) => entry.entryId === first.entryId)?.open).toBe(true);
     expect(after.exerciseInFlight).toBeFalsy();
@@ -113,15 +114,15 @@ it('non apre un allenamento durante il confronto anche se il progetto ha già un
     ordinary.resolve();
     await lesson;
     const afterTurnId = (await client.getProject(projectId)).conversation!.turnId!;
-    enqueue({ ...answer('critico', 'Funziona anche con tre file di quattro?'), hold: feedback.promise });
+    enqueue({ name: 'explain', args: { conceptId: 'decision', intent: 'critico', presentation: { kind: 'criterio' } }, hold: feedback.promise });
     const receipt = await client.sendTutorMessage(projectId, {
       sessionId, commandId: newCommandId(), expectedActivationVersion: 1, text: 'Conto le file e moltiplico per tre.',
-      teachBack: { afterTurnId, conceptId: 'a', strategy: 'critico' },
+      teachBack: { afterTurnId, conceptId: 'a', strategy: 'critico', critic: 'choice' },
     });
     expect(await waiting()).toEqual({ state: 'idle', available: false });
     await expect(client.waitingPractice(projectId, { sessionId, turnId: receipt.refs.turnId!, commandId: newCommandId(), action: 'open' })).rejects.toMatchObject({ status: 409 });
     feedback.resolve();
-    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.at(-1)?.text).toBe('Funziona anche con tre file di quattro?');
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.at(-1)?.teachBack).toMatchObject({ role: 'critico', move: 'criterio' });
   } finally { ordinary.resolve(); feedback.resolve(); await db.end(); await close(); }
 }, 95_000);
 

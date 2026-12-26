@@ -23,6 +23,12 @@ describe('Teach Back', () => {
       expect(registry.parse(other, reply('critico')).call).toEqual({ kind: 'unknown', name: other });
     }
     for (const intent of roles) {
+      if (intent === 'critico') {
+        expect(accepted(strategy, reply(intent, plain))).toBe(false);
+        expect(accepted(strategy, reply(intent, { kind: 'invito' }))).toBe(strategy === undefined);
+        expect(accepted(strategy, { ...reply(intent, { kind: 'criterio' }), conceptId: 'decision' })).toBe(strategy === 'critico');
+        continue;
+      }
       const presentations = intent === 'spiega' ? Object.values(moves) : [plain];
       for (const presentation of presentations) expect(accepted(strategy, reply(intent, presentation))).toBe(!strategy || intent === strategy);
     }
@@ -80,7 +86,10 @@ describe('Teach Back', () => {
       reply('spiega', { ...moves.solido, kind: 'ok' }),
       reply('spiega', { ...moves.solido, artifacts: [] }),
       reply('critico', { message: 'Guarda.', codeRefs: [] }),
-      ...['', '   ', '\n\t '].map((message) => reply('critico', { message })),
+      ...['', '   ', '\n\t '].map((message) => reply('allievo', { message })),
+      reply('critico', { kind: 'invito', message: 'Ecco un motivo.' }),
+      reply('allievo', { kind: 'invito' }),
+      reply('spiega', { kind: 'invito' }),
     ]) expect(accepted(undefined, args)).toBe(false);
   });
 
@@ -93,7 +102,10 @@ describe('Teach Back', () => {
     expect(delivered(moves.vago).presentation).toStrictEqual({ message: 'Da chiarire: «quello che resta?».\n\nA quale prezzo ti riferisci?' });
     expect(delivered(moves.mancante).presentation).toStrictEqual({ message: 'Manca un passaggio.\n\nSu quale base calcoli il secondo sconto？' });
     expect(delivered(moves.falso).presentation).toStrictEqual({ message: 'Da correggere: «70».\n\nIl secondo sconto non si somma al primo.' });
-    expect(delivered({ message: ' Quale dato?  ' }, 'critico')).toStrictEqual(reply('critico', { message: ' Quale dato?  ' }));
+    expect(delivered({ message: ' Quale dato?  ' }, 'allievo')).toStrictEqual(reply('allievo', { message: ' Quale dato?  ' }));
+    const invitation = teachBackTurn(node).deliver(reply('critico', { kind: 'invito' }));
+    expect(invitation).toMatchObject({ intent: 'critico', criticMove: 'invito', presentation: { message: expect.stringContaining('scelta') } });
+    expect(invitation.presentation.message).not.toContain('sconto');
   });
 
   it('identifies a bad quote without repeating the learner’s text', () => {
@@ -103,15 +115,15 @@ describe('Teach Back', () => {
     expect(JSON.stringify(call)).not.toContain('quello che resta');
   });
 
-  it('keeps the plain roles free of scores, coverage, questions, artifacts and references', () => {
-    const { registry } = teachBackTurn({ ...node, strategy: 'critico' });
+  it('keeps the plain role free of scores, coverage, questions, artifacts and references', () => {
+    const { registry } = teachBackTurn({ ...node, strategy: 'allievo' });
     for (const args of [
-      ...['', '   ', '\n\t '].map((message) => reply('critico', { message })),
-      { ...reply('critico'), targetIds: ['a'] },
-      { ...reply('critico'), question: 'Quanto paghi?' },
-      { ...reply('critico'), previousAnswer: 'correct' },
-      { ...reply('critico'), presentation: { message: 'Guarda.', artifacts: [{ type: 'diagram', goal: 'sconto' }] } },
-      { ...reply('critico'), presentation: { message: 'Guarda.', codeRefs: [] } },
+      ...['', '   ', '\n\t '].map((message) => reply('allievo', { message })),
+      { ...reply('allievo'), targetIds: ['a'] },
+      { ...reply('allievo'), question: 'Quanto paghi?' },
+      { ...reply('allievo'), previousAnswer: 'correct' },
+      { ...reply('allievo'), presentation: { message: 'Guarda.', artifacts: [{ type: 'diagram', goal: 'sconto' }] } },
+      { ...reply('allievo'), presentation: { message: 'Guarda.', codeRefs: [] } },
     ]) expect(registry.parse('explain', args).call).toMatchObject({ argumentError: expect.any(String) });
   });
 
@@ -152,7 +164,7 @@ describe('Teach Back', () => {
     const data = { conceptId: injected, title: injected, topic: injected, text: injected };
     for (const strategy of [undefined, ...roles]) {
       const turn = teachBackTurn({ ...data, strategy });
-      expect(turn.context).toEqual(data);
+      expect(turn.context).toEqual(strategy === 'critico' ? { conceptId: 'decision', choice: injected } : data);
       expect(turn.systemPrompt).not.toContain(injected);
       expect(turn.correction(`/${injected} Unexpected property`)).not.toContain(injected);
       expect(JSON.stringify(turn.registry.tools)).not.toContain(injected);

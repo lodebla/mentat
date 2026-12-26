@@ -14,14 +14,44 @@ it('prepares, switches role or exits without a command. Only an explicit send us
   expect(canSubmit(draft, anchor)).toBe(false);
   expect(transition(written, { type: 'close' })).toEqual(idle);
   const changed = transition(written, { type: 'edit', patch: { strategy: 'critico' } });
-  expect(transition(changed, { type: 'send', anchor, commandId })).toEqual({ phase: 'sending', request: {
-    sessionId, commandId, text: 'Ricavo meno costo.', expectedActivationVersion: 1,
-    teachBack: { afterTurnId, conceptId: 'nodo:a', topic: 'Margine', strategy: 'critico' },
+  expect(canSubmit(changed, anchor)).toBe(false);
+  expect(transition(changed, { type: 'send', anchor, commandId })).toBe(changed);
+  const choice = transition(changed, { type: 'edit', patch: { choice: '  Scelgo il margine.  ' } });
+  expect(transition(choice, { type: 'send', anchor, commandId })).toEqual({ phase: 'sending', request: {
+    sessionId, commandId, text: 'Scelgo il margine.', expectedActivationVersion: 1,
+    teachBack: { afterTurnId, conceptId: 'nodo:a', strategy: 'critico', critic: 'choice' },
   } });
   const auto = transition(changed, { type: 'edit', patch: { strategy: undefined, topic: '  ' } });
   expect(transition(auto, { type: 'send', anchor, commandId })).toStrictEqual({ phase: 'sending', request: {
     sessionId, commandId, text: 'Ricavo meno costo.', expectedActivationVersion: 1, teachBack: { afterTurnId, conceptId: 'nodo:a' },
   } });
+});
+
+it('keeps a decision separate from the explanation and accepts only a single short line', () => {
+  const choose = (choice: string) => transition(written, { type: 'edit', patch: { strategy: 'critico', choice } });
+  for (const text of [' ', 'Scelgo\nil margine', 'x'.repeat(201), 'x\u0000y', 'x\u2029y', '\ud800']) {
+    expect(canSubmit(choose(text), anchor)).toBe(false);
+  }
+  const picked = choose('x'.repeat(200));
+  expect(canSubmit(picked, anchor)).toBe(true);
+  const back = transition(picked, { type: 'edit', patch: { strategy: 'spiega' } });
+  expect(transition(back, { type: 'send', anchor, commandId })).toEqual(sending);
+  const again = transition(back, { type: 'edit', patch: { strategy: 'critico' } });
+  expect(transition(again, { type: 'send', anchor, commandId })).toMatchObject({ request: { text: 'x'.repeat(200) } });
+});
+
+it('submits only the new answer, anchored to the question, and replays exactly that answer after reload', () => {
+  const defense = { choice: 'Scelgo il margine.', question: 'Quale dato lo giustifica?' };
+  const opened = transition(idle, { type: 'open', anchor, defense });
+  expect(canSubmit(opened, anchor)).toBe(false);
+  const answered = transition(opened, { type: 'edit', patch: { text: 'Il costo è variabile.' } });
+  expect(canSubmit(answered, { ...anchor, afterTurnId: commandId })).toBe(false);
+  const sent = transition(answered, { type: 'send', anchor, commandId });
+  expect(sent).toStrictEqual({ phase: 'sending', request: { commandId, sessionId, expectedActivationVersion: 1,
+    text: 'Il costo è variabile.', teachBack: { afterTurnId, conceptId: 'nodo:a', strategy: 'critico', critic: 'answer' } } });
+  if (sent.phase !== 'sending') throw new Error('Missing answer');
+  const shown = transition(recoverTeachBack(JSON.stringify(sent.request), anchor), { type: 'show' });
+  expect(transition(shown, { type: 'send', anchor, commandId: sessionId })).toStrictEqual(sent);
 });
 
 it('keeps the previous feedback only while rewriting the same explanation and never sends it as evidence', () => {
