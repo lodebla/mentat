@@ -187,6 +187,7 @@ it.each([
   ['n!+1', 'n! + 1'], ['Funziona!', 'funziona'], ['Davvero!! Sì', 'davvero sì'], ['x!=3', 'x != 3'], ['℃', '°C'],
   ['A', '\u200bA!?'], ['3! Poi controllo', '3 poi controllo'], ['n!!?', 'n'],
   ['X²', 'x ²'], ['10\u200b⁻³', '10⁻ ³'], ['ｘ²', 'x²'], ['H₂O', 'h₂o'], ['5 ㎡', '5 m²'],
+  ['5 ㍸', '5 dm²'], ['5 ㍹', '5 dm³'], ['5 ㎯', '5 rad∕s²'],
 ])('treats %j and %j as the same text', (first, second) => {
   expect(judged(first, second)).toBe('duplicate');
 });
@@ -197,6 +198,7 @@ it.each([
   ['n! - 1', 'n - 1'], ['n!!', 'n!'],
   ['10⁻³', '10-3'], ['x²', 'x2'], ['H₂O', 'H2O'], ['10⁻³', '10₋₃'], ['10²', '102'], ['10²³', '10² ³'],
   ['10⁻³', '10^-3'], ['H₂O', 'H_2O'], ['n²!', 'n²'], ['5 ㎡', '5 m2'],
+  ['5 ㍹', '5 dm3'], ['5 ㎯', '5 rad∕s2'],
 ])('lets %j and %j be reviewed as different answers', (first, second) => {
   expect(judged(first, second)).toBe('review');
 });

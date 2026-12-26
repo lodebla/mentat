@@ -28,7 +28,7 @@ const fold = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[\p
 
 function canonical(answer: string) {
   const visible = answer.replace(/(?!\s)[\p{Default_Ignorable_Code_Point}\p{Cc}]/gu, '')
-    .replace(/[\u339F-\u33A6\u33A8]/gu, (unit) => unit.normalize('NFKC').replace(/[23]$/, (power) => power === '2' ? '²' : '³'));
+    .replace(/[\u3378\u3379\u339F-\u33A6\u33A8\u33AF]/gu, (unit) => unit.normalize('NFKC').replace(/[23]$/, (power) => power === '2' ? '²' : '³'));
   if (!raised.test(visible) && !lowered.test(visible)) return fold(visible).match(tokens)?.join(' ');
 
   // Tokenize across levels so 3! keeps its operator even in n³!. Removed controls cannot collide with the level prefixes.
