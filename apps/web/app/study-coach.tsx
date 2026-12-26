@@ -65,7 +65,7 @@ function ActivityChoice({ data, active, start, disabled }: {
   const saved = data.preferences.technique;
   return <fieldset className="activity-choice" disabled={disabled}>
     <legend>Solo per questa attività</legend>
-    <label>Tecnica da usare<select value={technique} onChange={(e) => setSelected(e.target.value as StudyActivity['technique'])}>
+    <label>Tecnica da usare<select data-testid="study-activity-technique" value={technique} onChange={(e) => setSelected(e.target.value as StudyActivity['technique'])}>
       {data.strategies.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
     </select></label>
     <div aria-live="polite">
@@ -76,7 +76,7 @@ function ActivityChoice({ data, active, start, disabled }: {
         ? <>tornerà a <strong>{label(data, saved)}</strong></> : data.experiment.status === 'running'
           ? 'riprenderà il confronto personale' : 'riprenderà a scegliere in base ai tuoi risultati'}.</small>
     </div>
-    <button type="button" className="primary" onClick={() => start(technique)}>Avvia attività</button>
+    <button data-testid="study-activity-start" type="button" className="primary" onClick={() => start(technique)}>Avvia attività</button>
   </fieldset>;
 }
 
@@ -108,27 +108,27 @@ function StudyForm({ data, save, busy, start, changed }: {
       {start && <ActivityChoice data={data} active={active} start={start} disabled={busy} />}
       {changed && !busy && <p role="status">La chat è cambiata. Riapri il metodo di studio per scegliere una tecnica.</p>}
       <fieldset disabled={busy}><legend>Su questo argomento</legend>
-        <label>Difficoltà prevista<select value={checkIn.predictedDifficulty ?? 0} onChange={(e) => setCheckIn({ ...checkIn, predictedDifficulty: Number(e.target.value) as 1 | 2 | 3 || null })}>
+        <label>Difficoltà prevista<select data-testid="study-difficulty" value={checkIn.predictedDifficulty ?? 0} onChange={(e) => setCheckIn({ ...checkIn, predictedDifficulty: Number(e.target.value) as 1 | 2 | 3 || null })}>
           {difficulties.map((name, value) => <option value={value} key={value}>{name}</option>)}</select></label>
-        <label>A che punto sei?<select value={checkIn.reflection ?? ''} onChange={(e) => setCheckIn({ ...checkIn, reflection: (e.target.value || null) as Active['checkIn']['reflection'] })}>
+        <label>A che punto sei?<select data-testid="study-reflection" value={checkIn.reflection ?? ''} onChange={(e) => setCheckIn({ ...checkIn, reflection: (e.target.value || null) as Active['checkIn']['reflection'] })}>
           {reflection.map(([value, name]) => <option value={value} key={value}>{name}</option>)}</select></label>
-        {active.related.length > 0 && <label>Lo confondo con<select value={checkIn.confusedWith ?? ''} onChange={(e) => setCheckIn({ ...checkIn, confusedWith: e.target.value || null })}>
+        {active.related.length > 0 && <label>Lo confondo con<select data-testid="study-confused-with" value={checkIn.confusedWith ?? ''} onChange={(e) => setCheckIn({ ...checkIn, confusedWith: e.target.value || null })}>
           <option value="">Nessun altro argomento</option>{active.related.map((node) => <option key={node.id} value={node.id}>{node.title}</option>)}</select></label>}
-        <button type="button" className="secondary small" disabled={JSON.stringify(checkIn) === JSON.stringify(active.checkIn)}
+        <button data-testid="study-check-in" type="button" className="secondary small" disabled={JSON.stringify(checkIn) === JSON.stringify(active.checkIn)}
           onClick={() => save({ type: 'check_in', checkIn, expectedVersion: active.version, sessionId: active.sessionId, activationVersion: active.activationVersion, conceptId: active.conceptId })}>Aggiorna proposta</button>
       </fieldset>
     </>}
     <fieldset disabled={busy}><legend>Per tutto il progetto</legend>
-      <label>Tempo per sessione<select value={prefs.minutes} onChange={(e) => setPrefs({ ...prefs, minutes: Number(e.target.value) as Preferences['minutes'] })}>
+      <label>Tempo per sessione<select data-testid="study-minutes" value={prefs.minutes} onChange={(e) => setPrefs({ ...prefs, minutes: Number(e.target.value) as Preferences['minutes'] })}>
         {[5, 15, 30].map((n) => <option value={n} key={n}>{n} minuti</option>)}</select></label>
-      <label>Strategia preferita<select value={prefs.technique ?? ''} onChange={(e) => setPrefs({ ...prefs, technique: (e.target.value || null) as Preferences['technique'] })}>
+      <label>Strategia preferita<select data-testid="study-preference" value={prefs.technique ?? ''} onChange={(e) => setPrefs({ ...prefs, technique: (e.target.value || null) as Preferences['technique'] })}>
         <option value="">Adatta ai miei risultati</option>{data.strategies.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
       {chosen && <small>{chosen.condition}</small>}
-      <label className="study-toggle"><input type="checkbox" checked={prefs.waitingEnabled} onChange={(e) => setPrefs({ ...prefs, waitingEnabled: e.target.checked })} />
+      <label className="study-toggle"><input data-testid="study-waiting" type="checkbox" checked={prefs.waitingEnabled} onChange={(e) => setPrefs({ ...prefs, waitingEnabled: e.target.checked })} />
         <span>Proponi allenamenti mentre aspetto il Tutor<small>Facoltativi. Non cambiano voti, progressi o memoria.</small></span></label>
-      <label className="study-toggle"><input type="checkbox" checked={prefs.experiment} onChange={(e) => setPrefs({ ...prefs, experiment: e.target.checked })} />
+      <label className="study-toggle"><input data-testid="study-experiment" type="checkbox" checked={prefs.experiment} onChange={(e) => setPrefs({ ...prefs, experiment: e.target.checked })} />
         <span>Confronta due strategie sui miei risultati<small>Con la strategia automatica il Tutor alterna richiamo e spiegazione personale. Confronta i risultati a 14 e 30 giorni. Puoi interrompere quando vuoi.</small></span></label>
-      <button type="button" className={start ? 'secondary small' : 'primary small'} disabled={JSON.stringify(prefs) === JSON.stringify(data.preferences)}
+      <button data-testid="study-save" type="button" className={start ? 'secondary small' : 'primary small'} disabled={JSON.stringify(prefs) === JSON.stringify(data.preferences)}
         onClick={() => save({ type: 'preferences', preferences: prefs, expectedVersion: data.version })}>Salva preferenze</button>
     </fieldset>
     <Signals data={data} />
@@ -193,12 +193,12 @@ function StudyDialog({ projectId, client, chat, close }: Props & { close(): void
   }
   return <dialog ref={ref} className="study-coach" aria-label="Metodo di studio" onCancel={close}
     onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}>
-    <header><h2>Metodo di studio</h2><button className="ghost small" type="button" onClick={close}>Chiudi</button>
+    <header><h2>Metodo di studio</h2><button data-testid="study-close" className="ghost small" type="button" onClick={close}>Chiudi</button>
       <div role="status">{busy || (!data && !problem ? 'Caricamento…' : message)}</div>
     </header>
     {problem && <p role="alert">{problem} {unconfirmed
-      ? <button type="button" onClick={() => void submitActivity(unconfirmed)}>Riprova l’avvio</button>
-      : <button type="button" onClick={() => { setData(undefined); setReload(reload + 1); setProblem(''); setMessage(''); }}>Ricarica</button>}</p>}
+      ? <button data-testid="study-activity-retry" type="button" onClick={() => void submitActivity(unconfirmed)}>Riprova l’avvio</button>
+      : <button data-testid="study-reload" type="button" onClick={() => { setData(undefined); setReload(reload + 1); setProblem(''); setMessage(''); }}>Ricarica</button>}</p>}
     {data && <StudyForm data={data} key={`${data.active?.sessionId}:${data.active?.conceptId}:${data.active?.activationVersion}`} busy={!!busy || !!problem}
       start={start} changed={!!afterTurnId && !current} save={save} />}
   </dialog>;
@@ -207,6 +207,6 @@ function StudyDialog({ projectId, client, chat, close }: Props & { close(): void
 export function StudyCoachButton(props: Props) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  return <><button ref={trigger} type="button" aria-haspopup="dialog" className="ghost small study-open" onClick={() => setOpen(true)}>Metodo di studio</button>
+  return <><button data-testid="study-open" ref={trigger} type="button" aria-haspopup="dialog" className="ghost small study-open" onClick={() => setOpen(true)}>Metodo di studio</button>
     {open && createPortal(<StudyDialog {...props} key={props.projectId} close={() => { setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); }} />, document.body)}</>;
 }

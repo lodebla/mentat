@@ -796,8 +796,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           {previousQuestion && newQuestion && <div className="tutor-exercise-confirm" role="group" aria-label="Destinazione della bozza">
             <p>La bozza era per «{previousQuestion.text}». La nuova domanda è «{newQuestion.text}». A quale rispondi?</p>
             <div className="tutor-exercise-confirm-actions">
-              <button ref={previousQuestionButton} type="button" onClick={() => { setReplyTo({ entryId: previousQuestion.entryId, text: previousQuestion.text }); composer.current?.focus(); }}>Alla precedente</button>
-              <button type="button" onClick={() => {
+              <button data-testid="tutor-draft-previous" ref={previousQuestionButton} type="button" onClick={() => { setReplyTo({ entryId: previousQuestion.entryId, text: previousQuestion.text }); composer.current?.focus(); }}>Alla precedente</button>
+              <button data-testid="tutor-draft-latest" type="button" onClick={() => {
                 if (newQuestion.open) setReplyTo({ entryId: newQuestion.entryId, text: newQuestion.text });
                 else setDraftQuestion(newQuestion.entryId);
                 composer.current?.focus();
@@ -854,7 +854,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
                 turnId: shown?.sessionId === activeSession.sessionId ? shown.turnId : undefined, ready: activityReady }} />}
             {study && <ArtifactLibraryButton key={snapshot.projectId} client={client} projectId={snapshot.projectId} />}
             {study && !exerciseInFlight && teachBack.trigger}
-            {!away && !responding && waitingQuestion && activeSession?.kind === 'study' && <button className="ghost small" type="button" disabled={pending} onClick={() => void sendShortcut(HINT_REQUEST_MESSAGE)}>Un indizio</button>}
+            {!away && !responding && waitingQuestion && activeSession?.kind === 'study' && <button data-testid="tutor-hint" className="ghost small" type="button" disabled={pending} onClick={() => void sendShortcut(HINT_REQUEST_MESSAGE)}>Un indizio</button>}
             {text.length > 0 && <span className="tutor-composer-count" aria-hidden="true">{text.length} {text.length === 1 ? 'carattere' : 'caratteri'}</span>}
             <p id={`${composerId}-hint`} className="tutor-composer-hint">Invio per inviare · Maiusc+Invio per andare a capo · Ctrl/⌘+Invio per inviare sempre · Alt+. per fermare il Tutor{study && ' · / per i comandi'}</p>
           </div>

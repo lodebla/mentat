@@ -31,18 +31,18 @@ function Exercise({ question, busy, onAnswer, skip }: {
     <TutorMarkdown text={item.prompt} />
     <ExerciseMaterial item={item} />
     {item.options?.map((option) => <label key={option.id} className="study-toggle">
-      <input type={single ? 'radio' : 'checkbox'} name={`wait-${question.practiceId}`} checked={choices.includes(option.id)}
+      <input data-testid={`practice-option-${option.id}`} type={single ? 'radio' : 'checkbox'} name={`wait-${question.practiceId}`} checked={choices.includes(option.id)}
         onChange={(e) => setChoices(single ? [option.id] : e.target.checked ? [...choices, option.id] : choices.filter((id) => id !== option.id))} />
       <InlineMarkdown text={option.text} /></label>)}
     {item.leftItems?.map(({ id, text }) => <label key={id}><InlineMarkdown text={text} />
-      <select value={values[id] ?? ''} onChange={(e) => select(id, e.target.value)}><option value="">Abbina…</option>
+      <select data-testid={`practice-match-${id}`} value={values[id] ?? ''} onChange={(e) => select(id, e.target.value)}><option value="">Abbina…</option>
         {item.rightOptions?.map((one) => <option key={one.id} value={one.id}>{one.text}</option>)}</select></label>)}
     {item.spaces?.map(({ id, options }) => <label key={id}>Spazio {id}
-      {options ? <select value={values[id] ?? ''} onChange={(e) => select(id, e.target.value)}><option value="">Completa…</option>
+      {options ? <select data-testid={`practice-space-${id}`} value={values[id] ?? ''} onChange={(e) => select(id, e.target.value)}><option value="">Completa…</option>
         {options.map((one) => <option key={one.id} value={one.id}>{one.text}</option>)}</select>
-        : <input value={values[id] ?? ''} maxLength={1000} onChange={(e) => select(id, e.target.value)} />}</label>)}
-    <div><button type="button" className="primary small" onClick={answer} disabled={!complete}>Controlla</button>
-      <button type="button" className="ghost small" onClick={skip}>Salta</button></div>
+        : <input data-testid={`practice-space-${id}`} value={values[id] ?? ''} maxLength={1000} onChange={(e) => select(id, e.target.value)} />}</label>)}
+    <div><button data-testid="practice-check" type="button" className="primary small" onClick={answer} disabled={!complete}>Controlla</button>
+      <button data-testid="practice-skip" type="button" className="ghost small" onClick={skip}>Salta</button></div>
   </fieldset>;
 }
 
@@ -86,11 +86,11 @@ export function WaitingPracticePanel({ projectId, sessionId, turnId, waiting, cl
       } else setError('Non riesco a confermare l’operazione. Aggiorna l’allenamento.');
     } finally { setBusy(false); }
   }
-  const open = (title: string) => waiting && turnId && <button className="secondary small" type="button" disabled={busy}
+  const open = (title: string) => waiting && turnId && <button data-testid="practice-open" className="secondary small" type="button" disabled={busy}
     onClick={() => perform({ action: 'open', commandId: newCommandId(), sessionId, turnId })}>{title}</button>;
   if (!error && (!current || (current.state === 'idle' && (!current.available || !waiting || !turnId)) || (current.state === 'checked' && current.practiceId === dismissed && !(waiting && turnId && current.available)))) return null;
   return <section className="waiting-practice" aria-label="Allenamento facoltativo">
-    {error && <p role="alert">{error} <button type="button" onClick={() => { setError(''); setRefresh((n) => n + 1); }}>Aggiorna</button></p>}
+    {error && <p role="alert">{error} <button data-testid="practice-refresh" type="button" onClick={() => { setError(''); setRefresh((n) => n + 1); }}>Aggiorna</button></p>}
     {current?.state === 'idle' && current.available && <>{open('Allenati mentre aspetti')} <small>Nessun voto. Non cambia i progressi o la memoria.</small></>}
     {current?.state === 'question' && <>
       <small role="status">{waiting ? 'Allenamento senza voto' : 'Il Tutor ha risposto. Puoi finire o saltare.'}</small>
@@ -100,7 +100,7 @@ export function WaitingPracticePanel({ projectId, sessionId, turnId, waiting, cl
     </>}
     {current?.state === 'checked' && <>
       {current.practiceId !== dismissed && <><p role="status"><InlineMarkdown text={current.explanation} /></p>
-        <button type="button" className="ghost small" onClick={() => setDismissed(current.practiceId)}>Chiudi allenamento</button></>}
+        <button data-testid="practice-close" type="button" className="ghost small" onClick={() => setDismissed(current.practiceId)}>Chiudi allenamento</button></>}
       {current.available && open('Un’altra domanda')}
     </>}
   </section>;
