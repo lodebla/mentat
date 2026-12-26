@@ -44,10 +44,10 @@ function Frame({ title, close, status, problem, retry, children }: { title: stri
     return () => dialog.close();
   }, []);
   return <dialog ref={ref} className="artifact-library" aria-label={title} onCancel={(event) => { event.preventDefault(); close(); }}>
-    <header><h2>{title}</h2><button className="ghost small" type="button" onClick={close}>Chiudi</button>
+    <header><h2>{title}</h2><button data-testid="library-close" className="ghost small" type="button" onClick={close}>Chiudi</button>
       <div role="status">{status}</div>
     </header>
-    {problem && <p role="alert">{problem} <button type="button" className="small" onClick={retry}>Ricarica</button></p>}
+    {problem && <p role="alert">{problem} <button data-testid="library-reload" type="button" className="small" onClick={retry}>Ricarica</button></p>}
     {children}
   </dialog>;
 }
@@ -110,14 +110,14 @@ function LibraryDialog({ projectId, client, close }: { projectId: string; client
     {view && view.entries.length === 0 && <p className="artifact-library-empty">La libreria è vuota. Per aggiungere un artefatto usa «Salva in libreria» accanto all’artefatto nel Tutor.</p>}
     {view && view.entries.length > 0 && <>
       <div className="artifact-library-filters" role="search">
-        <label>Cerca <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Titolo, concetto, obiettivo…" /></label>
-        <label>Tipo <select value={type} onChange={(event) => setType(event.target.value)}>
+        <label>Cerca <input data-testid="library-search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Titolo, concetto, obiettivo…" /></label>
+        <label>Tipo <select data-testid="library-type" value={type} onChange={(event) => setType(event.target.value)}>
           <option value="">Tutti</option>{types.map((value) => <option key={value} value={value}>{typeLabel(value)}</option>)}
         </select></label>
-        <label>Livello <select value={level} onChange={(event) => setLevel(event.target.value)}>
+        <label>Livello <select data-testid="library-level" value={level} onChange={(event) => setLevel(event.target.value)}>
           <option value="">Tutti</option><option value="1">1</option><option value="2">2</option><option value="3">3</option>
         </select></label>
-        <label>Mostra <select value={filter} onChange={(event) => setFilter(event.target.value as Filter)}>
+        <label>Mostra <select data-testid="library-filter" value={filter} onChange={(event) => setFilter(event.target.value as Filter)}>
           <option value="all">Tutti</option><option value="available">Disponibili</option>
           <option value="linked">Collegati a questo progetto</option><option value="compatible">Collegabili qui</option>
         </select></label>
@@ -147,7 +147,7 @@ function LibraryEntry({ item, projectId, targets, busy, run }: { item: LibraryIt
     {!item.available && <p className="artifact-library-warning">Non si può collegare: è superato da una versione più recente, incompleto o segnalato.</p>}
     {item.available && item.labOffline && <p className="artifact-library-warning">Laboratorio disattivato. I collegamenti restano salvati, ma il Tutor non può usare il materiale finché il laboratorio non torna attivo.</p>}
     <details>
-      <summary>Dettagli</summary>
+      <summary data-testid={`library-details-${item.id}`}>Dettagli</summary>
       <dl>
         <div><dt>Obiettivo</dt><dd>{item.target}</dd></div>
         <div><dt>Concetto</dt><dd>{item.concept}</dd></div>
@@ -163,30 +163,30 @@ function LibraryEntry({ item, projectId, targets, busy, run }: { item: LibraryIt
       {confirming
         ? <div className="artifact-library-confirm" role="group" aria-label="Conferma rimozione">
             <p>Rimuovere «{item.title}» dalla libreria privata? L’artefatto originale in questo progetto resta com’è.</p>
-            <button type="button" className="danger small" disabled={busy} onClick={() => void run({ type: 'remove', ...ref }, 'Rimosso dalla libreria.')}>Rimuovi</button>
-            <button type="button" className="ghost small" disabled={busy} onClick={() => setConfirming(false)}>Annulla</button>
+            <button data-testid={`library-remove-confirm-${item.id}`} type="button" className="danger small" disabled={busy} onClick={() => void run({ type: 'remove', ...ref }, 'Rimosso dalla libreria.')}>Rimuovi</button>
+            <button data-testid={`library-remove-cancel-${item.id}`} type="button" className="ghost small" disabled={busy} onClick={() => setConfirming(false)}>Annulla</button>
           </div>
-        : <button type="button" className="ghost small" disabled={busy} onClick={() => setConfirming(true)}>Rimuovi dalla libreria…</button>}
+        : <button data-testid={`library-remove-${item.id}`} type="button" className="ghost small" disabled={busy} onClick={() => setConfirming(true)}>Rimuovi dalla libreria…</button>}
     </> : <>
       {item.bindings.map((binding) => {
         const target = targets.find((candidate) => candidate.id === binding.targetId);
         return <p key={JSON.stringify([binding.targetId,binding.targetRevision])} className="artifact-library-binding">
           <span>Collegato a «{target?.title ?? 'obiettivo non più presente'}»{!target || target.revision !== binding.targetRevision || target.level !== item.level ? ' · l’obiettivo è cambiato, il Tutor non lo usa' : ''}</span>
-          <button type="button" className="ghost small" disabled={busy} onClick={() => void run({ type: 'unlink', ...ref, ...binding }, 'Collegamento rimosso.')}>Scollega</button>
+          <button data-testid={`library-unlink-${item.id}-${binding.targetId}-${binding.targetRevision}`} type="button" className="ghost small" disabled={busy} onClick={() => void run({ type: 'unlink', ...ref, ...binding }, 'Collegamento rimosso.')}>Scollega</button>
         </p>;
       })}
       {item.available && (chosen
         ? <div className="artifact-library-link">
-            <label>Collega all’obiettivo <select value={chosen.id} disabled={busy} onChange={(event) => setTargetId(event.target.value)}>
+            <label>Collega all’obiettivo <select data-testid={`library-destination-${item.id}`} value={chosen.id} disabled={busy} onChange={(event) => setTargetId(event.target.value)}>
               {linkable.map((target) => <option key={target.id} value={target.id}>{target.title} · {target.statement}</option>)}
             </select></label>
-            <button type="button" className="small" disabled={busy}
+            <button data-testid={`library-link-${item.id}`} type="button" className="small" disabled={busy}
               onClick={() => void run({ type: 'link', ...ref, targetId: chosen.id, targetRevision: chosen.revision }, item.labOffline ? 'Collegamento salvato. Il laboratorio è disattivato.' : 'Collegato: il Tutor può usarlo per questo obiettivo.')}>Collega</button>
           </div>
         : item.bindings.length === 0 && <p className="artifact-library-hint">Nessun obiettivo di livello {item.level} in questo progetto.</p>)}
       {item.bindings.length > 0 && <p className="artifact-library-feedback"><span>Ti è stato utile?</span>
-        <button type="button" className="ghost small" disabled={busy} onClick={() => void run({ type: 'feedback', ...ref, useful: true }, 'Grazie, valutazione registrata.')}>Utile</button>
-        <button type="button" className="ghost small" disabled={busy} onClick={() => void run({ type: 'feedback', ...ref, useful: false }, 'Grazie, valutazione registrata.')}>Non utile</button>
+        <button data-testid={`library-useful-${item.id}`} type="button" className="ghost small" disabled={busy} onClick={() => void run({ type: 'feedback', ...ref, useful: true }, 'Grazie, valutazione registrata.')}>Utile</button>
+        <button data-testid={`library-not-useful-${item.id}`} type="button" className="ghost small" disabled={busy} onClick={() => void run({ type: 'feedback', ...ref, useful: false }, 'Grazie, valutazione registrata.')}>Non utile</button>
       </p>}
     </>}
   </li>;
@@ -221,19 +221,19 @@ function SaveDialog({ projectId, artifactId, artifactVersion, summary, close }: 
       : view && targets.length === 0 ? <p className="artifact-library-empty">Questo progetto non ha obiettivi attuali: per salvare serve un obiettivo a cui riferire l’artefatto.</p>
       : view && <form className="artifact-library-save" onSubmit={save}>
         <p className="artifact-library-note">Resta nella tua libreria privata: non viene pubblicato né condiviso con altre persone. Si salva la versione {artifactVersion} di questo artefatto.</p>
-        <label>Titolo <input value={title} maxLength={120} required onChange={(event) => setTitle(event.target.value)} /></label>
-        <label>Obiettivo <select value={target?.id ?? ''} onChange={(event) => setTargetId(event.target.value)}>
+        <label>Titolo <input data-testid="library-title" value={title} maxLength={120} required onChange={(event) => setTitle(event.target.value)} /></label>
+        <label>Obiettivo <select data-testid="library-target" value={target?.id ?? ''} onChange={(event) => setTargetId(event.target.value)}>
           {targets.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.title} · {candidate.statement} · livello {candidate.level}</option>)}
         </select></label>
         {target && <small>{target.statement}</small>}
-        <label>Lingua <input value={language} list="artifact-library-languages" maxLength={30} aria-invalid={!languageOk} onChange={(event) => setLanguage(event.target.value)} /></label>
+        <label>Lingua <input data-testid="library-language" value={language} list="artifact-library-languages" maxLength={30} aria-invalid={!languageOk} onChange={(event) => setLanguage(event.target.value)} /></label>
         <datalist id="artifact-library-languages"><option value="it" /><option value="en" /><option value="fr" /><option value="de" /><option value="es" /></datalist>
         {!languageOk && <small role="alert">Usa un codice di lingua come «it» o «en-GB».</small>}
-        <label className="artifact-library-consent"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
+        <label className="artifact-library-consent"><input data-testid="library-consent" type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
           <span>Confermo che l’artefatto è indipendente da questo progetto e privo di dati privati: appunti, risposte, codice personale, allegati o citazioni del repository.</span></label>
         <div className="actions">
-          <button type="submit" disabled={busy || !!problem || !confirmed || !title.trim() || !languageOk} aria-busy={busy}>Salva</button>
-          <button type="button" className="ghost" disabled={busy} onClick={close}>Annulla</button>
+          <button data-testid="library-save" type="submit" disabled={busy || !!problem || !confirmed || !title.trim() || !languageOk} aria-busy={busy}>Salva</button>
+          <button data-testid="library-cancel" type="button" className="ghost" disabled={busy} onClick={close}>Annulla</button>
         </div>
       </form>}
   </Frame>;
@@ -241,12 +241,12 @@ function SaveDialog({ projectId, artifactId, artifactVersion, summary, close }: 
 
 export function ArtifactLibraryButton({ projectId, client }: { projectId: string; client: MentatClient }) {
   const { open, setOpen, trigger, close } = useTrigger();
-  return <><button ref={trigger} type="button" aria-haspopup="dialog" className="ghost small artifact-library-open" onClick={() => setOpen(true)}>Libreria</button>
+  return <><button data-testid="library-open" ref={trigger} type="button" aria-haspopup="dialog" className="ghost small artifact-library-open" onClick={() => setOpen(true)}>Libreria</button>
     {open && createPortal(<LibraryDialog key={projectId} projectId={projectId} client={client} close={close} />, document.body)}</>;
 }
 
 export function SaveArtifactButton(props: SaveProps) {
   const { open, setOpen, trigger, close } = useTrigger();
-  return <><button ref={trigger} type="button" aria-haspopup="dialog" className="ghost small artifact-library-open" onClick={() => setOpen(true)}>Salva in libreria</button>
+  return <><button data-testid={`library-save-${props.artifactId}`} ref={trigger} type="button" aria-haspopup="dialog" className="ghost small artifact-library-open" onClick={() => setOpen(true)}>Salva in libreria</button>
     {open && createPortal(<SaveDialog key={`${props.projectId}:${props.artifactId}:${props.artifactVersion}`} {...props} close={close} />, document.body)}</>;
 }
