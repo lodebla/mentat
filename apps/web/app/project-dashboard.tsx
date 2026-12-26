@@ -1216,7 +1216,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
             )}
           </div>
         </form>
-        <a className="ghost small composer-alt" href="/marketplace"><Icon name="map" />Inizia da un percorso condiviso</a>
+        <a data-testid="start-from-path" className="ghost small composer-alt" href="/marketplace"><Icon name="map" />Inizia da un percorso condiviso</a>
         <button type="button" className="ghost small composer-alt" data-testid="composer-learn-mentat" aria-expanded={learnOpen} onClick={() => setLearnOpen((open) => !open)}>
           <Icon name={learnOpen ? 'chevronDown' : 'book'} />Oppure studia il codice di Mentat
         </button>
