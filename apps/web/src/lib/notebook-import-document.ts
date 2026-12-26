@@ -203,11 +203,6 @@ export function decodeText(bytes: Uint8Array, declaredCharset?: string): string 
       // An unknown label: the content decides.
     }
   }
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    // Not UTF-8.
-  }
   const sample = bytes.subarray(0, 4096);
   let evenZeros = 0;
   let oddZeros = 0;
@@ -219,6 +214,11 @@ export function decodeText(bytes: Uint8Array, declaredCharset?: string): string 
   const half = sample.length / 2;
   if (oddZeros > half * 0.6 && evenZeros < half * 0.05) return new TextDecoder('utf-16le').decode(bytes);
   if (evenZeros > half * 0.6 && oddZeros < half * 0.05) return new TextDecoder('utf-16be').decode(bytes);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    // Not UTF-8.
+  }
   return new TextDecoder('windows-1252').decode(bytes);
 }
 
