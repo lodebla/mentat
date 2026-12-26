@@ -214,8 +214,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const [workedOn, setWorkedOn] = useState<string>();
   if (exercise && exerciseBlocking && workedOn !== exercise.exerciseId) setWorkedOn(exercise.exerciseId);
   const latestTutorEntry = conversation.findLast((entry) => entry.author === 'tutor' && !entry.interrupted);
-  // The question waiting for the learner: the one the Tutor's last turn asks, else the latest one the conversation went past («domanda aperta»).
-  const waitingQuestion = latest?.author === 'tutor' && latest.action === 'ask' && !latest.interrupted ? latest : everyEntry.findLast((entry) => entry.open);
+  // A question in an explanation counts for clarification, but does not by itself require confirmation before an exercise.
+  const currentQuestion = latest?.author === 'tutor' && !latest.interrupted && (latest.action === 'ask' || latest.hasQuestion) ? latest : undefined;
+  const waitingQuestion = currentQuestion?.action === 'ask' ? currentQuestion : everyEntry.findLast((entry) => entry.open);
   if (confirmingExercise && (!waitingQuestion || exerciseBlocking)) setConfirmingExercise(false);
   useEffect(() => { if (confirmingExercise) confirmFirst.current?.focus(); }, [confirmingExercise]);
   useEffect(() => {
@@ -810,7 +811,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           {failure && failedRequest && failedCommand && !away && !exerciseInFlight && <FailedCommand label={failedCommand.label} topic={failedRequest.topic} original={everyEntry.find((entry) => entry.entryId === failedRequest.entryId)?.text}
             status={rephrases.sending.has(failedRequest.commandId) ? 'retrying' : failure.result} disabled={responding || commandPending}
             onRetry={() => void rephrase(failedRequest.entryId, failedCommand, failedRequest)} onDiscard={discardFailedCommand} />}
-          {parsed.kind !== 'text' && target && <CommandPanel id={`${composerId}-command`} parsed={parsed} target={target} active={active} replying={replyTo !== null || waitingQuestion !== undefined} withFiles={files.length > 0}
+          {parsed.kind !== 'text' && target && <CommandPanel id={`${composerId}-command`} parsed={parsed} target={target} active={active} replying={replyTo !== null || currentQuestion !== undefined || waitingQuestion !== undefined} withFiles={files.length > 0}
             onComplete={completeCommand} onCancel={cancelCommand} />}
           <label htmlFor={composerId} className="visually-hidden">Messaggio al Tutor</label>
           <div className="tutor-composer-box">
