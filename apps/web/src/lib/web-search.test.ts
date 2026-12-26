@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { approvedWords } from './public-search-terms';
 import { searchWeb, validWebQuery, WebSearchError, type WebSearchInput } from './web-search';
 import { canonicalUrl, durationSeconds, plainText, rankSearchResults, type RankingInput } from './web-search-ranking';
 
@@ -19,6 +20,11 @@ function result(overrides: Record<string, unknown> = {}): Record<string, unknown
 }
 
 describe('validWebQuery', () => {
+  it('does not authorise a vocabulary consisting of an unusable identifier', () => {
+    expect(approvedWords('RFC-9110')).toBeNull();
+    expect(approvedWords('HTTP RFC 9110')).toBe('http rfc 9110');
+  });
+
   it.each([
     'derivata pendenza tangente', 'teorema di Pitagora esempi', "l'integrale definito", 'eventi JavaScript', 'guerra 1914 1918', 'TCP/IP livelli', 'h2o legami',
   ])('accepts the topical query «%s»', (query) => {
