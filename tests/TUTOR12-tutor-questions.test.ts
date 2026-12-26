@@ -269,6 +269,38 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     expect(entries.at(-1)).not.toHaveProperty('feedbackNodeId');
   }, 180_000);
 
+  it('does not attribute a verdict to a queued reply to the same question', async () => {
+    const id = await approvedProject('Due risposte alla stessa domanda');
+    const sessionId = await choose(id, 'basi');
+    await openSection(id, sessionId);
+    const question = 'Come filtri le righe?';
+    await say(id, sessionId, 'Partiamo.', [ask('basi', question, { question })]);
+    await say(id, sessionId, 'Puoi precisare?', [explain('basi', 'Scegli solo i clienti di Roma.')]);
+    const asked = (await client.getProject(id)).conversation!.entries.find((entry) => entry.text === question)!;
+    expect(asked.open).toBe(true);
+
+    const held = Promise.withResolvers<void>();
+    const first = "WHERE citta = 'Roma'";
+    const next = 'Che cosa vuoi provare ora?';
+    const expectedActivationVersion = (await client.getProject(id)).focus.activationVersion;
+    const before = tutorCalls.length;
+    tutorScript.push({ ...explain('basi', 'Giusto.', { previousAnswer: 'correct' }), when: first, hold: held.promise });
+    try {
+      await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion, text: first });
+      await expect.poll(() => tutorCalls.slice(before).some((call) => call.message === first), { timeout: 120_000 }).toBe(true);
+      await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion, text: 'Uso WHERE.', replyToEntryId: asked.entryId });
+      expect((await client.getProject(id)).conversation!.entries.at(-1)).toMatchObject({ delivery: 'queued', replyToEntryId: asked.entryId });
+      tutorScript.push({ ...ask('basi', next, { question: next }), when: '' });
+    } finally {
+      held.resolve();
+    }
+    await tutorTurnDone(client, id);
+    const entries = (await client.getProject(id)).conversation!.entries;
+    expect(entries.at(-2)?.text).toBe('Giusto.');
+    expect(entries.at(-1)).toMatchObject({ action: 'ask', text: next });
+    expect(entries.at(-1)).not.toHaveProperty('feedbackNodeId');
+  }, 180_000);
+
   it('lets the learner return to a question left by an explanation after moving to another section', async () => {
     const id = await approvedProject('Domanda nella spiegazione');
     const sessionId = await choose(id, 'basi');

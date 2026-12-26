@@ -115,20 +115,12 @@ export async function readConversation(client: Queryable, projectId: string, req
          AND request.rephrase_of=latest.rephrase_of AND request.seq < latest.seq AND taking.ordinal <= answering.ordinal
        ORDER BY request.seq DESC LIMIT 1
      ) END AS rephrase_request_seq,
-     -- As in readTakenMessages, a turn can take over a failed turn's messages. A later turn or node change cannot do so.
-     -- An explicit reply is confirmed on delivery, even without a verdict. Only a judged question gives feedback.
-     CASE WHEN $3::int IS NOT NULL AND latest.author='tutor' AND latest.seq=(SELECT max(seq) FROM tutor_entries WHERE session_id=$1 AND author='tutor') THEN (
-       SELECT question.question_node_id FROM tutor_entries reply
-       JOIN tutor_entries question ON question.id=reply.reply_to_entry_id AND question.question_outcome IS NOT NULL
-       JOIN tutor_turns taking ON taking.id=reply.turn_id JOIN tutor_turns answering ON answering.id=latest.turn_id
-       WHERE reply.session_id=$1 AND reply.author='learner' AND reply.delivery_status='delivered' AND reply.reply_confirmed AND reply.teach_back IS NULL
-         AND (taking.id=answering.id OR (taking.status='failed' AND taking.ordinal < answering.ordinal
-           AND NOT EXISTS (SELECT 1 FROM tutor_turns c WHERE c.session_id=$1 AND c.status='completed' AND c.ordinal > taking.ordinal AND c.ordinal < answering.ordinal)
-           AND NOT EXISTS (SELECT 1 FROM tutor_node_changes n WHERE n.session_id=$1 AND n.seq < latest.seq
-             AND n.seq > (SELECT max(ev.seq) FROM project_events ev WHERE ev.project_id=taking.project_id AND ev.refs->>'turnId'=taking.id::text))))
-       ORDER BY reply.seq DESC LIMIT 1
+     CASE WHEN $3::int IS NOT NULL AND latest.feedback_question_id IS NOT NULL
+       AND latest.seq=(SELECT max(seq) FROM tutor_entries WHERE session_id=$1 AND author='tutor') THEN (
+       SELECT question.question_node_id FROM tutor_entries question WHERE question.id=latest.feedback_question_id
      ) END AS feedback_node_id FROM (
        SELECT id, session_id, turn_id, seq, author, text, action, ($3::int IS NOT NULL AND question IS NOT NULL) AS has_question, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id, web_resources, web_search_issue,
+         feedback_question_id,
          CASE WHEN $3::int IS NOT NULL AND question_node_id <> node_id THEN question_node_id END AS question_node_id,
          ($3::int IS NOT NULL AND author='tutor' AND EXISTS (SELECT 1 FROM study_guidance g WHERE g.entry_id = tutor_entries.id AND g.hint_level > 0)) AS hint,
          CASE WHEN critic_choice_id IS NOT NULL THEN teach_back || jsonb_build_object('choiceEntryId', critic_choice_id)

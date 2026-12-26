@@ -822,12 +822,14 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const rephrase = action.action === 'explain' && !turn.activity_technique && !turn.teach_back_entry_id ? await readRephraseIntent(client, turn.session_id) : null;
         // TAUGHT: the targets the entry covers, as the Tutor declared them (validated against its node before the action was accepted).
         const covered = 'targetIds' in action.args && action.args.targetIds ? [...new Set(action.args.targetIds)] : [];
+        let feedbackQuestionId: string | null = null;
         // TUTOR12: the verdict goes on the question a message this turn takes answers, still not solved: the same reading that admitted
         // the action, under the project's lock. Gone meanwhile (an erasure), it is not written anywhere else.
         if ('previousAnswer' in action.args && action.args.previousAnswer) {
           const { open } = await readTutorQuestions(client, turn, await readTakenMessages(client, turn.session_id, turnId));
           if (open?.answered) {
             await client.query('UPDATE tutor_entries SET question_outcome = $2 WHERE id = $1', [open.id, action.args.previousAnswer]);
+            feedbackQuestionId = open.id;
             // LEARNQA: a free message linked to the question is only a candidate reply; the verdict confirms it as the answer.
             await client.query('UPDATE tutor_entries SET reply_confirmed = true WHERE id = $1 AND reply_to_entry_id = $2', [open.replyId, open.id]);
           }
@@ -835,13 +837,13 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         // TUTOR12: the question is on the node its action names (a recall of a resumption: another node than the section's, D14).
         const question = 'question' in action.args && action.args.question ? action.args.question : null;
         await client.query(`INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations,
-            rephrase_of, covered_target_ids, question, question_node_id, web_resources, web_search_issue, teach_back, critic_move)
-          VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13,$14::jsonb,$15,$16::jsonb,$17)`,
+            rephrase_of, covered_target_ids, question, question_node_id, web_resources, web_search_issue, teach_back, critic_move, feedback_question_id)
+          VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13,$14::jsonb,$15,$16::jsonb,$17,$18)`,
         [entryId, turn.session_id, turn.project_id, turnId, entrySeq, action.args.presentation.message, action.action,
           options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null,
           covered, question, question === null ? null : action.args.conceptId, action.webResources ? JSON.stringify(action.webResources) : null, action.webSearchIssue ?? null,
           turn.teach_back_entry_id ? JSON.stringify({ entryId: turn.teach_back_entry_id, role: action.args.intent }) : null,
-          action.action === 'explain' ? action.args.criticMove ?? null : null]);
+          action.action === 'explain' ? action.args.criticMove ?? null : null, feedbackQuestionId]);
         if (action.studySuggestion && (action.action === 'explain' || action.action === 'ask' || action.action === 'artifact') && action.args.conceptId === turn.node_id) {
           await saveStudyGuidance(client, { projectId: turn.project_id, sessionId: turn.session_id, entryId, conceptId: turn.node_id, suggestion: action.studySuggestion });
         }

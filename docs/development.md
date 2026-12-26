@@ -421,7 +421,7 @@ Per controllare i due tentativi, scegli **Termina e rivedi** e confrontali con u
 
 Due testi uguali non valgono come due prove. Lo stesso vale se incolli un testo o lo trascini da fuori del campo. Puoi riordinare le tue parole nello stesso campo. Se incolli un’immagine senza testo, conservi quello che hai scritto e la possibilità di continuare.
 
-Dopo una spiegazione, un indizio o una scelta fra opzioni, puoi esercitarti sul concetto ma non confermare l’autonomia. Conta il concetto della domanda anche quando è diverso da quello della chat. Se il Tutor commenta la tua risposta a un ripasso, il limite vale anche per il concetto ripassato.
+Dopo una spiegazione, un indizio o una scelta fra opzioni, puoi esercitarti sul concetto ma non confermare l’autonomia. Conta il concetto della domanda anche quando è diverso da quello della chat. Se il Tutor valuta la tua risposta a un ripasso, il limite vale anche per il concetto ripassato. Una domanda neutra dopo un secondo invio in coda non eredita la valutazione precedente. Per i messaggi anteriori all’aggiornamento non si ricostruisce a posteriori quale risposta sia stata valutata.
 
 Quando inizi, la scheda ricorda l’identificativo del turno per sessione e nodo. I contesti fuori dalla mappa condividono un solo riferimento. Se chiudi senza aiuti, testi importati, risposte rese consultabili o confronti, puoi ricominciare. Se ricarichi durante la prova, il turno resta segnato. Se la scheda non può conservare il riferimento, puoi comunque esercitarti. Per la doppia prova, riprova dopo una nuova domanda del Tutor, quando il suggerimento non è più fresco.
 
