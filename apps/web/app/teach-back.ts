@@ -1,21 +1,24 @@
 import { Value } from '@sinclair/typebox/value';
-import { isTutorTopic, SendTutorMessageRequestSchema, type SendTutorMessageRequest, type TeachBackChoice, type TeachBackRequest } from '@mentat/contract';
+import { isTutorTopic, SendTutorMessageRequestSchema, type NotebookPassage, type SendTutorMessageRequest, type TeachBackChoice, type TeachBackRequest } from '@mentat/contract';
 
 const fields = SendTutorMessageRequestSchema.properties;
 export type Submission = Pick<SendTutorMessageRequest, 'commandId' | 'sessionId' | 'expectedActivationVersion' | 'text'> & { teachBack: TeachBackRequest };
 export type Section = Pick<Submission, 'sessionId' | 'expectedActivationVersion'> & { conceptId: string };
 export type Anchor = Section & { afterTurnId: string };
-export type Explanation = TeachBackChoice & { text: string; choice?: string };
+export type Explanation = TeachBackChoice & { text: string; choice?: string; reference?: NotebookPassage };
 type Defense = { choice: string; question: string };
+type Refusal = 'passage' | 'exercise';
 export type TeachBackState =
   | { phase: 'closed' }
   | { phase: 'editing'; anchor: Anchor; draft: Explanation; feedback?: string; defense?: Defense }
-  | { phase: 'sending' | 'uncertain' | 'refused'; request: Submission; hidden?: true };
+  | { phase: 'sending' | 'uncertain'; request: Submission; hidden?: true }
+  | { phase: 'refused'; request: Submission; hidden?: true; reason?: Refusal };
 type Event =
   | { type: 'open'; anchor: Anchor; seed?: Partial<Explanation>; feedback?: string; defense?: Defense }
-  | { type: 'edit'; patch: Partial<Explanation> }
+  | { type: 'edit'; patch: Partial<Omit<Explanation, 'reference'>> }
   | { type: 'send'; anchor: Anchor | null; commandId: string }
-  | { type: 'uncertain' | 'refused' | 'accepted'; commandId: string }
+  | { type: 'uncertain' | 'accepted'; commandId: string }
+  | { type: 'refused'; commandId: string; reason?: Refusal }
   | { type: 'close' | 'discard' | 'show' | 'reset' };
 
 export const explanationLimit = fields.text.maxLength!;
@@ -49,7 +52,7 @@ export function canSubmit(state: TeachBackState, anchor: Anchor | null) {
   if (state.phase !== 'editing') return state.phase === 'uncertain' && !state.hidden && sameSection(state.request, anchor);
   if (!currentDraft(state.anchor, anchor)) return false;
   if (state.defense) return Value.Check(fields.text, state.draft.text);
-  if (state.draft.strategy === 'critico') return isTutorTopic(state.draft.choice?.trim() ?? '');
+  if (state.draft.strategy === 'critico') return !state.draft.reference && isTutorTopic(state.draft.choice?.trim() ?? '');
   return Value.Check(fields.text, state.draft.text) && validTopic(state.draft.topic);
 }
 
@@ -64,13 +67,13 @@ export function transition(state: TeachBackState, event: Event): TeachBackState 
     } : state;
     case 'close': return state.phase === 'uncertain' || state.phase === 'sending' ? { ...state, hidden: true } : closed;
     case 'discard': return state.phase === 'uncertain' ? closed : state;
-    case 'show': return state.phase === 'uncertain' || state.phase === 'refused' ? { phase: state.phase, request: state.request } : state;
+    case 'show': return state.phase === 'uncertain' || state.phase === 'refused' ? { ...state, hidden: undefined } : state;
     case 'send': {
       if (!canSubmit(state, event.anchor)) return state;
       if (state.phase === 'uncertain') return { phase: 'sending', request: state.request };
       if (state.phase !== 'editing') return state;
       const { sessionId, expectedActivationVersion, conceptId, afterTurnId } = state.anchor;
-      const { text, strategy } = state.draft;
+      const { text, strategy, reference } = state.draft;
       const request = { commandId: event.commandId, sessionId, expectedActivationVersion };
       if (state.defense || strategy === 'critico') {
         return { phase: 'sending', request: { ...request, text: state.defense ? text : state.draft.choice!.trim(),
@@ -78,10 +81,11 @@ export function transition(state: TeachBackState, event: Event): TeachBackState 
       }
       const topic = state.draft.topic?.trim();
       return { phase: 'sending', request: { ...request, text,
-        teachBack: { conceptId, afterTurnId, ...(topic ? { topic } : {}), ...(strategy ? { strategy } : {}) } } };
+        teachBack: { conceptId, afterTurnId, ...(topic ? { topic } : {}), ...(strategy ? { strategy } : {}), ...(reference ? { reference } : {}) } } };
     }
     default:
       if (state.phase !== 'sending' || state.request.commandId !== event.commandId) return state;
-      return event.type === 'accepted' ? closed : { ...state, phase: event.type };
+      if (event.type === 'refused') return { ...state, phase: 'refused', reason: event.reason };
+      return event.type === 'accepted' ? closed : { ...state, phase: 'uncertain' };
   }
 }

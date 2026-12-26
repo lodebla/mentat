@@ -106,3 +106,18 @@ it('only replays an uncertain command verbatim, even when the response has advan
     expect(recoverTeachBack(bad, anchor)).toEqual(idle);
   }
 });
+
+it('restores a pending notebook submission with the exact reference, never as a quote or a critic choice', () => {
+  const reference = { sourceId: afterTurnId, version: 3, start: 17, end: 27 };
+  const opened = transition(idle, { type: 'open', anchor, seed: { reference, text: 'Prima idea', strategy: 'spiega' } });
+  expect(canSubmit(transition(opened, { type: 'edit', patch: { strategy: 'critico', choice: 'Una scelta' } }), anchor)).toBe(false);
+  for (const strategy of ['allievo', 'spiega', undefined] as const) {
+    const revised = transition(opened, { type: 'edit', patch: { text: 'Dopo il confronto', strategy } });
+    const sent = transition(revised, { type: 'send', anchor, commandId });
+    const request = { sessionId, commandId, expectedActivationVersion: 1, text: 'Dopo il confronto',
+      teachBack: { afterTurnId, conceptId: anchor.conceptId, reference, ...(strategy ? { strategy } : {}) } };
+    expect(sent).toStrictEqual({ phase: 'sending', request });
+    const recovered = recoverTeachBack(JSON.stringify(request), anchor);
+    expect(transition(transition(recovered, { type: 'show' }), { type: 'send', anchor, commandId: sessionId })).toStrictEqual(sent);
+  }
+});

@@ -52,6 +52,10 @@
 .teach-roles input { margin: 0; flex: none; accent-color: var(--accent); }
 .teach-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .teach-back .teach-actions { justify-content: end; }
+.teach-back [role="alert"] { scroll-margin-block: 6rem 5rem; }
+@media (min-width: 540px) {
+  .teach-roles:has(> label:nth-child(3):last-child) { grid-template-columns: 1.4fr 1fr 1fr; }
+}
 .teach-actions button, .teach-back header button { min-height: 44px; }
 @media (max-width: 380px) {
   .teach-back header { grid-template-columns: 1fr; gap: .2rem; }

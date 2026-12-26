@@ -1,10 +1,10 @@
 'use client';
 
 import { useComposer } from './use-composer';
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { draftKeys } from './draft-keys';
-import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, isCriticFocus, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RetryTutorRequest, type SendTutorMessageRequest, type StopTutorRequest } from '@mentat/contract';
+import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, isCriticFocus, type Conversation, type NotebookPassage, type ProjectSnapshot, type ProviderDisclosure, type RetryTutorRequest, type SendTutorMessageRequest, type StopTutorRequest } from '@mentat/contract';
 import { StudyCoachButton } from './study-coach';
 import { roleLabel, useTeachBack } from './teach-back-dialog';
 import { WaitingPracticePanel } from './waiting-practice';
@@ -23,7 +23,7 @@ import { EmptyState } from './ui';
 import { InlineMarkdown, TutorMarkdown } from './tutor-markdown';
 import { Icon } from './icons';
 import { PreparationLog } from './preparation-conversation';
-import { NotebookCitations, SaveTutorSelection } from './notebook-context';
+import { NotebookCitations, NotebookContext, SaveTutorSelection } from './notebook-context';
 import { WebSuggestions } from './web-search';
 
 function toBase64(bytes: Uint8Array): string {
@@ -103,12 +103,13 @@ function readDraftQuestion(key: string) {
 }
 
 /** `holdStart` keeps the Tutor's first turn from starting (V10: the «se… allora» box comes first when it is due). */
-export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, holdStart = false, cards, start }: {
+export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, holdStart = false, cards, start, notebook }: {
   snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; away: AwayView | null; onFollow: (stale: boolean) => void; holdStart?: boolean;
   /** The blocks of the thread that are not messages (today's review, the pretest, a change to the roadmap): at its end, above the composer. */
   cards?: ReactNode;
   /** What stands in the thread while no node is in study. */
   start?: ReactNode;
+  notebook?: { launch: Ref<(text: string, reference: NotebookPassage) => void>; onSend(): void };
 }) {
   // What is being written belongs to the active session, never to the one this tab keeps showing read-only.
   const provisionals = away ? [] : projectProvisionals;
@@ -244,7 +245,13 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const section = { sessionId: draftSession, expectedActivationVersion: snapshot.focus.activationVersion, conceptId: activeNodeId ?? '' };
   const teachBack = useTeachBack({ client, projectId: snapshot.projectId, section, title: activeTitle ?? '',
     ready: activityReady, anchor: study && !exerciseInFlight && activeNodeId && shown?.sessionId === draftSession && shown.turnId ? { ...section, afterTurnId: shown.turnId } : null,
-    follow: () => { atEnd.current = true; } });
+    follow: ({ teachBack }) => {
+      atEnd.current = true;
+      if (teachBack.strategy !== 'critico' && teachBack.reference) notebook?.onSend();
+    } });
+  useImperativeHandle(teachBack.available ? notebook?.launch : null, () =>
+    (text, reference) => teachBack.open({ text, reference, strategy: 'spiega' }));
+  const notes = useContext(NotebookContext);
   const teaching = parsed.kind === 'command' && parsed.command.choice === 'teachback';
   const target = parsed.kind === 'text' || away ? null
     : commandPending || failedCommand
@@ -608,8 +615,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     if (!original?.teachBack || 'role' in original.teachBack || !latest?.teachBack || !('role' in latest.teachBack)) return null;
     const { role } = latest.teachBack;
     if (role !== 'critico') {
+      if (notes?.error) return <button className="small" type="button" onClick={() => void notes.refresh()}>Riprova a caricare il Notebook</button>;
+      if (notes && !notes.current) return <span role="status">Controllo il collegamento al Notebook…</span>;
       const { topic, strategy } = original.teachBack;
-      return <button className="small" type="button" onClick={() => teachBack.open({ topic, strategy, text: original.text }, latest.text)}>Rivedi la spiegazione</button>;
+      const link = notes?.byEntry.get(original.entryId)?.find((item) => item.explanation);
+      const reference = link && { sourceId: link.sourceId, version: link.version, start: link.start, end: link.end };
+      return <button className="small" type="button" onClick={() => teachBack.open({ topic, strategy, text: original.text, reference }, latest.text)}>Rivedi la spiegazione</button>;
     }
     if (!('move' in latest.teachBack) || latest.teachBack.turnId !== shown?.turnId) return null;
     const { move } = latest.teachBack;

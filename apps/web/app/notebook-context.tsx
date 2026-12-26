@@ -10,6 +10,7 @@ import { quoteMarkdown } from './notebook-reader-text';
 interface ProjectNotes {
   projectId: string;
   data: Notebook | null;
+  current: boolean;
   byEntry: Map<string, NotebookLink[]>;
   titles: Map<string, string>;
   error: string;
@@ -23,21 +24,26 @@ export function ProjectNotebook({ snapshot, client, revision, children }: {
   snapshot: ProjectSnapshot; client: MentatClient; revision?: number; children: ReactNode;
 }) {
   const { projectId } = snapshot;
-  const [data, setData] = useState<Notebook | null>(null);
+  const lastEntry = snapshot.conversation?.entries.at(-1)?.entryId;
+  const cursor = useRef({ lastEntry, revision });
+  const [loaded, setLoaded] = useState<{ data: Notebook; lastEntry?: string; revision?: number }>();
+  const data = loaded?.data ?? null;
+  const current = !!loaded && loaded.lastEntry === lastEntry && loaded.revision === revision;
   const [error, setError] = useState('');
   const generation = useRef(0);
   const refresh = useCallback(async () => {
     const request = ++generation.current;
+    const requested = cursor.current;
     try {
       const next = await client.getNotebook(projectId);
-      if (generation.current === request) { setData(next); setError(''); }
+      if (generation.current === request) { setLoaded({ data: next, ...requested }); setError(''); }
     } catch {
       if (generation.current === request) setError('Non è stato possibile aggiornare il Notebook.');
     }
   }, [client, projectId]);
-  const lastEntry = snapshot.conversation?.entries.at(-1)?.entryId;
   const lastPreparation = snapshot.preparation?.entries.at(-1)?.entryId;
   useEffect(() => {
+    cursor.current = { lastEntry, revision };
     if (snapshot.status === 'ready') void refresh();
   }, [snapshot.status, refresh, lastEntry, lastPreparation, revision]);
   const retry = useRef<{ change: NotebookChange; commandId: string } | null>(null);
@@ -63,8 +69,8 @@ export function ProjectNotebook({ snapshot, client, revision, children }: {
       else byEntry.set(link.entryId, [link]);
     }
     const titles = new Map(data?.sources.map((item) => [item.sourceId, item.title]));
-    return { data, projectId, change, error, refresh, byEntry, titles };
-  }, [data, projectId, change, error, refresh]);
+    return { data, current, projectId, change, error, refresh, byEntry, titles };
+  }, [data, current, projectId, change, error, refresh]);
   return <NotebookContext.Provider value={value}>{children}</NotebookContext.Provider>;
 }
 
@@ -90,7 +96,8 @@ export function NotebookCitations({ entryId }: { entryId: string }) {
       : <details className="notebook-citations"><summary data-testid={`notebook-citations-${entryId}${items[0]!.clipped ? '-clips' : ''}`}>
         {items.length} {items[0]!.clipped ? 'salvataggi nel Notebook' : 'passaggi consultati'}</summary>{citations}</details>;
   };
-  return <>{render(links.filter((link) => !link.clipped), links[0]!.author === 'tutor' ? 'Consultato' : 'Dal brano')}
+  const label = links[0]!.explanation ? 'Brano non allegato a questa spiegazione' : links[0]!.author === 'tutor' ? 'Consultato' : 'Dal brano';
+  return <>{render(links.filter((link) => !link.clipped), label)}
     {render(links.filter((link) => link.clipped), 'Salvato in')}</>;
 }
 

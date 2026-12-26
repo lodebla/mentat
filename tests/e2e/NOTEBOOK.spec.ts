@@ -85,6 +85,12 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     await control('import-submit').click();
     await expect(reader).toContainText('Ciao dal PDF');
     await reader.getByRole('button', { name: /^Seleziona immagine/ }).click();
+    await expect(control('reader-explain')).toHaveCount(0);
+    await control('reader-highlight').click();
+    await expect(control('reader-panel')).toContainText('Passaggio evidenziato.');
+    await expect(control('reader-explain-after')).toHaveCount(0);
+    await control('reader-close').click();
+    await reader.getByRole('button', { name: /^Seleziona immagine/ }).click();
     await control('reader-appunti').click();
     await expect(control('reader-panel')).toContainText('Passaggio aggiunto');
     await control('back').click();
@@ -123,7 +129,7 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     await expect(control('reader-panel').getByRole('region', { name: 'Il testo' })).toContainText('alla traiettoria');
     await shot('compare');
     await control('reader-note').click();
-    await expect(control('reader-panel')).toContainText('Spiegazione salvata');
+    await expect(control('page').getByRole('status').filter({ hasText: 'Spiegazione salvata come nota.' })).toBeVisible();
     await select(reader, passage);
     await control('reader-ask').click();
     await expect.poll(async () => (await snapshot())?.at(-1)?.text).toContain('La direzione cambia');

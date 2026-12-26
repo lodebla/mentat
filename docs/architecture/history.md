@@ -1,6 +1,6 @@
 ---
 title: Storico ricercabile e domande aperte (T17)
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-26
 knowledge:
   - observed
 ---
@@ -45,7 +45,15 @@ Il lettore occupa la pagina, oppure condivide lo spazio con la chat attiva: **Sc
 Su telefono le due viste stanno una sopra l’altra.
 Una selezione apre **Evidenzia**, **Sottolinea**, **Annota**, **Chiedi al Tutor**, **Salva in Appunti** e **A parole tue**.
 Alt+↓ e Alt+↑ selezionano una frase, Maiusc estende la selezione, Invio porta alle azioni ed Esc le chiude.
-**A parole tue** copre il brano mentre lo studente lo spiega, poi propone il confronto con l’originale e il salvataggio facoltativo come nota, senza voto.
+**A parole tue** nasconde la fonte finché non scegli di confrontare la tua spiegazione o di rileggere il brano.
+Il confronto mostra il passo selezionato. Se correggi il testo puoi riaprire **Primo tentativo**. Il primo tentativo resta nella finestra, non viene salvato a parte.
+Puoi chiudere senza salvare, conservare la revisione come nota oppure scegliere **Il brano non basta** e annotare soltanto la domanda rimasta aperta.
+Dopo **Rileggi il brano** puoi prendere una nota. Per provare a ricordare, chiudi e seleziona di nuovo il testo.
+
+Se hai scritto prima di riaprire il brano, in una chat di studio disponibile puoi scegliere **Apri Teach Back**. Controlla la spiegazione, il concetto e il ruolo prima di inviare.
+Il Tutor commenta quello che invii. Non riceve il brano come allegato e non certifica che la spiegazione sia fedele alla fonte.
+Il collegamento si apre dal messaggio o dalla Mappa, che distingue le spiegazioni dalle domande. Il Critico parte da una scelta separata, non dal brano.
+Non ricevi un voto. Una domanda in sospeso resta aperta. Se la fonte cambia prima dell’invio, copia il testo e riapri la fonte.
 
 Il Notebook conserva il testo estratto e le immagini incorporate, non il file originale.
 I link HTTPS pubblici passano per il controllo di uscita anche dopo un reindirizzamento; le immagini remote non si caricano nel lettore.

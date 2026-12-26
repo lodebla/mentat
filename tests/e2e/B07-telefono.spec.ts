@@ -1,0 +1,117 @@
+import { expect, test } from './support/audited-test';
+import { EXERCISE_REQUEST_MESSAGE, type Notebook, type ProjectSnapshot } from '../../packages/contract/src/index';
+import { createDatabase } from '../../packages/db/src/index';
+import { newCommandId } from '../../packages/sdk/src/index';
+import { admit } from '../fixtures/adaptive';
+import { openStudy, startProvider } from './support/fixtb-study';
+
+const question = 'Quando si può entrare?';
+const quote = 'La sala apre su prenotazione.';
+const original = 'Prenoto ed entro gratis.';
+const doubt = 'Quanto costa entrare?';
+
+test.use({ hasTouch: true });
+test('su telefono rileggo senza inventare, salvo un dubbio e non apro Teach Back durante una prova', async ({ page }) => {
+  test.setTimeout(145_000);
+  let turns = 0;
+  const provider = await startProvider((kind) => {
+    if (kind !== 'tutor' || ++turns === 1) return;
+    if (turns === 2) return { name: 'ask', args: { conceptId: 'a', question, intent: 'Ragionare', presentation: { message: question }, response: { kind: 'free_text' } } };
+    return { name: 'exercise', args: { conceptId: 'a', knowledgeTarget: 'a1', intent: 'Verificare', presentation: { message: 'Prova di ingresso.' } } };
+  });
+  const db = createDatabase(process.env.DATABASE_URL!).pool;
+  try {
+    const study = await openStudy(page, provider, { email: 'prova@example.test', topic: 'Condizioni di accesso' });
+    const [{ projectId }] = await (await page.request.get('/api/projects')).json() as [{ projectId: string }];
+    const c = (name: string) => page.getByTestId(`notebook-${name}`);
+    const book = c('page');
+    const reader = c('reader-text');
+    const draft = c('reader-explanation-field');
+    await expect(study.getByText('Va bene.', { exact: true })).toBeVisible();
+    const launch = page.getByTestId(`study-section-notebook-${projectId}`);
+    const offer = book.getByRole('button', { name: 'Apri Teach Back' });
+    await launch.tap();
+    await c('appunti').tap();
+    await c('editor').fill(quote);
+    await c('save').tap();
+    await expect(reader).toContainText(quote);
+    const endpoint = `/api/projects/${projectId}`;
+    const { sources } = await (await page.request.get(`${endpoint}/notebook`)).json() as Notebook;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    async function explain() {
+      await reader.evaluate((node) => getSelection()?.selectAllChildren(node));
+      await c('reader-explain').tap();
+      await expect(draft).toBeFocused();
+    }
+    await explain();
+    await expect(c('reader-compare')).toBeDisabled();
+    await book.getByRole('button', { name: 'Rileggi il brano' }).tap();
+    await draft.fill(quote);
+    await expect(offer).toHaveCount(0);
+    await book.getByRole('button', { name: 'Il brano non basta' }).tap();
+    await expect(c('reader-note')).toBeDisabled();
+    await c('reader-question').fill(doubt);
+    await expect(c('reader-note')).toBeInViewport({ ratio: 1 });
+    await c('reader-note').tap();
+    await expect(book.getByText('Dubbio salvato come nota.')).toBeVisible();
+    await c('back').tap();
+    await c('notes').tap();
+    await expect(book.getByText(`Il brano non basta. ${doubt}`, { exact: true })).toBeVisible();
+    await c('back').tap();
+    await c('back').tap();
+    await page.setViewportSize({ width: 1140, height: 850 });
+    await admit(db, projectId, 'a1');
+    const editor = study.getByLabel('Messaggio al Tutor');
+    await editor.fill('Passiamo agli ingressi.');
+    await editor.press('Enter');
+    await expect(study.getByText(question, { exact: true })).toBeVisible();
+    await launch.click();
+    await book.getByRole('button', { name: 'Apri la fonte' }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await explain();
+    await draft.fill(original);
+    await c('reader-compare').tap();
+    await expect(offer).toBeInViewport({ ratio: 1 });
+    await offer.tap();
+    const confirmation = page.getByRole('dialog', { name: 'Teach Back' });
+    const submit = confirmation.getByRole('button', { name: 'Invia spiegazione' });
+    await expect(submit).toBeInViewport({ ratio: 1 });
+    await page.route('**/commands/send_tutor_message', async (route) => {
+      const { sessionId, expectedActivationVersion } = route.request().postDataJSON();
+      const data = { commandId: newCommandId(), sessionId, expectedActivationVersion, text: EXERCISE_REQUEST_MESSAGE };
+      expect((await page.request.post(`${endpoint}/commands/send_tutor_message`, { data })).ok()).toBe(true);
+      await expect.poll(async () => {
+        const snapshot: ProjectSnapshot = await (await page.request.get(endpoint)).json();
+        return snapshot.exercises?.some((exercise) => exercise.phase === 'awaiting_answer');
+      }).toBe(true);
+      await route.continue();
+    }, { times: 1 });
+    await submit.tap();
+    await expect(confirmation.getByRole('alert')).toContainText('termina la prova');
+    await expect(confirmation.getByRole('alert')).toBeInViewport({ ratio: 1 });
+    await expect(confirmation.getByLabel('La tua spiegazione')).toHaveValue(original);
+    const after: Notebook = await (await page.request.get(`${endpoint}/notebook`)).json();
+    expect(after.links).toEqual([]);
+    await confirmation.getByRole('button', { name: 'Riprendi lo studio' }).tap();
+    await expect(book.getByTestId('exercise-panel')).toBeVisible();
+    await c('tutor').tap();
+    await page.setViewportSize({ width: 320, height: 720 });
+    await explain();
+    await draft.fill(original);
+    await c('reader-compare').tap();
+    await expect(book.getByRole('region', { name: 'Il testo' })).toContainText(quote);
+    await expect(offer).toHaveCount(0);
+    await expect(c('reader-note')).toBeEnabled();
+    expect(await c('reader-panel').evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    const update = { action: 'save', expectedVersion: sources[0]!.version, markdown: 'Le prenotazioni sono sospese.' };
+    expect((await page.request.post(`${endpoint}/commands/update_notebook`, { data: { commandId: newCommandId(), change: update } })).ok()).toBe(true);
+    await expect(c('reader-panel').getByRole('alert')).toContainText('La fonte è cambiata');
+    await expect(c('reader-note')).toBeDisabled();
+    await expect(draft).toHaveValue(original);
+    await expect(book.getByRole('region', { name: 'Il testo' })).toContainText(quote);
+    await c('reader-cancel').tap();
+    await expect(reader).toContainText(update.markdown);
+    expect(turns).toBe(3);
+  } finally { await db.end(); await provider.close(); }
+});

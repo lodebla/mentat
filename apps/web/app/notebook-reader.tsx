@@ -18,6 +18,7 @@ export interface NotebookReaderProps {
   focusRequest: number;
   onChat: (link: NotebookLink) => void;
   onAsk: (passage: NotebookPassage, quote: string) => Promise<string>;
+  onExplain: (passage: NotebookPassage, quote: string) => void;
   onChange: (change: NotebookChange) => Promise<void>;
 }
 
@@ -28,10 +29,9 @@ type Panel =
   | { mode: 'note'; span: ReaderSpan; draft: string }
   | { mode: 'editNote'; span: ReaderSpan; markId: string; draft: string }
   | { mode: 'remove'; span: ReaderSpan; markId: string }
-  | { mode: 'explain'; span: ReaderSpan; draft: string; compare: boolean }
   | { mode: 'done'; span: ReaderSpan; text: string; offerExplain: boolean };
 
-type OverlayKind = 'focus' | 'pending' | 'cover' | 'preview';
+type OverlayKind = 'focus' | 'pending' | 'preview';
 interface Overlay { kind: OverlayKind; rects: readonly ReaderRect[] }
 
 const SELECTION_SETTLE_MS = 200;
@@ -109,7 +109,7 @@ function BlockView({ block, plan, text, images }: { block: ReaderBlock; plan: Re
 const Block = memo(BlockView, (before, after) => before.block === after.block && before.text === after.text && before.images === after.images
   && before.plan.signature === after.plan.signature);
 
-export function NotebookReader({ document: source, marks, links, focus, focusRequest, onChat, onAsk, onChange }: NotebookReaderProps) {
+export function NotebookReader({ document: source, marks, links, focus, focusRequest, onChat, onAsk, onExplain, onChange }: NotebookReaderProps) {
   const { text } = source;
   const id = useId().replaceAll(':', '');
   const rootRef = useRef<HTMLDivElement>(null);
@@ -196,7 +196,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     return !first || !last || (first.top >= scroller.scrollTop && last.top + last.height <= scroller.scrollTop + scroller.clientHeight);
   }
 
-  const hasDraft = () => busyRef.current || ((panel.mode === 'note' || panel.mode === 'editNote' || panel.mode === 'explain') && panel.draft.trim() !== '');
+  const hasDraft = () => busyRef.current || ((panel.mode === 'note' || panel.mode === 'editNote') && panel.draft.trim() !== '');
 
   function readSelection(): boolean {
     const root = textRef.current;
@@ -277,16 +277,15 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     setAnnouncement(`Passaggio mostrato nel testo: ${quote(focusSpan)}`);
   }, [focus, focusSpan, focusRequest]);
 
-  const pending = panel.mode === 'note' || panel.mode === 'editNote' || panel.mode === 'remove' || (panel.mode === 'explain' && panel.compare) ? panel.span : null;
-  const cover = panel.mode === 'explain' && !panel.compare ? panel.span : null;
+  const pending = panel.mode === 'note' || panel.mode === 'editNote' || panel.mode === 'remove' ? panel.span : null;
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (!content) return;
-    const wanted: [OverlayKind, ReaderSpan | null][] = [['focus', focusSpan], ['pending', pending], ['cover', cover], ['preview', preview]];
+    const wanted: [OverlayKind, ReaderSpan | null][] = [['focus', focusSpan], ['pending', pending], ['preview', preview]];
     setOverlays(wanted.flatMap(([kind, span]) => (span ? [{ kind, rects: passageRects(runs(), content, span) }] : [])));
-  }, [focusSpan, pending, cover, preview, layout, body]);
+  }, [focusSpan, pending, preview, layout, body]);
 
-  const docked = narrow || coarse || panel.mode === 'explain' || panel.mode === 'done';
+  const docked = narrow || coarse || panel.mode === 'done';
   useLayoutEffect(() => {
     const element = panelRef.current;
     const scroller = scrollRef.current;
@@ -335,14 +334,15 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     }
   }
 
+  const hasText = (span: ReaderSpan) => /[^\s\uFFFC]/u.test(text.slice(span.start, span.end));
   const mark = (span: ReaderSpan, kind: NotebookMark['kind'], success: string, note?: string) =>
     run(kind, span, () => onChange({ action: 'mark', passage: passage(span), kind, ...(note === undefined ? {} : { note }) }), success, kind !== 'note');
 
   function startExplain(span: ReaderSpan) {
     window.getSelection()?.removeAllRanges();
-    focusPanelRef.current = true;
-    show({ mode: 'explain', span, draft: '', compare: false });
-    window.requestAnimationFrame(() => { if (!inView(span)) reveal(span, true); });
+    setAnnouncement('');
+    close(true);
+    onExplain(passage(span), passageText(text, images, span));
   }
 
   function moveSentence(direction: 1 | -1, extend: boolean) {
@@ -532,19 +532,19 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
         return null;
       case 'selection': {
         const span = panel.span;
-        const hasText = /\S/.test(text.slice(span.start, span.end).replaceAll('\uFFFC', ''));
+        const readable = hasText(span);
         return <>
           <div role="toolbar" aria-label="Azioni sul passaggio selezionato" className="nr-actions">
             <button type="button" {...busyProps('highlight')} onClick={() => void mark(span, 'highlight', 'Passaggio evidenziato.')}><Glyph name="highlight" />Evidenzia</button>
             <button type="button" {...busyProps('underline')} onClick={() => void mark(span, 'underline', 'Passaggio sottolineato.')}><Glyph name="underline" />Sottolinea</button>
             <button type="button" data-testid="notebook-reader-annotate" onClick={() => { focusPanelRef.current = true; show({ mode: 'note', span, draft: '' }); }}><Glyph name="note" />Annota</button>
-            {hasText && <button type="button" {...busyProps('ask')} onClick={() => void run('ask', span, () => onAsk(passage(span), text.slice(span.start, span.end)), 'Passaggio inviato al Tutor.')}>
+            {readable && <button type="button" {...busyProps('ask')} onClick={() => void run('ask', span, () => onAsk(passage(span), text.slice(span.start, span.end)), 'Passaggio inviato al Tutor.')}>
               <Icon name="chat" />Chiedi al Tutor
             </button>}
             <button type="button" {...busyProps('appunti')} onClick={() => void run('appunti', span, () => onChange({ action: 'append', markdown: quoteMarkdown(source, images, span) }), 'Passaggio aggiunto agli Appunti.')}>
               <Glyph name="appunti" />Salva in Appunti
             </button>
-            {hasText && <button type="button" data-testid="notebook-reader-explain" onClick={() => startExplain(span)}><Glyph name="explain" />A parole tue</button>}
+            {readable && <button type="button" data-testid="notebook-reader-explain" onClick={() => startExplain(span)}><Glyph name="explain" />A parole tue</button>}
           </div>
           {itemsList(span, null)}
         </>;
@@ -581,39 +581,11 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
           </div>
         </div>;
       }
-      case 'explain': {
-        const current = panel;
-        const explanation = current.draft.trim();
-        if (!current.compare) {
-          return <form className="nr-form" onSubmit={(event) => { event.preventDefault(); if (explanation) setPanel({ ...current, compare: true }); }}>
-            <h3 className="nr-panel-title"><Glyph name="explain" />A parole tue</h3>
-            <p className="nr-prompt">Il passaggio è coperto. Perché è così? Come si collega a ciò che sai già?</p>
-            {noteField(`${id}-explain`, 'La tua spiegazione', 'Scrivi da una a tre frasi. Confronterai tu i due testi, senza voto.', current.draft, (draft) => setPanel({ ...current, draft }), 'notebook-reader-explanation-field')}
-            <div className="nr-row">
-              <button type="submit" className="small" disabled={!explanation} data-testid="notebook-reader-compare">Confronta con il testo</button>
-              <button type="button" className="small ghost" data-testid="notebook-reader-cancel" onClick={() => close(true)}>Annulla</button>
-            </div>
-          </form>;
-        }
-        return <form className="nr-form" onSubmit={(event) => { event.preventDefault(); if (explanation) void mark(current.span, 'note', 'Spiegazione salvata come nota.', explanation); }}>
-          <h3 className="nr-panel-title"><Glyph name="explain" />A parole tue</h3>
-          <div className="nr-compare">
-            <section aria-label="Il testo"><h4>Il testo</h4><blockquote className="nr-source">{passageText(text, images, current.span)}</blockquote></section>
-            <section aria-label="La tua spiegazione">
-              {noteField(`${id}-explain`, 'La tua spiegazione', 'Che cosa manca o è diverso? Correggi pure prima di salvare.', current.draft, (draft) => setPanel({ ...current, draft }), 'notebook-reader-explanation-field')}
-            </section>
-          </div>
-          <div className="nr-row">
-            <button type="submit" className="small" disabled={!explanation} {...busyProps('note')}>Salva come nota</button>
-            <button type="button" className="small ghost" data-testid="notebook-reader-cancel" onClick={() => close(true)}>Chiudi senza salvare</button>
-          </div>
-        </form>;
-      }
       case 'done': {
         const current = panel;
         return <div className="nr-row nr-done">
           <p role="status">{current.text}</p>
-          {current.offerExplain && <button type="button" className="small ghost" data-testid="notebook-reader-explain-after" onClick={() => startExplain(current.span)}>
+          {current.offerExplain && hasText(current.span) && <button type="button" className="small ghost" data-testid="notebook-reader-explain-after" onClick={() => startExplain(current.span)}>
             <Glyph name="explain" />Spiegalo a parole tue
           </button>}
           <button type="button" className="icon-button" aria-label="Chiudi" data-testid="notebook-reader-close" onClick={() => close(true)}><Icon name="x" /></button>
@@ -624,7 +596,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
 
   const panelNode = panel.mode === 'closed' ? null : (
     <div ref={panelRef} className="nr-panel" data-mode={panel.mode} data-docked={docked || undefined} role="group"
-      aria-label={panel.mode === 'explain' ? 'A parole tue' : panel.mode === 'items' ? 'Note e messaggi sul passaggio' : 'Passaggio'}
+      aria-label={panel.mode === 'items' ? 'Note e messaggi sul passaggio' : 'Passaggio'}
       onKeyDown={panelKeyDown} onMouseDown={keepSelection} data-testid="notebook-reader-panel">
       {panelBody()}
       {failure && <div className="nr-row nr-failure">
@@ -649,9 +621,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
           <div className="nr-overlays" aria-hidden="true">
             {overlays.map((overlay) => overlay.rects.map((rect, index) => (
               <span key={`${overlay.kind}-${overlay.kind === 'focus' ? flash : 0}-${index}`} className="nr-overlay" data-kind={overlay.kind}
-                style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }}>
-                {overlay.kind === 'cover' && index === 0 ? 'Nascosto' : null}
-              </span>
+                style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }} />
             )))}
           </div>
           {!docked && panelNode}
