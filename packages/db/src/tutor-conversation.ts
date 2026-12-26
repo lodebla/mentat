@@ -105,7 +105,7 @@ export async function readConversation(client: Queryable, projectId: string, req
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
   const pageSize = window === 'all' ? null : window.limit ?? CONVERSATION_PAGE_ENTRIES;
   const before = window === 'all' ? null : window.before ?? null;
-  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; has_question: boolean; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; rephrase_request_seq: number | null; node_id: string | null; question_node_id: string | null; hint: boolean; web_resources: WebResource[] | null; web_search_issue: WebSearchIssue | null; activity_technique: StudyActivity['technique'] | null; teach_back: Conversation['entries'][number]['teachBack'] | null }>(
+  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; has_question: boolean; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; rephrase_request_seq: number | null; node_id: string | null; question_node_id: string | null; feedback_node_id: string | null; hint: boolean; web_resources: WebResource[] | null; web_search_issue: WebSearchIssue | null; activity_technique: StudyActivity['technique'] | null; teach_back: Conversation['entries'][number]['teachBack'] | null }>(
     `SELECT latest.*, CASE WHEN $3::int IS NOT NULL AND latest.author='tutor' AND NOT latest.interrupted THEN
        (SELECT activity_technique FROM tutor_turns WHERE id=latest.turn_id) END AS activity_technique,
      CASE WHEN $3::int IS NOT NULL AND latest.author='tutor' AND latest.rephrase_of IS NOT NULL THEN (
@@ -114,7 +114,20 @@ export async function readConversation(client: Queryable, projectId: string, req
        WHERE request.session_id=$1 AND request.author='learner' AND request.delivery_status='delivered'
          AND request.rephrase_of=latest.rephrase_of AND request.seq < latest.seq AND taking.ordinal <= answering.ordinal
        ORDER BY request.seq DESC LIMIT 1
-     ) END AS rephrase_request_seq FROM (
+     ) END AS rephrase_request_seq,
+     -- As in readTakenMessages, a turn can take over a failed turn's messages. A later turn or node change cannot do so.
+     -- An explicit reply is confirmed on delivery, even without a verdict. Only a judged question gives feedback.
+     CASE WHEN $3::int IS NOT NULL AND latest.author='tutor' AND latest.seq=(SELECT max(seq) FROM tutor_entries WHERE session_id=$1 AND author='tutor') THEN (
+       SELECT question.question_node_id FROM tutor_entries reply
+       JOIN tutor_entries question ON question.id=reply.reply_to_entry_id AND question.question_outcome IS NOT NULL
+       JOIN tutor_turns taking ON taking.id=reply.turn_id JOIN tutor_turns answering ON answering.id=latest.turn_id
+       WHERE reply.session_id=$1 AND reply.author='learner' AND reply.delivery_status='delivered' AND reply.reply_confirmed AND reply.teach_back IS NULL
+         AND (taking.id=answering.id OR (taking.status='failed' AND taking.ordinal < answering.ordinal
+           AND NOT EXISTS (SELECT 1 FROM tutor_turns c WHERE c.session_id=$1 AND c.status='completed' AND c.ordinal > taking.ordinal AND c.ordinal < answering.ordinal)
+           AND NOT EXISTS (SELECT 1 FROM tutor_node_changes n WHERE n.session_id=$1 AND n.seq < latest.seq
+             AND n.seq > (SELECT max(ev.seq) FROM project_events ev WHERE ev.project_id=taking.project_id AND ev.refs->>'turnId'=taking.id::text))))
+       ORDER BY reply.seq DESC LIMIT 1
+     ) END AS feedback_node_id FROM (
        SELECT id, session_id, turn_id, seq, author, text, action, ($3::int IS NOT NULL AND question IS NOT NULL) AS has_question, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id, web_resources, web_search_issue,
          CASE WHEN $3::int IS NOT NULL AND question_node_id <> node_id THEN question_node_id END AS question_node_id,
          ($3::int IS NOT NULL AND author='tutor' AND EXISTS (SELECT 1 FROM study_guidance g WHERE g.entry_id = tutor_entries.id AND g.hint_level > 0)) AS hint,
@@ -289,6 +302,7 @@ export async function readConversation(client: Queryable, projectId: string, req
     ...(hasOlder ? { olderCursor: Number(entries.rows[0]!.seq) } : {}),
     entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text,
       ...(entry.node_id ? { nodeId: entry.node_id } : {}), ...(entry.question_node_id ? { questionNodeId: entry.question_node_id } : {}),
+      ...(entry.feedback_node_id ? { feedbackNodeId: entry.feedback_node_id } : {}),
       ...(entry.hint ? { hint: true } : {}),
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
       ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.author === 'learner' && entry.delivery_status === 'queued' && behindExercise ? { deliveryNote: 'arriverà dopo l’esercizio' } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),

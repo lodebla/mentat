@@ -1879,6 +1879,8 @@ export const ConversationEntrySchema = Type.Object({
   nodeId: Type.Optional(Type.String()),
   /** The question's concept when it differs from the chat section (`nodeId`). */
   questionNodeId: Type.Optional(Type.String()),
+  /** Node of the answer assessed by the latest Tutor message. Only on the learner's page. */
+  feedbackNodeId: Type.Optional(Type.String()),
   /** The learner requested a hint, even if the Tutor responded with a question. */
   hint: Type.Optional(Type.Literal(true)),
   action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain'), Type.Literal('artifact'), Type.Literal('exercise'), Type.Literal('open_node')])),

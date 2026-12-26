@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { createDatabase } from '../packages/db/src/index';
+import { createDatabase, readConversation } from '../packages/db/src/index';
 import { expect, it } from 'vitest';
-import { HINT_REQUEST_MESSAGE } from '../packages/contract/src/index';
+import { HINT_REQUEST_MESSAGE, type Conversation } from '../packages/contract/src/index';
 import { newCommandId } from '../packages/sdk/src/index';
 import { studyEnvironment } from './fixtures/study';
 import { recordStudyOutcome } from './fixtures/adaptive';
@@ -63,7 +63,8 @@ it('propone la tecnica richiesta al vero Tutor e sale di un solo indizio alla vo
 }, 95_000);
 
 it('segna come indizio la domanda guida chiesta con «Un indizio», non la domanda neutra né la spiegazione che segue', async () => {
-  const { project, client, close } = await studyEnvironment();
+  const { project, client, environment, close } = await studyEnvironment();
+  const db = createDatabase(environment.databaseUrl).pool;
   try {
     const { projectId, send } = await project('Il piano inclinato');
     const neutral = 'Che cosa cambia se il piano è più ripido?';
@@ -77,10 +78,16 @@ it('segna come indizio la domanda guida chiesta con «Un indizio», non la doman
     expect(shown(asked.entryId)).toMatchObject({ action: 'ask', text: neutral, nodeId: 'a' });
     expect(shown(asked.entryId)).not.toHaveProperty('hint');
     expect(shown(later.entryId)).not.toHaveProperty('hint');
+    // A free reply the Tutor gave no verdict on is only a candidate: the explanation after it is not feedback on an answer.
+    expect(shown(later.entryId)).not.toHaveProperty('feedbackNodeId');
     expect(conversation.entries.filter((entry) => 'questionNodeId' in entry)).toEqual([]);
     expect(conversation.entries.filter((entry) => entry.hint).map((entry) => entry.entryId)).toEqual([hinted.entryId]);
     expect(JSON.stringify(conversation)).not.toMatch(/hint_?level/i);
-  } finally { await close(); }
+    // The Tutor's own context (the whole log) carries no mark of the hint.
+    const whole = await readConversation(db, projectId, undefined, 'all') as Conversation;
+    expect(whole.entries.map((entry) => entry.entryId)).toEqual(expect.arrayContaining([asked.entryId, hinted.entryId, later.entryId]));
+    expect(whole.entries.filter((entry) => 'hint' in entry || 'questionNodeId' in entry || 'feedbackNodeId' in entry)).toEqual([]);
+  } finally { await db.end(); await close(); }
 }, 95_000);
 
 it('non consegna la risposta sperimentale revocata mentre il modello sta rispondendo', async () => {

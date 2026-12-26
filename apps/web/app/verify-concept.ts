@@ -157,8 +157,11 @@ export function markKey(anchor: VerifyAnchor, subject: Subject) {
 
 export function startEntry(entries: readonly TutorEntry[], anchor: VerifyAnchor, subject: Subject, mark: TabMark): Entry {
   const last = entries.findLast((entry) => entry.author === 'tutor');
-  const about = last?.questionNodeId ?? last?.nodeId ?? anchor.conceptId;
-  if (last && guiding(last) && (subject.kind === 'own' || about === subject.id)) return 'recent';
+  if (last) {
+    const about = last.questionNodeId ?? last.nodeId ?? anchor.conceptId;
+    const feedback = subject.kind === 'own' ? !!last.feedbackNodeId : last.feedbackNodeId === subject.id;
+    if (feedback || (guiding(last) && (subject.kind === 'own' || about === subject.id))) return 'recent';
+  }
   if (!mark.available) return 'unavailable';
   return mark.turn === anchor.afterTurnId ? 'recent' : 'fresh';
 }

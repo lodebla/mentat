@@ -11,9 +11,11 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { createDatabase, readConversation, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, tutorRequestContext, type TestEnvironment } from '../packages/testing/src/index';
+import { startEntry, verificationEntry } from '../apps/web/app/verify-concept';
+import type { Conversation, ProjectSnapshot } from '../packages/contract/src/index';
 
 type ScriptedTool = { name: string; args: object };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content?: string | { text?: string }[] | null }[] };
@@ -357,7 +359,8 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     tutorScript.push({ ...ask('basi', ['b2'], 'Ricordi come si ordinano le righe?'), when: '' });
     // TUTOR12: the recall question is recorded on its own node, «basi», not on the section of «joins» its entry belongs to.
     const recall = 'Come filtri le righe di una tabella?';
-    tutorScript.push({ name: 'ask', args: { ...ask('basi', ['b1'], 'Prima di riprendere: come filtri le righe di una tabella?').args, question: recall }, when: '' });
+    tutorScript.push({ name: 'ask', args: { ...ask('basi', ['b1'], 'Prima di riprendere: come filtri le righe di una tabella?').args, question: recall,
+      response: { kind: 'choice', options: ['Con WHERE', 'Con HAVING'] } }, when: '' });
     const before = tutorCalls.length;
     await study(id, 'joins', joinsSession);
     await expect.poll(() => tutorCalls.slice(before).some((call) => 'ripresa' in call.context), { timeout: 120_000 }).toBe(true);
@@ -366,9 +369,22 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     expect(resumed.ripresa).toEqual({ sospesaIl: expect.any(String), daRipassare: [{ id: 'basi', titolo: 'Basi di SQL', obiettivi: [{ id: 'b1', enunciato: 'Scrivere una SELECT con WHERE', motivo: 'da ripassare' }] }] });
     // The recall question on b1 was the resumption's reply, after the refusal of the one on b2.
     expect(tutorCalls.length - before).toBe(2);
-    const conversation = (await client.getProject(id)).conversation!;
-    expect(conversation.entries.at(-1)).toMatchObject({ author: 'tutor', action: 'ask', text: expect.stringContaining('come filtri le righe'), nodeId: 'joins', questionNodeId: 'basi' });
+    const snapshot = await client.getProject(id);
+    const conversation = snapshot.conversation!;
+    expect(conversation.entries.at(-1)).toMatchObject({ author: 'tutor', action: 'ask', text: expect.stringContaining('come filtri le righe'), nodeId: 'joins', questionNodeId: 'basi',
+      options: ['Con WHERE', 'Con HAVING'] });
+    expect(conversation.entries.at(-1)).not.toHaveProperty('feedbackNodeId');
     expect(JSON.stringify(conversation)).not.toContain('come si ordinano');
+    const verifyStart = (project: ProjectSnapshot, nodeId: string) => {
+      const anchor = verificationEntry(project);
+      if (!anchor || anchor === 'assessment') throw new Error('Verification unavailable in the resumed chat');
+      return startEntry(project.conversation!.entries, anchor, { kind: 'node', id: nodeId, title: nodeId }, { available: true, turn: null });
+    };
+    expect([verifyStart(snapshot, 'joins'), verifyStart(snapshot, 'basi')]).toEqual(['fresh', 'recent']);
+    // The Tutor's own context (the whole log) has no node of the question apart from its section.
+    const asked = await readConversation(database.pool, id, joinsSession, 'all') as Conversation;
+    expect(asked.entries.at(-1)?.entryId).toBe(conversation.entries.at(-1)!.entryId);
+    expect(asked.entries.filter((entry) => 'questionNodeId' in entry || 'feedbackNodeId' in entry || 'hint' in entry)).toEqual([]);
     // The recall covered nothing on b2: a study exercise on it is still gated.
     await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 'b2' })).rejects.toMatchObject({ status: 409, details: { conflictType: 'target_not_covered' } });
 
@@ -380,7 +396,15 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     expect(answered).not.toHaveProperty('ripresa');
     expect(answered.domandaAperta).toEqual({ seq: expect.any(Number), domanda: recall, nodeId: 'basi', rispostaOra: true });
     expect(tutorCalls.length - next).toBe(2);
-    expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('E con HAVING?');
+    const answeredProject = await client.getProject(id);
+    const confirmed = answeredProject.conversation!.entries;
+    expect(JSON.stringify(confirmed)).not.toContain('E con HAVING?');
+    expect(confirmed.at(-1)).toMatchObject({ author: 'tutor', action: 'explain', nodeId: 'joins', feedbackNodeId: 'basi' });
+    expect(confirmed.at(-1)).not.toHaveProperty('questionNodeId');
+    expect([verifyStart(answeredProject, 'joins'), verifyStart(answeredProject, 'basi')]).toEqual(['recent', 'recent']);
+    const judged = await readConversation(database.pool, id, joinsSession, 'all') as Conversation;
+    expect(judged.entries.at(-1)?.entryId).toBe(confirmed.at(-1)!.entryId);
+    expect(judged.entries.filter((entry) => 'questionNodeId' in entry || 'feedbackNodeId' in entry || 'hint' in entry)).toEqual([]);
 
     // Another resumption whose first turn ends with `next`, which writes no message: the scope of the recall ends with it all the same.
     const toSubquery = tutorCalls.length;
@@ -401,7 +425,10 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     // The solved recall is a question of «basi»: «joins» does not list it.
     expect(following).not.toHaveProperty('domandeRisolte');
     expect(tutorCalls.length - afterNext).toBe(2);
-    expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('E con LIKE?');
+    const later = await client.getProject(id);
+    expect(JSON.stringify(later.conversation)).not.toContain('E con LIKE?');
+    expect(later.conversation!.entries.at(-1)).not.toHaveProperty('feedbackNodeId');
+    expect(verifyStart(later, 'basi')).toBe('fresh');
     // Back on «basi», the recall solved in the chat of «joins» is one of the node's solved questions.
     const toBasi = tutorCalls.length;
     await study(id, 'basi', basiSession);
