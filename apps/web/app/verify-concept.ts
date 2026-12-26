@@ -156,11 +156,14 @@ export function markKey(anchor: VerifyAnchor, subject: Subject) {
 }
 
 export function startEntry(entries: readonly TutorEntry[], anchor: VerifyAnchor, subject: Subject, mark: TabMark): Entry {
-  const last = entries.findLast((entry) => entry.author === 'tutor');
-  if (last) {
-    const about = last.questionNodeId ?? last.nodeId ?? anchor.conceptId;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const last = entries[i]!;
+    if (last.author !== 'tutor') continue;
+    const guide = last.teachBack && 'role' in last.teachBack && last.teachBack.role === 'socratic' ? last.teachBack : null;
+    const about = guide ? guide.conceptId : last.questionNodeId ?? last.nodeId ?? anchor.conceptId;
     const feedback = subject.kind === 'own' ? !!last.feedbackNodeId : last.feedbackNodeId === subject.id;
     if (feedback || (guiding(last) && (subject.kind === 'own' || about === subject.id))) return 'recent';
+    if (!guide) break;
   }
   if (!mark.available) return 'unavailable';
   return mark.turn === anchor.afterTurnId ? 'recent' : 'fresh';

@@ -5,7 +5,8 @@ import { createPortal } from 'react-dom';
 import type { TeachBackStrategy } from '@mentat/contract';
 import { MentatApiError, type MentatClient, newCommandId } from '@mentat/sdk';
 import { NotebookContext } from './notebook-context';
-import { canSubmit, currentDraft, explanationLimit, recoverTeachBack, topicLimit, transition, validTopic, type Anchor, type Explanation, type Section, type Submission, type TeachBackState } from './teach-back';
+import { canSubmit, currentDraft, explanationLimit, recoverTeachBack, topicLimit, transition, validTopic, type Anchor, type Explanation, type GuidePoint, type Section, type Submission, type TeachBackState } from './teach-back';
+import { SocraticDialog } from './socratic-dialog';
 
 const roles = {
   spiega: { label: 'Spiega', hint: 'Il Tutor ti indica il passaggio che funziona o quello da rivedere. Anche una formula può bastare.' },
@@ -15,9 +16,9 @@ const roles = {
 const choices = [undefined, ...Object.keys(roles) as TeachBackStrategy[]];
 export const roleLabel = (role: TeachBackStrategy) => roles[role].label;
 
-type Visible = Exclude<TeachBackState, { phase: 'closed' }>;
-function Dialog({ state, anchor, title, edit, close, send, discard, outdated }: {
-  outdated: boolean;
+type Visible = Exclude<TeachBackState, { phase: 'closed' | 'guiding' }>;
+function Dialog({ state, anchor, title, draft, edit, close, send, discard, outdated }: {
+  outdated: boolean; draft: Explanation;
   state: Visible; anchor: Anchor | null; title: string; edit(patch: Partial<Omit<Explanation, 'reference'>>): void; close(): void; send(): void; discard(): void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -34,7 +35,6 @@ function Dialog({ state, anchor, title, edit, close, send, discard, outdated }: 
   useLayoutEffect(() => {
     if (state.phase === 'uncertain' || state.phase === 'refused') notice.current?.focus();
   }, [state.phase]);
-  const draft: Explanation = state.phase === 'editing' ? state.draft : { text: state.request.text, ...state.request.teachBack };
   const defense = state.phase === 'editing' ? state.defense : undefined;
   const answering = state.phase === 'editing' ? !!defense : state.request.teachBack.strategy === 'critico' && state.request.teachBack.critic === 'answer';
   const choosing = draft.strategy === 'critico' && !answering;
@@ -93,8 +93,9 @@ function Dialog({ state, anchor, title, edit, close, send, discard, outdated }: 
   </dialog>;
 }
 
-export function useTeachBack({ client, projectId, section, anchor, ready, title, follow }: {
+export function useTeachBack({ client, projectId, section, anchor, ready, title, follow, guideReady, focusComposer }: {
   client: MentatClient; projectId: string; section: Section; anchor: Anchor | null; ready: boolean; title: string; follow(request: Submission): void;
+  guideReady: boolean; focusComposer(): void;
 }) {
   const key = `mentat-teach-back:${section.sessionId}`;
   const [state, dispatch] = useReducer(transition, section, (initial) => {
@@ -104,13 +105,15 @@ export function useTeachBack({ client, projectId, section, anchor, ready, title,
   const triggerRef = useRef<HTMLButtonElement>(null);
   const reference = state.phase === 'editing' ? state.draft.reference : undefined;
   const outdated = !!reference && !notes?.data?.sources.some((source) => source.sourceId === reference.sourceId && source.version === reference.version);
-  const target = !outdated && (ready || state.phase === 'uncertain') ? anchor : null;
+  const guided = state.phase === 'guiding' || ('request' in state && state.request.teachBack.strategy === 'socratic');
+  const target = !outdated && (!guided || guideReady) && (ready || state.phase === 'uncertain') ? anchor : null;
   if ('request' in state && state.hidden && state.request.expectedActivationVersion !== section.expectedActivationVersion) dispatch({ type: 'reset' });
   const open = (seed?: Partial<Explanation>, feedback?: string) => { if (ready && anchor) dispatch({ type: 'open', anchor, seed, feedback }); };
   const answer = (choice: string, question: string) => { if (ready && anchor) dispatch({ type: 'open', anchor, defense: { choice, question } }); };
+  const guide = (point: GuidePoint) => { if (ready && anchor && guideReady) dispatch({ type: 'guide', anchor, point }); };
   function close() {
     dispatch({ type: 'close' });
-    requestAnimationFrame(() => { if (document.activeElement === document.body) triggerRef.current?.focus(); });
+    requestAnimationFrame(() => { if (guided) focusComposer(); else if (document.activeElement === document.body) triggerRef.current?.focus(); });
   }
   function persist(request: Submission, operation: 'save' | 'forget') {
     try {
@@ -131,6 +134,7 @@ export function useTeachBack({ client, projectId, section, anchor, ready, title,
     try {
       await client.sendTutorMessage(projectId, request);
       persist(request, 'forget');
+      if (guided) requestAnimationFrame(() => { if (document.activeElement === document.body) focusComposer(); });
       dispatch({ type: 'accepted', commandId });
     } catch (error) {
       if (!(error instanceof MentatApiError) || error.status >= 500) {
@@ -145,11 +149,28 @@ export function useTeachBack({ client, projectId, section, anchor, ready, title,
   }
   const available = !!anchor && ready && state.phase === 'closed';
   const trigger = state.phase === 'uncertain' || state.phase === 'refused'
-    ? <button ref={triggerRef} className="small study-open" type="button" aria-haspopup="dialog" onClick={() => dispatch({ type: 'show' })}>Verifica invio Teach Back</button>
+    ? <button ref={triggerRef} className="small study-open" type="button" aria-haspopup="dialog" onClick={() => dispatch({ type: 'show' })}>Verifica invio {guided ? 'guida' : 'Teach Back'}</button>
     : <button ref={triggerRef} className="ghost small study-open" type="button" aria-haspopup="dialog" disabled={!available} onClick={() => open()}>Teach Back</button>;
-  const dialog = state.phase !== 'closed' && !('hidden' in state && state.hidden) && createPortal(
-    <Dialog state={state} anchor={target} outdated={outdated} title={title} close={close} edit={(patch) => dispatch({ type: 'edit', patch })} send={() => void send()}
-      discard={() => { if (state.phase === 'uncertain') { persist(state.request, 'forget'); dispatch({ type: 'discard' }); } }} />,
-    document.body);
-  return { available, open, answer, trigger, dialog };
+  function discard() {
+    if (state.phase !== 'uncertain') return;
+    persist(state.request, 'forget');
+    dispatch({ type: 'discard' });
+    if (guided) requestAnimationFrame(focusComposer);
+  }
+  function content() {
+    if (state.phase === 'closed' || ('hidden' in state && state.hidden)) return null;
+    const actions = { anchor: target, close, send, discard };
+    if (state.phase === 'guiding') return <SocraticDialog state={state} {...actions} />;
+    let draft: Explanation;
+    if (state.phase === 'editing') draft = state.draft;
+    else {
+      const { teachBack, text } = state.request;
+      if (teachBack.strategy === 'socratic') return <SocraticDialog state={state} {...actions} />;
+      draft = { text, ...teachBack };
+    }
+    return <Dialog state={state} draft={draft} {...actions} outdated={outdated} title={title} edit={(patch) => dispatch({ type: 'edit', patch })} />;
+  }
+  const modal = content();
+  const refusedGuide = guided && state.phase === 'refused' && state.hidden;
+  return { available, open, answer, guide, trigger, refusedGuide, dialog: modal && createPortal(modal, document.body) };
 }

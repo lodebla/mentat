@@ -33,6 +33,19 @@ describe('parseDraft', () => {
     expect(tokens('/sh')).toEqual(['shorter']);
   });
 
+  it('keeps a guide command local, including invalid line breaks and cancellation', () => {
+    expect(tokens('/so')).toEqual(['socratic']);
+    expect(parseDraft('/socratic')).toMatchObject({ kind: 'command', command: { choice: 'socratic' } });
+    expect(parseDraft('/socratic   la replica ')).toMatchObject({ kind: 'command', topic: 'la replica' });
+    expect(parseDraft(`/socratic ${'𐀀'.repeat(100)}`).kind).toBe('command');
+    expect(parseDraft(`/socratic x${'𐀀'.repeat(100)}`)).toEqual({ kind: 'invalid_topic', length: 201 });
+    for (const draft of ['/socratic\nreplica', '/socratic a\nb', '/socratic\tfile', '/socratic a\u2028b', '/socratic \0']) {
+      expect(parseDraft(draft).kind, draft).toBe('invalid_topic');
+    }
+    expect(cancelledDraft('/socratic\n/verify')).toBe(' /verify');
+    for (const text of ['«/socratic»', '/socratic/nota', 'prima\n/socratic']) expect(parseDraft(text)).toEqual({ kind: 'text' });
+  });
+
   it('prepares the explicit decision as a draft without turning an ordinary quote into a command', () => {
     expect(parseDraft('/feynman')).toMatchObject({ kind: 'command', command: { token: 'feynman', choice: 'teachback' } });
     expect(parseDraft('/feynman   Scelgo il titolo «Spiega perché»  ')).toMatchObject({ kind: 'command', topic: 'Scelgo il titolo «Spiega perché»' });

@@ -41,6 +41,7 @@ export const PROMPT_TOOLS: Readonly<Record<keyof typeof PROMPT_SOURCES, readonly
   tutor: [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, NOTEBOOK_TUTOR_TOOL, WEB_SEARCH_TUTOR_TOOL,
     ...[undefined, ...TeachBackStrategySchema.anyOf.map((item) => item.const)].flatMap((strategy) =>
       teachBackTurn({ conceptId: 'a', title: 'Alfa', text: 'Una regola', strategy }).registry.tools),
+    ...teachBackTurn({ conceptId: 'a', title: 'Alfa', text: 'Una domanda', strategy: 'socratic' }).registry.tools,
     ...CriticFocusSchema.anyOf.flatMap(({ const: focus }) => teachBackTurn({ conceptId: 'a', title: 'Alfa', strategy: 'critico',
       text: 'Un motivo', defense: { choice: 'Una scelta', focus } }).registry.tools)],
   solver: [SOLVER_FEEDBACK_TOOL],

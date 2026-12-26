@@ -115,7 +115,10 @@ async function readHelpSinceEvidence(client: Pool | PoolClient, projectId: strin
     `SELECT e.seq, e.action, ev.occurred_at AS at FROM tutor_entries e
      JOIN learning_sessions s ON s.id = e.session_id
      LEFT JOIN project_events ev ON ev.project_id = e.project_id AND ev.seq = e.seq
-     WHERE e.project_id = $1 AND COALESCE(e.node_id, s.node_id) = $2 AND e.author = 'tutor' AND e.action IN ('explain', 'artifact') AND e.delivery_status = 'delivered' AND NOT e.interrupted AND e.teach_back IS NULL
+     WHERE e.project_id = $1
+       AND e.author = 'tutor' AND e.action IN ('explain', 'artifact') AND e.delivery_status = 'delivered' AND NOT e.interrupted
+       AND ((e.teach_back IS NULL AND COALESCE(e.node_id, s.node_id) = $2)
+         OR (e.teach_back->>'role' = 'socratic' AND e.teach_back->>'conceptId' = $2))
      ORDER BY e.seq`, [projectId, target.conceptId],
   );
   const help: SelectionHelp[] = [];

@@ -1,5 +1,5 @@
 import { Value } from '@sinclair/typebox/value';
-import { isTutorTopic, SendTutorMessageRequestSchema, type NotebookPassage, type SendTutorMessageRequest, type TeachBackChoice, type TeachBackRequest } from '@mentat/contract';
+import { isTutorTopic, SendTutorMessageRequestSchema, SOCRATIC_NODE_MESSAGE, type NotebookPassage, type SendTutorMessageRequest, type TeachBackChoice, type TeachBackRequest } from '@mentat/contract';
 
 const fields = SendTutorMessageRequestSchema.properties;
 export type Submission = Pick<SendTutorMessageRequest, 'commandId' | 'sessionId' | 'expectedActivationVersion' | 'text'> & { teachBack: TeachBackRequest };
@@ -8,12 +8,18 @@ export type Anchor = Section & { afterTurnId: string };
 export type Explanation = TeachBackChoice & { text: string; choice?: string; reference?: NotebookPassage };
 type Defense = { choice: string; question: string };
 type Refusal = 'passage' | 'exercise';
+export type GuidePoint = { title: string } & (
+  | { question: { entryId: string; text: string; options?: readonly string[] }; topic?: never }
+  | { topic?: string; question?: never }
+);
 export type TeachBackState =
   | { phase: 'closed' }
+  | { phase: 'guiding'; anchor: Anchor; point: GuidePoint }
   | { phase: 'editing'; anchor: Anchor; draft: Explanation; feedback?: string; defense?: Defense }
   | { phase: 'sending' | 'uncertain'; request: Submission; hidden?: true }
   | { phase: 'refused'; request: Submission; hidden?: true; reason?: Refusal };
 type Event =
+  | { type: 'guide'; anchor: Anchor; point: GuidePoint }
   | { type: 'open'; anchor: Anchor; seed?: Partial<Explanation>; feedback?: string; defense?: Defense }
   | { type: 'edit'; patch: Partial<Omit<Explanation, 'reference'>> }
   | { type: 'send'; anchor: Anchor | null; commandId: string }
@@ -49,6 +55,7 @@ export function currentDraft(original: Anchor, current: Anchor | null) {
 
 export function canSubmit(state: TeachBackState, anchor: Anchor | null) {
   if (!anchor) return false;
+  if (state.phase === 'guiding') return currentDraft(state.anchor, anchor);
   if (state.phase !== 'editing') return state.phase === 'uncertain' && !state.hidden && sameSection(state.request, anchor);
   if (!currentDraft(state.anchor, anchor)) return false;
   if (state.defense) return Value.Check(fields.text, state.draft.text);
@@ -59,6 +66,7 @@ export function canSubmit(state: TeachBackState, anchor: Anchor | null) {
 export function transition(state: TeachBackState, event: Event): TeachBackState {
   switch (event.type) {
     case 'reset': return closed;
+    case 'guide': return state.phase === 'closed' ? { phase: 'guiding', anchor: event.anchor, point: event.point } : state;
     case 'open': return state.phase === 'closed' ? { phase: 'editing', anchor: event.anchor,
       draft: event.defense ? { text: '', strategy: 'critico' } : { text: '', ...event.seed }, feedback: event.feedback, defense: event.defense } : state;
     case 'edit': return state.phase === 'editing' ? {
@@ -71,10 +79,17 @@ export function transition(state: TeachBackState, event: Event): TeachBackState 
     case 'send': {
       if (!canSubmit(state, event.anchor)) return state;
       if (state.phase === 'uncertain') return { phase: 'sending', request: state.request };
-      if (state.phase !== 'editing') return state;
+      if (state.phase !== 'editing' && state.phase !== 'guiding') return state;
       const { sessionId, expectedActivationVersion, conceptId, afterTurnId } = state.anchor;
-      const { text, strategy, reference } = state.draft;
       const request = { commandId: event.commandId, sessionId, expectedActivationVersion };
+      if (state.phase === 'guiding') {
+        const { question, topic } = state.point;
+        return { phase: 'sending', request: { ...request,
+          text: question ? 'Spiegami la domanda selezionata.' : topic ?? SOCRATIC_NODE_MESSAGE,
+          teachBack: { conceptId, afterTurnId, strategy: 'socratic',
+            point: question ? { questionEntryId: question.entryId } : topic === undefined ? 'node' : 'topic' } } };
+      }
+      const { text, strategy, reference } = state.draft;
       if (state.defense || strategy === 'critico') {
         return { phase: 'sending', request: { ...request, text: state.defense ? text : state.draft.choice!.trim(),
           teachBack: { conceptId, afterTurnId, strategy: 'critico', critic: state.defense ? 'answer' : 'choice' } } };

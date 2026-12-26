@@ -166,6 +166,16 @@ it.each<[string, TutorEntry[], Subject, TabMark, Entry]>([
   ['no Tutor entry yet', [], nodeA, unmarked, 'fresh'],
   ['a neutral question on the node', [tutor({ nodeId: 'a' })], nodeA, unmarked, 'fresh'],
   ['a free question delivered as a hint', [tutor({ hint: true })], nodeA, unmarked, 'recent'],
+  ['a requested explanation about this concept in a different section', [tutor({ nodeId: 'b', action: 'explain', teachBack: { role: 'socratic', entryId: turn, conceptId: 'a' } })], nodeA, unmarked, 'recent'],
+  ['a requested explanation about another concept in this section', [tutor({ nodeId: 'a', action: 'explain', teachBack: { role: 'socratic', entryId: turn, conceptId: 'b' } })], nodeA, unmarked, 'fresh'],
+  ['another explanation does not erase help on this node', [
+    tutor({ action: 'explain', teachBack: { role: 'socratic', entryId: turn, conceptId: 'a' } }), learner,
+    tutor({ seq: 3, action: 'explain', teachBack: { role: 'socratic', entryId: copy, conceptId: 'b' } }),
+  ], nodeA, unmarked, 'recent'],
+  ['a neutral question after guided help starts a new attempt', [
+    tutor({ action: 'explain', teachBack: { role: 'socratic', entryId: turn, conceptId: 'a' } }), tutor({ seq: 2 }),
+  ], nodeA, unmarked, 'fresh'],
+  ['a free topic is not the active node', [tutor({ nodeId: 'a', action: 'explain', teachBack: { role: 'socratic', entryId: turn, conceptId: null } })], nodeA, unmarked, 'fresh'],
   ['options on the selected node in another section', [tutor({ nodeId: 'b', questionNodeId: 'a', options: ['A', 'B'] })], nodeA, unmarked, 'recent'],
   ['options on another node in this section', [tutor({ nodeId: 'a', questionNodeId: 'b', options: ['A', 'B'] })], nodeA, unmarked, 'fresh'],
   ['a neutral question with a later learner message', [tutor(), learner], nodeA, unmarked, 'fresh'],

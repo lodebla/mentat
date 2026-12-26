@@ -35,7 +35,7 @@ sources:
   - "apps/web/src/lib/telemetry.ts | 377dee3f1b8de1c5a494f206a31948aa7c75b5ca9e4df8a0522b87ceb8d991a1"
   - "apps/web/src/lib/runtime.ts | 1face8aaf46ad948561d399f196c53bd9db6aa6a26e782113d78171b21e58fe9"
   - "packages/db/migrations/0004_accounts_telemetry.sql | 1fb34f4ea0339992c6962fc07dc0c14ca4455653af18d26a5c3e984dc59aa6f1"
-  - "packages/contract/src/index.ts | 49892636e234a87f7933dcd6486a314ed02276d22b8e13312af5529564351703"
+  - "packages/contract/src/index.ts | 84789ebb3ce479c44e49b01a72ab4dc4ad3bada8b0afc084b4c7ef56a9b1d704"
   - "packages/sdk/src/index.ts | 6e71c867660c3204e6c9732771855b2072bb6ea9dd54ab969b0f1fa010c868a7"
   - "packages/db/migrations/0002_accounts_auth.sql | 696a4e9f7d1153840b109ac0fc52dcb0a9ed403d9c7155c3e2a48db0c5e4ff8c | lines 1-24"
   - "packages/db/migrations/0003_account_security.sql | bb0f85e2e2742751ba4bd393e73dd28628a68add6afb512fb8b43fbd5e0b6e03"
@@ -62,7 +62,7 @@ sources:
   - "packages/db/migrations/0002_accounts_auth.sql | 7db1d0278b4031efb5f32bae444809b77ba919c7 | lines 1-24"
   - "packages/db/src/index.ts | e16d53cda539b8fc487b7027a7adcb041424e1b2"
   - "packages/db/migrations/0003_public_event_delivery.sql | 3bdc973920f11179e5ae9119c33b703bcdb20b39"
-  - "packages/contract/src/index.ts | f2523a86fb660374c53779e104efb582f7537f05"
+  - "packages/contract/src/index.ts | 413b3034d14a957eb2f392afe4982dafa993afa0"
   - "packages/contract/src/index.test.ts | 0fac152b15f5bfb6a1aee0853c379874bdc84fde"
   - "packages/sdk/src/index.ts | 2e26258850d71480f9d3b47d08cb4907fee81950"
   - "apps/web/src/lib/projects.ts | ea10b6769c2c8a7ab0d1132029558cdbacd39b94"
@@ -432,6 +432,16 @@ Quando inizi, la scheda ricorda l’identificativo del turno per sessione e nodo
 
 Nessun voto. I testi non vengono inviati. Se chiudi o ricarichi la pagina, li perdi. Se un’altra scheda cambia nodo, mette in pausa la sessione o richiede una prova, puoi solo copiare i tuoi testi prima di chiudere. Quando chiedi una prova, aspetta di concluderla prima di aprire `/verify`.
 
+Per ragionare un passo alla volta, scrivi `/socratic` e premi **Apri**. La guida parte dalla domanda selezionata, altrimenti dall’ultima domanda aperta nella sezione o dal concetto attuale. **Rileggi la domanda** mostra il testo della domanda e le eventuali opzioni, non la spiegazione che la precedeva. Per scegliere un altro punto scrivilo su una riga, per esempio `/socratic ritardo di una replica`.
+
+Prova un primo passo. **Continua** ti chiede su quale dato si basa. Se non sai da dove partire, **Mi blocco** ti chiede di riconoscere una parola o un dato. Dopo questa seconda domanda puoi fermarti. La guida non corregge gli appunti. Restano nella finestra e si perdono se la chiudi, ricarichi o cambi contesto.
+
+Per avere la spiegazione subito, premi **Dimmelo** oppure scrivi `dimmelo` o `non so, dimmelo` e premi Invio. Il Tutor riceve il punto da spiegare, non i tentativi né i file in attesa. La spiegazione e il motivo restano in chat. **Riprendi la domanda** torna alla domanda scelta anche se ne hai aperte altre e hai ricaricato la pagina. L’aiuto non vale come risposta né come prova superata. Se inizia una prova mentre aspetti, la spiegazione non compare durante la prova. Se hai chiuso la guida, **Verifica invio guida** ti dice perché la richiesta è stata rifiutata.
+
+Se chiedi due spiegazioni di seguito, per esempio su Alfa e poi su Beta, `/verify Alfa` considera ancora l’aiuto su Alfa. Per indicare un concetto negli esercizi usa il titolo esatto e univoco. Un tema libero senza quel titolo non sblocca nuovi esercizi dopo due errori.
+
+Se manca la conferma, **Verifica invio guida** riapre la richiesta. **Riprova invio** usa la stessa richiesta anche dopo una ricarica. Se la chat è cambiata prima dell’invio, riapri la guida sul nuovo punto.
+
 Per spiegare tu un’idea apri **Teach Back** o digita `/teachback` seguito, se vuoi, dal concetto. Se lasci vuoto **Concetto**, vale il titolo del nodo. Scrivi la spiegazione e scegli **Invia spiegazione**. Il Tutor legge il titolo, il concetto e la spiegazione, non la cronologia né gli allegati della bozza. Puoi scegliere tu il ruolo. **Spiega** cerca il nesso tra i passaggi. **Allievo** prova la tua regola sul caso che descrivi o, se non hai un risultato da confrontare, su un caso nuovo. Se il Tutor propone il **Critico**, seleziona **Indica la scelta** per iniziare. Non trasmette al Critico la spiegazione che ha letto.
 
 Con **Spiega**, una formula può bastare. Se scrivi `100*0,8*0,9=72` per due sconti in sequenza, il Tutor può confermare che il secondo sconto si applica al prezzo già ridotto. Se scrivi solo «Pago 72 euro», ti chiede il passaggio mancante. Se una frase è ambigua, ti chiede di chiarirla. Se trova un errore, indica il passaggio e spiega perché non torna.
@@ -671,6 +681,8 @@ Prima del rilascio verificare di nuovo il ruolo `exercise_generator` con `mentat
 **Nota d'aggiornamento (`tutor-prompt-v28`, `tutor-rules-v5`).** Il Critico riceve la scelta separata e può chiedere un solo chiarimento dopo la prima risposta. Prima del rilascio verificare di nuovo il ruolo `tutor` con `mentat models verify` e controllare il rapporto di `mentat models gate`.
 
 **Nota d'aggiornamento (`tutor-prompt-v30`, `tutor-rules-v5`).** Allievo distingue previsione, ipotesi e dato citato. Prima del rilascio verificare di nuovo il ruolo `tutor` con `mentat models verify` e controllare il rapporto di `mentat models gate`.
+
+**Nota d'aggiornamento (`tutor-prompt-v31`, `tutor-rules-v5`).** Nella guida `/socratic` il Tutor riceve solo il punto scelto quando chiedi la spiegazione. Risponde con la soluzione e il motivo, senza aprire un’altra domanda. Prima del rilascio verificare di nuovo il ruolo `tutor` con `mentat models verify` e controllare il rapporto di `mentat models gate`.
 
 I contratti degli strumenti si scrivono una volta sola, con le proprietà opzionali dove servono. Alle API OpenAI (anche quelle compatibili) gli strumenti dei ruoli si dichiarano in strict mode, che accetta un sottoinsieme di JSON Schema: `toStrictToolSchema` (`packages/llm/src/strict-schema.ts`) deriva lo schema inviato (ogni proprietà obbligatoria, quelle opzionali anche `null`, nessuna proprietà sconosciuta, un'intersezione di valori semplici fusa in un solo schema, i vincoli fuori dal sottoinsieme come `maxLength` o un pattern con lookahead spostati nella descrizione) e la sessione del provider (`createPiModelSession`) toglie dagli argomenti ricevuti i `null` che stanno per una proprietà omessa. Chi legge una chiamata la convalida quindi sempre con il contratto com'è scritto. Uno strumento nuovo non deve fare niente; uno schema con costrutti che lo strict mode non ha (`Type.Record`, `Type.Tuple`, `Type.Unknown`, un'intersezione di oggetti) viene rifiutato dal provider alla prima chiamata.
 

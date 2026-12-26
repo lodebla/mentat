@@ -1567,6 +1567,7 @@ export const AttachmentUploadSchema = Type.Object({
  * it never turns a question into coverage.
  */
 export const EXERCISE_REQUEST_MESSAGE = 'Vorrei fare un esercizio.';
+export const SOCRATIC_NODE_MESSAGE = 'Spiegami il concetto attuale.';
 
 const TutorTopicSchema = Type.String({
   minLength: 1, maxLength: 200,
@@ -1594,6 +1595,14 @@ const TeachBackChoiceSchema = Type.Object({
   strategy: Type.Optional(TeachBackStrategySchema),
 }, { additionalProperties: false });
 export type TeachBackChoice = Static<typeof TeachBackChoiceSchema>;
+const SocraticChoiceSchema = Type.Object({
+  strategy: Type.Literal('socratic'),
+  point: Type.Union([
+    Type.Literal('node'), Type.Literal('topic'),
+    Type.Object({ questionEntryId: UuidSchema }, { additionalProperties: false }),
+  ]),
+}, { additionalProperties: false });
+export type IsolatedTutorChoice = TeachBackChoice | Static<typeof SocraticChoiceSchema>;
 const teachBackAnchor = { conceptId: Type.String({ minLength: 1 }), afterTurnId: UuidSchema };
 const TeachBackRequestSchema = Type.Union([
   Type.Object({
@@ -1605,12 +1614,18 @@ const TeachBackRequestSchema = Type.Union([
   Type.Object({
     ...teachBackAnchor, strategy: Type.Literal('critico'), critic: Type.Union([Type.Literal('choice'), Type.Literal('answer')]),
   }, { additionalProperties: false }),
+  Type.Object({ ...teachBackAnchor, ...SocraticChoiceSchema.properties }, { additionalProperties: false }),
 ]);
 export type TeachBackRequest = Static<typeof TeachBackRequestSchema>;
 const TeachBackEntrySchema = Type.Union([
   Type.Object({ ...TeachBackChoiceSchema.properties, choiceEntryId: Type.Optional(UuidSchema) }, { additionalProperties: false }),
   Type.Object({ entryId: UuidSchema, role: TeachBackStrategySchema }, { additionalProperties: false }),
   Type.Object({ entryId: UuidSchema, role: Type.Literal('critico'), move: CriticMoveSchema, turnId: UuidSchema }, { additionalProperties: false }),
+  SocraticChoiceSchema,
+  Type.Object({
+    entryId: UuidSchema, role: Type.Literal('socratic'), conceptId: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+    questionSeq: Type.Optional(Type.Integer({ minimum: 1 })),
+  }, { additionalProperties: false }),
 ]);
 
 export const SendTutorMessageRequestSchema = Type.Object({
@@ -1893,6 +1908,7 @@ export const ConversationEntrySchema = Type.Object({
   /** A Tutor question nobody answered, which the conversation went past: «Rispondi» answers it. Shown plainly, never counted or repeated. */
   open: Type.Optional(Type.Literal(true)),
   hasQuestion: Type.Optional(Type.Literal(true)),
+  questionText: Type.Optional(Type.String()),
   activityLabel: Type.Optional(Type.String({ minLength: 1 })),
   teachBack: Type.Optional(TeachBackEntrySchema),
   /** The entry a «Riformula» choice (learner) or its new explanation (Tutor) refers to; the original itself is never changed. */

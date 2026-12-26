@@ -53,6 +53,7 @@ function commandHint(parsed: Exclude<ParsedDraft, { kind: 'text' }>, target: Com
   if (target.kind === 'unavailable') return target.reason;
   if (parsed.kind === 'menu') return 'Tocca un comando o usa le frecce e Invio.';
   if (target.kind === 'verify') return 'Apri una verifica privata, senza voto né invio.';
+  if (target.kind === 'socratic') return 'Una domanda alla volta. Solo “Dimmelo” chiede la spiegazione al Tutor.';
   if (parsed.command.token === 'feynman') return 'Apri il Critico e controlla la scelta prima di inviarla.';
   if (target.kind === 'teachback') return 'Apri Teach Back per scrivere la tua spiegazione. Non invii ancora nulla.';
   return parsed.topic ? 'Invia per chiedere la riformulazione.' : 'Puoi aggiungere il punto da chiarire prima di inviare.';
@@ -80,6 +81,8 @@ export function CommandPanel({ id, parsed, target, active, replying, withFiles, 
         : <><strong>Teach Back</strong> · {parsed.topic ?? 'Concetto attuale'}</>}{note && <small> · {note}</small>}</p>}
     {parsed.kind === 'command' && target.kind === 'verify' && <p className="tutor-command-summary">
       <strong>Verifica privata</strong> · {parsed.topic ?? 'Scegli il concetto'}{note && <small> · {note}</small>}</p>}
+    {parsed.kind === 'command' && target.kind === 'socratic' && <p className="tutor-command-summary">
+      <strong>Guida passo passo</strong> · {parsed.topic ?? 'Punto attuale'}{note && <small> · {note}</small>}</p>}
     <div className="tutor-command-foot">
       <span role="status" id={`${id}-status`} className="tutor-command-status">{commandHint(parsed, target)}</span>
       <button type="button" className="ghost small" data-testid="tutor-command-cancel" onClick={onCancel}>Annulla</button>

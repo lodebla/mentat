@@ -69,6 +69,14 @@
   .teach-back[data-compact] .teach-roles label { padding: .2rem .35rem; }
 }
 
+.socratic .socratic-point { color: var(--accent-text); font-weight: 600; }
+.socratic-notes { padding-inline-start: .8rem; border-inline-start: .18rem solid var(--accent-line); }
+.socratic-notes p, .socratic details p { white-space: pre-wrap; max-height: 5lh; overflow: auto; }
+.socratic .teach-actions { margin-block-start: .9rem; justify-content: start; }
+.socratic .teach-actions button { margin-inline-start: 0; }
+.socratic textarea + p { color: var(--muted); font-size: .86rem; }
+.socratic [role="status"] { scroll-margin-block: 6rem 5rem; }
+
 .verify-concept .verify-options { display: grid; gap: .4rem; margin: .5rem 0 1rem; padding: .2rem; list-style: none; max-height: 32dvh; overflow-y: auto; overscroll-behavior: contain; }
 .verify-options button { display: block; width: 100%; min-height: 44px; padding: .45rem .7rem; text-align: start; white-space: normal; }
 .verify-concept .verify-answer { white-space: pre-wrap; }
