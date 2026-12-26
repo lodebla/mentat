@@ -86,13 +86,15 @@ test('the study conversation accepts keyboard shortcuts and survives reopening',
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     const composer = chat.getByLabel('Messaggio al Tutor');
     const sendButton = chat.getByRole('button', { name: 'Invia', exact: true });
-    await expect(chat.getByText('Che cosa proveresti per primo?')).toHaveCount(1);
+    // The messages, not the hidden text of a reply still streaming: a draft begun before the question is saved has to choose its question.
+    const questions = chat.getByRole('paragraph').filter({ hasText: 'Che cosa proveresti per primo?' });
+    await expect(questions).toHaveCount(1);
     await composer.fill('Primo messaggio');
     await expect(sendButton).toBeEnabled();
     await composer.press('Enter');
     await expect(composer).toHaveValue('');
     await expect(chat.getByText('Primo messaggio')).toBeVisible();
-    await expect(chat.getByText('Che cosa proveresti per primo?')).toHaveCount(2);
+    await expect(questions).toHaveCount(2);
     await expect(chat.getByRole('button', { name: 'Prima opzione' })).toBeVisible();
     await composer.fill('Prima riga');
     await expect(sendButton).toBeEnabled();
@@ -103,13 +105,13 @@ test('the study conversation accepts keyboard shortcuts and survives reopening',
     await composer.press('Control+Enter');
     await expect(composer).toHaveValue('');
     await expect(chat.getByText('Prima riga Seconda riga')).toBeVisible();
-    await expect(chat.getByText('Che cosa proveresti per primo?')).toHaveCount(3);
+    await expect(questions).toHaveCount(3);
     await composer.fill('Terzo messaggio');
     await expect(sendButton).toBeEnabled();
     await composer.press('Meta+Enter');
     await expect(composer).toHaveValue('');
     await expect(chat.getByText('Terzo messaggio')).toBeVisible();
-    await expect(chat.getByText('Che cosa proveresti per primo?')).toHaveCount(4);
+    await expect(questions).toHaveCount(4);
     await reloadConversation(page);
     await expect(page.getByRole('region', { name: 'Conversazione di studio' }).getByText('Terzo messaggio')).toBeVisible();
 });
