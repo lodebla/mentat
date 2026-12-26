@@ -34,8 +34,9 @@ export function parseDraft(draft: string): ParsedDraft {
   if (!draft.startsWith('/')) return { kind: 'text' };
   const match = SHAPE.exec(draft);
   if (!match) {
-    const choice = /^\/feynman\s(.*)$/su.exec(draft);
-    return choice ? { kind: 'invalid_choice', length: choice[1]!.length } : { kind: 'text' };
+    const prepared = /^\/(feynman|teachback)\s(.*)$/su.exec(draft);
+    if (!prepared) return { kind: 'text' };
+    return { kind: prepared[1] === 'feynman' ? 'invalid_choice' : 'invalid_topic', length: prepared[2]!.length };
   }
   const [, token = '', rest] = match;
   const command = TUTOR_COMMANDS.find((candidate) => candidate.token === token);
