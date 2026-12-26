@@ -219,6 +219,11 @@ it('offers the pair only to a fresh start and spends the tab after help, paste o
   const second = run(fresh, respond({ type: 'move', from: 'recall', via: 'pair' }));
   expect(evidence(pathOf(second)).kind).toBe('paired');
   expect(exposed(pathOf(second))).toBe(false);
+  const optional = run(second, respond({ type: 'write', step: 'audit', answer: 'La domanda cambia' }, { type: 'extend', from: 'audit' }));
+  expect(exposed(pathOf(optional))).toBe(false);
+  expect(exposed(pathOf(run(optional, respond({ type: 'writeExtra', answer: 'Un esempio mio' }))))).toBe(false);
+  expect(exposed(pathOf(run(optional, respond({ type: 'pasteExtra' }, { type: 'writeExtra', answer: '' }))))).toBe(true);
+  expect(exposed(pathOf(run(optional, respond({ type: 'finishExtra' }))))).toBe(true);
   const ordinary = run(fresh, respond({ type: 'move', from: 'recall', via: 'more' }));
   expect(exposed(pathOf(ordinary))).toBe(true);
   const cases: VerifyState = { ...plan, start: 'apply' };

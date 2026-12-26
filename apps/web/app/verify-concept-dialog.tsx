@@ -94,7 +94,7 @@ function VerifyConceptDialog({ source, opened, current, firstCase, finish }: {
   const [stale, setStale] = useState(false);
   const [practice, setPractice] = useState('');
   const path = state.phase === 'run' ? state.path : undefined;
-  const question = path?.phase === 'question' ? path.current.step : undefined;
+  const question = path?.phase === 'question' ? path.current.step : path?.phase === 'extend' ? 'extend' : undefined;
   const closed = path?.phase === 'compare' || path?.phase === 'help';
   function close() {
     if (state.phase === 'run' && !stale && state.path.entry === 'fresh' && !exposed(state.path)) {
@@ -158,7 +158,7 @@ function VerifyConceptDialog({ source, opened, current, firstCase, finish }: {
           <button type="button" className="primary" onClick={confirm}>Conferma e inizia</button>
         </div>
       </>}
-      {state.phase === 'run' && <VerificationTask path={state.path} firstCase={state.firstCase} id={id}
+      {state.phase === 'run' && <VerificationTask path={state.path} firstCase={state.firstCase} id={id} subject={state.subject.title}
         send={(event) => dispatch({ type: 'respond', event })} practice={practice} onPractice={setPractice} />}
       {!!targets?.length && <details><summary>Confronta con gli obiettivi della mappa</summary>
         <ul>{targets.map((target) => <li key={target.id}>{target.statement}</li>)}</ul>

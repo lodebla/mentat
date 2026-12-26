@@ -3,6 +3,7 @@ import type { Attempt, Path } from './verify-path';
 export type Criterion = 'recall' | 'application' | 'alone';
 export type Verdict = 'unknown' | 'yes' | 'no';
 type Marks = Readonly<Record<Criterion, Verdict>>;
+export type Extension = Readonly<Record<'teach' | 'edge', Verdict>>;
 export type Review = 'empty' | 'duplicate' | Marks | null;
 export type Evidence =
   | { readonly kind: 'single' | 'paired' | 'guided' | 'recent' | 'unavailable' | 'copied' | 'duplicate' | 'empty' }
@@ -54,11 +55,19 @@ export function isPair(path: Path) {
   return path.pairedWith !== undefined;
 }
 
-export function reviewPair({ pairedWith, current, copied }: Path): Review {
-  if (!pairedWith || copied) return null;
-  if (!substantive(current.answer)) return 'empty';
-  if (canonical(current.answer) === canonical(pairedWith.answer)) return 'duplicate';
-  return { recall: 'unknown', application: 'unknown', alone: 'unknown' };
+export function reviewAnswers(path: Path): Pick<Extract<Path, { phase: 'compare' }>, 'review' | 'extra'> {
+  const { current, pairedWith, copied } = path;
+  const extra = path.phase === 'extend' ? { ...path.extra, marks: null } : undefined;
+  if (!pairedWith || copied) return { review: null, extra };
+  if (!substantive(current.answer)) return { review: 'empty', extra };
+  const first = canonical(pairedWith.answer);
+  const second = canonical(current.answer);
+  if (first === second) return { review: 'duplicate', extra };
+  const review: Marks = { recall: 'unknown', application: 'unknown', alone: 'unknown' };
+  if (!extra || extra.copied || !substantive(extra.answer)) return { review, extra };
+  const example = canonical(extra.answer);
+  const marks: Extension | null = example === first || example === second ? null : { teach: 'unknown', edge: 'unknown' };
+  return { review, extra: { ...extra, marks } };
 }
 
 const prompted = ({ step }: Attempt) => step === 'recognize' || step === 'reconstruct';

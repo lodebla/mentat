@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, type Dispatch } from 'react';
-import { evidence, isPair, type Criterion, type Evidence, type Verdict } from './verify-evidence';
-import { destination, type Attempt, type Case, type Cue, type Path, type PathEvent, type Step } from './verify-path';
+import { useRef, type Dispatch } from 'react';
+import { VerificationComparison } from './verify-comparison';
+import { evidence, isPair, type Evidence } from './verify-evidence';
+import { canExtend, destination, type Attempt, type Case, type Cue, type Path, type PathEvent, type Step } from './verify-path';
 
 const caseCheck = 'Senza questo concetto decideresti allo stesso modo? Indica il passaggio che lo richiede. Cambia un solo dato per mettere alla prova la tua scelta.';
 const tasks: Record<Step, { title: string; question: string; check: string }> = {
@@ -69,6 +70,9 @@ export function copyAnswers(path: Path, notes: string) {
   const answers = [...path.previous, path.current].filter((attempt) => attempt.answer.trim());
   if (!notes && answers.length === 1) return answerText(answers[0]!);
   const parts = answers.map((attempt) => `${tasks[attempt.step].title}\n${answerText(attempt)}`);
+  if ((path.phase === 'extend' || path.phase === 'compare') && path.extra?.answer.trim()) {
+    parts.push(`Esempio e limite\n${path.extra.answer}`);
+  }
   if (notes) parts.push(`Appunti di pratica\n${notes}`);
   return parts.join('\n\n');
 }
@@ -85,57 +89,34 @@ function Previous({ answers, inline }: { answers: readonly Attempt[]; inline: At
 }
 
 const withheld: Partial<Record<Evidence['kind'], string>> = {
-  single: 'Per controllare se riesci da solo servono un richiamo a memoria e un caso nuovo, senza rileggere il primo testo.',
   recent: 'In questo turno potresti aver già visto una risposta o un indizio. Puoi esercitarti ora e riprovare dopo una nuova domanda del Tutor.',
   unavailable: 'Non posso controllare i tentativi in questa scheda. Puoi comunque esercitarti.',
   copied: 'Hai incollato o trascinato del testo. Puoi rivederlo, ma non confermare un tentativo senza aiuti.',
-  duplicate: 'I due testi sono uguali o cambiano solo nella forma. Prova più avanti con un caso diverso.',
-  empty: 'Manca una seconda risposta da confrontare. Riprova più avanti con un caso nuovo.',
+  duplicate: 'I due testi sono uguali o cambiano solo nella forma.',
+  empty: 'Manca una seconda risposta da confrontare.',
 };
 
-const criteria: readonly (readonly [Criterion, string])[] = [
-  ['recall', 'La regola che hai scritto a memoria coincide con la fonte?'],
-  ['application', 'Hai applicato la regola correttamente e indicato quale dato cambia la scelta?'],
-  ['alone', 'Era un caso nuovo? Hai risposto entrambe le volte da solo, senza suggerimenti appena ricevuti?'],
-];
-const choices: readonly (readonly [Verdict, string])[] = [['yes', 'Sì'], ['no', 'No'], ['unknown', 'Non so']];
-
-function Review({ marks, confirmed, id, send }: {
-  marks: Readonly<Record<Criterion, Verdict>>; confirmed: boolean; id: string; send: Dispatch<PathEvent>;
+function AnswerField({ id, answer, write, pasted }: {
+  id: string; answer: string; write(answer: string): void; pasted(): void;
 }) {
-  const result = useRef<HTMLParagraphElement>(null);
-  useLayoutEffect(() => {
-    const option = document.activeElement;
-    if (option?.getAttribute('name') !== `${id}-alone`) return;
-    const dialog = option.closest('dialog')!;
-    const available = dialog.clientHeight - dialog.querySelector('header')!.offsetHeight;
-    const choiceTop = option.closest('label')!.getBoundingClientRect().top;
-    if (result.current!.getBoundingClientRect().bottom - choiceTop <= available) {
-      result.current!.scrollIntoView({ block: 'nearest' });
-    }
-  }, [id, marks.alone]);
-  return <>
-    <h3>Controlla tu i due tentativi</h3>
-    <p>Mentat non corregge i testi. Cerca la regola in una fonte affidabile. Per ogni punto essenziale, verifica se lo hai ricordato e usato nel caso. Nel dubbio scegli «Non so».</p>
-    {criteria.map(([criterion, legend]) => <fieldset key={criterion}>
-      <legend>{legend}</legend>
-      <div className="teach-roles">{choices.map(([value, label]) => <label key={value}>
-        <input type="radio" name={`${id}-${criterion}`} checked={marks[criterion] === value}
-          onChange={() => send({ type: 'assess', criterion, value })} />{label}</label>)}</div>
-    </fieldset>)}
-    <p ref={result} role="status">{confirmed ? 'Conferma personale. Hai verificato entrambi i tentativi. Non è un voto di Mentat.'
-      : marks.alone === 'no' ? 'Nessuna conferma. Riprova più avanti senza aiuti, su un caso che non conosci.'
-      : marks.recall === 'no' ? 'Nessuna conferma. Confronta la regola con la fonte. Quale condizione mancava?'
-      : marks.application === 'no' ? 'Nessuna conferma. Quale dato del caso ti farebbe cambiare scelta?'
-      : 'Ancora nessuna conferma. Lascia aperti i punti che non hai potuto verificare.'}</p>
-  </>;
+  const draggingHere = useRef(false);
+  return <textarea data-first id={id} rows={3} autoComplete="off" aria-describedby={`${id}-subject ${id}-question ${id}-privacy`} value={answer}
+    onChange={(event) => write(event.target.value)}
+    onPaste={(event) => {
+      if (event.clipboardData.types.includes('text/plain')) pasted();
+      else event.preventDefault();
+    }}
+    onDragStart={() => { draggingHere.current = true; }} onDragEnd={() => { draggingHere.current = false; }}
+    onDrop={(event) => {
+      if (!draggingHere.current && event.dataTransfer.types.includes('text/plain')) pasted();
+      draggingHere.current = false;
+    }} />;
 }
 
 function Question({ path, firstCase, second, id, send }: {
   path: Path; firstCase: Case; second: boolean; id: string; send: Dispatch<PathEvent>;
 }) {
   const { step, answer } = path.current;
-  const draggingHere = useRef(false);
   const { title } = tasks[step];
   const last = path.previous.at(-1);
   const prompt = promptFor(step, last);
@@ -143,7 +124,6 @@ function Question({ path, firstCase, second, id, send }: {
   const more = destination(path, 'more', firstCase);
   const other = destination(path, 'other', firstCase);
   const pair = destination(path, 'pair', firstCase);
-  const pasted = () => send({ type: 'paste', from: step });
   return <>
     {step === 'recognize' ? <fieldset aria-describedby={`${id}-subject ${id}-privacy`}>
       <legend>{prompt}</legend>
@@ -153,22 +133,14 @@ function Question({ path, firstCase, second, id, send }: {
     </fieldset> : <>
       <p id={`${id}-question`}><strong>{title}.</strong> {prompt}</p>
       <label htmlFor={id}>{second ? 'Il tuo secondo tentativo' : last ? 'La tua risposta' : 'Il tuo primo tentativo'}</label>
-      <textarea data-first id={id} rows={3} autoComplete="off" aria-describedby={`${id}-subject ${id}-question ${id}-privacy`} value={answer}
-        onChange={(event) => send({ type: 'write', step, answer: event.target.value })}
-        onPaste={(event) => {
-          if (event.clipboardData.types.includes('text/plain')) pasted();
-          else event.preventDefault();
-        }}
-        onDragStart={() => { draggingHere.current = true; }} onDragEnd={() => { draggingHere.current = false; }}
-        onDrop={(event) => {
-          if (!draggingHere.current && event.dataTransfer.types.includes('text/plain')) pasted();
-          draggingHere.current = false;
-        }} />
+      <AnswerField id={id} answer={answer} write={(text) => send({ type: 'write', step, answer: text })}
+        pasted={() => send({ type: 'paste', from: step })} />
     </>}
     <p><small id={`${id}-privacy`}>Nessun invio o voto. Se chiudi o ricarichi la pagina, perdi le risposte.</small></p>
     <div className="teach-actions">
       {!!answer.trim() && <button type="button" className={pair ? undefined : 'primary'} onClick={() => send({ type: 'compare', from: step })}>Termina e rivedi</button>}
       {pair && <button type="button" className="primary" onClick={() => send({ type: 'move', via: 'pair', from: step })}>{pair === 'recall' ? 'Prova anche a memoria' : 'Prova anche un caso'}</button>}
+      {canExtend(path) && <button type="button" onClick={() => send({ type: 'extend', from: step })}>Aggiungi esempio e limite</button>}
       {more && <button type="button" onClick={() => send({ type: 'move', via: 'more', from: step })}>{tasks[more].title}</button>}
       {other && <button type="button" onClick={() => send({ type: 'move', via: 'other', from: step })}>Cambia caso</button>}
     </div>
@@ -179,17 +151,28 @@ function Question({ path, firstCase, second, id, send }: {
   </>;
 }
 
-export function VerificationTask({ path, firstCase, id, send, practice, onPractice }: {
-  path: Path; firstCase: Case; id: string; send: Dispatch<PathEvent>; practice: string; onPractice: Dispatch<string>;
+export function VerificationTask({ path, firstCase, subject, id, send, practice, onPractice }: {
+  path: Path; firstCase: Case; subject: string; id: string; send: Dispatch<PathEvent>; practice: string; onPractice: Dispatch<string>;
 }) {
   const { phase, previous, current } = path;
+  if (phase === 'extend') return <>
+    <p id={`${id}-question`}>Spiegalo a chi inizia con un esempio. Cambia una condizione e mostra perché la regola vale ancora oppure no.</p>
+    <label htmlFor={id}>Esempio e limite (facoltativo)</label>
+    <AnswerField id={id} answer={path.extra.answer} write={(answer) => send({ type: 'writeExtra', answer })}
+      pasted={() => send({ type: 'pasteExtra' })} />
+    <p><small id={`${id}-privacy`}>I due tentativi restano nascosti. Se chiudi o ricarichi, perdi i testi. Non li inviamo.</small></p>
+    {path.extra.copied && <p role="status">Il testo incollato o trascinato non conta per l’esempio e il limite. Puoi comunque rivedere i primi due testi.</p>}
+    <div className="teach-actions">
+      <button type="button" className="primary" onClick={() => send({ type: 'finishExtra' })}>Termina e rivedi</button>
+    </div>
+  </>;
   const { title, check } = tasks[current.step];
   const last = previous.at(-1);
   const draft = phase === 'question' && current.step === 'reconstruct' && last?.step !== 'recognize' && last?.answer.trim() ? last : undefined;
   const verdict = evidence(path);
   const pair = isPair(path);
   const first = phase === 'compare' ? path.pairedWith : undefined;
-  const reason = phase === 'question' && verdict.kind === 'single' ? undefined : withheld[verdict.kind];
+  const reason = withheld[verdict.kind] ?? (path.entry === 'fresh' ? undefined : withheld[path.entry]);
   return <>
     {draft && <div>
       <p><small><strong>{tasks[draft.step].title}.</strong> {tasks[draft.step].question}</small></p>
@@ -204,7 +187,6 @@ export function VerificationTask({ path, firstCase, id, send, practice, onPracti
         <p><strong>{tasks[attempt.step].title}.</strong> {promptFor(attempt.step)}</p>
         <p className="study-advice verify-answer">{answerText(attempt)}</p>
       </div>)}
-      {'marks' in verdict && <Review marks={verdict.marks} confirmed={verdict.kind === 'confirmed'} id={id} send={send} />}
     </> : <>
       {phase !== 'question' && <>
         <p><strong>{title}.</strong> {promptFor(current.step, last)}</p>
@@ -217,7 +199,8 @@ export function VerificationTask({ path, firstCase, id, send, practice, onPracti
           <p>Hai visto opzioni o una traccia. Per sapere cosa ricordi da solo servirà una prova diversa.</p>}
       </>}
     </>}
-    {reason && <p role="status">{reason}</p>}
+    {phase === 'question' && reason && <p role="status">{reason}</p>}
+    {phase === 'compare' && <VerificationComparison path={path} id={id} title={subject} send={send} reason={reason} />}
     {phase === 'help' && <>
       <h3>Pratica guidata</h3>
       <p>Puoi consultare gli appunti. La pratica non misura che cosa ricordi da solo.</p>

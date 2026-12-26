@@ -83,5 +83,13 @@
 }
 .verify-concept .verify-support { margin-block: .5rem; }
 .verify-concept .verify-history { margin-block-start: .65rem; }
+.verify-concept .verify-judgment { display: flex; flex-wrap: wrap; }
+.verify-judgment label { flex: 1 1 auto; min-width: 44px; padding-inline: .35rem; }
+.verify-report { margin-block-start: 1.1rem; border-top: 1px solid var(--border); padding-block-start: .8rem; }
+.verify-report [role="status"] { scroll-margin-block-end: .25rem; }
+.verify-report [role="status"] strong { color: var(--fg-strong); }
+.verify-report [role="status"] p:first-child { color: var(--muted); font-size: .85rem; }
+.verify-report [role="status"] p:first-child strong { font-size: 1rem; color: var(--accent-text); }
+.verify-report ol { padding-inline-start: 1.5rem; }
 .verify-concept [data-first] { scroll-margin-block-start: 5rem; }
 .verify-concept [data-first]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

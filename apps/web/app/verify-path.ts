@@ -1,4 +1,5 @@
-import { reviewPair, substantive, type Criterion, type Review, type Verdict } from './verify-evidence';
+import { reviewAnswers, substantive, type Criterion, type Extension, type Review, type Verdict } from './verify-evidence';
+import { singleCriterion } from './verify-report';
 
 export type Start = 'recognize' | 'recall' | 'apply';
 export type Case = 'apply' | 'audit' | 'handover';
@@ -17,16 +18,26 @@ type Trail = {
   readonly pairedWith: Attempt | undefined;
   readonly copied: boolean;
 };
+type Extra = { readonly answer: string; readonly copied: boolean };
 export type Path = Trail & (
-  | { readonly phase: 'question' | 'help' }
-  | { readonly phase: 'compare'; readonly review: Review }
+  | { readonly phase: 'question' }
+  | { readonly phase: 'help' }
+  | { readonly phase: 'extend'; readonly extra: Extra }
+  | {
+    readonly phase: 'compare'; readonly review: Review; readonly self: Verdict;
+    readonly extra: (Extra & { readonly marks: Extension | null }) | undefined;
+  }
 );
 export type PathEvent =
   | { type: 'write'; step: Written; answer: string }
   | { type: 'pick'; answer: Cue }
   | { type: 'move'; from: Step; via: Move }
-  | { type: 'compare' | 'help' | 'paste'; from: Step }
-  | { type: 'assess'; criterion: Criterion; value: Verdict };
+  | { type: 'compare' | 'help' | 'paste' | 'extend'; from: Step }
+  | { type: 'assess'; criterion: Criterion; value: Verdict }
+  | { type: 'self'; value: Verdict }
+  | { type: 'writeExtra'; answer: string }
+  | { type: 'pasteExtra' | 'finishExtra' }
+  | { type: 'assessExtra'; criterion: keyof Extension; value: Verdict };
 
 const alternatives: Record<Case, readonly [Case, Case]> = {
   apply: ['audit', 'handover'],
@@ -112,13 +123,15 @@ export function destination(path: Path, via: Move, firstCase: Case): Step | unde
   }
 }
 
-export function advance(path: Path, event: PathEvent, firstCase: Case): Path {
-  if (event.type === 'assess') {
-    if (path.phase !== 'compare' || !path.review || typeof path.review === 'string') return path;
-    if (path.review[event.criterion] === event.value) return path;
-    return { ...path, review: { ...path.review, [event.criterion]: event.value } };
-  }
-  if (path.phase !== 'question') return path;
+export function canExtend(path: Path): boolean {
+  return path.phase === 'question' && !!path.pairedWith && !path.copied && substantive(path.current.answer);
+}
+
+function compare(path: Path): Path {
+  return { ...path, phase: 'compare', self: 'unknown', ...reviewAnswers(path) };
+}
+
+function ask(path: Extract<Path, { phase: 'question' }>, event: PathEvent, firstCase: Case): Path {
   const { current } = path;
   switch (event.type) {
     case 'write':
@@ -137,8 +150,45 @@ export function advance(path: Path, event: PathEvent, firstCase: Case): Path {
     case 'paste':
       return event.from === current.step && !path.copied ? { ...path, copied: true } : path;
     case 'compare':
-      return event.from === current.step && current.answer.trim() ? { ...path, phase: 'compare', review: reviewPair(path) } : path;
+      return event.from === current.step && current.answer.trim() ? compare(path) : path;
     case 'help':
       return event.from === current.step ? { ...path, phase: 'help', pairedWith: undefined } : path;
+    case 'extend':
+      return event.from === current.step && canExtend(path) ? { ...path, phase: 'extend', extra: { answer: '', copied: false } } : path;
+    default: return path;
+  }
+}
+
+function extend(path: Extract<Path, { phase: 'extend' }>, event: PathEvent): Path {
+  const { extra } = path;
+  switch (event.type) {
+    case 'writeExtra': return extra.answer === event.answer ? path : { ...path, extra: { ...extra, answer: event.answer } };
+    case 'pasteExtra': return extra.copied ? path : { ...path, extra: { ...extra, copied: true } };
+    case 'finishExtra': return compare(path);
+    default: return path;
+  }
+}
+
+function judge(path: Extract<Path, { phase: 'compare' }>, event: PathEvent): Path {
+  const { review, extra } = path;
+  switch (event.type) {
+    case 'assess':
+      if (!review || typeof review === 'string' || review[event.criterion] === event.value) return path;
+      return { ...path, review: { ...review, [event.criterion]: event.value } };
+    case 'assessExtra':
+      if (!extra?.marks || extra.marks[event.criterion] === event.value) return path;
+      return { ...path, extra: { ...extra, marks: { ...extra.marks, [event.criterion]: event.value } } };
+    case 'self':
+      return path.self === event.value || !singleCriterion(path) ? path : { ...path, self: event.value };
+    default: return path;
+  }
+}
+
+export function advance(path: Path, event: PathEvent, firstCase: Case): Path {
+  switch (path.phase) {
+    case 'question': return ask(path, event, firstCase);
+    case 'extend': return extend(path, event);
+    case 'compare': return judge(path, event);
+    case 'help': return path;
   }
 }

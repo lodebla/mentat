@@ -78,7 +78,7 @@ test('due tentativi indipendenti danno una conferma personale; copia, confronto 
     await expect(dialog).toContainText('Mentat non corregge i testi');
     await expect(dialog.getByRole('radio', { name: 'Sì', exact: true })).toHaveCount(3);
     for (const group of [recall, application, alone]) await expect(group.getByRole('radio', { name: 'Non so' })).toBeChecked();
-    await expect(outcome).toHaveText(/^Ancora nessuna conferma/);
+    await expect(outcome).toHaveText(/^Non misurato/);
     const yesByKeyboard = async (group: typeof recall) => {
       await page.keyboard.press('Tab');
       await expect(group.getByRole('radio', { name: 'Non so' })).toBeFocused();
@@ -90,20 +90,20 @@ test('due tentativi indipendenti danno una conferma personale; copia, confronto 
       await expect(yes).toBeInViewport();
     };
     await yesByKeyboard(recall);
-    await expect(outcome).toHaveText(/^Ancora nessuna conferma/);
+    await expect(outcome).toHaveText(/^Provvisorio.*richiamo.*scelta/);
     await yesByKeyboard(application);
-    await expect(outcome).toHaveText(/^Ancora nessuna conferma/);
+    await expect(outcome).toHaveText(/^Provvisorio.*senza aiuti/);
     await yesByKeyboard(alone);
-    await expect(outcome).toHaveText(/^Conferma personale/);
+    await expect(outcome).toHaveText(/^Confermato da te · 4\/5/);
     await expect(outcome).toBeInViewport({ ratio: 0.99 });
     await pick(alone, 'Non so');
-    await expect(outcome).toHaveText(/^Ancora nessuna conferma/);
+    await expect(outcome).toHaveText(/^Provvisorio.*senza aiuti/);
     await expect(outcome).toBeInViewport({ ratio: 0.99 });
     await pick(application, 'No');
-    await expect(outcome).toContainText('Quale dato del caso');
+    await expect(outcome).toContainText('Con metà delle risorse');
     await pick(application, 'Sì');
     await pick(alone, 'Sì');
-    await expect(outcome).toHaveText(/^Conferma personale/);
+    await expect(outcome).toHaveText(/^Confermato da te · 4\/5/);
     const stored = await page.evaluate(() => Object.entries(sessionStorage).filter(([key]) => key.startsWith('mentat:verify:')));
     expect(stored).toHaveLength(1);
     expect(stored[0]![1]).toMatch(/^[0-9a-f-]{36}$/);
@@ -201,7 +201,7 @@ test('due tentativi indipendenti danno una conferma personale; copia, confronto 
     await yesByKeyboard(recall);
     await yesByKeyboard(application);
     await yesByKeyboard(alone);
-    await expect(outcome).toHaveText(/^Conferma personale/);
+    await expect(outcome).toHaveText(/^Confermato da te · 4\/5/);
     await expect(outcome).toBeInViewport({ ratio: 0.99 });
 
     const viewport = page.viewportSize()!;

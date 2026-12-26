@@ -167,6 +167,7 @@ export function startEntry(entries: readonly TutorEntry[], anchor: VerifyAnchor,
 }
 
 export function exposed(path: Path) {
+  if (path.phase === 'extend') return path.extra.copied;
   if (path.phase !== 'question' || path.copied) return true;
   if (path.pairedWith) return false;
   return evidence(path).kind === 'guided' || path.previous.some(({ answer }) => substantive(answer));
