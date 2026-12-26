@@ -99,11 +99,13 @@ it('refuses material that is not portable', async () => {
   const pending = await visual(source, { status: 'pending' });
   const reported = await visual(source);
   await event(source, { chartId: reported }, 'report', {});
+  const failed = await visual(source);
+  await event(source, { chartId: failed }, 'browser_failure', {});
   const hidden = await block(source, 'predict', { question: 'Che succede?', options: ['A', 'B'], reveal: { text: 'B' } });
   const citedStep = await block(source, 'steps', { steps: [{ text: 'Uno', citations: [{ path: 'src/a.ts' }] }] });
   const plain = await visual(source);
 
-  for (const artifactId of [cited, pending, reported, hidden, citedStep]) {
+  for (const artifactId of [cited, pending, reported, failed, hidden, citedStep]) {
     expect(await loadLibraryMaterial(pool, { ...source, artifactId, artifactVersion: 1 })).toBeNull();
   }
   expect(await loadLibraryMaterial(pool, { ...source, artifactId: plain, artifactVersion: 2 })).toBeNull();
