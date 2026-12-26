@@ -32,6 +32,7 @@ it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione 
     await seedStudyPass(environment.databaseUrl, { projectId, targetId: 'a1', level: 2 });
     const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'a1' }, 12_000);
     expect((await client.getExercise(projectId, exerciseId)).item?.itemId).toBe(workId);
+    expect.soft(JSON.stringify(list)).not.toContain('Due quadrati di lato tre, nove pezzi ciascuno.');
     await expect(reviewTargetLinks(db, { ...ctx, check: direct })).rejects.toThrow(/candidati/);
     const command = { commandId: newCommandId(), exerciseId, confidence: 83, answer: { kind: 'answer' as const,
       response: { type: 'open_short', text: 'Area: lato per lato. Due quadrati di lato tre, nove pezzi ciascuno.' } } };
