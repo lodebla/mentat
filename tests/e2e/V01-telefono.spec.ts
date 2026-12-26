@@ -61,6 +61,7 @@ test('su telefono un significato libero richiede un contesto e non si riapre all
       await change.tap();
       await expect(dialog.getByLabel('La tua risposta')).toBeFocused();
       await expect(dialog).toContainText('Manca il passaggio centrale');
+      await expect(dialog.getByText(/senza consultare gli appunti/)).toBeVisible();
       await expect(dialog.getByText('La tua bozza')).toBeVisible();
       await expect(dialog.getByText('Privato e non ancora concluso')).toBeVisible();
       await change.tap();

@@ -83,7 +83,9 @@ test('una difficoltà cambia domanda, non chiede una lezione né certifica la ri
     await expect(other).toHaveCount(0);
     await reply.fill('Prima verifico se il metodo richiede più risorse.');
     await stuck.click();
+    await expect(dialog.getByText(/metà delle risorse/)).toBeVisible();
     await expect(dialog.getByText('Prima verifico se il metodo richiede più risorse.')).toBeVisible();
+    await expect(reply).toHaveValue('');
     await expect(dialog).toContainText('Manca il passaggio centrale');
     await reply.fill('Non so se sia la causa.');
     await expect(button('Applica il concetto')).toHaveCount(0);

@@ -126,7 +126,11 @@ export function VerificationTask({ path, firstCase, id, send, practice, onPracti
   const last = previous.at(-1);
   const draft = phase === 'question' && current.step === 'reconstruct' && last?.step !== 'recognize' && last?.answer.trim() ? last : undefined;
   return <>
-    {draft && <div><small>La tua bozza</small><p className="study-advice verify-answer verify-draft">{draft.answer}</p></div>}
+    {draft && <div>
+      <p><small><strong>{tasks[draft.step].title}.</strong> {tasks[draft.step].question}</small></p>
+      <small>La tua bozza</small>
+      <p className="study-advice verify-answer verify-draft">{draft.answer}</p>
+    </div>}
     {phase === 'question' && <Question key={current.step} path={path} firstCase={firstCase} id={id} send={send} />}
     {phase !== 'question' && <>
       <p><strong>{title}.</strong> {promptFor(current.step, last)}</p>
