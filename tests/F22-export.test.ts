@@ -180,6 +180,8 @@ describe('F22 export: the archive on the disk, telemetry copies left out, withdr
     const archive = zipEntries(Buffer.from(await (await download()).arrayBuffer()));
     expect(archive.get(`notebook/${projectId}/Appunti.md`)).toBe(markdown);
     expect([...archive.values()].join('\n')).toContain('Distinguere dal perimetro');
+    expect(JSON.parse(archive.get('data/projects.json')!)).toMatchObject({ records: [{ projectId, webSearchProvider: null, webSearchTerms: null }] });
+    expect(archive.get('README.md')).toContain('webSearchTerms');
     await student.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'remove', sourceId, version } });
     expect((await download()).status).toBe(410);
   }, 180_000);
