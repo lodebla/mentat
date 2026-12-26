@@ -187,6 +187,8 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     await control('appunti').click();
     await expect(editor).toHaveValue(/immagine:2[\s\S]*\$mv\^2\/r\$/);
     await shot('phone-notes');
+    const draft = await editor.inputValue();
+    await editor.fill(draft.replace('](immagine:1)', String.raw` \[1\]](immagine:1)`));
     const download = page.waitForEvent('download');
     await control('download').click();
     const file = await download;
@@ -196,6 +198,7 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     expect(saved).toContain('data:image/png;base64,');
     expect(saved).toContain('data:image/jpeg;base64,');
     expect(saved).not.toContain('immagine:');
+    await editor.fill(draft);
     await page.reload();
     await expect(editor).toHaveValue(/^# Da ricordare/);
     await control('cancel-edit').click();
