@@ -431,10 +431,13 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'coding_workspaces', producer: 'tutor/esercizi di codice',
-    description: 'Gli esercizi di programmazione con i file iniziali e i test. Per ogni sessione trovi anche la tua ultima copia salvata, se presente.',
+    description: 'Gli esercizi di programmazione con i file iniziali e i test. Per ogni sessione trovi anche la tua ultima copia salvata, se presente. Per i file copiati dal repository trovi solo i percorsi, anche dopo modifiche o rinomine.',
     fields: [['projectId', 'progetto'], ['sessionId', 'sessione'], ['artifactId', 'esercizio'], ['plan', 'istruzioni, file iniziali e test'], ['draft', 'file e tappa salvati'], ['version', 'versione della copia'], ['updatedAt', 'ultimo salvataggio']],
     records: jsonRecords(`SELECT jsonb_build_object('projectId',b.project_id,'sessionId',COALESCE(w.session_id,b.session_id),'artifactId',b.id,
-       'plan',b.content,'draft',w.draft,'version',COALESCE(w.version,0),'updatedAt',${iso('w.updated_at')}) AS record
+       'plan',b.content,'draft',jsonb_set(w.draft, '{files}', (
+         SELECT jsonb_agg(CASE WHEN f.item ? 'repositoryPath' THEN f.item - 'content' ELSE f.item END ORDER BY f.position)
+         FROM jsonb_array_elements(w.draft->'files') WITH ORDINALITY AS f(item, position)
+       )), 'version',COALESCE(w.version,0),'updatedAt',${iso('w.updated_at')}) AS record
        FROM tutor_blocks b LEFT JOIN coding_workspaces w ON w.block_id=b.id
        WHERE b.type='coding' AND b.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY b.project_id,b.id,w.session_id`),
   }),

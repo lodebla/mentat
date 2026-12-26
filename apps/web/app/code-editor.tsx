@@ -154,7 +154,7 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
 
   function setContent(path: string, content: string, selection?: [number, number]) {
     const base = workspaceRef.current;
-    const files = base.files.map((file) => (file.path === path ? { path, content } : file));
+    const files = base.files.map((file) => (file.path === path ? { ...file, content } : file));
     if (commit({ ...base, files }) && selection) pendingSelectionRef.current = selection;
   }
 
@@ -298,7 +298,7 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
       if (commit({ ...workspace, files: [...workspace.files, { path, content: '' }] })) { setActivePath(path); setForm(null); }
       return;
     }
-    const files = workspace.files.map((file) => (file.path === active.path ? { path, content: file.content } : file));
+    const files = workspace.files.map((file) => (file.path === active.path ? { ...file, path } : file));
     if (commit({ ...workspace, files, entry: workspace.entry === active.path ? path : workspace.entry })) { setActivePath(path); setForm(null); }
   }
 
@@ -319,10 +319,10 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
     if (!file) { setProblem(`Copia non riuscita: ${error}. Controlla il percorso e riprova.`); return; }
     if (planRef.current !== startPlan || now.version !== startVersion) { setProblem('L\'esercizio è cambiato durante la copia: il file non è stato aggiunto. Riprova.'); return; }
     if (now.files.some((existing) => existing.path === file.path)) { setProblem(`Esiste già un file «${file.path}» nell'esercizio: rinominalo o eliminalo, poi riprova.`); return; }
-    if (commit({ ...now, files: [...now.files, { path: file.path, content: file.content }] })) {
+    if (commit({ ...now, files: [...now.files, { ...file, repositoryPath: file.path }] })) {
       setActivePath(file.path);
       setForm(null);
-      setNotice(`Copiato «${file.path}» nell'esercizio. Il repository non è stato modificato.`);
+      setNotice(`Copiato «${file.path}» nell'esercizio. Il repository non è stato modificato. L'esportazione dell'account includerà solo il percorso, anche se modifichi il file. Per conservarlo usa «Scarica file».`);
     }
   }
 

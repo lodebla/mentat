@@ -10,7 +10,11 @@ const stage = Type.Object({ task: instruction, hint: instruction, tests: Type.Ar
 export const CodingPlanSchema = Type.Object({
   type: Type.Literal('coding'), objective: instruction, entry: path, files, stages: Type.Array(stage, { minItems: 1, maxItems: 8 }),
 }, strict);
-export const CodeDraftSchema = Type.Object({ entry: path, files, stage: Type.Integer({ minimum: 0, maximum: 7 }) }, strict);
+// Only learner copies can originate in the linked repository. Keep the original path across edits and renames.
+const draftFile = Type.Object({ ...file.properties, repositoryPath: Type.Optional(path) }, strict);
+export const CodeDraftSchema = Type.Object({
+  entry: path, files: Type.Array(draftFile, { minItems: 1, maxItems: 40 }), stage: Type.Integer({ minimum: 0, maximum: 7 }),
+}, strict);
 export const CodeExerciseSchema = Type.Object({ plan: CodingPlanSchema, version: Type.Integer({ minimum: 0 }), draft: Type.Union([CodeDraftSchema, Type.Null()]) }, strict);
 export type CodeExercise = Static<typeof CodeExerciseSchema>;
 export type CodeFile = Static<typeof file>;
