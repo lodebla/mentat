@@ -41,13 +41,14 @@ export async function reviewTargetLinks(pool: Pool, input: { accountId: string; 
     }
     if (input.revoke) {
       const { workId, targetId } = input.revoke;
-      const removed = await client.query<{ target_revision: string; criterion_id: string | null }>(`DELETE FROM study_target_links
-        WHERE project_id=$1 AND work_id=$2 AND target_id=$3 RETURNING target_revision,criterion_id`, [projectId,workId,targetId]);
+      const removed = await client.query<{ target_revision: string }>(`DELETE FROM study_target_links
+        WHERE project_id=$1 AND work_id=$2 AND target_id=$3 RETURNING target_revision`, [projectId,workId,targetId]);
       const link = removed.rows[0];
       if (!link) throw new Error('Relazione non trovata in questo progetto.');
       const event = await linkChanged(client, projectId, input.now);
-      // Direct support is derived from the remaining credits on every read. A deferral is also materialized.
-      if (link.criterion_id === null) await restoreScheduleAfterRevocation(client, projectId, targetId, link.target_revision, event);
+      // Removing a failed criterion can also restore a deferral granted by another exercise.
+      await restoreScheduleAfterRevocation(client, projectId, targetId, link.target_revision, event);
+      await client.query('DELETE FROM project_learning_cache WHERE project_id=$1', [projectId]);
       await withdrawAccountDataExports(client, input.accountId, input.now);
       await client.query('COMMIT');
       return { revoked: true, workId, targetId };

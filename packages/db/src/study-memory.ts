@@ -98,11 +98,17 @@ export async function projectSchedule(db: Queryable, projectId: string, observat
 /** Never recalculate Elo or the actual rating of a recall when a human retracts a prerequisite. */
 export async function restoreScheduleAfterRevocation(db: PoolClient, projectId: string, targetId: string, revision: string,
   event: { seq: number; eventId: string }) {
-  const delayed = await db.query(`SELECT 1 FROM target_memory_states WHERE project_id=$1 AND target_id=$2
-    AND target_revision=$3 AND memory ? 'deferralEvidenceId'`, [projectId,targetId,revision]);
-  if (!delayed.rowCount) return;
+  const card = await db.query<{ source: string | null; due: string }>(`SELECT memory->>'deferralEvidenceId' AS source, memory->>'dueAt' AS due
+    FROM target_memory_states WHERE project_id=$1 AND target_id=$2 AND target_revision=$3 AND memory->>'status'='scheduled'
+      AND (memory ? 'deferralEvidenceId' OR EXISTS (
+        SELECT 1 FROM study_target_links WHERE project_id=$1 AND target_id=$2 AND target_revision=$3 AND criterion_id IS NULL
+      ))`, [projectId,targetId,revision]);
+  const previous = card.rows[0];
+  if (!previous) return;
   const schedule = await projectSchedule(db, projectId, await readMemoryObservations(db, projectId), await readProjectMemoryPolicy(db, projectId));
   const result = await schedule.forTarget(targetId, revision);
+  const source = 'deferralEvidenceId' in result.memory ? result.memory.deferralEvidenceId : null;
+  if (source === previous.source && result.memory.dueAt === previous.due) return;
   await updateCard(db, projectId, targetId, revision, event, result);
 }
 
