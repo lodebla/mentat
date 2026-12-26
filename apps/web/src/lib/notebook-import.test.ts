@@ -95,6 +95,11 @@ describe('importNotebookDocument: uploaded files', () => {
     expect(await importNotebookDocument(file('lezione.md', text))).toMatchObject({ format: 'markdown', text });
   });
 
+  it('legge il testo Markdown in UTF-16 senza BOM', async () => {
+    const text = 'Moto circolare';
+    expect(await importNotebookDocument(file('lezione.md', Buffer.from(text, 'utf16le')))).toMatchObject({ format: 'markdown', text });
+  });
+
   it('keeps fenced comments as code and references as plain URLs, without duplicating autolinks', async () => {
     const markdown = '````python\n# Carica\n\nprint("```")\n````\n\nVedi [prova][1] e <https://example.org/>.\n\n[1]: https://example.org/prova';
     const doc = await importNotebookDocument(file('prova.md', markdown));
