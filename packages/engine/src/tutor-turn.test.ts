@@ -33,6 +33,8 @@ describe('judgeTutorResponse', () => {
     expect(judgeTutorResponse(recall, [action('ask')])).toMatchObject({ decision: 'confirm_action', action: 'ask' });
     expect(judgeTutorResponse(example, [action('ask')])).toMatchObject({ decision: 'reject' });
     expect(judgeTutorResponse(example, [action('explain')])).toMatchObject({ decision: 'confirm_action', action: 'explain' });
+    expect(judgeTutorResponse(example, [action('artifact')])).toMatchObject({ decision: 'confirm_action', action: 'artifact' });
+    expect(judgeTutorResponse(recall, [action('artifact')])).toMatchObject({ decision: 'reject', reason: 'blocked_in_activity' });
   });
 
   it('refuses a response without a call, with several calls, with an unknown tool or with invalid arguments', () => {
