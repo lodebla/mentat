@@ -61,6 +61,7 @@ async function prepare(restart: boolean) {
         endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
     const { workId } = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 'a1', level: 1 });
+    if (!workId) throw new Error('Manca il lavoro di preparazione dell’esercizio');
     // A resumed job can already contain the blind input of an older draft, including a different type.
     await db.query(`UPDATE exercise_preparations SET solver_input='{"prompt":"CONSEGNA-PRECEDENTE"}' WHERE work_id=$1`, [workId]);
     allowDraft.resolve(workId);
