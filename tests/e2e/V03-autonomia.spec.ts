@@ -2,7 +2,7 @@ import { expect, test } from './support/audited-test';
 import { openStudy, startProvider } from './support/fixtb-study';
 
 const recallText = 'La regola vale solo se leggo dalla copia primaria.';
-const caseText = 'Scelgo il metodo che legge dalla copia primaria, perché il dato cambia subito.';
+const caseText = 'Scelgo la copia primaria, perché il dato cambia subito.';
 const question = (n: number) => `Domanda ${n}: che cosa noti?`;
 
 test('due tentativi indipendenti danno una conferma personale; copia, confronto già fatto e pratica no', async ({ page }) => {
@@ -79,13 +79,26 @@ test('due tentativi indipendenti danno una conferma personale; copia, confronto 
     await expect(dialog.getByRole('radio', { name: 'Sì', exact: true })).toHaveCount(3);
     for (const group of [recall, application, alone]) await expect(group.getByRole('radio', { name: 'Non so' })).toBeChecked();
     await expect(outcome).toHaveText(/^Ancora nessuna conferma/);
-    await pick(recall, 'Sì');
-    await pick(application, 'Sì');
+    const yesByKeyboard = async (group: typeof recall) => {
+      await page.keyboard.press('Tab');
+      await expect(group.getByRole('radio', { name: 'Non so' })).toBeFocused();
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowLeft');
+      const yes = group.getByRole('radio', { name: 'Sì', exact: true });
+      await expect(yes).toBeChecked();
+      await expect(yes).toBeFocused();
+      await expect(yes).toBeInViewport();
+    };
+    await yesByKeyboard(recall);
     await expect(outcome).toHaveText(/^Ancora nessuna conferma/);
-    await pick(alone, 'Sì');
+    await yesByKeyboard(application);
+    await expect(outcome).toHaveText(/^Ancora nessuna conferma/);
+    await yesByKeyboard(alone);
     await expect(outcome).toHaveText(/^Conferma personale/);
+    await expect(outcome).toBeInViewport({ ratio: 0.99 });
     await pick(alone, 'Non so');
     await expect(outcome).toHaveText(/^Ancora nessuna conferma/);
+    await expect(outcome).toBeInViewport({ ratio: 0.99 });
     await pick(application, 'No');
     await expect(outcome).toContainText('Quale dato del caso');
     await pick(application, 'Sì');
