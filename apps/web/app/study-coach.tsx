@@ -80,13 +80,20 @@ function ActivityChoice({ data, active, start, disabled }: {
   </fieldset>;
 }
 
+// Each form has its own revision. A refresh of the other form must not silently
+// submit an old choice (in particular, a revoked opt-in) with a new revision.
+function useStudyDraft<T>(saved: T, version: number | undefined) {
+  const [draft, setDraft] = useState<{ value: T; version: number | undefined }>();
+  return [draft && draft.version === version ? draft.value : saved, (value: T) => setDraft({ value, version })] as const;
+}
+
 function StudyForm({ data, save, busy, start, changed }: {
   data: StudyCoachView; save(change: StudyChange): void; busy: boolean;
   start?: (technique: StudyActivity['technique']) => void; changed: boolean;
 }) {
   const active = data.active;
-  const [prefs, setPrefs] = useState(data.preferences);
-  const [checkIn, setCheckIn] = useState(active?.checkIn);
+  const [prefs, setPrefs] = useStudyDraft(data.preferences, data.version);
+  const [checkIn, setCheckIn] = useStudyDraft(active?.checkIn, active?.version);
   const chosen = data.strategies.find((one) => one.id === prefs.technique);
   return <>
     {active && checkIn && <>
