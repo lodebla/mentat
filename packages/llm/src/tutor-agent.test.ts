@@ -135,6 +135,19 @@ it('keeps a rejected Teach Back response out of the stream and accepts only the 
   expect(partial).toEqual([]);
 });
 
+it('refuses a valid Spiega move about another node before accepting the correction', async () => {
+  const reply = (conceptId: string) => ({ name: 'explain', args: {
+    conceptId, intent: 'spiega', presentation: { kind: 'mancante', message: 'Quale costo togli?' },
+  } });
+  script.push(reply('altro'), reply('margine'));
+  const result = await runTutorAgent({
+    session: createPiModelSession({ configuration: configure(), endpoint }),
+    teachBack: teachBackTurn({ conceptId: 'margine', title: 'Margine', text: 'Tolgo il costo.', strategy: 'spiega' }),
+    conceptId: 'margine', silenceTimeoutMs: 5_000,
+  });
+  expect(result).toMatchObject({ action: 'explain', args: { conceptId: 'margine', intent: 'spiega' } });
+});
+
 it('keeps a fabricated comparison out of both the stream and the accepted Allievo answer', async () => {
   requests.length = 0;
   const quote = 'Il massimo è la media più tre';
