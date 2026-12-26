@@ -126,7 +126,7 @@ export function PersonalNotes({ page, version, onSaved }: { page: NotebookDocume
     return notebookMarkdown({ text: source.text, images: source.images.map((image, index) => ({ ...image, dataUrl: `immagine:${index + 1}` })) });
   }
   function expanded() {
-    return draft.replace(/(!\[[^\]\n]*\])\(immagine:(\d+)\)/g, (token, alt: string, n: string) => {
+    return draft.replace(/(!\[(?:\\.|[^\]\\\r\n])*\])\(immagine:(\d+)\)/g, (token, alt: string, n: string) => {
       const image = original.images[Number(n) - 1];
       return image ? `${alt}(${image.dataUrl})` : token;
     });
