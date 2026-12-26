@@ -659,6 +659,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const stopReason = message.stopReason !== 'aborted' ? null : cancellation.signal.aborted ? 'cancelled' : 'silence';
       const trace = tutorTraceSteps({
         message, known: [secrets.apiKey, secrets.endpoint], ...(refusal ? { refusal } : {}),
+        ...(agent.teachBack ? { teachBackConceptId: agent.teachBack.context.conceptId } : {}),
         ...(promptPending ? { prompt: describeTutorPrompt({ modelConfigId: record.modelConfigId, mode, internalReads: agent.previousInternalReads,
           context: agent.teachBack?.context ?? agent.context }) } : {}),
       });

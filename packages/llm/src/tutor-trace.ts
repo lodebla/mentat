@@ -33,10 +33,12 @@ export const TRACE_FIELDS: Readonly<Record<string, 'keep' | 'verdict' | 'text' |
 export const TRACE_STEP_MAX_CHARACTERS = 4000;
 export const TRACE_MAX_STEPS = 64;
 
-function presentationTrace(entry: unknown, fromPupil: boolean) {
+function presentationTrace(entry: unknown, teachBack: boolean) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return { redacted: 'learner', length: JSON.stringify(entry ?? null).length };
-  const withReferences = !fromPupil && !('kind' in entry) && 'message' in entry && typeof entry.message === 'string';
-  return Object.fromEntries(Object.entries(entry).map(([name, value]) => {
+  const withReferences = !teachBack && !('kind' in entry) && 'message' in entry && typeof entry.message === 'string';
+  const fields = Object.entries(entry);
+  const visible = teachBack ? fields.filter(([name]) => name === 'result' || Object.hasOwn(TRACE_FIELDS, name)) : fields;
+  return Object.fromEntries(visible.map(([name, value]) => {
     if (name === 'kind' && isSpiegaMove(value)) return [name, value];
     if (withReferences && (name === 'codeRefs' || name === 'artifacts')) return [name, structuralArguments(value, name)];
     const field = TRACE_FIELDS[name];
@@ -44,6 +46,15 @@ function presentationTrace(entry: unknown, fromPupil: boolean) {
     const length = name === 'message' && typeof value === 'string' ? value.length : JSON.stringify(value ?? null).length;
     return [name, { redacted, length }];
   }));
+}
+
+// A rejected call may invent a role, ids, nested file references or even field names. Trust only the turn's own scope.
+function teachBackArguments(args: unknown, conceptId: string) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return structuralArguments(args);
+  return {
+    ...('conceptId' in args && args.conceptId === conceptId ? { conceptId } : {}),
+    ...('presentation' in args ? { presentation: presentationTrace(args.presentation, true) } : {}),
+  };
 }
 
 /** The arguments as the trace keeps them: structure, ids and sizes, never a text. */
@@ -93,6 +104,7 @@ export function describeTutorPrompt(input: { modelConfigId: string; mode: string
 export function tutorTraceSteps(input: {
   message: AssistantMessage;
   prompt?: string;
+  teachBackConceptId?: string;
   refusal?: { reason: string; corrected: boolean };
   known: readonly (string | null | undefined)[];
 }): TutorTraceRecord[] {
@@ -103,16 +115,18 @@ export function tutorTraceSteps(input: {
   const steps: TutorTraceRecord[] = [];
   if (input.prompt) steps.push({ kind: 'prompt', text: bounded(input.prompt) });
   const calls = input.message.content.filter((part) => part.type === 'toolCall');
+  let firstTool: string | undefined;
   for (const call of calls) {
     // Plugin authors choose the fields, including names such as `path` that have special meaning only for our own tools.
-    const args = /^(tool|artifact|exercise)_/.test(call.name)
-      ? { redacted: 'plugin', length: JSON.stringify(call.arguments)?.length ?? 0 }
+    const args = input.teachBackConceptId ? teachBackArguments(call.arguments, input.teachBackConceptId)
+      : /^(tool|artifact|exercise)_/.test(call.name) ? { redacted: 'plugin', length: JSON.stringify(call.arguments)?.length ?? 0 }
       : structuralArguments(call.arguments);
-    steps.push({ kind: 'tool_call', tool: call.name, text: bounded(JSON.stringify(args)) });
+    const tool = input.teachBackConceptId && call.name !== 'explain' ? 'unknown' : call.name;
+    firstTool ??= tool;
+    steps.push({ kind: 'tool_call', tool, text: bounded(JSON.stringify(args)) });
   }
   if (input.refusal) {
-    const tool = calls[0]?.name;
-    steps.push({ kind: ARGUMENT_REFUSALS[input.refusal.reason] ? 'rejected_arguments' : 'code_block', ...(tool ? { tool } : {}), reason: input.refusal.reason });
+    steps.push({ kind: ARGUMENT_REFUSALS[input.refusal.reason] ? 'rejected_arguments' : 'code_block', ...(firstTool ? { tool: firstTool } : {}), reason: input.refusal.reason });
     if (input.refusal.corrected) steps.push({ kind: 'correction', reason: input.refusal.reason });
   }
   const length = input.message.content.reduce((total, part) => total + (part.type === 'text' ? part.text.length : part.type === 'toolCall' ? JSON.stringify(part.arguments ?? null).length : 0), 0);
