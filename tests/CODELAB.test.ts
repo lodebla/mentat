@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { codingFilesProblem, validCodePath } from '../packages/contract/src/index';
-import { createDatabase } from '../packages/db/src/index';
+import { canReuseTutorArtifact, createDatabase, listReusableTutorArtifacts } from '../packages/db/src/index';
 import { newCommandId } from '../packages/sdk/src/index';
 import { artifactAnswer, explainAnswer } from './e2e/support/fixtb-study';
 import { doublePlan } from './fixtures/coding';
@@ -52,6 +52,11 @@ describe('Esercizi di codice', () => {
     expect(JSON.stringify(await client.getProject(projectId))).not.toContain('PRIVATO-');
     const { pool } = createDatabase(environment.databaseUrl);
     try {
+      const { account_id: accountId } = (await pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1', [projectId])).rows[0]!;
+      const scope = { projectId, accountId, conceptId: 'a', labsEnabled: false };
+      expect(await listReusableTutorArtifacts(pool, scope)).toEqual([]);
+      expect(await canReuseTutorArtifact(pool, scope, { artifactId, version: 1 })).toBe(false);
+      expect(await canReuseTutorArtifact(pool, { ...scope, labsEnabled: true }, { artifactId, version: 1 })).toBe(true);
       const publicCopies = await pool.query(`SELECT payload AS copy FROM commands WHERE project_id=$1 UNION ALL SELECT data FROM project_events WHERE project_id=$1`, [projectId]);
       expect(JSON.stringify(publicCopies.rows)).not.toContain('PRIVATO-');
       await client.saveCodeWorkspace(projectId, { ...id, commandId: newCommandId(), expectedVersion: 1, draft: null });
