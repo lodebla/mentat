@@ -10,6 +10,7 @@ import { PreparationConversation } from './preparation-conversation';
 import { learnerError } from './learner-error';
 import { RoadmapMap } from './roadmap-map';
 import type { AwayView } from './tutor-conversation';
+import { ExampleDrafts } from './worked-example';
 import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
 import { WebSearchSettings } from './web-search';
@@ -1255,7 +1256,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       )}
       {currentProject === null && statusLine}
       {currentProject !== null && (
-        <>
+        <ExampleDrafts key={currentProject.projectId} sessionId={projectSnapshots.get(currentProject.projectId)?.focus.activeSessionId}>
           {[currentProject].map((project) => {
             const snapshot = projectSnapshots.get(project.projectId);
             // The hash is client-only. A cold study link needs its snapshot before we know which surface to show.
@@ -1735,7 +1736,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               </section>
             );
           })}
-        </>
+        </ExampleDrafts>
       )}
       {/* The archive belongs to «Oggi», with the list of the projects: a project page shows only its project. */}
       {currentProject === null && <ArchivedProjects client={client} revision={archiveRevision} />}

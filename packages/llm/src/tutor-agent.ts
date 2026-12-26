@@ -1,11 +1,12 @@
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { Type, type Static } from '@sinclair/typebox';
-import { WebContentTypeSchema, type CriticMove } from '@mentat/contract';
+import { WebContentTypeSchema, type CriticMove, type WorkedExample } from '@mentat/contract';
 import { DEFAULT_TUTOR_TURN_LIMITS, judgeTutorResponse, type PedagogicalAction, type TutorToolCall, type TutorTurnState } from '@mentat/engine';
 import { CORE_TUTOR_TOOLS, createTutorToolRegistry, type ArtifactArgs, type AskArgs, type ExplainArgs, type ExerciseArgs, type NextArgs, type TutorToolDefinition, type TutorToolRegistry } from './tutor-tools';
 import { ProviderUsageObserver, type ObservedUsage } from './provider-usage';
 import type { teachBackTurn } from './teach-back';
+import type { workedExampleTurn } from './worked-example';
 import type { PiModelSession } from './provider-session';
 import { errorCode } from './provider-runtime';
 
@@ -48,7 +49,7 @@ export const WEB_SEARCH_TUTOR_TOOL: TutorToolDefinition = {
 
 export type TutorAgentAction =
   | { readonly action: 'ask'; readonly args: AskArgs }
-  | { readonly action: 'explain'; readonly args: ExplainArgs & { readonly criticMove?: CriticMove } }
+  | { readonly action: 'explain'; readonly args: ExplainArgs & { readonly criticMove?: CriticMove; readonly example?: WorkedExample } }
   | { readonly action: 'artifact'; readonly args: ArtifactArgs }
   | { readonly action: 'exercise'; readonly args: ExerciseArgs }
   | { readonly action: 'next'; readonly args: NextArgs }
@@ -67,8 +68,9 @@ export const PREPARATION_CONCEPT_ID = 'preparazione';
 const preparationRegistry = createTutorToolRegistry(CORE_TUTOR_TOOLS.filter((tool) => tool.name === 'explain'));
 const OTHER_ACTIONS: readonly string[] = ['ask', 'artifact', 'exercise', 'next'];
 
+export type IsolatedTutorTurn = ReturnType<typeof teachBackTurn | typeof workedExampleTurn>;
 type TutorSource =
-  | { readonly teachBack: ReturnType<typeof teachBackTurn>; readonly context?: never; readonly mode?: never; readonly registry?: never; readonly readNode?: never; readonly otherConceptIds?: never }
+  | { readonly teachBack: IsolatedTutorTurn; readonly context?: never; readonly mode?: never; readonly registry?: never; readonly readNode?: never; readonly otherConceptIds?: never }
   | { readonly teachBack?: never; readonly context: unknown; readonly mode?: Exclude<TutorTurnState['mode'], 'clarification'>;
       readonly registry?: TutorToolRegistry; readonly readNode: (conceptId: string) => Promise<unknown>; readonly otherConceptIds?: readonly string[] };
 

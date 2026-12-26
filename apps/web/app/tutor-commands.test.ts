@@ -95,7 +95,8 @@ describe('parseDraft', () => {
       expect(parseDraft(draft), JSON.stringify(draft)).toEqual({ kind: 'text' });
     for (const draft of ['/verification', '/verification il quorum', '/Verify', '/ver il quorum'])
       expect(parseDraft(draft).kind, draft).toBe('unknown');
-    expect(parseDraft('/example\nil quorum')).toEqual({ kind: 'text' });
+    for (const draft of ['/example\nil quorum', '/example\naltro', '/example\tqui', '/example \u2028latenza'])
+      expect(parseDraft(draft).kind, draft).toBe('invalid_topic');
     expect(parseDraft('/teachback\til quorum')).toEqual({ kind: 'text' });
   });
 
@@ -120,7 +121,7 @@ describe('parseDraft', () => {
   });
 
   it('keeps paths, divisions, quotes, later lines and prose as text', () => {
-    for (const draft of ['', 'ciao', '/usr/bin/env', '/2', '1/2', '/ ciao', '//commento', '/foo.txt', '/éx', ' /example', '"/example"', '`/ignoto`', '/example\naltro', '/example\tqui', '/example \u2028latenza', '/detail due\u2029righe', 'vedi /example'])
+    for (const draft of ['', 'ciao', '/usr/bin/env', '/2', '1/2', '/ ciao', '//commento', '/foo.txt', '/éx', ' /example', '"/example"', '`/ignoto`', '/example/note', '/detail due\u2029righe', 'vedi /example'])
       expect(parseDraft(draft), draft).toEqual({ kind: 'text' });
   });
 });

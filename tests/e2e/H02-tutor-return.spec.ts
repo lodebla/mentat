@@ -2,14 +2,15 @@ import { expect, test } from './support/audited-test';
 import { explainAnswer, openStudy, startProvider } from './support/fixtb-study';
 import { openTab, reloadConversation } from '../../packages/testing/src/browser';
 
+import { workedAnswer } from '../fixtures/worked-example';
 const first = 'Perché una riga può mancare nella replica?';
 const second = 'Come riconosci una lettura in ritardo?';
-const clarification = 'Il valore appena scritto non è ancora visibile sulla replica.';
+const clarification = workedAnswer.args.example.task;
 const beta = 'La cache conserva una copia locale.';
 const ask = (message: string) => ({ name: 'ask', args: { conceptId: 'a', intent: 'Ragionare', presentation: { message }, response: { kind: 'free_text' } } });
 
 test('returning from help finds the chosen question, even across a reload, without submitting the draft', async ({ page }) => {
-  const answers = [ask(first), explainAnswer('Il primario invia il registro alla replica.'), ask(second), explainAnswer(clarification),
+  const answers = [ask(first), explainAnswer('Il primario invia il registro alla replica.'), ask(second), workedAnswer,
     ask('Da dove vuoi riprendere?'),
     explainAnswer('Esatto, manca ancora quella scrittura.'),
     ...[beta, 'Una copia può restare indietro.'].map((message) => ({ name: 'explain', args: { conceptId: 'b', intent: 'Spiegare', presentation: { message } } })),

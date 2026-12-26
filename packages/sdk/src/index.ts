@@ -119,6 +119,7 @@ import {
   SendPreparationMessageRequestSchema,
   SendTutorMessageRequestSchema,
   RephraseTutorEntryRequestSchema,
+  RevealExampleRequestSchema,
   OpenTutorRequestSchema,
   RetryTutorRequestSchema,
   StopTutorRequestSchema,
@@ -212,6 +213,7 @@ import {
   type OpenTutorRequest,
   type RetryTutorRequest,
   type RephraseTutorEntryRequest,
+  type RevealExampleRequest,
   type LoginRequest,
   type ProjectEvent,
   type ProjectSnapshot,
@@ -1020,6 +1022,14 @@ export class MentatClient {
     if (!Value.Check(RephraseTutorEntryRequestSchema, input)) throw new TypeError('Invalid rephrase command.');
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/commands/rephrase_tutor_entry`,
+      { method: 'POST', body: JSON.stringify(input) },
+      CompletedReceiptSchema,
+    );
+  }
+  async revealExample(projectId: string, input: RevealExampleRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(RevealExampleRequestSchema, input)) throw new TypeError('Invalid example request.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/reveal_example`,
       { method: 'POST', body: JSON.stringify(input) },
       CompletedReceiptSchema,
     );

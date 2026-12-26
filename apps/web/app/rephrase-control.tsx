@@ -54,6 +54,7 @@ function commandHint(parsed: Exclude<ParsedDraft, { kind: 'text' }>, target: Com
   if (parsed.kind === 'menu') return 'Tocca un comando o usa le frecce e Invio.';
   if (target.kind === 'verify') return 'Apri una verifica privata, senza voto né invio.';
   if (target.kind === 'socratic') return 'Una domanda alla volta. Solo “Dimmelo” chiede la spiegazione al Tutor.';
+  if (parsed.command.choice === 'example') return 'Vedi un esempio svolto, poi prova con dati diversi. Nessun voto.';
   if (parsed.command.token === 'feynman') return 'Apri il Critico e controlla la scelta prima di inviarla.';
   if (target.kind === 'teachback') return 'Apri Teach Back per scrivere la tua spiegazione. Non invii ancora nulla.';
   return parsed.topic ? 'Invia per chiedere la riformulazione.' : 'Puoi aggiungere il punto da chiarire prima di inviare.';

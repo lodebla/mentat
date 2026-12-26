@@ -15,6 +15,12 @@ const entries: Conversation['entries'] = [first, second,
   { author: 'tutor', seq: 7, sessionId, entryId: id(7), text: 'Esempio', rephraseOf: second.entryId, rephraseRequestSeq: 5 }];
 
 describe('returning from a clarification', () => {
+  it('distinguishes an unconfirmed guided request from a plain example on the same entry', () => {
+    const guide = { ...example, commandId: id(18), guided: true as const };
+    const pending = beginRephrase(beginRephrase(empty, guide, origin), example, origin);
+    expect(changeRephrases(pending, example.commandId, 5).pending.map(({ request }) => request)).toEqual([guide]);
+  });
+
   it('prefers the chosen question to a newer one and excludes previous sections, including visits to the same node', () => {
     expect(studyPoint([first, second], 0, first.entryId)).toEqual(origin);
     expect(studyPoint([first, second], 0)).toEqual({ seq: 3, question: true });

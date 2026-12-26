@@ -20,6 +20,7 @@ import { CodeCitations } from './code-citations';
 import { CommandPanel, commandOptionId, FailedCommand, RephraseControl, RephrasedFrom } from './rephrase-control';
 import { cancelledDraft, commandDraft, commandTarget, literalTopic, parseDraft, REPHRASE_COMMANDS, type RephraseCommand, type TutorCommand } from './tutor-commands';
 import { currentRephrase, studyPoint, useRephrases } from './pending-rephrase';
+import { ExampleGuide } from './worked-example';
 import { providerRecipients } from './attachments-view';
 import { EmptyState } from './ui';
 import { InlineMarkdown, TutorMarkdown } from './tutor-markdown';
@@ -260,10 +261,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const teaching = parsed.kind === 'command' && parsed.command.choice === 'teachback';
   const verifying = parsed.kind === 'command' && parsed.command.choice === 'verify';
   const guiding = parsed.kind === 'command' && parsed.command.choice === 'socratic';
+  const exampleCommand = parsed.kind === 'command' && parsed.command.choice === 'example';
   const verifyAnchor = verifyEntry !== 'assessment' && teachBack.available ? verifyEntry : null;
   const target = parsed.kind === 'text' || away ? null
     : commandPending || failedCommand
       ? { kind: 'unavailable' as const, reason: commandPending ? 'Invio in corso.' : 'Prima riprova o annulla la richiesta precedente.' }
+      : exampleCommand && verifyEntry === 'assessment' ? { kind: 'unavailable' as const, reason: 'Concludi la prova prima di chiedere un esempio.' }
       : verifying ? verifyAnchor ? { kind: 'verify' as const }
         : { kind: 'unavailable' as const, reason: verifyEntry === 'assessment' ? 'Concludi la prova in corso prima di aprire la verifica privata.'
           : !study ? 'La verifica privata si usa nello studio di un nodo.' : 'Termina il turno o verifica l’invio precedente prima di aprire la verifica privata.' }
@@ -273,7 +276,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       : teaching ? teachBack.available ? { kind: 'teachback' as const }
         : { kind: 'unavailable' as const, reason: exerciseInFlight ? 'Concludi l’esercizio prima di aprire Teach Back.'
           : !study ? 'Teach Back si usa nello studio di un nodo.' : 'Termina il turno o verifica l’invio precedente prima di aprire Teach Back.' }
-      : commandTarget({ entries: everyEntry, sectionStart, study, responding, exerciseInFlight });
+      : commandTarget({ entries: exampleCommand && replyTo ? everyEntry.filter((entry) => entry.entryId === replyTo.entryId) : everyEntry,
+        sectionStart, study, responding, exerciseInFlight });
   const active = parsed.kind === 'menu' && target?.kind === 'ready' && activeOption && parsed.commands.includes(activeOption) ? activeOption : undefined;
   const startKey = `${sessionId ?? ''}:${sectionStart}`;
   useEffect(() => {
@@ -476,15 +480,16 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       setMessage('Non è stato possibile fermare il Tutor. Riprova.');
     } finally { setStopping(false); }
   }
-  async function rephrase(entryId: string, command: RephraseCommand, draft?: { topic?: string }) {
+  async function rephrase(entryId: string, command: RephraseCommand, draft?: { topic?: string; guided?: true }) {
     if (!sessionId || exerciseInFlight || away) return;
     const { choice } = command;
     const topic = draft?.topic;
-    const previous = requests.find(({ request }) => request.entryId === entryId && request.choice === choice && request.topic === topic);
+    const previous = requests.find(({ request }) => request.entryId === entryId && request.choice === choice && request.topic === topic && request.guided === draft?.guided);
     if (previous && rephrases.sending.has(previous.request.commandId)) return;
     if ((draft || previous) && responding) return;
     const request = previous?.result === 'uncertain' ? previous.request
-      : { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, entryId, choice, ...(topic === undefined ? {} : { topic }) };
+      : { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, entryId, choice,
+          ...(topic === undefined ? {} : { topic }), ...(draft?.guided ? { guided: true as const } : {}) };
     const point = previous ? previous.origin : !replyTo && clarification ? clarification.origin : studyPoint(everyEntry, sectionStart, replyTo?.entryId);
     rephrases.begin(request, point, previous !== undefined);
     setMessage('');
@@ -509,7 +514,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         : { title: activeTitle ?? '', topic: parsed.topic });
     } else if (parsed.command.choice === 'teachback') teachBack.open(parsed.command.token === 'feynman'
       ? { strategy: 'critico', choice: parsed.topic } : { topic: parsed.topic });
-    else if (target.kind === 'ready') void rephrase(target.entry.entryId, parsed.command, { topic: parsed.topic });
+    else if (target.kind === 'ready') void rephrase(target.entry.entryId, parsed.command, { topic: parsed.topic, guided: exampleCommand ? true : undefined });
   }
   function completeCommand(command: TutorCommand) {
     setText(commandDraft(command));
@@ -674,7 +679,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.teachBack && teachBackNote(entry.teachBack)}
       {entry.activityLabel && <p className="tutor-note">Tecnica scelta · {entry.activityLabel}</p>}
       {entry.author === 'tutor'
-        ? <div className="tutor-text"><strong>Tutor:</strong> {entry.teachBack && 'role' in entry.teachBack && entry.teachBack.role !== 'allievo'
+        ? <div className="tutor-text"><strong>Tutor:</strong> {entry.example || (entry.teachBack && 'role' in entry.teachBack && entry.teachBack.role !== 'allievo')
           ? <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span>
           : <TutorMarkdown text={entry.text} literalParagraph={!!entry.teachBack} />}</div>
         : <p className="tutor-text"><strong>Tu:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.replyToEntryId && everyEntry.find((question) => question.entryId === entry.replyToEntryId)?.options?.includes(entry.text)
@@ -687,6 +692,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       </PrepareCodeQuestion.Provider>}
       <WebSuggestions entry={entry} />
       <NotebookCitations entryId={entry.entryId} />
+      {entry.example && sessionId && study && seq > sectionStart && !exerciseInFlight && verifyEntry !== 'assessment'
+        && <ExampleGuide client={client} projectId={snapshot.projectId} sessionId={sessionId} entryId={entry.entryId} onFollow={onFollow}
+          seq={seq} version={snapshot.focus.activationVersion} example={entry.example} older={seq < (conversation[0]?.seq ?? Infinity)} />}
       {entry === latest && returnPoint && (original || returnPoint.question) && <div className="teach-actions">
         {teachBackAction()}
         {returnPoint.question && <button className="small ghost" type="button" disabled={loadingOlder} onClick={() => void showLocation({ kind: 'question', seq: returnPoint.seq })}>Riprendi la domanda</button>}

@@ -1,6 +1,7 @@
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { describe, expect, it } from 'vitest';
 import { teachBackTurn } from './teach-back';
+import { workedExampleTurn } from './worked-example';
 import { NOTEBOOK_TUTOR_TOOL, WEB_SEARCH_TUTOR_TOOL } from './tutor-agent';
 import { CORE_TUTOR_TOOLS, HISTORY_TUTOR_TOOLS, REPOSITORY_TUTOR_TOOLS } from './tutor-tools';
 import { structuralArguments, TRACE_FIELDS, tutorTraceSteps } from './tutor-trace';
@@ -26,6 +27,7 @@ describe('I21: the turn trace is structural', () => {
     const fields = new Set<string>();
     const teachBack = teachBackTurn({ conceptId: 'n', title: 'Una regola', text: 'Una previsione' });
     for (const tool of teachBack.registry.tools) stringFields(tool.parameters, null, fields);
+    for (const tool of workedExampleTurn({ conceptId: 'n', source: 'Una regola', request: 'Un esempio' }).registry.tools) stringFields(tool.parameters, null, fields);
     for (const tool of [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, WEB_SEARCH_TUTOR_TOOL]) stringFields(tool.parameters, null, fields);
     expect([...fields].filter((field) => !(field in TRACE_FIELDS))).toEqual([]);
   });

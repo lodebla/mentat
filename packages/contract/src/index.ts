@@ -10,12 +10,14 @@ import { NotebookChangeSchema, NotebookPassageSchema } from './notebook';
 import { ProjectWebSearchSchema, WebResourceSchema, WebSearchIssueSchema } from './web-search';
 import { CodeExerciseSchema } from './coding';
 import { StudyActivitySchema, StudyChangeSchema } from './study-coach';
+import { ExampleViewSchema } from './worked-example';
 
 export * from './notebook';
 export * from './web-search';
 export * from './coding';
 export * from './study-coach';
 export * from './waiting-practice';
+export * from './worked-example';
 
 const CapabilitySchema = Type.Union([
   Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),
@@ -1709,8 +1711,15 @@ export const RephraseTutorEntryRequestSchema = Type.Object({
   entryId: UuidSchema,
   choice: RephraseChoiceSchema,
   topic: Type.Optional(TutorTopicSchema),
+  guided: Type.Optional(Type.Literal(true)),
 }, { additionalProperties: false });
 export type RephraseTutorEntryRequest = Static<typeof RephraseTutorEntryRequestSchema>;
+export const RevealExampleRequestSchema = Type.Object({
+  ...StartTutorRequestSchema.properties,
+  entryId: UuidSchema,
+  part: Type.Union([Type.Literal('completion'), Type.Literal('independent')]),
+}, { additionalProperties: false });
+export type RevealExampleRequest = Static<typeof RevealExampleRequestSchema>;
 /** Control values of an interactive chart: the learner's slider positions and menu choices. */
 export const ChartControlValuesSchema = Type.Record(Type.String({ minLength: 1, maxLength: 100 }), Type.Union([Type.Number(), Type.String({ maxLength: 200 }), Type.Boolean()]), { minProperties: 1, maxProperties: 3 });
 const ArtifactControlValuesSchema = Type.Union([
@@ -1911,6 +1920,7 @@ export const ConversationEntrySchema = Type.Object({
   questionText: Type.Optional(Type.String()),
   activityLabel: Type.Optional(Type.String({ minLength: 1 })),
   teachBack: Type.Optional(TeachBackEntrySchema),
+  example: Type.Optional(ExampleViewSchema),
   /** The entry a «Riformula» choice (learner) or its new explanation (Tutor) refers to; the original itself is never changed. */
   rephraseOf: Type.Optional(UuidSchema),
   /** The learner choice this explanation answers, even when other choices on the same entry were queued. */

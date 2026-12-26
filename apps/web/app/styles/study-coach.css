@@ -77,6 +77,14 @@
 .socratic textarea + p { color: var(--muted); font-size: .86rem; }
 .socratic [role="status"] { scroll-margin-block: 6rem 5rem; }
 
+.worked-example .example-value { color: var(--accent-text); font-variant-numeric: tabular-nums; }
+.worked-example .example-note { padding-inline-start: .8rem; border-inline-start: .18rem solid var(--accent-line); }
+.worked-example p { white-space: pre-wrap; }
+.worked-example .teach-actions { margin-block-start: 1rem; justify-content: start; }
+.worked-example .teach-actions button { margin-inline-start: 0; }
+.worked-example textarea + small { margin-block-start: .4rem; }
+.worked-example details { margin-top: 1rem; }
+
 .verify-concept .verify-options { display: grid; gap: .4rem; margin: .5rem 0 1rem; padding: .2rem; list-style: none; max-height: 32dvh; overflow-y: auto; overscroll-behavior: contain; }
 .verify-options button { display: block; width: 100%; min-height: 44px; padding: .45rem .7rem; text-align: start; white-space: normal; }
 .verify-concept .verify-answer { white-space: pre-wrap; }

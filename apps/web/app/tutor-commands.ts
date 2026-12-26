@@ -34,7 +34,7 @@ export type ParsedDraft =
   | { readonly kind: 'command'; readonly command: TutorCommand; readonly topic?: string };
 
 const SHAPE = /^\/([A-Za-z]*)(?: (.*))?$/;
-const SINGLE_LINE_ARGUMENT = /^\/(?:verify|socratic)([\s\p{Cc}][\s\S]*)$/u;
+const SINGLE_LINE_ARGUMENT = /^\/(?:verify|socratic|example)([\s\p{Cc}][\s\S]*)$/u;
 const LINE_OR_CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
 export function parseDraft(draft: string): ParsedDraft {
