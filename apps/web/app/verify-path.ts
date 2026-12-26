@@ -24,17 +24,17 @@ const alternatives: Record<Case, readonly [Case, Case]> = {
   handover: ['apply', 'audit'],
 };
 
-const fromCase = ['explain', 'reconstruct', 'recognize'] as const;
+const fromBlank = ['recognize', 'reconstruct'] as const;
 const fromPartial = ['reconstruct', 'recognize'] as const;
 const whenStuck: Record<Step, readonly Step[]> = {
   recognize: ['reconstruct'],
   reconstruct: ['recognize'],
-  recall: ['recognize', 'reconstruct'],
+  recall: fromBlank,
   explain: fromPartial,
-  apply: fromCase,
-  audit: fromCase,
-  handover: fromCase,
-  teach: fromCase,
+  apply: fromBlank,
+  audit: fromBlank,
+  handover: fromBlank,
+  teach: ['explain', 'reconstruct', 'recognize'],
   edge: fromPartial,
 };
 
@@ -51,12 +51,12 @@ export function nextCase(path: Path): Case | undefined {
   return undefined;
 }
 
-function further(path: Path, firstCase: Case): Step | undefined {
-  switch (path.current.step) {
+function further(step: Step, firstCase: Case): Step | undefined {
+  switch (step) {
     case 'recognize': return 'reconstruct';
     case 'reconstruct':
     case 'recall': return 'explain';
-    case 'explain': return path.previous.some(({ step }) => isCase(step)) ? undefined : firstCase;
+    case 'explain': return firstCase;
     case 'apply':
     case 'audit':
     case 'handover': return 'teach';
@@ -75,11 +75,18 @@ export function destination(path: Path, via: Move, firstCase: Case): Step | unde
   const fresh = (target: Step) => path.previous.every((attempt) => attempt.step !== target);
   switch (via) {
     case 'more': {
-      const target = answer.trim() ? further(path, firstCase) : undefined;
-      return target && fresh(target) ? target : undefined;
+      if (!answer.trim()) return undefined;
+      const target = further(step, firstCase);
+      if (!target || fresh(target)) return target;
+      if (isCase(step)) return undefined;
+      const retry = nextCase(path);
+      return retry && fresh(retry) ? retry : undefined;
     }
     case 'other': return isCase(step) ? alternatives[step].find(fresh) : undefined;
-    case 'stuck': return (step === 'recall' && answer.trim() ? fromPartial : whenStuck[step]).find(fresh);
+    case 'stuck': {
+      const partial = (step === 'recall' || isCase(step)) && answer.trim();
+      return (partial ? fromPartial : whenStuck[step]).find(fresh);
+    }
   }
 }
 

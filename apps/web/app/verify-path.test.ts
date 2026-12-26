@@ -52,10 +52,43 @@ it.each<[Case, Case, Case]>([
   expect(step(last, other(third))).toBe(last);
   expect(last.previous[0]).toEqual({ step: first, answer: 'manca un dato' });
   const simpler = step(last, { type: 'move', via: 'stuck', from: third });
-  expect(simpler.current.step).toBe('explain');
-  const explained = step(simpler, { type: 'write', step: 'explain', answer: 'una differenza' });
+  expect(simpler.current.step).toBe('recognize');
+  const draft = step(simpler, { type: 'pick', answer: 'link' });
+  const reconstructed = step(draft, { type: 'move', via: 'more', from: 'recognize' });
+  const detail = step(reconstructed, { type: 'write', step: 'reconstruct', answer: 'un passaggio' });
+  const explanation = step(detail, { type: 'move', via: 'more', from: 'reconstruct' });
+  const explained = step(explanation, { type: 'write', step: 'explain', answer: 'una differenza' });
   expect(destination(explained, 'more', first)).toBeUndefined();
   expect(nextCase(explained)).toBe(first);
+});
+
+it('offers a fresh case after a blank case, a contrast and an explanation', () => {
+  const path = run(begin('apply', 'apply'),
+    { type: 'move', from: 'apply', via: 'stuck' },
+    { type: 'pick', answer: 'feature' },
+    { type: 'move', from: 'recognize', via: 'more' },
+    { type: 'write', step: 'reconstruct', answer: 'una condizione' },
+    { type: 'move', from: 'reconstruct', via: 'more' },
+    { type: 'write', step: 'explain', answer: 'come cambia il risultato' },
+    { type: 'move', from: 'explain', via: 'more' });
+  expect(path.current).toEqual({ step: 'audit', answer: '' });
+  expect(path.previous.map(({ step }) => step)).toEqual(['apply', 'recognize', 'reconstruct', 'explain']);
+  expect(destination(path, 'other', 'apply')).toBe('handover');
+});
+
+it('reconstructs a partial case and skips an explanation already given', () => {
+  const partial = run(begin('recall', 'apply'),
+    { type: 'write', step: 'recall', answer: 'due nodi' },
+    { type: 'move', from: 'recall', via: 'more' },
+    { type: 'write', step: 'explain', answer: 'un arco' },
+    { type: 'move', from: 'explain', via: 'more' },
+    { type: 'write', step: 'apply', answer: 'la rete si interrompe' },
+    { type: 'move', from: 'apply', via: 'stuck' });
+  expect(partial.current.step).toBe('reconstruct');
+  const retried = run(partial, { type: 'write', step: 'reconstruct', answer: 'tolgo un ponte' },
+    { type: 'move', from: 'reconstruct', via: 'more' });
+  expect(retried.current).toEqual({ step: 'audit', answer: '' });
+  expect(retried.previous.at(-2)).toEqual({ step: 'apply', answer: 'la rete si interrompe' });
 });
 
 it('preserves partial drafts and cannot turn practice into an unaided answer or reopen a comparison', () => {
