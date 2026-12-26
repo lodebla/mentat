@@ -178,6 +178,10 @@ describe('Libreria privata degli artefatti', () => {
     await change(p2.projectId, link(item, 'unlink'));
     expect((await entry(p2.projectId, item.id))!.bindings).toEqual([]);
     expect((await p2.send('Ancora quello.', reuse('Di nuovo.', item), explainAnswer('Non è più collegato.'))).artifacts ?? []).toEqual([]);
+    const local = { ...item, id: copy.artifactId, version: copy.artifactVersion! };
+    const retry = await p2.send('Ripeti la copia.', reuse('Ancora la copia.', local), explainAnswer('Non è più collegata.'));
+    expect(retry.artifacts ?? []).toEqual([]);
+    expect(await shown(p2.projectId, copy.artifactId)).toMatchObject({ step: 1 });
     await change(p2.projectId, link(item));
     expect(blockOf(await p2.send('Ora sì.', reuse('Eccolo di nuovo.', item)))).toMatchObject({ type: 'steps', status: 'ready' });
     expect((await entry(p2.projectId, item.id))!.version).toBe(item.version);
