@@ -135,4 +135,14 @@ describe('Notebook personale', () => {
     await expect(change(id, { action: 'editNote', markId, expectedNote, note: 'Seconda scheda' })).rejects.toMatchObject({ status: 409 });
     expect((await client.getNotebook(id)).marks[0]?.note).toBe('Prima scheda');
   });
+
+  it('non scarica due volte lo stesso import simultaneo', async () => {
+    const id = await project('Letture simultanee');
+    const commandId = newCommandId();
+    const request = { action: 'import', input: { kind: 'url', url: 'https://lezioni.example.test/lezione' } } as const;
+    const before = fetches;
+    const [a, b] = await Promise.all([change(id, request, commandId), change(id, request, commandId)]);
+    expect(a).toEqual(b);
+    expect(fetches - before).toBe(1);
+  });
 });
