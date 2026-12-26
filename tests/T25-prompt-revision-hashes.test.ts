@@ -92,7 +92,7 @@ const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<str
     'tutor-prompt-v28': '27350f5dbdea164b',
     'tutor-prompt-v29': 'de0b0a5564a6ce78',
     'tutor-prompt-v30': '02358c74ecd9c86e',
-    'tutor-prompt-v31': 'PENDING' },
+    'tutor-prompt-v31': '964288b922427470' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea', 'solver-prompt-v2': '681675eb5155fffe' },
   exercise_generator: { 'exercise-generator-prompt-v1': '183e828432a6eca6', 'exercise-generator-prompt-v2': 'f43bbda5e6f0d848', 'exercise-generator-prompt-v3': '5df05a422d0329ff', 'exercise-generator-prompt-v4': '6241e97731c7cd12', 'exercise-generator-prompt-v5': 'f8f852d506053948', 'exercise-generator-prompt-v6': 'f548c2d2f06a6bd9', 'exercise-generator-prompt-v7': '5ba49b902df53ae2', 'exercise-generator-prompt-v8': '7b1650d5a57e5a1c', 'exercise-generator-prompt-v9': '53bfb39f0f34c757', 'exercise-generator-prompt-v10': 'c34b722d2f06e525',
     'exercise-generator-prompt-v11': 'ab93870c757d69ed',

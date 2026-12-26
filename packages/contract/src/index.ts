@@ -10,7 +10,6 @@ import { NotebookChangeSchema, NotebookPassageSchema } from './notebook';
 import { ProjectWebSearchSchema, WebResourceSchema, WebSearchIssueSchema } from './web-search';
 import { CodeExerciseSchema } from './coding';
 import { StudyActivitySchema, StudyChangeSchema } from './study-coach';
-import { StudyChangeSchema } from './study-coach';
 import { LibraryChangeSchema } from './artifact-library';
 
 export * from './notebook';
