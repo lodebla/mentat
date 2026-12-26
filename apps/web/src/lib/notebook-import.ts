@@ -72,7 +72,7 @@ function refuseBinary(bytes: Uint8Array, ext: string): void {
   if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) {
     throw new NotebookImportError('I documenti di Office 97-2003 (.doc, .xls, .ppt) non sono supportati: salvali come DOCX, XLSX, PPTX o PDF.');
   }
-  if (head.startsWith('BM') || head.startsWith('II*\0') || head.startsWith('MM\0*') || /^....ftyp(heic|heix|heif|mif1|avif|avis)/s.test(head)
+  if ((head.startsWith('BM') && head.slice(6, 10) === '\0\0\0\0') || head.startsWith('II*\0') || head.startsWith('MM\0*') || /^....ftyp(heic|heix|heif|mif1|avif|avis)/s.test(head)
     || head.startsWith('\0\0\x01\0') || ext === 'svg' || ext === 'svgz') {
     throw new NotebookImportError(IMAGE_FORMATS_MESSAGE);
   }
@@ -85,7 +85,8 @@ async function extract(bytes: Uint8Array, hints: Hints): Promise<Extracted> {
   const ext = extension(hints.name);
   const done = (format: string, title?: string): Extracted => ({ format, ...builder.finish(), title });
 
-  if (ascii(bytes, 0, 1024).includes('%PDF-')) {
+  const header = ascii(bytes, 0, 1024);
+  if (header.startsWith('%PDF-') || ((ext === 'pdf' || hints.mediaType === 'application/pdf') && header.includes('%PDF-'))) {
     const title = await appendPdf(builder, bytes);
     return done('pdf', title);
   }
