@@ -72,7 +72,7 @@ export async function runCommand(
   pool: Pool,
   input: Omit<CommandScope, 'client'>,
   body: (scope: CommandScope) => Promise<CommandOutcome>,
-  options: { readonly lockAccountProjects?: boolean } = {},
+  options: { readonly lockAccountProjects?: boolean; readonly beforeProjectLock?: (client: PoolClient) => Promise<CommandOutcome | undefined> } = {},
 ): Promise<CommandOutcome> {
   const client = await pool.connect();
   const scope: CommandScope = { ...input, client };
@@ -96,6 +96,14 @@ export async function runCommand(
       `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
       [`assessment-command:${input.accountId}:${input.commandId}`],
     );
+    // A URL import may need a bounded download. Serialise it on the command identity, not the project.
+    if (options.beforeProjectLock) {
+      const refusal = await options.beforeProjectLock(client);
+      if (refusal) {
+        await client.query('ROLLBACK');
+        return refusal;
+      }
+    }
     if (options.lockAccountProjects) await client.query('SELECT 1 FROM projects WHERE account_id = $1 ORDER BY id FOR NO KEY UPDATE', [input.accountId]);
     const project = await client.query(
       'SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE',

@@ -226,15 +226,20 @@ export async function updateNotebook(pool: Pool, input: Write, extract: (input: 
   const payload = { digest: createHash('sha256').update(serialized).digest('hex') };
   const command = { commandId, accountId, projectId, now, commandType: 'update_notebook', payload };
   let imported: Source | undefined;
-  if (change.action === 'import') {
-    const { rows: [owner] } = await pool.query<{ replay: boolean }>(`SELECT EXISTS(
-        SELECT 1 FROM commands WHERE account_id = $2 AND command_id = $3) AS replay
+  const apply = (scope: CommandScope) => applyChange(scope, input, imported);
+  if (change.action !== 'import') return runCommand(pool, command, apply);
+  const prepare = async (client: Pool | PoolClient) => {
+    const { rows: [owner] } = await client.query<{ replay: boolean }>(`SELECT EXISTS(
+        SELECT 1 FROM commands WHERE account_id = $2 AND command_id = $3
+        UNION ALL SELECT 1 FROM learner_commands WHERE account_id = $2 AND command_id = $3) AS replay
       FROM projects WHERE id = $1 AND account_id = $2`, [projectId, accountId, commandId]);
     if (!owner) return missing;
-    if (await isProjectArchived(pool, projectId)) return projectArchivedConflict(projectId);
+    if (await isProjectArchived(client, projectId)) return projectArchivedConflict(projectId);
     if (!owner.replay) imported = await extract(change.input);
-  }
-  return runCommand(pool, command, (scope) => applyChange(scope, input, imported));
+  };
+  if (change.input.kind === 'url') return runCommand(pool, command, apply, { beforeProjectLock: prepare });
+  const refusal = await prepare(pool);
+  return refusal ?? runCommand(pool, command, apply);
 }
 
 export async function hasNotebook(pool: Pool, projectId: string): Promise<boolean> {
