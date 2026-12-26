@@ -812,9 +812,11 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       const closing = await client.query('SELECT 1 FROM account_deletion_requests WHERE account_id=$1', [turn.account_id]);
       if (closing.rowCount) { await client.query('COMMIT'); return 'held'; }
       if (action.studySuggestion?.experimentId) {
+        // A new opt-in has a fresh experiment id. Unrelated preferences (such as
+        // waiting practice) do not revoke or pause the comparison.
         const consent = await client.query(`SELECT 1 FROM study_preferences
-          WHERE project_id=$1 AND experiment_id=$2 AND version=$3 AND technique IS NULL`,
-        [turn.project_id,action.studySuggestion.experimentId,action.studySuggestion.version]);
+          WHERE project_id=$1 AND experiment_id=$2 AND technique IS NULL`,
+        [turn.project_id,action.studySuggestion.experimentId]);
         if (!consent.rowCount) {
           await markTutorTurnFailed(client, runtime, turnId, turn, null);
           await client.query('COMMIT');

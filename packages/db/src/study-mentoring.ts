@@ -154,6 +154,7 @@ export async function teachingGuidance(db: Queryable, input: Scope & { now: Date
 export async function saveStudyGuidance(db: PoolClient, input: Scope & { entryId: string; suggestion: StudySuggestion }) {
   const { suggestion: s } = input;
   await db.query(`INSERT INTO study_guidance(entry_id,project_id,session_id,concept_id,technique,hint_level,experiment_id,suggested_at)
-    SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE $7::uuid IS NULL OR COALESCE((SELECT version FROM study_preferences WHERE project_id=$2),0)=$9`,
-  [input.entryId,input.projectId,input.sessionId,input.conceptId,s.technique,s.hintLevel,s.experimentId,s.at,s.version]);
+    SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE $7::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM study_preferences WHERE project_id=$2 AND experiment_id=$7 AND technique IS NULL)`,
+  [input.entryId,input.projectId,input.sessionId,input.conceptId,s.technique,s.hintLevel,s.experimentId,s.at]);
 }
