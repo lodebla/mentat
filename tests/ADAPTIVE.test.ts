@@ -62,6 +62,27 @@ it('propone la tecnica richiesta al vero Tutor e sale di un solo indizio alla vo
   } finally { await db.end(); await close(); }
 }, 95_000);
 
+it('segna come indizio la domanda guida chiesta con «Un indizio», non la domanda neutra né la spiegazione che segue', async () => {
+  const { project, client, close } = await studyEnvironment();
+  try {
+    const { projectId, send } = await project('Il piano inclinato');
+    const neutral = 'Che cosa cambia se il piano è più ripido?';
+    const asked = await send('Partiamo', { name: 'ask', args: { conceptId: 'a', intent: 'Ragionare', presentation: { message: neutral }, question: neutral, targetIds: ['a1'], response: { kind: 'free_text' } } });
+    const guide = 'Pensa alla componente del peso lungo il piano: cresce o cala?';
+    const hinted = await send(HINT_REQUEST_MESSAGE, { name: 'ask', args: { conceptId: 'a', intent: 'Guidare', presentation: { message: guide }, question: guide, targetIds: ['a1'], response: { kind: 'free_text' } } });
+    const later = await send('Ora ci provo da solo', explainAnswer('Va bene, prova.'));
+    const conversation = (await client.getProject(projectId)).conversation!;
+    const shown = (entryId: string) => conversation.entries.find((entry) => entry.entryId === entryId)!;
+    expect(shown(hinted.entryId)).toMatchObject({ action: 'ask', text: guide, nodeId: 'a', hint: true });
+    expect(shown(asked.entryId)).toMatchObject({ action: 'ask', text: neutral, nodeId: 'a' });
+    expect(shown(asked.entryId)).not.toHaveProperty('hint');
+    expect(shown(later.entryId)).not.toHaveProperty('hint');
+    expect(conversation.entries.filter((entry) => 'questionNodeId' in entry)).toEqual([]);
+    expect(conversation.entries.filter((entry) => entry.hint).map((entry) => entry.entryId)).toEqual([hinted.entryId]);
+    expect(JSON.stringify(conversation)).not.toMatch(/hint_?level/i);
+  } finally { await close(); }
+}, 95_000);
+
 it('non consegna la risposta sperimentale revocata mentre il modello sta rispondendo', async () => {
   const { project, client, requests, environment, close } = await studyEnvironment();
   const db = createDatabase(environment.databaseUrl).pool;

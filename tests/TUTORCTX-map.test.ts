@@ -367,7 +367,7 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     // The recall question on b1 was the resumption's reply, after the refusal of the one on b2.
     expect(tutorCalls.length - before).toBe(2);
     const conversation = (await client.getProject(id)).conversation!;
-    expect(conversation.entries.at(-1)).toMatchObject({ author: 'tutor', action: 'ask', text: expect.stringContaining('come filtri le righe') });
+    expect(conversation.entries.at(-1)).toMatchObject({ author: 'tutor', action: 'ask', text: expect.stringContaining('come filtri le righe'), nodeId: 'joins', questionNodeId: 'basi' });
     expect(JSON.stringify(conversation)).not.toContain('come si ordinano');
     // The recall covered nothing on b2: a study exercise on it is still gated.
     await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 'b2' })).rejects.toMatchObject({ status: 409, details: { conflictType: 'target_not_covered' } });

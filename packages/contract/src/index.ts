@@ -1877,6 +1877,10 @@ export const ConversationEntrySchema = Type.Object({
   text: Type.String(),
   /** ONECHAT: the node the entry belongs to (the node of its turn); absent in the conversation of the preparation. */
   nodeId: Type.Optional(Type.String()),
+  /** The question's concept when it differs from the chat section (`nodeId`). */
+  questionNodeId: Type.Optional(Type.String()),
+  /** The learner requested a hint, even if the Tutor responded with a question. */
+  hint: Type.Optional(Type.Literal(true)),
   action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain'), Type.Literal('artifact'), Type.Literal('exercise'), Type.Literal('open_node')])),
   interrupted: Type.Optional(Type.Literal(true)),
   interruptionReason: Type.Optional(Type.Literal('fermata da te')),

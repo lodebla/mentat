@@ -105,7 +105,7 @@ export async function readConversation(client: Queryable, projectId: string, req
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
   const pageSize = window === 'all' ? null : window.limit ?? CONVERSATION_PAGE_ENTRIES;
   const before = window === 'all' ? null : window.before ?? null;
-  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; has_question: boolean; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; rephrase_request_seq: number | null; node_id: string | null; web_resources: WebResource[] | null; web_search_issue: WebSearchIssue | null; activity_technique: StudyActivity['technique'] | null; teach_back: Conversation['entries'][number]['teachBack'] | null }>(
+  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; has_question: boolean; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; rephrase_request_seq: number | null; node_id: string | null; question_node_id: string | null; hint: boolean; web_resources: WebResource[] | null; web_search_issue: WebSearchIssue | null; activity_technique: StudyActivity['technique'] | null; teach_back: Conversation['entries'][number]['teachBack'] | null }>(
     `SELECT latest.*, CASE WHEN $3::int IS NOT NULL AND latest.author='tutor' AND NOT latest.interrupted THEN
        (SELECT activity_technique FROM tutor_turns WHERE id=latest.turn_id) END AS activity_technique,
      CASE WHEN $3::int IS NOT NULL AND latest.author='tutor' AND latest.rephrase_of IS NOT NULL THEN (
@@ -116,6 +116,8 @@ export async function readConversation(client: Queryable, projectId: string, req
        ORDER BY request.seq DESC LIMIT 1
      ) END AS rephrase_request_seq FROM (
        SELECT id, session_id, turn_id, seq, author, text, action, ($3::int IS NOT NULL AND question IS NOT NULL) AS has_question, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id, web_resources, web_search_issue,
+         CASE WHEN $3::int IS NOT NULL AND question_node_id <> node_id THEN question_node_id END AS question_node_id,
+         ($3::int IS NOT NULL AND author='tutor' AND EXISTS (SELECT 1 FROM study_guidance g WHERE g.entry_id = tutor_entries.id AND g.hint_level > 0)) AS hint,
          CASE WHEN critic_choice_id IS NOT NULL THEN teach_back || jsonb_build_object('choiceEntryId', critic_choice_id)
               WHEN author='tutor' AND critic_move IS NOT NULL THEN teach_back || jsonb_build_object('move', critic_move, 'turnId', turn_id)
               ELSE teach_back END AS teach_back
@@ -286,7 +288,8 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...changes.rows.map((row) => ({ seq: Number(row.seq), nodeId: row.node_id, by: row.changed_by }))] } : {}),
     ...(hasOlder ? { olderCursor: Number(entries.rows[0]!.seq) } : {}),
     entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text,
-      ...(entry.node_id ? { nodeId: entry.node_id } : {}),
+      ...(entry.node_id ? { nodeId: entry.node_id } : {}), ...(entry.question_node_id ? { questionNodeId: entry.question_node_id } : {}),
+      ...(entry.hint ? { hint: true } : {}),
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
       ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.author === 'learner' && entry.delivery_status === 'queued' && behindExercise ? { deliveryNote: 'arriverà dopo l’esercizio' } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),
       ...(entry.rephrase_of ? { rephraseOf: entry.rephrase_of } : {}), ...(entry.rephrase_choice ? { choice: entry.rephrase_choice } : {}),
