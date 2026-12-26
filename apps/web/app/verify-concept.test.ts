@@ -73,6 +73,10 @@ it('requires personal context for identical cues, even in a different order and 
 
 it.each<[string, Evaluated[], Partial<VerifySource>, string]>([
   ['a level two answer without clarification', [pass], {}, 'apply'],
+  ['a pass reported as very hard', [exercise('pass', { difficulty: { status: 'recorded', value: 'very_hard', reportedAt: at } })], {}, 'recall'],
+  ['a pass that took effort', [exercise('pass', { difficulty: { status: 'recorded', value: 'effortful', reportedAt: at } })], {}, 'apply'],
+  ['a later unanswered exercise', [pass, exercise('fail', { answer: { kind: 'dont_know' } })], {}, 'recognize'],
+  ['a miss at level one', [exercise('fail', { item: { ...pass.item!, level: 1 } })], {}, 'recognize'],
   ['a later fail after a pass', [pass, fail], {}, 'recall'],
   ['a pass from a different project', [exercise('pass', { projectId: sessionId })], {}, 'none'],
   ['a contested pass after a fail', [fail, exercise('pass', { contestation: { eventId: sessionId, contestedAt: at, reason: null, message: 'Contestato: non conta nelle stime; riceverai un altro esercizio su questo punto' } })], {}, 'recall'],
@@ -95,9 +99,15 @@ it.each<[string, Evaluated[], Partial<VerifySource>, string]>([
 it('plans the start from the advice without turning it into a grade', () => {
   const plan = run({ phase: 'search', query: 'Margine' }, [{ type: 'choose', id: 'a' }], source([pass]));
   expect(plan).toEqual({ phase: 'plan', subject: nodeA, advice: 'apply', start: 'apply' });
-  expect(run(plan, [{ type: 'start', start: 'recall' }, { type: 'write', answer: 'x' }])).toEqual({ phase: 'plan', subject: nodeA, advice: 'apply', start: 'recall' });
+  expect(run(plan, [{ type: 'start', start: 'recall' }, { type: 'respond', event: { type: 'write', step: 'recall', answer: 'x' } }]))
+    .toEqual({ phase: 'plan', subject: nodeA, advice: 'apply', start: 'recall' });
   expect(run(plan, [{ type: 'change' }])).toEqual({ phase: 'search', query: '' });
-  expect(run(plan, [{ type: 'confirm' }])).toEqual({ phase: 'question', subject: nodeA, start: 'apply', answer: '' });
+  expect(run(plan, [{ type: 'confirm', firstCase: 'audit' }])).toMatchObject({ subject: nodeA, path: { current: { step: 'audit' } } });
+  const blank = source([exercise('fail', { answer: { kind: 'dont_know' } })]);
+  const suggested = run({ phase: 'search', query: 'Margine' }, [{ type: 'choose', id: 'a' }], blank);
+  expect(suggested).toMatchObject({ advice: 'recognize', start: 'recognize' });
+  const chosen = run(suggested, [{ type: 'start', start: 'recall' }, { type: 'confirm', firstCase: 'apply' }]);
+  expect(chosen).toMatchObject({ path: { current: { step: 'recall', answer: '' } } });
 });
 
 it('checks an own meaning only once compared, and never goes back to the question', () => {
@@ -106,17 +116,26 @@ it('checks an own meaning only once compared, and never goes back to the questio
   expect(run(search, [{ type: 'own', context: ' margine   OPERATIVO ' }])).toBe(search);
   const plan = run(search, [{ type: 'own', context: ' nel bilancio ' }], source([pass]));
   expect(plan).toEqual({ phase: 'plan', subject: own, advice: 'none', start: 'recall' });
-  const question = run(plan, [{ type: 'confirm' }, { type: 'write', answer: '  ' }, { type: 'compare' }]);
-  expect(question).toEqual({ phase: 'question', subject: own, start: 'recall', answer: '  ' });
-  const compared = run(question, [{ type: 'write', answer: ' Ricavi meno costi ' }, { type: 'help' }, { type: 'compare' }, { type: 'write', answer: '' }, { type: 'change' }]);
-  expect(compared).toEqual({ phase: 'compare', subject: own, start: 'recall', answer: ' Ricavi meno costi ' });
+  const question = run(plan, [{ type: 'confirm', firstCase: 'apply' },
+    { type: 'respond', event: { type: 'write', step: 'recall', answer: '  ' } },
+    { type: 'respond', event: { type: 'compare', from: 'recall' } }]);
+  expect(question).toMatchObject({ subject: own, path: { phase: 'question', current: { step: 'recall', answer: '  ' } } });
+  const compared = run(question, [
+    { type: 'respond', event: { type: 'write', step: 'recall', answer: ' Ricavi meno costi ' } },
+    { type: 'respond', event: { type: 'compare', from: 'recall' } },
+    { type: 'respond', event: { type: 'help', from: 'recall' } }, { type: 'change' }, { type: 'confirm', firstCase: 'apply' },
+  ]);
+  expect(compared).toMatchObject({ subject: own, path: { phase: 'compare', current: { step: 'recall', answer: ' Ricavi meno costi ' } } });
 });
 
-it('asks for help only on a blank answer and then stays there', () => {
-  const question: VerifyState = { phase: 'question', subject: nodeA, start: 'recall', answer: ' \n ' };
-  const help = run(question, [{ type: 'help' }, { type: 'write', answer: 'x' }, { type: 'compare' }, { type: 'confirm' }]);
-  expect(help).toEqual({ ...question, phase: 'help', answer: '' });
-  expect(run({ ...question, answer: 'x' }, [{ type: 'help' }])).toEqual({ ...question, answer: 'x' });
+it.each(['', ' \n ', 'il primo passo'])('keeps the original attempt %j when practice is requested', (answer) => {
+  const plan: VerifyState = { phase: 'plan', subject: nodeA, advice: 'none', start: 'recall' };
+  const help = run(plan, [{ type: 'confirm', firstCase: 'apply' },
+    { type: 'respond', event: { type: 'write', step: 'recall', answer } },
+    { type: 'respond', event: { type: 'help', from: 'recall' } },
+    { type: 'respond', event: { type: 'compare', from: 'recall' } }, { type: 'confirm', firstCase: 'apply' },
+  ]);
+  expect(help).toMatchObject({ path: { phase: 'help', current: { step: 'recall', answer } } });
 });
 
 it('expires the window when its context or the advice behind a plan changes', () => {
@@ -129,5 +148,5 @@ it('expires the window when its context or the advice behind a plan changes', ()
   for (const change of changes) expect(currentVerification(anchor, { ...anchor, ...change }, plan, source([pass]))).toBe(false);
   expect(currentVerification(anchor, null, plan, source([pass]))).toBe(false);
   expect(currentVerification(anchor, anchor, plan, source([pass, fail]))).toBe(false);
-  expect(currentVerification(anchor, anchor, run(plan, [{ type: 'confirm' }]), source([pass, fail]))).toBe(true);
+  expect(currentVerification(anchor, anchor, run(plan, [{ type: 'confirm', firstCase: 'apply' }]), source([pass, fail]))).toBe(true);
 });

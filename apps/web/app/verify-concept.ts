@@ -1,22 +1,22 @@
 import { isTutorTopic, type ExerciseView, type ProjectSnapshot } from '@mentat/contract';
 import { currentDraft, type Anchor } from './teach-back';
+import { advance, begin, type Case, type Path, type PathEvent, type Start } from './verify-path';
 
 export type VerifySource = Pick<ProjectSnapshot, 'projectId' | 'roadmap' | 'exercises' | 'studyLevels' | 'repositorySource'>;
-export type Start = 'recall' | 'apply';
 export type Advice = 'none' | Start;
 export type Subject = { kind: 'node'; id: string; title: string } | { kind: 'own'; title: string; context: string };
 export type VerifyState =
   | { phase: 'search'; query: string }
   | { phase: 'plan'; subject: Subject; advice: Advice; start: Start }
-  | { phase: 'question' | 'compare'; subject: Subject; start: Start; answer: string }
-  | { phase: 'help'; subject: Subject; start: Start; answer: '' };
+  | { phase: 'run'; subject: Subject; firstCase: Case; path: Path };
 export type VerifyEvent =
   | { type: 'search'; query: string }
   | { type: 'choose'; id: string }
   | { type: 'own'; context: string }
   | { type: 'start'; start: Start }
-  | { type: 'write'; answer: string }
-  | { type: 'change' | 'confirm' | 'compare' | 'help' };
+  | { type: 'confirm'; firstCase: Case }
+  | { type: 'respond'; event: PathEvent }
+  | { type: 'change' };
 export type VerifyAnchor = Anchor & { projectId: string; roadmapVersion: number; snapshotId?: string };
 
 type Evaluated = Extract<ExerciseView, { phase: 'evaluated' }>;
@@ -84,13 +84,15 @@ export function suggest(source: VerifySource, subject: Subject): Advice {
     && exercise.sessionId != null && exercise.projectId === source.projectId && revisions.get(exercise.targetId) === exercise.targetRevision
     && sameCopy(exercise.evidence.snapshotId) && sameCopy(exercise.item?.snapshotId));
   if (!latest) return 'none';
-  const canTryCase = latest.evidence.outcome === 'pass' && latest.answer.kind === 'answer' && !latest.evidence.afterClarification
+  if (latest.answer.kind === 'dont_know' || (latest.evidence.outcome === 'fail' && latest.item?.level === 1)) return 'recognize';
+  const veryHard = latest.difficulty.status === 'recorded' && latest.difficulty.value === 'very_hard';
+  const canTryCase = latest.evidence.outcome === 'pass' && !veryHard && !latest.evidence.afterClarification
     && !latest.clarifications?.length && (latest.item?.level ?? 0) >= 2 && (source.studyLevels?.[latest.targetId] ?? 0) >= 2;
   return canTryCase ? 'apply' : 'recall';
 }
 
 function plan(subject: Subject, advice: Advice): VerifyState {
-  return { phase: 'plan', subject, advice, start: advice === 'apply' ? 'apply' : 'recall' };
+  return { phase: 'plan', subject, advice, start: advice === 'none' ? 'recall' : advice };
 }
 
 function planNode(source: VerifySource, { id, title }: { id: string; title: string }) {
@@ -122,17 +124,15 @@ export function transition(state: VerifyState, event: VerifyEvent, source: Verif
     case 'plan':
       if (event.type === 'change') return { phase: 'search', query: '' };
       if (event.type === 'start') return { ...state, start: event.start };
-      if (event.type === 'confirm') return { phase: 'question', subject: state.subject, start: state.start, answer: '' };
+      if (event.type === 'confirm') return {
+        phase: 'run', subject: state.subject, firstCase: event.firstCase, path: begin(state.start, event.firstCase),
+      };
       return state;
-    case 'question': {
-      if (event.type === 'write') return { ...state, answer: event.answer };
-      const blank = !state.answer.trim();
-      if (event.type === 'compare' && !blank) return { ...state, phase: 'compare' };
-      if (event.type === 'help' && blank) return { ...state, phase: 'help', answer: '' };
-      return state;
+    case 'run': {
+      if (event.type !== 'respond') return state;
+      const path = advance(state.path, event.event, state.firstCase);
+      return path === state.path ? state : { ...state, path };
     }
-    default:
-      return state;
   }
 }
 

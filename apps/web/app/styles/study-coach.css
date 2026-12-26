@@ -72,6 +72,16 @@
 .verify-concept .verify-options { display: grid; gap: .4rem; margin: .5rem 0 1rem; padding: .2rem; list-style: none; max-height: 32dvh; overflow-y: auto; overscroll-behavior: contain; }
 .verify-options button { display: block; width: 100%; min-height: 44px; padding: .45rem .7rem; text-align: start; white-space: normal; }
 .verify-concept .verify-answer { white-space: pre-wrap; }
-.verify-concept .teach-roles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.verify-concept .verify-draft { max-height: 4lh; overflow-y: auto; }
+.verify-concept .teach-roles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); }
+.verify-concept .teach-actions { justify-content: start; }
+.verify-concept .teach-actions button { margin-inline-start: 0; }
+.verify-concept textarea { max-height: min(7lh, 24dvh); overflow-y: auto; }
+@media (max-width: 400px) {
+  .verify-concept .verify-plan-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .verify-concept .verify-plan-actions button { width: 100%; padding-inline: .35rem; }
+}
+.verify-concept .verify-support { margin-block: .5rem; }
+.verify-concept .verify-history { margin-block-start: .65rem; }
 .verify-concept [data-first] { scroll-margin-block-start: 5rem; }
 .verify-concept [data-first]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
