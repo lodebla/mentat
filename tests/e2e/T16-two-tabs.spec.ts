@@ -163,12 +163,27 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     await openOnlyProject(third);
     await third.getByRole('button', { name: 'Apri conversazione' }).click();
     await expect(third.getByText('Riprendiamo da dove eravamo.', { exact: true })).toBeVisible();
+    const help = await page.context().newPage();
+    await help.route(/\/events\?/, (route) => route.abort());
+    await openOnlyProject(help);
+    await help.getByRole('button', { name: 'Apri conversazione' }).click();
+    await expect(help.getByText('Riprendiamo da dove eravamo.', { exact: true })).toBeVisible();
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'subquery', sessionId: (await client.getProject(projectId)).focus.sessions.find((session) => session.nodeId === 'subquery')!.sessionId });
     await composer(third).fill('Scritto da una scheda vecchia');
     await send(third).click();
     await expect(third.getByText('Questa scheda non era aggiornata.', { exact: false }).first()).toBeVisible();
     await expect(third.getByRole('region', { name: 'Conversazione di studio' }).getByText('Benvenuto sulle subquery.', { exact: true })).toBeVisible();
     expect(((await client.getProject(projectId)).conversation?.entries ?? []).some((entry) => entry.text === 'Scritto da una scheda vecchia')).toBe(false);
+
+    await composer(help).fill('/example join fra tre tabelle');
+    await send(help).click();
+    await expect(help.getByText('Questa scheda non era aggiornata.', { exact: false }).first()).toBeVisible();
+    await expect(help.getByText('Benvenuto sulle subquery.', { exact: true })).toBeVisible();
+    await expect(composer(help)).toHaveValue('');
+    await expect(help.getByTestId('tutor-command-retry')).toHaveCount(0);
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'joins', sessionId: first.refs.sessionId });
+    await reloadConversation(help);
+    await expect(composer(help)).toHaveValue('join fra tre tabelle');
   } finally {
     
     provider.closeAllConnections();
