@@ -111,7 +111,8 @@ describe('I21: the turn trace is structural', () => {
     const malformed = { example: { path: 'privato' }, comparison: { from: 81129 }, consequence: { kind: 'privato' },
       result: 74521, unexpected: [84521, { reading: 94521 }] };
     const nested = { kind: 'regola', result: { from: 74521 }, from: 84521, unexpected: [{ path: 'privato', to: 94521 }] };
-    for (const presentation of [calculation, malformed, nested, { artifacts: [{ type: 'privato' }] }, [nested]]) {
+    const file = { message: 'Tentativo', codeRefs: [{ path: 'privato', from: 84521 }] };
+    for (const presentation of [calculation, malformed, nested, file, { artifacts: [{ type: 'privato' }] }, [nested]]) {
       const saved = JSON.stringify(structuralArguments({ conceptId: 'attese', intent: 'allievo', presentation }));
       expect(saved).toContain('attese');
       expect(saved).not.toMatch(/privat|51347|71729|80003|81129|74521|84521|94521/);
