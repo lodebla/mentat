@@ -33,6 +33,19 @@ export const TRACE_FIELDS: Readonly<Record<string, 'keep' | 'verdict' | 'text' |
 export const TRACE_STEP_MAX_CHARACTERS = 4000;
 export const TRACE_MAX_STEPS = 64;
 
+function presentationTrace(entry: unknown, fromPupil: boolean) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return { redacted: 'learner', length: JSON.stringify(entry ?? null).length };
+  const withReferences = !fromPupil && !('kind' in entry) && 'message' in entry && typeof entry.message === 'string';
+  return Object.fromEntries(Object.entries(entry).map(([name, value]) => {
+    if (name === 'kind' && isSpiegaMove(value)) return [name, value];
+    if (withReferences && (name === 'codeRefs' || name === 'artifacts')) return [name, structuralArguments(value, name)];
+    const field = TRACE_FIELDS[name];
+    const redacted = name === 'kind' || field === 'learner' ? 'learner' : field === 'solution' ? 'solution' : 'text';
+    const length = name === 'message' && typeof value === 'string' ? value.length : JSON.stringify(value ?? null).length;
+    return [name, { redacted, length }];
+  }));
+}
+
 /** The arguments as the trace keeps them: structure, ids and sizes, never a text. */
 export function structuralArguments(value: unknown, key: string | null = null): unknown {
   // Arguments that are not an object at the root (sent encoded twice, a bare string): free text, never kept.
@@ -42,9 +55,7 @@ export function structuralArguments(value: unknown, key: string | null = null): 
   if (field === 'learner' || field === 'solution' || field === 'criterion' || field === 'verdict') return { redacted: field === 'verdict' ? 'learner' : field, length: JSON.stringify(value ?? null).length };
   if (Array.isArray(value)) return value.map((entry) => structuralArguments(entry, key));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, entry]) => {
-    if (key === 'presentation' && name === 'kind' && !isSpiegaMove(entry)) {
-      return [name, { redacted: 'learner', length: JSON.stringify(entry ?? null).length }];
-    }
+    if (name === 'presentation') return [name, presentationTrace(entry, 'intent' in value && value.intent === 'allievo')];
     return [name, structuralArguments(entry, name)];
   }));
   if (typeof value === 'string') return field === 'keep' ? redactSecrets(value) : { redacted: 'text', length: value.length };

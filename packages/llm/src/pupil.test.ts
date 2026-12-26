@@ -207,6 +207,12 @@ describe('Allievo', () => {
     expect(cited('La minima era -3 gradi.', 3, '3 gradi')).toBe(false);
     expect(cited('La minima era -3 gradi.', 3, 'era -3 gradi')).toBe(false);
     expect(cited('Ha aperto dalle 10-12 ore.', 12, 'dalle 10-12 ore')).toBe(true);
+    expect(cited('Ha aperto dalle 10–12 ore.', 12, '12 ore')).toBe(true);
+    expect(cited('Ho misurato –1,50 °C.', 1.5, '1,50 °C')).toBe(false);
+    expect(cited('Ho misurato –1,50 °C.', -1.5, '–1,50 °C')).toBe(true);
+    for (const prefix of ['– ', '—', '‑', '－']) {
+      expect(cited(`Ho misurato ${prefix}1,50 °C.`, 1.5, '1,50 °C')).toBe(false);
+    }
     expect(cited('Ieri ho atteso 26 minuti.', 25, 'atteso 26 minuti')).toBe(false);
     expect(cited('Ieri ho atteso ventisei minuti.', 26, 'atteso ventisei minuti')).toBe(false);
     expect(cited('Ieri ho atteso 26 minuti.', 26, 'aspettato 26 minuti')).toBe(false);
@@ -284,6 +290,8 @@ describe('Allievo', () => {
     expect(problem(applying('Domenica pioveva.', 'la partita sarebbe rinviata'), text)).toBeDefined();
     expect(problem(applying('Un torneo sotto la pioggia', 'Un torneo sotto la pioggia!'), text)).toBeDefined();
     expect(problem(applying('Un torneo sotto la pioggia', '«Un torneo sotto la pioggia» —'), text)).toBeDefined();
+    expect(problem(applying('Un torneo sotto la pioggia', '«Un torneo sotto la pioggia» — \u2614'), text)).toBeDefined();
+    expect(problem(applying('Domenica pioveva\u2601\ufe0f', 'la partita sarebbe rinviata'), text)).toBeDefined();
     expect(problem(applying('Un torneo sotto la pioggia', 'Non si gioca: un torneo sotto la pioggia'), text)).toBeUndefined();
     for (const example of ['...', '\u200b', 'Un caso\u2066']) expect(problem(applying(example, 'la partita sarebbe rinviata'), text)).toBeDefined();
     expect(problem(calcolo(null, { example: 'Ieri ho atteso 26 minuti' }), queue)).toBeDefined();

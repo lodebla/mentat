@@ -45,7 +45,8 @@ export const pupilProblems: readonly string[] = Object.freeze(Object.values(prob
 const short = /^(?=.*[\p{L}\p{N}])[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}?？¿]{1,160}$/u;
 const unitShape = /^(?:[\p{L}\p{Sc}%‰°][\p{L}\p{M}\p{Sc}%‰°·²³/ ]{0,23})?$/u;
 const clean = (value: string, shape: RegExp) => value.isWellFormed() && value === value.trim() && shape.test(value);
-const plain = (value: string) => value.normalize('NFKC').toLocaleLowerCase('it').replace(/-(?=\d)/gu, '−').replace(/[\s\p{P}]+/gu, ' ').trim();
+const plain = (value: string) => value.replace(/[\p{So}\p{Sk}\p{Variation_Selector}]/gu, '')
+  .normalize('NFKC').toLocaleLowerCase('it').replace(/\p{Dash}(?=\d)/gu, '−').replace(/[\s\p{P}]+/gu, ' ').trim();
 const ended = /[.!…]$/u;
 const sentence = (value: string) => ended.test(value) ? value : `${value}.`;
 const citation = (value: string) => `«${value}»${ended.test(value) ? '' : '.'}`;
@@ -92,9 +93,9 @@ function decimal(tenThousandths: bigint) {
   return `${tenThousandths < 0n ? '-' : ''}${size / 10_000n}${fraction ? `,${fraction}` : ''}`;
 }
 
-const numberToken = /(?:(?<![\p{L}\p{N}_.,+−-])(?:[-−+]\p{Zs}*)?|(?<=\d[-−]))\d+(?:(?:[.,:/’']|\p{Zs}+)\d+)*(?:[eE][−+-]?\d+)?/gu;
+const numberToken = /(?:(?<![\p{L}\p{N}_.,+\p{Dash}])(?:[\p{Dash}+]\p{Zs}*)?|(?<=\d\p{Dash}))\d+(?:(?:[.,:/’']|\p{Zs}+)\d+)*(?:[eE][\p{Dash}+]?\d+)?/gu;
 function tokenCents(token: string) {
-  const parsed = /^([-−+]?)\p{Zs}*(\d+|[1-9]\d{0,2}(?:\p{Zs}\d{3})+)(?:[.,](\d+))?$/u.exec(token);
+  const parsed = /^([-−+]?|–(?=\d))\p{Zs}*(\d+|[1-9]\d{0,2}(?:\p{Zs}\d{3})+)(?:[.,](\d+))?$/u.exec(token);
   if (!parsed) return undefined;
   const whole = parsed[2]!;
   const fraction = parsed[3] ?? '';

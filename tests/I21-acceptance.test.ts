@@ -337,7 +337,7 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       { timeout: 60_000 }).toMatchObject({ author: 'tutor', teachBack: { entryId: refs.entryId, role: 'spiega' } });
     const pupil = (presentation: Record<string, unknown>): TutorStep => ({ kind: 'call', name: 'explain',
       args: { conceptId: 'joins', intent: 'allievo', presentation } });
-    tutorSteps.push(pupil({ kind: 'regola', result: 74521 }), pupil({ kind: 'regola' }));
+    tutorSteps.push(pupil({ kind: 'regola', result: 74521, unexpected: { from: 84521, path: 'dato-privato' } }), pupil({ kind: 'regola' }));
     const { refs: pupilRefs } = await ada.client.sendTutorMessage(study.projectId, {
       commandId: newCommandId(), sessionId: study.sessionId, expectedActivationVersion: focus.activationVersion, text: 'È lo standard.',
       teachBack: { afterTurnId: refs.turnId!, conceptId: 'joins', strategy: 'allievo' },
@@ -388,7 +388,7 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       expect(attempts.map((step) => JSON.parse(step.text!).presentation.result)).toEqual([
         { redacted: 'text', length: 5 }, undefined,
       ]);
-      expect(JSON.stringify(pupilTurn)).not.toContain('74521');
+      expect(JSON.stringify(pupilTurn)).not.toMatch(/74521|84521|dato-privato/);
     }
 
     // The answer: graded, and never copied into the technical logs.

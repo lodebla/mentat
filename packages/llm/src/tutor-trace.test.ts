@@ -98,10 +98,20 @@ describe('I21: the turn trace is structural', () => {
       relation: 'massimo', unit: 'unità private', comparison: { value: 80003, reference: 'dato privato' } };
     const malformed = { example: { path: 'privato' }, comparison: { from: 81129 }, consequence: { kind: 'privato' },
       result: 74521, unexpected: [84521, { reading: 94521 }] };
-    for (const presentation of [calculation, malformed]) {
+    const nested = { kind: 'regola', result: { from: 74521 }, from: 84521, unexpected: [{ path: 'privato', to: 94521 }] };
+    for (const presentation of [calculation, malformed, nested, { artifacts: [{ type: 'privato' }] }, [nested]]) {
       const saved = JSON.stringify(structuralArguments({ conceptId: 'attese', intent: 'allievo', presentation }));
       expect(saved).toContain('attese');
       expect(saved).not.toMatch(/privat|51347|71729|80003|81129|74521|84521|94521/);
+    }
+  });
+
+  it('keeps file references in an ordinary presentation but not in an invented Teach Back field', () => {
+    const codeRefs = [{ path: 'src/programma.ts', from: 74123, to: 74124 }];
+    const study = structuralArguments({ intent: 'spiegare', presentation: { message: 'Testo privato', codeRefs } });
+    expect(study).toMatchObject({ presentation: { codeRefs } });
+    for (const presentation of [{ kind: 'dato', codeRefs }, { result: { from: 74123 } }, { message: 'Prova', field: codeRefs }]) {
+      expect(JSON.stringify(structuralArguments({ presentation }))).not.toMatch(/programma|74123|74124/);
     }
   });
 
