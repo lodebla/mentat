@@ -197,9 +197,13 @@ async function applyChange(scope: CommandScope, input: Write, imported?: Source)
       break;
     }
   }
-  if (change.action === 'remove' || change.action === 'unmark') await withdrawAccountDataExports(client, input.accountId, now);
   const refs: Record<string, string> = markId ? { sourceId, markId } : { sourceId };
   const event = await appendProjectEvent(client, { projectId, type: 'notebook_changed', now, causedBy: commandId, refs, data: { sourceId } });
+  if (change.action === 'remove' || change.action === 'unmark') {
+    await client.query(`INSERT INTO deletion_events (object_type, object_id, occurred_at) VALUES ('notebook_item', $1, $2)`,
+      [markId ?? sourceId, now]);
+    await withdrawAccountDataExports(client, input.accountId, now);
+  }
   const receipt = completedReceipt(input, refs, event.seq);
   await storeCommand(scope, receipt, event.seq, null);
   return { kind: 'completed', receipt, queueWorkId: null };

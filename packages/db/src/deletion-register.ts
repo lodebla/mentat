@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { DeletionLogEntry } from '@mentat/contract';
 import { accountDigest, completeAccountDeletion, expireDeletionLog, redoAccountDeletion } from './account-deletion';
 import { eraseExpiredAttachments, eraseRegisteredAttachment } from './attachment-erasure';
-import { expireDataExports, expireDataExportsWithoutArchive } from './data-exports';
+import { expireDataExports, expireDataExportsWithoutArchive, withdrawAccountDataExports } from './data-exports';
 import { eraseTargetedObject } from './targeted-erasure';
 import { applyTechnicalRetention } from './technical-retention';
 
@@ -336,6 +336,18 @@ export async function applyDeletionRegister(pool: Pool, sources: readonly Deleti
     const credentialsRemoved = credentialIds.length === 0 ? 0
       : (await pool.query("DELETE FROM secret_credentials WHERE owner_kind = 'account' AND id = ANY($1::uuid[])", [credentialIds])).rowCount ?? 0;
     const sessionsRevoked = (await pool.query('UPDATE sessions SET revoked_at = $1 WHERE revoked_at IS NULL', [now])).rowCount ?? 0;
+    const notebookIds = register.entries.filter(({ kind }) => kind === 'notebook_item').map(({ objectId }) => objectId);
+    if (notebookIds.length) await transaction(pool, async (client) => {
+      // Sources and annotations both use fresh server-generated UUIDs. Erasing a source cascades to its own annotations.
+      const sources = await client.query<{ account_id: string }>(
+        `DELETE FROM notebook_sources s USING projects p WHERE s.project_id = p.id AND s.id = ANY($1::uuid[]) RETURNING p.account_id`, [notebookIds]);
+      const marks = await client.query<{ account_id: string }>(
+        `DELETE FROM notebook_marks m USING notebook_sources s, projects p
+         WHERE m.source_id = s.id AND s.project_id = p.id AND m.id = ANY($1::uuid[]) RETURNING p.account_id`, [notebookIds]);
+      const accounts = new Set(sources.rows.map((r) => r.account_id));
+      for (const mark of marks.rows) accounts.add(mark.account_id);
+      for (const id of accounts) await withdrawAccountDataExports(client, id, now);
+    });
     let projectsErased = 0;
     let sessionsErased = 0;
     let attachmentsErased = 0;

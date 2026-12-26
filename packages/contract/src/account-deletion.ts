@@ -92,7 +92,7 @@ export const DeletionLogEntrySchema = Type.Object({
   kind: Type.Union([
     Type.Literal('project'), Type.Literal('session'), Type.Literal('attachment'), Type.Literal('telemetry_request'),
     Type.Literal('account_deletion_requested'), Type.Literal('account_deletion_cancelled'), Type.Literal('account_deletion_completed'),
-    Type.Literal('personal_credential'),
+    Type.Literal('personal_credential'), Type.Literal('notebook_item'),
   ]),
   objectId: Uuid,
   at: IsoDateTime,
