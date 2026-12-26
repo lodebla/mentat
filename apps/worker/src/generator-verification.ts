@@ -4,7 +4,7 @@ import type { Tool } from '@earendil-works/pi-ai';
 import { ExerciseItemSchema, validateExerciseItem, type ExerciseItem } from '@mentat/engine';
 import type { MentatPlugin } from '@mentat/contract';
 import { anthropicPluginLimit } from '../../../packages/llm/src/provider-policy';
-import { pluginRegistry, solverInput, toolCallsOf, type GeneratorSuiteRole, type SolverFeedback } from '@mentat/llm';
+import { pluginRegistry, REPOSITORY_TUTOR_TOOLS, solverInput, toolCallsOf, type GeneratorSuiteRole, type SolverFeedback } from '@mentat/llm';
 import { compileExtensionDraft, exerciseExtensions } from './exercise-plugins';
 import { ArtifactControlUnavailableError, validateStaticArtifactInChild } from './artifact-process';
 import { argumentsOf, summarySchema, summarySystemPrompt, summaryTool } from './context-summaries';
@@ -71,7 +71,9 @@ export async function checkExercisePlugins(plugins: readonly MentatPlugin[], ant
   for (const level of [1, 2, 3]) {
     const extensions = exerciseExtensions(plugins, level);
     if (anthropic && extensions.length) {
-      const limit = anthropicPluginLimit([draftTool], extensions.map(({ tool }) => tool));
+      const tools = extensions.map(({ tool }) => tool);
+      const limit = anthropicPluginLimit([draftTool], tools)
+        ?? anthropicPluginLimit([draftTool, ...REPOSITORY_TUTOR_TOOLS], tools);
       if (limit) return limit;
     }
     for (const extension of extensions) {
