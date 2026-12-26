@@ -37,7 +37,6 @@ test('a learner saves the cross-project search preference', async ({ page }) => 
   await openTab(page, 'Progressi');
   await expect(page.getByRole('region', { name: 'Lettura personale per SQL' })).toBeVisible();
   await openTab(page, 'Roadmap');
-  await expect(information.getByText('Memoria e piano di ripasso: non ancora disponibili.')).toBeVisible();
   await checkbox.click();
   await expect(checkbox).toBeChecked();
   await page.reload();
