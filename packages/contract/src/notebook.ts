@@ -44,7 +44,7 @@ export type NotebookMark = Static<typeof mark>;
 const link = Type.Object({
   ...passage, linkId: id, entryId: id, sessionId: id, seq: Type.Integer({ minimum: 1 }), clipped: Type.Boolean(),
   author: Type.Union([Type.Literal('learner'), Type.Literal('tutor')]),
-  message: Type.String(), quote: Type.String(), markId: Type.Optional(id),
+  message: Type.String(), quote: Type.String(), markId: Type.Optional(id), explanation: Type.Optional(Type.Literal(true)),
 }, strict);
 export type NotebookLink = Static<typeof link>;
 export const NotebookSchema = Type.Object({

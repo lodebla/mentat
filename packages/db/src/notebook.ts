@@ -26,6 +26,7 @@ export async function readNotebook(pool: Pool, owner: Owner): Promise<Notebook |
     COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('sourceId', s.id, 'version', l.version, 'start', l.from_offset,
         'linkId', l.id, 'clipped', l.entry_id IS NOT NULL AND e.author = 'tutor',
         'end', l.to_offset, 'quote', l.quote, 'entryId', e.id, 'sessionId', e.session_id, 'seq', e.seq, 'author', e.author,
+        'explanation', CASE WHEN e.author = 'learner' AND e.teach_back IS NOT NULL THEN true END,
         'message', left(e.text, 220), 'markId', l.mark_id)) ORDER BY e.seq DESC, l.from_offset, l.id)
       FROM notebook_sources s JOIN notebook_links l ON l.source_id = s.id
       JOIN tutor_entries e ON e.id = l.entry_id OR (e.turn_id = l.turn_id AND e.author = 'tutor' AND NOT e.interrupted)

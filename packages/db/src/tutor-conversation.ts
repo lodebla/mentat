@@ -443,7 +443,8 @@ export async function closePreparationSession(client: PoolClient, projectId: str
  * message is queued behind a running turn, or refused together before anything is saved. `preparation`: a message written while the
  * project is in preparation (TUTORPREP), with no session in the request; the first one opens the project's preparation session.
  * `passage`: the message asks to explain that passage of the notebook, quoted in its text exactly as `notebookQuestion` writes it; the
- * passage is part of the command and, once the message is accepted, linked to it.
+ * passage is part of the command and, once the message is accepted, linked to it. `teachBack.reference`: the passage an explanation
+ * recalls; its quote comes from the current copy of the source, never from `text`, and is linked to the explanation in the same transaction.
  */
 export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId?: string; preparation?: boolean; expectedActivationVersion: number; activity?: StudyActivity; teachBack?: TeachBackRequest; text?: string; passage?: NotebookPassage; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; attachments?: readonly AttachmentFile[]; attachmentLimits?: AttachmentLimits; retry?: boolean; failedTurnId?: string; now: Date }): Promise<CommandOutcome> {
   const { accountId, projectId, commandId, preparation = false, expectedActivationVersion, activity, teachBack, explainAgain, rephrase, replyToEntryId, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, failedTurnId, now } = input;
@@ -529,10 +530,16 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (!teachBack && text === HINT_REQUEST_MESSAGE && (kind !== 'study' || await exerciseInFlight(scope.client, projectId, sessionId))) {
       return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'I suggerimenti sono disponibili soltanto sulle domande della chat.' };
     }
-    if (passage) {
-      const quote = await notebookQuote(scope.client, projectId, passage);
-      if (quote === null) return { kind: 'conflict', conflictType: 'notebook_passage_unavailable', factId: passage.sourceId, message: 'Il passaggio non è più disponibile.' };
-      if (text !== notebookQuestion(quote)) return { kind: 'invalid_request', message: 'Il testo deve corrispondere al passaggio selezionato.' };
+    const reference = teachBack?.strategy !== 'critico' ? teachBack?.reference : undefined;
+    const selected = passage ?? reference;
+    let citation: { passage: NotebookPassage; quote: string } | undefined;
+    if (selected) {
+      const quote = await notebookQuote(scope.client, projectId, selected);
+      if (quote === null || (reference && !/[^\s\uFFFC]/u.test(quote))) {
+        return { kind: 'conflict', conflictType: 'notebook_passage_unavailable', factId: selected.sourceId, message: 'Il passaggio non è più disponibile.' };
+      }
+      if (passage && text !== notebookQuestion(quote)) return { kind: 'invalid_request', message: 'Il testo deve corrispondere al passaggio selezionato.' };
+      if (reference) citation = { passage: reference, quote };
     }
     let accepted: readonly AcceptedAttachment[] = [];
     if (attachments.length) {
@@ -646,6 +653,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
         ...(teachBack ? { teachBack: { entryId: teachBackEntryId!, defense,
           choice: teachBack.strategy === 'critico' ? { strategy: teachBack.strategy } : { strategy: teachBack.strategy, topic: teachBack.topic } } } : {}),
         ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
+      if (citation) await linkNotebookPassage(scope.client, entryId, citation.passage, citation.quote);
       await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
     }
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };

@@ -1598,6 +1598,8 @@ const TeachBackRequestSchema = Type.Union([
   Type.Object({
     ...teachBackAnchor, topic: Type.Optional(TutorTopicSchema),
     strategy: Type.Optional(Type.Union([Type.Literal('spiega'), Type.Literal('allievo')])),
+    /** The notebook passage the explanation recalls: the server quotes it from its own copy and links it to the learner's message. */
+    reference: Type.Optional(NotebookPassageSchema),
   }, { additionalProperties: false }),
   Type.Object({
     ...teachBackAnchor, strategy: Type.Literal('critico'), critic: Type.Union([Type.Literal('choice'), Type.Literal('answer')]),
