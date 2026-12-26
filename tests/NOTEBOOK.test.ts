@@ -98,7 +98,7 @@ describe('Notebook personale', () => {
     await expect(change(other, { action: 'unmark', markId })).rejects.toMatchObject({ status: 404 });
     await expect(change(other, { action: 'mark', passage, kind: 'highlight' })).rejects.toMatchObject({ status: 404 });
     await expect(change(id, { action: 'mark', passage: { ...passage, end: doc.text.length + 1 }, kind: 'highlight' })).rejects.toMatchObject({ status: 400 });
-    await change(id, { action: 'editNote', markId, note: 'Frequenza' });
+    await change(id, { action: 'editNote', markId, expectedNote: 'Collegamento', note: 'Frequenza' });
     expect((await client.getNotebook(id)).marks.find((mark) => mark.markId === markId)?.note).toBe('Frequenza');
     await change(id, { action: 'unmark', markId });
     expect((await client.getNotebook(id)).marks.map((mark) => mark.kind).sort()).toEqual(['highlight', 'underline']);
@@ -123,5 +123,16 @@ describe('Notebook personale', () => {
     await environment.runCli(['erase', '--project', id]);
     await expect(client.getNotebook(id)).rejects.toMatchObject({ status: 404 });
     await expect(client.getNotebookDocument(id, doc.sourceId)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('non sovrascrive una nota modificata in un’altra scheda', async () => {
+    const id = await project('Note da due schede');
+    const { refs } = await change(id, { action: 'append', markdown: 'Il moto' });
+    const { sourceId, version } = await client.getNotebookDocument(id, refs.sourceId!);
+    await change(id, { action: 'mark', kind: 'note', note: 'Iniziale', passage: { sourceId, version, start: 3, end: 7 } });
+    const { markId, note: expectedNote } = (await client.getNotebook(id)).marks[0]!;
+    await change(id, { action: 'editNote', markId, expectedNote, note: 'Prima scheda' });
+    await expect(change(id, { action: 'editNote', markId, expectedNote, note: 'Seconda scheda' })).rejects.toMatchObject({ status: 409 });
+    expect((await client.getNotebook(id)).marks[0]?.note).toBe('Prima scheda');
   });
 });
