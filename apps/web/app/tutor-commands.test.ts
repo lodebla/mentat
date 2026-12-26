@@ -29,6 +29,7 @@ describe('parseDraft', () => {
     expect(tokens('/te')).toEqual(['teachback']);
     expect(tokens('/d')).toEqual(['diagram', 'detail']);
     expect(tokens('/sh')).toEqual(['shorter']);
+    expect(tokens('/e')).toEqual(['example']);
   });
 
   it('prepares the explicit decision as a draft without turning an ordinary quote into a command', () => {
