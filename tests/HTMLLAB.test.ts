@@ -70,6 +70,7 @@ describe('Simulazioni in una pagina separata', () => {
     ['funzione asincrona', '<p>Prova</p><script>(async () => {throw Error()})()</script>', /lab_failure/],
     ['compilazione dinamica', '<p>Prova</p><script>(()=>{}).constructor("return 1")()</script>', /lab_failure/],
     ['scelta multipla non ripristinabile', '<select multiple><option>A</option><option>B</option></select>', /lab_failure/],
+    ['opzione non ripristinabile', `<select id="scala"><option value="${'x'.repeat(161)}">Lunga</option></select>`, /lab_failure/],
     ['errore dopo l’avvio', '<p>Prova</p><script>requestAnimationFrame(() => { throw Error("animazione") })</script>', /lab_failure/],
     ['blocco del programma', '<p>Prova</p><script>while (true) {}</script>', /lab_failure: .*Tempo/],
     ['limite di memoria anche sui buffer', '<p>Prova</p><script>const blocks=[];for(let i=0;i<60;i++) blocks.push(new ArrayBuffer(1024*1024))</script>', /lab_failure/],
