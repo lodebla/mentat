@@ -473,7 +473,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       rephrases.finish(request.commandId, receipt.seq);
       if (textKey.current === draftKey) setWaitingAfter(receipt.seq);
     } catch (error) {
-      rephrases.finish(request.commandId, error instanceof MentatApiError && error.status < 500 ? 'refused' : 'uncertain');
+      // Authentication and access checks can reject the retry before looking up the original receipt.
+      const refused = error instanceof MentatApiError && error.status < 500
+        && !(previous?.result === 'uncertain' && (error.status === 401 || error.status === 403));
+      rephrases.finish(request.commandId, refused ? 'refused' : 'uncertain');
     }
   }
   function sendCommand() {
