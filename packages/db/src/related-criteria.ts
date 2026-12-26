@@ -23,7 +23,7 @@ async function linkChanged(client: PoolClient, projectId: string, now: Date) {
   return appendProjectEvent(client, { projectId, type: 'study_coach_changed', now, refs: { projectId }, data: { version: versions.rows[0]!.version } });
 }
 
-/** An administrator reviewing their own content sees the rubric before confirmation, never a learner's response.
+/** The owner also answers these exercises. Show only the prompt and the criterion identifiers and levels.
  * Nothing is inferred from prerequisites: they restrict which relationships a person may certify. */
 export async function reviewTargetLinks(pool: Pool, input: { accountId: string; projectId: string; check?: Check; confirmed?: boolean; revoke?: { workId: string; targetId: string }; now: Date }) {
   const client = await pool.connect();
@@ -63,8 +63,8 @@ export async function reviewTargetLinks(pool: Pool, input: { accountId: string; 
       if (!target || item.level !== 3 || item.status !== 'validated') return [];
       const scope = scopeOf(roadmap, target.conceptId);
       const criteria = item.type === 'open_short' ? item.evaluation.criteria : item.type === 'completion' ? item.spaces : [];
-      return [{ workId, itemId: item.itemId, prompt: item.prompt, criteria, targetId: target.id,
-        referenceAnswer: item.type === 'open_short' ? item.referenceAnswer : undefined,
+      return [{ workId, itemId: item.itemId, prompt: item.prompt, targetId: target.id,
+        criteria: criteria.map(({ id, measurement }) => ({ id, measurement })),
         candidates: roadmap.targets.filter((t) => t.id !== target.id && scope.has(t.conceptId)) }];
     });
     if (check) {
