@@ -58,7 +58,8 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
         rephraseDays: 30, rephraseCounts: {}, artifactOutcomes: [], review: null, reviewPrerequisites: undefined,
         conversation: tutorConversationContext({ conversation, entries: tutorContextEntries(conversation, null), attachments: new Map(), inactive: new Map(), compaction: null, chat: null, continuity: null, nodeId: concept.id }),
       });
-      expect(JSON.stringify(scenario.context), scenario.id).toBe(JSON.stringify(expected));
+      const offered = scenario.webSearch ? { ...expected, paroleWeb: 'left join sql video' } : expected;
+      expect(JSON.stringify(scenario.context), scenario.id).toBe(JSON.stringify(offered));
     }
   });
 

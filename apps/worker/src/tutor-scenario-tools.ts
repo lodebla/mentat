@@ -24,6 +24,7 @@ export function tutorPluginLimit(): string | null {
  */
 export function tutorScenarioTools(scenario: TutorScenario, record: (name: string, args: unknown) => void) {
   const repository = scenario.repository;
+  const webSearch = scenario.webSearch;
   const recorded = (name: string, read: (args: Record<string, unknown>) => unknown) => async (args: unknown) => {
     record(name, args);
     return read(args && typeof args === 'object' ? args as Record<string, unknown> : {});
@@ -38,7 +39,9 @@ export function tutorScenarioTools(scenario: TutorScenario, record: (name: strin
     read_pretest: recorded('read_pretest', () => scenario.pretestVerified
       ? tutorPretestRead({ questions: [TUTOR_SCENARIO_PRETEST_QUESTION], roadmap: TUTOR_SCENARIO_ROADMAP, inactive: new Map() }) : { questions: [] }),
     ...scenario.notebook ? { search_notebook: recorded('search_notebook', () => scenario.notebook) } : {},
-    ...scenario.webSearch ? { web_search: recorded('web_search', () => [{ title: 'Righe senza ordini: la LEFT JOIN', source: 'aula.example.org',
+    ...webSearch ? { web_search: recorded('web_search', ({ query, knowledgeTarget }) =>
+      typeof query !== 'string' || !webSearch(query) || knowledgeTarget !== 'joins-left' ? { error: 'refused' }
+      : [{ title: 'Righe senza ordini: la LEFT JOIN', source: 'aula.example.org',
       resourceId: '818508ca-3f70-4450-88f2-4c0709903253', language: 'it', estimatedDuration: 120, contentType: 'video',
       reasonForSelection: 'Un esempio introduttivo sul caso di un cliente senza ordini.' }]) } : {},
     ...repository ? {
