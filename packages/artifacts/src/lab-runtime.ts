@@ -169,6 +169,7 @@ export async function mountLab(
   let nextToken = 1;
   const canvases = new Map<number, CanvasRenderingContext2D>();
   const listeners = new Map<number, { target: EventTarget; type: string; handler: (event: Event) => void }>();
+  const eventDeadlines = new WeakMap<Event, number>();
   const timers = new Map<number, ReturnType<typeof setTimeout>>();
   let frame: number | null = null;
   let busy = false;
@@ -390,7 +391,7 @@ export async function mountLab(
           const key = typeof (event as KeyboardEvent).key === 'string' ? (event as KeyboardEvent).key.slice(0, 32) : '';
           const x = typeof mouse.offsetX === 'number' && Number.isFinite(mouse.offsetX) ? mouse.offsetX : 0;
           const y = typeof mouse.offsetY === 'number' && Number.isFinite(mouse.offsetY) ? mouse.offsetY : 0;
-          guarded(() => enter(['event', id, type, tokenOf(event.target as Element | null), key, x, y], EVENT_MS, true));
+          guarded(() => enter(['event', id, type, tokenOf(event.target as Element | null), key, x, y], EVENT_MS, event));
         };
         target.addEventListener(type, handler);
         listeners.set(id, { target, type, handler });
@@ -454,19 +455,25 @@ export async function mountLab(
     return `Errore nello script: ${message.slice(0, 160)}`;
   };
 
-  /** One bounded entry. All animation and timer callbacks share a replenishing budget, not one allowance per timer. */
-  const run = (execute: () => VmCallResult<QuickJSHandle>, ms: number, userEvent: boolean): void => {
+  /** One deadline per DOM event, one replenishing budget for continuous callbacks. */
+  const run = (execute: () => VmCallResult<QuickJSHandle>, ms: number, userEvent: Event | false): void => {
     if (busy || stopped) return;
-    busy = true; ops = 0; budget = null; interaction = userEvent; pending.clear();
+    busy = true; ops = 0; budget = null; interaction = !!userEvent; pending.clear();
     const begin = performance.now();
-    const recurring = mounted && !userEvent;
+    const recurring = mounted && (!userEvent || userEvent.type === 'pointermove' || userEvent.type === 'mousemove');
     if (recurring) {
       credits = Math.min(CALLBACK_BURST_MS, credits + (begin - lastCallback) * CALLBACK_SHARE);
       lastCallback = begin;
     }
     deadline = mounted ? begin + (recurring ? Math.min(ms, credits) : ms) : startBy;
+    if (userEvent) {
+      const shared = eventDeadlines.get(userEvent);
+      if (shared === undefined) eventDeadlines.set(userEvent, deadline);
+      else deadline = Math.min(deadline, shared);
+    }
     let failure: string | null = null;
     try {
+      if (deadline <= begin) refuse('Tempo di esecuzione esaurito');
       const result = execute();
       if (result.error) failure = describe(result.error);
       else {
@@ -483,7 +490,7 @@ export async function mountLab(
     for (const [key, value] of pending) notify(key, value);
     pending.clear();
   };
-  const enter = (args: readonly Value[], ms: number, userEvent: boolean): void => {
+  const enter = (args: readonly Value[], ms: number, userEvent: Event | false): void => {
     if (!dispatch || stopped) return;
     const fn = dispatch;
     const handles = args.map(write);
