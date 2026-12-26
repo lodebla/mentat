@@ -94,16 +94,16 @@ function useConfirmation<T extends HTMLElement>() {
 }
 
 /** Two-step withdrawal: the first press explains what a withdrawal cannot undo. */
-function Withdraw({ label, busy, onConfirm }: { label: string; busy: boolean; onConfirm: () => void }) {
+function Withdraw({ releaseId, label, busy, onConfirm }: { releaseId: string; label: string; busy: boolean; onConfirm: () => void }) {
   const { open: asking, toggle, trigger, target } = useConfirmation<HTMLButtonElement>();
   const noteId = useId();
-  if (!asking) return <button ref={trigger} type="button" className="danger" disabled={busy} onClick={() => toggle(true)}>{label}</button>;
+  if (!asking) return <button data-testid={`marketplace-withdraw-${releaseId}`} ref={trigger} type="button" className="danger" disabled={busy} onClick={() => toggle(true)}>{label}</button>;
   return (
     <div className={styles.confirm} role="group" aria-label="Conferma il ritiro" aria-describedby={noteId}>
       <p id={noteId}>{WITHDRAW_NOTE}</p>
       <div className={styles.actions}>
-        <button ref={target} type="button" className="danger" disabled={busy} aria-busy={busy} aria-describedby={noteId} onClick={onConfirm}>Conferma il ritiro</button>
-        <button type="button" className="ghost" disabled={busy} onClick={() => toggle(false)}>Annulla</button>
+        <button data-testid={`marketplace-withdraw-confirm-${releaseId}`} ref={target} type="button" className="danger" disabled={busy} aria-busy={busy} aria-describedby={noteId} onClick={onConfirm}>Conferma il ritiro</button>
+        <button data-testid={`marketplace-withdraw-cancel-${releaseId}`} type="button" className="ghost" disabled={busy} onClick={() => toggle(false)}>Annulla</button>
       </div>
     </div>
   );
@@ -227,7 +227,7 @@ export function MarketplaceBoard({ accountId, client, openProject, canPublish, s
   if (view.kind === 'release') {
     return (
       <div className={styles.board}>
-        <button type="button" className={`ghost ${styles.back}`} disabled={busy !== null} onClick={back}>Torna ai percorsi</button>
+        <button data-testid="marketplace-back-from-release" type="button" className={`ghost ${styles.back}`} disabled={busy !== null} onClick={back}>Torna ai percorsi</button>
         {notice && <Callout tone={notice.tone} role={notice.tone === 'danger' ? 'alert' : 'status'}>{notice.text}</Callout>}
         <ReleaseDetail
           key={view.releaseId}
@@ -250,7 +250,7 @@ export function MarketplaceBoard({ accountId, client, openProject, canPublish, s
   if (view.kind === 'materials') {
     return (
       <div className={styles.board}>
-        <button type="button" className={`ghost ${styles.back}`} onClick={back}>Torna ai percorsi</button>
+        <button data-testid="marketplace-back-from-materials" type="button" className={`ghost ${styles.back}`} onClick={back}>Torna ai percorsi</button>
         <CopyMaterials key={view.projectId} client={client} projectId={view.projectId} topic={view.topic} openProject={openProject} />
       </div>
     );
@@ -262,18 +262,18 @@ export function MarketplaceBoard({ accountId, client, openProject, canPublish, s
 
   return (
     <div className={styles.board}>
-      <a className={styles.back} href="/">Torna ai progetti</a>
+      <a data-testid="marketplace-projects" className={styles.back} href="/">Torna ai progetti</a>
       <header className={styles.top}>
         <div>
           <h1 ref={headingRef} tabIndex={-1}>Percorsi condivisi</h1>
           <p className={styles.lede}>Percorsi pubblicati da chi usa questa istanza. Adottarne uno crea un tuo progetto indipendente.</p>
         </div>
-        {canPublish && <button type="button" className="primary" disabled={!board} onClick={() => go({ kind: 'editor' })}>Pubblica un percorso</button>}
+        {canPublish && <button data-testid="marketplace-publish" type="button" className="primary" disabled={!board} onClick={() => go({ kind: 'editor' })}>Pubblica un percorso</button>}
       </header>
 
       {notice && <Callout tone={notice.tone} role={notice.tone === 'danger' ? 'alert' : 'status'}>{notice.text}</Callout>}
       {loadError && (
-        <Callout tone="danger" role="alert" action={<button type="button" onClick={() => void reload()}>Riprova</button>}>
+        <Callout tone="danger" role="alert" action={<button data-testid="marketplace-retry" type="button" onClick={() => void reload()}>Riprova</button>}>
           {board ? `Aggiornamento non riuscito: ${loadError}` : loadError}
         </Callout>
       )}
@@ -295,7 +295,7 @@ export function MarketplaceBoard({ accountId, client, openProject, canPublish, s
                     <p className={styles.byline}>di {card.byline} · inviato il {day(card.createdAt)}</p>
                     <Facts card={card} />
                     <div className={styles.actions}>
-                      <button type="button" className="primary" aria-describedby={`m-${card.releaseId}`} onClick={() => go({ kind: 'release', releaseId: card.releaseId })}>Esamina la proposta</button>
+                      <button data-testid={`marketplace-review-${card.releaseId}`} type="button" className="primary" aria-describedby={`m-${card.releaseId}`} onClick={() => go({ kind: 'release', releaseId: card.releaseId })}>Esamina la proposta</button>
                     </div>
                   </li>
                 ))}
@@ -324,11 +324,11 @@ export function MarketplaceBoard({ accountId, client, openProject, canPublish, s
                   )}
                   {copy.pathId === null && <p className={styles.note}>Il percorso d’origine non esiste più: non ci saranno nuove edizioni. Il progetto e i suoi materiali restano tuoi.</p>}
                   <div className={styles.actions}>
-                    <button type="button" className="primary" aria-describedby={titleId} onClick={() => openProject(copy.projectId)}>Apri il progetto</button>
-                    <button type="button" aria-describedby={titleId} onClick={() => go({ kind: 'materials', projectId: copy.projectId, topic: copy.topic })}>Materiali</button>
-                    {update && <button type="button" aria-describedby={titleId} onClick={() => go({ kind: 'release', releaseId: update.releaseId, fromProject: copy.projectId })}>Vedi l’edizione {update.edition}</button>}
+                    <button data-testid={`marketplace-open-${copy.projectId}`} type="button" className="primary" aria-describedby={titleId} onClick={() => openProject(copy.projectId)}>Apri il progetto</button>
+                    <button data-testid={`marketplace-materials-${copy.projectId}`} type="button" aria-describedby={titleId} onClick={() => go({ kind: 'materials', projectId: copy.projectId, topic: copy.topic })}>Materiali</button>
+                    {update && <button data-testid={`marketplace-update-${copy.projectId}`} type="button" aria-describedby={titleId} onClick={() => go({ kind: 'release', releaseId: update.releaseId, fromProject: copy.projectId })}>Vedi l’edizione {update.edition}</button>}
                     {copy.pathId !== null && (
-                      <button type="button" className="ghost" aria-describedby={titleId} aria-pressed={copy.following} disabled={busy !== null} aria-busy={busy === `follow:${copy.projectId}`} onClick={() => void follow(copy, !copy.following)}>
+                      <button data-testid={`marketplace-follow-${copy.projectId}`} type="button" className="ghost" aria-describedby={titleId} aria-pressed={copy.following} disabled={busy !== null} aria-busy={busy === `follow:${copy.projectId}`} onClick={() => void follow(copy, !copy.following)}>
                         {copy.following ? 'Smetti di seguire' : 'Segui le nuove edizioni'}
                       </button>
                     )}
@@ -346,12 +346,12 @@ export function MarketplaceBoard({ accountId, client, openProject, canPublish, s
           <div role="search" className={styles.filters}>
             <div className={styles.filter}>
               <label htmlFor={searchId}>Cerca</label>
-              <input id={searchId} type="search" value={query} placeholder="Titolo, autore o argomento" onChange={(event) => setQuery(event.target.value)} />
+              <input data-testid="marketplace-search" id={searchId} type="search" value={query} placeholder="Titolo, autore o argomento" onChange={(event) => setQuery(event.target.value)} />
             </div>
             {languages.length > 1 && (
               <div className={styles.filter}>
                 <label htmlFor={languageId}>Lingua</label>
-                <select id={languageId} value={language} onChange={(event) => setLanguage(event.target.value)}>
+                <select data-testid="marketplace-language" id={languageId} value={language} onChange={(event) => setLanguage(event.target.value)}>
                   <option value="">Tutte</option>
                   {languages.map((code) => <option key={code} value={code}>{languageName(code)}</option>)}
                 </select>
@@ -366,7 +366,7 @@ export function MarketplaceBoard({ accountId, client, openProject, canPublish, s
               {visible.map((card) => (
                 <li key={card.releaseId} className={styles.item}>
                   <h3 className={styles.cardTitle}>
-                    <button type="button" className={styles.titleButton} onClick={() => go({ kind: 'release', releaseId: card.releaseId })}>{card.title}</button>
+                    <button data-testid={`marketplace-detail-${card.releaseId}`} type="button" className={styles.titleButton} onClick={() => go({ kind: 'release', releaseId: card.releaseId })}>{card.title}</button>
                   </h3>
                   <p className={styles.byline}>di {card.byline}</p>
                   <p className={styles.summary}>{card.summary}</p>
@@ -393,9 +393,9 @@ export function MarketplaceBoard({ accountId, client, openProject, canPublish, s
                   <p className={styles.meta}>Edizione {card.edition} · inviata il {day(card.createdAt)}{card.publishedAt ? ` · pubblicata il ${day(card.publishedAt)}` : ''}</p>
                   {card.reason && <p className={styles.reason}><strong>Motivazione:</strong> {card.reason}</p>}
                   <div className={styles.actions}>
-                    <button type="button" aria-describedby={titleId} onClick={() => go({ kind: 'release', releaseId: card.releaseId })}>Rivedi</button>
+                    <button data-testid={`marketplace-inspect-${card.releaseId}`} type="button" aria-describedby={titleId} onClick={() => go({ kind: 'release', releaseId: card.releaseId })}>Rivedi</button>
                     {(card.state === 'pending' || card.state === 'published') && (
-                      <Withdraw
+                      <Withdraw releaseId={card.releaseId}
                         label={card.state === 'pending' ? 'Ritira la proposta' : 'Ritira dal catalogo'}
                         busy={busy !== null}
                         onConfirm={() => void decide({ releaseId: card.releaseId, action: 'withdraw' }, `«${card.title}» è stato ritirato.`)}
@@ -460,7 +460,7 @@ function ReleaseDetail({ client, adoptions, releaseId, fromProject, canModerate,
   }, [load]);
 
   if (error && !release) {
-    return <Callout tone="danger" role="alert" action={<button type="button" onClick={() => void load({ stale: false })}>Riprova</button>}>{error}</Callout>;
+    return <Callout tone="danger" role="alert" action={<button data-testid="marketplace-retry-release" type="button" onClick={() => void load({ stale: false })}>Riprova</button>}>{error}</Callout>;
   }
   if (!release) return <p className={styles.loading}><Spinner />Caricamento del percorso…</p>;
 
@@ -519,16 +519,16 @@ function ReleaseDetail({ client, adoptions, releaseId, fromProject, canModerate,
           <h3 id={`${ids}-review`}>Revisione</h3>
           <p className={styles.note}>Se approvi, tutti gli utenti di questa istanza potranno adottare l’edizione che hai appena esaminato.</p>
           <div className={styles.actions}>
-            <button type="button" className="primary" disabled={pending} aria-busy={busy === `decide:${card.releaseId}`} onClick={() => void decide({ releaseId: card.releaseId, action: 'approve' }, `«${card.title}» è ora nel catalogo.`, onDecided)}>Approva e pubblica</button>
-            {!rejection.open && <button ref={rejection.trigger} type="button" className="danger" disabled={pending} onClick={() => rejection.toggle(true)}>Rifiuta…</button>}
+            <button data-testid="marketplace-approve" type="button" className="primary" disabled={pending} aria-busy={busy === `decide:${card.releaseId}`} onClick={() => void decide({ releaseId: card.releaseId, action: 'approve' }, `«${card.title}» è ora nel catalogo.`, onDecided)}>Approva e pubblica</button>
+            {!rejection.open && <button data-testid="marketplace-reject" ref={rejection.trigger} type="button" className="danger" disabled={pending} onClick={() => rejection.toggle(true)}>Rifiuta…</button>}
           </div>
           {rejection.open && (
             <form className={styles.form} onSubmit={reject}>
               <label htmlFor={`${ids}-reason`}>Motivazione per l’autore</label>
-              <textarea ref={rejection.target} id={`${ids}-reason`} value={reason} maxLength={600} rows={3} required onChange={(event) => setReason(event.target.value)} />
+              <textarea data-testid="marketplace-rejection-reason" ref={rejection.target} id={`${ids}-reason`} value={reason} maxLength={600} rows={3} required onChange={(event) => setReason(event.target.value)} />
               <div className={styles.actions}>
-                <button type="submit" className="danger" disabled={pending || !reason.trim()}>Rifiuta con motivazione</button>
-                <button type="button" className="ghost" disabled={pending} onClick={() => rejection.toggle(false)}>Annulla</button>
+                <button data-testid="marketplace-reject-confirm" type="submit" className="danger" disabled={pending || !reason.trim()}>Rifiuta con motivazione</button>
+                <button data-testid="marketplace-reject-cancel" type="button" className="ghost" disabled={pending} onClick={() => rejection.toggle(false)}>Annulla</button>
               </div>
             </form>
           )}
@@ -544,17 +544,17 @@ function ReleaseDetail({ client, adoptions, releaseId, fromProject, canModerate,
           </p>
           <form className={styles.form} onSubmit={adopt}>
             <label htmlFor={`${ids}-topic`}>Nome del tuo progetto</label>
-            <input id={`${ids}-topic`} value={topic} disabled={pending || !!uncertain} maxLength={100} required onChange={(event) => setTopic(event.target.value)} />
+            <input data-testid="marketplace-topic" id={`${ids}-topic`} value={topic} disabled={pending || !!uncertain} maxLength={100} required onChange={(event) => setTopic(event.target.value)} />
             <label className={styles.check}>
-              <input type="checkbox" checked={following} disabled={pending || !!uncertain} onChange={(event) => setFollowing(event.target.checked)} />
+              <input data-testid="marketplace-follow-adoption" type="checkbox" checked={following} disabled={pending || !!uncertain} onChange={(event) => setFollowing(event.target.checked)} />
               Mostrami le nuove edizioni in Percorsi condivisi
             </label>
             {uncertain && <p className={styles.note} role="status">Non è arrivata la conferma. Riprendi la richiesta per aprire il progetto se è già stato creato, senza duplicarlo.</p>}
             <div className={styles.actions}>
-              <button type="submit" disabled={pending || !trimmed} aria-busy={busy === `adopt:${card.releaseId}`}>
+              <button data-testid="marketplace-adopt" type="submit" disabled={pending || !trimmed} aria-busy={busy === `adopt:${card.releaseId}`}>
                 {uncertain ? 'Riprendi l’adozione' : 'Crea il mio progetto'}
               </button>
-              {uncertain && <button type="button" className="ghost" disabled={pending} onClick={() => {
+              {uncertain && <button data-testid="marketplace-new-adoption" type="button" className="ghost" disabled={pending} onClick={() => {
                 adoptions.forget(releaseId);
                 setUncertain(null);
               }}>Prepara un’altra copia</button>}
@@ -565,7 +565,7 @@ function ReleaseDetail({ client, adoptions, releaseId, fromProject, canModerate,
 
       {(card.state === 'pending' || card.state === 'published') && (card.mine || canModerate) && (
         <div className={styles.actions}>
-          <Withdraw
+          <Withdraw releaseId={card.releaseId}
             label={card.state === 'pending' ? 'Ritira la proposta' : 'Ritira dal catalogo'}
             busy={pending}
             onConfirm={() => void decide({ releaseId: card.releaseId, action: 'withdraw' }, `«${card.title}» è stato ritirato.`, onDecided)}
@@ -596,11 +596,11 @@ function CopyMaterials({ client, projectId, topic, openProject }: { client: Ment
       <header className={styles.detailHead}>
         <div className={styles.itemHead}>
           <h2>{topic}</h2>
-          <button type="button" className="primary" onClick={() => openProject(projectId)}>Apri il progetto</button>
+          <button data-testid="marketplace-open-materials-project" type="button" className="primary" onClick={() => openProject(projectId)}>Apri il progetto</button>
         </div>
         {materials && <p className={styles.byline}>Da «{materials.title}» di {materials.byline} · edizione {materials.edition}</p>}
       </header>
-      {error && <Callout tone="danger" role="alert" action={<button type="button" onClick={() => setAttempt((n) => n + 1)}>Riprova</button>}>{error}</Callout>}
+      {error && <Callout tone="danger" role="alert" action={<button data-testid="marketplace-retry-materials" type="button" onClick={() => setAttempt((n) => n + 1)}>Riprova</button>}>{error}</Callout>}
       {!materials && !error && <p className={styles.loading}><Spinner />Caricamento dei materiali…</p>}
       {materials && <PathAssets materials={materials} />}
     </section>

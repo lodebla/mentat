@@ -263,9 +263,9 @@ export function PathEditor({ client, copies, onSubmitted, onCancel }: {
   const exit = <div className={styles.actions}>
     {leaving
       ? <p role="alert" className={styles.leave}>Uscire senza inviare? La bozza andrà persa.
-        <button type="button" className="danger" onClick={onCancel}>Esci</button>
-        <button type="button" onClick={() => setLeaving(false)}>Continua a modificare</button></p>
-      : <button type="button" className="ghost" disabled={busy === 'publish'} onClick={() => (dirty ? setLeaving(true) : onCancel())}>Annulla</button>}
+        <button data-testid="path-exit" type="button" className="danger" onClick={onCancel}>Esci</button>
+        <button data-testid="path-continue" type="button" onClick={() => setLeaving(false)}>Continua a modificare</button></p>
+      : <button data-testid="path-cancel" type="button" className="ghost" disabled={busy === 'publish'} onClick={() => (dirty ? setLeaving(true) : onCancel())}>Annulla</button>}
   </div>;
 
   if (step === 'review' && current) {
@@ -283,18 +283,18 @@ export function PathEditor({ client, copies, onSubmitted, onCancel }: {
       <form className={styles.confirm} onSubmit={(event) => { event.preventDefault(); void publish(); }}>
         <fieldset disabled={busy !== ''}>
           <legend>Prima di inviare</legend>
-          <label><input type="checkbox" checked={confirm.digest === current.value.digest && confirm.rights}
+          <label><input data-testid="path-rights" type="checkbox" checked={confirm.digest === current.value.digest && confirm.rights}
             onChange={(event) => setConfirm({ ...confirm, digest: current.value.digest, rights: event.target.checked })} />
             Ho i diritti per condividere ogni materiale incluso.</label>
-          <label><input type="checkbox" checked={confirm.digest === current.value.digest && confirm.copies}
+          <label><input data-testid="path-allow-copies" type="checkbox" checked={confirm.digest === current.value.digest && confirm.copies}
             onChange={(event) => setConfirm({ ...confirm, digest: current.value.digest, copies: event.target.checked })} />
             Concedo a chi adotta il percorso di farne una copia personale e indipendente.</label>
           <p className={styles.hint}>Un amministratore dell’istanza deve approvare l’invio prima che compaia nel catalogo. Se in futuro ritiri il percorso, le copie già consegnate restano a chi le ha adottate.</p>
         </fieldset>
         {message && <p role="alert" className={styles.alert}>{message}</p>}
         <div className={styles.actions}>
-          <button type="submit" disabled={!confirmed || busy !== ''}>{busy === 'publish' ? 'Invio…' : 'Invia per l’approvazione'}</button>
-          <button type="button" disabled={busy !== ''} onClick={() => setStep('edit')}>Torna alla bozza</button>
+          <button data-testid="path-submit" type="submit" disabled={!confirmed || busy !== ''}>{busy === 'publish' ? 'Invio…' : 'Invia per l’approvazione'}</button>
+          <button data-testid="path-edit" type="button" disabled={busy !== ''} onClick={() => setStep('edit')}>Torna alla bozza</button>
         </div>
       </form>
       {exit}
@@ -310,7 +310,7 @@ export function PathEditor({ client, copies, onSubmitted, onCancel }: {
       <fieldset disabled={busy !== ''}>
         <legend>Progetto</legend>
         <Field label="Progetto di partenza" hint="Scegli un tuo progetto con la roadmap approvata. Non puoi ripubblicare una copia adottata.">
-          <select value={projectId} onChange={(event) => chooseProject(event.target.value)} disabled={!projects}>
+          <select data-testid="path-project" value={projectId} onChange={(event) => chooseProject(event.target.value)} disabled={!projects}>
             <option value="">{projects ? (projects.length ? 'Scegli un progetto' : 'Nessun progetto pronto') : 'Caricamento…'}</option>
             {projects?.map(project => <option key={project.projectId} value={project.projectId} disabled={adopted.has(project.projectId)}>
               {project.topic}{adopted.has(project.projectId) ? ' · copia adottata' : ''}
@@ -318,30 +318,30 @@ export function PathEditor({ client, copies, onSubmitted, onCancel }: {
           </select>
         </Field>
         <p role="status" className={styles.hint}>{loading ? 'Lettura del progetto…' : ''}</p>
-        {blocked && <p role="alert" className={styles.alert}>{blocked}{projectId && <> <button type="button" className="small" onClick={() => void load(projectId, true)}>Ricarica</button></>}</p>}
+        {blocked && <p role="alert" className={styles.alert}>{blocked}{projectId && <> <button data-testid="path-retry" type="button" className="small" onClick={() => void load(projectId, true)}>Ricarica</button></>}</p>}
       </fieldset>
 
       {loaded && <>
         <fieldset disabled={busy !== ''}>
           <legend>Presentazione</legend>
           <Field label="Titolo" value={draft.title} max={LIMITS.title}>
-            <input value={draft.title} maxLength={LIMITS.title} required onChange={(event) => edit({ title: event.target.value })} />
+            <input data-testid="path-title" value={draft.title} maxLength={LIMITS.title} required onChange={(event) => edit({ title: event.target.value })} />
           </Field>
           <Field label="Firma pubblica" value={draft.byline} max={LIMITS.byline} hint="Un nome scelto da te: non usare email o nome dell’account.">
-            <input value={draft.byline} maxLength={LIMITS.byline} required autoComplete="off" onChange={(event) => edit({ byline: event.target.value })} />
+            <input data-testid="path-byline" value={draft.byline} maxLength={LIMITS.byline} required autoComplete="off" onChange={(event) => edit({ byline: event.target.value })} />
           </Field>
           <Field label="Presentazione" value={draft.summary} max={LIMITS.summary}>
-            <textarea value={draft.summary} maxLength={LIMITS.summary} required onChange={(event) => edit({ summary: event.target.value })} />
+            <textarea data-testid="path-summary" value={draft.summary} maxLength={LIMITS.summary} required onChange={(event) => edit({ summary: event.target.value })} />
           </Field>
           <Field label="Lingua" hint="Codice della lingua, per esempio «it».">
-            <input value={draft.language} maxLength={30} className={styles.short} required onChange={(event) => edit({ language: event.target.value })} />
+            <input data-testid="path-language" value={draft.language} maxLength={30} className={styles.short} required onChange={(event) => edit({ language: event.target.value })} />
           </Field>
         </fieldset>
 
         <fieldset disabled={busy !== ''}>
           <legend>Guida di partenza (facoltativa)</legend>
           <Field label="Testo della guida" value={draft.guide} max={LIMITS.guide} hint="Un testo nuovo per chi inizia: non viene copiato nulla dal tuo Notebook.">
-            <textarea value={draft.guide} maxLength={LIMITS.guide} onChange={(event) => edit({ guide: event.target.value })} />
+            <textarea data-testid="path-guide" value={draft.guide} maxLength={LIMITS.guide} onChange={(event) => edit({ guide: event.target.value })} />
           </Field>
         </fieldset>
 
@@ -352,7 +352,7 @@ export function PathEditor({ client, copies, onSubmitted, onCancel }: {
             : <ul className={styles.choices}>{sources.map((source) => {
               const key = sourceKey(source);
               const on = draft.sources.includes(key);
-              return <li key={key}><label><input type="checkbox" checked={on} disabled={!on && draft.sources.length >= LIMITS.picks}
+              return <li key={key}><label><input data-testid={`path-source-${source.sourceId}`} type="checkbox" checked={on} disabled={!on && draft.sources.length >= LIMITS.picks}
                 onChange={(event) => toggle('sources', key, event.target.checked)} />
                 {source.title} <small className={styles.meta}>{source.format} · versione {source.version}</small></label></li>;
             })}</ul>}
@@ -365,7 +365,7 @@ export function PathEditor({ client, copies, onSubmitted, onCancel }: {
             : <ul className={styles.choices}>{artifacts.map((entry) => {
               const key = artifactKey(entry);
               const on = draft.artifacts.includes(key);
-              return <li key={key}><label><input type="checkbox" checked={on} disabled={!on && draft.artifacts.length >= LIMITS.picks}
+              return <li key={key}><label><input data-testid={`path-artifact-${entry.id}`} type="checkbox" checked={on} disabled={!on && draft.artifacts.length >= LIMITS.picks}
                 onChange={(event) => toggle('artifacts', key, event.target.checked)} />
                 {entry.title} <small className={styles.meta}>{TYPE_LABEL[entry.type] ?? entry.type} · {entry.concept} · {entry.ownerProjectTitle}</small></label></li>;
             })}</ul>}
@@ -376,17 +376,17 @@ export function PathEditor({ client, copies, onSubmitted, onCancel }: {
           <p className={styles.hint}>Solo indirizzi https senza credenziali. Mentat non scarica né controlla le pagine.</p>
           {draft.links.length > 0 && <ol className={styles.items}>{draft.links.map((link, index) => <li key={link.key}>
             <Field label={`Titolo della risorsa ${index + 1}`} value={link.title} max={LIMITS.linkTitle}>
-              <input value={link.title} maxLength={LIMITS.linkTitle} onChange={(event) => editLink(link.key, { title: event.target.value })} />
+              <input data-testid={`path-link-title-${link.key}`} value={link.title} maxLength={LIMITS.linkTitle} onChange={(event) => editLink(link.key, { title: event.target.value })} />
             </Field>
             <Field label="Indirizzo" value={link.url} max={LIMITS.url}>
-              <input type="url" inputMode="url" value={link.url} maxLength={LIMITS.url} placeholder="https://" onChange={(event) => editLink(link.key, { url: event.target.value })} />
+              <input data-testid={`path-link-url-${link.key}`} type="url" inputMode="url" value={link.url} maxLength={LIMITS.url} placeholder="https://" onChange={(event) => editLink(link.key, { url: event.target.value })} />
             </Field>
             <Field label="Perché è utile" value={link.reason} max={LIMITS.reason}>
-              <input value={link.reason} maxLength={LIMITS.reason} onChange={(event) => editLink(link.key, { reason: event.target.value })} />
+              <input data-testid={`path-link-reason-${link.key}`} value={link.reason} maxLength={LIMITS.reason} onChange={(event) => editLink(link.key, { reason: event.target.value })} />
             </Field>
-            <button type="button" className="ghost small" onClick={() => edit({ links: draft.links.filter((item) => item.key !== link.key) })}>Rimuovi la risorsa {index + 1}</button>
+            <button data-testid={`path-link-remove-${link.key}`} type="button" className="ghost small" onClick={() => edit({ links: draft.links.filter((item) => item.key !== link.key) })}>Rimuovi la risorsa {index + 1}</button>
           </li>)}</ol>}
-          <button type="button" className="small" disabled={draft.links.length >= LIMITS.items}
+          <button data-testid="path-link-add" type="button" className="small" disabled={draft.links.length >= LIMITS.items}
             onClick={() => edit({ links: [...draft.links, { key: nextKey.current++, title: '', url: '', reason: '' }] })}>Aggiungi una risorsa</button>
         </fieldset>
 
@@ -395,20 +395,20 @@ export function PathEditor({ client, copies, onSubmitted, onCancel }: {
           <p className={styles.hint}>Scritte da te, legate a un concetto. Chi le usa vede la soluzione quando vuole: non danno punteggio né crediti.</p>
           {draft.exercises.length > 0 && <ol className={styles.items}>{draft.exercises.map((exercise, index) => <li key={exercise.key}>
             <Field label={`Concetto dell’esercitazione ${index + 1}`}>
-              <select value={exercise.conceptId} onChange={(event) => editExercise(exercise.key, { conceptId: event.target.value })}>
+              <select data-testid={`path-exercise-concept-${exercise.key}`} value={exercise.conceptId} onChange={(event) => editExercise(exercise.key, { conceptId: event.target.value })}>
                 <option value="">Scegli un concetto</option>
                 {concepts.map((concept) => <option key={concept.id} value={concept.id}>{concept.title}</option>)}
               </select>
             </Field>
             <Field label="Domanda" value={exercise.prompt} max={LIMITS.prompt}>
-              <textarea value={exercise.prompt} maxLength={LIMITS.prompt} onChange={(event) => editExercise(exercise.key, { prompt: event.target.value })} />
+              <textarea data-testid={`path-exercise-prompt-${exercise.key}`} value={exercise.prompt} maxLength={LIMITS.prompt} onChange={(event) => editExercise(exercise.key, { prompt: event.target.value })} />
             </Field>
             <Field label="Soluzione e commento" value={exercise.explanation} max={LIMITS.explanation}>
-              <textarea value={exercise.explanation} maxLength={LIMITS.explanation} onChange={(event) => editExercise(exercise.key, { explanation: event.target.value })} />
+              <textarea data-testid={`path-exercise-explanation-${exercise.key}`} value={exercise.explanation} maxLength={LIMITS.explanation} onChange={(event) => editExercise(exercise.key, { explanation: event.target.value })} />
             </Field>
-            <button type="button" className="ghost small" onClick={() => edit({ exercises: draft.exercises.filter((item) => item.key !== exercise.key) })}>Rimuovi l’esercitazione {index + 1}</button>
+            <button data-testid={`path-exercise-remove-${exercise.key}`} type="button" className="ghost small" onClick={() => edit({ exercises: draft.exercises.filter((item) => item.key !== exercise.key) })}>Rimuovi l’esercitazione {index + 1}</button>
           </li>)}</ol>}
-          <button type="button" className="small" disabled={draft.exercises.length >= LIMITS.items || concepts.length === 0}
+          <button data-testid="path-exercise-add" type="button" className="small" disabled={draft.exercises.length >= LIMITS.items || concepts.length === 0}
             onClick={() => edit({ exercises: [...draft.exercises, { key: nextKey.current++, conceptId: '', prompt: '', explanation: '' }] })}>Aggiungi un’esercitazione</button>
         </fieldset>
       </>}
@@ -419,8 +419,8 @@ export function PathEditor({ client, copies, onSubmitted, onCancel }: {
       </div>}
       {message && <p role="alert" className={styles.alert}>{message}</p>}
       <div className={styles.actions}>
-        <button type="submit" disabled={!loaded || problems.length > 0 || busy !== ''}>{busy === 'preview' ? 'Preparazione…' : 'Prepara l’anteprima'}</button>
-        {current && <button type="button" disabled={busy !== ''} onClick={() => setStep('review')}>Riapri l’anteprima</button>}
+        <button data-testid="path-preview" type="submit" disabled={!loaded || problems.length > 0 || busy !== ''}>{busy === 'preview' ? 'Preparazione…' : 'Prepara l’anteprima'}</button>
+        {current && <button data-testid="path-review" type="button" disabled={busy !== ''} onClick={() => setStep('review')}>Riapri l’anteprima</button>}
       </div>
     </form>
     {exit}
@@ -429,7 +429,7 @@ export function PathEditor({ client, copies, onSubmitted, onCancel }: {
 
 type Block = PathTemplate['artifacts'][number]['block'];
 
-function BlockText({ block, open }: { block: Block; open: boolean }) {
+function BlockText({ block, open, position }: { block: Block; open: boolean; position: number }) {
   if (block.type === 'steps') return <ol className={styles.steps}>{block.steps.map((step, index) => <li key={index}>{step}</li>)}</ol>;
   if (block.type === 'compare') {
     return <div className={styles.scroll}><table>
@@ -441,7 +441,7 @@ function BlockText({ block, open }: { block: Block; open: boolean }) {
   return <>
     <p className={styles.text}>{block.question}</p>
     <ul>{block.options.map((option, index) => <li key={index}>{option}</li>)}</ul>
-    <details open={open}><summary>Risposta</summary><p className={styles.text}>{block.reveal}</p></details>
+    <details open={open}><summary data-testid={`path-reveal-${position}`}>Risposta</summary><p className={styles.text}>{block.reveal}</p></details>
   </>;
 }
 
@@ -449,7 +449,7 @@ function LinkList({ links }: { links: PathTemplate['links'] }) {
   return <ul className={styles.list}>{links.map((link, index) => {
     const href = safeHref(link.url);
     return <li key={index}>
-      {href ? <a href={href} target="_blank" rel="noreferrer">{link.title}</a> : <span>{link.title}</span>}
+      {href ? <a data-testid={`path-url-${index}`} href={href} target="_blank" rel="noreferrer">{link.title}</a> : <span>{link.title}</span>}
       <p className={`${styles.meta} ${styles.text}`} dir="ltr">{href ?? 'Indirizzo non sicuro: non viene aperto'}</p>
       <p className={styles.text}>{link.reason}</p>
     </li>;
@@ -486,14 +486,14 @@ export function PathContent({ template, inspect = false }: { template: PathTempl
     {template.sources.length > 0 && <section aria-label="Materiali">
       <h4>Materiali</h4>
       <ul className={styles.list}>{template.sources.map((source, index) => <li key={index}>
-        <details><summary>{source.title} <small className={styles.meta}>{source.format} · {source.text.length.toLocaleString('it-IT')} caratteri</small></summary>
+        <details><summary data-testid={`path-expand-${index}`}>{source.title} <small className={styles.meta}>{source.format} · {source.text.length.toLocaleString('it-IT')} caratteri</small></summary>
           <p className={`${styles.text} ${styles.source}`}>{source.text}</p></details>
       </li>)}</ul>
     </section>}
     {template.artifacts.length > 0 && <section aria-label="Artefatti">
       <h4>Artefatti</h4>
       <ul className={styles.list}>{template.artifacts.map((artifact, index) => <li key={index}>
-        <strong>{artifact.title}</strong><p className={styles.text}>{artifact.summary}</p><BlockText block={artifact.block} open={inspect} />
+        <strong>{artifact.title}</strong><p className={styles.text}>{artifact.summary}</p><BlockText position={index} block={artifact.block} open={inspect} />
       </li>)}</ul>
     </section>}
     {template.links.length > 0 && <section aria-label="Risorse esterne"><h4>Risorse esterne</h4><LinkList links={template.links} /></section>}
@@ -502,7 +502,7 @@ export function PathContent({ template, inspect = false }: { template: PathTempl
       <ol className={styles.list}>{template.exercises.map((exercise, index) => <li key={index}>
         <small className={styles.meta}>{titles.get(exercise.conceptId) ?? exercise.conceptId}</small>
         <p className={styles.text}>{exercise.prompt}</p>
-        <details open={inspect}><summary>Soluzione e commento</summary><p className={styles.text}>{exercise.explanation}</p></details>
+        <details open={inspect}><summary data-testid={`path-answer-${index}`}>Soluzione e commento</summary><p className={styles.text}>{exercise.explanation}</p></details>
       </li>)}</ol>
     </section>}
   </div>;
@@ -513,9 +513,9 @@ function PredictPractice({ block, name }: { block: Extract<Block, { type: 'predi
   const [shown, setShown] = useState(false);
   return <fieldset className={styles.practice}>
     <legend>{block.question}</legend>
-    {block.options.map((option, index) => <label key={index}><input type="radio" name={name} checked={choice === index} onChange={() => setChoice(index)} />{option}</label>)}
+    {block.options.map((option, index) => <label key={index}><input data-testid={`${name}-option-${index}`} type="radio" name={name} checked={choice === index} onChange={() => setChoice(index)} />{option}</label>)}
     {shown ? <p className={styles.text}>{block.reveal}</p>
-      : <button type="button" className="small" onClick={() => setShown(true)}>{choice === undefined ? 'Mostra la risposta' : 'Confronta con la risposta'}</button>}
+      : <button data-testid={`${name}-reveal`} type="button" className="small" onClick={() => setShown(true)}>{choice === undefined ? 'Mostra la risposta' : 'Confronta con la risposta'}</button>}
   </fieldset>;
 }
 
@@ -526,7 +526,7 @@ export function PathAssets({ materials }: { materials: PathMaterials }) {
       <h4>Artefatti</h4>
       <ul className={styles.list}>{materials.artifacts.map((artifact, index) => <li key={index}>
         <strong>{artifact.title}</strong><p className={styles.text}>{artifact.summary}</p>
-        {artifact.block.type === 'predict' ? <PredictPractice block={artifact.block} name={`path-predict-${index}`} /> : <BlockText block={artifact.block} open={false} />}
+        {artifact.block.type === 'predict' ? <PredictPractice block={artifact.block} name={`path-predict-${index}`} /> : <BlockText position={index} block={artifact.block} open={false} />}
       </li>)}</ul>
     </section>}
     {materials.links.length > 0 && <section aria-label="Risorse esterne"><h4>Risorse esterne</h4><LinkList links={materials.links} /></section>}
@@ -535,7 +535,7 @@ export function PathAssets({ materials }: { materials: PathMaterials }) {
       <p className={styles.hint}>Per allenarti da solo: le risposte non vengono salvate né valutate.</p>
       <ol className={styles.list}>{materials.exercises.map((exercise, index) => <li key={index}>
         <p className={styles.text}>{exercise.prompt}</p>
-        <details><summary>Soluzione e commento</summary><p className={styles.text}>{exercise.explanation}</p></details>
+        <details><summary data-testid={`path-solution-${index}`}>Soluzione e commento</summary><p className={styles.text}>{exercise.explanation}</p></details>
       </li>)}</ol>
     </section>}
     {materials.artifacts.length + materials.links.length + materials.exercises.length === 0 && <p className={styles.empty}>Questa edizione non ha materiali aggiuntivi.</p>}
