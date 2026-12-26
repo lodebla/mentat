@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { PretestOrientation, RoadmapProposal } from '@mentat/engine';
-import { tutorMap, tutorTurnContext, type TutorActionFact } from './tutor-context';
+import { tutorContextEntries, tutorMap, tutorTurnContext, type TutorActionFact } from './tutor-context';
+
+it('resumes study with the latest Teach Back exchange and an explicitly quoted older reply, not every draft', () => {
+  const question = { entryId: 'question', seq: 1, text: 'Quanto manca?' };
+  const practice = Array.from({ length: 31 }, (_, i) => [
+    { entryId: `d${i}`, seq: 2 * i + 2, teachBack: {}, text: `Spiegazione ${i}` },
+    { entryId: `r${i}`, seq: 2 * i + 3, teachBack: { entryId: `d${i}`, role: 'spiega' }, text: `Riscontro ${i}` },
+  ]);
+  const resume = { entryId: 'resume', seq: 64, replyToEntryId: 'r0', text: 'Ripartiamo dal primo esempio.' };
+  const entries = [question, ...practice.flat(), resume];
+  const context = tutorContextEntries({ entries }, null);
+  expect(context.map((item) => item.entryId)).toEqual(['question', 'r0', 'd30', 'r30', 'resume']);
+  expect(entries[3]).toMatchObject({ text: 'Spiegazione 1' });
+});
 
 // TUTORCTX after PRETEST: the map says «verificato», and opens the node's targets from a problem, only when the node's own pretest probe
 // passed on a current revision (`probeVerifiedConceptIds`), the qualification the coverage gate and the ladder read.

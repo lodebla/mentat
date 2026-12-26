@@ -87,6 +87,9 @@ it('fa scegliere il ruolo sul solo testo inviato, senza voto, risposta implicita
     expect((await db.query('SELECT 1 FROM exercise_evidences WHERE project_id=$1', [projectId])).rowCount).toBe(0);
     const normal = await send('Credo sia un metro.', teach('Riprendiamo dalla misura.'));
     expect(normal.teachBack).toBeUndefined();
+    const resumed = JSON.stringify(tutorRequestContext(requests.at(-1)!));
+    expect(resumed).toContain('Cambiamo nodo');
+    expect(resumed).not.toContain(command.text);
     expect((await chat()).entries.at(-2)?.replyToEntryId).toBe(first.entryId);
     await client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), text: 'Passiamo al prossimo nodo?' });
     await expect.poll(async () => (await chat()).nextStep?.proposal.kind).toBe('choose_node');
