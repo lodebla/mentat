@@ -135,6 +135,7 @@ describe('role verification suites', () => {
     });
     expect(evaluate('left join')).toBeNull();
     expect(evaluate('left join Mario Rossi')).toMatch(/nome/);
+    expect(evaluate('left join riservato')).not.toBeNull();
     expect(evaluate('left join', 'altro')).toMatch(/obiettivo/);
     expect(evaluate('left join', 'joins-left', 'Guarda «Le chiavi»')).toMatch(/titolo/);
   });
