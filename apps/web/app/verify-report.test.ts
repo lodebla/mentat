@@ -40,7 +40,7 @@ it.each<[string, Path, Step, Check, Report, Report]>([
     { kind: 'provisional', level: 2, strength: 'explain', gap: 'application' },
     { kind: 'provisional', level: null, strength: null, gap: 'explain' }],
   ['a case after options and a trace', run(explained, move('explain', 'more'), write('apply', 'una scelta')), 'apply', 'guided',
-    { kind: 'provisional', level: 3, strength: 'guided', gap: 'alone' },
+    { kind: 'provisional', level: null, strength: 'application', gap: 'alone' },
     { kind: 'provisional', level: null, strength: null, gap: 'guided' }],
   ['free recall', recalled, 'recall', 'recall',
     { kind: 'provisional', level: null, strength: 'recall', gap: 'application' },
@@ -65,6 +65,20 @@ it.each<[string, Path, Step, Check, Report, Report]>([
   expect(run(passed, self('yes'))).toBe(passed);
   expect(report(run(passed, self('no')))).toEqual(no);
   expect(report(run(passed, self('no'), self('unknown')))).toEqual(source);
+});
+
+it('requires a separate judgment that the trace helped, and never restores it after a withdrawal', () => {
+  const helped: PathEvent = { type: 'assessGuide', value: 'yes' };
+  const closed = run(explained, move('explain', 'more'), write('apply', 'una scelta'), compare('apply'));
+  expect(run(closed, helped)).toBe(closed);
+  const applied = run(closed, self('yes'));
+  const guided = run(applied, helped);
+  expect(report(guided)).toEqual({ kind: 'provisional', level: 3, strength: 'guided', gap: 'alone' });
+  expect(run(guided, helped, self('yes'))).toBe(guided);
+  expect(report(run(guided, { type: 'assessGuide', value: 'no' }))).toEqual(report(applied));
+  expect(report(run(guided, self('unknown'), self('yes')))).toEqual(report(applied));
+  const unprompted = run(recalled, compare('recall'), self('yes'));
+  expect(run(unprompted, helped)).toBe(unprompted);
 });
 
 it('judges only the last task, never a skipped draft or practice', () => {

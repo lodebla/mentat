@@ -27,7 +27,7 @@ const levels = new RegExp(`(${raised.source}(?:${raised.source}|\\p{M})*)|(${low
 
 const fold = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[\p{Pd}\u2212]/gu, '-');
 
-function canonical(answer: string) {
+export function canonical(answer: string) {
   const visible = answer.replace(/(?!\s)[\p{Default_Ignorable_Code_Point}\p{Cc}]/gu, '')
     .replace(/[\u3378\u3379\u339F-\u33A6\u33A8\u33AF]/gu, (unit) => unit.normalize('NFKC').replace(/[23]$/, (power) => power === '2' ? '²' : '³'));
   if (!raised.test(visible) && !lowered.test(visible)) return fold(visible).match(tokens)?.join(' ');
@@ -70,7 +70,7 @@ export function reviewAnswers(path: Path): Pick<Extract<Path, { phase: 'compare'
   return { review, extra: { ...extra, marks } };
 }
 
-const prompted = ({ step }: Attempt) => step === 'recognize' || step === 'reconstruct';
+export const prompted = ({ step }: Attempt) => step === 'recognize' || step === 'reconstruct';
 
 export function evidence(path: Path): Evidence {
   if (path.phase === 'help') return { kind: 'guided' };

@@ -90,6 +90,8 @@
 .verify-report [role="status"] strong { color: var(--fg-strong); }
 .verify-report [role="status"] p:first-child { color: var(--muted); font-size: .85rem; }
 .verify-report [role="status"] p:first-child strong { font-size: 1rem; color: var(--accent-text); }
+.verify-report [role="group"] { margin-block-start: 1rem; }
+.verify-report dl { display: block; margin-block: .45rem; }
 .verify-report ol { padding-inline-start: 1.5rem; }
 .verify-concept [data-first] { scroll-margin-block-start: 5rem; }
 .verify-concept [data-first]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

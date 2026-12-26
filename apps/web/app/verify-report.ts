@@ -8,7 +8,7 @@ export type Report =
   | { readonly kind: 'confirmed'; readonly level: 4; readonly strength: 'pair'; readonly gap: 'teach' | 'edge' }
   | { readonly kind: 'confirmed'; readonly level: 5; readonly strength: 'teachAndEdge'; readonly gap: 'later' };
 
-const checks: Record<Step, Check> = {
+export const checks = {
   recognize: 'recognize',
   reconstruct: 'follow',
   explain: 'explain',
@@ -18,7 +18,7 @@ const checks: Record<Step, Check> = {
   handover: 'application',
   teach: 'teach',
   edge: 'edge',
-};
+} as const satisfies Record<Step, Check>;
 
 const outcomes: Record<Check, { readonly yes: 1 | 2 | 3 | null; readonly next: Check | 'alone'; readonly no: 0 | null }> = {
   recognize: { yes: 1, next: 'follow', no: 0 },
@@ -68,5 +68,8 @@ export function report(path: Path): Report | null {
   if (proof.kind === 'review' || proof.kind === 'confirmed') return pairResult(proof, path.extra?.marks ?? null);
   const check = singleCriterion(path);
   if (check === null) return retry;
+  if (check === 'guided' && path.self === 'yes' && path.guide !== 'yes') {
+    return { kind: 'provisional', level: null, strength: 'application', gap: 'alone' };
+  }
   return path.self === 'unknown' ? source : single(check, path.self);
 }

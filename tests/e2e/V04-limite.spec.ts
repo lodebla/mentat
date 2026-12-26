@@ -23,6 +23,7 @@ test('su telefono il limite è facoltativo, distinto e rettificabile anche inizi
       const extra = dialog.getByLabel('Esempio e limite (facoltativo)');
       const begin = async (name: string) => {
         await input.fill(`/verify ${name}`);
+        await expect(tab.getByTestId('tutor-send')).toBeEnabled();
         await input.press('Enter');
         await dialog.getByRole('radio', { name: 'Usarlo in un caso' }).tap();
         await button('Conferma e inizia').tap();
@@ -74,7 +75,7 @@ test('su telefono il limite è facoltativo, distinto e rettificabile anche inizi
       await expect(result).toContainText('Provvisorio');
       await expect(result).not.toContainText(/\d\/5/);
       await dialog.getByText('Come leggere la scala da 0 a 5').tap();
-      await expect(dialog.getByText(/So anche insegnarlo/)).toBeVisible();
+      await expect(dialog.getByText(/Ho anche scritto un esempio per chi inizia/)).toBeVisible();
       expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await button('Torna alla chat').tap();
       await expect(input).toBeFocused();

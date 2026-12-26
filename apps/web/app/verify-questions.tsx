@@ -1,5 +1,5 @@
 import { useRef, type Dispatch } from 'react';
-import { VerificationComparison } from './verify-comparison';
+import { EarlierCheck, VerificationComparison } from './verify-comparison';
 import { evidence, isPair, type Evidence } from './verify-evidence';
 import { canExtend, destination, type Attempt, type Case, type Cue, type Path, type PathEvent, type Step } from './verify-path';
 
@@ -76,14 +76,27 @@ export function copyAnswers(path: Path, notes: string) {
   return parts.join('\n\n');
 }
 
-function Previous({ answers, inline }: { answers: readonly Attempt[]; inline: Attempt | undefined }) {
+function Previous({ path, inline, id, send }: {
+  path: Path; inline: Attempt | undefined; id: string; send: Dispatch<PathEvent>;
+}) {
+  const answers = path.previous;
   if (!answers.some((attempt) => attempt !== inline && attempt.answer.trim())) return null;
-  return <details className="verify-history"><summary>Risposte precedenti</summary>
-    {answers.map((attempt, index) => attempt !== inline && attempt.answer.trim() && <div key={attempt.step}>
-      <h3>{tasks[attempt.step].title}</h3>
-      <p>{promptFor(attempt.step, answers[index - 1])}</p>
-      <p className="verify-answer">{answerText(attempt)}</p>
-    </div>)}
+  const earlier = path.phase === 'compare' ? path.earlier : null;
+  return <details className="verify-history"><summary>
+    <span>Risposte precedenti</span>{earlier && Object.keys(earlier).length > 0 && ' · Controlla anche queste'}
+  </summary>
+    {answers.map((attempt, index) => {
+      if (attempt === inline || !attempt.answer.trim()) return null;
+      const { step } = attempt;
+      const check = earlier?.[step];
+      return <div key={step}>
+        <h3>{tasks[step].title}</h3>
+        <p>{promptFor(step, answers[index - 1])}</p>
+        <p className="verify-answer">{answerText(attempt)}</p>
+        {check && <EarlierCheck step={step} value={check.value} id={id} send={send} />}
+        {earlier && !check && <small>Questa risposta non entra nel profilo.</small>}
+      </div>;
+    })}
   </details>;
 }
 
@@ -199,7 +212,6 @@ export function VerificationTask({ path, firstCase, subject, id, send, practice,
       </>}
     </>}
     {phase === 'question' && reason && <p role="status">{reason}</p>}
-    {phase === 'compare' && <VerificationComparison path={path} id={id} title={subject} send={send} reason={reason} />}
     {phase === 'help' && <>
       <h3>Pratica guidata</h3>
       <p>Puoi consultare gli appunti. La pratica non misura che cosa ricordi da solo.</p>
@@ -209,6 +221,7 @@ export function VerificationTask({ path, firstCase, subject, id, send, practice,
       <label htmlFor={id}>Appunti di pratica</label>
       <textarea id={id} rows={3} value={practice} aria-describedby={`${id}-guide`} autoComplete="off" onChange={(event) => onPractice(event.target.value)} />
     </>}
-    {!pair && <Previous answers={previous} inline={draft} />}
+    {!pair && <Previous key={phase} path={path} inline={draft} id={id} send={send} />}
+    {phase === 'compare' && <VerificationComparison path={path} id={id} title={subject} send={send} reason={reason} />}
   </>;
 }

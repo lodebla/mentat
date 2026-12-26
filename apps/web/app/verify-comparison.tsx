@@ -1,24 +1,28 @@
 import { useLayoutEffect, useRef, type Dispatch } from 'react';
 import { evidence, type Verdict } from './verify-evidence';
-import type { Case, Path, PathEvent } from './verify-path';
-import { report, singleCriterion } from './verify-report';
+import type { Case, Path, PathEvent, Step } from './verify-path';
+import { profile, type Profile, type Skill } from './verify-profile';
+import { checks, report, singleCriterion, type Report } from './verify-report';
 
 type Comparison = Extract<Path, { phase: 'compare' }>;
-const cases: Record<Case, { task: string; strength: string; next: string }> = {
+const cases: Record<Case, { task: string; strength: string; next: string; why: string }> = {
   apply: {
     task: 'indicare quale requisito controllare con metà delle risorse',
     strength: 'Hai indicato il requisito che guida la scelta del metodo.',
     next: 'Con metà delle risorse, quale requisito ti farebbe scartare uno dei metodi?',
+    why: 'Quale condizione giustifica la tua scelta? Spiega perché conta con metà delle risorse.',
   },
   audit: {
     task: 'prevedere cosa cambia da una prova a dieci e indicare un dato che ti smentirebbe',
     strength: 'Hai formulato una previsione e indicato un dato che potrebbe smentirla.',
     next: 'Cosa prevedi passando da una prova a dieci in parallelo? Quale dato ti smentirebbe?',
+    why: 'Quale condizione giustifica la tua previsione per dieci prove? Spiega quale dato la smentirebbe.',
   },
   handover: {
     task: 'dire cosa deve restare vero dopo aver invertito i passaggi e come controllarlo senza rifare il lavoro',
     strength: 'Hai indicato la relazione da preservare e come controllarla.',
     next: 'Dopo lo scambio dei passaggi, quale relazione deve ancora valere? Come la controlleresti senza rifare il lavoro?',
+    why: 'Perché quella relazione deve valere anche dopo lo scambio? Spiega come lo controlleresti.',
   },
 };
 
@@ -53,10 +57,10 @@ const gaps = {
   source: 'Manca un esito del confronto con la fonte sul richiamo o sul caso.',
 };
 const missed = {
-  recognize: 'Non riconosci ancora il concetto tra gli esempi.',
+  recognize: 'Non hai riconosciuto il concetto nella coppia scelta.',
   follow: 'Il passaggio che hai descritto non coincide con la fonte.',
   explain: 'Il confronto non conferma la distinzione tra i concetti o il motivo che hai dato.',
-  guided: 'Il tuo controllo non conferma che la traccia ti abbia aiutato a risolvere il caso.',
+  guided: 'Il confronto non conferma che tu abbia applicato la regola al caso.',
   recall: 'La regola ricordata a memoria non coincide con la fonte.',
   application: 'Non tutti i criteri del caso sono soddisfatti.',
   alone: 'Il caso era noto o hai ricevuto aiuto.',
@@ -76,7 +80,7 @@ const next = {
   retry: 'Dopo una nuova domanda del Tutor, riprova senza aiuti con parole tue.',
 };
 
-function uncertainty(path: Comparison, gap: NonNullable<ReturnType<typeof report>>['gap'], reason?: string) {
+function uncertainty(path: Comparison, gap: Report['gap'], reason?: string) {
   if (gap === 'retry') return reason ?? 'Non c’è una risposta da controllare.';
   if (gap === 'later') return gaps.later;
   const { review, extra, self } = path;
@@ -89,15 +93,81 @@ function uncertainty(path: Comparison, gap: NonNullable<ReturnType<typeof report
   return value === 'no' ? missed[gap] : gaps[gap];
 }
 
-const choices = [['yes', 'Sì'], ['no', 'No'], ['unknown', 'Non so']] as const;
+function guidance(path: Comparison, rows: Profile, gap: Report['gap'], reason?: string) {
+  const { application } = rows;
+  if (application?.value === 'yes' && rows.explain?.value === 'no'
+    && (path.current.step === application.step || path.current.step === 'explain')) {
+    return { missing: 'Il confronto non conferma la spiegazione.', prompt: cases[application.step].why };
+  }
+  let prompt: string;
+  if (gap === 'application' || gap === 'guided') {
+    prompt = application ? `Riprendi lo stesso caso. ${cases[application.step].next}` : 'Prova la regola in un caso nuovo. Quale dato cambia la scelta?';
+  } else if (gap === 'retry' && path.entry === 'unavailable') {
+    prompt = 'Quando potrai usare la memoria della scheda, riprova senza aiuti.';
+  } else {
+    prompt = next[gap];
+  }
+  if (gap === 'recall' || gap === 'application' || gap === 'teach') {
+    const prior = rows[gap];
+    if (!prior || !path.earlier[prior.step]) return { missing: uncertainty(path, gap, reason), prompt };
+    if (prior.value === 'no') return { missing: missed[gap], prompt };
+    if (prior.value === 'unknown') return {
+      missing: gaps[gap],
+      prompt: 'In «Risposte precedenti» confronta quella risposta con la fonte.',
+    };
+    return {
+      missing: 'Manca una prova con richiamo e caso nuovo senza aiuti.',
+      prompt: 'Scrivi la regola a memoria e prova anche un caso nuovo, senza consultare la fonte.',
+    };
+  }
+  return { missing: uncertainty(path, gap, reason), prompt };
+}
+
+const answers = { yes: 'Sì', no: 'No', unknown: 'Non so' };
+const choices = ['yes', 'no', 'unknown'] as const;
 function Check({ name, question, value, onChange }: {
   name: string; question: string; value: Verdict; onChange(value: Verdict): void;
 }) {
   return <fieldset>
     <legend>{question}</legend>
-    <div className="teach-roles verify-judgment">{choices.map(([choice, label]) => <label key={choice}>
-      <input type="radio" name={name} checked={value === choice} onChange={() => onChange(choice)} />{label}</label>)}</div>
+    <div className="teach-roles verify-judgment">{choices.map((choice) => <label key={choice}>
+      <input type="radio" name={name} checked={value === choice} onChange={() => onChange(choice)} />{answers[choice]}</label>)}</div>
   </fieldset>;
+}
+
+function applicationQuestion(step: Case) {
+  return `Hai applicato la regola per ${cases[step].task}?`;
+}
+
+export function EarlierCheck({ id, step, value, send }: {
+  id: string; step: Step; value: Verdict; send: Dispatch<PathEvent>;
+}) {
+  const question = step === 'apply' || step === 'audit' || step === 'handover'
+    ? applicationQuestion(step) : questions[checks[step]];
+  return <Check name={`${id}-previous-${step}`} question={question} value={value}
+    onChange={(value) => send({ type: 'assessPrevious', step, value })} />;
+}
+
+const skills = [
+  ['recognize', 'Riconoscere'], ['recall', 'Ricordare'], ['explain', 'Spiegare'],
+  ['application', 'Applicare'], ['teach', 'Insegnare'],
+] as const satisfies readonly [Skill, string][];
+
+function Results({ rows, id }: { rows: Profile; id: string }) {
+  return <div role="group" aria-labelledby={`${id}-results`}>
+    <h3 id={`${id}-results`}>I tuoi riscontri</h3>
+    <dl>{skills.map(([key, title]) => {
+      const row = rows[key];
+      return <div key={key}>
+        <dt>{title}</dt>
+        <dd>{row
+          ? <>{answers[row.value]}{row.guided && (key === 'recognize' ? ', tra opzioni' : ', dopo la traccia')}</>
+          : <span className="visually-hidden">Nessuna prova valutabile</span>}</dd>
+      </div>;
+    })}</dl>
+    <p><small>Una riga vuota indica che manca una prova valutabile. «Non so» indica un controllo in sospeso.</small></p>
+    {rows.teach && <p><small>Per «Insegnare» valuti il tuo esempio, non cosa ha capito chi lo legge.</small></p>}
+  </div>;
 }
 
 const states = { unmeasured: 'Non misurato', provisional: 'Provvisorio', confirmed: 'Confermato da te' };
@@ -120,19 +190,13 @@ export function VerificationComparison({ path, title, id, send, reason }: {
   const single = singleCriterion(path);
   const marks = 'marks' in verdict ? verdict.marks : null;
   const extra = path.extra?.marks;
-  const step = path.current.step === 'recall' ? path.pairedWith?.step : path.current.step;
-  const situation = step === 'apply' || step === 'audit' || step === 'handover' ? cases[step] : undefined;
+  const rows = profile(path)!;
+  const caseStep = rows.application?.step;
   const { kind, level, strength, gap } = report(path)!;
-  const confirmed = strength === 'application' ? situation!.strength : strength && strengths[strength];
-  const caseQuestion = situation && `Hai applicato la regola per ${situation.task}?`;
-  const question = single === 'guided' ? `La traccia ti ha aiutato ad applicare la regola per ${situation!.task}?`
-    : single === 'application' ? caseQuestion : single && questions[single];
-  const missing = uncertainty(path, gap, reason);
-  const prompt = gap === 'application' || gap === 'guided'
-    ? situation ? `Riprendi lo stesso caso. ${situation.next}` : 'Prova la regola in un caso nuovo. Quale dato cambia la scelta?'
-    : gap === 'retry' && path.entry === 'unavailable'
-      ? 'Quando potrai usare la memoria della scheda, riprova senza aiuti.'
-      : next[gap];
+  const confirmed = strength === 'application' ? cases[caseStep!].strength : strength && strengths[strength];
+  const caseQuestion = caseStep && applicationQuestion(caseStep);
+  const question = single === 'guided' || single === 'application' ? caseQuestion : single && questions[single];
+  const { missing, prompt } = guidance(path, rows, gap, reason);
   return <>
     {path.extra?.answer.trim() && <>
       <h3>Esempio e limite</h3>
@@ -144,6 +208,8 @@ export function VerificationComparison({ path, title, id, send, reason }: {
       <p>Mentat non corregge i testi. Per ogni punto della regola cerca un riscontro nella fonte e nelle tue parole. Se non puoi verificarlo, scegli «Non so».</p>
     </>}
     {question && <Check name={`${id}-self`} question={question} value={path.self} onChange={(value) => send({ type: 'self', value })} />}
+    {path.guide !== null && <Check name={`${id}-guide`} question="La traccia ti ha aiutato a risolvere questo caso?"
+      value={path.guide} onChange={(value) => send({ type: 'assessGuide', value })} />}
     {marks && (['recall', 'application', 'alone'] as const).map((criterion) =>
       <Check key={criterion} name={`${id}-${criterion}`} question={criterion === 'application' ? caseQuestion! : questions[criterion]}
         value={marks[criterion]} onChange={(value) => send({ type: 'assess', criterion, value })} />)}
@@ -153,16 +219,18 @@ export function VerificationComparison({ path, title, id, send, reason }: {
     <section className="verify-report" aria-labelledby={`${id}-report`}>
       <h3 id={`${id}-report`}>Rapporto su {title}</h3>
       <div role="status" ref={result}>
-        <p><strong>{states[kind]}{level !== null && ` · ${level}/5`}</strong>{kind !== 'unmeasured' && ' · È il tuo giudizio, non è un voto di Mentat.'}</p>
+        <p><strong>{states[kind]}{level !== null && ` · ${level}/5`}</strong>{single && path.previous.length > 0 && ' · Ultima risposta'}{kind !== 'unmeasured' && ' · È il tuo giudizio, non è un voto di Mentat.'}</p>
         <p>{confirmed && `${confirmed} `}{missing}</p>
         <p><strong>Prossima prova.</strong> {prompt}</p>
       </div>
+      <Results rows={rows} id={id} />
+      {gap !== 'later' && <p><small>{gaps.later}</small></p>}
       <details><summary>Come leggere la scala da 0 a 5</summary>
         <p>La scala descrive il tuo controllo su questa prova. Se i riscontri non bastano per un livello, il numero resta vuoto.</p>
         <ol start={0}>
           <li>Non lo riconosco ancora.</li><li>Lo riconosco tra esempi.</li><li>Seguo il ragionamento.</li>
           <li>Lo applico con una traccia.</li><li>Lo ricordo e lo applico da solo a un caso nuovo.</li>
-          <li>So anche insegnarlo con un esempio e affrontare un’eccezione.</li>
+          <li>Ho anche scritto un esempio per chi inizia e discusso un’eccezione.</li>
         </ol>
       </details>
     </section>

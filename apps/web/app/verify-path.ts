@@ -1,4 +1,5 @@
 import { reviewAnswers, substantive, type Criterion, type Extension, type Review, type Verdict } from './verify-evidence';
+import { earlierChecks, type Earlier } from './verify-profile';
 import { singleCriterion } from './verify-report';
 
 export type Start = 'recognize' | 'recall' | 'apply';
@@ -14,6 +15,7 @@ export type Attempt =
 type Trail = {
   readonly current: Attempt;
   readonly previous: readonly Attempt[];
+  readonly completed: readonly Step[];
   readonly entry: Entry;
   readonly pairedWith: Attempt | undefined;
   readonly copied: boolean;
@@ -25,6 +27,7 @@ export type Path = Trail & (
   | { readonly phase: 'extend'; readonly extra: Extra }
   | {
     readonly phase: 'compare'; readonly review: Review; readonly self: Verdict;
+    readonly earlier: Earlier; readonly guide: Verdict | null;
     readonly extra: (Extra & { readonly marks: Extension | null }) | undefined;
   }
 );
@@ -35,6 +38,8 @@ export type PathEvent =
   | { type: 'compare' | 'help' | 'paste' | 'extend'; from: Step }
   | { type: 'assess'; criterion: Criterion; value: Verdict }
   | { type: 'self'; value: Verdict }
+  | { type: 'assessPrevious'; step: Step; value: Verdict }
+  | { type: 'assessGuide'; value: Verdict }
   | { type: 'writeExtra'; answer: string }
   | { type: 'pasteExtra' | 'finishExtra' }
   | { type: 'assessExtra'; criterion: keyof Extension; value: Verdict };
@@ -89,7 +94,7 @@ function further(step: Step, firstCase: Case): Step | undefined {
 export function begin(start: Start, firstCase: Case, entry: Entry = 'fresh'): Path {
   return {
     phase: 'question', current: { step: start === 'apply' ? firstCase : start, answer: '' }, previous: [],
-    entry, pairedWith: undefined, copied: false,
+    entry, pairedWith: undefined, copied: false, completed: [],
   };
 }
 
@@ -128,7 +133,7 @@ export function canExtend(path: Path): boolean {
 }
 
 function compare(path: Path): Path {
-  return { ...path, phase: 'compare', self: 'unknown', ...reviewAnswers(path) };
+  return { ...path, phase: 'compare', self: 'unknown', earlier: earlierChecks(path), guide: null, ...reviewAnswers(path) };
 }
 
 function ask(path: Extract<Path, { phase: 'question' }>, event: PathEvent, firstCase: Case): Path {
@@ -145,7 +150,8 @@ function ask(path: Extract<Path, { phase: 'question' }>, event: PathEvent, first
       const next = destination(path, event.via, firstCase);
       if (next === undefined) return path;
       const pairedWith = event.via === 'pair' ? current : path.pairedWith;
-      return { ...path, current: { step: next, answer: '' }, previous: [...path.previous, current], pairedWith };
+      const completed = event.via === 'more' ? [...path.completed, current.step] : path.completed;
+      return { ...path, current: { step: next, answer: '' }, previous: [...path.previous, current], pairedWith, completed };
     }
     case 'paste':
       return event.from === current.step && !path.copied ? { ...path, copied: true } : path;
@@ -178,8 +184,20 @@ function judge(path: Extract<Path, { phase: 'compare' }>, event: PathEvent): Pat
     case 'assessExtra':
       if (!extra?.marks || extra.marks[event.criterion] === event.value) return path;
       return { ...path, extra: { ...extra, marks: { ...extra.marks, [event.criterion]: event.value } } };
-    case 'self':
-      return path.self === event.value || !singleCriterion(path) ? path : { ...path, self: event.value };
+    case 'assessPrevious': {
+      const check = path.earlier[event.step];
+      if (!check || check.value === event.value) return path;
+      return { ...path, earlier: { ...path.earlier, [event.step]: { ...check, value: event.value } } };
+    }
+    case 'assessGuide':
+      return path.guide === null || path.guide === event.value ? path : { ...path, guide: event.value };
+    case 'self': {
+      if (path.self === event.value) return path;
+      const check = singleCriterion(path);
+      if (!check) return path;
+      const guide = check === 'guided' && event.value === 'yes' ? 'unknown' : null;
+      return { ...path, self: event.value, guide };
+    }
     default: return path;
   }
 }
