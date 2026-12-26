@@ -1,0 +1,143 @@
+import { isTutorTopic, type ExerciseView, type ProjectSnapshot } from '@mentat/contract';
+import { currentDraft, type Anchor } from './teach-back';
+
+export type VerifySource = Pick<ProjectSnapshot, 'projectId' | 'roadmap' | 'exercises' | 'studyLevels' | 'repositorySource'>;
+export type Start = 'recall' | 'apply';
+export type Advice = 'none' | Start;
+export type Subject = { kind: 'node'; id: string; title: string } | { kind: 'own'; title: string; context: string };
+export type VerifyState =
+  | { phase: 'search'; query: string }
+  | { phase: 'plan'; subject: Subject; advice: Advice; start: Start }
+  | { phase: 'question' | 'compare'; subject: Subject; start: Start; answer: string }
+  | { phase: 'help'; subject: Subject; start: Start; answer: '' };
+export type VerifyEvent =
+  | { type: 'search'; query: string }
+  | { type: 'choose'; id: string }
+  | { type: 'own'; context: string }
+  | { type: 'start'; start: Start }
+  | { type: 'write'; answer: string }
+  | { type: 'change' | 'confirm' | 'compare' | 'help' };
+export type VerifyAnchor = Anchor & { projectId: string; roadmapVersion: number; snapshotId?: string };
+
+type Evaluated = Extract<ExerciseView, { phase: 'evaluated' }>;
+
+function proposal(source: VerifySource) {
+  return source.roadmap?.status === 'approved' ? source.roadmap.proposal : null;
+}
+
+function normalize(text: string) {
+  return text.toLowerCase().normalize('NFC').replace(/\s+/g, ' ').trim();
+}
+
+export function verificationEntry(snapshot: ProjectSnapshot): VerifyAnchor | 'assessment' | null {
+  const { conversation, focus, roadmap } = snapshot;
+  const active = focus.sessions.find((session) => session.sessionId === focus.activeSessionId);
+  if (active?.kind !== 'study' || !active.nodeId || roadmap?.status !== 'approved' || conversation?.sessionId !== active.sessionId) return null;
+  if (conversation.exerciseInFlight || snapshot.pretest?.status === 'running' || snapshot.testOut?.status === 'running'
+    || snapshot.exercises?.some((entry) => entry.sessionId && entry.phase !== 'evaluated' && entry.phase !== 'error')
+    || snapshot.exercisePreparations?.some((entry) => entry.pendingSessionId === active.sessionId)) return 'assessment';
+  if (conversation.status !== 'idle' || !conversation.turnId) return null;
+  return {
+    sessionId: active.sessionId, expectedActivationVersion: focus.activationVersion, conceptId: active.nodeId,
+    afterTurnId: conversation.turnId, projectId: snapshot.projectId, roadmapVersion: roadmap.version,
+    snapshotId: snapshot.repositorySource?.snapshot.snapshotId,
+  };
+}
+
+export function verificationLabels(roadmap: VerifySource['roadmap']) {
+  const nodes = roadmap?.proposal?.concepts ?? [];
+  const titles = new Map(nodes.map((node) => [node.id, node.title]));
+  const firstByCue = new Map<string, string>();
+  const labels = new Map<string, string>();
+  for (const [i, node] of nodes.entries()) {
+    const after = node.prerequisiteIds.map((id) => titles.get(id)!).sort((a, b) => normalize(a).localeCompare(normalize(b))).join(', ');
+    const cue = JSON.stringify([normalize(node.title), normalize(after)]);
+    const first = firstByCue.get(cue);
+    if (first !== undefined) {
+      labels.delete(first);
+    } else {
+      firstByCue.set(cue, node.id);
+      labels.set(node.id, `Nodo ${i + 1}${after ? ` · dopo ${after}` : ''}`);
+    }
+  }
+  return labels;
+}
+
+export function matches(source: VerifySource, query: string): readonly { id: string; title: string }[] {
+  const concepts = proposal(source)?.concepts ?? [];
+  const wanted = query.trim();
+  if (!wanted) return concepts;
+  if (!isTutorTopic(wanted)) return [];
+  const key = normalize(wanted);
+  return concepts.filter((concept) => normalize(concept.title).includes(key));
+}
+
+export function suggest(source: VerifySource, subject: Subject): Advice {
+  if (subject.kind === 'own') return 'none';
+  const revisions = new Map<string, string>();
+  for (const target of proposal(source)?.targets ?? []) {
+    if (target.conceptId === subject.id) revisions.set(target.id, target.revision);
+  }
+  const copy = source.repositorySource?.snapshot.snapshotId;
+  const sameCopy = (snapshotId?: string) => snapshotId === undefined || snapshotId === copy;
+  const latest = source.exercises?.findLast((exercise): exercise is Evaluated => exercise.phase === 'evaluated' && !exercise.contestation
+    && exercise.sessionId != null && exercise.projectId === source.projectId && revisions.get(exercise.targetId) === exercise.targetRevision
+    && sameCopy(exercise.evidence.snapshotId) && sameCopy(exercise.item?.snapshotId));
+  if (!latest) return 'none';
+  const canTryCase = latest.evidence.outcome === 'pass' && latest.answer.kind === 'answer' && !latest.evidence.afterClarification
+    && !latest.clarifications?.length && (latest.item?.level ?? 0) >= 2 && (source.studyLevels?.[latest.targetId] ?? 0) >= 2;
+  return canTryCase ? 'apply' : 'recall';
+}
+
+function plan(subject: Subject, advice: Advice): VerifyState {
+  return { phase: 'plan', subject, advice, start: advice === 'apply' ? 'apply' : 'recall' };
+}
+
+function planNode(source: VerifySource, { id, title }: { id: string; title: string }) {
+  const subject: Subject = { kind: 'node', id, title };
+  return plan(subject, suggest(source, subject));
+}
+
+export function openVerification(source: VerifySource, topic?: string): VerifyState {
+  const query = topic?.trim() ?? '';
+  const found = matches(source, query);
+  const only = found.length === 1 ? found[0] : undefined;
+  return query && only && normalize(only.title) === normalize(query) ? planNode(source, only) : { phase: 'search', query };
+}
+
+export function transition(state: VerifyState, event: VerifyEvent, source: VerifySource): VerifyState {
+  switch (state.phase) {
+    case 'search': {
+      if (event.type === 'search') return { phase: 'search', query: event.query };
+      if (event.type === 'choose') {
+        const node = matches(source, state.query).find((concept) => concept.id === event.id);
+        return node && verificationLabels(source.roadmap).has(node.id) ? planNode(source, node) : state;
+      }
+      if (event.type !== 'own') return state;
+      const title = state.query.trim();
+      const context = event.context.trim();
+      const distinct = isTutorTopic(title) && isTutorTopic(context) && normalize(title) !== normalize(context);
+      return distinct ? plan({ kind: 'own', title, context }, 'none') : state;
+    }
+    case 'plan':
+      if (event.type === 'change') return { phase: 'search', query: '' };
+      if (event.type === 'start') return { ...state, start: event.start };
+      if (event.type === 'confirm') return { phase: 'question', subject: state.subject, start: state.start, answer: '' };
+      return state;
+    case 'question': {
+      if (event.type === 'write') return { ...state, answer: event.answer };
+      const blank = !state.answer.trim();
+      if (event.type === 'compare' && !blank) return { ...state, phase: 'compare' };
+      if (event.type === 'help' && blank) return { ...state, phase: 'help', answer: '' };
+      return state;
+    }
+    default:
+      return state;
+  }
+}
+
+export function currentVerification(original: VerifyAnchor, current: VerifyAnchor | null, state: VerifyState, source: VerifySource) {
+  return current !== null && currentDraft(original, current) && original.projectId === current.projectId
+    && original.roadmapVersion === current.roadmapVersion && original.snapshotId === current.snapshotId
+    && (state.phase !== 'plan' || state.advice === suggest(source, state.subject));
+}
