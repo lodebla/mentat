@@ -1,4 +1,5 @@
 import { parse } from 'acorn';
+import { validValue } from './lab-state';
 
 /**
  * Inert reading of a generated HTML lab and rebuilding of its allowed content. The source is parsed by DOMParser (no scripts,
@@ -101,6 +102,7 @@ export function checkAttribute(element: Element, name: string, value: string): s
   else if (name === 'style') checkCss(value, true);
   else if (name === 'class') { if (!/^[\w\s-]{0,300}$/.test(value)) refuse('Classe non ammessa'); }
   else if (tag === 'input' && name === 'type') { if (!INPUT_TYPES.has(value.toLowerCase())) refuse(`Tipo di input non ammesso: ${value.slice(0, 20)}`); }
+  else if (name === 'maxlength' && (tag === 'input' || tag === 'textarea')) return /^\d+$/.test(value) && Number(value) <= 160 ? value : '160';
   else if (tag === 'button' && name === 'type') return 'button';
   else if (tag === 'canvas' && (name === 'width' || name === 'height')) { if (!/^\d{1,4}$/.test(value) || Number(value) > 2048) refuse('Dimensione del canvas non ammessa'); }
   else plainValue(value, 1000);
@@ -118,6 +120,7 @@ export function createAllowed(document: Document, namespace: string | null, tag:
   if (!HTML_TAGS.has(name)) refuse(`Elemento non ammesso: <${name.slice(0, 20)}>`);
   const element = document.createElement(name);
   if (name === 'button') element.setAttribute('type', 'button');
+  if (name === 'input' || name === 'textarea') element.setAttribute('maxlength', '160');
   return element;
 }
 
@@ -178,6 +181,7 @@ export function parseLab(source: string, document: Document): ParsedLab {
       }
       to.appendChild(made);
       copy(element, made, depth + 1);
+      if (made.localName === 'option' && !validValue((made as HTMLOptionElement).value)) refuse('Valore di opzione non salvabile');
     }
   };
   const content = document.createDocumentFragment();

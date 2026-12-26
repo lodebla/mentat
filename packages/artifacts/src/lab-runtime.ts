@@ -119,17 +119,17 @@ function controlReport(event: Event): [string, Value] | null {
   if (tag === 'input') {
     const input = target as HTMLInputElement;
     const type = input.type;
-    if (type === 'radio') return event.type === 'change' && input.checked ? [group ?? id ?? '', input.value.slice(0, 160)] : null;
+    if (type === 'radio') return event.type === 'change' && input.checked ? [group ?? id ?? '', group ? input.value : true] : null;
     const name = id ?? group ?? '';
     if (type === 'checkbox') return event.type === 'change' ? [name, input.checked] : null;
     if (type === 'button') return event.type === 'click' ? [name, true] : null;
     if (event.type !== 'input') return null;
     if (type === 'range' || type === 'number') { const value = Number(input.value); return input.value !== '' && Number.isFinite(value) ? [name, value] : null; }
-    return [name, input.value.slice(0, 160)];
+    return [name, input.value];
   }
   const name = id ?? group ?? '';
-  if (tag === 'select') return event.type === 'change' ? [name, (target as HTMLSelectElement).value.slice(0, 160)] : null;
-  if (tag === 'textarea') return event.type === 'input' ? [name, (target as HTMLTextAreaElement).value.slice(0, 160)] : null;
+  if (tag === 'select') return event.type === 'change' ? [name, (target as HTMLSelectElement).value] : null;
+  if (tag === 'textarea') return event.type === 'input' ? [name, (target as HTMLTextAreaElement).value] : null;
   if (tag === 'button') return event.type === 'click' ? [name, true] : null;
   return null;
 }
@@ -501,7 +501,12 @@ export async function mountLab(
     const handler = (event: Event): void => {
       if (stopped) return;
       const report = controlReport(event);
-      if (report && validName(report[0]) && validValue(report[1])) notify(report[0], report[1]);
+      if (!report || !validName(report[0])) return;
+      const control = event.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | HTMLButtonElement;
+      const valid = validValue(report[1]);
+      control.setCustomValidity(valid ? '' : 'Valore non salvato. Usa una sola riga di testo semplice, fino a 160 caratteri.');
+      if (valid) notify(report[0], report[1]);
+      else control.reportValidity();
     };
     return [type, handler] as const;
   });
