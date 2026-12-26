@@ -20,10 +20,11 @@ describe('Simulazioni in una pagina separata', () => {
     const html = await fetch(`${lab!.origin}/mentat-lab`);
     expect(html.status).toBe(200);
     const policy = html.headers.get('content-security-policy');
-    for (const directive of ["default-src 'none'", "connect-src 'none'", 'sandbox allow-scripts', 'frame-ancestors http://127.0.0.1:4010']) expect(policy).toContain(directive);
+    for (const directive of ["default-src 'none'", "connect-src 'none'", "form-action 'none'", 'sandbox allow-scripts', 'frame-ancestors http://127.0.0.1:4010']) expect(policy).toContain(directive);
     expect(policy).not.toContain('allow-same-origin');
     expect(html.headers.get('set-cookie')).toBeNull();
     await html.body?.cancel();
+    expect((await fetch(`${lab!.origin}/mentat-lab`, { method: 'POST' })).status).toBe(404);
     expect((await fetch(`${lab!.origin}/api/projects`)).status).toBe(404);
     expect((await fetch(`${lab!.origin.replace('localhost', '127.0.0.1')}/mentat-lab`)).status).toBe(404);
   });
@@ -49,7 +50,7 @@ describe('Simulazioni in una pagina separata', () => {
 
   it('tratta la sintesi come testo, non come un secondo canale per sorgente o immagini', () => {
     const source = '<p>Forza e massa</p>';
-    for (const semanticSummary of [source, 'Il risultato: <img src="x">', 'data:image/png;base64,test', '   ']) {
+    for (const semanticSummary of [source, 'Il risultato: <img src="x">', 'data:image/png;base64,test', '![grafico](https://example.test/1.png)', '   ']) {
       expect(() => artifactOutput({ content: [{ type: 'toolCall', name: 'submit_artifact', arguments: { type: 'interactive', source, semanticSummary } }] }, 'interactive')).toThrow('separate text');
     }
     expect(validLabState({ value: source })).toBe(false);

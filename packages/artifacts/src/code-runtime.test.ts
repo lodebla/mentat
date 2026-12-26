@@ -131,6 +131,11 @@ describe('runCode', () => {
     expect(output.log).toBe('');
     expect(output.error).toEqual(expect.any(String));
     expect(output.results).toEqual([{ name: 'A', passed: false, error: output.error }]);
+    const tests = Array.from({ length: 7 }, (_, i) => ({ name: `Caso ${i}`, source: 'assert(true);' }));
+    const tooMany = await run('main.js', [file('main.js', 'console.log("partito")')], tests);
+    expect(tooMany.log).toBe('');
+    expect(tooMany.error).toContain('6 test');
+    expect(tooMany.results).toEqual(tests.map(({ name }) => ({ name, passed: false, error: tooMany.error })));
   });
 
   it('stops an endless program within the wall budget and still runs the later tests', async () => {

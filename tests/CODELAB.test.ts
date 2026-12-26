@@ -17,6 +17,7 @@ describe('Esercizi di codice', () => {
     const full = Array.from({ length: 4 }, (_, n) => ({ path: `lib/${n}.js`, content: 'a'.repeat(100_000) }));
     expect(codingFilesProblem(full, 'lib/0.js')).toBeUndefined();
     expect(codingFilesProblem([...full, { path: 'x', content: 'b' }], 'lib/0.js')).toBeTruthy();
+    expect(codingFilesProblem([{ path: 'main.js', content: 'a'.repeat(100_001) }], 'main.js')).toBeTruthy();
     expect(codingFilesProblem([full[0]!, full[0]!], 'lib/0.js')).toBeTruthy();
     expect(codingFilesProblem([{ path: 'index.ts', content: 'console.log(1)' }], 'index.ts')).toBeTruthy();
   });
