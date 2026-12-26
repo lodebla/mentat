@@ -10,11 +10,27 @@ export type Profile = {
   readonly [K in Skill]: (Judgment & { readonly step: K extends 'application' ? Case : K }) | null;
 };
 
+const notation = (text: string) => text.normalize('NFKC').match(/`[^`\n]+`|[\p{L}\p{M}\p{N}]+/gu) ?? [];
+
+// Only the profile distinguishes literal code and reversed contrasts such as "p after, P before".
+function distinctNotation(first: string, second: string) {
+  if (first === second) return false;
+  const other = notation(second);
+  const changes = new Map<string, string>();
+  return notation(first).some((word, i) => {
+    const replacement = other[i];
+    if (!replacement || word === replacement || word.toLowerCase() !== replacement.toLowerCase()) return false;
+    if (word.startsWith('`') || changes.get(replacement) === word) return true;
+    changes.set(word, replacement);
+    return false;
+  });
+}
+
 export function earlierChecks({ previous, completed, current, entry, pairedWith, copied }: Path): Earlier {
   if (!completed.length || entry !== 'fresh' || pairedWith || copied) return {};
   const earlier: Partial<Record<Step, Judgment>> = {};
   const taken = new Set<Skill>();
-  const texts = new Set<ReturnType<typeof canonical>>();
+  const texts: { key: ReturnType<typeof canonical>; answer: string }[] = [];
   const firstHint = previous.findIndex(prompted);
   for (let i = previous.length; i >= 0; i--) {
     const { step, answer } = previous[i] ?? current;
@@ -24,8 +40,8 @@ export function earlierChecks({ previous, completed, current, entry, pairedWith,
     taken.add(skill);
     if (step !== 'recognize') {
       const text = canonical(answer);
-      if (texts.has(text)) continue;
-      texts.add(text);
+      if (texts.some((other) => other.key === text && !distinctNotation(other.answer, answer))) continue;
+      texts.push({ key: text, answer });
     }
     if (i < previous.length) earlier[step] = { value: 'unknown', guided: firstHint !== -1 && firstHint <= i };
   }

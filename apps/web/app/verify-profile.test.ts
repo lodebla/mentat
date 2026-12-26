@@ -82,6 +82,27 @@ it('excludes a skipped draft and does not award two checks for the same written 
   expect(run(same, previous('recall', 'yes'))).toBe(same);
 });
 
+it.each([
+  ['Uso `-r` per ordinare', 'Uso `-R` per ordinare'],
+  ['In Vim p incolla dopo, P prima', 'In Vim P incolla dopo, p prima'],
+])('keeps distinct notation in %j and %j without relaxing the independent pair', (first, second) => {
+  const start = run(begin('recall', 'apply'), write('recall', first));
+  const checked = run(start, move('recall'), write('explain', second), compare('explain'), previous('recall', 'yes'), self('no'));
+  expect(profile(checked)).toEqual({ ...none, recall: row('recall', 'yes'), explain: row('explain', 'no') });
+  const paired = run(start, move('recall', 'pair'), write('apply', second), compare('apply'));
+  expect(profile(paired)).toEqual(none);
+  expect(report(paired)?.kind).toBe('unmeasured');
+});
+
+it.each([
+  ['A volte è a destra', 'A VOLTE È A DESTRA.'],
+  ['Usa `p` e `P`', 'USA `ｐ` E `P`'],
+])('still excludes a repeated answer when %j is written as %j', (first, second) => {
+  const path = run(begin('recall', 'apply'), write('recall', first), move('recall'),
+    write('explain', second), compare('explain'), previous('recall', 'yes'));
+  expect(profile(path)).toEqual({ ...none, explain: row('explain') });
+});
+
 it('keeps the teaching example separate from the limit, even with the same wording', () => {
   const closed = run(applied, move('apply'), write('teach', 'Un esempio per chi inizia'), move('teach'),
     write('edge', 'Un esempio per chi inizia'), compare('edge'), self('yes'), previous('teach', 'no'));

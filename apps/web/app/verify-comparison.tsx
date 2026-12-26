@@ -94,6 +94,10 @@ function uncertainty(path: Comparison, gap: Report['gap'], reason?: string) {
 }
 
 function guidance(path: Comparison, rows: Profile, gap: Report['gap'], reason?: string) {
+  if (gap === 'retry' && Object.keys(path.earlier).length > 0) return {
+    missing: 'L’ultima risposta non contiene un testo da controllare.',
+    prompt: 'In «Risposte precedenti» puoi confrontare le altre risposte con la fonte.',
+  };
   const { application } = rows;
   if (application?.value === 'yes' && rows.explain?.value === 'no'
     && (path.current.step === application.step || path.current.step === 'explain')) {
