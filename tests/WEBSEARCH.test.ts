@@ -162,4 +162,15 @@ describe('Risorse esterne del Tutor', () => {
     expect((await pending).entry.webResources).toBeUndefined();
     expect(search.requests.length).toBe(before);
   }, 120_000);
+
+  it('non invia al modello gli URL delle risorse salvate nella conversazione, nemmeno nei turni successivi', async () => {
+    const { id, send } = await project('Le particelle');
+    await client.setWebSearch(id, preference(true, 0));
+    const { entry } = await send(query);
+    expect(entry.webResources?.[0]?.url).toBe(webUrl);
+    await client.setWebSearch(id, preference(false, 1));
+    const { offset } = await send();
+    expect(requests[offset]).toContain(entry.webResources![0]!.title);
+    expect(requests[offset]).not.toContain(webUrl);
+  }, 120_000);
 });
