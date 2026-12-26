@@ -77,7 +77,10 @@ export function requireLabChecker(): Promise<void> {
     await labPage();
     const browser = await launch(BUDGET_MS);
     await browser.close();
-  })();
+  })().catch((error) => {
+    probe = undefined;
+    throw error;
+  });
 }
 
 /**

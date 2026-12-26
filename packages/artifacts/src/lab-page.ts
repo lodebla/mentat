@@ -7,7 +7,10 @@ const pages: Partial<Record<Shell, Promise<{ html: string; policy: string }>>> =
 
 /** A single shell for the student's frame and the headless check. No generated/user data in the bundle or in a URL. */
 export function labPage(kind: Shell = 'lab') {
-  return pages[kind] ??= bundle(kind);
+  return pages[kind] ??= bundle(kind).catch((error) => {
+    delete pages[kind];
+    throw error;
+  });
 }
 
 async function scriptFor(entry: string, worker?: string) {
