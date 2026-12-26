@@ -91,8 +91,12 @@ function inline(text: string, keyBase: string): ReactNode[] {
   return nodes;
 }
 
-export function TutorMarkdown({ text }: { text: string }) {
-  return <div className="tutor-markdown">{markdownBlocks(text).map((block, index) => {
+export function TutorMarkdown({ text, literalParagraph = false }: { text: string; literalParagraph?: boolean }) {
+  const blocks = markdownBlocks(text);
+  if (literalParagraph && blocks.length === 1 && blocks[0]?.kind === 'paragraph') {
+    return <span style={{ whiteSpace: 'pre-wrap' }}>{text}</span>;
+  }
+  return <div className="tutor-markdown">{blocks.map((block, index) => {
     if (block.kind === 'code') return <pre key={index} tabIndex={0}><code>{block.lines.join('\n')}</code></pre>;
     if (block.kind === 'heading') return <p key={index} className="tutor-markdown-heading">{inline(block.text, String(index))}</p>;
     if (block.kind === 'list') {

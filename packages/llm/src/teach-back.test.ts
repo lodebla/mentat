@@ -6,6 +6,7 @@ import { toStrictToolSchema } from './strict-schema';
 const roles: readonly TeachBackStrategy[] = ['spiega', 'critico', 'allievo'];
 const node = { conceptId: 'sconto-percentuale', title: 'Prezzo dopo uno sconto', text: 'Credo 70. Mi correggo: 100*0,8*0,9=72. Uso quello che resta?' };
 const plain = { message: 'Proviamo con 80 euro e uno sconto del 25%.' };
+const pupil = { kind: 'regola' };
 const moves = {
   solido: { kind: 'solido', quote: '100*0,8*0,9=72', message: 'Il secondo sconto agisce sul residuo.' },
   vago: { kind: 'vago', quote: 'quello che resta?', message: 'A quale prezzo ti riferisci?' },
@@ -29,10 +30,12 @@ describe('Teach Back', () => {
         expect(accepted(strategy, { ...reply(intent, { kind: 'criterio' }), conceptId: 'decision' })).toBe(strategy === 'critico');
         continue;
       }
-      const presentations = intent === 'spiega' ? Object.values(moves) : [plain];
+      const presentations = intent === 'spiega' ? Object.values(moves) : [pupil, { kind: 'dato', quote: 'quello che resta' }];
       for (const presentation of presentations) expect(accepted(strategy, reply(intent, presentation))).toBe(!strategy || intent === strategy);
     }
     expect(accepted(strategy, reply('spiega'))).toBe(false);
+    expect(accepted(strategy, reply('allievo', plain))).toBe(false);
+    for (const intent of ['critico', 'spiega']) expect(accepted(strategy, reply(intent, pupil))).toBe(false);
     for (const intent of ['critico', 'allievo']) expect(accepted(strategy, reply(intent, moves.solido))).toBe(false);
     for (const intent of ['auto', 'giudice', '', undefined]) expect(accepted(strategy, reply(intent))).toBe(false);
   });
@@ -93,7 +96,7 @@ describe('Teach Back', () => {
     ]) expect(accepted(undefined, args)).toBe(false);
   });
 
-  it('writes the first line of each move and keeps a bare message as it is', () => {
+  it('renders the selected move without taking the heading or the invitation from the model', () => {
     const { deliver } = teachBackTurn({ ...node, strategy: 'spiega' });
     const delivered = (presentation: object, intent: TeachBackStrategy = 'spiega') => deliver(reply(intent, presentation));
     expect(delivered(moves.solido).presentation).toStrictEqual({ message: 'Il passaggio torna: «100*0,8*0,9=72».\n\nIl secondo sconto agisce sul residuo.' });
@@ -102,7 +105,7 @@ describe('Teach Back', () => {
     expect(delivered(moves.vago).presentation).toStrictEqual({ message: 'Da chiarire: «quello che resta?».\n\nA quale prezzo ti riferisci?' });
     expect(delivered(moves.mancante).presentation).toStrictEqual({ message: 'Manca un passaggio.\n\nSu quale base calcoli il secondo sconto？' });
     expect(delivered(moves.falso).presentation).toStrictEqual({ message: 'Da correggere: «70».\n\nIl secondo sconto non si somma al primo.' });
-    expect(delivered({ message: ' Quale dato?  ' }, 'allievo')).toStrictEqual(reply('allievo', { message: ' Quale dato?  ' }));
+    expect(teachBackTurn(node).deliver(reply('allievo', pupil))).toEqual(reply('allievo', { message: expect.stringMatching(/regola[^?]*\?$/i) }));
     const invitation = teachBackTurn(node).deliver(reply('critico', { kind: 'invito' }));
     expect(invitation).toMatchObject({ intent: 'critico', criticMove: 'invito', presentation: { message: expect.stringContaining('scelta') } });
     expect(invitation.presentation.message).not.toContain('sconto');
@@ -115,32 +118,39 @@ describe('Teach Back', () => {
     expect(JSON.stringify(call)).not.toContain('quello che resta');
   });
 
-  it('keeps the plain role free of scores, coverage, questions, artifacts and references', () => {
+  it('keeps Allievo free of scores, coverage, questions, artifacts and references', () => {
     const { registry } = teachBackTurn({ ...node, strategy: 'allievo' });
     for (const args of [
-      ...['', '   ', '\n\t '].map((message) => reply('allievo', { message })),
-      { ...reply('allievo'), targetIds: ['a'] },
-      { ...reply('allievo'), question: 'Quanto paghi?' },
-      { ...reply('allievo'), previousAnswer: 'correct' },
-      { ...reply('allievo'), presentation: { message: 'Guarda.', artifacts: [{ type: 'diagram', goal: 'sconto' }] } },
-      { ...reply('allievo'), presentation: { message: 'Guarda.', codeRefs: [] } },
+      reply('allievo', plain),
+      { ...reply('allievo', pupil), targetIds: ['a'] },
+      { ...reply('allievo', pupil), question: 'Quanto paghi?' },
+      { ...reply('allievo', pupil), previousAnswer: 'correct' },
+      reply('allievo', { ...pupil, message: 'Guarda.' }),
+      reply('allievo', { ...pupil, artifacts: [{ type: 'diagram', goal: 'sconto' }] }),
+      reply('allievo', { ...pupil, codeRefs: [] }),
     ]) expect(registry.parse('explain', args).call).toMatchObject({ argumentError: expect.any(String) });
   });
 
   it.each(['openai', 'anthropic'] as const)('sends %s the restricted schema before decoding', (dialect) => {
     const tool = teachBackTurn({ ...node, strategy: 'allievo' }).registry.tools[0]!;
     const strict = toStrictToolSchema(tool.parameters, dialect) as {
-      properties: { intent: { const?: unknown }; presentation: { properties: Record<string, { pattern?: string }>; additionalProperties: unknown } };
+      properties: { intent: { const?: unknown }; presentation: { anyOf: { properties: { kind: { const: string } }; required: string[]; additionalProperties: boolean }[] } };
       additionalProperties: unknown;
     };
     expect(Object.keys(strict.properties).sort()).toEqual(['conceptId', 'intent', 'presentation']);
     expect(strict.additionalProperties).toBe(false);
     expect(strict.properties.intent.const).toBe('allievo');
-    expect(Object.keys(strict.properties.presentation.properties)).toEqual(['message']);
-    expect(strict.properties.presentation.additionalProperties).toBe(false);
-    const pattern = new RegExp(strict.properties.presentation.properties.message!.pattern!);
-    expect(pattern.test(' \n ')).toBe(false);
-    expect(pattern.test(' Ok ')).toBe(true);
+    const forms = strict.properties.presentation.anyOf;
+    expect(forms.map((form) => form.properties.kind.const).sort()).toEqual(['applica', 'calcolo', 'dato', 'regola']);
+    for (const form of forms) {
+      expect(form.additionalProperties).toBe(false);
+      expect(form.properties).not.toHaveProperty('message');
+      expect(form.required.includes('quote')).toBe(form.properties.kind.const !== 'regola');
+      if (form.properties.kind.const === 'calcolo') {
+        expect(form.required).toEqual(expect.arrayContaining(['operation', 'left', 'right', 'comparison', 'relation']));
+        expect(form.properties).not.toHaveProperty('result');
+      }
+    }
   });
 
   it.each(['openai', 'anthropic'] as const)('keeps the four choices inside a closed %s object', (dialect) => {

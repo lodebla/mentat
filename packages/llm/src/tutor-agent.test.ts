@@ -135,6 +135,31 @@ it('keeps a rejected Teach Back response out of the stream and accepts only the 
   expect(partial).toEqual([]);
 });
 
+it('keeps a fabricated comparison out of both the stream and the accepted Allievo answer', async () => {
+  requests.length = 0;
+  const quote = 'Il massimo è la media più tre';
+  const move = { kind: 'calcolo', quote, example: 'Una coda con media 20 minuti', left: 20, operation: '+', right: 3, unit: 'minuti', relation: 'massimo' };
+  const offer = (presentation: object) => ({ name: 'explain', args: { conceptId: 'coda', intent: 'allievo', presentation } });
+  script.push(offer({ message: 'Hai sbagliato. Voto 4.' }),
+    offer({ ...move, comparison: { value: 28, reference: 'ho aspettato 28 minuti' } }),
+    offer({ ...move, comparison: { value: 26, reference: 'ho aspettato 26 minuti' } }));
+  const accepted: unknown[] = [];
+  const partial: string[] = [];
+  const result = await runTutorAgent({
+    session: createPiModelSession({ configuration: configure(), endpoint }),
+    teachBack: teachBackTurn({ conceptId: 'coda', title: 'Attese', text: `${quote}. Oggi ho aspettato 26 minuti.`, strategy: 'allievo' }),
+    conceptId: 'coda', silenceTimeoutMs: 5_000,
+    onProvisional: async (text) => { partial.push(text); },
+    onMessage: async (_message, _usage, _usd, delivered) => { accepted.push(delivered); },
+  });
+  expect(result).toEqual({ action: 'explain', args: { conceptId: 'coda', intent: 'allievo', presentation: {
+    message: expect.stringMatching(/20 \+ 3 = 23.*26.*3.*\?$/s),
+  } } });
+  expect(JSON.stringify(result)).not.toMatch(/28|Voto/);
+  expect(accepted).toEqual([false, false, result]);
+  expect(partial).toEqual([]);
+});
+
 it('corrects a Spiega move against the current text and delivers the same written reply live and to the stored call', async () => {
   requests.length = 0;
   const move = (presentation: object) => ({ name: 'explain', args: { conceptId: 'sconti', intent: 'spiega', presentation } });

@@ -9,8 +9,8 @@ const pendingQuestion = 'Quale misura useresti per il perimetro?';
 const text = 'Per coprire il quadrato conto le file e le caselle di ogni fila.';
 const revision = 'Moltiplico il numero di file per il numero di caselle in una fila.';
 const feedback = 'Come passi dal numero di file al totale delle caselle?';
-const result = 'Con quattro file da quattro conto sedici caselle.';
-const response = (intent: string, message: string) => ({ name: 'explain', args: { conceptId: 'a', intent, presentation: { message } } });
+const count = { kind: 'calcolo', quote: revision, example: 'Quattro file da quattro', left: 4, operation: '*', right: 4,
+  unit: 'caselle', relation: 'valore', comparison: null };
 
 test('aprire Teach Back non invia la bozza, cambiare ruolo e rivedere la spiegazione non risponde alla domanda', async ({ page }) => {
   test.setTimeout(140_000);
@@ -22,7 +22,7 @@ test('aprire Teach Back non invia la bozza, cambiare ruolo e rivedere la spiegaz
     switch (requests.length) {
       case 1: return { name: 'ask', args: { conceptId: 'a', intent: 'Ragionare', presentation: { message: question }, question, response: { kind: 'choice', options: ['Tre metri.', 'Nove metri.'] } } };
       case 2: return { name: 'explain', args: { conceptId: 'a', intent: 'spiega', presentation: { kind: 'mancante', message: feedback } }, hold: release.promise };
-      case 3: return response('allievo', result);
+      case 3: return { name: 'explain', args: { conceptId: 'a', intent: 'allievo', presentation: count } };
       case 4: return teach('Tre per tre fa nove.');
       case 5: return { name: 'ask', args: { conceptId: 'a', intent: 'Distinguere', presentation: { message: pendingQuestion }, question: pendingQuestion, response: { kind: 'free_text' } } };
       case 6: return { name: 'explain', args: { conceptId: 'decision', intent: 'critico', presentation: { kind: 'criterio' } } };
@@ -100,7 +100,7 @@ test('aprire Teach Back non invia la bozza, cambiare ruolo e rivedere la spiegaz
       await dialog.getByRole('radio', { name: 'Allievo' }).check();
       await explanation.fill(revision);
       await submit.click();
-      await expect(chat.getByText(result, { exact: true })).toBeVisible();
+      await expect(chat.getByText(/Quattro file da quattro.*16 caselle/s)).toBeVisible();
       await expect(chat.getByText('Allievo · scelto da te', { exact: true })).toBeVisible();
       await expect(chat.getByText(/Teach Back · Caselle per fila/)).toBeVisible();
       expect(posts[1]).toMatchObject({ text: revision, teachBack: { topic: 'Caselle per fila', strategy: 'allievo' } });

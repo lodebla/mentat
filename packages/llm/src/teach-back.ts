@@ -1,12 +1,12 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { TeachBackStrategySchema, type CriticFocus, type TeachBackChoice, type TeachBackStrategy } from '@mentat/contract';
 import { criticTurn } from './critic';
+import { pupilFormat, pupilForms, pupilGuide, pupilMessage, pupilProblem, pupilProblems } from './pupil';
 import { createTutorToolRegistry, type ExplainArgs } from './tutor-tools';
 
 const closed = { additionalProperties: false } as const;
 const message = Type.String({ pattern: '\\S' });
 const quote = Type.String({ pattern: '\\S', description: 'Un frammento breve e continuo, copiato alla lettera da text.' });
-const plain = Type.Object({ message }, closed);
 const quoted = <K extends string>(kind: K) => Type.Object({ kind: Type.Literal(kind), quote, message }, closed);
 const moves = {
   solido: {
@@ -43,7 +43,7 @@ const roles: Readonly<Record<TeachBackStrategy, string>> = {
     + ' Non chiedere di riscrivere per un’esitazione o un refuso innocuo. Non supporre una svista.'
     + ` Mentat scrive la riga iniziale e l’eventuale citazione. In message prosegui in testo semplice senza ripeterla.\n${guide}`,
   critico: 'critico: proponi di isolare una scelta. Hai già letto le ragioni, quindi non iniziare tu il confronto.',
-  allievo: 'allievo: segui la regola ricevuta su dati nuovi e mostra la conseguenza. Se la regola manca o non è applicabile senza un dato come una soglia, chiedi quel dato, non inventarlo. Se la conseguenza contraddice un dato osservato, mostra lo scarto. Non fingere un errore e non confermare il falso.',
+  allievo: pupilGuide,
 };
 
 const common = 'Sei il Tutor. In Teach Back la persona spiega a te un procedimento, una scelta o una regola.'
@@ -57,28 +57,27 @@ const parameters = <I extends TSchema, P extends TSchema>(intent: I, presentatio
 const byRole = {
   spiega: parameters(Type.Literal('spiega'), Type.Union(forms)),
   critico: parameters(Type.Literal('critico'), Type.Object({ kind: Type.Literal('invito') }, closed)),
-  allievo: parameters(Type.Literal('allievo'), plain),
+  allievo: parameters(Type.Literal('allievo'), Type.Union([...pupilForms])),
 } satisfies Record<TeachBackStrategy, TSchema>;
-const delegated = parameters(TeachBackStrategySchema, Type.Union([plain, byRole.critico.properties.presentation, ...forms]));
+const delegated = parameters(TeachBackStrategySchema, Type.Union([byRole.critico.properties.presentation, ...forms, ...pupilForms]));
 type TeachBackArgs = Static<typeof delegated>;
 
 const problems = {
   text: '/presentation/message contiene caratteri non validi',
-  missing: '/presentation richiede kind per spiega',
-  extra: '/presentation per allievo contiene soltanto message',
+  role: '/presentation/kind non corrisponde al ruolo scelto in intent',
   invite: '/presentation per critico contiene soltanto kind invito',
   quote: '/presentation/quote non corrisponde al testo inviato',
   question: '/presentation/message richiede una sola domanda che termina con ?',
   stop: '/presentation/message non deve contenere domande',
 };
-const safeReasons = new Set(Object.values(problems));
+const safeReasons = new Set([...Object.values(problems), ...pupilProblems]);
 
 function validatePresentation({ intent, presentation }: TeachBackArgs, text: string) {
-  if (!('message' in presentation)) return intent === 'critico' ? undefined : problems.invite;
+  if (presentation.kind === 'invito') return intent === 'critico' ? undefined : problems.role;
   if (intent === 'critico') return problems.invite;
+  if (!('message' in presentation)) return intent === 'allievo' ? pupilProblem(presentation, text) : problems.role;
+  if (intent !== 'spiega') return problems.role;
   if (!presentation.message.isWellFormed() || presentation.message.includes('\0')) return problems.text;
-  if (!('kind' in presentation)) return intent === 'spiega' ? problems.missing : undefined;
-  if (intent !== 'spiega') return problems.extra;
   if ('quote' in presentation && (!presentation.quote.isWellFormed() || !text.includes(presentation.quote))) return problems.quote;
   const body = presentation.message.trim();
   const mark = body.search(/[?？]/u);
@@ -90,9 +89,9 @@ function validatePresentation({ intent, presentation }: TeachBackArgs, text: str
 
 function deliver(validated: unknown): ExplainArgs & { criticMove?: 'invito' } {
   const { conceptId, intent, presentation } = validated as TeachBackArgs;
-  if (!('message' in presentation)) return { conceptId, intent, criticMove: 'invito',
+  if (presentation.kind === 'invito') return { conceptId, intent, criticMove: 'invito',
     presentation: { message: 'Vuoi confrontarti con il Critico? Indica solo la scelta. Il Critico non leggerà questa spiegazione.' } };
-  if (!('kind' in presentation)) return { conceptId, intent, presentation };
+  if (!('message' in presentation)) return { conceptId, intent, presentation: { message: pupilMessage(presentation) } };
   const { heading } = moves[presentation.kind];
   const first = 'quote' in presentation
     ? `${heading}: «${presentation.quote}»${presentation.quote.endsWith('.') ? '' : '.'}`
@@ -101,8 +100,7 @@ function deliver(validated: unknown): ExplainArgs & { criticMove?: 'invito' } {
 }
 
 const choose = 'Scegli il ruolo dopo aver letto text. Privilegia il passaggio da chiarire (spiega), il criterio di una scelta (critico) o la conseguenza di una regola (allievo). Se più ruoli servirebbero, scegli il primo ostacolo verificabile.';
-const otherForm = 'Per allievo usa solo presentation.message.';
-const formats = { spiega: spiegaForm, allievo: otherForm };
+const formats = { spiega: spiegaForm, allievo: pupilFormat };
 
 export function teachBackTurn(input: Readonly<TeachBackChoice & {
   conceptId: string; title: string; text: string; defense?: { choice: string; focus: CriticFocus };
@@ -110,7 +108,7 @@ export function teachBackTurn(input: Readonly<TeachBackChoice & {
   if (input.strategy === 'critico') return criticTurn(input);
   const { conceptId, title, topic, text, strategy } = input;
   const instruction = strategy ? `La persona ha scelto il ruolo ${roles[strategy]}` : `${choose}\n${Object.values(roles).join('\n')}`;
-  const format = strategy ? formats[strategy] : `${spiegaForm} ${otherForm} Per critico usa solo presentation.kind invito.`;
+  const format = strategy ? formats[strategy] : `${spiegaForm} ${pupilFormat} Per critico usa solo presentation.kind invito.`;
   const retry = `Usa una sola chiamata explain, il conceptId del contesto e il ruolo consentito in intent. ${format}`;
   return {
     systemPrompt: `${common} ${instruction}\n${format}`,

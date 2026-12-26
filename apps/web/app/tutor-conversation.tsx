@@ -609,7 +609,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     const { role } = latest.teachBack;
     if (role !== 'critico') {
       const { topic, strategy } = original.teachBack;
-      return <button className="small" type="button" onClick={() => teachBack.open({ topic, strategy, text: original.text }, role === 'spiega' ? latest.text : undefined)}>Rivedi la spiegazione</button>;
+      return <button className="small" type="button" onClick={() => teachBack.open({ topic, strategy, text: original.text }, latest.text)}>Rivedi la spiegazione</button>;
     }
     if (!('move' in latest.teachBack) || latest.teachBack.turnId !== shown?.turnId) return null;
     const { move } = latest.teachBack;
@@ -634,7 +634,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.author === 'tutor'
         ? <div className="tutor-text"><strong>Tutor:</strong> {entry.teachBack && 'role' in entry.teachBack && entry.teachBack.role !== 'allievo'
           ? <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span>
-          : <TutorMarkdown text={entry.text} />}</div>
+          : <TutorMarkdown text={entry.text} literalParagraph={!!entry.teachBack} />}</div>
         : <p className="tutor-text"><strong>Tu:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.replyToEntryId && everyEntry.find((question) => question.entryId === entry.replyToEntryId)?.options?.includes(entry.text)
           ? <InlineMarkdown text={entry.text} /> : entry.text}</span></p>}
       {entry.interrupted && <p className="tutor-note" data-tone="danger">risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}

@@ -14,6 +14,13 @@ describe('the Tutor’s Markdown', () => {
     ]);
   });
 
+  it('conserva gli elenchi storici di Allievo ma non interpreta i marcatori di una citazione', () => {
+    const pupil = (text: string) => renderToStaticMarkup(createElement(TutorMarkdown, { text, literalParagraph: true }));
+    expect(pupil('Un caso di ieri:\n- **Primo** valore\n- Secondo valore')).toContain('<ul><li><strong>Primo</strong> valore</li><li>Secondo valore</li></ul>');
+    const quote = 'Applico la regola «Oltre **50 euro** uso `base + 2`».\nCaso ipotetico: una fattura da 58 euro.';
+    expect(pupil(quote)).toContain(quote);
+  });
+
   it('leaves the content of code literal, inline and in a block', () => {
     expect(html('Usa `a * b * c` e poi:\n```sql\nSELECT **tutto** FROM t;\n```')).toBe(
       '<div class="tutor-markdown"><p>Usa <code>a * b * c</code> e poi:</p><pre tabindex="0"><code>SELECT **tutto** FROM t;</code></pre></div>');

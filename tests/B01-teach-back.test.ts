@@ -9,6 +9,7 @@ import { studyEnvironment } from './fixtures/study';
 
 const answer = (intent: TeachBackStrategy, message: string) => ({ name: 'explain', args: { conceptId: 'a', intent, presentation: { message } } });
 const explain = (presentation: object) => ({ name: 'explain', args: { conceptId: 'a', intent: 'spiega', presentation } });
+const missingRule = { name: 'explain', args: { conceptId: 'a', intent: 'allievo', presentation: { kind: 'regola' } } };
 const question = 'Quanto vale il braccio della leva?';
 const ask = { name: 'ask', args: { conceptId: 'a', intent: 'Ragionare', presentation: { message: question }, question, response: { kind: 'free_text' } } };
 const exercise = { name: 'exercise', args: { conceptId: 'a', knowledgeTarget: 'a1', intent: 'Verificare', presentation: { message: 'Una prova.' } } };
@@ -71,8 +72,7 @@ it('fa scegliere il ruolo sul solo testo inviato, senza voto, risposta implicita
     expect(await searchHistory(db, caller, { query: 'leva' })).toMatchObject({ results: [{ entryId: first.entryId }] });
     expect(await start()).toEqual(receipt);
     await expect(client.sendTutorMessage(projectId, { ...command, commandId: newCommandId() })).rejects.toMatchObject({ status: 409 });
-    const trial = answer('allievo', 'Con il braccio doppio ottengo metà forza.');
-    enqueue(explain({ kind: 'mancante', message: 'Quale regola manca?' }), { name: 'explain', args: { ...trial.args, conceptId: 'b' } }, trial);
+    enqueue(explain({ kind: 'mancante', message: 'Quale regola manca?' }), { name: 'explain', args: { ...missingRule.args, conceptId: 'b' } }, missingRule);
     const revision = await client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), text: 'Cambiamo nodo',
       teachBack: { afterTurnId: after.turnId!, conceptId: 'a', strategy: 'allievo' } });
     await expect.poll(async () => (await chat()).status, { timeout: 20_000 }).toBe('idle');
@@ -80,7 +80,7 @@ it('fa scegliere il ruolo sul solo testo inviato, senza voto, risposta implicita
     expect(revised.nextStep).toBeUndefined();
     expect(revised.entries.slice(-2)).toMatchObject([
       { text: 'Cambiamo nodo', teachBack: { strategy: 'allievo' } },
-      { text: trial.args.presentation.message, teachBack: { entryId: revision.refs.entryId, role: 'allievo' } },
+      { text: expect.stringMatching(/regola[^?]*\?$/i), teachBack: { entryId: revision.refs.entryId, role: 'allievo' } },
     ]);
     expect(requests[count + 3]).not.toContain(command.text);
     expect((await client.getStudyCoach(projectId)).active?.guidance).toEqual(preferences.active!.guidance);
@@ -137,8 +137,7 @@ it('ritenta il testo originale solo sul guasto indicato, non consuma la coda e n
     const base = { sessionId, expectedActivationVersion: 1 };
     const choice = { conceptId: 'a', strategy: 'spiega' as const, afterTurnId: (await chat()).turnId! };
     const command = { ...base, commandId: newCommandId(), text: 'Vorrei fare un esercizio.', teachBack: choice };
-    const wrong = answer('allievo', 'Non richiesto');
-    enqueue({ ...wrong, hold: failing.promise }, wrong, wrong);
+    enqueue({ ...missingRule, hold: failing.promise }, missingRule, missingRule);
     const failed = await client.sendTutorMessage(projectId, command);
     await begin('Che cosa rappresenta pi greco?');
     failing.resolve();

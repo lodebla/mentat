@@ -335,6 +335,15 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     });
     await expect.poll(async () => (await ada.client.getProject(study.projectId)).conversation?.entries.at(-1),
       { timeout: 60_000 }).toMatchObject({ author: 'tutor', teachBack: { entryId: refs.entryId, role: 'spiega' } });
+    const pupil = (presentation: Record<string, unknown>): TutorStep => ({ kind: 'call', name: 'explain',
+      args: { conceptId: 'joins', intent: 'allievo', presentation } });
+    tutorSteps.push(pupil({ kind: 'regola', result: 74521 }), pupil({ kind: 'regola' }));
+    const { refs: pupilRefs } = await ada.client.sendTutorMessage(study.projectId, {
+      commandId: newCommandId(), sessionId: study.sessionId, expectedActivationVersion: focus.activationVersion, text: 'È lo standard.',
+      teachBack: { afterTurnId: refs.turnId!, conceptId: 'joins', strategy: 'allievo' },
+    });
+    await expect.poll(async () => (await ada.client.getProject(study.projectId)).conversation?.entries.at(-1),
+      { timeout: 60_000 }).toMatchObject({ author: 'tutor', teachBack: { entryId: pupilRefs.entryId, role: 'allievo' } });
     // A `next` on a request the learner never made: the code blocks it and the loop corrects it.
     await say(ada, study, 'Spiegami ancora', { kind: 'call', name: 'next', args: { reason: 'learner_request' } }, explain('Ancora una spiegazione'));
     // The Tutor proposes an exercise: its reference answer and criteria are in the internal materials.
@@ -374,6 +383,12 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       expect(calls.map((step) => JSON.parse(step.text!).presentation.kind)).toEqual([
         { redacted: 'learner', length: expect.any(Number) }, 'solido',
       ]);
+      const pupilTurn = (JSON.parse(surface) as Trace).turns.find((item) => item.turnId === pupilRefs.turnId)!;
+      const attempts = pupilTurn.steps.filter((step) => step.kind === 'tool_call' && step.tool === 'explain');
+      expect(attempts.map((step) => JSON.parse(step.text!).presentation.result)).toEqual([
+        { redacted: 'text', length: 5 }, undefined,
+      ]);
+      expect(JSON.stringify(pupilTurn)).not.toContain('74521');
     }
 
     // The answer: graded, and never copied into the technical logs.

@@ -1,5 +1,6 @@
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { describe, expect, it } from 'vitest';
+import { teachBackTurn } from './teach-back';
 import { NOTEBOOK_TUTOR_TOOL, WEB_SEARCH_TUTOR_TOOL } from './tutor-agent';
 import { CORE_TUTOR_TOOLS, HISTORY_TUTOR_TOOLS, REPOSITORY_TUTOR_TOOLS } from './tutor-tools';
 import { structuralArguments, TRACE_FIELDS, tutorTraceSteps } from './tutor-trace';
@@ -23,6 +24,8 @@ const message = (content: AssistantMessage['content'], stopReason: AssistantMess
 describe('I21: the turn trace is structural', () => {
   it('classifies every string field of every Tutor tool schema', () => {
     const fields = new Set<string>();
+    const teachBack = teachBackTurn({ conceptId: 'n', title: 'Una regola', text: 'Una previsione' });
+    for (const tool of teachBack.registry.tools) stringFields(tool.parameters, null, fields);
     for (const tool of [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, WEB_SEARCH_TUTOR_TOOL]) stringFields(tool.parameters, null, fields);
     expect([...fields].filter((field) => !(field in TRACE_FIELDS))).toEqual([]);
   });
@@ -88,6 +91,18 @@ describe('I21: the turn trace is structural', () => {
     const saved = steps.filter((step) => step.kind === 'tool_call').map((step) => JSON.parse(step.text!).presentation.kind);
     expect(saved).toEqual(['solido', 'vago', 'mancante', 'falso',
       ...calls.slice(4).map((value) => ({ redacted: 'learner', length: JSON.stringify(value).length }))]);
+  });
+
+  it('hides Allievo cases, quantities and quoted observations even on a refused call', () => {
+    const calculation = { kind: 'calcolo', quote: 'Regola privata', example: 'Caso privato', left: 51347, operation: '+', right: 71729,
+      relation: 'massimo', unit: 'unità private', comparison: { value: 80003, reference: 'dato privato' } };
+    const malformed = { example: { path: 'privato' }, comparison: { from: 81129 }, consequence: { kind: 'privato' },
+      result: 74521, unexpected: [84521, { reading: 94521 }] };
+    for (const presentation of [calculation, malformed]) {
+      const saved = JSON.stringify(structuralArguments({ conceptId: 'attese', intent: 'allievo', presentation }));
+      expect(saved).toContain('attese');
+      expect(saved).not.toMatch(/privat|51347|71729|80003|81129|74521|84521|94521/);
+    }
   });
 
   it('redacts the provider error and keeps no prose of the model', () => {

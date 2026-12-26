@@ -23,6 +23,8 @@ export const TRACE_FIELDS: Readonly<Record<string, 'keep' | 'verdict' | 'text' |
   pattern: 'text', query: 'text', language: 'text',
   objective: 'text', entry: 'text', content: 'text', task: 'text', hint: 'text', name: 'text', source: 'criterion',
   quote: 'learner', learnerRequest: 'learner', alreadyKnown: 'learner',
+  comparison: 'learner', reference: 'learner', example: 'solution', consequence: 'solution', unit: 'solution',
+  left: 'solution', right: 'solution', operation: 'solution', relation: 'solution',
   criteria: 'criterion', rubric: 'criterion',
   solution: 'solution', referenceAnswer: 'solution', acceptedAnswers: 'solution', correct: 'solution', correctOptionId: 'solution', distractorRationale: 'solution',
 };
@@ -46,6 +48,7 @@ export function structuralArguments(value: unknown, key: string | null = null): 
     return [name, structuralArguments(entry, name)];
   }));
   if (typeof value === 'string') return field === 'keep' ? redactSecrets(value) : { redacted: 'text', length: value.length };
+  if (typeof value === 'number' && field !== 'keep') return { redacted: 'text', length: String(value).length };
   return value;
 }
 

@@ -9,7 +9,7 @@ import { canSubmit, currentDraft, explanationLimit, recoverTeachBack, topicLimit
 const roles = {
   spiega: { label: 'Spiega', hint: 'Il Tutor ti indica il passaggio che funziona o quello da rivedere. Anche una formula può bastare.' },
   critico: { label: 'Critico', hint: 'Il Critico vede solo la scelta che invii. Puoi cambiare idea o fermarti.' },
-  allievo: { label: 'Allievo', hint: 'Il Tutor prova la tua regola con dati diversi. Controlla se il risultato torna.' },
+  allievo: { label: 'Allievo', hint: 'Scrivi la regola e, se lo hai, un risultato da confrontare. Senza un risultato l’Allievo prova un caso nuovo.' },
 } satisfies Record<TeachBackStrategy, { label: string; hint: string }>;
 const choices = [undefined, ...Object.keys(roles) as TeachBackStrategy[]];
 export const roleLabel = (role: TeachBackStrategy) => roles[role].label;
@@ -43,7 +43,8 @@ function Dialog({ state, anchor, title, edit, close, send, discard }: {
     : choosing ? !validTopic(value) ? `Scrivi la scelta su una riga di massimo ${topicLimit} caratteri.` : null
     : !answering && !validTopic(draft.topic) ? `Scrivi il concetto su una riga di massimo ${topicLimit} caratteri.`
     : value.length > explanationLimit ? `Riduci il testo a ${explanationLimit} caratteri.` : null;
-  return <dialog ref={ref} aria-label="Teach Back" className="study-coach teach-back" data-critic={draft.strategy === 'critico' || undefined} onCancel={close}
+  const compact = draft.strategy === 'critico' || draft.strategy === 'allievo' || !!feedback;
+  return <dialog ref={ref} aria-label="Teach Back" className="study-coach teach-back" data-compact={compact || undefined} onCancel={close}
     onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}>
     <header><h2>Teach Back</h2><button className="ghost small" type="button" onClick={close}>Riprendi lo studio</button></header>
     {answering ? defense && <div className="study-advice" id={`${id}-question`}>
