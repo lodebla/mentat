@@ -228,10 +228,15 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const sectionStart = sections.at(-1)?.seq ?? 0;
   const parsed = parseDraft(text);
   const draftTarget = latest?.hasQuestion && !latest.interrupted ? latest : waitingQuestion;
-  const newQuestion = draftTarget?.activityLabel ? draftTarget : undefined;
-  const previousQuestion = newQuestion && draftQuestion && !replyTo && text.trim() && parsed.kind === 'text'
-    ? everyEntry.find((entry) => entry.entryId === draftQuestion && entry.open && entry.seq > sectionStart && entry.seq < newQuestion.seq)
-    : undefined;
+  // A later clarification may ask another question without carrying the activity label.
+  // A reload may also have paged the original question out of the log; its id is still
+  // checked by the server when the learner explicitly chooses to answer it.
+  const newQuestion = draftTarget && draftTarget.seq > sectionStart ? draftTarget : undefined;
+  const originalId = newQuestion && draftQuestion !== newQuestion.entryId && !replyTo && text.trim() && parsed.kind === 'text' ? draftQuestion : null;
+  const original = originalId ? everyEntry.find((entry) => entry.entryId === originalId) : undefined;
+  const previousQuestion = original
+    ? original.open && newQuestion && original.seq < newQuestion.seq ? original : undefined
+    : originalId && olderCursor !== undefined ? { entryId: originalId, text: 'domanda precedente non caricata' } : undefined;
   const requests = rephrases.pending.filter(({ request }) => request.expectedActivationVersion === snapshot.focus.activationVersion);
   const commandPending = requests.some(({ request }) => rephrases.sending.has(request.commandId));
   const failure = requests.find(({ request }) => rephrases.sending.get(request.commandId) === 'retrying')
