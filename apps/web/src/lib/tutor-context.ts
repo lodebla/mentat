@@ -1,3 +1,4 @@
+import type { WebResource } from '@mentat/contract';
 import { attachmentPlaceholder, preparationContext, probeVerifiedTargetIds, REPHRASE_LABELS, type ConceptAvailability, type LearningResult, type PreparationProjectFacts, type PrerequisiteToRevisit, type PretestOrientation, type RephraseChoice, type ReviewNeedFact, type RoadmapProposal, type SummaryAttachment, type TargetExerciseState, type TargetProgress } from '@mentat/engine';
 import { dataDate, withoutInactiveSourceContent, type PretestQuestion, type ReviewReport, type StoredSummary } from '@mentat/db';
 
@@ -135,7 +136,13 @@ export interface TutorContextEntry {
   readonly replyToEntryId?: string;
   readonly rephraseOf?: string;
   readonly attachmentIds?: readonly string[];
+  readonly webResources?: readonly WebResource[];
   readonly artifacts?: readonly { readonly artifactVersion?: number; readonly dataSource?: { readonly retrievedAt: string } }[];
+}
+
+/** The Tutor sees the same metadata on first use and in later turns. The link itself belongs to the learner. */
+export function tutorWebResource({ title, source, resourceId, language, estimatedDuration, contentType, reasonForSelection }: WebResource) {
+  return { title, source, resourceId, language, estimatedDuration, contentType, reasonForSelection };
 }
 
 /** A chart whose data «Aggiorna dati» replaced is described by its new version: the Tutor also learns from when the data dates. */
@@ -181,8 +188,10 @@ export function tutorConversationContext(input: {
   conversation: Record<string, unknown>; entries: readonly TutorContextEntry[]; attachments: ReadonlyMap<string, readonly SummaryAttachment[]>;
   inactive: ReadonlyMap<string, string>; compaction: StoredSummary | null; chat: StoredSummary | null; continuity: StoredSummary | null; nodeId?: string;
 }): TutorConversationContext {
-  const entries = input.entries.map(({ attachmentIds, nodeId, ...rawEntry }) => {
-    const entry = { ...withDataUpdates(withoutInactiveSourceContent(rawEntry, input.inactive)), ...(nodeId !== undefined && nodeId !== input.nodeId ? { nodeId } : {}) };
+  const entries = input.entries.map(({ attachmentIds, nodeId, webResources, ...rawEntry }) => {
+    const entry = { ...withDataUpdates(withoutInactiveSourceContent(rawEntry, input.inactive)),
+      ...(webResources ? { webResources: webResources.map(tutorWebResource) } : {}),
+      ...(nodeId !== undefined && nodeId !== input.nodeId ? { nodeId } : {}) };
     if (!attachmentIds) return entry;
     const known = input.attachments.get(entry.entryId) ?? [];
     const placeholders = known.flatMap((attachment) => attachmentPlaceholder(attachment) ?? []);

@@ -19,7 +19,7 @@ import { tutorPluginTools } from '@mentat/llm';
 import { accountNow, chatSectionIdle, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
-import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EVALUATION_COVERAGE_REFUSAL, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, PREVIOUS_ANSWER_REFUSAL, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow, type TutorQuestionFact } from './tutor-context';
+import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EVALUATION_COVERAGE_REFUSAL, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, PREVIOUS_ANSWER_REFUSAL, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, tutorWebResource, unknownTargetRefusal, type NodeEvidenceRow, type TutorQuestionFact } from './tutor-context';
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
 import type { CriticFocus, ProviderSimulationOutcome, TeachBackChoice } from '@mentat/contract';
 import { teachBackTurn } from '@mentat/llm';
@@ -370,8 +370,7 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
           target, state: targetStates.find((item) => item.targetId === args.knowledgeTarget), signal: cancellation.signal, now: runtime.clock.now() }, args);
         if (webRead.webSearchIssue === 'refused') return { error: 'refused', hint: 'Usa solo paroleWeb e un obiettivo del nodo attivo.' };
         sentWebQuery = true;
-        const result = webRead.webResources?.map(({ title, source, resourceId, language, estimatedDuration, contentType, reasonForSelection }) =>
-          ({ title, source, resourceId, language, estimatedDuration, contentType, reasonForSelection })) ?? { error: webRead.webSearchIssue };
+        const result = webRead.webResources?.map(tutorWebResource) ?? { error: webRead.webSearchIssue };
         // A provider retry restarts the agent. Replay only this turn's selection, in memory, without a second external request.
         confirmedReads.push({ conceptId: 'web:risorse didattiche', result });
         return result;
