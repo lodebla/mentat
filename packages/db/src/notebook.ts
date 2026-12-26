@@ -190,9 +190,16 @@ async function applyChange(scope: CommandScope, input: Write, imported?: Source)
         ? await client.query<{ source_id: string }>(`DELETE FROM notebook_marks m USING notebook_sources s
             WHERE m.id = $1 AND m.source_id = s.id AND s.project_id = $2 RETURNING m.source_id`, [markId, projectId])
         : await client.query<{ source_id: string }>(`UPDATE notebook_marks m SET note = $3, note_terms = to_tsvector('simple', $4) FROM notebook_sources s
-            WHERE m.id = $1 AND m.source_id = s.id AND s.project_id = $2 AND m.kind = 'note' RETURNING m.source_id`,
-          [markId, projectId, change.note.trim(), indexTerms(change.note).join(' ')]);
-      if (!result.rows[0]) return missing;
+            WHERE m.id = $1 AND m.source_id = s.id AND s.project_id = $2 AND m.kind = 'note' AND m.note = $5 RETURNING m.source_id`,
+          [markId, projectId, change.note.trim(), indexTerms(change.note).join(' '), change.expectedNote]);
+      if (!result.rows[0]) {
+        if (change.action === 'editNote' && (await client.query(
+          `SELECT 1 FROM notebook_marks m JOIN notebook_sources s ON s.id = m.source_id
+           WHERE m.id = $1 AND s.project_id = $2 AND m.kind = 'note'`, [markId, projectId])).rowCount) {
+          return { kind: 'conflict', conflictType: 'notebook_changed', factId: markId, message: 'La nota è cambiata. Copia la bozza prima di riaprire la nota.' };
+        }
+        return missing;
+      }
       sourceId = result.rows[0].source_id;
       break;
     }

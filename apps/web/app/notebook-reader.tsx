@@ -26,7 +26,8 @@ type Panel =
   | { mode: 'selection'; span: ReaderSpan }
   | { mode: 'items'; span: ReaderSpan; at: number | null }
   | { mode: 'note'; span: ReaderSpan; draft: string }
-  | { mode: 'editNote'; span: ReaderSpan; markId: string; draft: string }
+  | { mode: 'editNote'; span: ReaderSpan; markId: string; expectedNote: string; draft: string }
+  | { mode: 'stale'; span: ReaderSpan; draft: string }
   | { mode: 'remove'; span: ReaderSpan; markId: string }
   | { mode: 'explain'; span: ReaderSpan; draft: string; compare: boolean }
   | { mode: 'done'; span: ReaderSpan; text: string; offerExplain: boolean };
@@ -196,7 +197,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     return !first || !last || (first.top >= scroller.scrollTop && last.top + last.height <= scroller.scrollTop + scroller.clientHeight);
   }
 
-  const hasDraft = () => busyRef.current || ((panel.mode === 'note' || panel.mode === 'editNote' || panel.mode === 'explain') && panel.draft.trim() !== '');
+  const hasDraft = () => busyRef.current || ('draft' in panel && panel.draft.trim() !== '');
 
   function readSelection(): boolean {
     const root = textRef.current;
@@ -261,7 +262,11 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
   useEffect(() => {
     revealRef.current = null;
     setBanner(null);
-    show({ mode: 'closed' });
+    setFailure(null);
+    setPreview(null);
+    setPanel((current) => 'draft' in current && current.draft.trim()
+      ? { mode: 'stale', span: current.span, draft: current.draft }
+      : { mode: 'closed' });
   }, [source.sourceId, source.version]);
 
   useLayoutEffect(() => {
@@ -286,7 +291,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     setOverlays(wanted.flatMap(([kind, span]) => (span ? [{ kind, rects: passageRects(runs(), content, span) }] : [])));
   }, [focusSpan, pending, cover, preview, layout, body]);
 
-  const docked = narrow || coarse || panel.mode === 'explain' || panel.mode === 'done';
+  const docked = narrow || coarse || panel.mode === 'explain' || panel.mode === 'done' || panel.mode === 'stale';
   useLayoutEffect(() => {
     const element = panelRef.current;
     const scroller = scrollRef.current;
@@ -490,7 +495,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
                 <button type="button" className="small ghost" data-testid="notebook-reader-edit-note"
                   onClick={() => {
                     focusPanelRef.current = true;
-                    show(note ? { mode: 'editNote', span: itemSpan, markId: item.markId, draft: item.note } : { mode: 'note', span: itemSpan, draft: '' });
+                    show(note ? { mode: 'editNote', span: itemSpan, markId: item.markId, expectedNote: item.note, draft: item.note } : { mode: 'note', span: itemSpan, draft: '' });
                   }}>
                   <Glyph name="note" />{note ? 'Modifica nota' : 'Aggiungi nota'}
                 </button>
@@ -530,6 +535,12 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     switch (panel.mode) {
       case 'closed':
         return null;
+      case 'stale':
+        return <div className="nr-form">
+          <p role="alert">Il documento è cambiato. Copia la bozza prima di selezionare di nuovo il passaggio.</p>
+          <textarea aria-label="Bozza da recuperare" rows={3} readOnly value={panel.draft} />
+          <button type="button" className="small ghost" onClick={() => close(true)}>Scarta la bozza</button>
+        </div>;
       case 'selection': {
         const span = panel.span;
         const hasText = /\S/.test(text.slice(span.start, span.end).replaceAll('\uFFFC', ''));
@@ -560,7 +571,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
           event.preventDefault();
           if (!note) return;
           if (current.mode === 'note') void mark(current.span, 'note', 'Nota salvata.', note);
-          else void run(key, current.span, () => onChange({ action: 'editNote', markId: current.markId, note }), 'Nota aggiornata.');
+          else void run(key, current.span, () => onChange({ action: 'editNote', markId: current.markId, expectedNote: current.expectedNote, note }), 'Nota aggiornata.');
         }}>
           <p className="nr-quote"><q>{quote(current.span)}</q></p>
           {noteField(`${id}-note`, 'Nota', 'Resta accanto al passaggio; il Tutor la può cercare.', current.draft, (draft) => setPanel({ ...current, draft }), 'notebook-reader-note-field')}
