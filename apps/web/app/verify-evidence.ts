@@ -8,15 +8,19 @@ export type Evidence =
   | { readonly kind: 'single' | 'paired' | 'guided' | 'recent' | 'unavailable' | 'copied' | 'duplicate' | 'empty' }
   | { readonly kind: 'review' | 'confirmed'; readonly marks: Marks };
 
+const meaningful = /(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}\p{Sm}]/u;
+
 export function substantive(answer: string): boolean {
-  return /(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}\p{Sm}]/u.test(answer);
+  return meaningful.test(answer) || meaningful.test(answer.normalize('NFKC'));
 }
 
-const tokens = /[\p{L}\p{M}\p{N}]+|(?<=\d)[.,:](?=\d)|!(?==)|['′](?=\()|[\p{S}*/%&#@\\()[\]{}_-]/gu;
+const wordsAndSymbols = /[\p{L}\p{M}\p{N}]+|(?<=\d)[.,:](?=\d)|['′](?=\()|[\p{S}*/%&#@\\()[\]{}_-]/u;
+const factorial = /(?<=(?<![\p{L}\p{M}])\p{L}\p{M}*|[\p{N})])!+(?=\s*(?:$|[\p{Sm}*/%)\]}-]))/u;
+const tokens = new RegExp(`${wordsAndSymbols.source}|!=|${factorial.source}`, 'gu');
 
 function canonical(answer: string) {
   const plain = answer.replace(/(?!\s)[\p{Default_Ignorable_Code_Point}\p{Cc}]/gu, '')
-    .normalize('NFKC').toLowerCase().replace(/[\u2010-\u2013\u2212]/g, '-');
+    .normalize('NFKC').toLowerCase().replace(/[\p{Pd}\u2212]/gu, '-');
   return plain.match(tokens)?.join(' ');
 }
 

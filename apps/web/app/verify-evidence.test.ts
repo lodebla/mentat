@@ -178,3 +178,28 @@ it.each([['ｘ＜３', 'x < 3'], ['x−1', 'x - 1'], ['caffè', 'CAFFE\u200b\u03
       write('apply', second), { type: 'compare', from: 'apply' });
     expect(evidence(run(closed, ...yes))).toEqual({ kind: 'duplicate' });
   });
+
+const judged = (first: string, second: string) => evidence(run(begin('recall', 'apply'), write('recall', first),
+  move('recall', 'pair'), write('apply', second), { type: 'compare', from: 'apply' })).kind;
+
+it.each([
+  ['Controllo il dato – poi scelgo', 'Controllo il dato — poi scelgo'], ['dato ‐ poi', 'dato ― poi'],
+  ['n!+1', 'n! + 1'], ['Funziona!', 'funziona'], ['Davvero!! Sì', 'davvero sì'], ['x!=3', 'x != 3'], ['℃', '°C'],
+  ['A', '\u200bA!?'], ['3! Poi controllo', '3 poi controllo'], ['n!!?', 'n'],
+])('treats %j and %j as the same text', (first, second) => {
+  expect(judged(first, second)).toBe('duplicate');
+});
+
+it.each([
+  ['x-1', 'x+1'], ['x — 1', 'x 1'], ['n! + 1', 'n + 1'], ['n!', 'n'], ['3!', '3'], ['(n+1)!', '(n+1)'],
+  ['x! = 3', 'x != 3'], ['℃', '℉'],
+  ['n! - 1', 'n - 1'], ['n!!', 'n!'],
+])('lets %j and %j be reviewed as different answers', (first, second) => {
+  expect(judged(first, second)).toBe('review');
+});
+
+it('takes a unit written as one sign as an answer in both places', () => {
+  expect(destination(run(begin('recall', 'apply'), write('recall', '℃')), 'pair', 'apply')).toBe('apply');
+  expect(destination(run(paired, write('apply', '℃')), 'other', 'apply')).toBeUndefined();
+  expect(evidence(compared('℃')).kind).toBe('review');
+});
