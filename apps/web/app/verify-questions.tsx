@@ -3,7 +3,6 @@ import { VerificationComparison } from './verify-comparison';
 import { evidence, isPair, type Evidence } from './verify-evidence';
 import { canExtend, destination, type Attempt, type Case, type Cue, type Path, type PathEvent, type Step } from './verify-path';
 
-const caseCheck = 'Senza questo concetto decideresti allo stesso modo? Indica il passaggio che lo richiede. Cambia un solo dato per mettere alla prova la tua scelta.';
 const tasks: Record<Step, { title: string; question: string; check: string }> = {
   recognize: {
     title: 'Riconosci la differenza',
@@ -28,17 +27,17 @@ const tasks: Record<Step, { title: string; question: string; check: string }> = 
   apply: {
     title: 'Applica il concetto',
     question: 'Due squadre ottengono lo stesso risultato con metodi diversi. Per una nuova sede hai metà delle risorse. Quale condizione richiesta dal concetto controlleresti per scegliere il metodo?',
-    check: caseCheck,
+    check: 'Senza questo concetto decideresti allo stesso modo? Indica il passaggio che lo richiede. Cambia un solo dato per mettere alla prova la tua scelta.',
   },
   audit: {
     title: 'Controlla il rapporto',
     question: 'Un rapporto propone di passare da una prova a dieci in parallelo. Cosa prevede questo concetto al cambiare della scala? Chiedi un solo dato che potrebbe smentirti.',
-    check: caseCheck,
+    check: 'Quale risultato ti aspetti se le dieci prove si svolgono una dopo l’altra invece che in parallelo?',
   },
   handover: {
     title: 'Decidi al cambio di turno',
     question: 'Chi ti passa il turno ha invertito due passaggi. Il risultato sembra corretto. Quale relazione prevista dal concetto deve ancora valere? Come la controlleresti senza rifare il lavoro?',
-    check: caseCheck,
+    check: 'Senza questo concetto, come faresti a capire se lo scambio dei passaggi ha cambiato il risultato?',
   },
   teach: {
     title: 'Prova a insegnarlo',

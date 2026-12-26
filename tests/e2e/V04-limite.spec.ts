@@ -55,6 +55,7 @@ test('su telefono il limite è facoltativo, distinto e rettificabile anche inizi
       await expect(result).toContainText('da una prova a dieci');
       await expect(result).toContainText(/Cosa prevedi.*Quale dato ti smentirebbe/);
       await pick(/Hai applicato la regola.*dieci/, 'Sì');
+      await expect(result).toContainText(/previsione.*dato che potrebbe smentirla/);
       await pick(/Era un caso nuovo/, 'Sì');
       await expect(result).toContainText('Confermato da te · 5/5');
       await expect(result).toContainText('ricordo nel tempo');
@@ -84,6 +85,7 @@ test('su telefono il limite è facoltativo, distinto e rettificabile anche inizi
       await expect(dialog.getByRole('radio', { name: 'Sì', exact: true })).toHaveCount(3);
       await pick(/a memoria coincide/, 'Sì');
       await pick(/Hai applicato la regola.*invertito i passaggi.*senza rifare il lavoro/, 'Sì');
+      await expect(result).toContainText('la relazione da preservare e come controllarla');
       await pick(/Era un caso nuovo/, 'Sì');
       await expect(result).toContainText('Confermato da te · 4/5');
     } finally { await phone.close(); }

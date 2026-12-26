@@ -36,9 +36,9 @@ it.each<[string, Path, Step, Check, Report, Report]>([
   ['a trace', traced, 'reconstruct', 'follow',
     { kind: 'provisional', level: 2, strength: 'follow', gap: 'application' },
     { kind: 'provisional', level: null, strength: null, gap: 'follow' }],
-  ['an explanation', run(recalled, move('recall', 'more'), write('explain', 'un dettaglio')), 'explain', 'follow',
-    { kind: 'provisional', level: 2, strength: 'follow', gap: 'application' },
-    { kind: 'provisional', level: null, strength: null, gap: 'follow' }],
+  ['an explanation', run(recalled, move('recall', 'more'), write('explain', 'un dettaglio')), 'explain', 'explain',
+    { kind: 'provisional', level: 2, strength: 'explain', gap: 'application' },
+    { kind: 'provisional', level: null, strength: null, gap: 'explain' }],
   ['a case after options and a trace', run(explained, move('explain', 'more'), write('apply', 'una scelta')), 'apply', 'guided',
     { kind: 'provisional', level: 3, strength: 'guided', gap: 'alone' },
     { kind: 'provisional', level: null, strength: null, gap: 'guided' }],
@@ -69,7 +69,7 @@ it.each<[string, Path, Step, Check, Report, Report]>([
 
 it('judges only the last task, never a skipped draft or practice', () => {
   const skipped = run(recalled, move('recall', 'more'), write('explain', 'un dettaglio'), compare('explain'));
-  expect(singleCriterion(skipped)).toBe('follow');
+  expect(singleCriterion(skipped)).toBe('explain');
   const practice = run(recalled, { type: 'help', from: 'recall' });
   expect(report(practice)).toBeNull();
   expect(run(practice, self('yes'))).toBe(practice);

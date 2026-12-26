@@ -58,6 +58,19 @@ test('una scelta guidata non dimostra autonomia e uno zero richiede un no esplic
     await expect(result).toContainText('non conferma che la traccia ti abbia aiutato');
     await expect(result).not.toContainText(/\d\/5/);
     await expect(dialog.getByRole('region', { name: 'Rapporto su Alfa' })).toHaveCount(0);
+    await button('Torna alla chat').click();
+    await input.fill('/verify Congestione della rete');
+    await input.press('Enter');
+    await dialog.getByLabel(/Precisa il contesto/).fill('Copie di sicurezza in parallelo');
+    await button('Usa questo contesto').click();
+    await radio('Usarlo in un caso').check();
+    await button('Conferma e inizia').click();
+    await expect(dialog).toContainText('dieci in parallelo');
+    await dialog.getByLabel('Il tuo primo tentativo').fill('Prevedo una coda. Mi smentirebbe un tempo di attesa nullo.');
+    await button('Termina e rivedi').click();
+    await radio('Sì').check();
+    await expect(result).toContainText(/previsione.*dato che potrebbe smentirla/);
+    await expect(result).not.toContainText(/\d\/5/);
   } finally { await provider.close(); }
 });
 

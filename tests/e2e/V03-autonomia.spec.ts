@@ -90,7 +90,7 @@ test('due tentativi indipendenti danno una conferma personale; copia, confronto 
       await expect(yes).toBeInViewport();
     };
     await yesByKeyboard(recall);
-    await expect(outcome).toHaveText(/^Provvisorio.*richiamo.*scelta/);
+    await expect(outcome).toHaveText(/^Provvisorio.*richiamo.*metà delle risorse/);
     await yesByKeyboard(application);
     await expect(outcome).toHaveText(/^Provvisorio.*senza aiuti/);
     await yesByKeyboard(alone);

@@ -1,7 +1,7 @@
 import { evidence, substantive, type Evidence, type Extension, type Verdict } from './verify-evidence';
 import type { Path, Step } from './verify-path';
 
-export type Check = 'recognize' | 'follow' | 'guided' | 'recall' | 'application' | 'teach' | 'edge';
+export type Check = 'recognize' | 'follow' | 'explain' | 'guided' | 'recall' | 'application' | 'teach' | 'edge';
 export type Report =
   | { readonly kind: 'unmeasured'; readonly level: null; readonly strength: null; readonly gap: 'source' | 'retry' }
   | { readonly kind: 'provisional'; readonly level: 0 | 1 | 2 | 3 | null; readonly strength: Check | null; readonly gap: Check | 'alone' }
@@ -11,7 +11,7 @@ export type Report =
 const checks: Record<Step, Check> = {
   recognize: 'recognize',
   reconstruct: 'follow',
-  explain: 'follow',
+  explain: 'explain',
   recall: 'recall',
   apply: 'application',
   audit: 'application',
@@ -23,6 +23,7 @@ const checks: Record<Step, Check> = {
 const outcomes: Record<Check, { readonly yes: 1 | 2 | 3 | null; readonly next: Check | 'alone'; readonly no: 0 | null }> = {
   recognize: { yes: 1, next: 'follow', no: 0 },
   follow: { yes: 2, next: 'application', no: null },
+  explain: { yes: 2, next: 'application', no: null },
   guided: { yes: 3, next: 'alone', no: null },
   recall: { yes: null, next: 'application', no: null },
   application: { yes: null, next: 'recall', no: null },

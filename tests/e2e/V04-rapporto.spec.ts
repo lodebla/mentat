@@ -82,6 +82,16 @@ test('il rapporto distingue richiamo, scelta e autonomia senza dare un voto o in
     await expect(again).toHaveValue('');
     await again.fill('Il recupero deve finire prima della scadenza.');
     await expect(button('Prova anche un caso')).toBeVisible();
+    await button('Spiega il perché').click();
+    await dialog.getByLabel('La tua risposta').fill('Diversamente da una replica, la copia conserva uno stato precedente.');
+    await button('Termina e rivedi').click();
+    const detail = /dettaglio che distingue i due concetti.*perché conta/;
+    const result = dialog.getByRole('status');
+    await pick(detail, 'Sì');
+    await expect(result).toContainText(/2\/5.*quel dettaglio distingue i due concetti/);
+    await pick(detail, 'No');
+    await expect(result).toContainText(/Confronta due esempi simili.*dettaglio li distingue e perché conta/);
+    await expect(result).not.toContainText('2/5');
     await expect(progress()).resolves.toEqual(before);
     expect(await page.evaluate((texts) => [localStorage, sessionStorage].some((store) => Object.values(store).some((item) => texts.some((text) => item.includes(text)))), [rule, decision, 'Confermato da te'])).toBe(false);
     expect(writes).toEqual([]);
