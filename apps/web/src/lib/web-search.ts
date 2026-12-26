@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { WebResource } from '@mentat/contract';
 import { approveUrl, egressRequest, testEgressBoundary, type EgressResponse, type HostPolicy } from '@mentat/egress';
+import { opaqueSearchToken } from './public-search-terms';
 import { rankSearchResults, safeResultHost, type WebContentType, type WebSearchLevel } from './web-search-ranking';
 
 /**
@@ -57,8 +58,7 @@ export function validWebQuery(query: string): boolean {
     if (OPERATOR_WORDS.has(word) || /^[-+!]/.test(word) || !/[\p{L}\p{N}]/u.test(word)) return false;
     if (word.includes('#') && !/^[cf]#$/i.test(word)) return false;
     if (word.length > 24 || (/\.[\p{L}\p{N}-]{2,}/u.test(word) && !/^\d{1,3}\.\d{1,3}$/.test(word))) return false;
-    const digits = word.match(/\p{N}/gu)?.length ?? 0;
-    return !(word.length >= 8 && digits >= 3 && /\p{L}/u.test(word));
+    return !opaqueSearchToken(word);
   });
 }
 

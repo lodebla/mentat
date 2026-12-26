@@ -75,7 +75,7 @@ export function WebSearchSettings({ snapshot, client, onReload }: { snapshot: Pr
       <textarea rows={2} maxLength={960} readOnly={enabled} disabled={busy} value={words}
         onChange={(event) => setDraft({ projectId, version, text: event.currentTarget.value })} />
     </label>
-    {!enabled && !publicTerms && <p className="search-exclusion-hint">Scrivi fino a 96 parole separate da spazi, senza frasi tra virgolette, indirizzi o link.</p>}
+    {!enabled && !publicTerms && <p className="search-exclusion-hint">Scrivi fino a 96 parole separate da spazi, senza virgolette, indirizzi, link o codici. Separa le sigle dai numeri, per esempio RFC 9110.</p>}
     {message && <p role="alert" className="web-search-error">{message}</p>}
   </section>;
 }
