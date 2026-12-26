@@ -198,11 +198,11 @@ async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<boolea
   }
 }
 
-async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: TutorTurn, cancellation: AbortController) {
+async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: TutorTurn, cancellation: AbortController, teachBack: ReturnType<typeof teachBackTurn> | undefined) {
   const pool = runtime.database.pool;
   const notebookReads: NotebookHit[] = [];
   let webRead: WebRead = {};
-  if (!turn.teach_back_entry_id) {
+  if (!teachBack) {
     // Outside any transaction: a failure leaves the log and the pending activity as they are and the context uncompacted.
     const compaction = await ensureSummary({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, kind: 'compaction', accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
     const continuity = await settleContinuity({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
@@ -457,6 +457,22 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
       },
     } as const;
   }
+  return { mode: 'teach_back', guidance: null, notebookReads, webRead, agent: { teachBack, previousInternalReads: 0 } } as const;
+}
+
+async function readTutorRequest(pool: Pool, turnId: string, turn: TutorTurn): Promise<
+  { local: DeliveredAction } | { teachBack: ReturnType<typeof teachBackTurn> | undefined }
+> {
+  if (!turn.teach_back_entry_id) {
+    const messages = await pool.query<{ text: string; reply_to_entry_id: string | null; explain_again: unknown; from_notebook: boolean }>(
+      `SELECT text, reply_to_entry_id, explain_again, from_notebook FROM tutor_entries
+       WHERE turn_id=$1 AND author='learner' AND delivery_status='delivered' AND teach_back IS NULL ORDER BY seq DESC LIMIT 1`, [turnId]);
+    const latestMessage = messages.rows[0];
+    if (latestMessage && turn.kind !== 'preparation' && !latestMessage.from_notebook && latestMessage.reply_to_entry_id === null && latestMessage.explain_again === null && isExplicitSessionChangeRequest(latestMessage.text, turn.kind)) {
+      return { local: { action: 'next', args: { reason: 'learner_request' } } };
+    }
+    return { teachBack: undefined };
+  }
   const { rows } = await pool.query<{ text: string; title: string; teach_back: TeachBackChoice; critic_move: 'choice' | CriticFocus | null; decision: string | null }>(
     `SELECT e.text, e.teach_back, e.critic_move, choice.text AS decision, COALESCE(concept->>'title', $3) AS title
      FROM tutor_entries e
@@ -466,14 +482,19 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
      WHERE e.id=$1 AND e.session_id=$2 AND e.author='learner'`,
     [turn.teach_back_entry_id, turn.session_id, turn.node_id]);
   const entry = rows[0];
-  if (!entry || (entry.teach_back.strategy === 'critico' && !entry.critic_move)) throw new Error('Teach Back is no longer available.');
+  if (!entry) throw new Error('Teach Back is no longer available.');
+  if (entry.teach_back.strategy === 'critico' && !entry.critic_move) {
+    return { local: { action: 'explain', args: {
+      conceptId: turn.node_id, intent: 'critico', criticMove: 'invito',
+      presentation: { message: 'Per riprendere il confronto, indica solo la scelta. Non ho inviato di nuovo la tua spiegazione.' },
+    } } };
+  }
   let defense: { choice: string; focus: CriticFocus } | undefined;
   if (entry.critic_move && entry.critic_move !== 'choice') {
     if (!entry.decision) throw new Error('The original choice is no longer available.');
     defense = { choice: entry.decision, focus: entry.critic_move };
   }
-  const teachBack = teachBackTurn({ conceptId: turn.node_id, title: entry.title, text: entry.text, ...entry.teach_back, defense });
-  return { mode: 'teach_back', guidance: null, notebookReads, webRead, agent: { teachBack, previousInternalReads: 0 } } as const;
+  return { teachBack: teachBackTurn({ conceptId: turn.node_id, title: entry.title, text: entry.text, ...entry.teach_back, defense }) };
 }
 
 async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
@@ -514,12 +535,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     held.release();
   };
   try {
-    const messages = await pool.query<{ text: string; reply_to_entry_id: string | null; explain_again: unknown; from_notebook: boolean }>(
-      `SELECT text, reply_to_entry_id, explain_again, from_notebook FROM tutor_entries
-       WHERE turn_id=$1 AND author='learner' AND delivery_status='delivered' AND teach_back IS NULL ORDER BY seq DESC LIMIT 1`, [turnId]);
-    const latestMessage = messages.rows[0];
-    if (latestMessage && turn.kind !== 'preparation' && !latestMessage.from_notebook && latestMessage.reply_to_entry_id === null && latestMessage.explain_again === null && isExplicitSessionChangeRequest(latestMessage.text, turn.kind)) {
-      outcome = await completeTutorTurn(runtime, turnId, turn, { action: 'next', args: { reason: 'learner_request' } });
+    const request = await readTutorRequest(pool, turnId, turn);
+    if ('local' in request) {
+      outcome = await completeTutorTurn(runtime, turnId, turn, request.local);
       return;
     }
     // The current configuration of the Tutor, with a shared lock that keeps it and its endpoint unchanged until the model has answered:
@@ -539,7 +557,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const secrets = await readProviderSecrets(runtime.vault, modelConfiguration, turn.account_id, () => runtime.clock.now());
     const session = createPiModelSession({ configuration: modelConfiguration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
     configurationPending = false;
-    const prepared = await prepareTutorInput(runtime, turnId, turn, cancellation);
+    const prepared = await prepareTutorInput(runtime, turnId, turn, cancellation, request.teachBack);
     const { guidance, notebookReads, agent, mode } = prepared;
     const suggestion = guidance ? { studySuggestion: guidance.suggestion } : {};
     let attemptNumber = 0;

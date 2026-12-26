@@ -421,6 +421,8 @@ Se manca la conferma, **Riprova invio** ripete la stessa richiesta. Dopo una ric
 
 Se il Tutor non ha risposto, **Riprova** sul messaggio di errore chiede una nuova risposta. Verificare l’invio da solo non fa ripartire il Tutor. Puoi anche scegliere **Riprendi la domanda** e rispondere con una delle opzioni originali senza riprovare Teach Back.
 
+Se avevi chiesto il **Critico** prima che la scelta avesse un campo separato e non avevi ricevuto risposta, **Riprova** non invia di nuovo la spiegazione. Premi **Indica la scelta** e scrivi la decisione. La spiegazione originale resta nella chat. Per vedere l’invito non devi ricollegare l’account del fornitore. Per ricevere la domanda sulla nuova scelta, invece, il Tutor deve potersi collegare.
+
 La spiegazione e la replica restano nella chat. Non entrano nei riassunti né nelle ricerche del Tutor nella cronologia. Non consumano le spiegazioni consecutive del metodo di studio, non sostituiscono l’aiuto necessario dopo errori ripetuti e non annullano una proposta di cambiare nodo. Durante l’attesa della replica non si apre un nuovo allenamento.
 
 Quando il Tutor ha finito, **Torna alla domanda** mette in pausa il chiarimento e riporta il focus alla domanda che avevi scelto con **Rispondi**. Altrimenti ritrovi la domanda in sospeso della sezione corrente o, con **Torna al messaggio**, il punto che stavi leggendo. **Rivedi il chiarimento** torna alla spiegazione già ricevuta. **Chiudi il chiarimento** toglie il rimando, non i messaggi. Questi passaggi non inviano la bozza, non scelgono una risposta e non cambiano nodo. Dopo una ricarica usa **Rispondi** per indirizzare esplicitamente la bozza a una domanda. Un nuovo messaggio di studio o un cambio di nodo conclude il rientro.

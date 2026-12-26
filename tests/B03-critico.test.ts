@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import type { SendTutorMessageRequest } from '../packages/contract/src/index';
+import { createDatabase } from '../packages/db/src/index';
 import { newCommandId } from '../packages/sdk/src/index';
 import { tutorRequestContext } from '../packages/testing/src/tutor-requests';
 import { studyEnvironment } from './fixtures/study';
@@ -122,4 +123,45 @@ it('ritenta con la stessa domanda, ma un messaggio libero interrompe la difesa e
     await expect(post('answer', 'Dopo lo stop.')).rejects.toMatchObject({ status: 409 });
     await expect(client.retryTutor(projectId, { ...base, commandId: newCommandId(), failedTurnId: stopped.refs.turnId! })).rejects.toMatchObject({ status: 409 });
   } finally { hold.resolve(); await close(); }
+}, 95_000);
+
+it.each(['locale', 'scollegato'])('Riprova su una vecchia spiegazione invita a scegliere senza inviarla di nuovo (Tutor %s)', async (provider) => {
+  const { project, client, requests, enqueue, environment, close } = await studyEnvironment();
+  const db = createDatabase(environment.databaseUrl);
+  try {
+    const { projectId, sessionId, send } = await project('Le attese');
+    const ordinary = { name: 'explain', args: { conceptId: 'a', intent: 'Rispondere', presentation: { message: 'Partiamo dai tempi.' } } };
+    await send('Partiamo.', ordinary);
+    const chat = async () => (await client.getProject(projectId)).conversation!;
+    const base = { sessionId, expectedActivationVersion: 1 };
+    const text = 'Uso la deviazione standard perché il cliente capisce i minuti.';
+    enqueue(ordinary, ordinary, ordinary);
+    const { refs } = await client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), text,
+      teachBack: { afterTurnId: (await chat()).turnId!, conceptId: 'a', strategy: 'critico', critic: 'choice' } });
+    await expect.poll(async () => (await chat()).status, { timeout: 20_000 }).toBe('failed');
+    // B02 stored the entire explanation, with no evidence of an isolated choice.
+    await db.pool.query('UPDATE tutor_entries SET critic_move=NULL WHERE id=$1', [refs.entryId]);
+    if (provider === 'scollegato') {
+      await client.configureModel({ role: 'tutor', provider: 'openai', api: 'openai-responses', accessMode: 'subscription',
+        model: 'gpt-6.1-sol', endpointCredentialId: null, apiKeyCredentialId: null, parameters: {} });
+      const { disclosureId } = (await client.getProviderDisclosures()).find((d) => d.role === 'tutor')!;
+      await client.acknowledgeProviderDisclosure({ role: 'tutor', disclosureId });
+    }
+    const count = requests.length;
+    const retry = { ...base, commandId: newCommandId(), failedTurnId: refs.turnId! };
+    const receipt = await client.retryTutor(projectId, retry);
+    await expect.poll(async () => (await chat()).status, { timeout: 20_000 }).toBe('idle');
+    expect(await client.retryTutor(projectId, retry)).toEqual(receipt);
+    const entries = (await chat()).entries;
+    expect(entries.filter((entry) => entry.text === text)).toHaveLength(1);
+    expect(entries.at(-1)?.teachBack).toEqual({ role: 'critico', move: 'invito', entryId: refs.entryId, turnId: receipt.refs.turnId });
+    await expect(client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), text: 'Una ragione.',
+      teachBack: { afterTurnId: receipt.refs.turnId!, conceptId: 'a', strategy: 'critico', critic: 'answer' } })).rejects.toMatchObject({ status: 409 });
+    if (provider === 'scollegato') {
+      await client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), text: 'Uso la deviazione standard.',
+        teachBack: { afterTurnId: receipt.refs.turnId!, conceptId: 'a', strategy: 'critico', critic: 'choice' } });
+      await expect.poll(chat, { timeout: 20_000 }).toMatchObject({ status: 'failed', unavailability: 'reconnect_required' });
+    }
+    expect(requests).toHaveLength(count);
+  } finally { await db.pool.end(); await close(); }
 }, 95_000);
