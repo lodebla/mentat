@@ -89,6 +89,7 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
   const [importing, setImporting] = useState(false);
   const [lastRun, setLastRun] = useState<Finished | null>(null);
   const [lastTest, setLastTest] = useState<Finished | null>(null);
+  const [lastKind, setLastKind] = useState<Kind>();
   const [terminal, setTerminal] = useState<Line[]>([{ kind: 'out', text: 'Scrivi aiuto per l\'elenco dei comandi.' }]);
   const [command, setCommand] = useState('');
   const [history, setHistory] = useState<string[]>([]);
@@ -125,6 +126,7 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
     !!finished && finished.entry === workspace.entry && sameCode(finished.files, workspace.files);
   const run = isFresh(lastRun) ? lastRun : null;
   const test = isFresh(lastTest) && lastTest.stage === shownStage ? lastTest : null;
+  const latest = lastKind === 'test' ? test : run;
   const stale = (!!lastRun && !run) || (!!lastTest && !isFresh(lastTest));
   const current = plan.stages[shownStage];
   const resultOf = (name: string) => test?.output.results.find((result) => result.name === name);
@@ -215,6 +217,7 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
     }
     const finished: Finished = { kind, files: input.files, entry, ran: input.entry, stage: stageIndex, output };
     if (kind === 'run') setLastRun(finished); else setLastTest(finished);
+    setLastKind(kind);
     return output;
   }
 
@@ -336,15 +339,19 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
     if (current) parts.push(`Tappa ${shownStage + 1} di ${plan.stages.length}: ${current.task}`);
     if (draft.code && active) {
       const selected = selectionRef.current;
-      const useSelection = selected && selected.path === active.path && selected.end > selected.start && selected.end <= active.content.length;
-      const text = useSelection ? active.content.slice(selected.start, selected.end) : active.content;
-      const firstLine = useSelection ? active.content.slice(0, selected.start).split('\n').length : 1;
+      const useSelection = selected && selected.path === active.path && selected.end > selected.start;
+      // Textarea offsets use LF even for repository files with CRLF.
+      const content = useSelection ? active.content.replace(/\r\n?/g, '\n') : active.content;
+      const text = useSelection ? content.slice(selected.start, selected.end) : content;
+      const firstLine = useSelection ? content.slice(0, selected.start).split('\n').length : 1;
       const lastLine = firstLine + text.split('\n').length - 1;
       const origin = !starter ? 'File aggiunto alla mia copia' : starter.content === active.content ? 'File iniziale non modificato' : 'File modificato rispetto al codice iniziale';
       parts.push(`${origin}: ${active.path} (righe ${firstLine}–${lastLine})\n--- inizio codice ---\n${cut(text, MAX_EXCERPT)}\n--- fine codice ---`);
     }
-    const latest = test ?? run;
-    if (draft.output && latest) parts.push(`Ultimo risultato:\n${outputExcerpt(latest.output)}`);
+    if (draft.output && latest) {
+      const label = latest.kind === 'test' ? `test della tappa ${latest.stage + 1}` : 'esecuzione';
+      parts.push(`Ultimo risultato (${label}, ${latest.ran}):\n${outputExcerpt(latest.output)}`);
+    }
     return parts.join('\n\n');
   }
 
@@ -456,7 +463,7 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
           <button type="button" className="primary" data-testid="code-editor-run" disabled={busy} aria-busy={running === 'run'} onClick={() => void runEntry()}>Esegui</button>
           <button type="button" className="secondary" data-testid="code-editor-test" disabled={busy || !current?.tests.length} aria-busy={running === 'test'} onClick={() => void runTests()}>Verifica i test</button>
           {!ask && <button type="button" className="secondary" data-testid="code-editor-ask" disabled={readOnly || busy}
-            onClick={() => setAsk({ question: '', code: true, output: !!(test ?? run) })}>Chiedi al Tutor</button>}
+            onClick={() => setAsk({ question: '', code: true, output: !!latest })}>Chiedi al Tutor</button>}
           {running && <span role="status" className="code-running" data-testid="code-editor-running">{running === 'run' ? 'Esecuzione in corso…' : 'Test in corso…'}</span>}
         </div>
         {ask && <section className="code-ask" aria-labelledby={`${id}-ask`}>
@@ -466,7 +473,7 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
                 onChange={(event) => setAsk({ ...ask, question: event.target.value })} />
               <label><input type="checkbox" checked={ask.code} data-testid="code-editor-ask-code" onChange={(event) => setAsk({ ...ask, code: event.target.checked })} />
                 Includi {selectionRef.current?.path === active?.path && (selectionRef.current?.end ?? 0) > (selectionRef.current?.start ?? 0) ? 'il codice selezionato' : `il file ${active?.path ?? ''}`} (al massimo {MAX_EXCERPT} caratteri)</label>
-              <label><input type="checkbox" checked={ask.output} disabled={!(test ?? run)} data-testid="code-editor-ask-output" onChange={(event) => setAsk({ ...ask, output: event.target.checked })} />Includi un riassunto dell&apos;ultimo risultato</label>
+              <label><input type="checkbox" checked={ask.output} disabled={!latest} data-testid="code-editor-ask-output" onChange={(event) => setAsk({ ...ask, output: event.target.checked })} />Includi un riassunto dell&apos;ultimo risultato</label>
               <small>Prima dell&apos;invio vedrai il messaggio completo.</small>
               <div className="actions">
                 <button type="submit" className="primary small" data-testid="code-editor-ask-submit" disabled={!ask.question.trim()}>Prepara il messaggio</button>
