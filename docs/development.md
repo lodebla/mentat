@@ -419,7 +419,9 @@ Scegli **Riconoscerlo**, **Ricordarlo** o **Usarlo in un caso**. L’ultimo eser
 
 Per controllare i due tentativi, scegli **Termina e rivedi** e confrontali con una fonte affidabile. Verifica la regola e il dato che cambia la scelta. Indica se hai risposto senza aiuti e se il caso era nuovo. Se non puoi controllare, scegli **Non so**. Tre sì danno una **conferma personale** su queste due risposte. Basta cambiare un sì per ritirarla. Mentat non corregge i testi e non salva il giudizio.
 
-Due testi uguali non valgono come due prove. Lo stesso vale se incolli un testo o lo trascini da fuori del campo. Puoi riordinare le tue parole nello stesso campo. Dopo una spiegazione, un indizio o una scelta fra opzioni, puoi esercitarti sul concetto ma non confermare l’autonomia. Conta il concetto della domanda anche quando è diverso da quello della chat.
+Due testi uguali non valgono come due prove. Lo stesso vale se incolli un testo o lo trascini da fuori del campo. Puoi riordinare le tue parole nello stesso campo. Se incolli un’immagine senza testo, conservi quello che hai scritto e la possibilità di continuare.
+
+Dopo una spiegazione, un indizio o una scelta fra opzioni, puoi esercitarti sul concetto ma non confermare l’autonomia. Conta il concetto della domanda anche quando è diverso da quello della chat. Se il Tutor commenta la tua risposta a un ripasso, il limite vale anche per il concetto ripassato.
 
 Quando inizi, la scheda ricorda l’identificativo del turno per sessione e nodo. I contesti fuori dalla mappa condividono un solo riferimento. Se chiudi senza aiuti, testi importati, risposte rese consultabili o confronti, puoi ricominciare. Se ricarichi durante la prova, il turno resta segnato. Se la scheda non può conservare il riferimento, puoi comunque esercitarti. Per la doppia prova, riprova dopo una nuova domanda del Tutor, quando il suggerimento non è più fresco.
 

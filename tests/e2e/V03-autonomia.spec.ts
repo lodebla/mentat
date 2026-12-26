@@ -181,6 +181,45 @@ test('due tentativi indipendenti danno una conferma personale; copia, confronto 
     await expect(dialog.getByRole('radio')).toHaveCount(0);
     await backToChat();
 
+    await open('Beta');
+    await dialog.getByRole('radio', { name: 'Ricordarlo' }).check();
+    await start.click();
+    await first.fill(recallText);
+    await page.context().grantPermissions(['clipboard-write'], { origin: new URL(page.url()).origin });
+    await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve));
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png! })]);
+    });
+    await first.press('Control+a');
+    await first.press('Control+v');
+    await expect(first).toHaveValue(recallText);
+    await expect(pairCase).toBeVisible();
+    await pairCase.click();
+    await second.fill('Scelgo il metodo che legge dalla copia primaria, perché il dato cambia subito.');
+    await review.click();
+    await yesByKeyboard(recall);
+    await yesByKeyboard(application);
+    await yesByKeyboard(alone);
+    await expect(outcome).toHaveText(/^Conferma personale/);
+    await expect(outcome).toBeInViewport({ ratio: 0.99 });
+
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({ width: 280, height: 180 });
+    for (const [arrow, name] of [['ArrowRight', 'No'], ['ArrowLeft', 'Sì']] as const) {
+      await page.keyboard.press(arrow);
+      const selected = alone.getByRole('radio', { name, exact: true });
+      await expect(selected).toBeChecked();
+      await expect(selected).toBeFocused();
+      await expect(selected).toBeInViewport({ ratio: 1 });
+      expect(await selected.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === el;
+      })).toBe(true);
+    }
+    await page.setViewportSize(viewport);
+    await backToChat();
+
     expect(writes).toEqual([]);
     await expect(chat).not.toContainText(recallText);
     await expect(chat).not.toContainText(caseText);

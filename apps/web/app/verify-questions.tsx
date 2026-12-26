@@ -105,7 +105,12 @@ function Review({ marks, confirmed, id, send }: {
 }) {
   const result = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
-    if (document.activeElement?.getAttribute('name') === `${id}-alone`) {
+    const option = document.activeElement;
+    if (option?.getAttribute('name') !== `${id}-alone`) return;
+    const dialog = option.closest('dialog')!;
+    const available = dialog.clientHeight - dialog.querySelector('header')!.offsetHeight;
+    const choiceTop = option.closest('label')!.getBoundingClientRect().top;
+    if (result.current!.getBoundingClientRect().bottom - choiceTop <= available) {
       result.current!.scrollIntoView({ block: 'nearest' });
     }
   }, [id, marks.alone]);
@@ -149,7 +154,11 @@ function Question({ path, firstCase, second, id, send }: {
       <p id={`${id}-question`}><strong>{title}.</strong> {prompt}</p>
       <label htmlFor={id}>{second ? 'Il tuo secondo tentativo' : last ? 'La tua risposta' : 'Il tuo primo tentativo'}</label>
       <textarea data-first id={id} rows={3} autoComplete="off" aria-describedby={`${id}-subject ${id}-question ${id}-privacy`} value={answer}
-        onChange={(event) => send({ type: 'write', step, answer: event.target.value })} onPaste={pasted}
+        onChange={(event) => send({ type: 'write', step, answer: event.target.value })}
+        onPaste={(event) => {
+          if (event.clipboardData.types.includes('text/plain')) pasted();
+          else event.preventDefault();
+        }}
         onDragStart={() => { draggingHere.current = true; }} onDragEnd={() => { draggingHere.current = false; }}
         onDrop={(event) => {
           if (!draggingHere.current && event.dataTransfer.types.includes('text/plain')) pasted();
