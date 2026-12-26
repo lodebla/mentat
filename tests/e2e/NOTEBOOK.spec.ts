@@ -244,5 +244,14 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     await editor.fill('## Le mie formule');
     await control('save').click();
     await expect(reader).toContainText('Le mie formule');
+    await page.route(broken, (route) => route.abort('failed'));
+    expect((await changeElsewhere({ action: 'append', markdown: 'Una nuova formula' })).ok()).toBe(true);
+    await expect(control('retry-source')).toBeVisible();
+    await expect(reader).not.toContainText('Una nuova formula');
+    await expect(control('remove')).toBeDisabled();
+    await page.unroute(broken);
+    await control('retry-source').click();
+    await expect(reader).toContainText('Una nuova formula');
+    await expect(control('remove')).toBeEnabled();
   } finally { await provider.close(); }
 });
