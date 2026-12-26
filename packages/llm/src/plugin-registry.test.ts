@@ -40,6 +40,14 @@ it('rifiuta il pacchetto completo se due strumenti hanno la stessa identità o i
   expect(() => pluginRegistry(env)).toThrow(/regolari/);
 });
 
+it('applica il limite di 24 gestori alla somma dei plugin', () => {
+  const packs = Array.from({ length: 3 }, (_, i) => ({
+    ...plugin, id: `units${i}`, tools: Array.from({ length: 8 }, (_, j) => ({ ...handler, id: `scale${j}` })),
+  }));
+  expect(pluginRegistry(installation(...packs)).plugins.map(item => item.id)).toEqual(['units0', 'units1', 'units2']);
+  expect(() => pluginRegistry(installation(...packs, other))).toThrow(/24 strumenti/);
+});
+
 it('limita i dati ricevuti e impedisce al plugin di imporre credenziali, indirizzi o istruzioni fuori contratto', () => {
   const provider = { id: 'local', label: 'Scuola', api: 'openai-completions', accessMode: 'local', models: [{ id: 'one', name: 'Uno' }] };
   expect(isMentatPlugin({ ...plugin, providers: [provider] })).toBe(true);
