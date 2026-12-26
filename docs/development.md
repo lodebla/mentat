@@ -507,6 +507,53 @@ Quando un ticket introduce un nuovo comando, il suo route confronta tipo e paylo
 
 Le forme di envelope sono condivise da tutte le viste; provvisori e controlli arrivano sullo stesso flusso SSE dei fatti.
 
+## Percorsi condivisi nell’istanza
+
+Da **Percorsi condivisi** si può adottare un percorso senza generare una nuova roadmap. L’accesso richiede un account sulla stessa istanza: non è una pubblicazione sul Web. Non ci sono pagamenti.
+
+1. Un autore adulto sceglie un proprio progetto pronto, non importato da un repository né adottato, e con roadmap approvata. In modalità gestita usa un account non amministratore: l’unico amministratore deve poter esaminare la proposta. Prepara titolo, firma pubblica e descrizione. Una guida, risorse HTTPS con motivazione, testi del Notebook, esercitazioni per l’autoverifica e materiali della propria libreria sono facoltativi.
+2. Controlla l’anteprima **integrale**. Anche l’obiettivo, le competenze, i titoli dei concetti e i testi scelti possono contenere dati personali. Elimina i dati privati e i link con credenziali prima di condividere. `Appunti.md`, note, segni di lettura, conversazioni, immagini, risultati individuali e memoria non vengono trasferiti. Per un PDF viene condiviso il testo selezionato come fonte, non il file binario. Per le risorse esterne si condivide solo l’indirizzo con il suo contesto: Mentat non consulta la pagina.
+3. L’autore conferma i diritti e autorizza copie personali indipendenti. Un amministratore verifica la proposta e la approva o spiega il rifiuto all’autore. In un’installazione autonoma può esaminare anche le proprie proposte. Pubblicare una nuova edizione sostituisce la precedente nel catalogo. Il ritiro impedisce nuove adozioni, non cancella le copie consegnate.
+4. Chi adotta ottiene un progetto personale con il proprio Tutor, la propria memoria e un pre-test facoltativo. La guida e i testi sono nel Notebook. **Materiali** riapre le risorse, gli artefatti e le esercitazioni, che non assegnano voti o crediti. Chi segue un percorso vede le nuove edizioni e può adottarle in **un altro progetto**. L’autore non vede chi studia.
+
+Se la risposta non arriva, riapri la stessa edizione nella stessa scheda e usa **Riprendi l’adozione**. In questo modo Mentat recupera l’eventuale progetto già creato. **Prepara un’altra copia** avvia invece una richiesta nuova. La scheda conserva solo la richiesta incerta, non il testo del percorso. Se il browser impedisce di salvare la sessione, il recupero funziona finché non ricarichi la pagina.
+
+L’SDK espone `getMarketplace`, `getPathRelease`, `previewPath`, `publishPath`, `decidePath`, `adoptPath`, `getPathMaterials` e `followPath`. Per riprovare un invio o un’adozione senza risposta, riusa lo stesso `commandId` e lo stesso contenuto. Se la selezione cambia, richiedi una nuova anteprima. Limiti per edizione: 1,5 MiB, guida di 40.000 caratteri, 8 documenti di 80.000 caratteri ciascuno, 12 link, 12 esercitazioni e 8 artefatti testuali (passi, confronto o previsione senza visuali incorporate).
+
+## Plugin locali · API 1
+
+Un amministratore può estendere la propria installazione. Non occorre il servizio gestito. Il plugin è un file JSON con il contratto `MentatPlugin` di `@mentat/contract`. Per controllarlo prima di installarlo usa `isMentatPlugin(JSON.parse(text))` dello stesso pacchetto. Il file di esempio eseguibile `tests/fixtures/plugin-api/school.json` contiene una previsione, un esercizio e due configurazioni per i modelli.
+
+1. Scegli una cartella riservata al gestore, fuori dal repository e dalle cartelle degli studenti. Copia solo manifesti della cui provenienza ti fidi. Niente segreti. La descrizione di ciascuno strumento fa parte delle istruzioni che riceve il modello.
+2. Imposta `MENTAT_PLUGINS_DIR` con il percorso assoluto della cartella per server, worker e CLI. In Docker monta la stessa cartella in sola lettura nei due servizi `app` e `worker` (per esempio `/srv/mentat/plugins:/opt/mentat/plugins:ro`) e imposta la variabile sul percorso interno `/opt/mentat/plugins` in entrambi. Senza la variabile non si caricano plugin.
+3. Riavvia insieme i servizi e verifica di nuovo i ruoli coinvolti. Per aggiornare o rimuovere un plugin ferma entrambi i servizi, sostituisci o togli il file e ripeti il passaggio. Le presentazioni e gli esercizi già consegnati restano leggibili senza il plugin.
+
+Esempio completo per uno strumento del Tutor, file `scala.json`:
+
+```json
+{
+  "apiVersion": 1, "id": "unita", "version": "1.0.0", "name": "Misure",
+  "tools": [{
+    "id": "metri", "description": "Converti una misura da centimetri a metri.",
+    "fields": [{"id": "cm", "type": "number", "description": "Lunghezza in centimetri"}],
+    "run": "({cm}) => ({metri: cm / 100})"
+  }]
+}
+```
+
+Il modello vede `tool_unita__metri`, la descrizione e i campi, non il codice. Ogni ID inizia con una lettera minuscola ASCII e contiene al massimo 20 lettere minuscole e cifre. La versione ha tre numeri. Ogni gestore dichiara da 1 a 12 campi obbligatori: `number` finito, `boolean`, `text` (1–4096 caratteri) o `list` (1–12 stringhe da 1–1024 caratteri). `run` è un’espressione JavaScript sincrona: prende solo l’oggetto con quei campi e restituisce dati JSON. Il codice non può richiedere file, database, chiavi o rete. Non riceve implicitamente la conversazione. Le descrizioni e i risultati possono essere inviati al provider configurato. Non inserire dati personali nel manifesto.
+
+- `tools`: il Tutor usa il risultato come dato non attendibile, senza cambiare voti o stato del progetto.
+- `artifacts`: il modello indica il messaggio e i campi in `input`. Il gestore produce una presentazione `steps`, `compare` o `predict`. Mentat verifica i limiti, assegna l’identità e gestisce scelte e passi. Un plugin non può richiamare una fonte, un programma o una generazione aggiuntiva tramite la presentazione.
+- `exercises`: indica `level` (1, 2 o 3) e `example`, una chiamata di prova con i campi dichiarati, per esempio `{"base":7,"altezza":4}`. Non usare contenuti di utenti. La verifica del ruolo esegue ogni esempio localmente prima di contattare il modello. Se il formato non supera i controlli il problema è del pacchetto, non del modello. Un esempio valido non garantisce che ogni possibile risultato sia valido. La funzione restituisce il problema, le opzioni o gli spazi e i criteri del formato scelto. Mentat stabilisce livello, identità, obiettivo, revisione e memoria. Il Solver riceve solo il problema. I normali controlli e la decisione del generatore rimangono obbligatori. Non si installano valutatori alternativi.
+- `providers`: scegli il plugin in **Amministrazione → Modelli → Configura**. Il manifesto dichiara modelli, protocollo (`openai-completions` o `openai-responses`) e accesso (`local` o `api_key`). Seleziona separatamente l’endpoint e l’eventuale chiave. Il plugin non decide dove inviare i dati, non riceve la chiave e non modifica il consenso al provider.
+
+Per controllare il risultato di una funzione prima di installarla, importa `PluginArtifactSchema` o `PluginExerciseSchema` da `@mentat/contract` e usa `Value.Check` di TypeBox. Gli schemi escludono riferimenti e decisioni riservate al server. Per la prima attività L2 il richiamo è preferibile, non obbligatorio. Un esercizio con aiuti non conta come osservazione di memoria e non è valido per un ripasso che richiede il richiamo.
+
+Con Anthropic il limite complessivo è di 20 strumenti, 24 parametri facoltativi e 16 parametri con unione, compresi quelli del prodotto. Se una delle soglie viene superata con i plugin, la verifica segnala un problema di configurazione. Riduci il numero di strumenti del ruolo e riavvia i servizi oppure scegli un fornitore diverso. Il processo figlio non è una macchina virtuale di sistema: l’isolamento del programma dipende da QuickJS e WebAssembly. Installa solo pacchetti di provenienza verificata.
+
+Limiti: 16 file JSON regolari da 256 KiB, 8 voci per categoria in ogni file, 24 gestori totali. Ogni esecuzione usa un interprete separato: massimo 32 KiB di sorgente, 128 KiB in ingresso, 64 KiB in uscita, memoria WebAssembly 32 MiB, interruzione dopo 1 secondo e arresto esterno a 3 secondi dall’avvio del programma. Per i test usa `pnpm exec vitest run --project unit packages/llm/src/plugin-registry.test.ts packages/llm/src/plugin-runner.test.ts`.
+
 ## Estendere il contratto pubblico
 
 1. Aggiungere tipi e schemi TypeBox in `packages/contract/src`; includere campi, stati ed eventi nel contratto tipizzato e rifiutare proprietà inattese.
@@ -645,7 +692,7 @@ Prima del rilascio verificare di nuovo il ruolo `exercise_generator` con `mentat
 
 **Nota d'aggiornamento (`tutor-prompt-v28`, `tutor-rules-v5`).** Il Critico riceve la scelta separata e può chiedere un solo chiarimento dopo la prima risposta. Prima del rilascio verificare di nuovo il ruolo `tutor` con `mentat models verify` e controllare il rapporto di `mentat models gate`.
 
-**Nota d'aggiornamento (`tutor-prompt-v30`, `tutor-rules-v5`).** Allievo distingue previsione, ipotesi e dato citato. Prima del rilascio verificare di nuovo il ruolo `tutor` con `mentat models verify` e controllare il rapporto di `mentat models gate`.
+**Nota d'aggiornamento (`tutor-prompt-v31`, `tutor-rules-v5`).** Il Tutor legge insieme i testi di Teach Back, della Libreria e degli strumenti dei plugin; un turno di Teach Back o con una tecnica scelta non riceve gli strumenti dei plugin. Allievo distingue previsione, ipotesi e dato citato. Prima del rilascio verificare di nuovo il ruolo `tutor` con `mentat models verify` e controllare il rapporto di `mentat models gate`.
 
 I contratti degli strumenti si scrivono una volta sola, con le proprietà opzionali dove servono. Alle API OpenAI (anche quelle compatibili) gli strumenti dei ruoli si dichiarano in strict mode, che accetta un sottoinsieme di JSON Schema: `toStrictToolSchema` (`packages/llm/src/strict-schema.ts`) deriva lo schema inviato (ogni proprietà obbligatoria, quelle opzionali anche `null`, nessuna proprietà sconosciuta, un'intersezione di valori semplici fusa in un solo schema, i vincoli fuori dal sottoinsieme come `maxLength` o un pattern con lookahead spostati nella descrizione) e la sessione del provider (`createPiModelSession`) toglie dagli argomenti ricevuti i `null` che stanno per una proprietà omessa. Chi legge una chiamata la convalida quindi sempre con il contratto com'è scritto. Uno strumento nuovo non deve fare niente; uno schema con costrutti che lo strict mode non ha (`Type.Record`, `Type.Tuple`, `Type.Unknown`, un'intersezione di oggetti) viene rifiutato dal provider alla prima chiamata.
 

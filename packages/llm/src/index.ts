@@ -1,4 +1,6 @@
 export * from './tutor-tools';
+export { pluginRegistry } from './plugin-registry';
+export { tutorPluginTools } from './tutor-plugins';
 export * from './provider-runtime';
 export * from './model-configurations';
 export * from './model-catalog';

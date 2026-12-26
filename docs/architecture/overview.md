@@ -178,6 +178,14 @@ Divisioni e unioni conservano gli ID dei target e rendono esplicita la riscrittu
 
 Uno zero-target è bloccante anche nel calcolo del progresso: una milestone storica `ConceptLearned` non rende appreso un nodo che ora non ha target né soddisfa i prerequisiti dei successori.
 
+## Percorsi condivisi
+
+Un percorso pubblicato è un’edizione immutabile distinta dal progetto. L’anteprima ricostruisce un grafo con identificatori locali e seleziona i soli materiali autorizzati. L’invio vincola la scelta delle versioni e il contenuto visibile; l’approvazione ripete il controllo sotto il lock del progetto. Ogni percorso ha al massimo una proposta in attesa e un’edizione visibile. In modalità gestita l’unico amministratore è riservato alla moderazione. Se cambia il titolare del ruolo, chi ha inviato un’edizione non può approvarla.
+
+L’adozione verifica che l’edizione sia ancora disponibile e crea in un’unica transazione il progetto del lettore, la roadmap approvata, le fonti, i materiali e l’offerta di pretest. Non eredita cronologia o prove. Lo stesso comando restituisce la stessa ricevuta, anche dopo il ritiro. Dopo una risposta persa, la scheda conserva per account la richiesta incerta fino alla conferma o alla scelta esplicita di preparare un’altra copia.
+
+Seguire un percorso permette di vedere nel catalogo la nuova edizione. Il collegamento può sparire senza intaccare materiali o progressi personali. L’esportazione dell’autore non elenca i lettori. Vedi [uso e limiti](../development.md#percorsi-condivisi-nellistanza).
+
 ## Regole pure degli esercizi (E01)
 
 `ExerciseItemSchema` e `validateExerciseItem` validano item TypeBox strict, coerenza fra tipo e livello, durata stimata, riferimenti al repository, requisiti di `memoryMeasurement` e `difficultyBand` immutabile.

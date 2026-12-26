@@ -177,6 +177,8 @@ export interface TutorToolDefinition {
   readonly kind: 'pedagogical' | 'internal';
   readonly description: string;
   readonly parameters: TSchema;
+  /** Expand a plugin presentation before it meets the ordinary artifact checks. Never included in the model schema. */
+  readonly render?: (wire: unknown) => Promise<unknown>;
   /** Checks that a schema cannot express; returns the reason given back to the Tutor. */
   readonly refine?: (args: never) => string | undefined;
 }
@@ -259,7 +261,7 @@ export function createTutorToolRegistry(tools: readonly TutorToolDefinition[] = 
       if (tool.kind === 'internal') {
         return argumentError === undefined ? { call: { kind: 'internal', name }, args } : { call: { kind: 'internal', name, argumentError } };
       }
-      const action = name as PedagogicalAction;
+      const action = tool.render ? 'artifact' : name as PedagogicalAction;
       if (argumentError !== undefined) return { call: { kind: 'pedagogical', action, argumentError } };
       const reason = action === 'next' ? (args as NextArgs).reason : undefined;
       return { call: reason === undefined ? { kind: 'pedagogical', action } : { kind: 'pedagogical', action, reason }, args };

@@ -17,10 +17,10 @@ import { artifactTool } from '../../apps/worker/src/static-artifacts';
  * into what it reads (`model-read-texts.ts`, `context-summary.ts`).
  */
 export const PROMPT_SOURCES = {
-  tutor: ['packages/llm/src/tutor-agent.ts', 'packages/llm/src/tutor-tools.ts', 'packages/llm/src/tutor-questions.ts', 'packages/llm/src/teach-back.ts', 'packages/llm/src/critic.ts', 'packages/llm/src/pupil.ts', 'packages/llm/src/clarification-agent.ts', 'apps/worker/src/performance-proposals.ts', 'apps/web/src/lib/tutor-context.ts',
+  tutor: ['packages/llm/src/tutor-agent.ts', 'packages/llm/src/tutor-plugins.ts', 'packages/llm/src/plugins.ts', 'packages/llm/src/tutor-tools.ts', 'packages/llm/src/tutor-questions.ts', 'packages/llm/src/teach-back.ts', 'packages/llm/src/critic.ts', 'packages/llm/src/pupil.ts', 'packages/llm/src/clarification-agent.ts', 'apps/worker/src/performance-proposals.ts', 'apps/web/src/lib/tutor-context.ts',
     'packages/engine/src/study-coach.ts', 'packages/engine/src/preparation-context.ts', 'packages/db/src/model-read-texts.ts', 'packages/engine/src/context-summary.ts'],
   solver: ['packages/llm/src/solver-tool.ts'],
-  exercise_generator: ['apps/worker/src/exercise-preparation.ts', 'packages/llm/src/tutor-tools.ts'],
+  exercise_generator: ['apps/worker/src/exercise-preparation.ts', 'apps/worker/src/exercise-plugins.ts', 'packages/llm/src/plugins.ts', 'packages/llm/src/tutor-tools.ts'],
   roadmap_generator: ['apps/worker/src/roadmap-generation.ts', 'apps/worker/src/repository-roadmap-refresh.ts', 'packages/llm/src/tutor-tools.ts'],
   // The chart rules give the generator back its correction messages.
   artifact_generator: ['apps/worker/src/static-artifacts.ts', 'apps/worker/src/artifact-data-refresh.ts', 'packages/artifacts/src/chart-rules.ts'],

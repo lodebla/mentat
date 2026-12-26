@@ -15,17 +15,18 @@ export const artifactAnswer = (message: string, artifact: object): ProviderAnswe
  * `respond` decides each Tutor or generator call, and may read the request the model received (`request`, the body as sent); the roadmap
  * is fixed (node «Alfa», with «Beta» too when `secondNode` is set). Returning `undefined` answers a Tutor call with a short explanation.
  */
-export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadmap'>, request: string) => ProviderAnswer | undefined, options: { secondNode?: boolean; reviewer?(request: string): ProviderAnswer } = {}): Promise<StudyProvider> {
+export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadmap'>, request: string) => ProviderAnswer | undefined, options: { secondNode?: boolean; exercise?(tools: string[], request: string): ProviderAnswer | Promise<ProviderAnswer>; reviewer?(request: string): ProviderAnswer } = {}): Promise<StudyProvider> {
   const performanceId = { current: '' };
   const server: Server = createServer((request, response) => {
     let body = '';
     request.setEncoding('utf8');
     request.on('data', (chunk: string) => { body += chunk; });
-    request.on('end', () => {
+    request.on('end', async () => {
       const payload = JSON.parse(body) as { tools: { function: { name: string } }[] };
       const names = payload.tools.map((tool) => tool.function.name);
       const kind: ProviderKind = names.includes('submit_artifact') ? 'generator' : names.includes('explain') ? 'tutor' : 'roadmap';
-      const answer: ProviderAnswer | undefined = names.includes('submit_verdict') ? options.reviewer?.(body) : kind === 'roadmap'
+      const answer: ProviderAnswer | undefined = options.exercise && names.some((name) => name.startsWith('submit_exercise_') || name === 'submit_solver_feedback')
+        ? await options.exercise(names, body) : names.includes('submit_verdict') ? options.reviewer?.(body) : kind === 'roadmap'
         ? { name: 'propose_roadmap', args: { version: '1',
           concepts: [{ id: 'a', title: 'Alfa', estimatedMinutes: 30, prerequisiteIds: [] }, ...(options.secondNode ? [{ id: 'b', title: 'Beta', estimatedMinutes: 30, prerequisiteIds: [] }] : [])],
           targets: [...[1, 2, 3].map((n) => ({ id: `a${n}`, conceptId: 'a', revision: '1', statement: `Alfa ${n}`, requiredLevel: 2 })), ...(options.secondNode ? [{ id: 'b1', conceptId: 'b', revision: '1', statement: 'Beta 1', requiredLevel: 2 }] : [])],
@@ -33,8 +34,10 @@ export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadm
         : respond(kind, body) ?? (kind === 'tutor' ? explainAnswer('Va bene.') : undefined);
       if (!answer) { response.writeHead(500, { 'content-type': 'application/json' }); response.end('{}'); return; }
       if (answer.rateLimited) {
-        response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1' });
-        response.end('{"error":{"message":"Rate limited"}}');
+        void (answer.hold ?? Promise.resolve()).then(() => {
+          response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1' });
+          response.end('{"error":{"message":"Rate limited"}}');
+        });
         return;
       }
       const chunk = (delta: object, finish: string | null = null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'browser-model', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;

@@ -218,6 +218,7 @@ describe('ISO41: isolamento dei comandi di progetto', () => {
       save_code_workspace: { artifactId: absent(), sessionId: absent(), expectedVersion: 0, draft: null },
       set_study_coach: { change: { type: 'preferences', expectedVersion: 0, preferences: { minutes: 5, technique: null, waitingEnabled: false, experiment: false } } },
       waiting_practice: { action: 'open', sessionId: absent(), turnId: absent() },
+      change_artifact_library: { change: { type: 'remove', id: absent(), version: 1 } },
       refresh_artifact_data: { artifactId: absent() },
       rephrase_tutor_entry: { ...activation, entryId: absent(), choice: 'shorter' },
       request_roadmap_patch: { expectedRoadmapVersion: roadmapVersion, request: 'Aggiungi un nodo sulle sottoquery.' },

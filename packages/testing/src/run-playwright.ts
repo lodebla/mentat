@@ -6,6 +6,7 @@ import { answerReturnPlanForNewAccounts, createBootstrapCode, createTestEnvironm
 
 /** Specs that need an optional service of the instance configured, or the real coverage of targets (TAUGHT); every other spec runs without them. */
 const specEnvironments: Readonly<Record<string, TestEnvironmentOptions>> = {
+  'PLUGINS.spec.ts': { pluginDirectory: join(process.cwd(), 'tests/fixtures/plugin-api') },
   'V08-push.spec.ts': { push: { ...vapidKeys(), subject: 'mailto:operator@example.test', endpointOrigins: [] } },
   'R09-pretest.spec.ts': { coverage: 'recorded' },
   'T09-exercise-return.spec.ts': { coverage: 'recorded' },

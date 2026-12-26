@@ -14,6 +14,7 @@ import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
 import { WebSearchSettings } from './web-search';
 import { StudyCoachButton } from './study-coach';
+import { ArtifactLibraryButton } from './artifact-library';
 import { LearnMentat } from './learn-mentat';
 import { TesterElo, TesterEloCalibration } from './tester-elo';
 import { TesterSelections } from './tester-selections';
@@ -1215,6 +1216,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
             )}
           </div>
         </form>
+        <a className="ghost small composer-alt" href="/marketplace"><Icon name="map" />Inizia da un percorso condiviso</a>
         <button type="button" className="ghost small composer-alt" data-testid="composer-learn-mentat" aria-expanded={learnOpen} onClick={() => setLearnOpen((open) => !open)}>
           <Icon name={learnOpen ? 'chevronDown' : 'book'} />Oppure studia il codice di Mentat
         </button>
@@ -1384,6 +1386,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <WebSearchSettings key={snapshot.projectId} snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <StudyCoachButton key={`study:${snapshot.projectId}`} projectId={snapshot.projectId} client={client} />
+                    <ArtifactLibraryButton key={`library:${snapshot.projectId}`} projectId={snapshot.projectId} client={client} />
                     <section className="path-facts" aria-label={`Informazioni sulla roadmap per ${snapshot.topic}`}>
                       <h3><Icon name="info" />Informazioni sulla roadmap</h3>
                       <p>Proposta di partenza: {snapshot.pretest?.proposal ? `${snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === snapshot.pretest!.proposal!.conceptId)?.title ?? snapshot.pretest.proposal.conceptId}. ${snapshot.pretest.proposal.reason}` : 'non ancora disponibile.'}</p>

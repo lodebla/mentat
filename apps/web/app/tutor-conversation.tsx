@@ -7,6 +7,7 @@ import { draftKeys } from './draft-keys';
 import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, isCriticFocus, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RetryTutorRequest, type SendTutorMessageRequest, type StopTutorRequest } from '@mentat/contract';
 import { StudyCoachButton } from './study-coach';
 import { roleLabel, useTeachBack } from './teach-back-dialog';
+import { ArtifactLibraryButton } from './artifact-library';
 import { WaitingPracticePanel } from './waiting-practice';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
@@ -824,6 +825,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
             {study && <StudyCoachButton client={client} projectId={snapshot.projectId}
               chat={{ sessionId: activeSession.sessionId, activationVersion: snapshot.focus.activationVersion, conceptId: activeNodeId,
                 turnId: shown?.sessionId === activeSession.sessionId ? shown.turnId : undefined, ready: activityReady }} />}
+            {study && <ArtifactLibraryButton key={snapshot.projectId} client={client} projectId={snapshot.projectId} />}
             {study && !exerciseInFlight && teachBack.trigger}
             {!away && !responding && waitingQuestion && activeSession?.kind === 'study' && <button className="ghost small" type="button" disabled={pending} onClick={() => void sendShortcut(HINT_REQUEST_MESSAGE)}>Un indizio</button>}
             {text.length > 0 && <span className="tutor-composer-count" aria-hidden="true">{text.length} {text.length === 1 ? 'carattere' : 'caratteri'}</span>}

@@ -100,6 +100,24 @@ function anthropicStrictRequest(source: Record<string, unknown>): Record<string,
   return { ...source, ...(tools ? { tools } : {}), ...(messages ? { messages } : {}) };
 }
 
+/** Only report a limit crossed by the installation. The existing policy still judges the model and the built-in tools. */
+export function anthropicPluginLimit(core: readonly { parameters: unknown }[], extensions: readonly { parameters: unknown }[]): string | null {
+  if (!extensions.length) return null;
+  const counts = { tools: core.length, optional: 0, unions: 0 };
+  for (const tool of core) anthropicComplexity(tool.parameters, counts);
+  const baseline = { ...counts };
+  counts.tools += extensions.length;
+  for (const tool of extensions) anthropicComplexity(tool.parameters, counts);
+  const labels = { tools: 'strumenti', optional: 'parametri facoltativi', unions: 'parametri con unione' };
+  for (const key of ['tools', 'optional', 'unions'] as const) {
+    const limit = ANTHROPIC_STRICT_LIMITS[key];
+    if (baseline[key] <= limit && counts[key] > limit) {
+      return `Con i plugin installati la richiesta ha ${counts[key]} ${labels[key]} (limite Anthropic: ${limit}). Riduci le estensioni del ruolo e riavvia i servizi, oppure scegli un altro fornitore.`;
+    }
+  }
+  return null;
+}
+
 /** `anthropicStrictTools`: the model's catalog entry supports strict tools (`compat.supportsStrictTools`). */
 export function applyModelVerificationPayloadPolicy(
   payload: unknown,

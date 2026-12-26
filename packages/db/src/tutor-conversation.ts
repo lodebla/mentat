@@ -167,8 +167,8 @@ export async function readConversation(client: Queryable, projectId: string, req
   const reusedByEntry = new Map(reuses.rows.map((reuse) => [reuse.entry_id, reuse]));
   const reusedStatic = reuses.rows.flatMap(({ static_id }) => static_id ? [static_id] : []);
   const reusedBlocks = reuses.rows.flatMap(({ block_id }) => block_id ? [block_id] : []);
-  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null; outcome: string | null } & ArtifactDataColumns>(
-    `SELECT s.id, s.entry_id, s.type, s.status, s.retired_at, s.replaces_artifact_id, s.reason,
+  const artifacts = sessionId ? await client.query<{ id: string; copied: boolean; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null; outcome: string | null } & ArtifactDataColumns>(
+    `SELECT s.id, s.entry_id, s.type, s.status, s.retired_at, s.replaces_artifact_id, s.reason, s.copied_from_hash IS NOT NULL AS copied,
             CASE WHEN NOT $6 AND s.type IN ('interactive','animation') THEN NULL ELSE s.source END AS source,
             CASE WHEN NOT $6 AND s.type IN ('interactive','animation') THEN NULL ELSE s.svg END AS svg, s.semantic_summary, s.citations,
             s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version, o.kind AS outcome,
@@ -188,6 +188,7 @@ export async function readConversation(client: Queryable, projectId: string, req
     const interactive = artifact.type === 'interactive_chart' && active && !artifact.fixed_fallback && !artifact.retired_at;
     return {
       artifactId: artifact.id, type: ready && artifact.fixed_fallback ? 'chart' : artifact.type,
+      ...(artifact.copied ? { libraryCopy: true } : {}),
       status: artifact.retired_at ? 'retired' : artifact.outcome === 'browser_failure' ? 'broken' : artifact.outcome === 'report' ? 'reported' : artifact.status,
       ...(ready ? { artifactVersion: artifact.content_version, ...artifactDataView(artifact, active && !artifact.retired_at) } : {}),
       ...(artifact.replaces_artifact_id ? { replacesArtifactId: artifact.replaces_artifact_id } : {}),
@@ -208,8 +209,8 @@ export async function readConversation(client: Queryable, projectId: string, req
     };
   };
   // A block's state is its latest ArtifactEvent in this session: a block reused elsewhere starts untouched.
-  const blocks = sessionId ? await client.query<{ id: string; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | { choice: number } | null; version: number | null; reported: boolean }>(
-    `SELECT b.id, b.entry_id, b.type,
+  const blocks = sessionId ? await client.query<{ id: string; copied: boolean; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | { choice: number } | null; version: number | null; reported: boolean }>(
+    `SELECT b.id, b.entry_id, b.type, b.copied_from_hash IS NOT NULL AS copied,
             CASE WHEN b.type='coding' THEN jsonb_build_object('objective', b.content->>'objective', 'stageCount', jsonb_array_length(b.content->'stages'))
               ELSE b.content END AS content, b.semantic_summary, e.value, e.version,
             EXISTS (SELECT 1 FROM artifact_events WHERE artifact_id=b.id AND kind='report') AS reported
@@ -219,7 +220,7 @@ export async function readConversation(client: Queryable, projectId: string, req
      WHERE (b.session_id=$1 AND b.entry_id = ANY($2::uuid[])) OR b.id=ANY($3::uuid[]) ORDER BY b.id`, [sessionId, entryIds, reusedBlocks],
   ) : { rows: [] };
   const blockView = (block: (typeof blocks.rows)[number]) => {
-    const base = { artifactId: block.id, type: block.type, status: block.reported ? 'reported' : 'ready', semanticSummary: block.semantic_summary, artifactVersion: ARTIFACT_CONTENT_VERSION };
+    const base = { ...(block.copied ? { libraryCopy: true } : {}), artifactId: block.id, type: block.type, status: block.reported ? 'reported' : 'ready', semanticSummary: block.semantic_summary, artifactVersion: ARTIFACT_CONTENT_VERSION };
     if (block.type === 'coding') return { ...base, ...block.content, sessionId };
     const belonging = artifacts.rows.filter((artifact) => artifact.block_id === block.id);
     if (block.type === 'steps') {

@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ExerciseItemSchema, validateExerciseItem, type ExerciseItem } from '@mentat/engine';
-import { solverInput, toolCallsOf, type GeneratorSuiteRole, type SolverFeedback } from '@mentat/llm';
+import type { MentatPlugin } from '@mentat/contract';
+import { anthropicPluginLimit } from '../../../packages/llm/src/provider-policy';
+import { pluginRegistry, solverInput, toolCallsOf, type GeneratorSuiteRole, type SolverFeedback } from '@mentat/llm';
+import { compileExtensionDraft, exerciseExtensions } from './exercise-plugins';
 import { ArtifactControlUnavailableError, validateStaticArtifactInChild } from './artifact-process';
 import { argumentsOf, summarySchema, summarySystemPrompt, summaryTool } from './context-summaries';
 import { ARTIFACTS_PROMPT, decisionSchema, decisionTool, draftMatchesRequest, draftTool, DRAFT_PROMPT, DECISION_PROMPT, finalMatchesDraft, renderFixedArtifacts } from './exercise-preparation';
@@ -18,6 +21,7 @@ import { artifactOutput, artifactRequestInput, artifactSystemPrompt, artifactToo
 
 export interface ScenarioRequest {
   readonly tool: Tool;
+  readonly alternatives?: Tool[];
   readonly systemPrompt: string;
   readonly input: string;
 }
@@ -62,17 +66,41 @@ function smallRoadmap(): ScenarioStep {
 // Exercises ----------------------------------------------------------------------------------------------------------
 
 const POOL_TARGET = { targetId: 't1', targetRevision: '1', statement: 'Spiegare quale join conserva le righe senza corrispondenza', level: 2, difficultyBand: 'intermediate' } as const;
+/** Exercise a real input of every installed format, including levels not chosen by the model on the SQL scenario. No provider calls. */
+export async function checkExercisePlugins(plugins: readonly MentatPlugin[], anthropic: boolean): Promise<string | null> {
+  for (const level of [1, 2, 3]) {
+    const extensions = exerciseExtensions(plugins, level);
+    if (anthropic && extensions.length) {
+      const limit = anthropicPluginLimit([draftTool], extensions.map(({ tool }) => tool));
+      if (limit) return limit;
+    }
+    for (const extension of extensions) {
+      const draft = await compileExtensionDraft(extension, extension.handler.example, {
+        itemId: randomUUID(), targetId: 'example', targetRevision: '1', level, difficultyBand: 'intermediate', recallOnly: false,
+      });
+      if (!validateExerciseItem(draft).valid) {
+        return `L’esempio di ${extension.tool.name} non produce un esercizio valido di livello ${level}. Correggi o rimuovi il plugin e riavvia i servizi.`;
+      }
+    }
+  }
+  return null;
+}
+
 /** The solver's feedback the decision receives: author-written, so the scenario judges the generator alone. */
 const AGREEING_FEEDBACK: SolverFeedback = { answer: 'Concordo con la soluzione prevista dalla bozza.', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
 
 /** One exercise of the target's pool: draft, then the decision on the solver's feedback, each checked as in the preparation. */
 function targetPool(): ScenarioStep {
   const itemId = randomUUID();
+  const extensions = exerciseExtensions(pluginRegistry().plugins, POOL_TARGET.level);
   return {
-    request: { tool: draftTool, systemPrompt: DRAFT_PROMPT + ARTIFACTS_PROMPT, input: JSON.stringify({ ...POOL_TARGET, itemId }) },
+    request: { tool: draftTool, alternatives: extensions.map(({ tool }) => tool), systemPrompt: DRAFT_PROMPT + ARTIFACTS_PROMPT, input: JSON.stringify({ ...POOL_TARGET, itemId }) },
     check: async (message) => {
       const args = callArguments(message, draftTool);
-      const draft = args && typeof args === 'object' && 'item' in args ? args.item : null;
+      const extension = args === undefined && extensions.find(({ tool }) => callArguments(message, tool) !== undefined);
+      const draft = extension
+        ? await compileExtensionDraft(extension, callArguments(message, extension.tool), { ...POOL_TARGET, itemId, recallOnly: false })
+        : args && typeof args === 'object' && 'item' in args ? args.item : null;
       if (!Value.Check(ExerciseItemSchema, draft)) return { failure: 'La bozza non è un esercizio valido.' };
       // As in the preparation: a snapshot or excerpts supplied by the model are discarded, the drawings are made by the code.
       const bare: ExerciseItem = { ...draft };

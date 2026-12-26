@@ -7,10 +7,12 @@ import { ExerciseItemSchema, exerciseCodeRefs, validateExerciseItem, classifyPro
 import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, chatLeftTargetNode, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, settleAssessmentRunAfterPreparation, supersedeActiveTutorTurns, updateProviderAttempt, type ActiveModelConfigurationRecord, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
 import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, roleBlockedReason, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, SolverFeedbackSchema, solverInput, type ListFilesArgs, type PiAiInvocationResult, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
 import { modelCallLimits } from '../../../packages/instance/src/limits';
+import { pluginRegistry } from '@mentat/llm';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
 import { chatSummaryForGenerators } from './context-summaries';
 import { acceptRepositoryRead, generationProvenance, KEPT_READS, registerGenerationContext, relevantTargets } from './generation-context';
 import { ArtifactControlUnavailableError, validateStaticArtifactInChild } from './artifact-process';
+import { compileExtensionDraft, exerciseExtensions } from './exercise-plugins';
 import { failureMessage, observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
 import type { WorkerSlots } from './worker-slots';
 
@@ -80,7 +82,8 @@ export async function runPreparationDelivery(input: {
     () => processExercisePreparation(input.database, input.vault, input.now, delivery.data.workId, job));
 }
 
-function argumentsOf(message: unknown, name: string): unknown {
+/** The arguments of the response's only tool call when it is `name`; null for no call, another tool, several calls or unreadable arguments. */
+export function argumentsOf(message: unknown, name: string): unknown {
   if (!message || typeof message !== 'object' || !('content' in message) || !Array.isArray(message.content)) return null;
   const calls: unknown[] = message.content.filter((entry: unknown) => entry !== null && typeof entry === 'object' && 'type' in entry && entry.type === 'toolCall');
   const call = calls[0];
@@ -315,7 +318,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
      * One role's call: generator and solver may first read the same copy with the shared read-only tools. A call that
      * `preparationRepeatsCall` repeats (one per preparation, L3POOL) is sent again; the read it was answering is offered again.
      */
-    const invoke = async (config: ModelConfigurationRecord, tool: Tool, input: Record<string, unknown>, systemPrompt: string, reads: boolean): Promise<{ output: unknown; number: number }> => {
+    const invoke = async (config: ModelConfigurationRecord, tool: Tool, input: Record<string, unknown>, systemPrompt: string, reads: boolean, extensions: readonly Tool[] = []): Promise<{ output: unknown; number: number; message: unknown }> => {
       const repositoryReads: unknown[] = [];
       for (;;) {
         const number = ++attemptNumber;
@@ -323,14 +326,14 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         const sources = reads && attachments.length > 0 ? { ...input, attachments } : input;
         let sent: { id: string; message: unknown };
         try {
-          sent = await send(number, config, offer ? [tool, ...REPOSITORY_TUTOR_TOOLS] : [tool], repositoryReads.length > 0 ? { ...sources, repositoryReads } : sources, systemPrompt + (offer ? READS_PROMPT : '') + (reads && attachments.length > 0 ? ATTACHMENTS_PROMPT : ''));
+          sent = await send(number, config, offer ? [tool, ...extensions, ...REPOSITORY_TUTOR_TOOLS] : [tool, ...extensions], repositoryReads.length > 0 ? { ...sources, repositoryReads } : sources, systemPrompt + (offer ? READS_PROMPT : '') + (reads && attachments.length > 0 ? ATTACHMENTS_PROMPT : ''));
         } catch (error) {
           if (error instanceof RepeatableCallFault) continue;
           throw error;
         }
         const { id, message } = sent;
         const name = offer ? REPOSITORY_TUTOR_TOOLS.find((candidate) => argumentsOf(message, candidate.name) !== null)?.name : undefined;
-        if (!name) return { output: argumentsOf(message, tool.name), number };
+        if (!name) return { output: argumentsOf(message, tool.name), number, message };
         if (message && typeof message === 'object' && 'repositoryRead' in message) { repositoryReads.push(await accept(message.repositoryRead as { name: string; args: unknown; result: unknown }, null)); continue; }
         const args = argumentsOf(message, name);
         const parsed = repositoryRegistry.parse(name, args);
@@ -353,21 +356,24 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     // first observation, and the target enters the review plan. It is a request: a valid item that measures no recall is kept.
     const recallFirst = work.purpose === 'study' && work.level === 2 && work.unlock_ordinal === 0;
     const measurement = work.recall_only || recallFirst ? { memoryMeasurement: 'recall' } : {};
+    // Exercise types of installed plugins for this level, offered with the draft only: never to the solver, the decision or other roles.
+    const extensions = exerciseExtensions(pluginRegistry().plugins, work.level);
     const drafted = await invoke(generator, draftTool, { targetId: work.target_id, targetRevision: work.target_revision, statement: work.target_statement, level: work.level, itemId: workId, ...(work.difficulty_band ? { difficultyBand: work.difficulty_band } : {}), ...measurement, ...limit, ...concept, ...context }, DRAFT_PROMPT + probePrompt +
-      (hasRepository ? ' This project studies a repository: cite the lines the question needs with codeRefs (path, startLine, endLine) and the code embeds them from the copy; never quote code yourself. A «Where does it happen?» exercise is a multiple_choice whose every option names a file, folder or function with its codeRef.' : '') + ARTIFACTS_PROMPT + contextPrompt, true);
-    const draftOutput = drafted.output;
+      (hasRepository ? ' This project studies a repository: cite the lines the question needs with codeRefs (path, startLine, endLine) and the code embeds them from the copy; never quote code yourself. A «Where does it happen?» exercise is a multiple_choice whose every option names a file, folder or function with its codeRef.' : '') + ARTIFACTS_PROMPT + contextPrompt, true, extensions.map(({ tool }) => tool));
+    // A single call of an exercise type compiles, once, into the draft, which then meets every check of an ordinary one; the raw response stays in its attempt.
+    const extension = drafted.output === null ? extensions.find(({ tool }) => argumentsOf(drafted.message, tool.name) !== null) : undefined;
+    const draftOutput = extension ? { item: await compileExtensionDraft(extension, argumentsOf(drafted.message, extension.tool.name), { itemId: workId, targetId: work.target_id, targetRevision: work.target_revision, level: work.level, difficultyBand: work.difficulty_band, recallOnly: work.recall_only, preferRecall: recallFirst }) } : drafted.output;
     const draft = draftOutput && typeof draftOutput === 'object' && 'item' in draftOutput ? draftOutput.item : null;
     const located = Value.Check(ExerciseItemSchema, draft) ? await locateAndRender(draft, repository) : null;
     const initial = located ? validateExerciseItem(located.item, { repositoryReferences: located.references }) : validateExerciseItem(draft);
     const draftValid = initial.valid && (!work.recall_only || initial.item.memoryMeasurement === 'recall')
       && (located?.artifactFailures.length ?? 0) === 0 && draftMatchesRequest(initial.item, { targetId: work.target_id, targetRevision: work.target_revision, level: work.level, difficultyBand: work.difficulty_band, maxDurationSeconds: work.max_duration_seconds, probe });
-    await database.pool.query('UPDATE exercise_preparations SET draft = $2::jsonb, initial_checks = $3::jsonb WHERE work_id = $1', [workId, JSON.stringify(draft), JSON.stringify({ ...initial, ...(located?.artifactFailures.length ? { artifactFailures: located.artifactFailures } : {}), matchesRequest: draftValid })]);
+    // A resumed job can generate a different draft. Store its blind input together with that draft, not the last run's input.
+    const input = initial.valid && draftValid ? solverInput(initial.item) : null;
+    await database.pool.query('UPDATE exercise_preparations SET draft = $2::jsonb, initial_checks = $3::jsonb, solver_input = $4::jsonb, solver_feedback = NULL, decision = NULL WHERE work_id = $1', [workId, JSON.stringify(draft), JSON.stringify({ ...initial, ...(located?.artifactFailures.length ? { artifactFailures: located.artifactFailures } : {}), ...(extension ? { extension: { tool: extension.tool.name, plugin: extension.plugin } } : {}), matchesRequest: draftValid }), input && JSON.stringify(input)]);
     await database.pool.query('UPDATE provider_attempts SET validation = $3 WHERE exercise_preparation_work_id = $1 AND attempt_number = $2 AND status = $4', [workId, drafted.number, draftValid ? 'accepted' : 'refused', 'received']);
-    if (!initial.valid || !draftValid) throw new Error('invalid_draft');
+    if (!initial.valid || !input) throw new Error('invalid_draft');
     const initialItem = initial.item;
-    const existingInput = await database.pool.query<{ solver_input: unknown }>('SELECT solver_input FROM exercise_preparations WHERE work_id = $1', [workId]);
-    const input = existingInput.rows[0]?.solver_input ?? solverInput(initialItem);
-    await database.pool.query('UPDATE exercise_preparations SET solver_input = COALESCE(solver_input, $2::jsonb) WHERE work_id = $1', [workId, JSON.stringify(input)]);
     const solved = await invoke(solver, SOLVER_FEEDBACK_TOOL, input as Record<string, unknown>, SOLVER_SYSTEM_PROMPT, true);
     const feedback = solved.output;
     await database.pool.query('UPDATE exercise_preparations SET solver_feedback = $2::jsonb WHERE work_id = $1', [workId, JSON.stringify(feedback)]);

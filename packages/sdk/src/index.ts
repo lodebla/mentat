@@ -8,6 +8,11 @@ import {
   SaveCodeWorkspaceRequestSchema,
   StudyCoachSchema, SetStudyCoachRequestSchema, WaitingPracticeRequestSchema, WaitingPracticeSchema,
   type StudyCoachView, type SetStudyCoachRequest, type WaitingPractice, type WaitingPracticeRequest,
+  ArtifactLibraryViewSchema, ChangeArtifactLibraryRequestSchema, type ArtifactLibraryView, type ChangeArtifactLibraryRequest,
+  MarketplaceSchema, PathSelectionSchema, PathCardSchema, PathCopySchema, PathReleaseSchema, PathMaterialsSchema, PathPreviewSchema,
+  PublishPathRequestSchema, DecidePathRequestSchema, AdoptPathRequestSchema, FollowPathRequestSchema,
+  type Marketplace, type PathSelection, type PathCard, type PathCopy, type PathRelease, type PathMaterials, type PathPreview,
+  type PublishPathRequest, type DecidePathRequest, type AdoptPathRequest, type FollowPathRequest,
   type Notebook,
   type NotebookDocument,
   type UpdateNotebookRequest,
@@ -146,6 +151,7 @@ import {
   PublicAuthConfigurationSchema,
   ModelConfigurationListSchema,
   ModelCatalogSchema,
+  PluginProviderListSchema,
   ModelConfigurationReceiptSchema,
   ModelVerificationReceiptSchema,
   ModelVerificationSnapshotSchema,
@@ -252,6 +258,7 @@ import {
   type ManagedRegistrationRequest,
   type ModelConfigurationList,
   type ModelCatalog,
+  type PluginProviderChoice,
   type ModelConfigurationReceipt,
   type ModelConfigurationRequest,
   type ModelVerificationReceipt,
@@ -509,6 +516,10 @@ export class MentatClient {
   /** The models offered per provider and access mode by the admin model picker (OpenAI-compatible endpoints have none). */
   async getModelCatalog(): Promise<ModelCatalog> {
     return this.request('/api/models/catalog', { method: 'GET' }, ModelCatalogSchema);
+  }
+
+  async getPluginProviders(): Promise<PluginProviderChoice[]> {
+    return this.request('/api/models/plugin-providers', { method: 'GET' }, PluginProviderListSchema);
   }
 
   async configureModel(input: ModelConfigurationRequest): Promise<ModelConfigurationReceipt> {
@@ -959,6 +970,42 @@ export class MentatClient {
     if (!Value.Check(SaveCodeWorkspaceRequestSchema, input)) throw new TypeError('Controlla i file e la tappa dell’esercizio.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/save_code_workspace`,
       { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+  async getArtifactLibrary(projectId: string): Promise<ArtifactLibraryView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/artifact-library`, { method: 'GET' }, ArtifactLibraryViewSchema);
+  }
+  async changeArtifactLibrary(projectId: string, input: ChangeArtifactLibraryRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(ChangeArtifactLibraryRequestSchema, input)) throw new TypeError('Controlla i dati del materiale e la conferma di riuso.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/change_artifact_library`, { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+  async getMarketplace(): Promise<Marketplace> {
+    return this.request('/api/marketplace', { method: 'GET' }, MarketplaceSchema);
+  }
+  async getPathRelease(releaseId: string): Promise<PathRelease> {
+    return this.request(`/api/marketplace?releaseId=${encodeURIComponent(releaseId)}`, { method: 'GET' }, PathReleaseSchema);
+  }
+  async getPathMaterials(projectId: string): Promise<PathMaterials> {
+    return this.request(`/api/marketplace?projectId=${encodeURIComponent(projectId)}`, { method: 'GET' }, PathMaterialsSchema);
+  }
+  async previewPath(input: PathSelection): Promise<PathPreview> {
+    if (!Value.Check(PathSelectionSchema, input)) throw new TypeError('Controlla i materiali selezionati.');
+    return this.request('/api/marketplace/preview', { method: 'POST', body: JSON.stringify(input) }, PathPreviewSchema);
+  }
+  async publishPath(input: PublishPathRequest): Promise<PathCard> {
+    if (!Value.Check(PublishPathRequestSchema, input)) throw new TypeError('Conferma i diritti e la copia personale dell’edizione.');
+    return this.request('/api/marketplace/publish', { method: 'POST', body: JSON.stringify(input) }, PathCardSchema);
+  }
+  async decidePath(input: DecidePathRequest): Promise<PathCard> {
+    if (!Value.Check(DecidePathRequestSchema, input)) throw new TypeError('Controlla la decisione sull’edizione.');
+    return this.request('/api/marketplace/decide', { method: 'POST', body: JSON.stringify(input) }, PathCardSchema);
+  }
+  async adoptPath(input: AdoptPathRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(AdoptPathRequestSchema, input)) throw new TypeError('Controlla titolo e versione del percorso.');
+    return this.request('/api/marketplace/adopt', { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+  async followPath(input: FollowPathRequest): Promise<PathCopy> {
+    if (!Value.Check(FollowPathRequestSchema, input)) throw new TypeError('Controlla il progetto da seguire.');
+    return this.request('/api/marketplace/follow', { method: 'POST', body: JSON.stringify(input) }, PathCopySchema);
   }
   async getStudyCoach(projectId: string): Promise<StudyCoachView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/study-coach`, { method: 'GET' }, StudyCoachSchema);

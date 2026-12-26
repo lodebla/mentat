@@ -1,10 +1,11 @@
 'use client';
 
-import { useContext, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useContext, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { StaticArtifact, TutorBlock } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { StaticArtifactDisplay } from './static-artifact';
 import { CodingExercise } from './coding-block';
+import { SaveArtifactButton } from './artifact-library';
 import { useArtifactState } from './artifact-state';
 import { CodeCitations } from './code-citations';
 import { ArtifactsReadOnly } from './artifact-read-only';
@@ -38,11 +39,26 @@ function VisualWithCitations({ artifact, projectId }: { artifact: StaticArtifact
   return artifact.status === 'retired' ? <details><summary data-testid={`artifact-retired-${artifact.artifactId}`}>Artefatto ritirato · copia precedente</summary>{content}</details> : content;
 }
 
+function portable(artifact: TutorBlock | StaticArtifact): boolean {
+  if (artifact.status !== 'ready' || artifact.libraryCopy) return false;
+  switch (artifact.type) {
+    case 'steps': return artifact.steps.every((step) => !step.citations?.length && (step.artifacts ?? []).every(portable));
+    case 'predict': return Boolean(artifact.reveal && (artifact.reveal.artifacts ?? []).every(portable));
+    case 'compare': case 'coding': return true;
+    default: return !artifact.citations?.length && !artifact.dataSource;
+  }
+}
+
 /** What a Tutor entry shows besides its text, wherever the entry is displayed: blocks and visuals with their citations. */
 export function EntryArtifacts({ artifacts, projectId }: { artifacts: readonly (TutorBlock | StaticArtifact)[]; projectId: string }) {
-  return artifacts.map((artifact) => artifact.type === 'steps' || artifact.type === 'compare' || artifact.type === 'predict' || artifact.type === 'coding'
-    ? <TutorBlockDisplay key={artifact.artifactId} block={artifact} projectId={projectId} />
-    : <VisualWithCitations key={artifact.artifactId} artifact={artifact} projectId={projectId} />);
+  return artifacts.map((artifact) => <Fragment key={artifact.artifactId}>
+    {artifact.type === 'steps' || artifact.type === 'compare' || artifact.type === 'predict' || artifact.type === 'coding'
+      ? <TutorBlockDisplay block={artifact} projectId={projectId} />
+      : <VisualWithCitations artifact={artifact} projectId={projectId} />}
+    {artifact.libraryCopy && <small className="muted">Dalla tua libreria · copia indipendente</small>}
+    {artifact.semanticSummary && portable(artifact) && <SaveArtifactButton projectId={projectId} artifactId={artifact.artifactId}
+      artifactVersion={artifact.artifactVersion ?? 1} summary={artifact.semanticSummary} />}
+  </Fragment>);
 }
 
 /**

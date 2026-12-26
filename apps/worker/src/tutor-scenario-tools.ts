@@ -2,7 +2,18 @@ import { HISTORY_TOOL_TEXTS } from '@mentat/db';
 import { learnerClaimVerified } from '@mentat/engine';
 import { createTutorToolRegistry, HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, OPEN_NODE_TUTOR_TOOL, REPOSITORY_TUTOR_TOOLS, TUTOR_SCENARIO_NODE, TUTOR_SCENARIO_NODES, TUTOR_SCENARIO_PRETEST_QUESTION, TUTOR_SCENARIO_ROADMAP, TUTOR_SCENARIO_VERIFIED_NODE, type OpenNodeArgs, type TutorScenario } from '@mentat/llm';
 import { NODE_UNAVAILABLE, openNodeRefusal, tutorPretestRead } from '../../web/src/lib/tutor-context';
-import { WEB_SEARCH_TUTOR_TOOL } from '@mentat/llm';
+import { tutorPluginTools, WEB_SEARCH_TUTOR_TOOL } from '@mentat/llm';
+import { anthropicPluginLimit } from '../../../packages/llm/src/provider-policy';
+
+/** A role may have to work on a project with a repository, a notebook and web discovery all at once. */
+export function tutorPluginLimit(): string | null {
+  const extensions = tutorPluginTools().definitions;
+  if (!extensions.length) return null;
+  const core = createTutorToolRegistry().with([
+    ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, WEB_SEARCH_TUTOR_TOOL, OPEN_NODE_TUTOR_TOOL,
+  ]);
+  return anthropicPluginLimit(core.tools, extensions);
+}
 
 /**
  * The tools of a Tutor scenario of the model verification as the web turn offers them (`apps/web/src/lib/tutor-conversation.ts`): the
@@ -17,7 +28,9 @@ export function tutorScenarioTools(scenario: TutorScenario, record: (name: strin
     record(name, args);
     return read(args && typeof args === 'object' ? args as Record<string, unknown> : {});
   };
+  const plugins = tutorPluginTools();
   const internalTools: Record<string, (args: unknown) => Promise<unknown>> = {
+    ...Object.fromEntries(Object.entries(plugins.handlers).map(([name, handler]) => [name, recorded(name, handler)])),
     list_artifacts: recorded('list_artifacts', () => []),
     list_sessions: recorded('list_sessions', () => ({ sessions: [] })),
     search_history: recorded('search_history', () => ({ results: [] })),
@@ -43,6 +56,7 @@ export function tutorScenarioTools(scenario: TutorScenario, record: (name: strin
   const registry = createTutorToolRegistry().with([
     ...repository ? REPOSITORY_TUTOR_TOOLS : [], ...HISTORY_TUTOR_TOOLS, ...scenario.notebook ? [NOTEBOOK_TUTOR_TOOL] : [],
     ...scenario.webSearch ? [WEB_SEARCH_TUTOR_TOOL] : [], OPEN_NODE_TUTOR_TOOL,
+    ...plugins.definitions,
   ]);
   // The tools runTutorAgent offers: every pedagogical action, read_node and the internal tools that have a handler.
   const offered = registry.tools.filter((tool) => tool.kind === 'pedagogical' || tool.name === 'read_node' || tool.name in internalTools);
