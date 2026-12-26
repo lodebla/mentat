@@ -1,4 +1,4 @@
-import { useRef, type Dispatch } from 'react';
+import { useLayoutEffect, useRef, type Dispatch } from 'react';
 import { evidence, isPair, type Criterion, type Evidence, type Verdict } from './verify-evidence';
 import { destination, type Attempt, type Case, type Cue, type Path, type PathEvent, type Step } from './verify-path';
 
@@ -103,6 +103,12 @@ const choices: readonly (readonly [Verdict, string])[] = [['yes', 'Sì'], ['no',
 function Review({ marks, confirmed, id, send }: {
   marks: Readonly<Record<Criterion, Verdict>>; confirmed: boolean; id: string; send: Dispatch<PathEvent>;
 }) {
+  const result = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (document.activeElement?.getAttribute('name') === `${id}-alone`) {
+      result.current!.scrollIntoView({ block: 'nearest' });
+    }
+  }, [id, marks.alone]);
   return <>
     <h3>Controlla tu i due tentativi</h3>
     <p>Mentat non corregge i testi. Confrontali ora con una fonte affidabile, per esempio un manuale tecnico. Se non puoi verificarli, scegli «Non so».</p>
@@ -112,7 +118,7 @@ function Review({ marks, confirmed, id, send }: {
         <input type="radio" name={`${id}-${criterion}`} checked={marks[criterion] === value}
           onChange={() => send({ type: 'assess', criterion, value })} />{label}</label>)}</div>
     </fieldset>)}
-    <p role="status">{confirmed ? 'Conferma personale. Hai verificato entrambi i tentativi. Non è un voto di Mentat.'
+    <p ref={result} role="status">{confirmed ? 'Conferma personale. Hai verificato entrambi i tentativi. Non è un voto di Mentat.'
       : marks.alone === 'no' ? 'Nessuna conferma. Riprova più avanti senza aiuti, su un caso che non conosci.'
       : marks.recall === 'no' ? 'Nessuna conferma. Confronta la regola con la fonte. Quale condizione mancava?'
       : marks.application === 'no' ? 'Nessuna conferma. Quale dato del caso ti farebbe cambiare scelta?'
