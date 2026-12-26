@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-26
 knowledge:
   - intent
   - observed
@@ -413,8 +413,15 @@ Scegli **Riconoscerlo**, **Ricordarlo** o **Usarlo in un caso**. L’ultimo eser
 
 - **Mi blocco, cambia domanda** propone un altro compito senza mostrarti la soluzione. Se non hai scritto niente, dopo un richiamo o un caso puoi scegliere fra coppie di esempi. Con una bozza la ritrovi davanti a te mentre ricostruisci un passaggio. Dopo la spiegazione puoi provare un caso ancora disponibile. Trovi le domande e le risposte in **Risposte precedenti**.
 - **Cambia caso** propone un’altra situazione finché ne restano in questa verifica. Dopo una risposta puoi provare a spiegare, applicare il concetto, insegnarlo o affrontare un caso limite. Non devi completare una sequenza.
+- **Prova anche un caso** aggiunge una decisione nuova dopo un richiamo a memoria. Se parti da un caso, scegli **Prova anche a memoria**. Il primo testo resta nascosto finché scrivi il secondo. Puoi cambiare un secondo caso ancora vuoto o passare alla pratica.
 - **Termina e rivedi** chiude la prova e tiene insieme domanda e risposta. Puoi controllare il tuo ragionamento e, per un nodo, confrontarlo con gli obiettivi della mappa. Non è una correzione automatica. Una risposta dopo opzioni o tracce non dimostra che sapresti darla senza aiuto.
 - **Passa alla pratica** termina la prova anche se hai già scritto qualcosa. Puoi usare gli appunti. Le risposte restano separate dal testo della pratica.
+
+Per controllare i due tentativi, scegli **Termina e rivedi** e confrontali con una fonte affidabile. Verifica la regola e il dato che cambia la scelta. Indica se hai risposto senza aiuti e se il caso era nuovo. Se non puoi controllare, scegli **Non so**. Tre sì danno una **conferma personale** su queste due risposte. Basta cambiare un sì per ritirarla. Mentat non corregge i testi e non salva il giudizio.
+
+Due testi uguali non valgono come due prove. Lo stesso vale se incolli un testo o lo trascini da fuori del campo. Puoi riordinare le tue parole nello stesso campo. Dopo una spiegazione, un indizio o una scelta fra opzioni, puoi esercitarti sul concetto ma non confermare l’autonomia. Conta il concetto della domanda anche quando è diverso da quello della chat.
+
+Quando inizi, la scheda ricorda l’identificativo del turno per sessione e nodo. I contesti fuori dalla mappa condividono un solo riferimento. Se chiudi senza aiuti, testi importati, risposte rese consultabili o confronti, puoi ricominciare. Se ricarichi durante la prova, il turno resta segnato. Se la scheda non può conservare il riferimento, puoi comunque esercitarti. Per la doppia prova, riprova dopo una nuova domanda del Tutor, quando il suggerimento non è più fresco.
 
 Nessun voto. I testi non vengono inviati. Se chiudi o ricarichi la pagina, li perdi. Se un’altra scheda cambia nodo, mette in pausa la sessione o richiede una prova, puoi solo copiare i tuoi testi prima di chiudere. Quando chiedi una prova, aspetta di concluderla prima di aprire `/verify`.
 

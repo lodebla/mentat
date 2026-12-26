@@ -1,6 +1,8 @@
-import type { ExerciseView } from '@mentat/contract';
+import type { Conversation, ExerciseView } from '@mentat/contract';
 import { expect, it } from 'vitest';
-import { currentVerification, matches, openVerification, suggest, transition, type VerifyAnchor, type VerifyEvent, type VerifySource, type VerifyState } from './verify-concept';
+import { currentVerification, exposed, markKey, matches, openVerification, startEntry, suggest, transition, type Subject, type TabMark, type VerifyAnchor, type VerifyEvent, type VerifySource, type VerifyState } from './verify-concept';
+import { evidence } from './verify-evidence';
+import { destination, type Entry, type PathEvent } from './verify-path';
 
 type Evaluated = Extract<ExerciseView, { phase: 'evaluated' }>;
 const projectId = '0190a9a4-0000-7000-8000-000000000001';
@@ -102,11 +104,11 @@ it('plans the start from the advice without turning it into a grade', () => {
   expect(run(plan, [{ type: 'start', start: 'recall' }, { type: 'respond', event: { type: 'write', step: 'recall', answer: 'x' } }]))
     .toEqual({ phase: 'plan', subject: nodeA, advice: 'apply', start: 'recall' });
   expect(run(plan, [{ type: 'change' }])).toEqual({ phase: 'search', query: '' });
-  expect(run(plan, [{ type: 'confirm', firstCase: 'audit' }])).toMatchObject({ subject: nodeA, path: { current: { step: 'audit' } } });
+  expect(run(plan, [{ type: 'confirm', firstCase: 'audit', entry: 'fresh' }])).toMatchObject({ subject: nodeA, path: { current: { step: 'audit' } } });
   const blank = source([exercise('fail', { answer: { kind: 'dont_know' } })]);
   const suggested = run({ phase: 'search', query: 'Margine' }, [{ type: 'choose', id: 'a' }], blank);
   expect(suggested).toMatchObject({ advice: 'recognize', start: 'recognize' });
-  const chosen = run(suggested, [{ type: 'start', start: 'recall' }, { type: 'confirm', firstCase: 'apply' }]);
+  const chosen = run(suggested, [{ type: 'start', start: 'recall' }, { type: 'confirm', firstCase: 'apply', entry: 'fresh' }]);
   expect(chosen).toMatchObject({ path: { current: { step: 'recall', answer: '' } } });
 });
 
@@ -116,24 +118,24 @@ it('checks an own meaning only once compared, and never goes back to the questio
   expect(run(search, [{ type: 'own', context: ' margine   OPERATIVO ' }])).toBe(search);
   const plan = run(search, [{ type: 'own', context: ' nel bilancio ' }], source([pass]));
   expect(plan).toEqual({ phase: 'plan', subject: own, advice: 'none', start: 'recall' });
-  const question = run(plan, [{ type: 'confirm', firstCase: 'apply' },
+  const question = run(plan, [{ type: 'confirm', firstCase: 'apply', entry: 'fresh' },
     { type: 'respond', event: { type: 'write', step: 'recall', answer: '  ' } },
     { type: 'respond', event: { type: 'compare', from: 'recall' } }]);
   expect(question).toMatchObject({ subject: own, path: { phase: 'question', current: { step: 'recall', answer: '  ' } } });
   const compared = run(question, [
     { type: 'respond', event: { type: 'write', step: 'recall', answer: ' Ricavi meno costi ' } },
     { type: 'respond', event: { type: 'compare', from: 'recall' } },
-    { type: 'respond', event: { type: 'help', from: 'recall' } }, { type: 'change' }, { type: 'confirm', firstCase: 'apply' },
+    { type: 'respond', event: { type: 'help', from: 'recall' } }, { type: 'change' }, { type: 'confirm', firstCase: 'apply', entry: 'fresh' },
   ]);
   expect(compared).toMatchObject({ subject: own, path: { phase: 'compare', current: { step: 'recall', answer: ' Ricavi meno costi ' } } });
 });
 
 it.each(['', ' \n ', 'il primo passo'])('keeps the original attempt %j when practice is requested', (answer) => {
   const plan: VerifyState = { phase: 'plan', subject: nodeA, advice: 'none', start: 'recall' };
-  const help = run(plan, [{ type: 'confirm', firstCase: 'apply' },
+  const help = run(plan, [{ type: 'confirm', firstCase: 'apply', entry: 'fresh' },
     { type: 'respond', event: { type: 'write', step: 'recall', answer } },
     { type: 'respond', event: { type: 'help', from: 'recall' } },
-    { type: 'respond', event: { type: 'compare', from: 'recall' } }, { type: 'confirm', firstCase: 'apply' },
+    { type: 'respond', event: { type: 'compare', from: 'recall' } }, { type: 'confirm', firstCase: 'apply', entry: 'fresh' },
   ]);
   expect(help).toMatchObject({ path: { phase: 'help', current: { step: 'recall', answer } } });
 });
@@ -148,5 +150,85 @@ it('expires the window when its context or the advice behind a plan changes', ()
   for (const change of changes) expect(currentVerification(anchor, { ...anchor, ...change }, plan, source([pass]))).toBe(false);
   expect(currentVerification(anchor, null, plan, source([pass]))).toBe(false);
   expect(currentVerification(anchor, anchor, plan, source([pass, fail]))).toBe(false);
-  expect(currentVerification(anchor, anchor, run(plan, [{ type: 'confirm', firstCase: 'apply' }]), source([pass, fail]))).toBe(true);
+  expect(currentVerification(anchor, anchor, run(plan, [{ type: 'confirm', firstCase: 'apply', entry: 'fresh' }]), source([pass, fail]))).toBe(true);
+});
+
+type TutorEntry = Conversation['entries'][number];
+const turn = '0190a9a4-0000-7000-8000-000000000004';
+const opened: VerifyAnchor = { sessionId, expectedActivationVersion: 1, conceptId: 'a', afterTurnId: turn, projectId, roadmapVersion: 3 };
+const tutor = (change: Partial<TutorEntry> = {}): TutorEntry =>
+  ({ entryId: copy, sessionId, seq: 1, author: 'tutor', text: 'Che cosa ne pensi?', action: 'ask', ...change });
+const learner: TutorEntry = { entryId: turn, sessionId, seq: 2, author: 'learner', text: 'Va bene' };
+const ownSubject = (title: string, context: string): Subject => ({ kind: 'own', title, context });
+const unmarked: TabMark = { available: true, turn: null };
+
+it.each<[string, TutorEntry[], Subject, TabMark, Entry]>([
+  ['no Tutor entry yet', [], nodeA, unmarked, 'fresh'],
+  ['a neutral question on the node', [tutor({ nodeId: 'a' })], nodeA, unmarked, 'fresh'],
+  ['a free question delivered as a hint', [tutor({ hint: true })], nodeA, unmarked, 'recent'],
+  ['options on the selected node in another section', [tutor({ nodeId: 'b', questionNodeId: 'a', options: ['A', 'B'] })], nodeA, unmarked, 'recent'],
+  ['options on another node in this section', [tutor({ nodeId: 'a', questionNodeId: 'b', options: ['A', 'B'] })], nodeA, unmarked, 'fresh'],
+  ['a neutral question with a later learner message', [tutor(), learner], nodeA, unmarked, 'fresh'],
+  ['an explanation then a neutral question', [tutor({ action: 'explain' }), tutor({ seq: 2 })], nodeA, unmarked, 'fresh'],
+  ['an explanation on the node', [tutor({ action: 'explain', nodeId: 'a' })], nodeA, unmarked, 'recent'],
+  ['an explanation on the focused node, without its own node', [tutor({ action: 'explain' })], nodeA, unmarked, 'recent'],
+  ['an explanation the learner answered', [tutor({ action: 'explain' }), learner], nodeA, unmarked, 'recent'],
+  ['an explanation the learner answered on another node', [tutor({ action: 'explain', nodeId: 'b' }), learner], nodeA, unmarked, 'fresh'],
+  ['an exercise', [tutor({ action: 'exercise' })], nodeA, unmarked, 'recent'],
+  ['an artifact', [tutor({ action: 'artifact' })], nodeA, unmarked, 'recent'],
+  ['a question with options', [tutor({ options: ['Tre metri.', 'Nove metri.'] })], nodeA, unmarked, 'recent'],
+  ['a rephrasing', [tutor({ rephraseOf: copy })], nodeA, unmarked, 'recent'],
+  ['an explanation on another node', [tutor({ action: 'explain', nodeId: 'b' })], nodeA, unmarked, 'fresh'],
+  ['an explanation and an own context', [tutor({ action: 'explain', nodeId: 'b' })], ownSubject('Margine', 'nel bilancio'), unmarked, 'recent'],
+  ['a mark of this turn', [tutor()], nodeA, { available: true, turn }, 'recent'],
+  ['a mark of an older turn', [tutor()], nodeA, { available: true, turn: copy }, 'fresh'],
+  ['an unavailable tab', [tutor()], nodeA, { available: false }, 'unavailable'],
+  ['an unavailable tab after an explanation', [tutor({ action: 'explain' })], nodeA, { available: false }, 'recent'],
+])('decides how the attempt starts from the latest Tutor entry and the tab mark: %s', (_, entries, subject, mark, entry) => {
+  expect(startEntry(entries, opened, subject, mark)).toBe(entry);
+});
+
+it('keeps one tab mark per session and node, shared by own contexts and free of their text', () => {
+  const nodeB = { kind: 'node', id: 'b', title: 'Margine' } as const;
+  expect(markKey(opened, nodeA)).not.toBe(markKey(opened, nodeB));
+  expect(markKey({ ...opened, sessionId: copy }, nodeA)).not.toBe(markKey(opened, nodeA));
+  expect(markKey({ ...opened, afterTurnId: copy }, nodeA)).toBe(markKey(opened, nodeA));
+  const own = markKey(opened, ownSubject('Segreto', 'nel diario'));
+  expect(own).toBe(markKey(opened, ownSubject('Margine', 'in banca')));
+  expect(own).not.toMatch(/Segreto|diario/);
+});
+
+it('offers the pair only to a fresh start and spends the tab after help, paste or a comparison', () => {
+  const plan: VerifyState = { phase: 'plan', subject: nodeA, advice: 'none', start: 'recall' };
+  const pathOf = (state: VerifyState) => {
+    if (state.phase !== 'run') throw new Error(`Expected a run, got ${state.phase}`);
+    return state.path;
+  };
+  const respond = (...events: PathEvent[]): VerifyEvent[] => events.map((event) => ({ type: 'respond', event }));
+  const written = respond({ type: 'write', step: 'recall', answer: 'Ricavi meno costi' });
+  const fresh = run(plan, [{ type: 'confirm', firstCase: 'audit', entry: 'fresh' }, ...written]);
+  expect(destination(pathOf(fresh), 'pair', 'audit')).toBe('audit');
+  expect(exposed(pathOf(fresh))).toBe(false);
+  const second = run(fresh, respond({ type: 'move', from: 'recall', via: 'pair' }));
+  expect(evidence(pathOf(second)).kind).toBe('paired');
+  expect(exposed(pathOf(second))).toBe(false);
+  const ordinary = run(fresh, respond({ type: 'move', from: 'recall', via: 'more' }));
+  expect(exposed(pathOf(ordinary))).toBe(true);
+  const cases: VerifyState = { ...plan, start: 'apply' };
+  for (const answer of ['', '…', '\u3164']) {
+    const skipped = run(cases, [{ type: 'confirm', firstCase: 'audit', entry: 'fresh' },
+      ...respond({ type: 'write', step: 'audit', answer }, { type: 'move', from: 'audit', via: 'other' })]);
+    expect(pathOf(skipped).current.step).toBe('handover');
+    expect(exposed(pathOf(skipped))).toBe(false);
+  }
+  for (const entry of ['recent', 'unavailable'] as const) {
+    const held = run(plan, [{ type: 'confirm', firstCase: 'audit', entry }, ...written]);
+    expect(destination(pathOf(held), 'pair', 'audit')).toBeUndefined();
+    expect(evidence(pathOf(held)).kind).toBe(entry);
+    expect(pathOf(held).current).toMatchObject({ step: 'recall', answer: 'Ricavi meno costi' });
+  }
+  for (const event of [{ type: 'paste', from: 'recall' }, { type: 'help', from: 'recall' }, { type: 'compare', from: 'recall' },
+    { type: 'move', from: 'recall', via: 'stuck' }] as const) {
+    expect(exposed(pathOf(run(fresh, respond(event))))).toBe(true);
+  }
 });

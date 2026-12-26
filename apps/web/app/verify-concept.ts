@@ -1,6 +1,7 @@
-import { isTutorTopic, type ExerciseView, type ProjectSnapshot } from '@mentat/contract';
+import { isTutorTopic, type Conversation, type ExerciseView, type ProjectSnapshot } from '@mentat/contract';
 import { currentDraft, type Anchor } from './teach-back';
-import { advance, begin, type Case, type Path, type PathEvent, type Start } from './verify-path';
+import { evidence, substantive } from './verify-evidence';
+import { advance, begin, type Case, type Entry, type Path, type PathEvent, type Start } from './verify-path';
 
 export type VerifySource = Pick<ProjectSnapshot, 'projectId' | 'roadmap' | 'exercises' | 'studyLevels' | 'repositorySource'>;
 export type Advice = 'none' | Start;
@@ -14,7 +15,7 @@ export type VerifyEvent =
   | { type: 'choose'; id: string }
   | { type: 'own'; context: string }
   | { type: 'start'; start: Start }
-  | { type: 'confirm'; firstCase: Case }
+  | { type: 'confirm'; firstCase: Case; entry: Entry }
   | { type: 'respond'; event: PathEvent }
   | { type: 'change' };
 export type VerifyAnchor = Anchor & { projectId: string; roadmapVersion: number; snapshotId?: string };
@@ -125,7 +126,7 @@ export function transition(state: VerifyState, event: VerifyEvent, source: Verif
       if (event.type === 'change') return { phase: 'search', query: '' };
       if (event.type === 'start') return { ...state, start: event.start };
       if (event.type === 'confirm') return {
-        phase: 'run', subject: state.subject, firstCase: event.firstCase, path: begin(state.start, event.firstCase),
+        phase: 'run', subject: state.subject, firstCase: event.firstCase, path: begin(state.start, event.firstCase, event.entry),
       };
       return state;
     case 'run': {
@@ -140,4 +141,30 @@ export function currentVerification(original: VerifyAnchor, current: VerifyAncho
   return current !== null && currentDraft(original, current) && original.projectId === current.projectId
     && original.roadmapVersion === current.roadmapVersion && original.snapshotId === current.snapshotId
     && (state.phase !== 'plan' || state.advice === suggest(source, state.subject));
+}
+
+export type TabMark = { available: false } | { available: true; turn: string | null };
+type TutorEntry = Conversation['entries'][number];
+
+function guiding(entry: TutorEntry) {
+  return entry.action !== 'ask' || !!entry.hint || !!entry.options?.length || !!entry.artifacts?.length || !!entry.rephraseOf || !!entry.teachBack
+    || !!entry.citations?.length || !!entry.webResources?.length;
+}
+
+export function markKey(anchor: VerifyAnchor, subject: Subject) {
+  return `mentat:verify:${anchor.sessionId}:${subject.kind === 'node' ? `node:${subject.id}` : 'own'}`;
+}
+
+export function startEntry(entries: readonly TutorEntry[], anchor: VerifyAnchor, subject: Subject, mark: TabMark): Entry {
+  const last = entries.findLast((entry) => entry.author === 'tutor');
+  const about = last?.questionNodeId ?? last?.nodeId ?? anchor.conceptId;
+  if (last && guiding(last) && (subject.kind === 'own' || about === subject.id)) return 'recent';
+  if (!mark.available) return 'unavailable';
+  return mark.turn === anchor.afterTurnId ? 'recent' : 'fresh';
+}
+
+export function exposed(path: Path) {
+  if (path.phase !== 'question' || path.copied) return true;
+  if (path.pairedWith) return false;
+  return evidence(path).kind === 'guided' || path.previous.some(({ answer }) => substantive(answer));
 }

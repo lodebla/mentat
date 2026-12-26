@@ -4,7 +4,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } fro
 import { createPortal } from 'react-dom';
 import { isTutorTopic, type ProjectSnapshot } from '@mentat/contract';
 import { TOPIC_MAX_LENGTH } from './tutor-commands';
-import { currentVerification, matches, openVerification, transition, verificationEntry, verificationLabels, type VerifyAnchor, type VerifyEvent, type VerifySource, type VerifyState } from './verify-concept';
+import { currentVerification, exposed, markKey, matches, openVerification, startEntry, transition, verificationEntry, verificationLabels, type TabMark, type VerifyAnchor, type VerifyEvent, type VerifySource, type VerifyState } from './verify-concept';
 import { nextCase, type Case } from './verify-path';
 import { copyAnswers, VerificationTask } from './verify-questions';
 
@@ -48,6 +48,25 @@ function Choose({ state, source, dispatch, labels }: {
   </>;
 }
 
+function reserveMark(key: string, turn: string): TabMark {
+  try {
+    const previous = sessionStorage.getItem(key);
+    if (previous !== turn) sessionStorage.setItem(key, turn);
+    return { available: true, turn: previous };
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error;
+    return { available: false };
+  }
+}
+
+function releaseMark(key: string, turn: string) {
+  try {
+    if (sessionStorage.getItem(key) === turn) sessionStorage.removeItem(key);
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error;
+  }
+}
+
 export type VerificationRequest = { anchor: VerifyAnchor; topic?: string; composer: RefObject<HTMLTextAreaElement | null> };
 
 export function useVerification(snapshot: ProjectSnapshot) {
@@ -67,7 +86,7 @@ export function useVerification(snapshot: ProjectSnapshot) {
 }
 
 function VerifyConceptDialog({ source, opened, current, firstCase, finish }: {
-  source: VerifySource; opened: VerificationRequest; current: VerifyAnchor | null; firstCase: Case; finish(next: Case | undefined): void;
+  source: ProjectSnapshot; opened: VerificationRequest; current: VerifyAnchor | null; firstCase: Case; finish(next: Case | undefined): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -77,7 +96,12 @@ function VerifyConceptDialog({ source, opened, current, firstCase, finish }: {
   const path = state.phase === 'run' ? state.path : undefined;
   const question = path?.phase === 'question' ? path.current.step : undefined;
   const closed = path?.phase === 'compare' || path?.phase === 'help';
-  const close = () => finish(path && nextCase(path));
+  function close() {
+    if (state.phase === 'run' && !stale && state.path.entry === 'fresh' && !exposed(state.path)) {
+      releaseMark(markKey(opened.anchor, state.subject), opened.anchor.afterTurnId);
+    }
+    finish(path && nextCase(path));
+  }
   if (!stale && !currentVerification(opened.anchor, current, state, source)) setStale(true);
   const labels = useMemo(() => verificationLabels(source.roadmap), [source.roadmap]);
   useLayoutEffect(() => {
@@ -96,6 +120,13 @@ function VerifyConceptDialog({ source, opened, current, firstCase, finish }: {
     setState((previous) => transition(previous, event, source));
   }
   const subject = state.phase === 'search' ? null : state.subject;
+  function confirm() {
+    if (state.phase !== 'plan') return;
+    const { anchor } = opened;
+    const mark = reserveMark(markKey(anchor, state.subject), anchor.afterTurnId);
+    const entry = startEntry(source.conversation!.entries, anchor, state.subject, mark);
+    dispatch({ type: 'confirm', firstCase, entry });
+  }
   const targets = subject?.kind === 'node' && closed
     ? source.roadmap?.proposal?.targets.filter((target) => target.conceptId === subject.id) : undefined;
   const answer = stale && path ? copyAnswers(path, practice) : '';
@@ -119,12 +150,12 @@ function VerifyConceptDialog({ source, opened, current, firstCase, finish }: {
             <label><input type="radio" name={id} checked={state.start === 'apply'} onChange={() => dispatch({ type: 'start', start: 'apply' })} />Usarlo in un caso</label>
           </div>
           <p>{state.start === 'recognize' ? 'Scegli una coppia di esempi. Non devi scrivere una definizione.'
-            : state.start === 'recall' ? 'Prova senza appunti. Puoi cambiare domanda se ti blocchi.'
+            : state.start === 'recall' ? 'Rispondi senza appunti. Per il controllo personale serve anche un caso nuovo.'
             : 'Prendi una decisione. Non serve una definizione completa.'}</p>
         </fieldset>
         <div className="teach-actions verify-plan-actions">
           <button type="button" onClick={() => dispatch({ type: 'change' })}>Cambia concetto</button>
-          <button type="button" className="primary" onClick={() => dispatch({ type: 'confirm', firstCase })}>Conferma e inizia</button>
+          <button type="button" className="primary" onClick={confirm}>Conferma e inizia</button>
         </div>
       </>}
       {state.phase === 'run' && <VerificationTask path={state.path} firstCase={state.firstCase} id={id}
