@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PathSelection } from '../packages/contract/src/index';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { artifactAnswer } from './e2e/support/fixtb-study';
 import { studyEnvironment } from './fixtures/study';
 
 type Study = Awaited<ReturnType<typeof studyEnvironment>>;
@@ -167,5 +168,37 @@ describe('edizioni interne all’istanza', () => {
       expect((await reader.getMarketplace()).catalog).toEqual([]);
       expect(await reader.getPathMaterials(projectId)).toEqual(materials);
     } finally { await db.pool.end(); }
+  });
+
+  it('cancellare la sessione elimina le edizioni derivate anche se la voce è stata rimossa dalla libreria', async () => {
+    const project = await study.project('Medie pesate');
+    const { projectId, sessionId } = project;
+    const entry = await project.send('Come si procede?', artifactAnswer('Due passi.', {
+      type: 'steps', steps: [{ text: 'Somma i prodotti per i pesi.' }, { text: 'Dividi per la somma dei pesi.' }],
+    }));
+    const block = entry.artifacts![0]!;
+    await admin.changeArtifactLibrary(projectId, { commandId: newCommandId(), change: {
+      type: 'save', artifactId: block.artifactId, artifactVersion: block.artifactVersion!, title: 'Due passi',
+      language: 'it', confirmed: true, targetId: 'a1', targetRevision: '1',
+    } });
+    const { id, version, fingerprint } = (await admin.getArtifactLibrary(projectId)).entries.find(item => item.ownerProjectId === projectId)!;
+    const selection: PathSelection = { projectId, roadmapVersion: (await admin.getProject(projectId)).roadmap!.version,
+      title: 'Medie pesate', summary: 'Come applicare i pesi.', byline: 'Laboratorio', language: 'it',
+      guide: '', sources: [], artifacts: [{ id, fingerprint }], links: [], exercises: [] };
+    const { releaseId } = await submit(selection);
+    await admin.decidePath({ action: 'approve', releaseId });
+    const pending = await submit(selection);
+    const adoption = { commandId: newCommandId(), releaseId, follow: true, topic: 'Pesi' };
+    const copy = await reader.adoptPath(adoption);
+    const original = (await reader.getPathRelease(releaseId)).template.artifacts;
+    expect(original).toMatchObject([{ title: 'Due passi' }]);
+    await admin.changeArtifactLibrary(projectId, { commandId: newCommandId(), change: { type: 'remove', id, version } });
+    await study.environment.runCli(['erase', '--session', sessionId]);
+    await expect(reader.getPathRelease(releaseId)).rejects.toMatchObject({ status: 404 });
+    await expect(admin.getPathRelease(pending.releaseId)).rejects.toMatchObject({ status: 404 });
+    await expect(other.adoptPath({ ...adoption, commandId: newCommandId() })).rejects.toMatchObject({ status: 409 });
+    expect((await reader.getPathMaterials(copy.projectId)).artifacts).toEqual(original);
+    const next = await submit({ ...selection, artifacts: [] });
+    expect(next.edition).toBeGreaterThan(pending.edition);
   });
 });
