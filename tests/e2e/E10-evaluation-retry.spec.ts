@@ -126,9 +126,13 @@ test('a failed evaluation is not a grade, stays reachable from three places and 
   expect(reviewerCalls).toBe(3);
 
   // The chat is available again and the Tutor receives no verdict to judge.
+  // The Tutor first returns by itself with a new question: a draft begun before it would have to choose which one it answers.
+  await expect(page.getByText('Intanto proseguiamo con le join.')).toBeVisible();
+  const turnsBefore = tutorRequests.length;
   await page.getByLabel('Messaggio al Tutor').fill('Intanto andiamo avanti.');
   await page.getByRole('button', { name: 'Invia', exact: true }).click();
-  await expect(page.getByText('Intanto proseguiamo con le join.')).toBeVisible();
+  await expect.poll(() => tutorRequests.length).toBeGreaterThan(turnsBefore);
+  expect(tutorRequests.at(-1)).toContain('Intanto andiamo avanti.');
   expect(tutorRequests.at(-1)).not.toContain('criterionVerdicts');
 
   // Session history, the «valutazioni da riprendere» card and the node detail open the same administration.
