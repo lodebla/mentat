@@ -62,7 +62,7 @@ it('propone la tecnica richiesta al vero Tutor e sale di un solo indizio alla vo
   } finally { await db.end(); await close(); }
 }, 95_000);
 
-it('non consegna la risposta sperimentale revocata mentre il modello sta rispondendo', async () => {
+it.each(['revoca', 'allenamenti'])('applica alla risposta sperimentale in volo solo cambi pertinenti: %s', async (change) => {
   const { project, client, requests, environment, close } = await studyEnvironment();
   const db = createDatabase(environment.databaseUrl).pool;
   const gate = Promise.withResolvers<void>();
@@ -77,16 +77,20 @@ it('non consegna la risposta sperimentale revocata mentre il modello sta rispond
       preferences: { ...preferences, experiment: true } } });
     expect((await client.getStudyCoach(projectId)).experiment.status).toBe('running');
     const count = requests.length;
-    await begin('Come si misura un’area?', { ...explainAnswer('RISPOSTA DA NON CONSEGNARE'), hold: gate.promise });
+    const message = 'Il metro quadrato è una misura di superficie.';
+    await begin('Come si misura un’area?', { ...explainAnswer(message), hold: gate.promise });
     await expect.poll(() => requests.length).toBeGreaterThan(count);
     const turnId = (await client.getProject(projectId)).conversation!.turnId;
-    await client.setStudyCoach(projectId, { commandId: newCommandId(), change: { type: 'preferences', expectedVersion: version+1, preferences } });
+    const revoked = change === 'revoca';
+    await client.setStudyCoach(projectId, { commandId: newCommandId(), change: { type: 'preferences', expectedVersion: version+1,
+      preferences: revoked ? preferences : { ...preferences, experiment: true, waitingEnabled: !preferences.waitingEnabled } } });
     gate.resolve();
     await expect.poll(async () => (await db.query('SELECT status FROM tutor_turns WHERE id=$1', [turnId])).rows[0].status,
-      { timeout: 15_000 }).toBe('failed');
+      { timeout: 15_000 }).toBe(revoked ? 'failed' : 'completed');
     expect((await db.query(`SELECT raw_output->'studySuggestion'->>'experimentId' AS arm,partial_text FROM provider_attempts
       WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL`, [turnId])).rows).toMatchObject([{ arm: expect.any(String), partial_text: null }]);
-    expect((await db.query('SELECT 1 FROM study_guidance WHERE session_id=$1 AND experiment_id IS NOT NULL', [sessionId])).rows).toEqual([]);
-    expect(JSON.stringify((await client.getProject(projectId)).conversation)).not.toContain('RISPOSTA DA NON CONSEGNARE');
+    expect((await db.query('SELECT 1 FROM study_guidance WHERE session_id=$1 AND experiment_id IS NOT NULL', [sessionId])).rows).toHaveLength(revoked ? 0 : 1);
+    const delivered = (await client.getProject(projectId)).conversation!.entries.some((entry) => entry.text === message);
+    expect(delivered).toBe(!revoked);
   } finally { gate.resolve(); await db.end(); await close(); }
 }, 95_000);
