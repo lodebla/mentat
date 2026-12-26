@@ -78,6 +78,19 @@ describe('runCode', () => {
     ]);
   });
 
+  it('requires the test to check the resolved value rather than the promise', async () => {
+    const output = await run('main.js', [file('main.js', 'module.exports = async () => false;')], [
+      { name: 'Promessa', source: 'assert(entry());' },
+      { name: 'Catturata', source: 'try { assert(entry()); } catch {} assert(true);' },
+      { name: 'Valore', source: 'entry().then(value => assert(value === false));' },
+    ]);
+    expect(output.results).toMatchObject([
+      { passed: false, error: expect.stringContaining('Promise') },
+      { passed: false, error: expect.stringContaining('Promise') },
+      { passed: true },
+    ]);
+  });
+
   it('only counts assertions from the test, not from module initialization or the exported function', async () => {
     for (const source of ['assert(true); module.exports = () => 0;', 'module.exports = () => assert(true);', 'module.exports = () => 5;']) {
       const { results } = await run('main.js', [file('main.js', source)], [{ name: 'Senza verifica', source: 'entry();' }]);
