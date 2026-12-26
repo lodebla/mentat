@@ -473,6 +473,19 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       rephrases.finish(request.commandId, receipt.seq);
       if (textKey.current === draftKey) setWaitingAfter(receipt.seq);
     } catch (error) {
+      if (error instanceof MentatApiError && error.code === 'stale') {
+        rephrases.finish(request.commandId, 'discard');
+        // The rejected topic belongs to the original node, never to the session we are about to follow.
+        if (topic) {
+          const restored = literalTopic(topic);
+          if (textKey.current === draftKey) setText((current) => current || restored);
+          try {
+            if (!sessionStorage.getItem(draftKey)) sessionStorage.setItem(draftKey, restored);
+          } catch { /* the draft stays only on screen */ }
+        }
+        onFollow(true);
+        return;
+      }
       // Authentication and access checks can reject the retry before looking up the original receipt.
       const refused = error instanceof MentatApiError && error.status < 500
         && !(previous?.result === 'uncertain' && (error.status === 401 || error.status === 403));
