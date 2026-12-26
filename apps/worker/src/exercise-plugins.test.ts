@@ -73,6 +73,15 @@ describe('exercise types of installed plugins', () => {
     }
   });
 
+  it('counts source readers when checking the Anthropic tool limit for an exercise', async () => {
+    const sample = geom(AREA);
+    const plugins = [8, 8, 3].map((count, i) => ({
+      ...sample, id: `geometry${i}`,
+      exercises: Array.from({ length: count }, (_, n) => ({ ...sample.exercises![0]!, id: `area${n}` })),
+    }));
+    expect(await checkExercisePlugins(plugins, true)).toContain('23 strumenti');
+  });
+
   it('prefers recall only if the exercise measures it, never degrading a recall-only review', async () => {
     const text = `() => ({type:'open_short',prompt:'Definisci area e perimetro',referenceAnswer:'Misura di superficie e misura di contorno.',
       estimatedDurationSeconds:60,evaluation:{criteria:[{id:'a',text:'Superficie',measurement:'recall'},{id:'b',text:'Contorno',measurement:'recall'}]}})`;
