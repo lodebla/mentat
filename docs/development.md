@@ -249,7 +249,12 @@ pnpm test:e2e
 ```
 
 - `pnpm test` usa Vitest, con due progetti (`vitest.config.ts`): `unit` (funzioni pure e test dei pacchetti, in `packages/**` e `apps/**`, senza build del web) e `integration` (`tests/*.test.ts`: percorso API/CLI attraverso HTTP reale, Postgres reale e worker pg-boss reale). `pnpm test --project unit` o `--project integration` ne esegue uno solo; `--shard=<i>/<n>` ne esegue una parte.
-  CI (`.github/workflows/ci.yml`) esegue a ogni push tre gruppi di job in parallelo: `checks` (typecheck, lint, `pnpm sql:check` sul Postgres del job, progetto `unit`), `integration` in tre shard ed `e2e` in due (`pnpm test:e2e --shard=<i>/<n>`). Alcuni test di integrazione guidano Chromium: va installato anche per `pnpm test`.
+  CI (`.github/workflows/ci.yml`) esegue a ogni push tre gruppi di job in parallelo: `checks` (typecheck, lint, `pnpm sql:check` sul Postgres del job, progetto `unit`), `integration` in quattro shard ed `e2e` in due (`pnpm test:e2e --shard=<i>/<n>`). Alcuni test di integrazione guidano Chromium: va installato anche per `pnpm test`.
+  Per riprodurre uno shard: `MENTAT_WEIGHTED_SHARDS=1 pnpm test --project integration --shard=1/4`.
+  Il sequencer sostituisce la ripartizione standard di Vitest: assegna i file scoperti, dal più lungo, al gruppo meno carico (due worker per gruppo).
+  I pesi in millisecondi di `scripts/integration-ms.json` provengono dai [log del 23 dicembre](https://github.com/lodebla/mentat/actions/runs/51437868558); i nuovi file usano la mediana, quelli rimossi non vengono eseguiti.
+  Ogni shard verifica i file eseguiti e conserva nomi, tempi ed esiti per 7 giorni come `integration-<shard>-attempt-<n>`, anche se i test falliscono.
+  Per aggiornare i pesi usare la mediana di `durationMs` per file dagli artefatti delle ultime cinque run verdi complete, senza includere tentativi parziali.
   Se un job `e2e` fallisce, CI carica `test-results/` (le tracce Playwright delle spec fallite) come artefatto `e2e-test-results-<shard>-attempt-<n>`, conservato 7 giorni: `pnpm exec playwright show-trace <file>/trace.zip`.
   Un `expect.poll` senza `timeout` aspetta fino a 60 s: i fatti attesi sono lavori del worker.
 - `pnpm test:e2e` esegue ogni file `tests/e2e/*.spec.ts` in sequenza con un harness isolato (database, app, worker e codice bootstrap dedicati), così ciascun flusso browser è autosufficiente. Installare Chromium prima del primo avvio con `pnpm exec playwright install chromium` (CI usa `--with-deps`).
