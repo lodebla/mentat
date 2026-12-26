@@ -256,5 +256,11 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     await control('retry-source').click();
     await expect(reader).toContainText('Una nuova formula');
     await expect(control('remove')).toBeEnabled();
+    await select(reader, 'nuova formula');
+    await control('reader-annotate').click();
+    await control('reader-note-field').fill('Appunto in corso');
+    expect((await changeElsewhere({ action: 'append', markdown: 'Altro ritaglio' })).ok()).toBe(true);
+    await expect(reader).toContainText('Altro ritaglio');
+    await expect(control('reader-panel').locator('textarea')).toHaveValue('Appunto in corso');
   } finally { await provider.close(); }
 });
