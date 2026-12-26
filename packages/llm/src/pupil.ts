@@ -93,9 +93,10 @@ function decimal(tenThousandths: bigint) {
   return `${tenThousandths < 0n ? '-' : ''}${size / 10_000n}${fraction ? `,${fraction}` : ''}`;
 }
 
-const numberToken = /(?:(?<![\p{L}\p{N}_.,+\p{Dash}])(?:[\p{Dash}+]\p{Zs}*)?|(?<=\d\p{Dash}))\d+(?:(?:[.,:/’']|\p{Zs}+)\d+)*(?:[eE][\p{Dash}+]?\d+)?/gu;
+// Match the sign and any intervening currency symbol as part of the number, even if the quote starts at the digits.
+const numberToken = /(?:(?<![\p{L}\p{N}_.,+\p{Dash}])(?:[\p{Dash}+][\p{Zs}\t]*(?:\p{Sc}[\p{Zs}\t]*)?)?|(?<=\d\p{Dash}))\d+(?:(?:[.,:/’']|\p{Zs}+)\d+)*(?:[eE][\p{Dash}+]?\d+)?/gu;
 function tokenCents(token: string) {
-  const parsed = /^([-−+]?|–(?=\d))\p{Zs}*(\d+|[1-9]\d{0,2}(?:\p{Zs}\d{3})+)(?:[.,](\d+))?$/u.exec(token);
+  const parsed = /^([-−+]?|–(?=\d))\p{Zs}*(?:\p{Sc}\p{Zs}*)?(\d+|[1-9]\d{0,2}(?:\p{Zs}\d{3})+)(?:[.,](\d+))?$/u.exec(token);
   if (!parsed) return undefined;
   const whole = parsed[2]!;
   const fraction = parsed[3] ?? '';
