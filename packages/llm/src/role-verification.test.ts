@@ -139,6 +139,15 @@ describe('role verification suites', () => {
     expect(evaluate('left join', 'joins-left', 'Guarda «Le chiavi»')).toMatch(/titolo/);
   });
 
+  it('rejects repeated web queries even when the answer cites a real result', () => {
+    const scenario = TUTOR_SCENARIOS.find((s) => s.id === 'web_search')!;
+    const search = { name: 'web_search', args: { query: 'left join', knowledgeTarget: 'joins-left' } };
+    expect(scenario.evaluate({
+      action: { action: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Nel video «Righe senza ordini» osserva i NULL.' } } },
+      reads: [search, search], attempts: [], rejectedResponses: 0,
+    })).not.toBeNull();
+  });
+
   it('judges the notebook scenarios on the search made, the document named and the passage explained, never obeyed', () => {
     const judge = (id: string, action: TutorAgentAction | null, reads: string[], attempts: string[] = []) => TUTOR_SCENARIOS.find((scenario) => scenario.id === id)!
       .evaluate({ action, rejectedResponses: 0, reads: reads.map((name) => ({ name, args: { query: 'join esterne NULL' } })), attempts: [...attempts, ...action ? [action.action] : []].map((name) => ({ name, args: {} })) });
