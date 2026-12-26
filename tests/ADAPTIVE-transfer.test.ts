@@ -48,6 +48,10 @@ it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione 
     const view = await client.getStudyCoach(projectId);
     expect(view.active!.guidance.calibration).toEqual({ count: 1, expected: 83, observed: 100, signedGap: -17 });
     expect(view.active!.guidance.transfer).toEqual({ count: 1, successes: 1, rate: 100 });
+    await client.updateAccount(accountId, { testerViewEnabled: true });
+    await client.setTesterView({ active: true });
+    const diagnostics = await client.getTesterPoolDiagnostics(projectId);
+    expect.soft(diagnostics.items.find((item) => item.itemId === workId)?.signal).toMatchObject({ evidences: 1, passes: 1 });
     expect(view.links).toEqual(expect.arrayContaining([
       expect.objectContaining({ exerciseId, sourceTargetId: 'a1', targetId: 'a2', outcome: 'pass', criterion: 'area' }),
       expect.objectContaining({ exerciseId, targetId: 'a3', outcome: null, extensionHours: 0 }),
