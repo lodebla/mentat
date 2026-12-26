@@ -131,6 +131,9 @@ export interface TutorContextEntry {
   readonly interrupted?: boolean;
   readonly nodeId?: string;
   readonly delivery?: string;
+  readonly teachBack?: { readonly entryId?: string };
+  readonly replyToEntryId?: string;
+  readonly rephraseOf?: string;
   readonly attachmentIds?: readonly string[];
   readonly artifacts?: readonly { readonly artifactVersion?: number; readonly dataSource?: { readonly retrievedAt: string } }[];
 }
@@ -146,7 +149,18 @@ function withDataUpdates(entry: Omit<TutorContextEntry, 'attachmentIds'>): Omit<
 export function tutorContextEntries(conversation: Record<string, unknown>, compaction: StoredSummary | null): TutorContextEntry[] {
   const covered = compaction?.coveredSeq ?? 0;
   const all: TutorContextEntry[] = Array.isArray(conversation.entries) ? conversation.entries : [];
-  return all.filter((entry) => !entry.interrupted && entry.delivery !== 'queued' && entry.seq > covered);
+  // Teach Back never triggers compaction. Only its last exchange and explicit references belong in ordinary study.
+  const eligible = (entry: TutorContextEntry) => entry.seq > covered && !entry.interrupted && entry.delivery !== 'queued';
+  const latest = all.findLast((entry) => entry.teachBack && eligible(entry));
+  if (!latest) return all.filter(eligible);
+  const references = new Set([latest.entryId]);
+  if (latest.teachBack?.entryId) references.add(latest.teachBack.entryId);
+  for (const entry of all) {
+    if (!eligible(entry)) continue;
+    if (entry.replyToEntryId) references.add(entry.replyToEntryId);
+    if (entry.rephraseOf) references.add(entry.rephraseOf);
+  }
+  return all.filter((entry) => eligible(entry) && (!entry.teachBack || references.has(entry.entryId)));
 }
 
 export interface TutorConversationContext {
