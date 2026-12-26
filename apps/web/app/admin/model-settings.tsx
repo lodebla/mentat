@@ -353,11 +353,15 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
   }
 
   function chooseAccessMode(accessMode: AccessMode) {
-    setDraft((current) => current && {
-      ...applyPluginProvider(current, null),
-      accessMode,
-      api: accessMode === 'subscription' ? 'openai-responses' : current.api,
-      model: modelFor(current.provider, accessMode, current.model, current.role),
+    setDraft((current) => {
+      if (!current) return current;
+      const manual = applyPluginProvider(current, null);
+      return {
+        ...manual,
+        accessMode,
+        api: accessMode === 'subscription' ? 'openai-responses' : manual.api,
+        model: modelFor(manual.provider, accessMode, manual.model, manual.role),
+      };
     });
   }
 
