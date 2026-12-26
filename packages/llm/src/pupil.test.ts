@@ -90,12 +90,14 @@ describe('Allievo', () => {
     const conflict = deliver(calcolo({ value: 26, reference: null }), queue);
     expect(conflict).toContain('20 + 3 = 23');
     expect(conflict).toMatch(/\bSe\b[^.]*\bfosse 26 min/u);
+    expect(conflict).toContain('supererebbe');
     expect(conflict).toMatch(amount('3 min'));
     expect(conflict).not.toContain('«Ieri');
     expect(conflict).not.toMatch(/osservat|nel tuo testo/iu);
     asks(conflict);
     const fits = deliver(calcolo({ value: 22, reference: null }), queue);
     expect(fits).toMatch(/\bSe\b[^.]*\bfosse 22 min/u);
+    expect(fits).toContain('rientrerebbe');
     expect(marks(fits)).toHaveLength(0);
   });
 
@@ -222,6 +224,20 @@ describe('Allievo', () => {
     expect(cited('Da 126 kg sono passato a 26 kg.', 26, '26 kg')).toBe(true);
     expect(cited('La lettura era − 26 kg.', -26, '− 26')).toBe(true);
     expect(cited('Ho misurato 26kg, poi 28kg.', 26, '26kg')).toBe(true);
+  });
+
+  it('does not turn a negative balance positive when a currency sign separates the minus from the digits', () => {
+    const quote = 'Il saldo minimo è il deposito meno le spese';
+    for (const balance of ['−€26', '- € 26']) {
+      const text = `${quote}. Ho trovato ${balance} sul conto.`;
+      const offer = (value: number, reference: string) => calcolo({ value, reference }, {
+        quote, example: 'Deposito 30 euro, spese 20 euro', left: 30, operation: '-', right: 20, unit: '€', relation: 'minimo',
+      });
+      expect(accepts(offer(26, balance), text)).toBe(false);
+      expect(accepts(offer(26, '26'), text)).toBe(false);
+      expect(deliver(offer(-26, balance), text)).toContain('inferiore di 36 €');
+    }
+    expect(accepts(calcolo({ value: 26, reference: '26' }), `${rule}. Ho misurato −\t26.`)).toBe(false);
   });
 
   it('confronta il numero intero anche quando uno spazio separa le migliaia', () => {
