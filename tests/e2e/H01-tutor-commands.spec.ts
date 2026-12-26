@@ -41,12 +41,23 @@ test('an optional request for help never sends a reply, even after interruptions
     });
     await test.step('Discover, complete and cancel without closing the study view', async () => {
       await composer.fill('/');
-      await expect(menu.getByRole('option')).toHaveText([/\/shorter/, /\/example/, /\/diagram/, /\/detail/, /\/teachback/, /\/feynman/]);
+      for (const token of ['shorter', 'example', 'diagram', 'detail', 'teachback', 'feynman', 'verify']) await expect(menu.getByRole('option', { name: new RegExp(`^/${token} `) })).toHaveCount(1);
       await expect(send).toBeDisabled();
       await composer.press('Enter');
       await expect(composer).toHaveValue('/');
       await composer.press('ArrowUp');
-      await expect(menu.getByRole('option', { selected: true })).toContainText('/feynman');
+      await expect(menu.getByRole('option').last()).toHaveAttribute('aria-selected', 'true');
+      await composer.fill('/v');
+      await expect(menu.getByRole('option')).toHaveText([/\/verify/]);
+      await composer.press('ArrowDown');
+      await expect(menu.getByRole('option', { selected: true })).toContainText('/verify');
+      await composer.press('Enter');
+      await expect(composer).toHaveValue('/verify ');
+      await expect(panel.getByRole('status')).toContainText('verifica privata, senza voto né invio');
+      await expect(panel).not.toContainText('Versione');
+      await composer.press('Escape');
+      await expect(panel).toHaveCount(0);
+      await expect(composer).toHaveValue('');
       await composer.fill('/d');
       await expect(menu.getByRole('option')).toHaveCount(2);
       await composer.press('ArrowDown');
@@ -69,7 +80,14 @@ test('an optional request for help never sends a reply, even after interruptions
       await composer.fill(`/example ${'a'.repeat(201)}`);
       await expect(panel.getByRole('status')).toContainText('201/200');
       await expect(send).toBeDisabled();
-      for (const draft of ['«/example»', '/usr/bin/env', '/example/nota', '12 / 3', ' /detail', 'prima\n/example', '/example \u2028latenza', '/detail due\u2029righe']) {
+      for (const draft of ['/verify il quorum\nin due righe', '/verify\til quorum', '/verify il quorum\u2028', '/verify\nil quorum']) {
+        await composer.fill(draft);
+        await expect(panel.getByRole('status')).toContainText('su una riga');
+        await expect(send).toBeDisabled();
+        await composer.press('Enter');
+        await expect(composer).toHaveValue(draft);
+      }
+      for (const draft of ['«/example»', '/usr/bin/env', '/example/nota', '12 / 3', ' /detail', 'prima\n/example', '/example \u2028latenza', '/detail due\u2029righe', '/verify/appunti', 'prima\n/verify il quorum']) {
         await composer.fill(draft);
         await expect(panel).toHaveCount(0);
         await expect(send).toBeEnabled();
@@ -151,7 +169,7 @@ test('an optional request for help never sends a reply, even after interruptions
         await expect(input).toHaveValue('');
         await input.fill('/');
         const options = tab.getByRole('listbox', { name: 'Comandi del Tutor' });
-        await expect(options.getByRole('option')).toHaveCount(6);
+        await expect(options.getByRole('option', { name: /^\/verify / })).toBeVisible();
         await tab.setViewportSize({ width: 320, height: 568 });
         await input.fill('/' + 'x'.repeat(220));
         const warning = tab.getByTestId('tutor-command').getByRole('status');

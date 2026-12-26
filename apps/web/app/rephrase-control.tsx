@@ -49,9 +49,10 @@ function commandHint(parsed: Exclude<ParsedDraft, { kind: 'text' }>, target: Com
     : 'Scrivi solo la scelta su una riga, dopo /feynman e uno spazio.';
   if (parsed.kind === 'invalid_topic') return parsed.length > TOPIC_MAX_LENGTH
     ? `Accorcia l’argomento (${parsed.length}/${TOPIC_MAX_LENGTH}). Alcuni simboli contano doppio.`
-    : 'Scrivi l’argomento su una riga, senza caratteri di controllo.';
+    : 'Scrivi l’argomento su una riga, dopo uno spazio, senza caratteri di controllo.';
   if (target.kind === 'unavailable') return target.reason;
   if (parsed.kind === 'menu') return 'Tocca un comando o usa le frecce e Invio.';
+  if (target.kind === 'verify') return 'Apri una verifica privata, senza voto né invio.';
   if (parsed.command.token === 'feynman') return 'Apri il Critico e controlla la scelta prima di inviarla.';
   if (target.kind === 'teachback') return 'Apri Teach Back per scrivere la tua spiegazione. Non invii ancora nulla.';
   return parsed.topic ? 'Invia per chiedere la riformulazione.' : 'Puoi aggiungere il punto da chiarire prima di inviare.';
@@ -77,6 +78,8 @@ export function CommandPanel({ id, parsed, target, active, replying, withFiles, 
     {parsed.kind === 'command' && target.kind === 'teachback' && <p className="tutor-command-summary">
       {parsed.command.token === 'feynman' ? <><strong>Critico</strong>{parsed.topic && <> · {parsed.topic}</>}</>
         : <><strong>Teach Back</strong> · {parsed.topic ?? 'Concetto attuale'}</>}{note && <small> · {note}</small>}</p>}
+    {parsed.kind === 'command' && target.kind === 'verify' && <p className="tutor-command-summary">
+      <strong>Verifica privata</strong> · {parsed.topic ?? 'Scegli il concetto'}{note && <small> · {note}</small>}</p>}
     <div className="tutor-command-foot">
       <span role="status" id={`${id}-status`} className="tutor-command-status">{commandHint(parsed, target)}</span>
       <button type="button" className="ghost small" data-testid="tutor-command-cancel" onClick={onCancel}>Annulla</button>

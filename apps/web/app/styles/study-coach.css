@@ -68,3 +68,10 @@
   .teach-back[data-compact] textarea { min-height: 4rem; }
   .teach-back[data-compact] .teach-roles label { padding: .2rem .35rem; }
 }
+
+.verify-concept .verify-options { display: grid; gap: .4rem; margin: .5rem 0 1rem; padding: .2rem; list-style: none; max-height: 32dvh; overflow-y: auto; overscroll-behavior: contain; }
+.verify-options button { display: block; width: 100%; min-height: 44px; padding: .45rem .7rem; text-align: start; white-space: normal; }
+.verify-concept .verify-answer { white-space: pre-wrap; }
+.verify-concept .teach-roles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.verify-concept [data-first] { scroll-margin-block-start: 5rem; }
+.verify-concept [data-first]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

@@ -24,7 +24,9 @@ describe('TUTOR_COMMANDS', () => {
 
 describe('parseDraft', () => {
   it('opens the whole menu on a lone slash and filters it by prefix', () => {
-    expect(tokens('/')).toEqual(['shorter', 'example', 'diagram', 'detail', 'teachback', 'feynman']);
+    expect(tokens('/')).toEqual(expect.arrayContaining(['shorter', 'example', 'diagram', 'detail', 'teachback', 'feynman', 'verify']));
+    expect(tokens('/v')).toEqual(['verify']);
+    expect(tokens('/verif')).toEqual(['verify']);
     expect(tokens('/fe')).toEqual(['feynman']);
     expect(tokens('/te')).toEqual(['teachback']);
     expect(tokens('/d')).toEqual(['diagram', 'detail']);
@@ -51,6 +53,37 @@ describe('parseDraft', () => {
     expect(parseDraft(`/teachback ${'a'.repeat(201)}`).kind).toBe('invalid_topic');
     expect(parseDraft('«/teachback»')).toEqual({ kind: 'text' });
     expect(cancelledDraft('/teachback /example')).toBe(' /example');
+  });
+
+  it('prepares a private verification with an optional topic, completed from the menu', () => {
+    const verify = parseDraft('/verify');
+    expect(verify).toMatchObject({ kind: 'command', command: { token: 'verify', choice: 'verify' } });
+    expect(verify).not.toHaveProperty('topic');
+    if (verify.kind !== 'command') throw new Error('verify is not a command');
+    expect(parseDraft(commandDraft(verify.command))).toMatchObject({ kind: 'command', command: { choice: 'verify' } });
+    expect(parseDraft(commandDraft(verify.command))).not.toHaveProperty('topic');
+    expect(parseDraft('/verify   il quorum  ')).toMatchObject({ kind: 'command', command: { choice: 'verify' }, topic: 'il quorum' });
+    expect(parseDraft(`/verify ${'a'.repeat(200)}`)).toMatchObject({ kind: 'command', topic: 'a'.repeat(200) });
+    expect(parseDraft(`/verify ${'a'.repeat(201)}`)).toEqual({ kind: 'invalid_topic', length: 201 });
+  });
+
+  it('refuses a verification topic with line separators, tabs or control characters anywhere, before trimming', () => {
+    for (const draft of ['/verify\nil quorum', '/verify il\nquorum', '/verify il quorum\n', '/verify\n', '/verify\r\nil quorum', '/verify\til quorum', '/verify \til quorum', '/verify il quorum\t', '/verify il\u2028quorum', '/verify il quorum\u2029', '/verify\u2028il quorum', '/verify\u0007il quorum', '/verify il\u0085quorum', '/verify il quorum\u007f', '/verify\u00a0il\nquorum'])
+      expect(parseDraft(draft).kind, JSON.stringify(draft)).toBe('invalid_topic');
+    expect(parseDraft('/verify\u00a0il quorum').kind).toBe('invalid_topic');
+    expect(parseDraft(`/verify ${'a'.repeat(201)}\n`)).toEqual({ kind: 'invalid_topic', length: 201 });
+    expect(cancelledDraft('/verify\nil quorum')).toBe('il quorum');
+    expect(cancelledDraft('/verify\u0007il quorum')).toBe('il quorum');
+    expect(cancelledDraft('/verify\n/example')).toBe(' /example');
+  });
+
+  it('treats only the exact /verify as the command, leaving quotes, paths, prefixes, longer tokens and later lines alone', () => {
+    for (const draft of ['«/verify\nil quorum»', '"/verify"', '/verify/appunti', '/verify/appunti\nil quorum', 'prima\n/verify il quorum', ' /verify\nil quorum', '/verification\nil quorum', '/Verify\til quorum'])
+      expect(parseDraft(draft), JSON.stringify(draft)).toEqual({ kind: 'text' });
+    for (const draft of ['/verification', '/verification il quorum', '/Verify', '/ver il quorum'])
+      expect(parseDraft(draft).kind, draft).toBe('unknown');
+    expect(parseDraft('/example\nil quorum')).toEqual({ kind: 'text' });
+    expect(parseDraft('/teachback\til quorum')).toEqual({ kind: 'text' });
   });
 
   it('prepares an exact command, with the trimmed topic when there is one', () => {

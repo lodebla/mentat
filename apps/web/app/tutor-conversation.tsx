@@ -7,6 +7,8 @@ import { draftKeys } from './draft-keys';
 import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, isCriticFocus, type Conversation, type NotebookPassage, type ProjectSnapshot, type ProviderDisclosure, type RetryTutorRequest, type SendTutorMessageRequest, type StopTutorRequest } from '@mentat/contract';
 import { StudyCoachButton } from './study-coach';
 import { roleLabel, useTeachBack } from './teach-back-dialog';
+import type { VerificationRequest } from './verify-concept-dialog';
+import { verificationEntry } from './verify-concept';
 import { WaitingPracticePanel } from './waiting-practice';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
@@ -103,8 +105,9 @@ function readDraftQuestion(key: string) {
 }
 
 /** `holdStart` keeps the Tutor's first turn from starting (V10: the «se… allora» box comes first when it is due). */
-export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, holdStart = false, cards, start, notebook }: {
+export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, onVerify, holdStart = false, cards, start, notebook }: {
   snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; away: AwayView | null; onFollow: (stale: boolean) => void; holdStart?: boolean;
+  onVerify(request: VerificationRequest): void;
   /** The blocks of the thread that are not messages (today's review, the pretest, a change to the roadmap): at its end, above the composer. */
   cards?: ReactNode;
   /** What stands in the thread while no node is in study. */
@@ -243,8 +246,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const study = !away && activeSession?.kind === 'study';
   const activityReady = !pending && !responding && !commandPending && !failure && !exerciseInFlight && !confirmingExercise && shown?.status === 'idle';
   const section = { sessionId: draftSession, expectedActivationVersion: snapshot.focus.activationVersion, conceptId: activeNodeId ?? '' };
+  const anchor = study && !exerciseInFlight && activeNodeId && shown?.sessionId === draftSession && shown.turnId ? { ...section, afterTurnId: shown.turnId } : null;
   const teachBack = useTeachBack({ client, projectId: snapshot.projectId, section, title: activeTitle ?? '',
-    ready: activityReady, anchor: study && !exerciseInFlight && activeNodeId && shown?.sessionId === draftSession && shown.turnId ? { ...section, afterTurnId: shown.turnId } : null,
+    ready: activityReady, anchor,
     follow: ({ teachBack }) => {
       atEnd.current = true;
       if (teachBack.strategy !== 'critico' && teachBack.reference) notebook?.onSend();
@@ -253,9 +257,15 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     (text, reference) => teachBack.open({ text, reference, strategy: 'spiega' }));
   const notes = useContext(NotebookContext);
   const teaching = parsed.kind === 'command' && parsed.command.choice === 'teachback';
+  const verifying = parsed.kind === 'command' && parsed.command.choice === 'verify';
+  const verifyEntry = verifying ? verificationEntry(snapshot) : null;
+  const verifyAnchor = verifyEntry !== 'assessment' && teachBack.available ? verifyEntry : null;
   const target = parsed.kind === 'text' || away ? null
     : commandPending || failedCommand
       ? { kind: 'unavailable' as const, reason: commandPending ? 'Invio in corso.' : 'Prima riprova o annulla la richiesta precedente.' }
+      : verifying ? verifyAnchor ? { kind: 'verify' as const }
+        : { kind: 'unavailable' as const, reason: verifyEntry === 'assessment' ? 'Concludi la prova in corso prima di aprire la verifica privata.'
+          : !study ? 'La verifica privata si usa nello studio di un nodo.' : 'Termina il turno o verifica l’invio precedente prima di aprire la verifica privata.' }
       : teaching ? teachBack.available ? { kind: 'teachback' as const }
         : { kind: 'unavailable' as const, reason: exerciseInFlight ? 'Concludi l’esercizio prima di aprire Teach Back.'
           : !study ? 'Teach Back si usa nello studio di un nodo.' : 'Termina il turno o verifica l’invio precedente prima di aprire Teach Back.' }
@@ -485,7 +495,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   function sendCommand() {
     if (parsed.kind !== 'command' || !target || target.kind === 'unavailable') return;
     setText('');
-    if (parsed.command.choice === 'teachback') teachBack.open(parsed.command.token === 'feynman'
+    if (parsed.command.choice === 'verify') {
+      if (verifyAnchor) onVerify({ anchor: verifyAnchor, topic: parsed.topic, composer });
+    } else if (parsed.command.choice === 'teachback') teachBack.open(parsed.command.token === 'feynman'
       ? { strategy: 'critico', choice: parsed.topic } : { topic: parsed.topic });
     else if (target.kind === 'ready') void rephrase(target.entry.entryId, parsed.command, { topic: parsed.topic });
   }
@@ -548,6 +560,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     else sendCommand();
   }
   const composerId = `tutor-message-${snapshot.projectId}`;
+  useLayoutEffect(() => {
+    if (active) document.getElementById(commandOptionId(`${composerId}-command`, active))?.scrollIntoView({ block: 'nearest' });
+  }, [active, composerId]);
   const fileInputId = `tutor-attachments-${snapshot.projectId}`;
   const lastEntry = items.at(-1)?.entry;
   const followKey = `${items.length}:${lastEntry?.entryId ?? ''}:${lastEntry?.text.length ?? 0}:${responding}:${provisionals.map((provisional) => `${provisional.state}:${provisional.text.length}`).join()}:${exercise?.exerciseId ?? ''}:${exercise?.phase ?? ''}`;
@@ -827,7 +842,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
                 onClick={() => { if (waitingQuestion) setConfirmingExercise(true); else void sendShortcut(EXERCISE_REQUEST_MESSAGE); }}><Icon name="target" /><span className="visually-hidden">{shown?.commentingExercise ? 'Chiedi un esercizio: il Tutor sta commentando la tua risposta' : 'Chiedi un esercizio'}</span></button>
               <div className="tutor-composer-actions">
                 {responding && !away && <button type="button" className="ghost" data-testid="tutor-stop" aria-keyshortcuts="Alt+." disabled={stopping} aria-busy={stopping} onClick={() => void stopTurn()}><Icon name="x" />Ferma</button>}
-                <button type="submit" className="tutor-send" data-testid="tutor-send" disabled={parsed.kind === 'text' ? !text.trim() : parsed.kind !== 'command' || !target || target.kind === 'unavailable'} aria-busy={(pending && text === '') || commandPending}><Icon name="arrowRight" />{teaching ? 'Apri' : 'Invia'}</button>
+                <button type="submit" className="tutor-send" data-testid="tutor-send" disabled={parsed.kind === 'text' ? !text.trim() : parsed.kind !== 'command' || !target || target.kind === 'unavailable'} aria-haspopup={verifying ? 'dialog' : undefined} aria-busy={(pending && text === '') || commandPending}><Icon name="arrowRight" />{teaching || verifying ? 'Apri' : 'Invia'}</button>
               </div>
             </div>
           </div>

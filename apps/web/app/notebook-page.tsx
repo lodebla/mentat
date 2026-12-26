@@ -12,6 +12,7 @@ import { NotebookRecallDialog } from './notebook-recall-dialog';
 import { PreparationConversation, PreparationLog } from './preparation-conversation';
 import type { ProvisionalDisplay } from './provisional-state';
 import { TutorConversation, type AwayView } from './tutor-conversation';
+import { useVerification } from './verify-concept-dialog';
 import { projectHomeHash, workspaceHash } from './workspace-nav';
 import { Tabs } from './ui';
 
@@ -56,6 +57,7 @@ function HistoryMessage({ link, projectId, client, onReturn }: { link: NotebookL
 
 export function NotebookPage({ snapshot, client, provisionals, away, onFollow, onStudy }: PageProps) {
   const { data, projectId, change, error, refresh } = useContext(NotebookContext)!;
+  const verification = useVerification(snapshot);
   const home = workspaceHash(projectId, 'notebook');
   const path = window.location.hash.slice(home.length + 1);
   const [section, key, from, to] = path.split('/');
@@ -257,11 +259,13 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
         {history ? <HistoryMessage key={history.entryId} link={history} projectId={projectId} client={client} onReturn={() => openPassage(history)} />
           : preparing ? <PreparationConversation snapshot={snapshot} provisionals={provisionals} />
             : <TutorConversation key={away?.sessionId ?? snapshot.focus.activeSessionId ?? ''} snapshot={snapshot} provisionals={provisionals} holdStart away={away} onFollow={onFollow}
+                onVerify={verification.open}
                 notebook={{ launch, onSend: () => { setRecall(undefined); setView('with-source'); } }}
                 start={<div className="nb-choose"><h3>Scegli il nodo della conversazione</h3>{question && <><p>Il Tutor riceverà questo passaggio:</p><blockquote>{question.text}</blockquote><button className="small" data-testid="notebook-cancel-question" type="button" onClick={() => setQuestion(undefined)}>Annulla invio</button></>}
                   {questionNodes.map((node) => <button key={node.id} type="button" data-testid={`notebook-study-${node.id}`} disabled={choosing} onClick={() => void choose(node.id)}>{node.title}{question && ' · Invia'}</button>)}</div>} />}
       </aside>
     </div>
+    {verification.dialog}
     {importing && <ImportSources onOpen={go} onClose={() => setImporting(false)} />}
     {recall && <NotebookRecallDialog passage={recall.passage} quote={recall.quote}
       stale={selected?.sourceId !== recall.passage.sourceId || selected.version !== recall.passage.version}

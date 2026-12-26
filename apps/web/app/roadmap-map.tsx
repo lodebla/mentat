@@ -8,6 +8,7 @@ import { openWorkspace, screenTrail, workspaceHash, workspaceScreen, workspaceSc
 import { RoadmapPatchCard } from './roadmap-patch';
 import { learnedObjectives } from './project-state';
 import { chatExercise, chatNodesSlotId, TutorConversation, type AwayView } from './tutor-conversation';
+import { useVerification } from './verify-concept-dialog';
 import { ExercisePanel } from './exercise-panel';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePreparationStatus } from './exercise-preparation-status';
@@ -283,6 +284,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   const chatActive = snapshot.focus.sessions.some((session) => session.sessionId === snapshot.focus.activeSessionId && session.kind === 'study');
   const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
   const [view, setView] = useState<'project' | 'study' | 'resume' | 'next' | 'closed'>('project');
+  const verification = useVerification(snapshot);
   const [resuming, setResuming] = useState<{ exerciseId: string; archived?: boolean } | null>(null);
   const [expandedId, setExpandedId] = useState<string>();
   const expanded = expandedId !== undefined;
@@ -834,6 +836,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         <div className="roadmap-study" data-side={sideShown || undefined}><section className="roadmap-study-main">
           {!away && <ReturnPlanPrompt client={client} gate={returnPlan} />}
           <TutorConversation key={away?.sessionId ?? snapshot.focus.activeSessionId ?? ''} snapshot={snapshot} provisionals={provisionals} away={away} onFollow={onFollow} holdStart={returnPlan.holdTutor}
+            onVerify={verification.open}
             start={<StudyStartCard busy={choice.busy} message={choice.message} onPick={pickNode} onMap={() => openMap('study')}
               nodes={recommendations.slice(0, 3).map(({ conceptId, access }) => ({ conceptId, access, title: proposal.concepts.find((item) => item.id === conceptId)?.title ?? conceptId }))} />}
             // The blocks of the thread that are not messages, in the order they matter: today's review, a change to the roadmap waiting for
@@ -887,5 +890,6 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
       </section>}
       {qa}
     </dialog>}
+    {verification.dialog}
   </>;
 }
