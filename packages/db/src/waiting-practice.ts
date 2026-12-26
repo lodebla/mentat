@@ -100,9 +100,10 @@ async function selectQuestion(client: Queryable, projectId: string, sessionId: s
   const studied = new Map(targets.map((target, index) => [target.id, { target, index }] as const)
     .filter(([, { target }]) => covered.has(target.id)));
   if (studied.size === 0) return null;
-  const pool = await client.query<{ work_id: string; item_id: string; target_id: string; target_revision: string; practice_only: boolean; final_item: ExerciseItem }>(
-    `SELECT p.work_id, p.item_id, p.target_id, p.target_revision, p.final_item, x.work_id IS NOT NULL AS practice_only
-     FROM exercise_preparations p LEFT JOIN practice_only_items x ON x.work_id=p.work_id
+  const pool = await client.query<{ work_id: string; item_id: string; target_id: string; target_revision: string; practice_only: boolean; material: string; final_item: ExerciseItem }>(
+    `SELECT p.work_id, p.item_id, p.target_id, p.target_revision, p.final_item,
+            practice_material(p.final_item)::text AS material, x.work_id IS NULL AS practice_only
+     FROM exercise_preparations p LEFT JOIN assessment_pool x ON x.work_id=p.work_id
      WHERE p.project_id = $1 AND p.status = 'admitted' AND p.purpose = 'study' AND p.level = 1 AND p.final_item IS NOT NULL AND p.item_id IS NOT NULL
        AND p.target_id = ANY($2::text[])
        AND p.final_item->>'status' = 'validated' AND p.final_item->>'memoryMeasurement' = 'none' AND p.final_item->>'type' = ANY($3::text[])
@@ -120,16 +121,18 @@ async function selectQuestion(client: Queryable, projectId: string, sessionId: s
   const memory = await client.query<{ target_id: string; target_revision: string; status: string | null; due_at: string | null }>(
     `SELECT target_id, target_revision, memory->>'status' AS status, memory->>'dueAt' AS due_at FROM target_memory_states WHERE project_id = $1`, [projectId]);
   const dueAt = new Map(memory.rows.filter((row) => row.status === 'scheduled' && row.due_at).map((row) => [`${row.target_id}\u0000${row.target_revision}`, Date.parse(row.due_at!)]));
-  // Keep the first assessable L1 for each target: the optional activity cannot empty a target's pool.
-  const reserved = new Set<string>();
-  const candidates = pool.rows
+  // Protect all copies of the first assessable question for each target, even on a different target.
+  const reserved = new Map<string, string>();
+  const current = pool.rows.filter((row) => {
+    const entry = studied.get(row.target_id);
+    if (!entry || String(entry.target.revision) !== row.target_revision || row.final_item.level !== 1 || row.item_id === lastExercise?.itemId) return false;
+    if (!row.practice_only && !reserved.has(row.target_id)) reserved.set(row.target_id, row.material);
+    return true;
+  });
+  const protectedMaterial = new Set(reserved.values());
+  const candidates = current
     .filter((row) => {
-      const entry = studied.get(row.target_id);
-      if (!entry || String(entry.target.revision) !== row.target_revision || row.final_item.level !== 1 || row.item_id === lastExercise?.itemId) return false;
-      if (!row.practice_only && !reserved.has(row.target_id)) {
-        reserved.add(row.target_id);
-        return false;
-      }
+      if (protectedMaterial.has(row.material)) return false;
       return (row.final_item.type !== 'completion' || row.final_item.spaces.every((space) => space.options && space.options.length > 0))
         && row.item_id !== previous;
     })
