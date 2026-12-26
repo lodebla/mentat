@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   cancelAccountDeletion, completeAccountDeletion, createDatabase, readDeletionLog, requestAccountDeletion, type DatabaseConnection,
+  readNotebook, updateNotebook,
 } from '../packages/db/src/index';
 import { newCommandId } from '../packages/sdk/src/index';
 import { createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -211,4 +212,38 @@ describe('F24: restore of a dump taken before account deletions', () => {
       expect((await database.pool.query('SELECT 1 FROM sessions WHERE revoked_at IS NULL')).rowCount).toBe(0);
     });
   }, 300_000);
+
+  it('non recupera una fonte o una nota eliminata dopo il dump', async () => {
+    const target = environment!;
+    const now = target.clock.now();
+    const projectId = randomUUID();
+    const extract = async () => { throw new Error('Nessuna importazione prevista'); };
+    const { owner, source, other, markId } = await withDatabase(async (database) => {
+      const { pool } = database;
+      const owner = { projectId, accountId: await account(database, now) };
+      await pool.query("INSERT INTO projects (id, account_id, topic, status, created_at, updated_at) VALUES ($1,$2,'Note','ready',$3,$3)", [projectId, owner.accountId, now]);
+      const result = await updateNotebook(pool, { ...owner, now, commandId: newCommandId(), change: { action: 'append', markdown: 'Appunto da eliminare' } }, extract);
+      expect(result.kind).toBe('completed');
+      const other = { ...owner, projectId: randomUUID() };
+      await pool.query("INSERT INTO projects (id, account_id, topic, status, created_at, updated_at) VALUES ($1,$2,'Libro','ready',$3,$3)", [other.projectId, owner.accountId, now]);
+      await updateNotebook(pool, { ...other, now, commandId: newCommandId(), change: { action: 'append', markdown: 'Testo da mantenere' } }, extract);
+      const { sourceId, version } = (await readNotebook(pool, other))!.sources[0]!;
+      await updateNotebook(pool, { ...other, now, commandId: newCommandId(), change: { action: 'mark', kind: 'note', note: 'Annotazione da cancellare', passage: { sourceId, version, start: 0, end: 5 } } }, extract);
+      return { owner, source: (await readNotebook(pool, owner))!.sources[0]!, other, markId: (await readNotebook(pool, other))!.marks[0]!.markId };
+    });
+    const dump = join(directory, 'notebook.dump');
+    await target.runCli(['dump', '--output', dump]);
+    await withDatabase(async ({ pool }) => {
+      const result = await updateNotebook(pool, { ...owner, now, commandId: newCommandId(), change: { action: 'remove', sourceId: source.sourceId, version: source.version } }, extract);
+      expect(result.kind).toBe('completed');
+      expect((await readNotebook(pool, owner))?.sources).toEqual([]);
+      await updateNotebook(pool, { ...other, now, commandId: newCommandId(), change: { action: 'unmark', markId } }, extract);
+      expect((await readNotebook(pool, other))?.marks).toEqual([]);
+    });
+    await target.runCli(['restore', '--input', dump, '--json']);
+    await withDatabase(async ({ pool }) => {
+      expect.soft((await readNotebook(pool, owner))?.sources).toEqual([]);
+      expect(await readNotebook(pool, other)).toMatchObject({ marks: [], sources: [{ title: 'Appunti.md' }] });
+    });
+  }, 120_000);
 });
