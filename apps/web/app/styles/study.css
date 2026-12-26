@@ -76,8 +76,8 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 .session-progress { display: flex; align-items: center; gap: 0.6rem; font-size: 0.78rem; color: var(--muted); }
 .session-progress progress { width: 6rem; flex: none; height: 4px; }
 .session-actions { display: flex; flex: none; align-items: center; gap: 0.35rem; white-space: nowrap; }
-.session-sections { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; margin-inline: -0.6rem; }
-.session-sections > button { flex: none; min-height: 30px; height: 30px; padding: 0 0.6rem; border-color: transparent; border-radius: 999px; background: transparent; box-shadow: none; color: var(--muted); font-size: 0.84rem; font-weight: 520; }
+.session-sections { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; margin-inline: -0.4rem; }
+.session-sections > button { flex: none; min-height: 30px; height: 30px; padding: 0 0.4rem; border-color: transparent; border-radius: 999px; background: transparent; box-shadow: none; color: var(--muted); font-size: 0.84rem; font-weight: 520; }
 .session-sections > button:hover:not(:disabled) { background: var(--hover); color: var(--fg-strong); }
 .session-sections > button[aria-pressed] { margin-inline-start: auto; }
 .session-sections > button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }

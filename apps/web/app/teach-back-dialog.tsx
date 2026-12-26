@@ -46,7 +46,7 @@ function Dialog({ state, anchor, title, edit, close, send, discard }: {
   const compact = draft.strategy === 'critico' || draft.strategy === 'allievo' || !!feedback;
   return <dialog ref={ref} aria-label="Teach Back" className="study-coach teach-back" data-compact={compact || undefined} onCancel={close}
     onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}>
-    <header><h2>Teach Back</h2><button className="ghost small" type="button" onClick={close}>Riprendi lo studio</button></header>
+    <header><h2>Teach Back</h2><button data-testid="teach-back-close" className="ghost small" type="button" onClick={close}>Riprendi lo studio</button></header>
     {answering ? defense && <div className="study-advice" id={`${id}-question`}>
       <strong>La tua scelta</strong> · {defense.choice}<p>{defense.question}</p>
     </div> : choosing ? <p id={`${id}-choice`}>Scrivi la scelta senza i motivi. Una riga, massimo {topicLimit} caratteri.</p>
@@ -55,10 +55,10 @@ function Dialog({ state, anchor, title, edit, close, send, discard }: {
           ? <p id={`${id}-feedback`}><strong>Sulla versione precedente</strong><br /><span style={{ whiteSpace: 'pre-wrap' }}>{feedback}</span></p>
           : <p>Spiega un’idea al Tutor con parole tue. Non ricevi un voto. Se hai una domanda aperta, resta in sospeso.</p>}
         <label htmlFor={`${id}-topic`}>Concetto</label>
-        <input id={`${id}-topic`} type="text" placeholder={openedTitle} value={draft.topic ?? ''} readOnly={locked} onChange={(e) => edit({ topic: e.target.value })} />
+        <input data-testid="teach-back-topic" id={`${id}-topic`} type="text" placeholder={openedTitle} value={draft.topic ?? ''} readOnly={locked} onChange={(e) => edit({ topic: e.target.value })} />
       </>}
     <label htmlFor={`${id}-text`}>{choosing ? 'La tua scelta' : answering ? 'La tua risposta' : 'La tua spiegazione'}</label>
-    <textarea id={`${id}-text`} ref={input} rows={choosing ? 2 : 4} readOnly={locked} value={value}
+    <textarea data-testid="teach-back-text" id={`${id}-text`} ref={input} rows={choosing ? 2 : 4} readOnly={locked} value={value}
       onChange={(e) => edit(choosing ? { choice: e.target.value } : { text: e.target.value })}
       aria-describedby={defense ? `${id}-question` : choosing ? `${id}-choice` : feedback ? `${id}-feedback` : undefined}
       placeholder={choosing ? 'Scelgo…' : answering ? undefined : 'Descrivi un passaggio, una scelta o una regola.'} />
@@ -66,15 +66,15 @@ function Dialog({ state, anchor, title, edit, close, send, discard }: {
       : <fieldset disabled={locked} aria-describedby={showHint ? `${id}-hint` : undefined}>
       <legend>Chi ti risponde?</legend>
       <div className="teach-roles">{choices.map((strategy) => <label key={strategy ?? 'tutor'}>
-        <input type="radio" name={id} checked={draft.strategy === strategy} onChange={() => edit({ strategy })} />
+        <input data-testid={`teach-back-role-${strategy ?? 'tutor'}`} type="radio" name={id} checked={draft.strategy === strategy} onChange={() => edit({ strategy })} />
         {strategy ? roleLabel(strategy) : 'Sceglie il Tutor'}
       </label>)}</div>
       {showHint && <p role="status" id={`${id}-hint`}>{draft.strategy ? roles[draft.strategy].hint : 'Il Tutor legge la tua spiegazione e sceglie come risponderti.'}</p>}
     </fieldset>}
     {issue && <p role="alert">{issue}</p>}
     <div className="teach-actions">
-      {state.phase === 'uncertain' && <button className="ghost" type="button" onClick={discard}>Non riprovare</button>}
-      {state.phase !== 'refused' && <button type="button" className="primary" disabled={!canSubmit(state, anchor)} onClick={send} aria-busy={state.phase === 'sending'}>
+      {state.phase === 'uncertain' && <button data-testid="teach-back-discard" className="ghost" type="button" onClick={discard}>Non riprovare</button>}
+      {state.phase !== 'refused' && <button data-testid="teach-back-send" type="button" className="primary" disabled={!canSubmit(state, anchor)} onClick={send} aria-busy={state.phase === 'sending'}>
         {state.phase === 'uncertain' ? 'Riprova invio' : state.phase === 'sending' ? 'Invio in corso…'
           : choosing ? 'Invia scelta' : answering ? 'Invia risposta' : 'Invia spiegazione'}
       </button>}
@@ -122,8 +122,8 @@ export function useTeachBack({ client, projectId, section, anchor, ready, title,
   }
   const available = !!anchor && ready && state.phase === 'closed';
   const trigger = state.phase === 'uncertain' || state.phase === 'refused'
-    ? <button className="small study-open" type="button" aria-haspopup="dialog" onClick={() => dispatch({ type: 'show' })}>Verifica invio Teach Back</button>
-    : <button className="ghost small study-open" type="button" aria-haspopup="dialog" disabled={!available} onClick={() => open()}>Teach Back</button>;
+    ? <button data-testid="teach-back-resume" className="small study-open" type="button" aria-haspopup="dialog" onClick={() => dispatch({ type: 'show' })}>Verifica invio Teach Back</button>
+    : <button data-testid="teach-back-open" className="ghost small study-open" type="button" aria-haspopup="dialog" disabled={!available} onClick={() => open()}>Teach Back</button>;
   const dialog = state.phase !== 'closed' && !('hidden' in state && state.hidden) && createPortal(
     <Dialog state={state} anchor={target} title={title} close={close} edit={(patch) => dispatch({ type: 'edit', patch })} send={() => void send()}
       discard={() => { if (state.phase === 'uncertain') { persist(state.request, 'forget'); dispatch({ type: 'discard' }); } }} />,

@@ -233,9 +233,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // checked by the server when the learner explicitly chooses to answer it.
   const newQuestion = draftTarget && draftTarget.seq > sectionStart ? draftTarget : undefined;
   const originalId = newQuestion && draftQuestion !== newQuestion.entryId && !replyTo && text.trim() && parsed.kind === 'text' ? draftQuestion : null;
-  const original = originalId ? everyEntry.find((entry) => entry.entryId === originalId) : undefined;
-  const previousQuestion = original
-    ? original.open && newQuestion && original.seq < newQuestion.seq ? original : undefined
+  const draftOrigin = originalId ? everyEntry.find((entry) => entry.entryId === originalId) : undefined;
+  const previousQuestion = draftOrigin
+    ? draftOrigin.open && newQuestion && draftOrigin.seq < newQuestion.seq ? draftOrigin : undefined
     : originalId && olderCursor !== undefined ? { entryId: originalId, text: 'domanda precedente non caricata' } : undefined;
   const requests = rephrases.pending.filter(({ request }) => request.expectedActivationVersion === snapshot.focus.activationVersion);
   const commandPending = requests.some(({ request }) => rephrases.sending.has(request.commandId));
@@ -635,17 +635,17 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     const { role } = latest.teachBack;
     if (role !== 'critico') {
       const { topic, strategy } = original.teachBack;
-      return <button className="small" type="button" onClick={() => teachBack.open({ topic, strategy, text: original.text }, latest.text)}>Rivedi la spiegazione</button>;
+      return <button data-testid="teach-back-revise" className="small" type="button" onClick={() => teachBack.open({ topic, strategy, text: original.text }, latest.text)}>Rivedi la spiegazione</button>;
     }
     if (!('move' in latest.teachBack) || latest.teachBack.turnId !== shown?.turnId) return null;
     const { move } = latest.teachBack;
     if (move === 'invito' || move === 'riformula') {
-      return <button className="small" type="button" onClick={() => teachBack.open({ strategy: 'critico' })}>Indica la scelta</button>;
+      return <button data-testid="teach-back-choose" className="small" type="button" onClick={() => teachBack.open({ strategy: 'critico' })}>Indica la scelta</button>;
     }
     if (!isCriticFocus(move)) return null;
     const { choiceEntryId } = original.teachBack;
     const choice = choiceEntryId ? explanations.get(choiceEntryId) : original;
-    return choice && <button className="small" type="button" onClick={() => teachBack.answer(choice.text, latest.text)}>Rispondi al Critico</button>;
+    return choice && <button data-testid="teach-back-defend" className="small" type="button" onClick={() => teachBack.answer(choice.text, latest.text)}>Rispondi al Critico</button>;
   }
   function teachBackNote(tag: NonNullable<Conversation['entries'][number]['teachBack']>) {
     if (!('role' in tag)) return <p className="tutor-note">Teach Back{tag.topic && <> · {tag.topic}</>}</p>;
@@ -675,7 +675,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       <NotebookCitations entryId={entry.entryId} />
       {entry === latest && returnPoint && (original || returnPoint.question) && <div className="teach-actions">
         {teachBackAction()}
-        {returnPoint.question && <button className="small ghost" type="button" disabled={loadingOlder} onClick={() => void showLocation({ kind: 'question', seq: returnPoint.seq })}>Riprendi la domanda</button>}
+        {returnPoint.question && <button data-testid="teach-back-return" className="small ghost" type="button" disabled={loadingOlder} onClick={() => void showLocation({ kind: 'question', seq: returnPoint.seq })}>Riprendi la domanda</button>}
       </div>}
       {entry.open && returnPoint?.seq === seq && answerOptions(entry)}
       {entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" className="small" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}
@@ -772,8 +772,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         {resume && <section className="open-question" aria-label="Domanda da riprendere">
           <strong>Riprendiamo la domanda</strong>
           <TutorMarkdown text={resume.text} />
-          {resume.options?.map((option) => <button key={option} type="button" onClick={() => void send(option, resume.entryId)}><InlineMarkdown text={option} /></button>)}
-          <button type="button" className="small" onClick={() => { setReplyTo({ entryId: resume.entryId, text: resume.text }); composer.current?.focus(); }}>Rispondi</button>
+          {resume.options?.map((option) => <button key={option} data-testid="tutor-resume-option" type="button" onClick={() => void send(option, resume.entryId)}><InlineMarkdown text={option} /></button>)}
+          <button type="button" data-testid="tutor-resume-reply" className="small" onClick={() => { setReplyTo({ entryId: resume.entryId, text: resume.text }); composer.current?.focus(); }}>Rispondi</button>
         </section>}
         {cards && !exercise && <div className="tutor-cards">{cards}</div>}
         {phone && turnFailureNotice}

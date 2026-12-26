@@ -591,10 +591,14 @@ describe('PRETEST: probes orient study and never prove learning', () => {
     try {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock($1)', [MIGRATION_ADVISORY_LOCK]);
+      // A later view reads every column of the table: it is set aside while the old schema is rebuilt.
+      const pool = (await client.query<{ sql: string }>("SELECT pg_get_viewdef('assessment_pool') AS sql")).rows[0]!.sql;
+      await client.query('DROP VIEW assessment_pool');
       await client.query('ALTER TABLE exercise_preparations DROP COLUMN purpose');
       await client.query('ALTER TABLE assessment_runs DROP COLUMN question_limit');
       await client.query("DELETE FROM mentat_schema_migrations WHERE name = '0132_PRETEST_probes.sql'");
       expect(await applyMigrations(client, tick())).toEqual(['0132_PRETEST_probes.sql']);
+      await client.query(`CREATE VIEW assessment_pool AS ${pool}`);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
