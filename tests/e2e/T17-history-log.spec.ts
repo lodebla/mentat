@@ -212,3 +212,27 @@ test('an open question loaded from an older page closes when it is answered else
     await context.close();
   }
 });
+
+test('an implicit return finds the latest open question outside the loaded page', async ({ page }) => {
+  if (!signedIn) throw new Error('The first test did not leave a signed-in session.');
+  const api = learnerApi(signedIn);
+  const { conversation, focus } = await api.getProject(projectId);
+  const question = conversation!.entries.at(-1)!;
+  expect(question.action).toBe('ask');
+  // The learner asks for help on another screen. No question supersedes this one, but it leaves the latest page.
+  for (let n = 0; n < MESSAGES; n += 1) {
+    const receipt = await api.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId: conversation!.sessionId!,
+      expectedActivationVersion: focus.activationVersion, entryId: question.entryId, choice: 'example' });
+    await expect.poll(async () => (await api.getProject(projectId)).conversation!.entries.at(-1)?.rephraseRequestSeq).toBe(receipt.seq);
+  }
+  await page.context().addCookies(signedIn);
+  await openOnlyProject(page);
+  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  const chat = page.getByRole('region', { name: 'Conversazione di studio' });
+  await expect(chat.getByText(question.text, { exact: true })).toHaveCount(0);
+  const input = chat.getByLabel('Messaggio al Tutor');
+  await input.fill('/shorter');
+  await input.press('Enter');
+  await chat.getByTestId('tutor-return-back').click();
+  await expect(chat.locator('.tutor-entry:focus')).toContainText(question.text);
+});
