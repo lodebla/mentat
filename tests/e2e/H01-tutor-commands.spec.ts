@@ -259,6 +259,32 @@ test('an optional request for help never sends a reply, even after interruptions
       expect(commands).toHaveLength(8);
       expect(replies).toHaveLength(1);
     });
+    await test.step('An unauthenticated retry cannot disprove a previous commit', async () => {
+      const start = commands.length;
+      const retry = chat.getByTestId('tutor-command-retry');
+      await page.route(commandURL, async (route) => {
+        expect((await route.fetch()).status()).toBe(200);
+        await route.abort('failed');
+      }, { times: 1 });
+      await composer.fill('/example ritardo');
+      await composer.press('Enter');
+      const choice = chat.getByText('↻ con un esempio: ritardo', { exact: true });
+      await expect(choice).toHaveCount(1);
+      await expect(retry).toBeEnabled();
+      const cookies = await page.context().cookies();
+      await page.context().clearCookies();
+      const rejected = page.waitForResponse(commandURL);
+      await retry.click();
+      expect((await rejected).status()).toBe(401);
+      await expect(retry).toBeEnabled();
+      await page.context().addCookies(cookies);
+      await reloadConversation(page);
+      await retry.click();
+      await expect(retry).toHaveCount(0);
+      await reloadConversation(page);
+      await expect(choice).toHaveCount(1);
+      expect(commands.slice(start)).toEqual([commands[start], commands[start], commands[start]]);
+    });
   } finally {
     releasePost.resolve();
     confirmRetry.resolve();
