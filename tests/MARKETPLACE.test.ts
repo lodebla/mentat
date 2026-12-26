@@ -201,4 +201,15 @@ describe('edizioni interne all’istanza', () => {
     const next = await submit({ ...selection, artifacts: [] });
     expect(next.edition).toBeGreaterThan(pending.edition);
   });
+
+  it('archiviare una copia nasconde anche il suo dettaglio', async () => {
+    const { pick } = await example('Copia archiviata');
+    const { releaseId } = await submit(pick);
+    await admin.decidePath({ action: 'approve', releaseId });
+    const { projectId } = await other.adoptPath({ commandId: newCommandId(), releaseId, follow: false, topic: 'Da archiviare' });
+    expect((await other.getPathMaterials(projectId)).title).toBe(pick.title);
+    await other.archiveProject(projectId, { commandId: newCommandId() });
+    expect((await other.getMarketplace()).copies.some(item => item.projectId === projectId)).toBe(false);
+    await expect(other.getPathMaterials(projectId)).rejects.toMatchObject({ status: 404 });
+  });
 });
