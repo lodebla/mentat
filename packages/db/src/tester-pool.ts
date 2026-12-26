@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { poolSignal, type PoolItemObservation, type PoolSignalThresholds } from '@mentat/engine';
 import type { FailedReplacementView, PoolItemDiagnostic, TargetReview, TesterPoolDiagnosticsView } from '@mentat/contract';
-import { readEvidenceValidity, readProjectEvidence } from './learning-progress';
+import { readMemoryObservations } from './learning-progress';
 import { inTesterSnapshot } from './tester-elo';
 
 export type TesterPoolDiagnosticsOutcome = { kind: 'ok'; view: TesterPoolDiagnosticsView } | { kind: 'forbidden' } | { kind: 'not_found' };
@@ -50,9 +50,8 @@ export async function readTesterPoolDiagnostics(pool: Pool, accountId: string, p
     // The evidence an item keeps is the one nothing has contested or invalidated (`activeEvidenceIds`, the same as the snapshot's `retirement.evidenceIds`); what
     // a retired item keeps is the same evidence: retiring never excludes any. The signals measure fewer: one given after a clarification is practice without a
     // measure (spec Esercizi, «Osservazioni escluse»; E11), out of the pass rates and of the errors the openings follow.
-    const evidence = await readProjectEvidence(client, projectId);
-    const validity = await readEvidenceValidity(client, projectId, evidence);
-    const valid = evidence.filter((entry) => (validity.get(entry.id) ?? 'active') === 'active');
+    // One result per administration, including items that do not measure memory. A linked criterion is not another attempt.
+    const valid = (await readMemoryObservations(client, projectId)).filter((entry) => entry.validity === 'active');
     const evidencesOf = new Map<string, typeof valid>();
     for (const entry of valid) evidencesOf.set(entry.poolItemId, [...(evidencesOf.get(entry.poolItemId) ?? []), entry]);
     const measured = valid.filter((entry) => !entry.afterClarification);
