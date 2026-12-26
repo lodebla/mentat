@@ -49,6 +49,10 @@ describe('parseDraft', () => {
     expect(parseDraft('/teachback')).not.toHaveProperty('topic');
     expect(parseDraft('/teachback  critico ')).toMatchObject({ kind: 'command', topic: 'critico' });
     expect(parseDraft(`/teachback ${'a'.repeat(201)}`).kind).toBe('invalid_topic');
+    for (const draft of ['/teachback media\nSpiego così', '/teachback\nmedia', '/teachback\tmedia', '/teachback a\u2028b']) {
+      expect(parseDraft(draft).kind, draft).toBe('invalid_topic');
+    }
+    expect(parseDraft('/teachback/appunti')).toEqual({ kind: 'text' });
     expect(parseDraft('«/teachback»')).toEqual({ kind: 'text' });
     expect(cancelledDraft('/teachback /example')).toBe(' /example');
   });

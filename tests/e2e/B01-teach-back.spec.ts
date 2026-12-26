@@ -67,8 +67,14 @@ test('aprire Teach Back non invia la bozza, cambiare ruolo e rivedere la spiegaz
       expect(requests).toHaveLength(1);
     });
     await test.step('Scelta del Tutor, titolo implicito, bozza e allegato separati', async () => {
-      await editor.fill('Tre metri.');
       await chat.getByTestId('tutor-attachments').setInputFiles({ name: 'appunti.txt', mimeType: 'text/plain', buffer: Buffer.from('Solo per la domanda') });
+      const pasted = '/teachback area\nConto le file';
+      await editor.fill(pasted);
+      await editor.press('Enter');
+      await expect(editor).toHaveValue(pasted);
+      await expect(chat.getByTestId('tutor-send')).toBeDisabled();
+      expect(posts).toEqual([]);
+      await editor.fill('Tre metri.');
       await open.click();
       await expect(topic).toHaveAttribute('placeholder', 'Alfa');
       await expect(dialog.getByRole('radio', { name: 'Sceglie il Tutor' })).toBeChecked();
