@@ -4,7 +4,7 @@ import { useContext, useEffect, useLayoutEffect, useId, useMemo, useRef, useStat
 import type { ArtifactVersion, StaticArtifact } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
 import { useArtifactState } from './artifact-state';
-import { ArtifactsReadOnly } from './artifact-read-only';
+import { ArtifactSession, ArtifactsReadOnly } from './artifact-read-only';
 import { ArtifactReport, useArtifactDisplayOutcome } from './artifact-outcome';
 
 import { SaveLabPreview } from './notebook-context';
@@ -68,7 +68,8 @@ export function LabDisplay({ artifact, projectId }: { artifact: StaticArtifact; 
 
 function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact; projectId?: string; visible: boolean }) {
   const client = useMemo(() => new MentatClient(), []);
-  const readOnly = useContext(ArtifactsReadOnly) || !projectId;
+  const sessionId = useContext(ArtifactSession);
+  const readOnly = useContext(ArtifactsReadOnly) || !projectId || !sessionId;
   const animation = artifact.type === 'animation';
   const confirmedValues = validLabState(artifact.values) ? artifact.values : EMPTY;
   const state = useArtifactState<Values>({
@@ -76,7 +77,7 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
     initial: EMPTY,
     same: sameValues,
     delayMs: SAVE_DELAY_MS,
-    save: async (chosen) => (await client.recordArtifactInteraction(projectId!, { commandId: newCommandId(), artifactId: artifact.artifactId, values: chosen })).version,
+    save: async (chosen) => (await client.recordArtifactInteraction(projectId!, { commandId: newCommandId(), artifactId: artifact.artifactId, sessionId: sessionId!, values: chosen })).version,
   });
   const [origin, setOrigin] = useState<string | null | undefined>(undefined);
   const [generation, setGeneration] = useState(0);

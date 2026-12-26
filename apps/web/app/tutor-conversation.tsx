@@ -14,7 +14,7 @@ import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state
 import { ExercisePanel } from './exercise-panel';
 import { EntryArtifacts } from './tutor-block';
 import { PrepareCodeQuestion } from './coding-block';
-import { ArtifactsReadOnly } from './artifact-read-only';
+import { ArtifactSession, ArtifactsReadOnly } from './artifact-read-only';
 import { CodeCitations } from './code-citations';
 import { CommandPanel, commandOptionId, FailedCommand, RephraseControl, RephrasedFrom } from './rephrase-control';
 import { cancelledDraft, commandDraft, commandTarget, literalTopic, parseDraft, REPHRASE_COMMANDS, type RephraseCommand, type TutorCommand } from './tutor-commands';
@@ -662,7 +662,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.delivery === 'queued' && <p className="tutor-note">{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}
       {entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}
       {entry.artifacts && <PrepareCodeQuestion.Provider value={away || exerciseBlocking || !sessionId ? null : prepareCodeQuestion}>
-        <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />
+        <ArtifactSession.Provider value={entry.sessionId}>
+          <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />
+        </ArtifactSession.Provider>
       </PrepareCodeQuestion.Provider>}
       <WebSuggestions entry={entry} />
       <NotebookCitations entryId={entry.entryId} />

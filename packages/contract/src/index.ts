@@ -1727,6 +1727,8 @@ export const RecordArtifactInteractionRequestSchema = Type.Union([
   Type.Object({
     commandId: UuidV7Schema,
     artifactId: UuidSchema,
+    /** Required for a lab: delayed updates belong to the presentation that produced them. */
+    sessionId: Type.Optional(UuidSchema),
     /** A chart's complete control set or the last states of a simulation, checked against its stored type. */
     values: ArtifactControlValuesSchema,
   }, { additionalProperties: false }),

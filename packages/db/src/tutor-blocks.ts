@@ -70,7 +70,7 @@ function controlValuesProblem(controls: readonly StoredControl[], values: Readon
 }
 
 /** What the learner did with a block: reached a step, set the controls of a chart, or chose a prediction (option counted from 1). */
-export type ArtifactInteraction = { step: number; values?: undefined; choice?: undefined } | { values: Readonly<Record<string, ControlValue>>; step?: undefined; choice?: undefined } | { choice: number; step?: undefined; values?: undefined };
+export type ArtifactInteraction = { step: number; values?: undefined; choice?: undefined } | { values: Readonly<Record<string, ControlValue>>; sessionId?: string; step?: undefined; choice?: undefined } | { choice: number; step?: undefined; values?: undefined };
 
 /**
  * Records the learner's interaction as a new versioned `ArtifactEvent`: the step reached in a block, the control
@@ -134,7 +134,8 @@ async function recordDisplayOutcome(pool: Pool, input: InteractionScope & Outcom
 export async function recordArtifactInteraction(pool: Pool, input: InteractionScope & (OutcomeInput | ({ commandId: string; artifactId: string } & ArtifactInteraction))): Promise<CommandOutcome> {
   if ('kind' in input) return recordDisplayOutcome(pool, input);
   const { accountId, projectId, commandId, artifactId, now } = input;
-  const payload = input.values !== undefined ? { artifactId, values: input.values } : input.choice !== undefined ? { artifactId, choice: input.choice } : { artifactId, step: input.step };
+  const payload = input.values !== undefined ? { artifactId, values: input.values, ...(input.sessionId ? { sessionId: input.sessionId } : {}) }
+    : input.choice !== undefined ? { artifactId, choice: input.choice } : { artifactId, step: input.step };
   return runCommand(pool, { accountId, projectId, commandId, commandType: 'record_artifact_interaction', payload, now }, async (scope) => {
     let sessionId: string;
     let event: { column: 'artifact_id' | 'chart_id'; kind: 'step_reached' | 'controls_set' | 'prediction_chosen'; value: object; contentVersion: number } | { existing: number };
@@ -156,6 +157,8 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
       const row = chart.rows[0];
       if (!row) return { kind: 'not_found' };
       const lab = row.type === 'interactive' || row.type === 'animation';
+      if (lab && !input.sessionId) return { kind: 'invalid_request', message: 'A simulation requires its presentation session.' };
+      if (input.sessionId && input.sessionId !== row.session_id) return { kind: 'not_found' };
       if (row.status !== 'ready' || row.fixed_fallback) return { kind: 'invalid_request', message: 'Controls are not available.' };
       if (lab) {
         if (!validLabState(input.values)) return { kind: 'invalid_request', message: 'Invalid simulation control values.' };
