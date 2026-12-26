@@ -35,16 +35,18 @@ export async function readPathRelease(db: Db, session: Session, releaseId: strin
   return row && Value.Check(PathTemplateSchema, row.template) ? { card: card(row), template: row.template } : null;
 }
 
+const activeCopy = `p.account_id = $1 AND NOT COALESCE((
+  SELECT transition = 'archived' FROM object_lifecycle_events e
+  WHERE e.project_id = p.id AND e.object_id = p.id::text AND e.object_type = 'project'
+  ORDER BY transition_order DESC LIMIT 1), false)`;
+
 export async function pathCopies(db: Db, accountId: string, projectId?: string): Promise<PathCopy[]> {
   const { rows } = await db.query<PathCopy & { editionAvailable: number | null; releaseId: string | null }>(
     `SELECT c.project_id AS "projectId", p.topic, c.path_id AS "pathId", c.edition,
             c.following AND c.path_id IS NOT NULL AS following, live.id AS "releaseId", live.edition AS "editionAvailable"
      FROM path_copies c JOIN projects p ON p.id = c.project_id
      LEFT JOIN live_path_releases live ON c.path_id = live.path_id
-     WHERE p.account_id = $1 AND ($2::uuid IS NULL OR c.project_id = $2)
-       AND NOT COALESCE((SELECT transition = 'archived' FROM object_lifecycle_events e
-         WHERE e.project_id = p.id AND e.object_id = p.id::text AND e.object_type = 'project'
-         ORDER BY transition_order DESC LIMIT 1), false)
+     WHERE ${activeCopy} AND ($2::uuid IS NULL OR c.project_id = $2)
      ORDER BY p.created_at DESC, p.id`, [accountId, projectId ?? null]);
   return rows.map(({ editionAvailable, releaseId, ...copy }) => releaseId && editionAvailable
     ? { ...copy, latest: { edition: editionAvailable, releaseId } } : copy);
@@ -65,7 +67,7 @@ export async function readMarketplace(db: Db, session: Session): Promise<Marketp
 
 export async function readPathMaterials(db: Db, accountId: string, projectId: string): Promise<PathMaterials | null> {
   const result = await db.query<{ materials: PathMaterials }>(
-    `SELECT c.materials FROM path_copies c JOIN projects p ON p.id = c.project_id WHERE p.account_id = $1 AND p.id = $2`,
+    `SELECT c.materials FROM path_copies c JOIN projects p ON p.id = c.project_id WHERE ${activeCopy} AND p.id = $2`,
     [accountId, projectId]);
   return result.rows[0]?.materials ?? null;
 }
