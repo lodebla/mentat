@@ -11,6 +11,7 @@ const ask = (message: string) => ({ name: 'ask', args: { conceptId: 'a', intent:
 test('returning from help finds the chosen question, even across a reload, without submitting the draft', async ({ page }) => {
   const answers = [ask(first), explainAnswer('Il primario invia il registro alla replica.'), ask(second), explainAnswer(clarification),
     ask('Da dove vuoi riprendere?'),
+    explainAnswer('Riparti dal registro delle scritture.'),
     explainAnswer('Esatto, manca ancora quella scrittura.'),
     ...[beta, 'Una copia può restare indietro.'].map((message) => ({ name: 'explain', args: { conceptId: 'b', intent: 'Spiegare', presentation: { message } } })),
     ask('Quale nodo accetta le scritture?'),
@@ -68,12 +69,19 @@ test('returning from help finds the chosen question, even across a reload, witho
     await expect(tutor.last()).toContainText('Da dove vuoi riprendere?');
     await revisit.click();
     await expect(tutor.filter({ hasText: clarification })).toBeFocused();
+    // The old explanation is still reachable, but a new request on the resumption question belongs to that question.
+    const resumed = tutor.last();
+    await resumed.getByRole('button', { name: 'Riformula', exact: true }).click();
+    await resumed.getByRole('button', { name: 'con un esempio' }).click();
+    await expect(tutor.last()).toContainText('Riparti dal registro');
+    await back.click();
+    await expect(tutor.filter({ hasText: 'Da dove vuoi riprendere?' }).first()).toBeFocused();
     await close.click();
     await expect(input).toBeFocused();
     await reloadConversation(page);
     await expect(close).toHaveCount(0);
     await expect(input).toHaveValue('Mi manca la scrittura');
-    expect(writes.filter((name) => name === 'send_tutor_message' || name === 'rephrase_tutor_entry')).toEqual(['rephrase_tutor_entry']);
+    expect(writes.filter((name) => name === 'send_tutor_message' || name === 'rephrase_tutor_entry')).toEqual(['rephrase_tutor_entry', 'rephrase_tutor_entry']);
     const entryId = (await reply.getAttribute('data-testid'))!.slice('tutor-reply-'.length);
     await reply.click();
     const sent = page.waitForRequest('**/commands/send_tutor_message');
