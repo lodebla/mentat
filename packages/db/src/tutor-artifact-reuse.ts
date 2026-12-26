@@ -4,6 +4,7 @@ interface ArtifactScope {
   readonly accountId: string;
   readonly projectId: string;
   readonly conceptId: string;
+  readonly labsEnabled: boolean;
 }
 
 interface ArtifactReference { readonly artifactId: string; readonly version: number }
@@ -40,8 +41,10 @@ async function reusableArtifacts(client: Pick<Pool, 'query'>, scope: ArtifactSco
          AND NOT EXISTS (SELECT 1 FROM jsonb_path_query(b.content, '$.steps[*].citations[*]') c
            WHERE c#>>'{source,attachmentId}' IS NOT NULL AND NOT EXISTS (
              SELECT 1 FROM project_attachments f WHERE f.id::text=c#>>'{source,attachmentId}' AND f.status='active'))
-     ) SELECT id, type, semantic_summary, static, version FROM available ORDER BY seq DESC, id LIMIT 30`,
-    [scope.accountId, scope.projectId, scope.conceptId, artifactId ?? null]);
+     ) SELECT id, type, semantic_summary, static, version FROM available
+       WHERE $5::boolean OR type NOT IN ('coding', 'interactive', 'animation')
+       ORDER BY seq DESC, id LIMIT 30`,
+    [scope.accountId, scope.projectId, scope.conceptId, artifactId ?? null, scope.labsEnabled]);
   return result.rows;
 }
 
