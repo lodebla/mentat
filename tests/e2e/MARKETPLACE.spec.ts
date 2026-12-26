@@ -1,4 +1,4 @@
-import { newCommandId } from '../../packages/sdk/src/index';
+import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { test, expect } from './support/audited-test';
 import { studyEvidence } from './support/study-evidence';
 import { explainAnswer, openStudy, startProvider } from './support/fixtb-study';
@@ -123,6 +123,30 @@ test('dalla verifica della fotografia all’adozione, con materiali indipendenti
     await button('Pubblica un percorso').click();
     await expect(page.getByRole('option', { name: /La mia statistica · copia adottata/ })).toBeDisabled();
     await button('Annulla').click();
+    // Keep an edition in another language visible after withdrawing the only Italian one.
+    const cookie = (await page.context().cookies()).map((entry) => `${entry.name}=${entry.value}`).join('; ');
+    const client = new MentatClient({ baseUrl: new URL(page.url()).origin, fetch: (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set('cookie', cookie);
+      return fetch(input, { ...init, headers });
+    } });
+    const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Statistics',
+      goal: { expectedKnowledge: 'Data', expectedCapabilities: 'Compare' } });
+    await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
+    provider.performanceId.current = newCommandId();
+    await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0,
+      performances: [{ id: provider.performanceId.current, statement: 'Risultato' }] });
+    await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
+    await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
+    const selection = { projectId, roadmapVersion: (await client.getProject(projectId)).roadmap!.version,
+      title: 'Statistics', summary: 'Comparing series', byline: 'Lab', language: 'en', guide: '', sources: [], artifacts: [], links: [], exercises: [] };
+    const { digest } = await client.previewPath(selection);
+    const another = await client.publishPath({ commandId: newCommandId(), selection, digest, rightsConfirmed: true, allowPersonalCopies: true });
+    await client.decidePath({ action: 'approve', releaseId: another.releaseId });
+    await page.reload();
+    await page.getByRole('combobox', { name: 'Lingua' }).selectOption('it');
+    await expect(button('Statistics')).toHaveCount(0);
     await button('Leggere i dati').click();
     const withdraw = button('Ritira dal catalogo');
     await withdraw.press('Enter');
@@ -139,6 +163,7 @@ test('dalla verifica della fotografia all’adozione, con materiali indipendenti
     await expect(button('Materiali')).toHaveCount(1);
     await page.getByRole('main').getByRole('alert').scrollIntoViewIfNeeded();
     await shot('ritiro-mobile');
+    await expect(button('Statistics')).toBeVisible();
     await button('Materiali').click();
     await expect(page.getByText('Quale serie è più dispersa?')).toBeVisible();
   } finally { await provider.close(); }
