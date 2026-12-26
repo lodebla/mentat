@@ -262,7 +262,7 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
           {item.type === 'open_short' && <label className="exercise-open">Risposta<textarea data-testid="exercise-open-answer" maxLength={10000} value={text} onChange={(event) => { setPrepared(false); setText(event.target.value); }} /></label>}
         </fieldset>
         <label className="study-confidence">Quanto è probabile che sia corretta?
-          <select value={confidence} disabled={busy || clarifying} onChange={(event) => setConfidence(event.target.value)}>
+          <select data-testid="exercise-confidence" value={confidence} disabled={busy || clarifying} onChange={(event) => setConfidence(event.target.value)}>
             <option value="">Facoltativo</option>
             {[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((value) => <option key={value} value={value}>{value}%</option>)}
           </select>
