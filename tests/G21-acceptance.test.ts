@@ -12,6 +12,7 @@
 // - un host interno ammesso può essere un nome che il DNS di test risolve a un indirizzo privato instradato all'origine di test;
 // - nessuna API nuova: tutto si osserva con API, SSE, export, collettore, log dei processi e CLI esistenti.
 import { execFileSync } from 'node:child_process';
+import { doublePlan } from './fixtures/coding';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -88,7 +89,9 @@ const provider = createServer((request, response) => {
     const learnerText = lastUser < 0 ? '' : JSON.stringify(messages[lastUser]!.content);
     const read = messages.slice(lastUser + 1).find((message) => message.role === 'tool');
     const file = /leggi:([\w./-]+)/.exec(learnerText)?.[1];
-    const call = file && !read && (input.tools ?? []).some((tool) => tool.function.name === 'read_file')
+    const call = learnerText.includes('esercizio-copia')
+      ? { name: 'artifact', arguments: JSON.stringify({ conceptId: 'node-a', intent: 'Spiegare', presentation: { message: 'Prova il doppio.' }, artifact: doublePlan }) }
+      : file && !read && (input.tools ?? []).some((tool) => tool.function.name === 'read_file')
       ? { name: 'read_file', arguments: JSON.stringify({ path: file }) }
       : { name: 'ask', arguments: JSON.stringify({ conceptId: 'node-a', intent: 'Capire', presentation: { message: read ? `Ho letto: ${JSON.stringify(read.content).slice(0, 300)}` : 'Come procedi?' }, response: { kind: 'free_text' } }) };
     const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'g21', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
@@ -291,6 +294,27 @@ describe('G21 acceptance: fonti dell’account esportate senza dump, cancellate 
     for (const server of [provider, collector]) if (server.listening) { server.closeAllConnections(); const closed = once(server, 'close'); server.close(); await closed; }
     if (fixtureDirectory) rmSync(fixtureDirectory, { recursive: true, force: true });
   }, 60_000);
+
+  it('esclude dallo ZIP il contenuto del repository copiato nell’esercizio, ma conserva il codice scritto dal learner', async () => {
+    const study = await project(ada, 'Laboratorio', 'local:appunti');
+    const { projectId, sessionId } = study;
+    await say(ada, study, 'esercizio-copia');
+    const artifactId = (await ada.client.getProject(projectId)).conversation!.entries.flatMap((entry) => entry.artifacts ?? [])[0]!.artifactId;
+    const { content, path } = await ada.client.readRepositoryFile(projectId, 'locale.ts');
+    expect(content).toContain(LOCAL_CODE);
+    const files = [{ path: 'main.js', content: '// scritto-dal-learner' }, { path: 'rinominato.ts', content, repositoryPath: path }];
+    await ada.client.saveCodeWorkspace(projectId, { artifactId, sessionId, commandId: newCommandId(), expectedVersion: 0, draft: { entry: 'main.js', stage: 0, files } });
+    const id = { artifactId, sessionId };
+    expect((await ada.client.getCodeWorkspace(projectId, id)).workspace.files).toEqual(files);
+    await expect(bruno.client.getCodeWorkspace(projectId, id)).rejects.toMatchObject({ status: 404 });
+    await expect(bruno.client.saveCodeWorkspace(projectId, { ...id, commandId: newCommandId(), expectedVersion: 1, draft: null })).rejects.toMatchObject({ status: 404 });
+    const entries = await exportOf(ada);
+    const exported = entries.get('data/coding_workspaces.json')!.toString('utf8');
+    expect(exported).toContain('scritto-dal-learner');
+    expect(exported).toContain('rinominato.ts');
+    expect(exported).toContain(path);
+    expect(exported).not.toContain(LOCAL_CODE);
+  }, 180_000);
 
   it('export con allegati originali attivi e archiviati, senza i cancellati; repository solo come origine e commit; nessun accesso altrui; nessun segreto in API, SSE e QA', async () => {
     const remote = await project(ada, 'Repository con token', `https://${PUBLIC_HOST}/team/privato.git`, { private: true, token: TOKEN });
