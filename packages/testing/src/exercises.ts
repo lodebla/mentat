@@ -68,8 +68,12 @@ export interface StudyPassSeed {
 export async function seedStudyPass(databaseUrl: string, seed: StudyPassSeed): Promise<string | null> {
   const level = seed.level ?? 1;
   const pool = new Pool({ connectionString: databaseUrl, max: 1 });
+  const client = await pool.connect();
   try {
-    const project = (await pool.query<{ account_id: string; revision: string | null; session_id: string | null; passed: boolean; last_at: Date }>(
+    // One transaction under the project's lock, as the product commits an evaluation: the worker never reads the exercise without its evidence.
+    await client.query('BEGIN');
+    await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [seed.projectId]);
+    const project = (await client.query<{ account_id: string; revision: string | null; session_id: string | null; passed: boolean; last_at: Date }>(
       `SELECT p.account_id, COALESCE((SELECT max(ev.occurred_at) FROM project_events ev WHERE ev.project_id = p.id), p.created_at) AS last_at,
               (SELECT t->>'revision' FROM project_roadmaps r, jsonb_array_elements(r.proposal->'targets') t WHERE r.project_id = p.id AND r.status = 'approved' AND t->>'id' = $2) AS revision,
               (SELECT s.id FROM learning_sessions s WHERE s.project_id = p.id AND s.status = 'active' AND s.kind = 'study') AS session_id,
@@ -91,25 +95,28 @@ export async function seedStudyPass(databaseUrl: string, seed: StudyPassSeed): P
         { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] }];
     const workId = randomUUID();
     const runId = randomUUID();
-    await pool.query(
+    await client.query(
       `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, shown_at, session_id, target_statement,
          evaluation_status, answer, answered_at, answer_event_id, difficulty_status, perceived_difficulty, difficulty_reported_at)
        VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, 'Obiettivo', 'evaluated', $9::jsonb, $7, $10, 'recorded', 'easy', $7)`,
       [exerciseId, project.account_id, seed.projectId, JSON.stringify(item), seed.targetId, project.revision, at, project.session_id, JSON.stringify({ kind: 'answer', response }), randomUUID()]);
-    await pool.query(
+    await client.query(
       `INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at, completed_at)
        VALUES ($1, $2, $1, $3, 'evaluate_exercise', 'completed', 1, $4, $4)`, [workId, project.account_id, seed.projectId, at]);
-    await pool.query(`INSERT INTO exercise_evaluation_runs (id, exercise_id, work_id, cycle_number, status, created_at, closed_at) VALUES ($1, $2, $3, 1, 'evaluated', $4, $4)`,
+    await client.query(`INSERT INTO exercise_evaluation_runs (id, exercise_id, work_id, cycle_number, status, created_at, closed_at) VALUES ($1, $2, $3, 1, 'evaluated', $4, $4)`,
       [runId, exerciseId, workId, at]);
     // Measures no recall (closed item, `memoryMeasurement: 'none'`), under the project's memory policy in force, as the evaluation commits it.
-    await pool.query(
+    await client.query(
       `INSERT INTO exercise_evidences (id, exercise_id, evaluation_run_id, account_id, project_id, target_id, target_revision, outcome, criteria, detail, answered_at,
          engine_version, policy_version, created_at, recall_outcome, fsrs_rating, recall_rule_version, scheduler_policy_version)
        SELECT $1, $2, $3, $4, p.id, $5, $6, 'pass', '[]'::jsonb, '{}'::jsonb, $7, 'seeded', 'seeded', $7, 'not_measured', NULL, m.recall_rule_version, m.version
        FROM projects p JOIN memory_policies m ON m.version = p.memory_policy_version WHERE p.id = $8`,
       [randomUUID(), exerciseId, runId, project.account_id, seed.targetId, project.revision, at, seed.projectId]);
+    await client.query('COMMIT');
     return exerciseId;
   } finally {
+    // Closing the connection rolls back a transaction left open.
+    client.release(true);
     await pool.end();
   }
 }
