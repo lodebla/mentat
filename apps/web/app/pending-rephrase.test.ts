@@ -58,6 +58,15 @@ describe('returning from a clarification', () => {
     expect(changeRephrases(settled, detail.commandId, 6)).toEqual(settled);
   });
 
+  it('can retry the same form on the same message for two different topics', () => {
+    const latency = { ...example, topic: 'latenza' };
+    const cache = { ...example, commandId: id(14), topic: 'cache' };
+    const sent = beginRephrase(beginRephrase(empty, latency, origin), cache, origin);
+    const restored = readRephrases(sessionId, JSON.stringify(sent));
+    const confirmed = changeRephrases(restored, cache.commandId, 6);
+    expect(confirmed.pending.map(({ request }) => request)).toEqual([latency]);
+  });
+
   it('retains the unconfirmed request from the previous release, without manufacturing a study point', () => {
     const raw = JSON.stringify({ request: example, result: 'uncertain' });
     const saved = readRephrases(sessionId, raw);
