@@ -22,6 +22,7 @@ test('an optional request for help never sends a reply, even after interruptions
     if (turns === 2) return { ...explainAnswer(example), hold: releaseTutor.promise };
     if (turns === 3) return explainAnswer(brief);
     if (turns === 4) return explainAnswer(detail);
+    if (turns === 6) return { name: 'explain', args: { conceptId: 'a', intent: 'Collegare', presentation: { message: 'Ripartiamo dal registro. Chi lo legge?' }, question: 'Chi lo legge?' } };
     return explainAnswer('Ripartiamo dal registro delle scritture.');
   });
   try {
@@ -210,6 +211,7 @@ test('an optional request for help never sends a reply, even after interruptions
       await expect(tutor.last()).toContainText('Ripartiamo dal registro');
       await page.route(commandURL, (route) => route.abort('failed'), { times: 1 });
       await composer.fill('/shorter');
+      await expect(panel).toContainText('non vale come risposta alla domanda');
       await composer.press('Enter');
       await expect(chat.getByTestId('tutor-command-failed')).toContainText('Conferma non ricevuta');
       await reloadConversation(page);
