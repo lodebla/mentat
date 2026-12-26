@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import type { OpenTutorRequest, StudyActivity, StudyChange, StudyCoachView } from '@mentat/contract';
 import { MentatApiError, type MentatClient, newCommandId } from '@mentat/sdk';
 
@@ -207,6 +207,8 @@ function StudyDialog({ projectId, client, chat, close }: Props & { close(): void
 export function StudyCoachButton(props: Props) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  // The modal dialog leaves the page first: while it is open the button cannot take the focus.
+  const close = () => { flushSync(() => setOpen(false)); trigger.current?.focus(); };
   return <><button data-testid="study-open" ref={trigger} type="button" aria-haspopup="dialog" className="ghost small study-open" onClick={() => setOpen(true)}>Metodo di studio</button>
-    {open && createPortal(<StudyDialog {...props} key={props.projectId} close={() => { setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); }} />, document.body)}</>;
+    {open && createPortal(<StudyDialog {...props} key={props.projectId} close={close} />, document.body)}</>;
 }
