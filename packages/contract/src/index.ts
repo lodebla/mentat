@@ -1934,6 +1934,8 @@ export const ConversationSchema = Type.Object({
     by: Type.Optional(Type.Union([Type.Literal('learner'), Type.Literal('tutor')])) }, { additionalProperties: false }), { minItems: 2 })),
   /** The log is paginated: `entries` are the latest ones, and this is the `before` cursor of the page of older entries (absent when there are none). */
   olderCursor: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** Latest unanswered question left outside the snapshot, for returning from a clarification without opening the log first. */
+  olderOpenQuestionSeq: Type.Optional(Type.Integer({ minimum: 1 })),
   entries: Type.Array(ConversationEntrySchema),
 }, { additionalProperties: false });
 export type SendTutorMessageRequest = Static<typeof SendTutorMessageRequestSchema>;

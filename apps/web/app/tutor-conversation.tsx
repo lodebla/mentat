@@ -465,7 +465,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     if ((draft || previous) && responding) return;
     const request = previous?.result === 'uncertain' ? previous.request
       : { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, entryId, choice, ...(topic === undefined ? {} : { topic }) };
-    const point = previous ? previous.origin : !replyTo && clarification ? clarification.origin : studyPoint(everyEntry, sectionStart, replyTo?.entryId);
+    const point = previous ? previous.origin : !replyTo && clarification ? clarification.origin
+      : studyPoint(everyEntry, sectionStart, replyTo?.entryId, shown?.olderOpenQuestionSeq);
     rephrases.begin(request, point, previous !== undefined);
     setMessage('');
     try {

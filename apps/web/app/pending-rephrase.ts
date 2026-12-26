@@ -19,12 +19,13 @@ const Stored = Type.Object({
 export type Rephrases = Static<typeof Stored>;
 const empty: Rephrases = { pending: [], point: null };
 
-export function studyPoint(entries: Conversation['entries'], section: number, selected?: string): Origin | null {
+export function studyPoint(entries: Conversation['entries'], section: number, selected?: string, olderOpenQuestionSeq?: number): Origin | null {
   const chosen = selected && entries.find((entry) => entry.entryId === selected && entry.seq > section && entry.open);
   const latest = entries.at(-1);
   const question = chosen || entries.findLast((entry) => entry.seq > section
     && (entry.open || (entry === latest && !entry.interrupted && (entry.action === 'ask' || entry.hasQuestion))));
   if (question) return { seq: question.seq, question: true };
+  if (olderOpenQuestionSeq !== undefined && olderOpenQuestionSeq > section) return { seq: olderOpenQuestionSeq, question: true };
   const message = entries.findLast((entry) => entry.seq > section && entry.author === 'tutor' && !entry.interrupted);
   return message ? { seq: message.seq, question: false } : null;
 }

@@ -126,8 +126,8 @@ export async function readConversation(client: Queryable, projectId: string, req
   const hasOlder = pageSize !== null && page.rows.length > pageSize;
   const entries = { rows: hasOlder ? page.rows.slice(1) : page.rows };
   const entryIds = entries.rows.map((entry) => entry.id);
-  const open = sessionId ? await client.query<{ id: string; text: string; options: string[] | null; exercise_id: string | null }>(
-    `SELECT a.id, COALESCE(a.question, a.text) AS text, a.options, paused.exercise_id
+  const open = sessionId ? await client.query<{ id: string; seq: number; text: string; options: string[] | null; exercise_id: string | null }>(
+    `SELECT a.id, a.seq, COALESCE(a.question, a.text) AS text, a.options, paused.exercise_id
      FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id
      LEFT JOIN LATERAL (
        SELECT x.id AS exercise_id FROM tutor_entries request
@@ -286,6 +286,8 @@ export async function readConversation(client: Queryable, projectId: string, req
     ...(changes.rows.length ? { sections: [{ seq: 0, nodeId: changes.rows[0]!.previous_node_id },
       ...changes.rows.map((row) => ({ seq: Number(row.seq), nodeId: row.node_id, by: row.changed_by }))] } : {}),
     ...(hasOlder ? { olderCursor: Number(entries.rows[0]!.seq) } : {}),
+    ...(hasOlder && before === null && open.rows[0] && Number(open.rows[0].seq) < Number(entries.rows[0]!.seq)
+      ? { olderOpenQuestionSeq: Number(open.rows[0].seq) } : {}),
     entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text,
       ...(entry.node_id ? { nodeId: entry.node_id } : {}),
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
