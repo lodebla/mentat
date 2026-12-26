@@ -466,7 +466,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     if ((draft || previous) && responding) return;
     const request = previous?.result === 'uncertain' ? previous.request
       : { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, entryId, choice, ...(topic === undefined ? {} : { topic }) };
-    const point = previous ? previous.origin : !replyTo && clarification ? clarification.origin
+    // Chained clarifications keep their origin until the Tutor asks a new question, e.g. on resumption.
+    const continuing = clarification && !replyTo && (!currentQuestion || currentQuestion.seq <= clarification.answer);
+    const point = previous ? previous.origin : continuing ? clarification.origin
       : studyPoint(everyEntry, sectionStart, replyTo?.entryId, shown?.olderOpenQuestionSeq);
     rephrases.begin(request, point, previous !== undefined);
     setMessage('');
