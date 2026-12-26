@@ -347,8 +347,10 @@ describe('T15 «Riformula»', () => {
     await expect.poll(async () => (await conversation(projectId)).status, { timeout: 120_000 }).not.toBe('responding');
     const count = (await conversation(projectId)).entries.length;
     const tutorBefore = tutorBodies.length;
-    await expect(client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: original.entryId, choice: 'example' })).rejects.toMatchObject({ status: 409 });
-    await expect(client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: original.entryId, choice: 'example', topic: 'righe senza corrispondenza' })).rejects.toMatchObject({ status: 409 });
+    const exercise = (await client.getProject(projectId)).exercises!.find((item) => item.phase === 'awaiting_answer')!;
+    const refusal = { status: 409, details: { conflictType: 'exercise_answer_required', factId: exercise.exerciseId } };
+    await expect(client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: original.entryId, choice: 'example' })).rejects.toMatchObject(refusal);
+    await expect(client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: original.entryId, choice: 'example', topic: 'righe senza corrispondenza' })).rejects.toMatchObject(refusal);
     expect((await conversation(projectId)).entries).toHaveLength(count);
     expect(tutorBodies.length).toBe(tutorBefore);
   }, 240_000);
