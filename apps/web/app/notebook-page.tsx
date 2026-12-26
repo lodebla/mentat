@@ -141,9 +141,9 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
     go('appunti');
   }
   async function remove() {
-    if (!selected || !window.confirm(`Eliminare «${selected.title}», i suoi segni, le note e i collegamenti? I messaggi già inviati e le copie in altri documenti restano.`)) return;
+    if (!page || page.version !== selected?.version || !window.confirm(`Eliminare «${page.title}», i suoi segni, le note e i collegamenti? I messaggi già inviati e le copie in altri documenti restano.`)) return;
     try {
-      await change({ action: 'remove', sourceId: selected.sourceId, version: selected.version });
+      await change({ action: 'remove', sourceId: page.sourceId, version: page.version });
       go('');
     } catch { setMessage('Non è stato possibile rimuovere la fonte. Riaprila e riprova.'); }
   }
@@ -212,7 +212,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
         {!editing && <button className="ghost" type="button" data-testid="notebook-appunti" disabled={creating || !data} onClick={() => void editNotes()}><Icon name="book" />{appunti ? (appunti === selected ? 'Modifica' : 'Appunti') : 'Crea Appunti'}</button>}
         {view !== 'reading' && <button type="button" className="ghost" data-testid="notebook-swap" onClick={() => setView(view === 'with-tutor' ? 'with-source' : 'with-tutor')}><Icon name="repeat" />Scambia</button>}
         <button type="button" className="ghost" data-testid="notebook-tutor" aria-pressed={view !== 'reading'} onClick={() => view === 'reading' ? openChat() : setView('reading')}><Icon name={view === 'reading' ? 'chat' : 'book'} />{view === 'reading' ? 'Tutor' : 'Solo lettura'}</button>
-        {selected && !editing && <button type="button" className="icon-button" data-testid="notebook-remove" aria-label="Elimina fonte" onClick={() => void remove()}><Icon name="trash" /></button>}
+        {selected && !editing && <button type="button" className="icon-button" data-testid="notebook-remove" aria-label="Elimina fonte" disabled={page?.version !== selected.version} onClick={() => void remove()}><Icon name="trash" /></button>}
       </div>
     </header>
     {message && <p role="status" className="nb-status">{message}</p>}
