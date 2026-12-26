@@ -140,6 +140,7 @@ export function MarketplaceBoard({ accountId, client, openProject, canPublish, s
       const next = await client.getMarketplace();
       if (!alive.current || seq !== loadSeq.current) return;
       setBoard(next);
+      setLanguage((current) => current && next.catalog.some((card) => card.language === current) ? current : '');
       setLoadError(null);
     } catch (error) {
       if (!alive.current || seq !== loadSeq.current) return;
