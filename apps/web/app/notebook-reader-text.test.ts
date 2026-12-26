@@ -32,6 +32,12 @@ describe('the reader’s text model', () => {
     ]);
   });
 
+  it('does not highlight the text before a passage', () => {
+    const text = 'Una parola';
+    const [plan] = readerPlan(text, readerBlocks(text), [markOf('m', 'highlight', 4, text.length)], []);
+    expect(plan!.segments.filter((run) => run.highlight).map((run) => text.slice(run.start, run.end))).toEqual(['parola']);
+  });
+
   it('trims a selection to whole characters without edge whitespace', () => {
     const text = ' \n😀x \n';
     expect(trimPassage(text, 0, text.length)).toEqual({ start: 2, end: 5 });
