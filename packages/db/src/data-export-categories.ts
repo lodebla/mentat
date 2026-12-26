@@ -206,7 +206,7 @@ const CATEGORIES: readonly DataExportCategory[] = [
   category({
     id: 'projects', producer: 'roadmap (R01, R14)',
     description: 'I tuoi progetti, anche archiviati: argomento, obiettivo, competenze confermate, stato (`active` o `archived`) e lo storico di archiviazioni e ripristini di progetto, nodi, fonti e allegati.',
-    fields: [['projectId', 'identificativo'], ['topic', 'argomento'], ['goal', 'obiettivo dichiarato'], ['status', '`active` o `archived`'], ['performances', 'competenze confermate'], ['excludeFromOtherProjectsSearch', 'preferenza di ricerca'], ['webSearchProvider', 'motore autorizzato per la ricerca web o null'], ['learnMentat', 'per il progetto «Impara Mentat»: se segue la versione installata; altrimenti null'], ['lifecycle', 'archiviazioni e ripristini con data'], ['createdAt', 'creazione']],
+    fields: [['projectId', 'identificativo'], ['topic', 'argomento'], ['goal', 'obiettivo dichiarato'], ['status', '`active` o `archived`'], ['performances', 'competenze confermate'], ['excludeFromOtherProjectsSearch', 'preferenza di ricerca'], ['webSearchProvider', 'motore autorizzato per la ricerca web o null'], ['webSearchTerms', 'parole pubbliche autorizzate per la ricerca web o null'], ['learnMentat', 'per il progetto «Impara Mentat»: se segue la versione installata; altrimenti null'], ['lifecycle', 'archiviazioni e ripristini con data'], ['createdAt', 'creazione']],
     records: jsonRecords(`SELECT jsonb_build_object(
         'projectId', p.id, 'topic', p.topic, 'goal', p.goal, 'createdAt', ${iso('p.created_at')}, 'updatedAt', ${iso('p.updated_at')},
         'learnMentat', (SELECT jsonb_build_object('followsInstalledVersion', m.follows_installed_version) FROM learn_mentat_projects m WHERE m.project_id = p.id),
