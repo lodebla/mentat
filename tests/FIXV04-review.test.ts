@@ -550,8 +550,9 @@ describe('FIXV04: review facts stay readable and public, offers have no effect b
       expect((await blocker.query("SELECT id FROM learning_sessions WHERE project_id = ANY($1::uuid[]) AND status = 'active' FOR UPDATE", [[a, b]])).rowCount).toBe(2);
       const replies = Promise.all([a, b].map((projectId) => command(projectId, 'continue_review', { commandId: newCommandId(), reviewSessionId: parents[projectId] })));
       const blockerPid = (await blocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+      // The worker uses the same database and may be waiting for a lock too.
       await expect.poll(async () => (await database!.pool.query(
-        "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> $1", [blockerPid])).rowCount).toBe(2);
+        "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> $1", [blockerPid])).rowCount).toBeGreaterThanOrEqual(2);
       await blocker.query('COMMIT');
       const settled = await replies;
       expect(settled.map((reply) => reply.status)).toEqual([200, 200]);

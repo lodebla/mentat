@@ -106,6 +106,7 @@ async function openExercise(page: Page): Promise<void> {
 test('«Non lo so» skips the difficulty question and the reviewer, shows the solution per element, and the session resumes', async ({ page }) => {
   await openExercise(page);
   const panel = page.getByTestId('exercise-panel');
+  const asked = tutorAsks;
   await expect(panel.getByRole('heading', { name: matching.prompt })).toBeFocused();
   await panel.getByRole('button', { name: 'Non lo so', exact: true }).click();
   await expect(panel.getByRole('heading', { name: 'Non risposta: hai scelto «Non lo so»', exact: true })).toBeFocused();
@@ -117,11 +118,12 @@ test('«Non lo so» skips the difficulty question and the reviewer, shows the so
   await expect(panel.getByTestId('exercise-result-l1')).toContainText('Righe sinistre');
   await expect(panel.getByTestId('exercise-result-l2')).toContainText('Solo corrispondenze');
   expect(reviewerCalls).toBe(0);
-  // Ordinary resumption: the learner writes again and the Tutor answers.
-  const asked = tutorAsks;
+  // The Tutor returns by itself with a new question (the message, not the hidden text of a reply still streaming); then the ordinary
+  // resumption: the learner writes again and the Tutor answers.
+  await expect(page.getByRole('paragraph').filter({ hasText: `Domanda del Tutor numero ${asked + 1}.` })).toBeVisible();
   await page.getByLabel('Messaggio al Tutor').fill('Ok, andiamo avanti.');
   await page.getByRole('button', { name: 'Invia', exact: true }).click();
-  await expect(page.getByText(`Domanda del Tutor numero ${asked + 1}.`)).toBeVisible();
+  await expect(page.getByText(`Domanda del Tutor numero ${asked + 2}.`)).toBeVisible();
   expect(reviewerCalls).toBe(0);
 });
 
