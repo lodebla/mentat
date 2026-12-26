@@ -995,6 +995,7 @@ export const ExercisePreparationViewSchema = Type.Object({
   status: Type.Union([Type.Literal('pending'), Type.Literal('admitted'), Type.Literal('hold'), Type.Literal('failed')]),
   itemId: Type.Union([Type.String(), Type.Null()]),
   failure: Type.Union([Type.String(), Type.Null()]),
+  pendingSessionId: Type.Optional(UuidSchema),
   /** Present when this preparation replaces a retired item; a held or failed one is a «sostituzione non riuscita» with `failure` as the reason. */
   replacesItemId: Type.Optional(Type.String()),
   /** Present when this is «Riprova generazione» of the failed replacement with this work id. */

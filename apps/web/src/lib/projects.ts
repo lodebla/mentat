@@ -239,6 +239,7 @@ export async function readProjectSnapshot(
                 'workId', ep.work_id, 'targetId', ep.target_id, 'targetRevision', ep.target_revision,
                 'level', ep.level, 'status', ep.status, 'itemId', ep.item_id, 'failure', ep.failure
               ) || jsonb_strip_nulls(jsonb_build_object('replacesItemId', ep.replaces_item_id, 'retryOfWorkId', ep.retry_of_work_id,
+                'pendingSessionId', CASE WHEN ep.status = 'pending' THEN ep.administration_request->>'sessionId' END,
                 'purpose', CASE WHEN ep.purpose = 'pretest_probe' THEN ep.purpose END))
               || COALESCE((SELECT jsonb_build_object('retirement', jsonb_build_object(
                 'reason', r.reason, 'note', r.note, 'retiredAt', r.retired_at, 'newRevision', r.new_revision,
