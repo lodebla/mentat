@@ -41,6 +41,10 @@ test('una previsione estesa usa i controlli del Tutor; il provider del plugin no
     await expect(save).toBeEnabled();
     await summary.scrollIntoViewIfNeeded();
     await shot('provider');
+    await page.getByTestId('model-access-mode-api_key').click();
+    await expect(preset).toHaveValue('');
+    await expect(model).toHaveValue('');
+    await expect(save).toBeDisabled();
     await page.setViewportSize({ width: 390, height: 844 });
     await preset.selectOption('school__external');
     await expect(endpoint).toHaveValue('');
