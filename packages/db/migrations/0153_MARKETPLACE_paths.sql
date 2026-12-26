@@ -1,6 +1,8 @@
 CREATE TABLE learning_paths (
   id uuid PRIMARY KEY,
   creator_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  -- Do not reuse the number of an erased edition: a learner may still own its copy.
+  last_edition integer NOT NULL DEFAULT 0,
   source_project_id uuid NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE
 );
 CREATE TABLE path_releases (
@@ -13,6 +15,8 @@ CREATE TABLE path_releases (
   submission_digest text NOT NULL CHECK (submission_digest ~ '^[0-9a-f]{64}$'),
   selection jsonb NOT NULL,
   template jsonb NOT NULL,
+  -- Private lineage survives removal of the pin from the library.
+  source_sessions uuid[] NOT NULL,
   created_at timestamptz NOT NULL,
   decided_by uuid REFERENCES accounts(id) ON DELETE SET NULL,
   decided_at timestamptz,

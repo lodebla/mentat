@@ -76,15 +76,21 @@ export function publishPath(pool: Pool, session: Session, input: PublishPathRequ
     if (!chosen || chosen.digest !== input.digest) return null;
     await client.query(`INSERT INTO learning_paths(id, creator_id, source_project_id) VALUES ($1,$2,$3)
       ON CONFLICT (source_project_id) DO NOTHING`, [randomUUID(), accountId, selection.projectId]);
-    const { rows: [path] } = await client.query<{ id: string }>(
-      'SELECT id FROM learning_paths WHERE creator_id=$1 AND source_project_id=$2 FOR UPDATE', [accountId, selection.projectId]);
+    const { rows: [path] } = await client.query<{ id: string; last_edition: number }>(
+      `UPDATE learning_paths l SET last_edition=last_edition+1 WHERE creator_id=$1 AND source_project_id=$2
+       AND NOT EXISTS (SELECT 1 FROM path_releases WHERE path_id=l.id AND status='pending')
+       RETURNING id, last_edition`, [accountId, selection.projectId]);
     if (!path) return null;
     const releaseId = randomUUID();
+    const origins = selection.artifacts.map(item => item.id);
     const written = await client.query(`INSERT INTO path_releases
-      (id, path_id, edition, status, request_id, rights_version, submission_digest, selection, template, created_at)
-      SELECT $1,$2,COALESCE(max(edition),0)+1,'pending',$3,1,$4,$5::jsonb,$6::jsonb,$7 FROM path_releases
-      WHERE path_id=$2 HAVING NOT COALESCE(bool_or(status='pending'),false)`,
-    [releaseId, path.id, commandId, chosen.digest, JSON.stringify(selection), JSON.stringify(chosen.template), now]);
+      (id, path_id, edition, status, request_id, rights_version, submission_digest, selection, template, created_at, source_sessions)
+      SELECT $1,$2,$3,'pending',$4,1,$5,$6::jsonb,$7::jsonb,$8,COALESCE(array_agg(DISTINCT b.session_id),'{}'::uuid[])
+      FROM artifact_library l JOIN tutor_blocks b ON b.id=l.block_id
+      WHERE l.id=ANY($9::uuid[]) AND l.source_project_id=$10
+      HAVING count(*)=cardinality($9::uuid[])`,
+    [releaseId, path.id, path.last_edition, commandId, chosen.digest, JSON.stringify(selection), JSON.stringify(chosen.template), now,
+      origins, selection.projectId]);
     return written.rowCount === 1 ? readCard(client, accountId, releaseId) : null;
   });
 }

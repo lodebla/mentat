@@ -1067,6 +1067,9 @@ async function eraseSession(
   );
   await eraseSelectionCopies(client, projectIds, new Set(deletedEvidenceIds), erasedMessages.rows.map((row) => row.text));
   await eraseReusedArtifactCopies(client, sessionId, projectIds);
+  // Erase the author's snapshots, including pending and historical ones, not previously delivered projects.
+  await client.query(`DELETE FROM path_releases r USING learning_paths l
+    WHERE r.path_id=l.id AND l.source_project_id=ANY($1::uuid[]) AND $2=ANY(r.source_sessions)`, [projectIds, sessionId]);
   await client.query('DELETE FROM coding_workspaces WHERE session_id=$1', [sessionId]);
   await client.query("DELETE FROM commands WHERE project_id=ANY($1::uuid[]) AND command_type='save_code_workspace' AND payload->>'sessionId'=$2", [projectIds, sessionId]);
   await client.query('DELETE FROM study_check_ins WHERE session_id=$1', [sessionId]);
