@@ -50,7 +50,13 @@ test('la simulazione resta isolata, ricorda la scelta, la spiega al Tutor e salv
     expect((await read())?.source).toBeUndefined();
     const localFailure = await page.request.post(`${url}/commands/record_artifact_interaction`, { data: { commandId: newCommandId(), artifactId: artifact.artifactId, version: 1, kind: 'browser_failure' } });
     expect(localFailure.status()).toBe(400);
-    const invalid = await page.request.post(`${url}/commands/record_artifact_interaction`, { data: { commandId: newCommandId(), artifactId: artifact.artifactId, values: { constructor: true } } });
+    const unscoped = await page.request.post(`${url}/commands/record_artifact_interaction`, { data: { commandId: newCommandId(), artifactId: artifact.artifactId, values: { massa: 7 } } });
+    expect(unscoped.status()).toBe(400);
+    const stale = await page.request.post(`${url}/commands/record_artifact_interaction`, { data: { commandId: newCommandId(), artifactId: artifact.artifactId, sessionId: newCommandId(), values: { massa: 7 } } });
+    expect(stale.status()).toBe(404);
+    expect((await read())?.values).toEqual({ massa: 3 });
+    const sessionId = ((await (await page.request.get(url)).json()) as ProjectSnapshot).focus.activeSessionId;
+    const invalid = await page.request.post(`${url}/commands/record_artifact_interaction`, { data: { commandId: newCommandId(), artifactId: artifact.artifactId, sessionId, values: { constructor: true } } });
     expect(invalid.status()).toBe(400);
     await shot('simulazione');
     await page.reload();
