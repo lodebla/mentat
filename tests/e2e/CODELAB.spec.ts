@@ -31,10 +31,15 @@ test('la copia resta privata fino all’invio, esegue file e test isolati e si r
     await expect(get('test-Positivo')).toHaveAttribute('data-state', 'failed');
     await expect(get('test-Positivo')).toContainText('3 deve dare 6');
     await shot('prima-prova');
+    await get('run').click();
+    await expect(get('run')).toBeEnabled();
     await get('ask').click();
     await get('ask-question').fill('Qual è il file iniziale?');
     await get('ask-submit').click();
     await expect(modal.getByLabel('Bozza per il Tutor')).toHaveValue(/File iniziale non modificato/);
+    const preview = await modal.getByLabel('Bozza per il Tutor').inputValue();
+    expect(preview).toContain('Output:\n3');
+    expect(preview).not.toContain('Test superati:');
     await modal.getByRole('button', { name: 'Torna al codice' }).click();
     await source.fill(`console.log(typeof document, typeof fetch, typeof process, typeof localStorage); fetch('/private-data')`);
     await page.keyboard.press('Escape');
