@@ -212,4 +212,17 @@ describe('edizioni interne all’istanza', () => {
     expect((await other.getMarketplace()).copies.some(item => item.projectId === projectId)).toBe(false);
     await expect(other.getPathMaterials(projectId)).rejects.toMatchObject({ status: 404 });
   });
+
+  it('un comando di pubblicazione non può anche adottare un percorso e viceversa', async () => {
+    const { pick } = await example('Comandi distinti');
+    const { digest } = await admin.previewPath(pick);
+    const submission = { commandId: newCommandId(), selection: pick, digest, rightsConfirmed: true, allowPersonalCopies: true } as const;
+    const { releaseId } = await admin.publishPath(submission);
+    await admin.decidePath({ action: 'approve', releaseId });
+    const adoption = { commandId: newCommandId(), releaseId, follow: false, topic: 'Una copia' };
+    await expect(admin.adoptPath({ ...adoption, commandId: submission.commandId })).rejects.toMatchObject({ status: 409 });
+    const receipt = await admin.adoptPath(adoption);
+    await expect(admin.publishPath({ ...submission, commandId: adoption.commandId })).rejects.toMatchObject({ status: 409 });
+    expect(await admin.adoptPath(adoption)).toEqual(receipt);
+  });
 });
