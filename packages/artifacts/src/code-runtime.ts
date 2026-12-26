@@ -101,8 +101,10 @@ const PRELUDE = String.raw`(function (write, kind, resolve, compile, read, pass,
   if (tested) {
     fixed('require', requireFrom(''));
     function assert(condition, message) {
-      if (condition) { pass(); return; }
-      const text = message === undefined ? 'la condizione è falsa' : show(message, 0, []).slice(0, 300);
+      const promise = condition instanceof PromiseClass;
+      if (condition && !promise) { pass(); return; }
+      const text = promise ? 'Hai passato una Promise: verifica il valore risolto con .then().' :
+        message === undefined ? 'la condizione è falsa' : show(message, 0, []).slice(0, 300);
       fail(text);
       const error = new Error(text);
       error.name = 'AssertionError';
