@@ -753,6 +753,18 @@ const PreviousReviewerVerdictSchema = Type.Object({
   misconceptions: Type.Array(Type.Omit(ReviewerMisconceptionSchema, ['criterionId'])),
 }, { additionalProperties: false });
 
+export function hasVisibleExerciseText(text: string): boolean {
+  return /[^\s\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u.test(text);
+}
+
+/** Only the excerpt the learner can read next to this criterion. */
+export function criterionQuote(detail: unknown, criterionId: string): string | null {
+  if (!detail || typeof detail !== 'object' || !('criterionVerdicts' in detail) || !Array.isArray(detail.criterionVerdicts)) return null;
+  const verdicts: { id?: unknown; quote?: unknown }[] = detail.criterionVerdicts;
+  const quote = verdicts.find((verdict) => verdict.id === criterionId)?.quote;
+  return typeof quote === 'string' && hasVisibleExerciseText(quote) ? quote : null;
+}
+
 export type ReviewerVerdict = Static<typeof ReviewerVerdictSchema>;
 export type ReviewerFlag = Static<typeof ReviewerFlagSchema>;
 export interface ReviewerCorrectionDetail {

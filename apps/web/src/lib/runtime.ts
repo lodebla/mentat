@@ -31,6 +31,7 @@ import { CredentialVault } from '@mentat/secrets/vault';
 import { authConfiguration, type AuthConfiguration } from './config';
 import { processTutorTurn, releaseHeldTutorTurns } from './tutor-conversation';
 import { processExerciseClarification } from './exercise-clarification';
+import { resumeContestationReplies, scheduleContestationReplies } from './contestation-reply';
 import { DiagnosticsExporter } from '../../../../packages/instance/src/diagnostics';
 import { readBuildInfo, type BuildInfo } from '../../../../packages/instance/src/build-info';
 import { probeInstanceCapabilities, type Capability } from '../../../../packages/instance/src/capabilities';
@@ -115,6 +116,7 @@ async function recoverClarifications(runtime: WebRuntime, reactivatedAccountId?:
 export function resumeAccountWork(runtime: WebRuntime, accountId: string): void {
   void releaseHeldTutorTurns(runtime, accountId).catch((error: unknown) => console.error('Tutor recovery failed:', error));
   void recoverClarifications(runtime, accountId).catch((error: unknown) => console.error('Clarification recovery failed:', error));
+  scheduleContestationReplies(runtime, accountId);
 }
 
 async function startRuntime(): Promise<WebRuntime> {
@@ -225,6 +227,7 @@ async function startRuntime(): Promise<WebRuntime> {
       else void processTutorTurn(runtime, turn.id).catch((error: unknown) => console.error('Tutor recovery failed:', error));
     }
     await recoverClarifications(runtime);
+    await resumeContestationReplies(runtime);
     if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(runtime);
     return runtime;
   } catch (error) {

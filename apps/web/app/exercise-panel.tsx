@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { ContestEvaluationRequest, ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
-import type { ExerciseItem } from '@mentat/engine';
+import { criterionQuote, type ExerciseItem } from '@mentat/engine';
 import { exerciseFocus, offCriterionQuotes } from '../src/lib/exercise-focus';
 import { NumberedCode } from './code-citations';
 import { Disclosure, Spinner } from './ui';
@@ -53,12 +53,9 @@ function elementResults(item: ExerciseItem, answer: ExerciseAnswer) {
 /** An open answer's criteria with the reviewer's verdict: met or not, and the words of the answer that meet it. */
 function openCriteria(item: ExerciseItem, evidence: { criteria: readonly { id: string; met: boolean }[]; detail?: Record<string, unknown> | undefined }) {
   if (item.type !== 'open_short') return [];
-  const verdicts = Array.isArray(evidence.detail?.criterionVerdicts) ? evidence.detail.criterionVerdicts as { id?: unknown; quote?: unknown }[] : [];
-  return item.evaluation.criteria.map((criterion) => {
-    const quote = verdicts.find((verdict) => verdict.id === criterion.id)?.quote;
-    return { id: criterion.id, text: criterion.text, met: evidence.criteria.find((entry) => entry.id === criterion.id)?.met === true,
-      quote: typeof quote === 'string' && quote.trim() ? quote : null };
-  });
+  return item.evaluation.criteria.map(({ id, text }) => ({
+    id, text, met: evidence.criteria.find((entry) => entry.id === id)?.met === true, quote: criterionQuote(evidence.detail, id),
+  }));
 }
 
 /** The draft kept by «La domanda non è chiara»: open text as is, closed selections as JSON. */
@@ -158,6 +155,15 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
       setMessage('Contestazione non inviata. Riprova.');
     } finally { setBusy(false); }
   }
+  async function retryReply(replyId: string) {
+    if (busy) return;
+    setBusy(true); setWorking('reply'); setMessage('');
+    try { await client.retryContestationReply(exercise.projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, replyId }); }
+    catch (error) {
+      setMessage(error instanceof MentatApiError && error.status === 409
+        ? 'Questa richiesta non è più disponibile. Riapri la prova per vedere lo stato attuale.' : 'Richiesta non inviata. La contestazione resta valida.');
+    } finally { setBusy(false); }
+  }
   async function difficulty(choice: PerceivedDifficultyChoice) {
     if (busy) return;
     setBusy(true); setWorking(choice); setMessage('');
@@ -203,6 +209,7 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const discarded = exercise.phase !== 'awaiting_answer' && !submittedHere.current && hasAnswer
     && stable(exercise.answer) !== stable({ kind: 'answer', response });
   const resultTitle = exercise.phase === 'evaluated' ? exercise.evidence.label ?? (exercise.answer.kind === 'dont_know' ? 'Non risposta: hai scelto «Non lo so»' : { pass: 'Corretta', partial: 'In parte', fail: 'Errata' }[exercise.evidence.outcome]) : '';
+  const reply = exercise.phase === 'evaluated' ? exercise.contestation?.reply : undefined;
   const solution = exercise.phase === 'evaluated' && exercise.solution ? exercise.solution as unknown as ExerciseItem : null;
   const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
   // «Non lo so» was never sent to the reviewer: no verdicts to show, only the reference answer.
@@ -308,11 +315,26 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
           {solution?.type === 'open_short' && <Disclosure summary="Risposta di riferimento" testId="exercise-reference-answer"><TutorMarkdown text={solution.referenceAnswer} /></Disclosure>}
         </div>}
         {exercise.contestation
-          ? <p className="exercise-contested" data-testid="exercise-contested">{exercise.contestation.message}{exercise.contestation.referenceStatusReason === 'copy_expired'
-            ? ' La revisione umana non è più possibile: la copia inviata per la revisione è scaduta dopo 90 giorni.' : ''}</p>
+          ? <>
+            <p className="exercise-contested" data-testid="exercise-contested">{exercise.contestation.message}{exercise.contestation.referenceStatusReason === 'copy_expired'
+              ? ' La revisione umana non è più possibile: la copia inviata per la revisione è scaduta dopo 90 giorni.' : ''}</p>
+            {reply && <div className="exercise-contest-reply" data-testid="exercise-contest-reply">
+              <div><strong>Il tuo dubbio</strong><p><bdi>{exercise.contestation.reason}</bdi></p></div>
+              <div role="status" aria-atomic="true">
+                {reply.status === 'pending' && <p>Il Tutor sta preparando la spiegazione. Puoi proseguire.</p>}
+                {reply.status === 'answered' && <><strong>Risposta del Tutor</strong><p><bdi>{reply.message}</bdi></p></>}
+                {reply.status === 'failed' && <p>Il Tutor non ha risposto. La contestazione resta valida.</p>}
+                {reply.status === 'unavailable' && <p>Il Tutor non è disponibile. La contestazione resta valida. Puoi riprovare quando il servizio torna attivo.</p>}
+              </div>
+              {'replyId' in reply && <button className="ghost small" type="button" disabled={busy} aria-busy={busy && working === 'reply'}
+                onClick={() => void retryReply(reply.replyId)}>Richiedi di nuovo la spiegazione</button>}
+            </div>}
+          </>
           : contesting
             ? <form className="exercise-contest-form" data-testid="exercise-contest-form" onSubmit={(event) => { event.preventDefault(); void contest(); }}>
-              <label>Perché? (facoltativo)<textarea data-testid="exercise-contest-reason" value={reason} maxLength={2000} onChange={(event) => setReason(event.target.value)} /></label>
+              <label>Perché? (facoltativo)<textarea data-testid="exercise-contest-reason" value={reason} maxLength={2000} disabled={busy}
+                aria-describedby={`${headingId}-reason`} onChange={(event) => { contestCommand.current = null; setReason(event.target.value); }} /></label>
+              <p id={`${headingId}-reason`} className="muted">Se scrivi un motivo, lo inviamo al servizio del Tutor con la domanda, la tua risposta, la valutazione e la soluzione. Se il Tutor risponde, leggi qui la spiegazione. Il voto non cambia.</p>
               <div className="actions">
                 <button data-testid="exercise-contest-submit" type="submit" disabled={busy} aria-busy={busy && working === 'contest'}>Invia contestazione</button>
                 <button className="ghost" data-testid="exercise-contest-cancel" type="button" disabled={busy} onClick={() => setContesting(false)}>Annulla</button>

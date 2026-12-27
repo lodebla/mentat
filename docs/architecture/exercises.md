@@ -1,6 +1,6 @@
 ---
 title: Selezione degli esercizi
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-27
 knowledge:
   - intent
   - observed
@@ -333,6 +333,12 @@ L'item è ritirato con motivo `contested` (E14) e ne è accodata una sostituzion
 La scheda mostra «Contestato: non conta nelle stime; riceverai un altro esercizio su questo punto».
 
 Limite: la cancellazione mirata (`targeted-erasure`) non ricostruisce l'Elo, né quello originale né i ricalcoli: i ricalcoli di un'evidenza cancellata spariscono con essa (cascade), ma quelli causati da un'altra evidenza restano com'erano.
+
+### Il dubbio di chi contesta (D06)
+
+Se scrivi un motivo, il Tutor risponde sulla scheda della prova, anche nel pretest. Il servizio configurato per il Tutor riceve il motivo, la consegna, la tua risposta, la soluzione e il giudizio originale con le citazioni visibili sulla scheda. Non riceve la conversazione, i suggerimenti, i commenti del valutatore, le figure o gli estratti di codice. Può segnalare un problema nella soluzione, ma non cambia il voto, non concede un superamento e non prende il posto della revisione umana. Lascia il motivo vuoto per contestare senza chiedere una spiegazione. I motivi già registrati prima di questa funzione non vengono inviati.
+
+Puoi continuare senza aspettare. Ritrovi la risposta in «Dubbi sulle prove» sulla mappa anche dopo il pretest o il ripasso. Nello studio puoi anche aprire «Esiti precedenti». Se il tuo account viene sospeso mentre aspetti, puoi leggere la risposta alla riattivazione, senza un nuovo invio. Se il Tutor non risponde, «Richiedi di nuovo la spiegazione» ripete solo la richiesta al Tutor e può comportare una nuova chiamata a pagamento. Anche dopo un’interruzione la contestazione resta valida.
 
 ### Casi di riferimento del Reviewer (I15)
 

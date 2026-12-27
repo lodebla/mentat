@@ -17,6 +17,9 @@ test('a pass contested after a later review stays visible, is excluded from the 
   // writing a contestation.
   const returnGate = Promise.withResolvers<void>();
   let tutorTurns = 0;
+  const hold = Promise.withResolvers<void>();
+  let explanations = 0;
+  const explanation = 'La parola «tutte» include anche le righe senza corrispondenza. Una INNER JOIN le scarta.';
   const provider = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
@@ -30,6 +33,7 @@ test('a pass contested after a later review stays visible, is excluded from the 
         ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; level?: number; draft?: object } : {} as { itemId?: string; level?: number; draft?: object };
       const args = name === 'propose_roadmap' ? { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] }
         : name === 'ask' ? { conceptId: 'joins', intent: 'Ragionare', presentation: { message: 'Parliamo delle join.' }, response: { kind: 'free_text' } }
+        : name === 'explain_contestation' ? { message: ++explanations === 1 ? '\u200b' : explanation }
         : name === 'submit_exercise_draft' ? { item: itemFor(preparation.itemId!, preparation.level ?? 1) }
         : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
         : { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item: preparation.draft };
@@ -40,6 +44,7 @@ test('a pass contested after a later review stays visible, is excluded from the 
         response.end('data: [DONE]\n\n');
       };
       if (name === 'ask' && tutorTurns === 2) void returnGate.promise.then(reply);
+      else if (name === 'explain_contestation' && explanations === 1) void hold.promise.then(reply);
       else reply();
     });
   });
@@ -131,6 +136,15 @@ test('a pass contested after a later review stays visible, is excluded from the 
     await expect(firstPanel.getByLabel('Perché? (facoltativo)')).toHaveValue('La domanda era ambigua');
     await firstPanel.getByRole('button', { name: 'Invia contestazione' }).click();
     await expect(firstPanel.getByText('Contestato: non conta nelle stime; riceverai un altro esercizio su questo punto')).toBeVisible();
+    const explanationPanel = firstPanel.getByTestId('exercise-contest-reply');
+    await expect(explanationPanel).toContainText('Il Tutor sta preparando la spiegazione');
+    await expect(explanationPanel).toContainText('La domanda era ambigua');
+    await expect(secondPanel.getByTestId('exercise-contest-reply')).toHaveCount(0);
+    hold.resolve();
+    await expect(explanationPanel).toContainText('La contestazione resta valida');
+    await explanationPanel.getByRole('button', { name: 'Richiedi di nuovo la spiegazione' }).press('Enter');
+    await expect(explanationPanel.getByText(explanation)).toBeVisible();
+    await expect(tutorMessages).toHaveCount(2);
     // The original answer and verdict stay on the card; the other card is untouched and can still be contested on its own.
     await expect(firstPanel.getByText('Corretta', { exact: true })).toBeVisible();
     await expect(firstPanel.getByRole('button', { name: 'Contesta il voto' })).toHaveCount(0);
@@ -147,7 +161,10 @@ test('a pass contested after a later review stays visible, is excluded from the 
     await reloadConversation(page);
     await page.getByTestId('exercise-history').getByRole('button', { name: /Esiti precedenti/ }).click();
     await expect(page.getByTestId('exercise-history').getByText('Contestato: non conta nelle stime')).toBeVisible();
+    await expect(explanationPanel.getByText(explanation)).toBeVisible();
+    expect(explanations).toBe(2);
   } finally {
+    hold.resolve();
     const closed = once(provider, 'close'); provider.close(); await closed;
   }
 });

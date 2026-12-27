@@ -58,6 +58,7 @@ const MESSAGE_A = 'Messaggio di Ada f22: uso le repliche asincrone';
 const NOTE_TEXT = '# Appunti di Ada f22\nIl ritardo di replica cresce col carico.\n';
 const ANSWER_A = 'Risposta di Ada f22: la chiave del cliente è una sola';
 const CONTEST_A = 'Contestazione di Ada f22: ho citato la chiave';
+const REPLY_A = 'Hai citato la chiave. Controlla se hai anche spiegato quale riga identifica.';
 const ANNOTATION_A = 'Annotazione di Ada f22: item ambiguo sul cliente';
 const RETURN_PLAN_A = 'finisco il caffè f22';
 const ARCHIVED_MESSAGE_A = 'Messaggio di Ada f22 nel progetto archiviato';
@@ -156,6 +157,8 @@ const providerServer = createServer((request, response) => {
       const answer = (JSON.parse(userText(input)) as { learnerAnswer: string }).learnerAnswer;
       const verdict = (id: string, quote: string) => (answer.includes(quote) ? { id, met: true, quote } : { id, met: false, quote: null });
       stream(response, input.model, name, { criteria: [verdict('c1', 'chiave del cliente'), verdict('c2', 'una sola')], misconceptions: [], flags: [] });
+    } else if (name === 'explain_contestation') {
+      stream(response, input.model, name, { message: REPLY_A });
     } else if (input.model === 'tutor') {
       stream(response, input.model, 'explain', { conceptId: 'joins', intent: 'Rispondere', presentation: { message: 'Va bene, ripassiamo le join.' } });
     } else {
@@ -463,6 +466,8 @@ describe('F22 acceptance: esportazione personale completa, solo del proprietario
     await ada.client.setTesterView({ active: true });
     await ada.client.retireExerciseItem(projectId, { commandId: newCommandId(), itemId: answered.itemId, note: ANNOTATION_A });
     expect((await ada.client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: answered.exerciseId, reason: CONTEST_A })).status).toBeDefined();
+    await expect.poll(() => ada.client.getExercise(projectId, answered.exerciseId), { timeout: 60_000 })
+      .toMatchObject({ contestation: { reply: { status: 'answered', message: REPLY_A } } });
     // A second answer on t1, not contested: the contested evidence no longer counts for memory (E16), this one keeps a review due on
     // her return, ten days later, and is her last study, in a project still active.
     await answerOpen(ada, projectId, ANSWER_A);
@@ -562,6 +567,7 @@ describe('F22 acceptance: esportazione personale completa, solo del proprietario
     expect(fileOf('roadmap_revisions')).toContain(REVISED_STATEMENT);
     expect(fileOf('evidences')).toContain(ANSWER_A);
     expect(fileOf('evidences')).toContain(answered.prompt);
+    expect(fileOf('evidences')).toContain(REPLY_A);
     expect(fileOf('contestations')).toContain(CONTEST_A);
     expect(fileOf('concessions')).toContain('t1');
     expect(fileOf('annotations')).toContain(ANNOTATION_A);

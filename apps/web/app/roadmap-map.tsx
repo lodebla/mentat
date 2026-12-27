@@ -262,12 +262,21 @@ export function Graph({ proposal, selected, onSelect, highlight, onHighlight, ce
   </section>;
 }
 
-/** Every administration whose evaluation failed and was never resumed. */
-export function resumableEvaluations(snapshot: ProjectSnapshot): readonly ExerciseView[] {
+/** A review leaves the current panel when it advances. Keep the outcome reachable from the project. */
+function exerciseHistory(snapshot: ProjectSnapshot) {
   const views = new Map<string, ExerciseView>();
   for (const session of snapshot.focus.sessions) for (const activity of session.activities) views.set(activity.exerciseId, activity);
   for (const exercise of snapshot.exercises ?? []) views.set(exercise.exerciseId, exercise);
-  return [...views.values()].filter((view) => view.phase === 'error');
+  const resumable: ExerciseView[] = [];
+  const doubts: { id: string; prompt: string; status: string }[] = [];
+  for (const view of views.values()) {
+    if (view.phase === 'error') resumable.push(view);
+    if (view.phase !== 'evaluated' || !view.contestation?.reply) continue;
+    const reply = view.contestation.reply;
+    const status = reply.status === 'pending' ? 'In attesa' : reply.status === 'answered' ? 'Risposta del Tutor' : 'Da riprovare';
+    doubts.push({ id: view.exerciseId, prompt: view.item?.prompt ?? 'Prova precedente', status });
+  }
+  return { resumable, doubts };
 }
 
 type NextChoice = Omit<NextNodeRequest, 'commandId'>;
@@ -282,7 +291,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   const chatActive = snapshot.focus.sessions.some((session) => session.sessionId === snapshot.focus.activeSessionId && session.kind === 'study');
   const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
   const [view, setView] = useState<'project' | 'study' | 'resume' | 'next' | 'closed'>('project');
-  const [resuming, setResuming] = useState<{ exerciseId: string; archived?: boolean } | null>(null);
+  const [resuming, setResuming] = useState<{ exerciseId: string; origin?: 'archive' | 'contestation' } | null>(null);
   const [expandedId, setExpandedId] = useState<string>();
   const expanded = expandedId !== undefined;
   const selected = view === 'study' ? initial : expandedId ?? initial;
@@ -640,9 +649,9 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
       if (!confirmed) showOutcome(message);
     });
   }
-  const resumable = resumableEvaluations(snapshot);
+  const { resumable, doubts } = exerciseHistory(snapshot);
   const nodeResumable = expanded && node ? resumable.filter((exercise) => displayed.targets.some((target) => target.conceptId === node.id && target.id === exercise.targetId)) : [];
-  const openResume = (exerciseId: string) => { setResuming({ exerciseId }); setView('resume'); };
+  const openResume = (exerciseId: string, origin?: 'contestation') => { setResuming(origin ? { exerciseId, origin } : { exerciseId }); setView('resume'); };
   const resumed = resuming ? (snapshot.exercises ?? []).find((exercise) => exercise.exerciseId === resuming.exerciseId)
     ?? snapshot.focus.sessions.flatMap((session) => session.activities).find((activity) => activity.exerciseId === resuming.exerciseId) : undefined;
   const resumeList = (exercises: readonly ExerciseView[]) => <ul className="list-rows roadmap-resume-list">{exercises.map((exercise) => <li key={exercise.exerciseId}>
@@ -770,11 +779,17 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         <Disclosure summary="Come leggere la mappa"><p>Il pallino colorato e il bordo indicano la disponibilità; il testo distingue progresso storico e stato attuale. L’etichetta «Consigliato» segnala il nodo consigliato. Le linee tratteggiate sono archi nascosti. L’etichetta «esiti da vedere» segnala valutazioni concluse su una sessione in pausa: le trovi riprendendo il nodo.</p></Disclosure>
       </section>
       {resumable.length > 0 && <section className="roadmap-entry-section" aria-label="Valutazioni da riprendere" data-testid="evaluations-to-resume"><h3>{resumable.length} {resumable.length === 1 ? 'valutazione' : 'valutazioni'} da riprendere</h3>{resumeList(resumable)}</section>}
+      {doubts.length > 0 && <section className="roadmap-entry-section" aria-label="Dubbi sulle prove" data-testid="contestation-history">
+        <h3>Dubbi sulle prove</h3>
+        <ul className="list-rows roadmap-resume-list">{doubts.map((entry, index) => <li key={entry.id}>
+          <button type="button" className="ghost" onClick={() => openResume(entry.id, 'contestation')}>{index + 1}. {entry.prompt} · {entry.status}</button>
+        </li>)}</ul>
+      </section>}
       {(snapshot.roadmap?.proposal?.archivedConcepts?.length ?? 0) > 0 && <section className="roadmap-entry-section roadmap-archived" aria-label="Archiviati"><h3>Archiviati</h3><p className="muted">Nodi tolti dalla roadmap attiva: restano consultabili con i loro obiettivi e le prove già fatte, ma non entrano nelle nuove attività.</p><ul className="list-rows">{snapshot.roadmap!.proposal!.archivedConcepts!.map((entry) => <li key={entry.concept.id}><div className="row-main"><span className="row-title"><strong>{entry.concept.title}</strong> <span className="row-meta">(archiviato il {new Date(entry.archivedAt).toLocaleDateString('it-IT')})</span></span><ul className="roadmap-archived-targets">{entry.targetIds.map((targetId) => {
         // Outcomes of archived nodes stay consultable and contestable through the same panel; no new activity starts here.
         const trials = (snapshot.exercises ?? []).filter((exercise) => exercise.targetId === targetId && exercise.phase === 'evaluated');
         return <li key={targetId}>{archivedTargetStatement(snapshot.roadmap!.proposal!, targetId)}: {trials.length === 1 ? '1 prova valutata' : `${trials.length} prove valutate`}{trials.length > 0 && <ul>{trials.map((exercise) => <li key={exercise.exerciseId}>
-          <button type="button" className="small" data-testid={`archived-outcome-${exercise.exerciseId}`} onClick={() => { setResuming({ exerciseId: exercise.exerciseId, archived: true }); setView('resume'); }}>Apri l’esito: {exercise.item?.prompt ?? exercise.exerciseId}</button>
+          <button type="button" className="small" data-testid={`archived-outcome-${exercise.exerciseId}`} onClick={() => { setResuming({ exerciseId: exercise.exerciseId, origin: 'archive' }); setView('resume'); }}>Apri l’esito: {exercise.item?.prompt ?? exercise.exerciseId}</button>
         </li>)}</ul>}</li>;
       })}</ul></div></li>)}</ul></section>}
     </div>
@@ -792,10 +807,10 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
       {view === 'resume' && (() => {
         const graded = resumed?.phase === 'evaluated';
         // A graded outcome leads back to studying its node: the same path as «Studia questo nodo».
-        const resumedNode = resumed && !resuming?.archived ? displayed.targets.find((target) => target.id === resumed.targetId)?.conceptId : undefined;
+        const resumedNode = resumed && !resuming?.origin ? displayed.targets.find((target) => target.id === resumed.targetId)?.conceptId : undefined;
         const toStudy = graded && resumedNode && states[resumedNode] ? resumedNode : undefined;
         return <div className="roadmap-screen-page">
-          <div className="roadmap-screen-bar">{backButton(`roadmap-resume-back-${snapshot.projectId}`, () => setView('project'))}<h2>{resuming?.archived ? 'Esito di un nodo archiviato' : graded ? 'Esito della prova' : 'Valutazione da riprendere'}</h2>
+          <div className="roadmap-screen-bar">{backButton(`roadmap-resume-back-${snapshot.projectId}`, () => setView('project'))}<h2>{resuming?.origin === 'archive' ? 'Esito di un nodo archiviato' : graded ? 'Esito della prova' : 'Valutazione da riprendere'}</h2>
             {toStudy && <button type="button" className="primary roadmap-screen-bar-action" data-testid={`roadmap-resume-study-${snapshot.projectId}`} disabled={choice.busy} aria-busy={choice.busy} onClick={() => {
               if (toStudy === active) { setView('study'); return; }
               pickNode(toStudy, states[toStudy]!.availability === 'più avanti' ? 'learner_request' : 'recommendation');

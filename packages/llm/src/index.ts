@@ -9,6 +9,7 @@ export * from './provider-snapshot';
 export * from './reviewer-tool';
 export * from './tutor-agent';
 export * from './clarification-agent';
+export * from './contestation-reply';
 export * from './solver-tool';
 export * from './role-verification';
 export * from './provider-simulation';

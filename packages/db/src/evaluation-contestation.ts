@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { feedsLearning, reconstructMemory, recalculateElo, type EloPrediction, type EloLevel, type ExerciseItem } from '@mentat/engine';
+import { feedsLearning, hasVisibleExerciseText, reconstructMemory, recalculateElo, type EloPrediction, type EloLevel, type ExerciseItem } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, lockAdministration, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { retireContestedItem } from './exercise-retirement';
+import { queueContestationReply } from './contestation-replies';
 import { calculateProjectLearning, persistProjectLearning, readEvidenceValidity, readMemoryObservations, readProjectEvidence } from './learning-progress';
 import { readProjectMemoryPolicy } from './memory-policies';
 
@@ -46,7 +47,7 @@ export async function contestEvaluation(
   pool: Pool,
   input: { accountId: string; projectId: string; commandId: string; exerciseId: string; reason?: string | undefined; now: Date },
 ): Promise<CommandOutcome> {
-  const reason = input.reason?.trim() ? input.reason.trim() : null;
+  const reason = input.reason && hasVisibleExerciseText(input.reason) ? input.reason.trim() : null;
   return runCommand(pool, { accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, commandType: 'contest_evaluation', payload: { exerciseId: input.exerciseId, reason }, now: input.now }, async (scope) => {
     const { client } = scope;
     const exercise = await lockAdministration(client, input.exerciseId, input.projectId, input.accountId);
@@ -74,6 +75,8 @@ export async function contestEvaluation(
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)`,
       [eventId, input.projectId, evidence.id, exercise.id, seq, reason, item.type === 'open_short' ? causeNotDistinguished : null, JSON.stringify(caseRecord), input.now],
     );
+
+    if (reason) await queueContestationReply(client, eventId, 1);
 
     // Only an answer that fed the rating recalculates it: a pretest answer fed none (`feedsLearning`), unless a legacy one already did.
     if ((await client.query(`SELECT 1 FROM exercise_administrations a WHERE a.id = $1 AND a.elo_prediction IS NOT NULL

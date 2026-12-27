@@ -52,6 +52,17 @@ export const ContestEvaluationRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const RetryContestationReplyRequestSchema = Type.Object(
+  { commandId: UuidV7, exerciseId: Uuid, replyId: Uuid },
+  { additionalProperties: false },
+);
+
+const ContestationReplySchema = Type.Union([
+  Type.Object({ status: Type.Literal('pending') }, { additionalProperties: false }),
+  Type.Object({ status: Type.Literal('answered'), message: Type.String({ minLength: 1, maxLength: 1_200 }) }, { additionalProperties: false }),
+  Type.Object({ status: Type.Union([Type.Literal('failed'), Type.Literal('unavailable')]), replyId: Uuid }, { additionalProperties: false }),
+]);
+
 /** «La domanda non è chiara»: the learner's question is required; the draft is kept as it is. */
 export const AskExerciseClarificationRequestSchema = Type.Object(
   {
@@ -237,6 +248,7 @@ export const ExerciseViewSchema = Type.Union([
         contestedAt: IsoDateTime,
         reason: Type.Union([Type.String(), Type.Null()]),
         message: Type.Literal(EXERCISE_CONTESTED_MESSAGE),
+        reply: Type.Optional(ContestationReplySchema),
         /**
          * Where the case stands in the Reviewer's reference queue (I15): it waits for an independent human evaluation and is never an
          * expected verdict by itself. Absent from facts saved before I15.
@@ -318,6 +330,7 @@ export type SubmitExerciseAnswerRequest = Static<typeof SubmitExerciseAnswerRequ
 export type CloseExerciseDifficultyRequest = Static<typeof CloseExerciseDifficultyRequestSchema>;
 export type RetryExerciseEvaluationRequest = Static<typeof RetryExerciseEvaluationRequestSchema>;
 export type ContestEvaluationRequest = Static<typeof ContestEvaluationRequestSchema>;
+export type RetryContestationReplyRequest = Static<typeof RetryContestationReplyRequestSchema>;
 export type ReserveReviewBudgetRequest = Static<typeof ReserveReviewBudgetRequestSchema>;
 export type ExerciseView = Static<typeof ExerciseViewSchema>;
 export type AskExerciseClarificationRequest = Static<typeof AskExerciseClarificationRequestSchema>;

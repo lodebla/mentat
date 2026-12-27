@@ -13,6 +13,7 @@ let projectId = '';
 let cookie = '';
 let generated = 0;
 let performanceId = '';
+let contestationCalls = 0;
 
 let mixedLevels = false;
 
@@ -45,6 +46,10 @@ test.beforeAll(async ({ baseURL }) => {
       } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
       // An open answer passes only when it holds PROBE_RIGHT_ANSWER; the other answers of this file are wrong.
       else if (name === 'submit_verdict') output = probeVerdict(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join(''));
+      else if (name === 'explain_contestation') {
+        contestationCalls += 1;
+        output = { message: 'Una LEFT JOIN mantiene anche le righe di sinistra senza corrispondenza.' };
+      }
       else output = { decision: 'keep', rationale: 'Esercizio determinabile.', unresolvedSubstantialIssue: false, item: preparation.draft };
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.write(`data: ${JSON.stringify({ id: 'r09', object: 'chat.completion.chunk', created: 1, model: 'r09', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
@@ -67,7 +72,7 @@ test.beforeAll(async ({ baseURL }) => {
   await client.bootstrap({ code: process.env.MENTAT_E2E_BOOTSTRAP_TOKEN!, email: 'r09-browser@example.test', password: 'an-r09-browser-password', birthYear: 1990 });
   await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: true, quality: false, content: false } });
   const credential = await client.saveInstanceCredential({ kind: 'provider_endpoint', provider: 'openai-compatible', value: `http://127.0.0.1:${address.port}/v1` });
-  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer']] as const) {
+  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer'], ['tutor', 'tutor']] as const) {
     await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId: credential.credentialId, apiKeyCredentialId: null, parameters: {} });
   }
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
@@ -93,7 +98,6 @@ test.afterAll(async () => {
 test.beforeEach(async ({ page, baseURL }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
-  if (!mixedLevels) await openOnlyProject(page);
 });
 
 /** A wrong answer: an open one to a pretest probe, a completion to a test-out trial. */
@@ -109,6 +113,7 @@ async function answerWrong(scope: Locator) {
 }
 
 test('the single initial offer can be skipped: the available nodes are listed without a recommendation, and the choice persists', async ({ page }) => {
+  await openOnlyProject(page);
   const pretest = page.getByRole('region', { name: 'Pretest' });
   // One short question per node with targets: two nodes, two questions at most.
   await expect(pretest.getByText(/Sono al massimo 2 domande brevi/)).toBeVisible();
@@ -122,6 +127,7 @@ test('the single initial offer can be skipped: the available nodes are listed wi
 });
 
 test('a pretest from the menu shows its counter, ends by itself past a missed foundation, can be stopped mid-way, and another node can be chosen without blame', async ({ page }) => {
+  await openOnlyProject(page);
   const pretest = page.getByRole('region', { name: 'Pretest' });
   const outcomes = pretest.getByRole('list', { name: 'Esito del pretest' });
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
@@ -145,6 +151,7 @@ test('a pretest from the menu shows its counter, ends by itself past a missed fo
 });
 
 test('in the pretest «Spiegami di nuovo questo» appears before a third trial, never with a question open, and can be ignored', async ({ page }) => {
+  await openOnlyProject(page);
   const pretest = page.getByRole('region', { name: 'Pretest' });
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
   await expect(pretest.getByTestId('exercise-panel')).toBeVisible();
@@ -164,6 +171,7 @@ test('in the pretest «Spiegami di nuovo questo» appears before a third trial, 
 });
 
 test('a node test-out gives real trials without a learning session, and offers «Spiegami di nuovo questo» before the third', async ({ page }) => {
+  await openOnlyProject(page);
   const sessionsBefore = (await client.getProject(projectId)).focus.sessions.length;
   await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: /^Sottoquery:/ }).click();
   const testOut = page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('region', { name: 'Test-out del nodo' });
@@ -189,6 +197,7 @@ test('a node test-out gives real trials without a learning session, and offers �
 });
 
 test('after «Non lo so» the pretest goes on by itself, without «Prossima domanda»: on the only foundation it ends', async ({ page }) => {
+  await openOnlyProject(page);
   const pretest = page.getByRole('region', { name: 'Pretest' });
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
   const next = pretest.getByRole('button', { name: 'Prossima domanda' });
@@ -208,6 +217,52 @@ test('after «Non lo so» the pretest goes on by itself, without «Prossima doma
   await expect(pretest.getByRole('button', { name: 'Interrompi' })).toHaveCount(0);
   expect(conflicts).toEqual([]);
   await expect(pretest).not.toContainText('Il pretest non è disponibile');
+});
+
+test('a disputed pretest answer gets a reply without opening study or counting as a second miss', async ({ page }) => {
+  const id = await approvedProject('SQL R09 dubbio');
+  await page.goto(`/#project-${id}`);
+  const pretest = page.getByRole('region', { name: 'Pretest' });
+  await pretest.getByRole('button', { name: 'Inizia' }).click();
+  await answerWrong(pretest);
+  await expect(pretest.getByText(/^Pretest concluso/)).toBeVisible();
+  const panel = pretest.getByTestId('exercise-panel');
+  await panel.getByTestId('exercise-contest').click();
+  const reason = panel.getByTestId('exercise-contest-reason');
+  await expect(reason).toHaveAccessibleDescription(/servizio del Tutor.*domanda.*risposta.*valutazione.*soluzione/);
+  await reason.fill('Le righe non spariscono?');
+  await reason.press('Tab');
+  await expect(panel.getByTestId('exercise-contest-submit')).toBeFocused();
+  await page.keyboard.press('Enter');
+  const reply = panel.getByTestId('exercise-contest-reply');
+  await expect(reply).toContainText('Una LEFT JOIN mantiene anche le righe di sinistra senza corrispondenza.');
+  await page.reload();
+  await expect(reply).toContainText('Le righe non spariscono?');
+  await expect(reply).toContainText('Una LEFT JOIN mantiene anche le righe di sinistra senza corrispondenza.');
+  await expect(panel.getByTestId('exercise-contested')).toContainText('non conta nelle stime');
+  expect((await client.getProject(id)).focus.activeSessionId).toBeFalsy();
+  expect(contestationCalls).toBe(1);
+
+  // Only one miss is active after a second wrong answer, so the third trial opens directly.
+  await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
+  await answerWrong(pretest);
+  await expect(pretest.getByText(/^Pretest concluso/)).toBeVisible();
+  await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
+  await expect(panel.getByTestId('exercise-open-answer')).toBeVisible();
+  await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toHaveCount(0);
+  await pretest.getByRole('button', { name: 'Interrompi' }).click();
+  await pretest.getByRole('list', { name: 'Altri nodi' }).getByRole('button', { name: 'Sottoquery' }).click();
+  await expect.poll(async () => (await client.getProject(id)).pretest?.selectedConceptId).toBe('subqueries');
+  const selected = await client.getProject(id);
+  expect(selected.focus.activeSessionId).toBeTruthy();
+  await page.getByTestId('contestation-history').getByRole('button').press('Enter');
+  const past = page.getByRole('dialog', { name: 'Vista della roadmap' });
+  await expect(past.getByTestId('exercise-contest-reply')).toContainText('Le righe non spariscono?');
+  await expect(past.getByRole('button', { name: 'Torna alla conversazione' })).toHaveCount(0);
+  const after = await client.getProject(id);
+  expect(after.focus.activeSessionId).toBe(selected.focus.activeSessionId);
+  expect(after.focus.activationVersion).toBe(selected.focus.activationVersion);
+  expect(contestationCalls).toBe(1);
 });
 
 // A fresh project: in the shared one earlier tests left failed answers on t1, and a direct failure keeps «Join» to check.

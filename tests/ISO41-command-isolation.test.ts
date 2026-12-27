@@ -15,7 +15,7 @@ import { administeredExerciseId, createBootstrapCode, createTestEnvironment, typ
 const COMMANDS_DIRECTORY = 'apps/web/app/api/projects/[projectId]/commands';
 const TITLE = 'ogni comando di progetto risponde 404 alla sessione di un altro account con un corpo valido, come per un progetto inesistente, e non cambia nulla del progetto';
 /** Commands whose body names an object that this setup does not build (an artifact, an attachment, a review, a Tutor turn): random IDs, so the owner's own call answers 404 too. */
-const OBJECT_NOT_BUILT = ['archive_attachment', 'continue_review', 'next_review', 'record_artifact_interaction', 'refresh_artifact_data', 'restore_attachment', 'stop_turn'];
+const OBJECT_NOT_BUILT = ['archive_attachment', 'continue_review', 'next_review', 'record_artifact_interaction', 'refresh_artifact_data', 'restore_attachment', 'retry_contestation_reply', 'stop_turn'];
 /** Commands the owner sends last in the owner's pass, because they close the session or the whole project. */
 const OWNER_LAST = ['end_session', 'archive'];
 
@@ -204,6 +204,7 @@ describe('ISO41: isolamento dei comandi di progetto', () => {
       confirm_performances: { expectedVersion: 1, performances: [{ id: performanceId, statement: 'Scrivere query' }] },
       confirm_roadmap_patch: { workId: absent(), expectedRoadmapVersion: roadmapVersion, expectedPatchVersion: 1 },
       contest_evaluation: { exerciseId, reason: 'Credo che la risposta fosse giusta.' },
+      retry_contestation_reply: { exerciseId, replyId: crypto.randomUUID() },
       continue_review: { reviewSessionId: absent() },
       end_session: activation,
       follow_installed_version: {},

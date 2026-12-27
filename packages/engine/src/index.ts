@@ -141,6 +141,8 @@ export {
   ReviewerVerdictSchema,
   UNSTAMPED_REVIEWER_PROMPT_VERSION,
   isCompleteReviewerClaim,
+  criterionQuote,
+  hasVisibleExerciseText,
   convertCriteriaToOutcome,
   countCorrectOptions,
   evaluateReviewerVerdict,

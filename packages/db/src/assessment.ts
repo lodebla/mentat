@@ -349,11 +349,19 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     `SELECT memory, policy - 'configuration' AS policy, learning, event_id, event_seq FROM memory_snapshots WHERE exercise_id = $1 ORDER BY event_seq DESC LIMIT 1`, [row.id],
   );
   const memory = snapshot.rows[0];
-  const contested = (await client.query<{ event_id: string; contested_at: Date; reason: string | null }>('SELECT event_id, contested_at, reason FROM evidence_contestations WHERE evidence_id = $1', [stored.id])).rows[0];
+  const contested = (await client.query<{ event_id: string; contested_at: Date; reason: string | null; reply: JsonObject | null }>(
+    `SELECT c.event_id, c.contested_at, c.reason, (
+       SELECT CASE r.status WHEN 'answered' THEN jsonb_build_object('status', 'answered', 'message', r.message)
+                            WHEN 'failed' THEN jsonb_build_object('status', CASE WHEN r.model_config_id IS NULL THEN 'unavailable' ELSE 'failed' END, 'replyId', r.id)
+                            ELSE jsonb_build_object('status', 'pending') END
+       FROM exercise_contestation_replies r WHERE r.contestation_id = c.event_id ORDER BY r.attempt DESC LIMIT 1
+     ) AS reply FROM evidence_contestations c WHERE c.evidence_id = $1`, [stored.id],
+  )).rows[0];
   const away = row.session_id ? await client.query(
     'SELECT 1 FROM tutor_resumptions WHERE session_id = $1 AND suspended_at <= $2 AND $2 <= resumed_at', [row.session_id, stored.created_at]) : { rowCount: 0 };
   return { ...submitted, phase: 'evaluated', solution: row.item, ...(away.rowCount ? { arrivedWhileAway: true } : {}),
     ...(contested ? { contestation: { eventId: contested.event_id, contestedAt: contested.contested_at.toISOString(), reason: contested.reason, message: EXERCISE_CONTESTED_MESSAGE,
+      ...(contested.reply ? { reply: contested.reply } : {}),
       ...await readContestationReferenceStatus(client, stored.id) } } : {}),
     ...(memory?.learning ? { learning: memory.learning } : {}),
     ...(memory ? { memory: memory.memory, memorySnapshot: { eventId: memory.event_id, seq: memory.event_seq, memory: memory.memory, policy: memory.policy } } : {}),
