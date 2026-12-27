@@ -8,7 +8,8 @@ import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, isCriticFocus, type Con
 import { StudyCoachButton } from './study-coach';
 import { roleLabel, useTeachBack } from './teach-back-dialog';
 import type { VerificationRequest } from './verify-concept-dialog';
-import { verificationEntry } from './verify-concept';
+import { currentContext, verificationEntry, type VerifyAnchor } from './verify-concept';
+import { CapstoneDialog } from './capstone-dialog';
 import { useSpontaneousRecall } from './spontaneous-recall-dialog';
 import { WaitingPracticePanel } from './waiting-practice';
 import { chatExercise } from './practice-request';
@@ -261,10 +262,14 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const recalling = parsed.kind === 'command' && parsed.command.choice === 'recall';
   const guiding = parsed.kind === 'command' && parsed.command.choice === 'socratic';
   const practicing = parsed.kind === 'command' && parsed.command.choice === 'practice';
+  const projecting = parsed.kind === 'command' && parsed.command.choice === 'project';
+  const opensDialog = verifying || recalling || projecting || guiding || practicing;
   const studyCommand = parsed.kind === 'command' ? studyOf(parsed.command.choice) : null;
   const verifyAnchor = verifyEntry !== 'assessment' && teachBack.available ? verifyEntry : null;
-  const recallAnchor = activityReady && !practice.locked && !away ? verifyAnchor : null;
-  const spontaneous = useSpontaneousRecall(recallAnchor, composer);
+  const localAnchor = activityReady && !practice.locked && !away ? verifyAnchor : null;
+  const spontaneous = useSpontaneousRecall(localAnchor, composer);
+  const [capstone, setCapstone] = useState<{ anchor: VerifyAnchor; topic?: string } | null>(null);
+  if (capstone && !currentContext(capstone.anchor, localAnchor)) setCapstone(null);
   const target = parsed.kind === 'text' || away ? null
     : commandPending || failedCommand
       ? { kind: 'unavailable' as const, reason: commandPending ? 'Invio in corso.' : 'Prima riprova o annulla la richiesta precedente.' }
@@ -278,7 +283,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       : verifying ? verifyAnchor ? { kind: 'verify' as const }
         : { kind: 'unavailable' as const, reason: verifyEntry === 'assessment' ? 'Concludi la prova in corso prima di aprire la verifica privata.'
           : !study ? 'La verifica privata si usa nello studio di un nodo.' : 'Termina il turno o verifica l’invio precedente prima di aprire la verifica privata.' }
-      : recalling ? recallAnchor ? { kind: 'recall' as const }
+      : projecting ? localAnchor ? { kind: 'project' as const }
+        : { kind: 'unavailable' as const, reason: verifyEntry === 'assessment' ? 'Concludi la prova in corso prima di aprire il compito finale.'
+          : !study ? 'Apri il compito finale mentre studi un nodo.'
+          : practice.locked ? 'Concludi l’esercizio, l’allenamento o la prenotazione prima del compito finale.'
+          : 'Termina il turno o verifica l’invio precedente prima del compito finale.' }
+      : recalling ? localAnchor ? { kind: 'recall' as const }
         : { kind: 'unavailable' as const, reason: verifyEntry === 'assessment' ? 'Concludi la prova in corso prima del richiamo a memoria.'
           : !study ? 'Il richiamo a memoria si usa nello studio di un nodo.'
           : practice.locked ? 'Concludi l’esercizio, l’allenamento o la prenotazione prima del richiamo a memoria.'
@@ -526,7 +536,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     if (parsed.command.choice === 'verify') {
       if (verifyAnchor) onVerify({ anchor: verifyAnchor, topic: parsed.topic, composer });
     } else if (parsed.command.choice === 'recall') {
-      if (recallAnchor) spontaneous.open(recallAnchor, parsed.topic);
+      if (localAnchor) spontaneous.open(localAnchor, parsed.topic);
+    } else if (parsed.command.choice === 'project') {
+      if (localAnchor) setCapstone({ anchor: localAnchor, topic: parsed.topic });
     } else if (parsed.command.choice === 'socratic') {
       const point = !parsed.topic && studyPoint(everyEntry, sectionStart, replyTo?.entryId ?? draftQuestion ?? undefined);
       const question = point && point.question && everyEntry.find((entry) => entry.seq === point.seq);
@@ -788,6 +800,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     }}>
     {teachBack.dialog}
     {spontaneous.dialog}
+    {capstone && <CapstoneDialog {...capstone} snapshot={snapshot} close={() => {
+      setCapstone(null);
+      requestAnimationFrame(() => composer.current?.focus());
+    }} />}
     {practiceTopic !== undefined && !away && <PracticePicker snapshot={snapshot} practice={practice} topic={practiceTopic} question={!!waitingQuestion}
       onStart={() => setText('')} close={() => { practice.reset(); setPracticeTopic(undefined); if (!practice.locked) composer.current?.focus(); }} />}
     <h2 className="visually-hidden">Conversazione</h2>
@@ -909,7 +925,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
                 onClick={() => { if (waitingQuestion) setConfirmingExercise(true); else void sendShortcut(EXERCISE_REQUEST_MESSAGE); }}><Icon name="target" /><span className="visually-hidden">{shown?.commentingExercise ? 'Chiedi un esercizio: il Tutor sta commentando la tua risposta' : 'Chiedi un esercizio'}</span></button>
               <div className="tutor-composer-actions">
                 {responding && !away && <button type="button" className="ghost" data-testid="tutor-stop" aria-keyshortcuts="Alt+." disabled={stopping} aria-busy={stopping} onClick={() => void stopTurn()}><Icon name="x" />Ferma</button>}
-                <button type="submit" className="tutor-send" data-testid="tutor-send" disabled={parsed.kind === 'text' ? !text.trim() : parsed.kind !== 'command' || !target || target.kind === 'unavailable'} aria-haspopup={verifying || recalling || guiding || practicing ? 'dialog' : undefined} aria-busy={(pending && text === '') || commandPending}><Icon name="arrowRight" />{teaching || verifying || recalling || guiding || practicing ? 'Apri' : 'Invia'}</button>
+                <button type="submit" className="tutor-send" data-testid="tutor-send" disabled={parsed.kind === 'text' ? !text.trim() : parsed.kind !== 'command' || !target || target.kind === 'unavailable'} aria-haspopup={opensDialog ? 'dialog' : undefined} aria-busy={(pending && text === '') || commandPending}><Icon name="arrowRight" />{teaching || opensDialog ? 'Apri' : 'Invia'}</button>
               </div>
             </div>
           </div>

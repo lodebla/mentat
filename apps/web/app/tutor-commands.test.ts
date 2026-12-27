@@ -46,8 +46,21 @@ describe('parseDraft', () => {
     expect(parseDraft('«/recall»')).toEqual({ kind: 'text' });
   });
 
+  it('distinguishes a final task from practice, quoted commands and filesystem paths', () => {
+    expect(tokens('/pr')).toEqual(['practice', 'project']);
+    expect(tokens('/pro')).toEqual(['project']);
+    expect(parseDraft('/project')).toMatchObject({ kind: 'command', command: { choice: 'project' } });
+    expect(parseDraft('/project   Scelta del modello  ')).toMatchObject({ kind: 'command', topic: 'Scelta del modello' });
+    expect(parseDraft(`/project ${'𐀀'.repeat(100)}`).kind).toBe('command');
+    for (const suffix of ['\n/verify', '\tarea', ' a\nb', ' a\u2028b', ' a\u2029b', ' a\0b', ` x${'𐀀'.repeat(100)}`]) {
+      expect(parseDraft(`/project${suffix}`).kind, suffix).toBe('invalid_topic');
+    }
+    expect(cancelledDraft('/project /practice')).toBe(' /practice');
+    for (const text of ['«/project»', '/project/notes', 'uso /project']) expect(parseDraft(text).kind).toBe('text');
+  });
+
   it('finds a practice goal locally and does not send an invalid request as ordinary text', () => {
-    expect(tokens('/pr')).toEqual(['practice']);
+    expect(tokens('/pra')).toEqual(['practice']);
     expect(parseDraft('/practice')).toMatchObject({ kind: 'command', command: { choice: 'practice' } });
     expect(parseDraft('/practice   C++  ')).toMatchObject({ kind: 'command', topic: 'C++' });
     expect(parseDraft(`/practice ${'a'.repeat(200)}`).kind).toBe('command');

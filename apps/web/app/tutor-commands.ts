@@ -6,6 +6,7 @@ export type TutorCommand = RephraseCommand
   | { readonly token: 'socratic'; readonly choice: 'socratic'; readonly label: string }
   | { readonly token: 'practice'; readonly choice: 'practice'; readonly label: string }
   | { readonly token: 'recall'; readonly choice: 'recall'; readonly label: string }
+  | { readonly token: 'project'; readonly choice: 'project'; readonly label: string }
   | { readonly token: 'verify'; readonly choice: 'verify'; readonly label: string };
 
 const BY_CHOICE = {
@@ -88,6 +89,7 @@ const TUTOR_COMMANDS: readonly TutorCommand[] = [
   { token: 'socratic', choice: 'socratic', label: 'guida passo passo' },
   { token: 'recall', choice: 'recall', label: 'richiama a memoria' },
   { token: 'practice', choice: 'practice', label: 'esercitati su un obiettivo' },
+  { token: 'project', choice: 'project', label: 'prepara un compito finale' },
 ];
 
 const TOPIC = RephraseTutorEntryRequestSchema.properties.topic;
@@ -102,7 +104,7 @@ export type ParsedDraft =
   | { readonly kind: 'command'; readonly command: TutorCommand; readonly topic?: string };
 
 const SHAPE = /^\/([A-Za-z]*)(?: (.*))?$/;
-const SINGLE_LINE_ARGUMENT = /^\/(?:verify|recall|socratic|example|contrast|challenge|practice)([\s\p{Cc}][\s\S]*)$/u;
+const SINGLE_LINE_ARGUMENT = /^\/(?:verify|recall|socratic|example|contrast|challenge|practice|project)([\s\p{Cc}][\s\S]*)$/u;
 const LINE_OR_CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
 export function parseDraft(draft: string): ParsedDraft {
@@ -144,7 +146,7 @@ export function literalTopic(topic: string): string {
 }
 
 type Entry = Pick<Conversation['entries'][number], 'entryId' | 'seq' | 'author' | 'interrupted' | 'text' | 'nodeId' | 'questionNodeId' | 'choice' | 'example'>;
-export type CommandTarget = { readonly kind: 'ready'; readonly entry: Entry } | { readonly kind: 'teachback' | 'verify' | 'recall' | 'socratic' | 'practice' } | { readonly kind: 'unavailable'; readonly reason: string };
+export type CommandTarget = { readonly kind: 'ready'; readonly entry: Entry } | { readonly kind: 'teachback' | 'verify' | 'recall' | 'socratic' | 'practice' | 'project' } | { readonly kind: 'unavailable'; readonly reason: string };
 
 const REPHRASE_UNAVAILABLE = {
   study: 'Riformula si usa solo nello studio di un nodo.',

@@ -103,6 +103,20 @@ p.study-checks-status[role]:has(> button), .practice-picker p[role="alert"]:has(
 .worked-example .example-cases dt { font-weight: 600; }
 .worked-example .example-cases dd { margin: .2rem 0 0; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+.study-coach.capstone { width: min(41rem, calc(100vw - 1.5rem)); }
+.capstone button { min-width: 44px; min-height: 44px; max-width: 100%; white-space: normal; }
+.capstone summary { min-height: 44px; padding-block: .6rem; cursor: pointer; }
+.capstone .verify-options small { display: block; color: var(--muted); }
+.capstone [data-first] { scroll-margin-block-start: 5rem; }
+.capstone [data-first]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.capstone blockquote { margin: 0 0 .85rem; padding: .65rem; border-inline-start: .2rem solid var(--border-strong); white-space: pre-wrap; background: var(--surface-2); }
+.teach-back.capstone .teach-actions { margin-block-start: .85rem; justify-content: start; }
+.capstone .teach-actions button { margin-inline-start: 0; }
+.capstone ul { padding-inline-start: 1.2rem; }
+.capstone .verify-options { display: grid; gap: .45rem; list-style: none; padding: 0; }
+.capstone .study-toggle { min-height: 44px; align-items: center; }
+.capstone .capstone-files { margin-block-start: 1rem; border-top: 1px solid var(--border); padding-block-start: .65rem; }
+
 .verify-concept .verify-options { display: grid; gap: .4rem; margin: .5rem 0 1rem; padding: .2rem; list-style: none; max-height: 32dvh; overflow-y: auto; overscroll-behavior: contain; }
 .verify-options button { display: block; width: 100%; min-height: 44px; padding: .45rem .7rem; text-align: start; white-space: normal; }
 .verify-concept .verify-answer { white-space: pre-wrap; }

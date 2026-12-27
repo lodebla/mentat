@@ -66,6 +66,8 @@ sources:
   - "apps/web/src/lib/tutor-conversation.ts | 87d8009e86cc14e6345c94841ade0e0e9098b166 | lines 464-483"
   - "tests/H08-challenge.test.ts | 489e5a6e951881a83f616d3e86a43f9313a178b4"
   - "apps/web/app/spontaneous-recall.ts | aa76695cfed034d1963b062f7e6915c93770c277"
+  - "apps/web/app/capstone.ts | a9073bc93ffe8726fd60c677ac2ffb57a01fd66f"
+  - "apps/web/app/capstone-work.ts | 13a9dd4ff0a0a743a0b5dcd2e86aefdc54339a5d"
   - "packages/contract/src/index.test.ts | 0fac152b15f5bfb6a1aee0853c379874bdc84fde"
   - "packages/sdk/src/index.ts | 2e26258850d71480f9d3b47d08cb4907fee81950"
   - "apps/web/src/lib/projects.ts | ea10b6769c2c8a7ab0d1132029558cdbacd39b94"
@@ -421,6 +423,12 @@ Per ricordare senza suggerimenti, scrivi `/recall` nella chat di studio. Puoi ag
 Il richiamo non invia i testi o gli allegati, non assegna voti e non cambia le scadenze dei ripassi. Chiudendo, ricaricando o passando a un altro nodo perdi i testi. In rilettura puoi caricare messaggi precedenti, aprire descrizioni e selezionare un brano, ma non salvarlo in Appunti o aprire una soluzione chiusa. Le modifiche alle simulazioni sono temporanee. Dalla chat o dalla barra, premi Esc per tornare al confronto con la nota intatta.
 
 Se fissi il tentativo o rileggi la chat, Mentat conserva l’identificativo del turno nella scheda. Sul nodo attivo, `/verify` considera la verifica nello stesso turno una pratica recente. Una scheda indipendente non riceve il segnale e può considerare autonoma una verifica anche se hai appena riletto la chat altrove. Se la scheda non permette il salvataggio, `/verify` ti avvisa che non può controllare i tentativi e non li considera autonomi.
+
+Per usare insieme ciò che hai imparato, scrivi `/project` nella chat di studio. Puoi aggiungere parte del nome di una competenza. Sceglila e controlla i criteri. Per iniziare o riprendere il compito servono prove valide per tutti gli obiettivi dei nodi indicati, compresi i prerequisiti. Se un nodo è da completare o da riconfermare, aprilo dalla mappa e usa `/practice`.
+
+Prepara un elaborato per qualcuno che deve prendere una decisione. Prima di vedere il nuovo vincolo, fissa la prima versione e scrivi quale risultato ti aspetti e come controllarlo. Adatta l’elaborato e motiva la scelta. Se non hai ancora un riscontro reale, lascia vuoto il campo. **Scarica per il destinatario** salva solo l’ultima versione fissata. **Scarica gli appunti** include anche le bozze, le previsioni e il riscontro. Nessuno dei due pulsanti invia i testi.
+
+Il compito non assegna voti, non certifica il trasferimento e non cambia i ripassi. Iniziarlo o riprenderlo conta come pratica recente per `/verify` sui nodi coinvolti nello stesso turno. Per impostazione iniziale perdi il lavoro se chiudi, ricarichi o cambi attività. Con **Conserva in questa scheda** puoi riprenderlo nella stessa scheda, per lo stesso progetto, competenza, versione della roadmap e copia del repository. Se duplichi la scheda il browser può copiare anche i testi. Per cancellare il lavoro della scheda scegli **Ricomincia** e conferma.
 
 Per verificare un concetto senza voto, scrivi `/verify rete` nella chat di studio. Se il nome indica più nodi, scegli quello che intendi. Con `/verify` puoi cercare nella mappa. Se più nodi hanno lo stesso nome e gli stessi prerequisiti, o intendi un altro significato, precisa il contesto. In questo caso non usiamo lo storico. Non cambi il nodo della chat. Usa uno spazio dopo `/verify` e una sola riga. L’apertura non risponde al Tutor e non invia gli allegati.
 
