@@ -69,6 +69,14 @@ describe('Tutor tool registry', () => {
     expect(parsed.args).toEqual(example.arguments);
   });
 
+  it('lets the Tutor request a comparison but not claim a swap or a cause', () => {
+    const pair = { criterionId: 'c', basis: '34', step: '43' };
+    const request = { ...common, errorCheck: { kind: 'comparison', ...pair } };
+    expect(registry.parse('explain', request).args).toEqual(request);
+    for (const kind of ['digits', 'roles', 'completion', 'typo']) {
+      expect(registry.parse('explain', { ...common, errorCheck: { kind, ...pair } }).call).toHaveProperty('argumentError');
+    }
+  });
   it('carries the reason of next to the turn rules', () => {
     expect(registry.parse('next', { reason: 'learner_request' }).call).toEqual({ kind: 'pedagogical', action: 'next', reason: 'learner_request' });
   });
