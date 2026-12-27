@@ -780,7 +780,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     <p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account" data-testid="tutor-failure-account">Account</a></>}</p>
     <button type="button" data-testid="tutor-retry-turn" disabled={pending || responding} aria-busy={pending} onClick={() => void retryTurn()}><Icon name="repeat" />Riprova</button>
   </div>;
-  return <section ref={conversationRef} className="tutor-conversation" aria-label="Conversazione di studio">
+  return <section ref={conversationRef} className="tutor-conversation" aria-label="Conversazione di studio"
+    onKeyDown={(event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || !spontaneous.reading) return;
+      event.preventDefault();
+      spontaneous.back();
+    }}>
     {teachBack.dialog}
     {spontaneous.dialog}
     {practiceTopic !== undefined && !away && <PracticePicker snapshot={snapshot} practice={practice} topic={practiceTopic} question={!!waitingQuestion}
@@ -798,8 +803,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
           element.toggleAttribute('data-follow-end', atEnd.current);
         }}>
-        <fieldset className="tutor-history" disabled={spontaneous.reading}>
         {olderCursor !== undefined ? <div className="tutor-older"><button type="button" className="ghost small" data-testid="tutor-show-older" disabled={loadingOlder} aria-busy={loadingOlder} onClick={() => void showOlder()}>Mostra messaggi precedenti</button></div> : preparationHistory}
+        <fieldset className="tutor-history" disabled={spontaneous.reading || !!spontaneous.dialog}>
         {items.length === 0 && olderCursor === undefined && !responding && provisionals.length === 0 && !exercise && !away && <EmptyState icon="chat" title="Nessun messaggio ancora">
           <p>Scrivi al Tutor cosa vuoi capire o da dove vuoi partire: ti segue su questo nodo e propone le prove quando sei pronto.</p>
         </EmptyState>}

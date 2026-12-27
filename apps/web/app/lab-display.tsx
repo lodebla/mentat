@@ -105,12 +105,11 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
     return () => { current = false; setProgram(undefined); };
   }, [client, visible, origin, projectId, artifact.artifactId, artifact.artifactVersion, download]);
 
-  // A saved state that differs from what the frame shows came from elsewhere: the frame restarts with it.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (sameValues(state.value, frameValues.current)) return;
     frameValues.current = state.value;
     setGeneration((current) => current + 1);
-  }, [state.value]);
+  }, [state.value, readOnly]);
 
   // Every new frame starts from the current values and has a bounded time to say it is ready.
   useLayoutEffect(() => {
@@ -133,13 +132,12 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
     if (!ready.current) return;
     if (!engaged.current && document.activeElement !== frame.current) return;
     engaged.current = true;
-    if (readOnly) return;
-    const current = state.current();
+    const current = readOnly ? frameValues.current : state.current();
     if (current[message.name] === message.value) return;
     if (!Object.hasOwn(current, message.name) && Object.keys(current).length >= MAX_VALUES) { setCapped(true); return; }
     const next = { ...current, [message.name]: message.value };
     frameValues.current = next;
-    state.change(() => next);
+    if (!readOnly) state.change(() => next);
   };
 
   useLayoutEffect(() => {

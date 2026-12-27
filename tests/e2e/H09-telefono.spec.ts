@@ -35,6 +35,7 @@ test('telefono: nessun ricordo, rilettura volontaria e nuovo tentativo separato'
       await dialog.getByRole('button', { name: 'Rileggi la chat' }).tap();
       const back = tab.getByRole('button', { name: 'Torna al confronto' });
       await expect(back).toBeInViewport({ ratio: 1 });
+      await expect(tab.getByText('Chat in sola lettura')).toBeInViewport({ ratio: 1 });
       await expect(choice).toBeVisible();
       await expect(choice).toBeDisabled();
       await back.tap();

@@ -30,23 +30,25 @@ export function useSpontaneousRecall(current: VerifyAnchor | null, composer: Ref
     setOpened(null);
     requestAnimationFrame(() => composer.current?.focus());
   }
+  const back = () => dispatch({ type: 'back' });
   return {
     open(anchor: VerifyAnchor, topic: string | undefined) {
       setOpened({ anchor, topic, state: startRecall() });
     },
     reading,
+    back,
     dialog: opened && (opened.state.phase === 'recall' || opened.state.phase === 'compare')
       && <SpontaneousRecallDialog state={opened.state} topic={opened.topic} dispatch={dispatch} close={close} />,
-    strip: reading && <RecallStrip dispatch={dispatch} close={close} />,
+    strip: reading && <RecallStrip onBack={back} close={close} />,
   };
 }
 
-function RecallStrip({ dispatch, close }: { dispatch(event: RecallEvent): void; close(): void }) {
+function RecallStrip({ onBack, close }: { onBack(): void; close(): void }) {
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { back.current?.focus(); }, []);
   return <div className="tutor-return recall-strip" role="group" aria-label="Richiamo a memoria" data-testid="recall-strip">
     <span>Chat in sola lettura</span>
-    <button ref={back} type="button" className="ghost small" data-testid="recall-back" onClick={() => dispatch({ type: 'back' })}>Torna al confronto</button>
+    <button ref={back} type="button" className="ghost small" data-testid="recall-back" onClick={onBack}>Torna al confronto</button>
     <button type="button" className="ghost small" data-testid="recall-strip-close" onClick={close}>Chiudi il richiamo</button>
   </div>;
 }

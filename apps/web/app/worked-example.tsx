@@ -92,7 +92,7 @@ export function ExampleGuide({ client, projectId, sessionId, entryId, seq, versi
     return current;
   }
 
-  async function show() {
+  async function show(trigger: HTMLButtonElement) {
     if (older && !done) {
       setLookup('loading');
       try {
@@ -102,6 +102,7 @@ export function ExampleGuide({ client, projectId, sessionId, entryId, seq, versi
         return;
       }
       setLookup(undefined);
+      if (trigger.matches(':disabled')) return;
     }
     if (status === 'refused') setSubmission(undefined);
     setOpen(true);
@@ -165,7 +166,7 @@ export function ExampleGuide({ client, projectId, sessionId, entryId, seq, versi
       </button></div>}
   </>;
   return <div className="teach-actions">
-    <button className="small" type="button" aria-haspopup="dialog" aria-busy={lookup === 'loading'} onClick={() => { if (lookup !== 'loading') void show(); }}>{done ? card.review : card.start}</button>
+    <button className="small" type="button" aria-haspopup="dialog" aria-busy={lookup === 'loading'} onClick={(event) => { if (lookup !== 'loading') void show(event.currentTarget); }}>{done ? card.review : card.start}</button>
     {lookup === 'failed' && <p role="alert">{card.lookup}</p>}
     {open && createPortal(<dialog ref={modal} aria-label={card.title} className="study-coach teach-back worked-example" data-compact
       onCancel={(event) => { event.preventDefault(); close(); }} onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}>

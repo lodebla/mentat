@@ -330,7 +330,7 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 .tutor-older { display: flex; justify-content: center; }
 .tutor-scroll[data-follow-end] { overflow-anchor: none; }
 .tutor-history { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; min-width: 0; border: 0; margin: 0; padding: 0; }
-.tutor-history:disabled details:not([open]) { display: none; }
+.tutor-history:disabled .exercise-answers details:not([open]) { display: none; }
 .tutor-scroll[tabindex]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 /* An empty thread is not a box: a quiet line where the first message will be. */
 .tutor-scroll > .empty-state, .tutor-history > .empty-state { border: 0; padding-block: 1.5rem 0.5rem; }
@@ -407,6 +407,7 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 .tutor-composer-alert { margin: 0; }
 .tutor-return { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; padding-inline: 0.5rem 0.15rem; background: var(--surface-2); border-radius: var(--r-inner); }
 .tutor-return > span { flex: 1; min-width: 0; color: var(--muted); font-size: 0.93rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.recall-strip > span { flex: 1 0 auto; }
 .tutor-return > button { min-width: 44px; min-height: 44px; }
 .tutor-return > button:first-of-type { color: var(--accent-text); }
 .study-coach.spontaneous-recall::backdrop { background: var(--surface); }
@@ -444,7 +445,8 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 .tutor-composer-actions > button { min-height: 40px; }
 /* Give the input its own line when the controls would crowd the draft. */
 @media (max-width: 36rem) {
-  .tutor-return > span { display: none; }
+  .tutor-return:not(.recall-strip) > span { display: none; }
+  .recall-strip > span { flex-basis: 100%; }
   .tutor-return > button:first-of-type { margin-inline-end: auto; }
   .tutor-composer-box textarea { order: -2; flex: 1 0 100%; }
   .tutor-composer-actions { margin-inline-start: auto; flex-wrap: wrap; }
