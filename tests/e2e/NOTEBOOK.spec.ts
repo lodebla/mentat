@@ -268,5 +268,28 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     expect((await changeElsewhere({ action: 'append', markdown: 'Altro ritaglio' })).ok()).toBe(true);
     await expect(reader).toContainText('Altro ritaglio');
     await expect(control('reader-panel').locator('textarea')).toHaveValue('Appunto in corso');
+    const recovery = control('reader-panel').getByLabel('Bozza da recuperare');
+    await expect(recovery).not.toBeEditable();
+    await control('reader-panel').getByRole('button', { name: 'Scarta la bozza' }).click();
+    await select(reader, 'nuova formula');
+    await control('reader-annotate').click();
+    await control('reader-note-field').fill('Prima versione');
+    await control('reader-note').click();
+    await expect(control('reader-panel')).toContainText('Nota salvata.');
+    await control('reader-close').click();
+    await select(reader, 'nuova formula');
+    await control('reader-edit-note').click();
+    await control('reader-note-field').fill('La mia modifica');
+    const { marks } = await (await page.request.get(`${endpoint}/notebook`)).json() as { marks: { note: string; markId: string }[] };
+    const { markId } = marks.find((item) => item.note === 'Prima versione')!;
+    expect((await changeElsewhere({ action: 'editNote', markId, expectedNote: 'Prima versione', note: 'Modifica esterna' })).ok()).toBe(true);
+    const conflict = page.waitForResponse('**/commands/update_notebook');
+    await control('reader-edit-note').click();
+    expect((await conflict).status()).toBe(409);
+    await expect(control('reader-note-field')).toHaveValue('La mia modifica');
+    expect((await changeElsewhere({ action: 'append', markdown: 'Versione successiva' })).ok()).toBe(true);
+    await expect(recovery).toHaveValue('La mia modifica');
+    await reader.getByTestId('notebook-reader-marker').first().click();
+    await expect(recovery).toHaveValue('La mia modifica');
   } finally { await provider.close(); }
 });

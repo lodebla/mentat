@@ -418,6 +418,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
   }
 
   function textClick(event: MouseEvent<HTMLElement>) {
+    if (hasDraft()) return;
     const target = event.target instanceof Element ? event.target : null;
     const marker = target?.closest<HTMLElement>('[data-at]');
     if (marker) {
@@ -429,7 +430,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     }
     const selection = window.getSelection();
     const picture = target?.closest<HTMLElement>('[data-img]');
-    if (picture && selection && !hasDraft()) {
+    if (picture && selection) {
       const range = document.createRange();
       range.selectNode(picture);
       selection.removeAllRanges();
