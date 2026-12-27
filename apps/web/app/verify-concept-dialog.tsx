@@ -48,7 +48,7 @@ function Choose({ state, source, dispatch, labels }: {
   </>;
 }
 
-function reserveMark(key: string, turn: string): TabMark {
+export function reserveMark(key: string, turn: string): TabMark {
   try {
     const previous = sessionStorage.getItem(key);
     if (previous !== turn) sessionStorage.setItem(key, turn);

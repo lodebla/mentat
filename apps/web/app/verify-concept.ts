@@ -138,10 +138,13 @@ export function transition(state: VerifyState, event: VerifyEvent, source: Verif
   }
 }
 
-export function currentVerification(original: VerifyAnchor, current: VerifyAnchor | null, state: VerifyState, source: VerifySource) {
+export function currentContext(original: VerifyAnchor, current: VerifyAnchor | null) {
   return current !== null && currentDraft(original, current) && original.projectId === current.projectId
-    && original.roadmapVersion === current.roadmapVersion && original.snapshotId === current.snapshotId
-    && (state.phase !== 'plan' || state.advice === suggest(source, state.subject));
+    && original.roadmapVersion === current.roadmapVersion && original.snapshotId === current.snapshotId;
+}
+
+export function currentVerification(original: VerifyAnchor, current: VerifyAnchor | null, state: VerifyState, source: VerifySource) {
+  return currentContext(original, current) && (state.phase !== 'plan' || state.advice === suggest(source, state.subject));
 }
 
 export type TabMark = { available: false } | { available: true; turn: string | null };
@@ -152,7 +155,7 @@ function guiding(entry: TutorEntry) {
     || !!entry.citations?.length || !!entry.webResources?.length;
 }
 
-export function markKey(anchor: VerifyAnchor, subject: Subject) {
+export function markKey(anchor: VerifyAnchor, subject: { kind: 'node'; id: string } | { kind: 'own' }) {
   return `mentat:verify:${anchor.sessionId}:${subject.kind === 'node' ? `node:${subject.id}` : 'own'}`;
 }
 

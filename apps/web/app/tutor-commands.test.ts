@@ -33,6 +33,19 @@ describe('parseDraft', () => {
     expect(tokens('/sh')).toEqual(['shorter']);
   });
 
+  it('keeps a recall topic local even when it contains a line break or another command', () => {
+    expect(tokens('/re')).toEqual(['recall']);
+    expect(parseDraft('/recall')).toMatchObject({ kind: 'command', command: { choice: 'recall' } });
+    expect(parseDraft('/recall   costo marginale  ')).toMatchObject({ kind: 'command', topic: 'costo marginale' });
+    expect(parseDraft(`/recall ${'𐀀'.repeat(100)}`).kind).toBe('command');
+    for (const suffix of ['\n/verify', '\tarea', ' a\nb', ' a\u2028b', ' a\u2029b', ' a\0b', ` x${'𐀀'.repeat(100)}`]) {
+      expect(parseDraft(`/recall${suffix}`).kind, suffix).toBe('invalid_topic');
+    }
+    expect(cancelledDraft('/recall /practice')).toBe(' /practice');
+    expect(parseDraft('/recall/notes')).toEqual({ kind: 'text' });
+    expect(parseDraft('«/recall»')).toEqual({ kind: 'text' });
+  });
+
   it('finds a practice goal locally and does not send an invalid request as ordinary text', () => {
     expect(tokens('/pr')).toEqual(['practice']);
     expect(parseDraft('/practice')).toMatchObject({ kind: 'command', command: { choice: 'practice' } });

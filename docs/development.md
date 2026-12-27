@@ -65,6 +65,7 @@ sources:
   - "packages/llm/src/challenge.ts | e37fa7d2178785995b616049104c9fe655a2a9b4"
   - "apps/web/src/lib/tutor-conversation.ts | 87d8009e86cc14e6345c94841ade0e0e9098b166 | lines 464-483"
   - "tests/H08-challenge.test.ts | 489e5a6e951881a83f616d3e86a43f9313a178b4"
+  - "apps/web/app/spontaneous-recall.ts | aa76695cfed034d1963b062f7e6915c93770c277"
   - "packages/contract/src/index.test.ts | 0fac152b15f5bfb6a1aee0853c379874bdc84fde"
   - "packages/sdk/src/index.ts | 2e26258850d71480f9d3b47d08cb4907fee81950"
   - "apps/web/src/lib/projects.ts | ea10b6769c2c8a7ab0d1132029558cdbacd39b94"
@@ -414,6 +415,10 @@ Nella chat di studio, scrivi `/` all'inizio della bozza per vedere le forme di *
 Con `/example` parti dalla domanda che hai selezionato o dall'ultimo messaggio completo del Tutor. Puoi indicare il punto su una riga, per esempio `/example lettura dopo una scrittura`. **Invia** chiede un esempio svolto. Con **Completa il caso** trovi dati diversi e il primo passaggio. Con **Prova con altri dati** affronti il terzo caso senza passaggi visibili. Puoi scrivere un appunto e confrontarlo con la soluzione oppure aprire direttamente la soluzione. Il Tutor non riceve gli appunti. **Torna alla chat** li conserva finché resti nella stessa vista. Se ricarichi la pagina perdi gli appunti ma puoi rivedere le soluzioni già aperte. Nessun caso dà credito. Durante una prova la guida non è disponibile. Per avere solo un esempio usa **Riformula** e **con un esempio** sotto il messaggio.
 
 Con `/challenge` chiedi di applicare lo stesso principio in una situazione diversa. Puoi aggiungere un punto, per esempio `/challenge garanzie sui tempi di attesa`. Con **Apri la sfida** leggi i dati e decidi che cosa fare. Puoi annotare il motivo o passare subito a **Mostra una soluzione**. Confronta la tua scelta con quella proposta e controlla quale dato cambierebbe la conclusione. La sfida non dà voti né crediti e non risponde alla domanda del Tutor. L’appunto resta nella scheda e si perde se ricarichi o cambi chat. Con **Rivedi la sfida** ritrovi la soluzione già aperta. Durante una prova la sfida non è disponibile.
+
+Per ricordare senza suggerimenti, scrivi `/recall` nella chat di studio. Puoi aggiungere un tema sulla stessa riga. Mentat copre la chat. Scrivi quello che ricordi, poi scegli **Fissa il tentativo**. Se non ti viene in mente nulla, scegli **Non ricordo**. Puoi annotare un dubbio o una correzione senza cambiare il primo tentativo. **Rileggi la chat** mostra i messaggi già presenti. Con **Torna al confronto** ritrovi i due testi.
+
+Il richiamo non invia i testi o gli allegati, non assegna voti e non cambia le scadenze dei ripassi. Chiudendo, ricaricando o passando a un altro nodo perdi i testi. Se fissi il tentativo o rileggi la chat, la scheda conserva l’identificativo del turno. Così `/verify` può segnalarti che hai appena ripassato lo stesso nodo.
 
 Per verificare un concetto senza voto, scrivi `/verify rete` nella chat di studio. Se il nome indica più nodi, scegli quello che intendi. Con `/verify` puoi cercare nella mappa. Se più nodi hanno lo stesso nome e gli stessi prerequisiti, o intendi un altro significato, precisa il contesto. In questo caso non usiamo lo storico. Non cambi il nodo della chat. Usa uno spazio dopo `/verify` e una sola riga. L’apertura non risponde al Tutor e non invia gli allegati.
 

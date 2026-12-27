@@ -329,7 +329,8 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 .tutor-callout[data-tone="danger"] { background: var(--danger-soft); } .tutor-callout[data-tone="danger"] > .icon { color: var(--danger); }
 .tutor-older { display: flex; justify-content: center; }
 /* An empty thread is not a box: a quiet line where the first message will be. */
-.tutor-scroll > .empty-state { border: 0; padding-block: 1.5rem 0.5rem; }
+.tutor-history { display: contents; }
+.tutor-scroll > .empty-state, .tutor-history > .empty-state { border: 0; padding-block: 1.5rem 0.5rem; }
 .tutor-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
 /* The Tutor's words are the page itself: text with no box. The learner's are a quiet bubble on the right. */
 .tutor-entry { min-width: 0; max-width: min(72ch, 100%); padding-block: 0.5rem; scroll-margin-top: 1.5rem; overflow-wrap: anywhere; }
@@ -397,6 +398,7 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 /* Composer */
 /* The global form rule starts its items (block layout honours it too): the fields span the composer. */
 .tutor-composer { display: block; justify-items: stretch; margin-top: 0.5rem; }
+.tutor-composer[hidden] { display: none; }
 /* The global fieldset rule starts its items; the composer spans the whole conversation column. */
 .tutor-composer-fields { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: stretch; gap: 0.45rem; min-width: 0; padding: 0; border: 0; }
 .tutor-composer-alert { margin: 0; }
@@ -404,6 +406,8 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 .tutor-return > span { flex: 1; min-width: 0; color: var(--muted); font-size: 0.93rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tutor-return > button { min-width: 44px; min-height: 44px; }
 .tutor-return > button:first-of-type { color: var(--accent-text); }
+.study-coach.spontaneous-recall::backdrop { background: var(--surface); }
+.spontaneous-recall .recall-first { margin: 0; padding: 0.6rem 0.75rem; border-radius: var(--r-inner); background: var(--surface-2); color: var(--fg-strong); white-space: pre-wrap; }
 .tutor-reply-to { display: flex; align-items: center; gap: 0.5rem; margin: 0; padding: 0.35rem 0.4rem 0.35rem 0.7rem; border-radius: var(--r-inner); background: var(--warning-soft); font-size: 0.84rem; }
 .tutor-reply-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* DOCK: «Chiedi un esercizio» with a question still waiting for the learner asks first, in the dock, above the composer. */
@@ -724,6 +728,7 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
      sticks while scrolling and where it rests at the end are the same edge, so it never rises over a blank band before stopping. */
   .roadmap-screen[data-view="study"] { padding-bottom: 0; }
   .tutor-composer { position: sticky; bottom: 0; z-index: 2; margin-inline: calc(-1 * var(--sheet-pad)); margin-bottom: 0; padding: 0.5rem var(--sheet-pad) calc(0.5rem + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border); background: var(--surface); }
+  .recall-strip { position: sticky; bottom: env(safe-area-inset-bottom, 0px); z-index: 2; }
   .node-detail-cta { justify-items: stretch; flex-basis: 100%; }
   .node-detail-cta > button { width: 100%; }
   .exercise-panel { padding: 1rem; }

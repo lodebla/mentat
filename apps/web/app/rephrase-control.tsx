@@ -53,6 +53,7 @@ function commandHint(parsed: Exclude<ParsedDraft, { kind: 'text' }>, target: Com
   if (target.kind === 'unavailable') return target.reason;
   if (parsed.kind === 'menu') return 'Tocca un comando o usa le frecce e Invio.';
   if (target.kind === 'verify') return 'Apri una verifica privata, senza voto né invio.';
+  if (target.kind === 'recall') return 'Scrivi senza vedere la chat. Non invii nulla e il ripasso non cambia.';
   if (target.kind === 'practice') return 'Cerca un obiettivo del nodo, poi scegli se allenarti o fare una prova valutata.';
   if (target.kind === 'socratic') return 'Una domanda alla volta. Solo “Dimmelo” chiede la spiegazione al Tutor.';
   if (parsed.command.choice === 'example') return 'Vedi un esempio svolto, poi prova con dati diversi. Nessun voto.';
@@ -86,6 +87,8 @@ export function CommandPanel({ id, parsed, target, active, replying, withFiles, 
         : <><strong>Teach Back</strong> · {parsed.topic ?? 'Concetto attuale'}</>}{note && <small> · {note}</small>}</p>}
     {parsed.kind === 'command' && target.kind === 'verify' && <p className="tutor-command-summary">
       <strong>Verifica privata</strong> · {parsed.topic ?? 'Scegli il concetto'}{note && <small> · {note}</small>}</p>}
+    {parsed.kind === 'command' && target.kind === 'recall' && <p className="tutor-command-summary">
+      <strong>Richiamo a memoria</strong>{parsed.topic && <> · {parsed.topic}</>}{note && <small> · {note}</small>}</p>}
     {parsed.kind === 'command' && target.kind === 'practice' && <p className="tutor-command-summary">
       <strong>Esercizi</strong> · {parsed.topic ?? 'Scegli un obiettivo'}{note && <small> · {note}</small>}</p>}
     {parsed.kind === 'command' && target.kind === 'socratic' && <p className="tutor-command-summary">
