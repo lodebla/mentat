@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { EXERCISE_REQUEST_MESSAGE } from '../packages/contract/src/index';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
@@ -229,7 +230,10 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
 
   it('commits a retried evaluation while the Tutor still answers the failure, then comments the outcome once that turn is over', async () => {
     const { id, sessionId, activationVersion, tag, script, seeded } = await tutorStudy('Ritorno con turno attivo', 2);
-    script.push(exerciseAction('Proviamo con una domanda aperta.'), explainAction('La valutazione non è riuscita: nessun voto.'), explainAction('Hai colto la conservazione delle righe.'));
+    const check = { errorCheck: { kind: 'unknown' } };
+    const failure = explainAction('La valutazione non è riuscita: nessun voto.');
+    const outcome = explainAction('Hai colto la conservazione delle righe.');
+    script.push(exerciseAction('Proviamo con una domanda aperta.'), { ...failure, args: { ...failure.args, ...check } }, { ...outcome, args: { ...outcome.args, ...check } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     const exercise = await tutorExercise(id, seeded);
     await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(1);
@@ -255,10 +259,74 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     expect(userPart(requestsOf(tag).at(-1)!)).toMatch(/tipo\W+esito_esercizio/);
     await eventually(() => conversationText(id), (text) => text.includes('Hai colto la conservazione delle righe.'), 'Outcome comment missing.', 60_000);
     await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 60_000 }).toBe('idle');
+    const comments = (await client.getProject(id)).conversation!.entries.filter((entry) => entry.author === 'tutor');
+    expect(comments.map((entry) => entry.text)).toContain('La valutazione non è riuscita: nessun voto.');
+    expect(comments.at(-1)?.text).toContain('ricostruisci l’ultimo passaggio');
     // A return turn is stored with the end of the turn it waited for: once the conversation is idle, no further turn is pending.
     expect(requestsOf(tag)).toHaveLength(3);
   }, 240_000);
 
+  it.each([false, true])('D01: recovers a comment without regrading or stealing a pending reply (ask: %s)', async (ask) => {
+    const { id, sessionId, activationVersion, tag, script, seeded } = await tutorStudy('Verifica dopo il riavvio', 2);
+    const message = 'Riparti dalla condizione che produce i NULL.';
+    const first = 'Le righe di sinistra restano';
+    const second = 'la destra viene eliminata';
+    const errorCheck = { kind: 'principle', criterionId: 'c2', basis: first, step: second };
+    const question = 'Quale tabella conserva tutte le sue righe?';
+    if (ask) script.push({ name: 'ask', args: { ...explainAction(question).args, response: { kind: 'free_text' } } });
+    script.push(exerciseAction('Prova una join.'), { name: 'explain', args: { ...explainAction(message).args, errorCheck } });
+    await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    if (ask) {
+      await eventually(() => client.getProject(id), (project) => project.conversation?.status === 'idle' && project.conversation.entries.some((e) => e.text === question), 'Question missing.');
+      await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: EXERCISE_REQUEST_MESSAGE });
+    }
+    const { exerciseId } = await tutorExercise(id, seeded);
+    verdict = partialVerdict;
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId,
+      answer: { kind: 'answer', response: { type: 'open_short', text: `${first}, ${second}.` } } });
+    const hold = Promise.withResolvers<void>();
+    tutorGate = hold;
+    gatedTag = tag;
+    const db = createDatabase(environment.databaseUrl);
+    const lock = await db.pool.connect();
+    try {
+      await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+      await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(ask ? 3 : 2);
+      const graded = await client.getExercise(id, exerciseId);
+      if (graded.phase !== 'evaluated') throw new Error('Missing evaluation.');
+      expect(graded.evidence.outcome).toBe('partial');
+      await lock.query('BEGIN');
+      await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [id]);
+      hold.resolve();
+      const saved = await eventually(async () => (await db.pool.query(
+        `SELECT a.raw_output, a.trace FROM provider_attempts a JOIN tutor_turns t ON t.id=a.tutor_turn_id
+         WHERE t.exercise_id=$1 AND a.validation='accepted' AND a.raw_output IS NOT NULL`, [exerciseId])).rows[0],
+      Boolean, 'No durable Tutor action.');
+      expect(JSON.stringify(saved)).not.toContain(first);
+      expect(JSON.stringify(saved)).not.toContain(second);
+      await environment.killWeb();
+      await lock.query('COMMIT');
+      await environment.restart();
+      connect();
+      await eventually(() => client.getProject(id), (project) => project.conversation?.status === 'idle', 'Comment not recovered.');
+      const entries = (await client.getProject(id)).conversation!.entries.filter((entry) => entry.text?.includes(message));
+      expect(entries).toHaveLength(1);
+      if (ask) {
+        expect(entries[0]!.text).toBe(message);
+        expect((await client.getProject(id)).conversation?.pausedQuestion).toMatchObject({ exerciseId, text: question });
+      } else {
+        expect(entries[0]!.text).toContain('cerca un controesempio');
+      }
+      expect(requestsOf(tag)).toHaveLength(ask ? 3 : 2);
+      expect(await client.getExercise(id, exerciseId)).toMatchObject({ evidence: graded.evidence });
+    } finally {
+      hold.resolve();
+      tutorGate = undefined;
+      await lock.query('ROLLBACK');
+      lock.release();
+      await db.pool.end();
+    }
+  }, 180_000);
   it.each(['valid', 'invalid'] as const)('keeps no learner command as the cause of a preparation started by a return turn (generation %s)', async (mode) => {
     const { id, sessionId, activationVersion, script } = await tutorStudy(`Causazione ${mode}`);
     script.push(exerciseAction('Una prova a risposta chiusa.'), exerciseAction('Ora una prova più impegnativa.'), explainAction('Proseguiamo.'), explainAction('Ancora un passo.'));
