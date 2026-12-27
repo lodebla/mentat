@@ -1,29 +1,42 @@
 const quantity = /^(\d+)(?:\s+(\p{L}+))?$/u;
+const qualifier = /\b(?:non|se|senza|ma)\b/iu;
 
 export function reportedSwap(answer: string, basis: string, step: string): 'digits' | 'roles' | undefined {
   if (/[«»“”"`]/u.test(answer)) return;
-  const sentence = answer.split(/(?<=[.!?;])\s+/u).at(-1)!;
-  const link = /(?<=[\s,])(?:quindi|perciò|dunque|pertanto)\s+/iu.exec(sentence);
-  if (!link || /\b(?:non|se|senza|ma)\b/iu.test(sentence)) return;
+  const sentence = answer.split(/(?<=[.!?])\s+/u).at(-1)!;
+  const clauses = sentence.split(/;\s*/u);
+  const tail = clauses.at(-1)!;
+  const link = /(?:^|(?<=[\s,]))(?:quindi|perciò|dunque|pertanto)\s+/iu.exec(tail);
+  if (!link) return;
 
-  const first = sentence.slice(0, link.index).trimEnd().replace(/,$/u, '').trimEnd();
-  const report = sentence.slice(link.index).replace(/\.$/u, '');
+  const first = link.index === 0 ? clauses.at(-2)?.trim() : tail.slice(0, link.index).trimEnd().replace(/,$/u, '').trimEnd();
+  const report = tail.slice(link.index).replace(/\.$/u, '');
+  if (!first || qualifier.test(first)) return;
   const statement = report.slice(link[0].length);
   const last = statement.replace(/^(?:scrivo|riporto|indico)\s+(?:che\s+)?/iu, '');
+  const claim = last.split(' e ', 1)[0]!;
+  if (qualifier.test(claim)) return;
   const quote = sentence.endsWith('.') && sentence.endsWith(step) ? step.replace(/\.$/u, '') : step;
   const whole = quote === report || quote === statement || quote === last;
 
   const result = first.replace(/^[\d√()+*/×÷.\s−-]+=\s*/u, '');
-  if (basis !== first && basis !== result) return;
+  const value = last === statement ? last : last.replace(/(?<!\s)\s+(?:nel|nella|sul|sulla)\s+\p{L}+$/iu, '');
   const from = quantity.exec(result);
-  if (!from) {
-    if (whole && result === first && exchangedRoles(first, last)) return 'roles';
+  const to = quantity.exec(value);
+  if (!from || !to) {
+    if (result !== first) return;
+    if (first !== basis) {
+      if (!first.endsWith(` ${basis}`)) return;
+      const context = first.slice(0, -basis.length).trimEnd();
+      if (!/^(?:a|in|nel|nella|sul|sulla) [\p{L}'’ ]+$/iu.test(context) || /\b(?:di|del|della|dei|che)$/iu.test(context)) return;
+    }
+    const quotesClaim = quote === claim || (statement === last && quote === link[0] + claim);
+    if ((whole || quotesClaim) && exchangedRoles(basis, claim)) return 'roles';
+    if (whole && recordedMeasure(first, basis, statement)) return 'digits';
     return;
   }
-  const value = last === statement ? last : last.replace(/(?<!\s)\s+(?:nel|nella|sul|sulla)\s+\p{L}+$/iu, '');
+  if (basis !== first && basis !== result) return;
   if (!whole && quote !== value) return;
-  const to = quantity.exec(value);
-  if (!to) return;
   const addsUnitToCalculation = first !== result && !from[2];
   if (from[2] !== to[2] && !addsUnitToCalculation) return;
   if (exchangedDigits(from[1]!, to[1]!)) return 'digits';
@@ -42,10 +55,18 @@ function exchangedDigits(from: string, to: string): boolean {
   return second >= 0 && from[first] === to[second] && from[second] === to[first];
 }
 
+function recordedMeasure(first: string, basis: string, statement: string): boolean {
+  const reading = (first === basis ? quantity.exec(basis) : null)
+    ?? /^(?:[\p{L}'’ ]+ )?(?:leggo|letto|segna|segnato|indica|indicato|misura|misurato|percorso|vale|risulta) (\d+) (\p{L}+)(?: [\p{L}'’ ]+)?$/iu.exec(basis);
+  if (!reading) return false;
+  const record = /^(?:(?:nel|nella|sul|sulla) [\p{L}'’ ]+ )?(?:annoto|registro|trascrivo|scrivo|indico|riporto|dichiaro) (\d+) (\p{L}+)$/iu.exec(statement);
+  return !!record && reading[2] === record[2] && exchangedDigits(reading[1]!, record[1]!);
+}
+
 function exchangedRoles(first: string, last: string): boolean {
-  const relation = /^(\p{L}[\p{L}\d]*) (precede|segue|supera|è (?:più|meno) \p{L}+ di) (\p{L}[\p{L}\d]*)$/iu;
-  const match = relation.exec(first.replace(/\s+/gu, ' '));
+  const relation = /^(\p{L}[\p{L}\d'’ ]*) (precede|segue|supera|è (?:più|meno) \p{L}+ di) (\p{L}[\p{L}\d'’ ]*)$/iu;
+  const match = relation.exec(last.replace(/\s+/gu, ' '));
   if (!match) return false;
   const [, subject, order, object] = match;
-  return subject!.toLowerCase() !== object!.toLowerCase() && last.replace(/\s+/gu, ' ') === `${object} ${order} ${subject}`;
+  return subject!.toLowerCase() !== object!.toLowerCase() && first.replace(/\s+/gu, ' ') === `${object} ${order} ${subject}`;
 }

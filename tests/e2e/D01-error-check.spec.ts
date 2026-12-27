@@ -16,7 +16,7 @@ const item = {
 const report = {
   ...item, itemId: 'd02-report', prompt: 'La varianza è 144 min². Calcola la deviazione standard e scrivi il valore da riportare in minuti.',
   referenceAnswer: 'La radice di 144 è 12. Il valore da riportare è 12 min.',
-  evaluation: { criteria: [{ id: 'c1', text: 'Ricava la radice' }, { id: 'c2', text: 'Riporta il valore in minuti' }] },
+  evaluation: { criteria: [{ id: 'c1', text: 'Ricava la radice' }, { id: 'c2', text: 'Riporta in minuti il valore corretto della deviazione standard' }] },
 };
 const relation = {
   ...item, itemId: 'd02-relation', prompt: 'A ha scarto 4, B ha scarto 8. Confronta la dispersione e formula una conclusione.',
@@ -54,6 +54,12 @@ const cases: {
   { id: 'sospesa', answer: '√64=7', message: 'Il calcolo della radice va rivisto.', check: calculation, expected: null },
   { ...values, id: 'cifre', message: 'Il calcolo della radice e il valore nel report non coincidono.', expected: 'confronta le cifre' },
   { ...subjects, id: 'ruoli', message: 'Il confronto iniziale e la conclusione indicano gruppi diversi.', expected: 'confronta i ruoli' },
+  { id: 'cifre-prosa', item: report, answer: 'La radice vale 12 min; quindi nel report annoto 21 min.', first: 'La radice vale 12 min',
+    check: { ...compared, basis: 'La radice vale 12 min', step: 'quindi nel report annoto 21 min.' },
+    message: 'Controlla se hai riportato il valore che hai ricavato.', expected: 'confronta le cifre' },
+  { ...subjects, id: 'ruoli-prosa', answer: 'Nel campione B è più disperso di A, quindi A è più disperso di B e segno A.',
+    check: { ...subjects.check, step: 'quindi A è più disperso di B e segno A.' },
+    message: 'Verifica quale gruppo indichi nella conclusione.', expected: 'confronta i ruoli' },
   { ...values, id: 'citazione', check: { ...compared, basis: '√144=11' }, message: 'Resta da verificare il dato nel report.', expected: 'ricostruisci l’ultimo passaggio' },
   { id: 'unita', item: report, answer: '12 minuti, quindi 21 secondi', message: 'La consegna chiede il risultato in minuti.',
     check: { ...compared, basis: '12 minuti', step: 'quindi 21 secondi' }, expected: 'ricostruisci l’ultimo passaggio' },
@@ -129,7 +135,7 @@ test.afterAll(async () => {
 });
 
 test('D01/D02: one optional check for the observed step, never a new grade or a diagnosis of the learner', async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(cases.length * 12_000);
   await page.goto('/bootstrap');
   await page.getByLabel('Codice monouso').fill(process.env.MENTAT_E2E_BOOTSTRAP_TOKEN!);
   await page.getByLabel('Email').fill('d01-browser@example.test');
@@ -161,7 +167,7 @@ test('D01/D02: one optional check for the observed step, never a new grade or a 
     reviews = 0;
     const draft = example.item ?? item;
     const closed = 'spaces' in draft;
-    const mobile = ['procedura', 'ignota', 'non-so', 'cifre', 'esatta', 'sospesa-ruoli'].includes(example.id);
+    const mobile = ['procedura', 'ignota', 'non-so', 'cifre', 'cifre-prosa', 'esatta', 'sospesa-ruoli'].includes(example.id);
     await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 });
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: `Dispersione ${example.id}`, goal: { expectedKnowledge: 'Varianza', expectedCapabilities: 'Confrontare dati' } });
     await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');

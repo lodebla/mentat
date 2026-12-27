@@ -289,7 +289,7 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     verdict = comparing ? { ...partialVerdict, criteria: partialVerdict.criteria.map(({ id }) => ({ id, met: false, quote: null })) } : partialVerdict;
     const before = reviewerInputs.length;
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId,
-      answer: { kind: 'answer', response: { type: 'open_short', text: `${first}, ${second}.` } } });
+      answer: { kind: 'answer', response: { type: 'open_short', text: `${first}${comparing ? ';' : ','} ${second}.` } } });
     const hold = Promise.withResolvers<void>();
     tutorGate = hold;
     gatedTag = tag;
