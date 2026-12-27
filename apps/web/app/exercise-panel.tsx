@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { ContestEvaluationRequest, ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ExerciseItem } from '@mentat/engine';
+import { exerciseFocus } from '../src/lib/exercise-focus';
 import { NumberedCode } from './code-citations';
 import { Disclosure, Spinner } from './ui';
 import { Icon } from './icons';
@@ -17,13 +18,12 @@ function answerText(item: LearnerExerciseItem, response: Record<string, unknown>
   return (response.pairs as { leftId: string; rightId: string }[]).map(({ leftId, rightId }) => `${item.leftItems?.find((option) => option.id === leftId)?.text}: ${item.rightOptions?.find((option) => option.id === rightId)?.text}`).join('; ');
 }
 
-function solutionLines(item: ExerciseItem): string[] {
-  if (item.type === 'open_short') return [];
+function solutionLines(item: ExerciseItem) {
+  if (item.type !== 'multiple_choice' && item.type !== 'true_false') return [];
   if (item.type === 'multiple_choice' && item.options.filter((option) => option.correct).length > 1) {
-    return item.options.map((option) => `${option.text} — ${option.correct ? 'corretta' : 'errata'}`);
+    return item.options.map(({ id, text, correct }) => ({ id, text: `${text} — ${correct ? 'corretta' : 'errata'}` }));
   }
-  if (item.type === 'multiple_choice' || item.type === 'true_false') return item.options.filter((option) => option.correct).map((option) => option.text);
-  return [];
+  return item.options.filter((option) => option.correct);
 }
 
 function elementResults(item: ExerciseItem, answer: ExerciseAnswer) {
@@ -207,9 +207,12 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
   // «Non lo so» was never sent to the reviewer: no verdicts to show, only the reference answer.
   const criteria = exercise.phase === 'evaluated' && solution && exercise.answer.kind === 'answer' ? openCriteria(solution, exercise.evidence) : [];
+  const focus = exerciseFocus(exercise);
+  const focusId = focus?.kind === 'criterion' ? focus.criterionId : focus?.kind === 'extra' ? focus.optionId : undefined;
   const clarifying = exercise.phase === 'awaiting_answer' && exercise.subphase === 'clarification';
   const outcome = exercise.phase === 'evaluated' ? exercise.answer.kind === 'dont_know' ? 'none' : exercise.evidence.outcome : undefined;
   const prompt = leadParagraph(item.prompt);
+  const marker = focusId && <> · <strong>Da rivedere</strong></>;
   return <section className="exercise-panel" aria-label="Esercizio" data-testid="exercise-panel" data-exercise-id={exercise.exerciseId} data-phase={exercise.phase} data-outcome={outcome}>
     {showQuestion && (exercise.phase === 'evaluated' || exercise.phase === 'difficulty_pending') && <div className="exercise-question"><TutorMarkdown text={item.prompt} /></div>}
     <h3 id={headingId} ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : prompt.lead ? <InlineMarkdown text={prompt.lead} /> : 'Domanda'}</h3>
@@ -273,7 +276,13 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
     {exercise.phase === 'evaluating' && <p className="exercise-evaluating" data-testid="exercise-evaluating"><Spinner />Valutazione in corso… <span aria-hidden="true">{elapsed} s</span></p>}
     {exercise.phase === 'evaluating' && providerBusy && <p role="status" data-testid="exercise-provider-busy">{providerBusy}</p>}
     {exercise.phase === 'evaluated' && <div className="exercise-result" data-testid="exercise-result">
-      <svg className="exercise-result-icon" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" />{exercise.evidence.outcome === 'pass' ? <path d="m7 12 3 3 7-7" /> : exercise.evidence.outcome === 'partial' ? <path d="M6 12h12" /> : <path d="m8 8 8 8m0-8-8 8" />}</svg>
+      <svg className="exercise-result-icon" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <circle cx="12" cy="12" r="10" />
+        {outcome === 'pass' && <path d="m7 12 3 3 7-7" />}
+        {outcome === 'partial' && <path d="M6 12h12" />}
+        {outcome === 'fail' && <path d="m8 8 8 8m0-8-8 8" />}
+        {outcome === 'none' && <path d="M9 9a3 3 0 1 1 4.5 2.6Q12 12.5 12 14m0 2v2" />}
+      </svg>
       <div className="exercise-result-body">
         {exercise.evidence.note && <p data-testid="exercise-result-note">{exercise.evidence.note}</p>}
         {requiredLevel && !exercise.contestation && (exercise.evidence.afterClarification
@@ -282,15 +291,15 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
         {elements.length > 0 ? <table className="exercise-element-results" aria-label="Risposte e soluzioni per elemento">
           <thead><tr><th scope="col">Elemento</th><th scope="col">La tua risposta</th><th scope="col">Soluzione</th></tr></thead>
           <tbody>{elements.map((element) => <tr key={element.id} data-testid={`exercise-result-${element.id}`}>
-            <th scope="row"><InlineMarkdown text={element.label} /></th><td>{element.answer}</td><td><InlineMarkdown text={element.solution} /></td>
+            <th scope="row"><InlineMarkdown text={element.label} />{element.id === focusId && marker}</th><td>{element.answer}</td><td><InlineMarkdown text={element.solution} /></td>
           </tr>)}</tbody>
         </table> : <div className="exercise-answers">
           <p className="exercise-answer-line">La tua risposta: {exercise.answer.kind === 'dont_know' ? 'Non lo so' : answerText(item, exercise.answer.response)}</p>
-          {solution && solutionLines(solution).map((line, index) => <p key={index} className="exercise-answer-line" data-solution="">Soluzione: <InlineMarkdown text={line} /></p>)}
+          {solution && solutionLines(solution).map((line) => <p key={line.id} className="exercise-answer-line" data-solution="">Soluzione: <InlineMarkdown text={line.text} />{line.id === focusId && marker}</p>)}
           {criteria.length > 0 && <ul className="exercise-criteria" aria-label="Criteri di valutazione">{criteria.map((criterion) => (
             <li key={criterion.id} data-met={criterion.met} data-testid={`exercise-criterion-${criterion.id}`}>
               <Icon name={criterion.met ? 'check' : 'x'} />
-              <span><span className="visually-hidden">{criterion.met ? 'Soddisfatto: ' : 'Non soddisfatto: '}</span><InlineMarkdown text={criterion.text} />
+              <span><span className="visually-hidden">{criterion.met ? 'Soddisfatto: ' : 'Non soddisfatto: '}</span><InlineMarkdown text={criterion.text} />{criterion.id === focusId && marker}
                 {criterion.quote && <span className="exercise-criterion-quote">Nella tua risposta: «{criterion.quote}»</span>}</span>
             </li>))}</ul>}
           {solution?.type === 'open_short' && <Disclosure summary="Risposta di riferimento" testId="exercise-reference-answer"><TutorMarkdown text={solution.referenceAnswer} /></Disclosure>}

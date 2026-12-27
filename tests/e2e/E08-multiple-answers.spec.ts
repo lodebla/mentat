@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from './support/audited-test';
+import { tutorRequestContext } from '../../packages/testing/src/tutor-requests';
 import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
@@ -14,9 +15,10 @@ test('selecting every option with two correct and one wrong gives partial and a 
     request.on('end', () => {
       const input = JSON.parse(body) as { tools: { function: { name: string } }[] };
       const names = input.tools.map((tool) => tool.function.name);
-      const name = names.includes('ask') ? 'ask' : names[0]!;
+      const name = names.includes('explain') ? 'explain' : names[0]!;
+      const returned = name === 'explain' && tutorRequestContext(body)?.evento;
       const args = name === 'propose_roadmap' ? { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] }
-        : name === 'ask' ? { conceptId: 'joins', intent: 'Ragionare', presentation: { message: 'Parliamo delle join.' }, response: { kind: 'free_text' } }
+        : name === 'explain' ? { conceptId: 'joins', intent: 'Commentare', presentation: { message: returned ? 'INNER JOIN conserva solo le corrispondenze.' : 'Parliamo delle join.' } }
         : name === 'submit_exercise_draft' ? { item }
         : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN e FULL OUTER JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
         : { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item };
@@ -79,7 +81,10 @@ test('selecting every option with two correct and one wrong gives partial and a 
     await expect(panel.getByRole('heading', { name: 'In parte', exact: true })).toBeVisible();
     await expect(panel.getByText('Soluzione: LEFT JOIN — corretta', { exact: true })).toBeVisible();
     await expect(panel.getByText('Soluzione: FULL OUTER JOIN — corretta', { exact: true })).toBeVisible();
-    await expect(panel.getByText('Soluzione: INNER JOIN — errata', { exact: true })).toBeVisible();
+    const marked = panel.getByRole('paragraph').filter({ hasText: 'Da rivedere' });
+    await expect(marked).toHaveCount(1);
+    await expect(marked).toContainText('Soluzione: INNER JOIN — errata');
+    await expect(page.getByRole('paragraph').filter({ hasText: 'escluderesti l’opzione indicata' })).toBeVisible();
   } finally {
     const closed = once(provider, 'close'); provider.close(); await closed;
   }

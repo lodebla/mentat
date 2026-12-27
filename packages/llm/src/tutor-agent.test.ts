@@ -53,6 +53,26 @@ function run(parameters: { reasoningEffort?: 'medium' } = {}) {
   });
 }
 
+describe('Tutor agent: feedback on a graded exercise', () => {
+  const comment = { name: 'explain', args: { conceptId: 'joins', intent: 'Orientare', presentation: { message: 'Riparti dalla tabella a sinistra.' } } };
+  it.each([
+    ask('joins'),
+    { name: 'exercise', args: { ...comment.args, knowledgeTarget: 'joins-left' } },
+    { name: 'explain', args: { ...comment.args, question: 'Vuoi fare una prova?' } },
+    { name: 'explain', args: { ...comment.args, conceptId: 'other' } },
+  ])('keeps the feedback slot after an incompatible $name action', async (first) => {
+    const drafts: string[] = [];
+    script.push(first, comment);
+    const action = await runTutorAgent({
+      session: createPiModelSession({ configuration: configure(), endpoint }),
+      context: { evento: { tipo: 'esito_esercizio', guida: { kind: 'start' } } }, guidedExercise: true,
+      conceptId: 'joins', otherConceptIds: ['other'], readNode: async () => null, silenceTimeoutMs: 5_000,
+      onProvisional: async (text) => { drafts.push(text); },
+    });
+    expect(action).toEqual({ action: 'explain', args: comment.args });
+    expect(drafts).toEqual([]);
+  });
+});
 describe('Tutor agent: reasoning effort of the role', () => {
   it('sends the effort configured for the Tutor, and none when the role has no effort', async () => {
     requests.length = 0;

@@ -559,11 +559,14 @@ const IMPLICIT_REPLY_TARGET = `SELECT a.id FROM (
     AND NOT EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=$3 AND e.session_id=$2
       AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq)`;
 
-export async function canPublishExerciseCheck(client: PoolClient, exerciseId: string, sessionId: string, projectId: string): Promise<boolean> {
-  const evidence = await client.query(`SELECT 1 FROM exercise_evidences e WHERE e.exercise_id=$1
-    AND NOT EXISTS (SELECT 1 FROM evidence_contestations c WHERE c.evidence_id=e.id)
-    AND NOT EXISTS (${IMPLICIT_REPLY_TARGET})`, [exerciseId, sessionId, projectId]);
-  return evidence.rowCount === 1;
+type ExerciseCommentState = 'contested' | 'pending_question' | 'open';
+
+export async function exerciseCommentState(client: PoolClient, exerciseId: string, sessionId: string, projectId: string): Promise<ExerciseCommentState> {
+  const evidence = await client.query<{ state: ExerciseCommentState }>(`SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM evidence_contestations c WHERE c.evidence_id=e.id) THEN 'contested'
+    WHEN EXISTS (${IMPLICIT_REPLY_TARGET}) THEN 'pending_question'
+    ELSE 'open' END AS state FROM exercise_evidences e WHERE e.exercise_id=$1`, [exerciseId, sessionId, projectId]);
+  return evidence.rows[0]!.state;
 }
 /**
  * A learner message with no «Rispondi» replies to the latest question the Tutor asked in its chat (an `ask`, or a message that left one in

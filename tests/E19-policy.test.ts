@@ -251,6 +251,25 @@ describe('E19 policy over the real signals of the trial', () => {
     await eventually(() => client.getProject(id), (snapshot) => extra.every(({ workId }) => snapshot.exercisePreparations?.some((entry) => entry.workId === workId && entry.status === 'admitted')), 'The new level 2 items were not prepared.');
   }
 
+  it('D04: offers a first step after Non lo so and keeps the level and band for the next request', async () => {
+    const { id } = await newProject('Ripartenza dopo una rinuncia');
+    const seeded = await atRequiredLevel(id);
+    await moreLevelTwoItems(id, 2);
+    const exerciseId = (await propose(id, null))!;
+    const first = await selectionOf(id, exerciseId);
+    const before = tutorRequests;
+    tutorScript.splice(0, tutorScript.length, ask, explain);
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'dont_know' } });
+    await turnDone(id, before);
+    const project = await client.getProject(id);
+    expect(project.conversation!.entries.at(-1)?.text).toContain('parti dalla consegna');
+    expect(project.conversation!.entries.some((entry) => entry.text === ask.args.presentation.message)).toBe(false);
+    expect(new Set(project.exercises?.map((entry) => entry.exerciseId))).toEqual(new Set([seeded, exerciseId]));
+    expect(await client.getExercise(id, exerciseId)).toMatchObject({ evidence: { outcome: 'fail' } });
+    const next = (await propose(id, 'Un altro esercizio.'))!;
+    expect(await selectionOf(id, next)).toMatchObject({ level: first.level, ruleApplied: 'non_pass_keeps_band', requestedBand: first.selectedBand });
+  }, 120_000);
+
   it('follows the declared difficulty and the missing data, never repeating the item just used, and honours only quoted requests', async () => {
     const { id } = await newProject('Segnali della prova');
     await atRequiredLevel(id);

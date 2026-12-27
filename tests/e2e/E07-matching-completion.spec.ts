@@ -35,9 +35,9 @@ const provider = createServer((request, response) => {
   request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
   request.on('end', () => {
     const input = JSON.parse(body) as { tools: { function: { name: string } }[] };
-    const name = input.tools.some((tool) => tool.function.name === 'ask') ? 'ask' : input.tools[0]!.function.name;
+    const name = input.tools.some((tool) => tool.function.name === 'explain') ? 'explain' : input.tools[0]!.function.name;
     const args = name === 'propose_roadmap' ? { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] }
-      : name === 'ask' ? { conceptId: 'joins', intent: 'Ragionare', presentation: { message: tutorTurns++ === 0 ? 'Parliamo delle join.' : `Commento all’esito ${tutorTurns - 1}.` }, response: { kind: 'free_text' } }
+      : name === 'explain' ? { conceptId: 'joins', intent: 'Commentare', presentation: { message: tutorTurns++ === 0 ? 'Parliamo delle join.' : `Commento all’esito ${tutorTurns - 1}.` } }
       : name === 'submit_exercise_draft' ? { item: draft }
       : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
       : { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item: draft };
@@ -156,6 +156,9 @@ test('completion options keep the shown order across reload and accept an omitte
   await expect(panel.getByTestId('exercise-result-s1')).toContainText('LEFT JOIN');
   await expect(panel.getByTestId('exercise-result-s2')).toContainText('Non risposta');
   await expect(panel.getByTestId('exercise-result-s2')).toContainText('INNER JOIN');
+  await expect(panel.getByTestId('exercise-result-s2').getByRole('rowheader')).toContainText('Da rivedere');
+  await expect(panel.getByText('Da rivedere', { exact: true })).toHaveCount(1);
+  await expect(page.getByRole('paragraph').filter({ hasText: 'spazio indicato' })).toBeVisible();
   expect((await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
 });
 
@@ -175,6 +178,8 @@ test('option-free recall preserves the original answer and shows solutions for o
   await expect(panel.getByTestId('exercise-result-s1')).toContainText('LEFT JOIN');
   await expect(panel.getByTestId('exercise-result-s2')).toContainText('Non risposta');
   await expect(panel.getByTestId('exercise-result-s2')).toContainText('INNER JOIN');
+  await outcomesCommented();
+  expect((await client.getProject(projectId)).conversation?.entries.at(-1)?.text).toContain('spazio indicato');
   const view = await client.getExercise(projectId, exerciseId);
   if (view.phase !== 'evaluated') throw new Error('Expected evaluation');
   expect(view.evidence).toMatchObject({ outcome: 'partial', recallOutcome: 'failure', fsrsRating: 1 });

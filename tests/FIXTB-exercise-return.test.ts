@@ -261,24 +261,26 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 60_000 }).toBe('idle');
     const comments = (await client.getProject(id)).conversation!.entries.filter((entry) => entry.author === 'tutor');
     expect(comments.map((entry) => entry.text)).toContain('La valutazione non è riuscita: nessun voto.');
-    expect(comments.at(-1)?.text).toContain('ricostruisci l’ultimo passaggio');
+    expect(comments.at(-1)?.text).toContain('completa solo il punto');
     // A return turn is stored with the end of the turn it waited for: once the conversation is idle, no further turn is pending.
     expect(requestsOf(tag)).toHaveLength(3);
   }, 240_000);
 
-  it.each(['ordinary', 'comparison', 'pending ask', 'new question', 'late challenge', 'comparison challenge'] as const)('D01/D02: recovers a comment without regrading or taking a pending reply (%s)', async (scenario) => {
+  it.each(['ordinary', 'comparison', 'pending ask', 'new question', 'late challenge', 'comparison challenge', 'gap', 'gap challenge'] as const)('D01/D02/D04: recovers a comment without regrading or taking a pending reply (%s)', async (scenario) => {
     const { id, sessionId, activationVersion, tag, script, seeded } = await tutorStudy('Verifica dopo il riavvio', 2);
     const ask = scenario === 'pending ask';
     const question = 'Quale tabella conserva tutte le sue righe?';
     const comparing = scenario === 'comparison' || scenario === 'comparison challenge';
-    const challenged = scenario === 'late challenge' || scenario === 'comparison challenge';
+    const challenged = scenario.endsWith('challenge');
+    const failed = comparing || scenario === 'new question';
     const message = scenario === 'new question' ? question : comparing ? 'Il numero di righe cambia nella conclusione.' : 'Riparti dalla condizione che produce i NULL.';
     const first = comparing ? '12 righe' : 'Le righe di sinistra restano';
     const second = comparing ? 'quindi 21 righe' : 'la destra viene eliminata';
     const errorCheck = { kind: comparing ? 'comparison' : 'principle', criterionId: 'c2', basis: first, step: second };
     if (ask) script.push({ name: 'ask', args: { ...explainAction(question).args, response: { kind: 'free_text' } } });
     script.push(exerciseAction('Prova una join.'), { name: 'explain', args: {
-      ...explainAction(message).args, errorCheck, ...(scenario === 'new question' ? { question } : {}),
+      ...explainAction(message).args, ...(scenario === 'gap challenge' ? { targetIds: ['t1'] } : {}),
+      ...(scenario.startsWith('gap') ? {} : { errorCheck }), ...(scenario === 'new question' ? { question } : {}),
     } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     if (ask) {
@@ -286,7 +288,7 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
       await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: EXERCISE_REQUEST_MESSAGE });
     }
     const { exerciseId } = await tutorExercise(id, seeded);
-    verdict = comparing ? { ...partialVerdict, criteria: partialVerdict.criteria.map(({ id }) => ({ id, met: false, quote: null })) } : partialVerdict;
+    verdict = failed ? { ...partialVerdict, criteria: partialVerdict.criteria.map(({ id }) => ({ id, met: false, quote: null })) } : partialVerdict;
     const before = reviewerInputs.length;
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId,
       answer: { kind: 'answer', response: { type: 'open_short', text: `${first}${comparing ? ';' : ','} ${second}.` } } });
@@ -300,16 +302,17 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
       await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(ask ? 3 : 2);
       const graded = await client.getExercise(id, exerciseId);
       if (graded.phase !== 'evaluated') throw new Error('Missing evaluation.');
-      expect(graded.evidence.outcome).toBe(comparing ? 'fail' : 'partial');
+      expect(graded.evidence.outcome).toBe(failed ? 'fail' : 'partial');
       await lock.query('BEGIN');
       const owner = await lock.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1 FOR UPDATE', [id]);
       hold.resolve();
       const saved = await eventually(async () => (await db.pool.query(
-        `SELECT a.raw_output, a.trace FROM provider_attempts a JOIN tutor_turns t ON t.id=a.tutor_turn_id
+        `SELECT a.raw_output, a.trace, a.partial_text FROM provider_attempts a JOIN tutor_turns t ON t.id=a.tutor_turn_id
          WHERE t.exercise_id=$1 AND a.validation='accepted' AND a.raw_output IS NOT NULL`, [exerciseId])).rows[0],
       Boolean, 'No durable Tutor action.');
       expect(JSON.stringify(saved)).not.toContain(first);
       expect(JSON.stringify(saved)).not.toContain(second);
+      if (!failed) expect(saved).toMatchObject({ partial_text: null });
       await environment.killWeb();
       await lock.query('COMMIT');
       try {
@@ -324,11 +327,17 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
         connect();
       }
       const recovered = await eventually(() => client.getProject(id), (project) => project.conversation?.status === 'idle', 'Comment not recovered.');
-      const entries = recovered.conversation!.entries.filter((entry) => entry.text?.includes(message));
+      const expected = challenged ? 'Hai contestato la valutazione. Lascio da parte questo risultato.' : message;
+      const entries = recovered.conversation!.entries.filter((entry) => entry.text?.includes(expected) || entry.text?.includes(message));
       expect(entries).toHaveLength(1);
-      if (scenario === 'ordinary') expect(entries[0]!.text).toContain('cerca un controesempio');
+      if (challenged) {
+        expect(entries[0]!.text).toBe(expected);
+        const coverage = await db.pool.query(`SELECT covered_target_ids FROM tutor_entries WHERE id=$1`, [entries[0]?.entryId]);
+        expect(coverage.rows).toEqual([{ covered_target_ids: [] }]);
+      } else if (scenario === 'ordinary') expect(entries[0]!.text).toContain('cerca un controesempio');
+      else if (scenario === 'gap') expect(entries[0]!.text).toContain('completa solo il punto');
       else if (comparing && !challenged) expect(entries[0]!.text).toContain('confronta le cifre');
-      else expect(entries[0]!.text).toBe(message);
+      else expect(entries[0]!.text).toBe(expected);
       if (ask) expect(recovered.conversation?.pausedQuestion).toMatchObject({ exerciseId, text: question });
       expect(requestsOf(tag)).toHaveLength(ask ? 3 : 2);
       expect(reviewerInputs).toHaveLength(before + 1);
