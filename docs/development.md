@@ -64,7 +64,7 @@ sources:
   - "packages/contract/src/index.ts | ff37024c51981094d846ac7fee4cd30b608de6f0"
   - "packages/llm/src/challenge.ts | e37fa7d2178785995b616049104c9fe655a2a9b4"
   - "apps/web/src/lib/tutor-conversation.ts | 87d8009e86cc14e6345c94841ade0e0e9098b166 | lines 464-483"
-  - "tests/H08-challenge.test.ts | 69ba2c509a5882c5fd489f4a07979b781e537197"
+  - "tests/H08-challenge.test.ts | 489e5a6e951881a83f616d3e86a43f9313a178b4"
   - "packages/contract/src/index.test.ts | 0fac152b15f5bfb6a1aee0853c379874bdc84fde"
   - "packages/sdk/src/index.ts | 2e26258850d71480f9d3b47d08cb4907fee81950"
   - "apps/web/src/lib/projects.ts | ea10b6769c2c8a7ab0d1132029558cdbacd39b94"

@@ -90,6 +90,7 @@ it('apre una sfida senza soluzioni, la svela una volta e rifiuta lo stesso caso 
     await expect(client.revealExample(projectId, { ...reveal, commandId: newCommandId() })).rejects.toMatchObject({ status: 409 });
     const resolved = { phase: 'resolved', ...challengeAnswer.args.example };
     expect(await page()).toEqual(resolved);
+    await expect(show()).resolves.toEqual(first);
     const after = await chat();
     expect(after.entries).toHaveLength(before.entries.length);
     expect(after.entries.find((entry) => entry.entryId === source.entryId)?.open).toBe(true);
@@ -217,7 +218,7 @@ it.each([true, false])('una prova avviata durante la sfida in volo ne impedisce 
   } finally { hold.resolve(); await db.end(); await close(); }
 }, 95_000);
 
-it('non ripropone in una nuova chat la sfida risolta, senza consultare gli altri progetti', async () => {
+it.each(['challenge', 'resolved'])('non ripropone in una nuova chat la sfida in fase %s, senza consultare gli altri progetti', async (phase) => {
   const { project, client, requests, enqueue, close } = await studyEnvironment();
   try {
     const first = await project('Limiti sui tempi');
@@ -239,7 +240,8 @@ it('non ripropone in una nuova chat la sfida risolta, senza consultare gli altri
       return { ...active, entryId: entry.entryId };
     }
     const target = await challenge(first, false);
-    await client.revealExample(first.projectId, { ...target, part: 'challenge', commandId: newCommandId() });
+    if (phase === 'resolved') await client.revealExample(first.projectId, { ...target, part: 'challenge', commandId: newCommandId() });
+    expect((await client.getProject(first.projectId)).conversation!.entries.at(-1)?.example?.phase).toBe(phase);
     const next = await client.activateSession(first.projectId, {
       commandId: newCommandId(), nodeId: 'a', newChat: true, expectedActivationVersion: target.expectedActivationVersion,
     });
