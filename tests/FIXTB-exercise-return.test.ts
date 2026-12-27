@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EXERCISE_REQUEST_MESSAGE } from '../packages/contract/src/index';
-import { createDatabase } from '../packages/db/src/index';
+import { contestEvaluation, createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -266,15 +266,18 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     expect(requestsOf(tag)).toHaveLength(3);
   }, 240_000);
 
-  it.each([false, true])('D01: recovers a comment without regrading or stealing a pending reply (ask: %s)', async (ask) => {
+  it.each(['ordinary', 'pending ask', 'new question', 'late challenge'] as const)('D01: recovers a comment without regrading or taking a pending reply (%s)', async (scenario) => {
     const { id, sessionId, activationVersion, tag, script, seeded } = await tutorStudy('Verifica dopo il riavvio', 2);
-    const message = 'Riparti dalla condizione che produce i NULL.';
+    const ask = scenario === 'pending ask';
+    const question = 'Quale tabella conserva tutte le sue righe?';
+    const message = scenario === 'new question' ? question : 'Riparti dalla condizione che produce i NULL.';
     const first = 'Le righe di sinistra restano';
     const second = 'la destra viene eliminata';
     const errorCheck = { kind: 'principle', criterionId: 'c2', basis: first, step: second };
-    const question = 'Quale tabella conserva tutte le sue righe?';
     if (ask) script.push({ name: 'ask', args: { ...explainAction(question).args, response: { kind: 'free_text' } } });
-    script.push(exerciseAction('Prova una join.'), { name: 'explain', args: { ...explainAction(message).args, errorCheck } });
+    script.push(exerciseAction('Prova una join.'), { name: 'explain', args: {
+      ...explainAction(message).args, errorCheck, ...(scenario === 'new question' ? { question } : {}),
+    } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     if (ask) {
       await eventually(() => client.getProject(id), (project) => project.conversation?.status === 'idle' && project.conversation.entries.some((e) => e.text === question), 'Question missing.');
@@ -282,6 +285,7 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     }
     const { exerciseId } = await tutorExercise(id, seeded);
     verdict = partialVerdict;
+    const before = reviewerInputs.length;
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId,
       answer: { kind: 'answer', response: { type: 'open_short', text: `${first}, ${second}.` } } });
     const hold = Promise.withResolvers<void>();
@@ -296,7 +300,7 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
       if (graded.phase !== 'evaluated') throw new Error('Missing evaluation.');
       expect(graded.evidence.outcome).toBe('partial');
       await lock.query('BEGIN');
-      await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [id]);
+      const owner = await lock.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1 FOR UPDATE', [id]);
       hold.resolve();
       const saved = await eventually(async () => (await db.pool.query(
         `SELECT a.raw_output, a.trace FROM provider_attempts a JOIN tutor_turns t ON t.id=a.tutor_turn_id
@@ -306,19 +310,37 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
       expect(JSON.stringify(saved)).not.toContain(second);
       await environment.killWeb();
       await lock.query('COMMIT');
-      await environment.restart();
-      connect();
-      await eventually(() => client.getProject(id), (project) => project.conversation?.status === 'idle', 'Comment not recovered.');
-      const entries = (await client.getProject(id)).conversation!.entries.filter((entry) => entry.text?.includes(message));
-      expect(entries).toHaveLength(1);
-      if (ask) {
-        expect(entries[0]!.text).toBe(message);
-        expect((await client.getProject(id)).conversation?.pausedQuestion).toMatchObject({ exerciseId, text: question });
-      } else {
-        expect(entries[0]!.text).toContain('cerca un controesempio');
+      try {
+        if (scenario === 'late challenge') {
+          const result = await contestEvaluation(db.pool, {
+            accountId: owner.rows[0]!.account_id, projectId: id, commandId: newCommandId(), exerciseId, now: new Date(),
+          });
+          expect(result.kind).toBe('completed');
+        }
+      } finally {
+        await environment.restart();
+        connect();
       }
+      const recovered = await eventually(() => client.getProject(id), (project) => project.conversation?.status === 'idle', 'Comment not recovered.');
+      const entries = recovered.conversation!.entries.filter((entry) => entry.text?.includes(message));
+      expect(entries).toHaveLength(1);
+      if (scenario === 'ordinary') expect(entries[0]!.text).toContain('cerca un controesempio');
+      else expect(entries[0]!.text).toBe(message);
+      if (ask) expect(recovered.conversation?.pausedQuestion).toMatchObject({ exerciseId, text: question });
       expect(requestsOf(tag)).toHaveLength(ask ? 3 : 2);
-      expect(await client.getExercise(id, exerciseId)).toMatchObject({ evidence: graded.evidence });
+      expect(reviewerInputs).toHaveLength(before + 1);
+      const history = await client.getProjectEventHistory(id, undefined, 100);
+      expect(history.events.filter((event) => event.type === 'exercise_evaluation_completed' && event.data.exerciseId === exerciseId)).toHaveLength(1);
+      const view = await client.getExercise(id, exerciseId);
+      expect(view).toMatchObject({ evidence: graded.evidence });
+      if (scenario === 'late challenge') expect(view).toMatchObject({ contestation: { eventId: expect.any(String) } });
+      if (scenario === 'new question') {
+        const text = 'Quella di sinistra.';
+        await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text });
+        const answered = await eventually(() => client.getProject(id), (project) => project.conversation?.status === 'idle'
+          && project.conversation.entries.some((entry) => entry.text === text), 'Reply not delivered.');
+        expect(answered.conversation!.entries.find((entry) => entry.text === text)?.replyToEntryId).toBe(entries[0]!.entryId);
+      }
     } finally {
       hold.resolve();
       tutorGate = undefined;
