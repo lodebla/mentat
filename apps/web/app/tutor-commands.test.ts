@@ -33,6 +33,18 @@ describe('parseDraft', () => {
     expect(tokens('/sh')).toEqual(['shorter']);
   });
 
+  it('finds a practice goal locally and does not send an invalid request as ordinary text', () => {
+    expect(tokens('/pr')).toEqual(['practice']);
+    expect(parseDraft('/practice')).toMatchObject({ kind: 'command', command: { choice: 'practice' } });
+    expect(parseDraft('/practice   C++  ')).toMatchObject({ kind: 'command', topic: 'C++' });
+    expect(parseDraft(`/practice ${'a'.repeat(200)}`).kind).toBe('command');
+    for (const point of ['\n/verify', '\tJOIN', ' a\nb', ' a\u2028b', ' a\0b', ` ${'a'.repeat(201)}`]) {
+      expect(parseDraft(`/practice${point}`).kind).toBe('invalid_topic');
+    }
+    expect(cancelledDraft('/practice /verify')).toBe(' /verify');
+    for (const text of ['«/practice»', '/practice/file', 'uso /practice']) expect(parseDraft(text).kind).toBe('text');
+  });
+
   it('keeps a guide command local, including invalid line breaks and cancellation', () => {
     expect(tokens('/so')).toEqual(['socratic']);
     expect(parseDraft('/socratic')).toMatchObject({ kind: 'command', command: { choice: 'socratic' } });

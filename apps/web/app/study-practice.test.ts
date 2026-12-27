@@ -19,6 +19,12 @@ function snapshot(preparations: Preparation[]): ProjectSnapshot {
 
 // PRETEST: a probe is prepared for the pretest only, so its preparation never readies, holds or fails a study exercise.
 describe('the study readiness of a goal', () => {
+  it('does not advertise a training item as ready for a graded trial', () => {
+    const training = preparation('a', 'admitted', { practiceOnly: true });
+    expect(practiceTargets(snapshot([training]), 'joins')).toMatchObject([{ state: 'none' }]);
+    expect(practiceTargets(snapshot([training, preparation('b', 'admitted')]), 'joins')).toMatchObject([{ state: 'ready' }]);
+  });
+
   it('ignores a pending, admitted or failed pretest probe of the same goal and level', () => {
     for (const status of ['pending', 'admitted', 'failed'] as const) {
       expect(practiceTargets(snapshot([preparation(`p-${status}`, status, { purpose: 'pretest_probe' })]), 'joins')).toMatchObject([{ targetId: 't1', level: 2, state: 'none' }]);

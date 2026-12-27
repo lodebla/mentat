@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
-import { newCommandId, type MentatClient } from '@mentat/sdk';
+import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
+import { practiceRefusal } from './study-practice';
 import { ExercisePanel } from './exercise-panel';
 import { EntryArtifacts } from './tutor-block';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
@@ -30,7 +31,11 @@ function useCommand(client: MentatClient, projectId: string, onReload: (snapshot
     setWorking(key);
     setMessage('');
     void command().then(() => client.getProject(projectId)).then(onReload)
-      .catch(() => setMessage(failure)).finally(() => setBusy(false));
+      .catch((error: unknown) => {
+        const conflict = error instanceof MentatApiError && error.details && 'conflictType' in error.details ? error.details.conflictType : null;
+        setMessage(conflict === 'waiting_practice_open' || conflict === 'exercise_preparation_in_progress' || conflict === 'exercise_answer_required'
+          ? practiceRefusal(error) : failure);
+      }).finally(() => setBusy(false));
   };
   return { busy, working, message, run };
 }

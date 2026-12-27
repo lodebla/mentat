@@ -10,6 +10,9 @@ import { roleLabel, useTeachBack } from './teach-back-dialog';
 import type { VerificationRequest } from './verify-concept-dialog';
 import { verificationEntry } from './verify-concept';
 import { WaitingPracticePanel } from './waiting-practice';
+import { chatExercise } from './practice-request';
+import { PracticePicker } from './practice-picker';
+import { PracticeNotice, type StudyPracticeActions } from './study-practice';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePanel } from './exercise-panel';
@@ -77,17 +80,6 @@ interface UnsentMessage { command: SendTutorMessageRequest; retryable: boolean }
 /** The session a tab keeps showing after another tab moved the project elsewhere: its conversation as last seen, kept up to date, read-only. */
 export interface AwayView { readonly sessionId: string; readonly nodeId: string; readonly conversation: NonNullable<ProjectSnapshot['conversation']> }
 
-/**
- * ONECHAT: the exercises a chat shows and is held by, in the conversation and in the side panel alike: those of the node it is on, and
- * those given since its latest change of node (`sectionStart`); those of a node it left stay with that node.
- */
-export function chatExercise(snapshot: ProjectSnapshot, sessionId: string | null | undefined, sectionStart: number) {
-  const chat = snapshot.focus.sessions.find((session) => session.sessionId === sessionId);
-  const targetNodes = new Map((snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal?.targets ?? [] : []).map((target) => [target.id, target.conceptId]));
-  return (entry: { sessionId?: string | null; targetId: string; administeredSeq?: number }) => !entry.sessionId
-    || (entry.sessionId === sessionId && (chat?.kind !== 'study' || (targetNodes.get(entry.targetId) ?? chat.nodeId) === chat.nodeId || (entry.administeredSeq ?? 0) > sectionStart));
-}
-
 /** The draft of a chat on a node. A draft saved before ONECHAT, under the session's key, moves once to the node the chat is on. */
 function readDraft({ key, legacyKey }: { key: string; legacyKey: string }): string {
   try {
@@ -106,9 +98,10 @@ function readDraftQuestion(key: string) {
 }
 
 /** `holdStart` keeps the Tutor's first turn from starting (V10: the «se… allora» box comes first when it is due). */
-export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, onVerify, holdStart = false, cards, start, notebook }: {
+export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, onVerify, practice, holdStart = false, cards, start, notebook }: {
   snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; away: AwayView | null; onFollow: (stale: boolean) => void; holdStart?: boolean;
   onVerify(request: VerificationRequest): void;
+  practice: StudyPracticeActions;
   /** The blocks of the thread that are not messages (today's review, the pretest, a change to the roadmap): at its end, above the composer. */
   cards?: ReactNode;
   /** What stands in the thread while no node is in study. */
@@ -170,6 +163,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const [replyTo, setReplyTo] = useState<{ entryId: string; text: string } | null>(null);
   // DOCK: «Chiedi un esercizio» pressed while a question waits for the learner: the dock asks first, and the request leaves only once confirmed.
   const [confirmingExercise, setConfirmingExercise] = useState(false);
+  const [practiceTopic, setPracticeTopic] = useState<string>();
   const confirmFirst = useRef<HTMLButtonElement>(null);
   const askExerciseButton = useRef<HTMLButtonElement>(null);
   const composer = useComposer(text);
@@ -220,7 +214,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const latestTutorEntry = conversation.findLast(canRephrase);
   // The question waiting for the learner: the one the Tutor's last turn asks, else the latest one the conversation went past («domanda aperta»).
   const waitingQuestion = latest?.author === 'tutor' && latest.action === 'ask' && !latest.interrupted ? latest : everyEntry.findLast((entry) => entry.open);
-  if (confirmingExercise && (!waitingQuestion || exerciseBlocking)) setConfirmingExercise(false);
+  const reserving = practice.gate.kind === 'preparing';
+  const askBlocked = pending || practice.reserved || practice.busy || !!practice.recovery || shown?.commentingExercise === true;
+  if (confirmingExercise && (!waitingQuestion || exerciseBlocking || askBlocked)) setConfirmingExercise(false);
+  if (practiceTopic !== undefined && practice.reserved) setPracticeTopic(undefined);
   useEffect(() => { if (confirmingExercise) confirmFirst.current?.focus(); }, [confirmingExercise]);
   useEffect(() => {
     if (waitingAfter !== null && (snapshot.conversation?.status === 'failed'
@@ -261,12 +258,16 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const teaching = parsed.kind === 'command' && parsed.command.choice === 'teachback';
   const verifying = parsed.kind === 'command' && parsed.command.choice === 'verify';
   const guiding = parsed.kind === 'command' && parsed.command.choice === 'socratic';
+  const practicing = parsed.kind === 'command' && parsed.command.choice === 'practice';
   const exampleCommand = parsed.kind === 'command' && parsed.command.choice === 'example';
   const contrastCommand = parsed.kind === 'command' && parsed.command.choice === 'contrast';
   const verifyAnchor = verifyEntry !== 'assessment' && teachBack.available ? verifyEntry : null;
   const target = parsed.kind === 'text' || away ? null
     : commandPending || failedCommand
       ? { kind: 'unavailable' as const, reason: commandPending ? 'Invio in corso.' : 'Prima riprova o annulla la richiesta precedente.' }
+      : practicing ? study && activityReady && !practice.locked ? { kind: 'practice' as const }
+        : { kind: 'unavailable' as const, reason: practice.recovery ? 'Verifica l’invio precedente prima di scegliere un altro esercizio.'
+          : practice.message ?? 'Aspetta la fine del turno prima di scegliere un esercizio.' }
       : (exampleCommand || contrastCommand) && verifyEntry === 'assessment'
         ? { kind: 'unavailable' as const, reason: snapshot.exercisePreparations?.some((entry) => entry.pendingSessionId === draftSession)
           ? 'Il Tutor sta preparando un esercizio. Puoi lasciare la richiesta in bozza.'
@@ -507,6 +508,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   }
   function sendCommand() {
     if (parsed.kind !== 'command' || !target || target.kind === 'unavailable') return;
+    if (parsed.command.choice === 'practice') {
+      practice.reset();
+      atEnd.current = true;
+      setPracticeTopic(parsed.topic ?? '');
+      return;
+    }
     setText('');
     if (parsed.command.choice === 'verify') {
       if (verifyAnchor) onVerify({ anchor: verifyAnchor, topic: parsed.topic, composer });
@@ -765,6 +772,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   </div>;
   return <section ref={conversationRef} className="tutor-conversation" aria-label="Conversazione di studio">
     {teachBack.dialog}
+    {practiceTopic !== undefined && !away && <PracticePicker snapshot={snapshot} practice={practice} topic={practiceTopic} question={!!waitingQuestion}
+      onStart={() => setText('')} close={() => { practice.reset(); setPracticeTopic(undefined); if (!practice.locked) composer.current?.focus(); }} />}
     <h2 className="visually-hidden">Conversazione</h2>
     <SaveTutorSelection />
     {phone && headSlot && sectionsControl ? createPortal(sectionsControl, headSlot) : sectionsControl}
@@ -793,8 +802,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           : provisional.text ? <div key={provisional.turnId} className="tutor-provisional" aria-hidden="true"><strong>Tutor:</strong> <TutorMarkdown text={provisional.text} /></div> : null)}
         {!away && !exerciseBlocking && !responding && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && answerOptions(latest)}
         {responding && <p role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta rispondendo…</p>}
+        {study && practiceTopic === undefined && (reserving || practice.recovery || practice.busy || practice.refusal) && <PracticeNotice practice={practice} />}
         {!away && !exerciseBlocking && sessionId && activeSession?.kind === 'study' && <WaitingPracticePanel key={sessionId} projectId={snapshot.projectId} sessionId={sessionId}
-          turnId={shown?.turnId ?? undefined} waiting={shown?.status === 'responding'} client={client} />}
+          turnId={shown?.turnId ?? undefined} waiting={shown?.status === 'responding'} client={client} requested={practice.refresh} onQuestion={practice.setTraining} />}
         {itemsAfter.length === 0 && exerciseBlock}
         {!away && !exerciseBlocking && shown?.turnId && snapshot.preparationStops?.some((stop) => stop.tutorTurnId === shown.turnId) &&
           <p role="status" className="tutor-note">Mentat non è riuscito a preparare l’esercizio. Puoi continuare la chat o scegliere «Prepara un nuovo esercizio» nel pannello degli esercizi.</p>}
@@ -844,7 +854,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
             <p id={`${composerId}-exercise-confirm-text`}>Il Tutor ti ha fatto una domanda a cui non hai ancora risposto. Vuoi comunque un esercizio?</p>
             <div className="tutor-exercise-confirm-actions">
               <button ref={confirmFirst} type="button" className="primary" data-testid="tutor-exercise-answer-first" onClick={answerFirst}>Rispondi prima</button>
-              <button type="button" data-testid="tutor-exercise-confirm-send" disabled={pending} onClick={() => void sendShortcut(EXERCISE_REQUEST_MESSAGE)}>Chiedi l’esercizio</button>
+              <button type="button" data-testid="tutor-exercise-confirm-send" disabled={askBlocked} onClick={() => void sendShortcut(EXERCISE_REQUEST_MESSAGE)}>Chiedi l’esercizio</button>
             </div>
           </div>}
           {failure && failedRequest && failedCommand && !away && !exerciseInFlight && <FailedCommand command={failedCommand} topic={failedRequest.topic} original={everyEntry.find((entry) => entry.entryId === failedRequest.entryId)?.text}
@@ -869,12 +879,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
               </div>
               {/* TAUGHT: asking for an exercise is an ordinary message of the learner; the Tutor answers it (explaining first a target not covered yet). */}
               {/* While the Tutor comments an outcome the next exercise waits for it (TAUGHT): the button says so instead of asking. */}
-              <button ref={askExerciseButton} type="button" className="tutor-exercise-button" data-testid="tutor-ask-exercise" title={shown?.commentingExercise ? 'Il Tutor sta commentando la tua risposta.' : 'Chiedi un esercizio'} disabled={pending || shown?.commentingExercise === true}
+              <button ref={askExerciseButton} type="button" className="tutor-exercise-button" data-testid="tutor-ask-exercise" title={askBlocked ? practice.message ?? 'Attendi la conferma.' : 'Chiedi un esercizio'} disabled={askBlocked}
                 aria-expanded={waitingQuestion ? confirmingExercise : undefined} aria-controls={confirmingExercise ? `${composerId}-exercise-confirm` : undefined}
                 onClick={() => { if (waitingQuestion) setConfirmingExercise(true); else void sendShortcut(EXERCISE_REQUEST_MESSAGE); }}><Icon name="target" /><span className="visually-hidden">{shown?.commentingExercise ? 'Chiedi un esercizio: il Tutor sta commentando la tua risposta' : 'Chiedi un esercizio'}</span></button>
               <div className="tutor-composer-actions">
                 {responding && !away && <button type="button" className="ghost" data-testid="tutor-stop" aria-keyshortcuts="Alt+." disabled={stopping} aria-busy={stopping} onClick={() => void stopTurn()}><Icon name="x" />Ferma</button>}
-                <button type="submit" className="tutor-send" data-testid="tutor-send" disabled={parsed.kind === 'text' ? !text.trim() : parsed.kind !== 'command' || !target || target.kind === 'unavailable'} aria-haspopup={verifying || guiding ? 'dialog' : undefined} aria-busy={(pending && text === '') || commandPending}><Icon name="arrowRight" />{teaching || verifying || guiding ? 'Apri' : 'Invia'}</button>
+                <button type="submit" className="tutor-send" data-testid="tutor-send" disabled={parsed.kind === 'text' ? !text.trim() : parsed.kind !== 'command' || !target || target.kind === 'unavailable'} aria-haspopup={verifying || guiding || practicing ? 'dialog' : undefined} aria-busy={(pending && text === '') || commandPending}><Icon name="arrowRight" />{teaching || verifying || guiding || practicing ? 'Apri' : 'Invia'}</button>
               </div>
             </div>
           </div>

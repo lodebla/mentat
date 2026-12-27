@@ -30,6 +30,7 @@
 .study-coach dd { text-align: end; margin: 0; font-variant-numeric: tabular-nums; }
 .waiting-practice { max-width: 38rem; min-width: 0; margin-block: .6rem; padding-inline-start: .9rem; border-inline-start: 2px solid var(--accent-line); overflow-wrap: anywhere; font-size: .9rem; }
 .waiting-practice small { margin-top: .3rem; }
+.waiting-practice [role="status"] small { display: block; font-size: inherit; }
 .waiting-practice p { margin: 0 0 .45rem; }
 .waiting-practice button + button { margin-inline-start: .45rem; }
 @media (max-width: 520px) {
@@ -57,6 +58,19 @@
   .teach-roles:has(> label:nth-child(3):last-child) { grid-template-columns: 1.4fr 1fr 1fr; }
 }
 .teach-actions button, .teach-back header button { min-height: 44px; }
+.practice-picker ul { margin: .75rem 0 0; padding: 0; list-style: none; display: grid; gap: .55rem; }
+.practice-picker button { min-height: 44px; max-width: 100%; white-space: normal; }
+.practice-picker li button { width: 100%; display: grid; text-align: start; justify-items: start; gap: .2rem; padding: .65rem .85rem; }
+.practice-picker :is(h3, li, span, button) { min-width: 0; overflow-wrap: anywhere; }
+.practice-picker > h3 { font-size: 1.15rem; margin-block-start: .65rem; }
+.practice-path { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.practice-path p { color: var(--muted); }
+.practice-picker .study-checks-status { color: var(--fg); font-size: 1rem; }
+p.study-checks-status[role]:has(> button), .practice-picker p[role="alert"]:has(> button) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.study-checks-status > button, .practice-picker p[role="alert"] > button { grid-column: 2; justify-self: start; }
 @media (max-width: 380px) {
   .teach-back header { grid-template-columns: 1fr; gap: .2rem; }
   .teach-back header button { justify-self: start; padding-inline: 0; }

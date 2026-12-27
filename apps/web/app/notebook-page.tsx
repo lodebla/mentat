@@ -12,6 +12,7 @@ import { NotebookRecallDialog } from './notebook-recall-dialog';
 import { PreparationConversation, PreparationLog } from './preparation-conversation';
 import type { ProvisionalDisplay } from './provisional-state';
 import { TutorConversation, type AwayView } from './tutor-conversation';
+import { useStudyPractice } from './study-practice';
 import { useVerification } from './verify-concept-dialog';
 import { projectHomeHash, workspaceHash } from './workspace-nav';
 import { Tabs } from './ui';
@@ -19,6 +20,7 @@ import { Tabs } from './ui';
 type View = 'reading' | 'with-tutor' | 'with-source';
 type PageProps = {
   snapshot: ProjectSnapshot; client: MentatClient; provisionals: readonly ProvisionalDisplay[];
+  onReload: (snapshot: ProjectSnapshot) => void;
   away: AwayView | null; onFollow: (stale: boolean) => void; onStudy: (nodeId: string) => Promise<string>;
 };
 
@@ -55,9 +57,10 @@ function HistoryMessage({ link, projectId, client, onReturn }: { link: NotebookL
   </section>;
 }
 
-export function NotebookPage({ snapshot, client, provisionals, away, onFollow, onStudy }: PageProps) {
+export function NotebookPage({ snapshot, client, provisionals, away, onFollow, onStudy, onReload }: PageProps) {
   const { data, projectId, change, error, refresh } = useContext(NotebookContext)!;
   const verification = useVerification(snapshot);
+  const practice = useStudyPractice(snapshot, client, onReload);
   const home = workspaceHash(projectId, 'notebook');
   const path = window.location.hash.slice(home.length + 1);
   const [section, key, from, to] = path.split('/');
@@ -259,7 +262,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
         {history ? <HistoryMessage key={history.entryId} link={history} projectId={projectId} client={client} onReturn={() => openPassage(history)} />
           : preparing ? <PreparationConversation snapshot={snapshot} provisionals={provisionals} />
             : <TutorConversation key={away?.sessionId ?? snapshot.focus.activeSessionId ?? ''} snapshot={snapshot} provisionals={provisionals} holdStart away={away} onFollow={onFollow}
-                onVerify={verification.open}
+                onVerify={verification.open} practice={practice}
                 notebook={{ launch, onSend: () => { setRecall(undefined); setView('with-source'); } }}
                 start={<div className="nb-choose"><h3>Scegli il nodo della conversazione</h3>{question && <><p>Il Tutor riceverà questo passaggio:</p><blockquote>{question.text}</blockquote><button className="small" data-testid="notebook-cancel-question" type="button" onClick={() => setQuestion(undefined)}>Annulla invio</button></>}
                   {questionNodes.map((node) => <button key={node.id} type="button" data-testid={`notebook-study-${node.id}`} disabled={choosing} onClick={() => void choose(node.id)}>{node.title}{question && ' · Invia'}</button>)}</div>} />}

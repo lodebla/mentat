@@ -1328,7 +1328,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     <Tabs label={`Sezioni di ${snapshot.topic}`} idBase={`project-${project.projectId}`} items={tabs} value={tab}
                       onChange={(next) => { setMessage(''); openWorkspace(project.projectId, next as WorkspaceTab); }} className="project-tabs" />
                     <TabPanel idBase={`project-${project.projectId}`} id={tab}>
-                    {tab === 'notebook' && <NotebookPage snapshot={snapshot} client={client} provisionals={provisionals.map(([, item]) => item)}
+                    {tab === 'notebook' && <NotebookPage snapshot={snapshot} client={client} onReload={applySnapshot} provisionals={provisionals.map(([, item]) => item)}
                       away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)}
                       onStudy={(nodeId) => chooseNode(snapshot, nodeId, 'learner_request')} />}
                     {(tab === 'obiettivi' || (tab === 'percorso' && setup)) && (

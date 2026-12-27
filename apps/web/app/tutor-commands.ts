@@ -4,6 +4,7 @@ export interface RephraseCommand { readonly token: string; readonly choice: Reph
 export type TutorCommand = RephraseCommand
   | { readonly token: 'teachback' | 'feynman'; readonly choice: 'teachback'; readonly label: string }
   | { readonly token: 'socratic'; readonly choice: 'socratic'; readonly label: string }
+  | { readonly token: 'practice'; readonly choice: 'practice'; readonly label: string }
   | { readonly token: 'verify'; readonly choice: 'verify'; readonly label: string };
 
 const BY_CHOICE = {
@@ -22,6 +23,7 @@ const TUTOR_COMMANDS: readonly TutorCommand[] = [
   { token: 'feynman', choice: 'teachback', label: 'difendi una scelta' },
   { token: 'verify', choice: 'verify', label: 'verifica un concetto' },
   { token: 'socratic', choice: 'socratic', label: 'guida passo passo' },
+  { token: 'practice', choice: 'practice', label: 'esercitati su un obiettivo' },
 ];
 
 const TOPIC = RephraseTutorEntryRequestSchema.properties.topic;
@@ -36,7 +38,7 @@ export type ParsedDraft =
   | { readonly kind: 'command'; readonly command: TutorCommand; readonly topic?: string };
 
 const SHAPE = /^\/([A-Za-z]*)(?: (.*))?$/;
-const SINGLE_LINE_ARGUMENT = /^\/(?:verify|socratic|example|contrast)([\s\p{Cc}][\s\S]*)$/u;
+const SINGLE_LINE_ARGUMENT = /^\/(?:verify|socratic|example|contrast|practice)([\s\p{Cc}][\s\S]*)$/u;
 const LINE_OR_CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
 export function parseDraft(draft: string): ParsedDraft {
@@ -78,7 +80,7 @@ export function literalTopic(topic: string): string {
 }
 
 type Entry = Pick<Conversation['entries'][number], 'entryId' | 'seq' | 'author' | 'interrupted' | 'text' | 'nodeId' | 'questionNodeId' | 'choice' | 'example'>;
-export type CommandTarget = { readonly kind: 'ready'; readonly entry: Entry } | { readonly kind: 'teachback' | 'verify' | 'socratic' } | { readonly kind: 'unavailable'; readonly reason: string };
+export type CommandTarget = { readonly kind: 'ready'; readonly entry: Entry } | { readonly kind: 'teachback' | 'verify' | 'socratic' | 'practice' } | { readonly kind: 'unavailable'; readonly reason: string };
 
 const UNAVAILABLE = {
   rephrase: {
