@@ -1,5 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import type { PracticeAnchor } from '@mentat/contract';
 import { calculateEloPrediction, learnerClaimVerified, recordSelection, recordSelectionBlock, selectProductiveExercise, studyExerciseLevel, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { abandonedTrial } from './abandoned-trial';
@@ -7,8 +8,9 @@ import { readCurrentEloState } from './elo-state';
 import { calculateProjectLearning, readEvidenceValidityEvents, readPretestVerifiedTargets, readProjectEvidence, readTargetMemory } from './learning-progress';
 import { blockedPreparations, lastPreparationStopped, requestExercisePreparation } from './exercise-preparations';
 import { readCoveredTargetIds } from './target-coverage';
-import { chatLeftTargetNode } from './learning-sessions';
-import { exerciseLeftBehind } from './tutor-conversation';
+import { checkPracticeAnchor } from './practice-anchor';
+import { practiceConflict } from './practice-visibility';
+import { chatTrialsBooked, exerciseLeftBehind } from './tutor-conversation';
 
 function shuffled<T>(values: readonly T[]): T[] {
   const result = [...values];
@@ -54,6 +56,7 @@ interface AdministrationInput {
    * (`requestExercisePreparation`).
    */
   unattended?: true;
+  study?: PracticeAnchor;
 }
 
 /** The project's last exercise, as the selection reads it: Exercises never administers its item twice in a row. */
@@ -87,10 +90,17 @@ function sameContinuation(a: ContinuationIntent, b: ContinuationIntent): boolean
 }
 
 export async function administerExercise(pool: Pool, input: AdministrationInput): Promise<CommandOutcome> {
-  const payload = { targetId: input.targetId, ...(input.level === undefined ? {} : { level: input.level }), ...(input.testOut ? { testOut: true } : {}), ...(input.alreadyKnown === true ? { alreadyKnown: true } : {}) };
+  if (input.study && input.testOut) return { kind: 'invalid_request', message: 'A test-out is not a study trial.' };
+  const payload = { targetId: input.targetId, ...(input.level === undefined ? {} : { level: input.level }), ...(input.testOut ? { testOut: true } : {}), ...(input.alreadyKnown === true ? { alreadyKnown: true } : {}),
+    ...(input.study ? { study: input.study } : {}) };
   return runCommand(pool, { ...input, commandType: 'administer_exercise', payload }, async (scope) => {
     const activeTurn = await scope.client.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id = $1 AND status IN ('accepted', 'running') LIMIT 1", [input.projectId]);
     if (activeTurn.rows[0]) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: activeTurn.rows[0].id, message: 'Wait for the tutor turn to finish before starting an exercise.' };
+    if (input.study) {
+      const anchored = await checkPracticeAnchor(scope.client, { accountId: input.accountId, projectId: input.projectId, targetId: input.targetId, anchor: input.study });
+      if ('refusal' in anchored) return anchored.refusal;
+      return administerExerciseInTransaction(scope, { ...input, sessionId: input.study.sessionId });
+    }
     // A test-out has no session: an open sessionless trial is the one to answer, never to hide behind a second one.
     const openTrial = input.testOut
       ? await scope.client.query<{ id: string }>(`SELECT id FROM exercise_administrations a WHERE a.project_id = $1 AND a.session_id IS NULL AND a.evaluation_status IN ('awaiting_answer', 'pending') AND NOT ${abandonedTrial('a')} ORDER BY a.shown_at DESC, a.id DESC LIMIT 1`, [input.projectId])
@@ -155,27 +165,27 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     }
     const session = await client.query<{ id: string; kind: 'study' | 'review' }>("SELECT id, kind FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
     const sessionId = input.testOut ? null : input.sessionId === undefined ? session.rows[0]?.id ?? null : input.sessionId;
+    const studyChat = input.testOut && !input.assessmentRunId && !input.preparationCompleted && session.rows[0]?.kind === 'study' ? session.rows[0].id : sessionId;
+    let booked: string[] = [];
     // A review session serves only its plan: any other administration waits for a study session.
-    if (sessionId && !input.review) {
-      const kind = sessionId === session.rows[0]?.id ? session.rows[0].kind : (await client.query<{ kind: string }>('SELECT kind FROM learning_sessions WHERE id = $1', [sessionId])).rows[0]?.kind;
+    if (studyChat && !input.review) {
+      const kind = studyChat === session.rows[0]?.id ? session.rows[0].kind : (await client.query<{ kind: string }>('SELECT kind FROM learning_sessions WHERE id = $1', [studyChat])).rows[0]?.kind;
       if (kind === 'review') {
-        return { conflict: { kind: 'conflict', conflictType: 'review_in_progress', factId: sessionId, message: 'Il ripasso propone solo gli esercizi del suo piano: riprendi una sessione di studio per altri esercizi.' } satisfies CommandOutcome };
+        return { conflict: { kind: 'conflict', conflictType: 'review_in_progress', factId: studyChat, message: 'Il ripasso propone solo gli esercizi del suo piano: riprendi una sessione di studio per altri esercizi.' } satisfies CommandOutcome };
       }
       if (kind === 'study' && !input.assessmentRunId) {
         const open = await client.query<{ id: string }>(
-          `SELECT a.id FROM exercise_administrations a WHERE a.session_id = $1
+          `SELECT a.id FROM exercise_administrations a WHERE a.project_id = $2 AND (a.session_id = $1 OR (a.session_id IS NULL AND NOT ${abandonedTrial('a')}))
            AND (a.evaluation_status IN ('awaiting_answer', 'pending') OR (a.evaluation_status = 'evaluated' AND a.difficulty_status = 'pending'))
-           AND NOT ${exerciseLeftBehind('a')} LIMIT 1`, [sessionId]);
+           AND NOT ${exerciseLeftBehind('a')} LIMIT 1`, [studyChat, input.projectId]);
         if (open.rows[0]) return { conflict: { kind: 'conflict', conflictType: 'exercise_answer_required', factId: open.rows[0].id, message: 'Concludi la prova in corso prima di iniziarne un’altra.' } satisfies CommandOutcome };
-        // A pending pool refill reserves nothing. Only a request that will open a trial in this chat holds the next goal.
         if (!input.preparationCompleted) {
-          const preparing = await client.query<{ work_id: string; target_id: string }>(
-            `SELECT work_id, target_id FROM exercise_preparations WHERE project_id = $1 AND status = 'pending'
-             AND administration_request->>'sessionId' = $2 AND target_id <> $3`, [input.projectId, sessionId, target.id]);
-          for (const work of preparing.rows) {
-            if (await chatLeftTargetNode(client, { projectId: input.projectId, sessionId, targetId: work.target_id, workId: work.work_id })) continue;
-            return { conflict: { kind: 'conflict', conflictType: 'exercise_preparation_in_progress', factId: work.work_id, message: 'Sto già preparando una prova per questa chat.' } satisfies CommandOutcome };
-          }
+          const practice = await practiceConflict(client, studyChat, !!input.study);
+          if (practice) return { conflict: practice };
+          const trials = await chatTrialsBooked(client, input.projectId, studyChat);
+          const elsewhere = trials.find((trial) => trial.targetId !== target.id);
+          if (elsewhere) return { conflict: bookingConflict(elsewhere.workId) };
+          booked = trials.map((trial) => trial.workId);
         }
       }
     }
@@ -217,7 +227,23 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
       lastExercise, seenItemIds: seen.rows.map((row) => row.item_id), helpSinceEvidence: await readHelpSinceEvidence(client, input.projectId, target, evidence), memory, eloRating: ratingState?.rating ?? null,
       targetNeedsEvidence, blockedPreparations: input.afterOutcome ? { ...blocked, interactive: false } : blocked });
     const claimOrigin = needsClaim ? input.alreadyKnown === true ? 'panel' : 'tutor' : input.claimOrigin;
-    return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision, probe, targetNeedsEvidence, claimOrigin };
+    return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision, probe, targetNeedsEvidence, claimOrigin, booked };
+}
+
+function bookingConflict(workId: string): Extract<CommandOutcome, { kind: 'conflict' }> {
+  return { kind: 'conflict', conflictType: 'exercise_preparation_in_progress', factId: workId, message: 'Sto già preparando una prova per questa chat.' };
+}
+
+type Decided = Extract<Awaited<ReturnType<typeof decideAdministration>>, { decision: unknown }>;
+
+async function bookingNotJoined(client: PoolClient, input: AdministrationInput, decided: Decided): Promise<Extract<CommandOutcome, { kind: 'conflict' }> | undefined> {
+  const { booked, decision, target, level, roadmapVersion } = decided;
+  if (booked.length === 0) return undefined;
+  const joined = decision.status === 'preparation_required' && decision.preparation
+    ? await requestExercisePreparation(client, { ...input, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, dryRun: true })
+    : null;
+  const other = booked.find((workId) => workId !== joined);
+  return other ? bookingConflict(other) : undefined;
 }
 
 /**
@@ -282,6 +308,8 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     const causedBy = input.causedBy === undefined ? input.commandId : input.causedBy;
     const decided = await decideAdministration(scope.client, input);
     if (decided.conflict) return decided.conflict;
+    const booking = await bookingNotJoined(scope.client, input, decided);
+    if (booking) return booking;
     const { roadmapVersion, target, sessionId, level, ratingState, decision, probe, claimOrigin } = decided;
     // A review never waits for a preparation: without a ready item that fits, the planned item is left undone.
     if (input.review && decision.status !== 'selected') {
@@ -393,6 +421,7 @@ async function probeDecision(client: CommandScope['client'], input: Omit<Adminis
   const commandId = randomUUID();
   const decided = await decideAdministration(client, input);
   if (decided.conflict) return { outcome: { available: false, reason: decided.conflict.conflictType } };
+  if (await bookingNotJoined(client, { ...input, commandId }, decided)) return { outcome: { available: false, reason: 'exercise_preparation_in_progress' } };
   const { decision, target, level, roadmapVersion } = decided;
   if (decision.status === 'selected') return { outcome: { available: true } };
   if (decision.status === 'preparation_required' && decision.preparation) {

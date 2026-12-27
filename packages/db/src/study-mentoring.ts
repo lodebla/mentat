@@ -67,7 +67,7 @@ export async function setStudyCoach(pool: Pool, input: SetStudyCoachRequest & { 
         technique=EXCLUDED.technique,experiment_id=EXCLUDED.experiment_id,waiting_enabled=EXCLUDED.waiting_enabled,updated_at=EXCLUDED.updated_at`,
       [projectId, version, p.minutes, p.technique, p.experiment ? ctx.experimentId ?? randomUUID() : null, p.waitingEnabled, now]);
       if (!p.waitingEnabled) {
-        const closed = await client.query<{ session_id: string; id: string }>("UPDATE waiting_practices SET status='discarded',closed_at=$2 WHERE project_id=$1 AND status='open' RETURNING session_id,id", [projectId, now]);
+        const closed = await client.query<{ session_id: string; id: string }>("UPDATE waiting_practices SET status='discarded',closed_at=$2 WHERE project_id=$1 AND status='open' AND NOT targeted RETURNING session_id,id", [projectId, now]);
         for (const row of closed.rows) await appendProjectEvent(client, { projectId, sessionId: row.session_id, type: 'waiting_practice_changed', now, causedBy: commandId,
           refs: { sessionId: row.session_id }, data: { practiceId: row.id } });
       }

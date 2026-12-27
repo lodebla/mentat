@@ -651,6 +651,34 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     } finally { failKeys.clear(); draftGate?.release.resolve(); draftGate = null; }
   }, 240_000);
 
+  it('keeps the active chat free to practise when a preparation is delivered to a suspended chat', async () => {
+    failKeys.add('t1:2');
+    try {
+      const { id, sessionId, activationVersion } = await study('Consegna altrove', explainAction('Le due join.', ['t1']));
+      await seedStudyPass(environment.databaseUrl, { projectId: id, targetId: 't1' });
+      failKeys.delete('t1:2');
+      draftGate = { key: 't1:2', reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+      const first = await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1' });
+      expect(first.status).toBe('accepted');
+      await draftGate.reached.promise;
+      const next = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'joins', newChat: true });
+      const active = next.refs.sessionId!;
+      const { focus } = await client.getProject(id);
+      tutorScript.push(explainAction('La seconda chat studia la INNER JOIN.', ['t2']));
+      await client.startTutor(id, { commandId: newCommandId(), sessionId: active, expectedActivationVersion: focus.activationVersion });
+      const opened = await eventually(() => client.getProject(id), (view) => view.conversation?.status === 'idle' && !!view.conversation.turnId, 'Missing new turn.');
+      draftGate.release.resolve();
+      await eventually(() => client.getProject(id), (view) => !!view.exercises?.some((e) => e.sessionId === sessionId && e.phase === 'awaiting_answer'), 'No trial delivered to the first chat.');
+      const studyAnchor = { sessionId: active, turnId: opened.conversation!.turnId!, expectedActivationVersion: focus.activationVersion, targetRevision: '1' };
+      const receipt = await client.administerExercise(id, { commandId: newCommandId(), targetId: 't2', study: studyAnchor });
+      expect(receipt.status).toBe('completed');
+      expect((await client.getProject(id)).exercises).toEqual(expect.arrayContaining([
+        expect.objectContaining({ sessionId, targetId: 't1', phase: 'awaiting_answer' }),
+        expect.objectContaining({ sessionId: active, targetId: 't2', phase: 'awaiting_answer' }),
+      ]));
+    } finally { failKeys.clear(); draftGate?.release.resolve(); draftGate = null; }
+  }, 240_000);
+
   it('keeps one open study trial when two tabs start different goals and replays the winning command', async () => {
     const { id } = await study('Due richieste simultanee', explainAction('Le due join.', ['t1', 't2']));
     const commands = ['t1', 't2'].map((targetId) => ({ commandId: newCommandId(), targetId }));

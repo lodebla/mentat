@@ -4,6 +4,8 @@ import { decideExplainAgain, pretestBaseTarget, pretestProbeTarget, pretestQuest
 import { appendProjectEvent, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { administerExerciseInTransaction } from './exercise-administration';
 import { calculateProjectLearning, readEvidenceValidity, readEvidenceValidityEvents, readPretestOrientations, readProjectEvidence } from './learning-progress';
+import { studyTrialConflict } from './practice-anchor';
+import { practiceConflict } from './practice-visibility';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
@@ -291,6 +293,14 @@ async function createRun(scope: CommandScope, kind: RunKind, conceptId: string |
   return run.rows[0]!;
 }
 
+async function runStartConflict({ client, projectId }: CommandScope) {
+  const active = await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND kind = 'study' AND status = 'active'", [projectId]);
+  const sessionId = active.rows[0]?.id;
+  if (!sessionId) return;
+  const trial = await studyTrialConflict(client, projectId, sessionId);
+  return trial?.refusal ?? practiceConflict(client, sessionId, false);
+}
+
 export async function choosePretest(pool: Pool, input: { accountId: string; projectId: string; commandId: string; choice: 'start' | 'skip' | 'next'; now: Date }): Promise<CommandOutcome> {
   return runCommand(pool, { ...input, commandType: 'choose_pretest', payload: { choice: input.choice } }, async (scope) => {
     const offer = await scope.client.query<{ choice: string | null }>('SELECT choice FROM project_pretest_offers WHERE project_id = $1 FOR UPDATE', [input.projectId]);
@@ -309,6 +319,8 @@ export async function choosePretest(pool: Pool, input: { accountId: string; proj
       return advance(scope, running, 'pretest_question_requested');
     }
     if (running) return { kind: 'conflict', conflictType: 'assessment_running', factId: running.id, message: 'Concludi prima la verifica in corso.' };
+    const blocked = await runStartConflict(scope);
+    if (blocked) return blocked;
     if (offer.rows[0].choice === null) await scope.client.query(`UPDATE project_pretest_offers SET choice = 'start', chosen_at = $2 WHERE project_id = $1`, [input.projectId, input.now]);
     const roadmap = await approvedRoadmap(scope.client, input.projectId);
     return advance(scope, await createRun(scope, 'pretest', null, roadmap ? pretestQuestionLimit(roadmap.proposal) : 0), 'pretest_started', true);
@@ -339,6 +351,8 @@ export async function requestTestOut(pool: Pool, input: { accountId: string; pro
       return advance(scope, running, 'test_out_question_requested');
     }
     if (running) return { kind: 'conflict', conflictType: 'assessment_running', factId: running.id, message: 'Concludi prima la verifica in corso.' };
+    const blocked = await runStartConflict(scope);
+    if (blocked) return blocked;
     return advance(scope, await createRun(scope, 'test_out', input.conceptId, null), 'test_out_started', true);
   });
 }

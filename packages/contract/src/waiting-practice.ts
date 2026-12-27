@@ -8,12 +8,26 @@ const UuidV7 = Type.String({
   maxLength: 36,
 });
 
+export const PracticeAnchorSchema = Type.Object({
+  sessionId: Uuid,
+  turnId: Uuid,
+  expectedActivationVersion: Type.Integer({ minimum: 1 }),
+  targetRevision: Type.String({ minLength: 1 }),
+}, { additionalProperties: false });
+export type PracticeAnchor = Static<typeof PracticeAnchorSchema>;
+
+const PracticeTarget = Type.Object({
+  targetId: Type.String({ minLength: 1, pattern: '\\S' }),
+  statement: Type.String({ minLength: 1 }),
+}, { additionalProperties: false });
+
 /**
- * §15.8.20 «Mentre aspetti»: one ungraded level-1 question while the learner waits for the Tutor turn they started. Practice only: no
+ * A closed level-1 question, either requested for a goal or offered during a Tutor turn. No
  * evidence, attempt, mastery, coverage, rating, memory, review plan, session progress, paid model or Tutor turn ever reads it.
  * `practiceId` names the question a tab is showing: a command about another one is stale.
  */
 export const WaitingPracticeRequestSchema = Type.Union([
+  Type.Object({ commandId: UuidV7, action: Type.Literal('practice'), targetId: PracticeTarget.properties.targetId, ...PracticeAnchorSchema.properties }, { additionalProperties: false }),
   Type.Object({ commandId: UuidV7, sessionId: Uuid, turnId: Uuid, action: Type.Literal('open') }, { additionalProperties: false }),
   Type.Object({ commandId: UuidV7, sessionId: Uuid, turnId: Uuid, action: Type.Literal('skip'), practiceId: Uuid }, { additionalProperties: false }),
   Type.Object({ commandId: UuidV7, sessionId: Uuid, turnId: Uuid, action: Type.Literal('answer'), practiceId: Uuid, answer: ExerciseAnswerSchema }, { additionalProperties: false }),
@@ -28,9 +42,12 @@ const PracticeOutcomeSchema = Type.Union([Type.Literal('pass'), Type.Literal('pa
  */
 export const WaitingPracticeSchema = Type.Union([
   Type.Object({ state: Type.Literal('idle'), available: Type.Boolean() }, { additionalProperties: false }),
-  Type.Object({ state: Type.Literal('question'), practiceId: Uuid, turnId: Uuid, item: LearnerExerciseItemSchema }, { additionalProperties: false }),
+  Type.Object({
+    state: Type.Literal('question'), practiceId: Uuid, turnId: Uuid, item: LearnerExerciseItemSchema, practiceTarget: Type.Optional(PracticeTarget),
+  }, { additionalProperties: false }),
   Type.Object({
     state: Type.Literal('checked'), practiceId: Uuid, turnId: Uuid, item: LearnerExerciseItemSchema,
+    practiceTarget: Type.Optional(PracticeTarget),
     outcome: PracticeOutcomeSchema, explanation: Type.String({ minLength: 1 }), available: Type.Boolean(),
   }, { additionalProperties: false }),
 ]);

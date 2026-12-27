@@ -331,6 +331,7 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     expect(announcement).toMatchObject({ author: 'tutor', action: 'open_node', nodeId: 'basi', text: 'Passiamo alle subquery: ti servono per i report.' });
     expect(snapshot.conversation!.sections).toEqual([{ seq: 0, nodeId: 'basi' }, { seq: expect.any(Number), nodeId: 'subquery', by: 'tutor' }]);
     expect(snapshot.conversation!.sections![1]!.seq).toBeGreaterThan(announcement.seq);
+    expect(snapshot.conversation).not.toHaveProperty('turnId');
     // Exercises and the Tutor's next turn follow the chat: «subquery» opens, told the Tutor moved it. From that opening, with nothing
     // done by the learner since the change, the Tutor may not move the chat again: refused, it works on «subquery». «subquery» is
     // learned (a seeded pass at its required level, no evaluation in this section): only the idle section refuses, not TUTOR12's rule.

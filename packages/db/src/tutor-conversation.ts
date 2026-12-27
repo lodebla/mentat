@@ -16,6 +16,7 @@ import { ARTIFACT_CONTENT_VERSION } from './tutor-artifact-reuse';
 import { artifactDataView, ARTIFACT_DATA_COLUMNS, ARTIFACT_DATA_REFRESH_JOIN, type ArtifactDataColumns } from './artifact-data';
 import { ARTIFACT_NOTES, interactiveChartNote, predictionSummary, resumptionLabel } from './model-read-texts';
 import { linkNotebookPassage, notebookQuote } from './notebook';
+import { practiceConflict } from './practice-visibility';
 
 type Queryable = Pool | PoolClient;
 
@@ -173,14 +174,9 @@ export async function readConversation(client: Queryable, projectId: string, req
      FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
      LEFT JOIN LATERAL (SELECT unavailability, retry_after_ms, completed_at FROM provider_attempts
        WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
-     WHERE t.session_id = $1
-       -- ONECHAT: a turn closed before the latest change of node (one the move superseded) is the previous section's, not this one's state.
-       AND (t.status IN ('accepted', 'running') OR COALESCE((SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text), 0)
-         > COALESCE((SELECT max(c.seq) FROM tutor_node_changes c WHERE c.session_id = $1), 0))
+     WHERE ${sectionTurn('$1')}
      GROUP BY t.id, attempt.unavailability, attempt.retry_after_ms, attempt.completed_at
-     ORDER BY (t.status IN ('accepted', 'running')) DESC,
-       (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
-       max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
+     ORDER BY ${SECTION_TURN_ORDER} LIMIT 1`, [sessionId],
   ) : { rows: [] };
   const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
     "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
@@ -612,6 +608,12 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (!teachBack && text === HINT_REQUEST_MESSAGE && (kind !== 'study' || await exerciseInFlight(scope.client, projectId, sessionId))) {
       return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'I suggerimenti sono disponibili soltanto sulle domande della chat.' };
     }
+    if (!teachBack && text === EXERCISE_REQUEST_MESSAGE && kind === 'study') {
+      const booked = await chatTrialBooked(scope.client, projectId, sessionId);
+      if (booked) return { kind: 'conflict', conflictType: 'exercise_preparation_in_progress', factId: booked, message: 'Sto già preparando una prova per questa chat.' };
+      const practice = await practiceConflict(scope.client, sessionId, true);
+      if (practice) return practice;
+    }
     const reference = teachBack && 'reference' in teachBack ? teachBack.reference : undefined;
     const selected = passage ?? reference;
     let citation: { passage: NotebookPassage; quote: string } | undefined;
@@ -844,6 +846,63 @@ export function exerciseLeftBehind(a: string): string {
       AND c.seq > (SELECT min(e.seq) FROM project_events e WHERE e.project_id = ${a}.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = ${a}.id::text)
       ORDER BY c.seq LIMIT 1) first_change
     WHERE ls.id = ${a}.session_id AND ls.node_id <> first_change.previous_node_id)`;
+}
+
+/**
+ * ONECHAT: whether the study chat `session` moved to another node than the target's after the request accepted at `acceptedSeq`: an item
+ * prepared for the node left is not administered in the chat any more. Only a change of node after the request counts: an item asked for
+ * on a node (even for a target of another one) is shown there. Arguments are SQL expressions.
+ */
+export function chatLeftTarget(project: string, session: string, target: string, acceptedSeq: string): string {
+  return `EXISTS (SELECT 1 FROM learning_sessions left_chat, project_roadmaps left_roadmap, jsonb_array_elements(left_roadmap.proposal->'targets') left_target
+    WHERE left_chat.id = ${session} AND left_chat.kind = 'study' AND left_roadmap.project_id = ${project} AND left_roadmap.status = 'approved'
+      AND left_target->>'id' = ${target} AND left_target->>'conceptId' IS DISTINCT FROM left_chat.node_id
+      AND EXISTS (SELECT 1 FROM tutor_node_changes left_change WHERE left_change.session_id = left_chat.id AND left_change.seq > ${acceptedSeq}))`;
+}
+
+/**
+ * The pending preparation `ep` (its work `w`) will still open a trial when ready: one asked for a study chat that has not left the node of
+ * its goal, or a test-out of no run, both under the approved roadmap they were asked for. Arguments are SQL aliases.
+ */
+export function trialBookingDue(ep: string, w: string): string {
+  const session = `${ep}.administration_request->>'sessionId'`;
+  return `(${ep}.status = 'pending'
+    AND ${ep}.roadmap_version = (SELECT due_roadmap.version FROM project_roadmaps due_roadmap WHERE due_roadmap.project_id = ${ep}.project_id AND due_roadmap.status = 'approved')
+    AND CASE WHEN ${session} IS NULL THEN ${ep}.administration_request->>'testOut' = 'true' AND ${ep}.administration_request->>'assessmentRunId' IS NULL
+      ELSE NOT ${chatLeftTarget(`${ep}.project_id`, `(${session})::uuid`, `${ep}.target_id`, `${w}.accepted_seq`)} END)`;
+}
+
+/** The trials due beside this study chat (`trialBookingDue`): those booked for it and a test-out of no run, first booked first. */
+export async function chatTrialsBooked(client: Queryable, projectId: string, sessionId: string): Promise<{ workId: string; targetId: string }[]> {
+  const booked = await client.query<{ work_id: string; target_id: string }>(
+    `SELECT ep.work_id, ep.target_id FROM exercise_preparations ep JOIN work_items w ON w.id = ep.work_id
+     WHERE ep.project_id = $1 AND (ep.administration_request->>'sessionId' = $2::text OR ep.administration_request->>'sessionId' IS NULL)
+       AND ${trialBookingDue('ep', 'w')} ORDER BY w.accepted_seq, ep.work_id`, [projectId, sessionId]);
+  return booked.rows.map((row) => ({ workId: row.work_id, targetId: row.target_id }));
+}
+
+/** The first trial due beside this study chat, if any: no other trial or practice starts there meanwhile. */
+export async function chatTrialBooked(client: Queryable, projectId: string, sessionId: string): Promise<string | null> {
+  return (await chatTrialsBooked(client, projectId, sessionId))[0]?.workId ?? null;
+}
+
+function sectionTurn(session: string): string {
+  return `t.session_id = ${session}
+    AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id = t.session_id AND c.turn_id = t.id)
+    AND (t.status IN ('accepted', 'running') OR COALESCE((SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text), 0)
+      > COALESCE((SELECT max(c.seq) FROM tutor_node_changes c WHERE c.session_id = ${session}), 0))`;
+}
+
+const SECTION_TURN_ORDER = `(t.status IN ('accepted', 'running')) DESC,
+       (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
+       max(e.seq) DESC NULLS LAST, t.started_at DESC`;
+
+/** The physical turn the chat shows as its latest in the current section (`Conversation.turnId`), if any. */
+export async function latestSectionTurn(client: Queryable, sessionId: string) {
+  const found = await client.query<{ id: string; status: 'accepted' | 'running' | 'completed' | 'stopped' | 'failed' }>(
+    `SELECT t.id, CASE WHEN t.stopped_by_learner THEN 'stopped' ELSE t.status END AS status FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
+     WHERE ${sectionTurn('$1')} GROUP BY t.id ORDER BY ${SECTION_TURN_ORDER} LIMIT 1`, [sessionId]);
+  return found.rows[0] ?? null;
 }
 
 /** TAUGHT: every exercise of the active study session has a return, whatever started it (side panel, the Tutor's action). */

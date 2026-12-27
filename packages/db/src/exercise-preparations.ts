@@ -55,6 +55,7 @@ async function lastPreparations(client: Pool | PoolClient, projectId: string, ke
      LEFT JOIN LATERAL (SELECT p.work_id, p.status, (p.purpose = 'study' AND p.automatic) AS automatic, p.administration_request->>'tutorTurnId' AS tutor_turn_id
        FROM exercise_preparations p JOIN work_items w ON w.id = p.work_id
        WHERE p.project_id = $1 AND p.target_id = k.target_id AND p.target_revision = k.target_revision AND p.level = k.level
+         AND (p.status <> 'pending' OR p.roadmap_version = (SELECT r.version FROM project_roadmaps r WHERE r.project_id = p.project_id AND r.status = 'approved'))
          AND ($5::text IS NULL OR p.difficulty_band = $5 OR p.difficulty_band IS NULL)
          AND (NOT $6::boolean OR p.status = 'pending' OR p.unlock_ordinal IS NULL OR p.replaces_item_id IS NOT NULL)
          AND (NOT $7::boolean OR p.replaces_item_id IS NULL OR p.status <> 'pending'

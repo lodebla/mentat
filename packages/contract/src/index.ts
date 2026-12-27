@@ -10,6 +10,7 @@ import { NotebookChangeSchema, NotebookPassageSchema } from './notebook';
 import { ProjectWebSearchSchema, WebResourceSchema, WebSearchIssueSchema } from './web-search';
 import { CodeExerciseSchema } from './coding';
 import { StudyActivitySchema, StudyChangeSchema } from './study-coach';
+import { PracticeAnchorSchema } from './waiting-practice';
 import { ExampleViewSchema } from './worked-example';
 
 export * from './notebook';
@@ -920,6 +921,7 @@ export const AdministerExerciseRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   targetId: PrepareExerciseRequestSchema.properties.targetId,
   testOut: Type.Optional(Type.Boolean()),
+  study: Type.Optional(PracticeAnchorSchema),
   /** TAUGHT: the learner says they already know the target (the side panel's «Lo so già»): a study exercise starts even if nothing covered it. */
   alreadyKnown: Type.Optional(Type.Literal(true)),
 }, { additionalProperties: false });
@@ -997,7 +999,12 @@ export const ExercisePreparationViewSchema = Type.Object({
   status: Type.Union([Type.Literal('pending'), Type.Literal('admitted'), Type.Literal('hold'), Type.Literal('failed')]),
   itemId: Type.Union([Type.String(), Type.Null()]),
   failure: Type.Union([Type.String(), Type.Null()]),
+  /** A pending trial that will be delivered to this chat. A background refill has no recipient. */
   pendingSessionId: Type.Optional(UuidSchema),
+  /** A pending standalone test-out has no chat and holds study exercises across the project. */
+  pendingTestOut: Type.Optional(Type.Literal(true)),
+  /** The question can be used for practice only, not for a graded trial. */
+  practiceOnly: Type.Optional(Type.Literal(true)),
   /** Present when this preparation replaces a retired item; a held or failed one is a «sostituzione non riuscita» with `failure` as the reason. */
   replacesItemId: Type.Optional(Type.String()),
   /** Present when this is «Riprova generazione» of the failed replacement with this work id. */
