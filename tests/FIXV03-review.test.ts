@@ -402,8 +402,19 @@ describe('FIXV03: the corrections of the V03 review', () => {
     const copies = (await allEvents(projectId)).filter((event) => event.type === 'project_search_exclusion_changed');
     expect(copies.map((event) => (event.data as ProjectSnapshot).review?.resumeSession?.sessionId)).toEqual([studySessionId]);
 
+    // Two states that depend on the timing of the pool: a snapshot stored while a trial of the study chat was being prepared, and a review
+    // exercise prepared from what the learner had answered in that chat.
+    const booked = await database.pool.query(`UPDATE project_events SET data = jsonb_set(data, '{exercisePreparations,0,pendingSessionId}', to_jsonb($2::text))
+      WHERE project_id = $1 AND event_type = 'project_search_exclusion_changed' AND jsonb_array_length(data->'exercisePreparations') > 0`, [projectId, studySessionId]);
+    expect(booked.rowCount).toBe(1);
+    const derived = await database.pool.query(`UPDATE exercise_preparations p SET provenance = jsonb_set(COALESCE(p.provenance, '{}'), '{seenExerciseIds}',
+        (SELECT jsonb_agg(a.id) FROM exercise_administrations a WHERE a.session_id = $2))
+      WHERE p.project_id = $1 AND p.item_id = (SELECT a.item->>'itemId' FROM exercise_administrations a WHERE a.id = $3)
+        AND EXISTS (SELECT 1 FROM exercise_administrations a WHERE a.session_id = $2)`, [projectId, studySessionId, review.currentExerciseId]);
+    expect(derived.rowCount).toBe(1);
+
     expect(await eraseTargetedObject(database.pool, { objectType: 'session', objectId: studySessionId, now })).toBe('erased');
-    expect(JSON.stringify(await allEvents(projectId))).not.toContain(studySessionId);
+    expect.soft(JSON.stringify(await allEvents(projectId))).not.toContain(studySessionId);
 
     expect(await eraseTargetedObject(database.pool, { objectType: 'session', objectId: review.sessionId, now })).toBe('erased');
     const history = JSON.stringify(await allEvents(projectId));

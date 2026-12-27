@@ -1148,6 +1148,18 @@ async function eraseSession(
     [projectIds, sessionId],
   );
 
+  // A preparation booked by this session named it while it was pending (H07).
+  await client.query(
+    `UPDATE project_events
+     SET data = jsonb_set(data, '{exercisePreparations}',
+       (SELECT jsonb_agg(CASE WHEN entry.value->>'pendingSessionId' = $2 THEN entry.value - 'pendingSessionId' ELSE entry.value END ORDER BY entry.ordinality)
+        FROM jsonb_array_elements(data->'exercisePreparations') WITH ORDINALITY AS entry(value, ordinality)))
+     WHERE project_id = ANY($1::uuid[])
+       AND jsonb_typeof(data->'exercisePreparations') = 'array'
+       AND data->'exercisePreparations' @> jsonb_build_array(jsonb_build_object('pendingSessionId', $2::text))`,
+    [projectIds, sessionId],
+  );
+
   await client.query(
     `UPDATE project_events
      SET event_type = 'session_support_deleted', schema_version = 1, session_id = NULL,
@@ -1159,9 +1171,10 @@ async function eraseSession(
        AND (session_id IS NOT DISTINCT FROM $2 OR starts_with(event_type, 'exercise_') OR starts_with(event_type, 'session_'))`,
     [affectedEventIds, sessionId, now, deletion.id, historicalFactTypes],
   );
+  // A fact of another session stays tied to it, so that the erasure of that session still finds it.
   await client.query(
     `UPDATE project_events
-     SET session_id = NULL, caused_by = NULL,
+     SET session_id = NULLIF(session_id, $2), caused_by = NULL,
          refs = (
            SELECT jsonb_object_agg(reference.key,
              CASE WHEN reference.value = ANY($3::text[]) THEN $4::text ELSE reference.value END)
